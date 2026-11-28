@@ -665,6 +665,13 @@ fn more_sparks_fly_at_a_higher_setting_and_their_number_levels_off() {
         mean(&few),
         mean(&many)
     );
+    // The top is a lively stream, not a storm: about 27 in the air here, where the
+    // busier top it replaced kept about 50.
+    assert!(
+        mean(&many) < 38.0,
+        "1 keeps {} sparks in the air",
+        mean(&many)
+    );
     let (early, late) = (mean(&many[..100]), mean(&many[200..]));
     assert!(
         late < 2.0 * early && early < 2.0 * late,
