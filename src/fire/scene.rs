@@ -409,10 +409,15 @@ impl Scene {
         (solid, sources)
     }
 
-    /// Lays the logs on the bed: a row along it with gaps where the flames rise, and
-    /// a shorter log leaning from the outer end of each log of the row, into the gap
-    /// to the next one, or onto the bed past the end of the pile where it has room.
-    /// A bed too short for a log holds one short piece of wood.
+    /// Lays the logs on the bed: a row along it with gaps where the flames rise, a
+    /// thin log pointing at the viewer in each gap beside the middle log, and a shorter
+    /// log leaning from the outer end of each other log of the row, into the gap to the
+    /// next one, or onto the bed past the end of the pile where it has room. A bed too
+    /// short for a log holds one short piece of wood.
+    /// No log leans on the middle one. The flow sees a log as a wall as deep as the
+    /// fire, so two logs leaning there, their high ends together on the middle log,
+    /// would lead the gas of both gaps up into one column over the middle, and that
+    /// column would draw in every flame around it.
     /// The logs lie on a lattice centered on the middle of the hearth, each place of
     /// the lattice keys its own log, and the logs rest on the bed as deep as it is at
     /// its widest. So a wider bed adds logs at the ends and leaves the others as they
@@ -454,7 +459,7 @@ impl Scene {
                 .fold(self.full_top(x), f32::max)
         };
         // Now and then a log points at the viewer and rests on the bed in the gap.
-        let mut lay = |(mut rng, grain): (Rng, i64), at: f32, j: i64| {
+        let lay = |(mut rng, grain): (Rng, i64), at: f32, j: i64| {
             let radius = rng.uniform(LOG_RADIUS.0, LOG_RADIUS.1);
             let length = LOG_SLOT * rng.uniform(0.49, 0.61) - radius;
             let mid = at + rng.uniform(-0.04, 0.04) * LOG_SLOT;
@@ -462,20 +467,24 @@ impl Scene {
             let lift = (1.0 - TOP_SINK) * radius;
             let (a, b) = ([x0, support(x0, j) + lift], [x1, support(x1, j) + lift]);
             let log = Log::new(a, b, radius, grain, &mut rng);
-            logs.push(if rng.uniform(0.0, 1.0) < END_ON {
+            if rng.uniform(0.0, 1.0) < END_ON {
                 Log::end_on([mid, rest(mid, 0.0, radius)], radius, grain)
             } else {
                 log
-            });
+            }
         };
         let room = |j: i64| (j as f32 + 0.74) * LOG_SLOT <= self.bed_half;
         for j in (0..=half).take_while(|&j| room(j)) {
             for side in [-1, 1] {
-                lay(
-                    self.place(side * (j + 1), 2),
-                    side as f32 * (j as f32 + 0.4) * LOG_SLOT,
-                    j,
-                );
+                let place = self.place(side * (j + 1), 2);
+                logs.push(if j == 0 {
+                    // Thin and in the middle of the gap, it leaves the gas a way up on
+                    // either side.
+                    let at = side as f32 * 0.5 * LOG_SLOT;
+                    Log::end_on([at, rest(at, 0.0, LOG_RADIUS.0)], LOG_RADIUS.0, place.1)
+                } else {
+                    lay(place, side as f32 * (j as f32 + 0.4) * LOG_SLOT, j)
+                });
             }
         }
         if half == 0 && !room(0) {
@@ -485,7 +494,7 @@ impl Scene {
             } else {
                 1.0
             };
-            lay((rng, grain), 0.22 * side * LOG_SLOT, 0);
+            logs.push(lay((rng, grain), 0.22 * side * LOG_SLOT, 0));
         }
         logs
     }
