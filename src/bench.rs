@@ -170,6 +170,8 @@ impl Screen {
 /// One run of a profile, over its measured frames.
 struct Run {
     cap: Option<u32>,
+    /// The last warm-up send, where the first measured interval starts.
+    before: Option<Instant>,
     frames: Vec<Sample>,
     cpu: Cpu,
     wall: Duration,
@@ -212,6 +214,7 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
     let period = cap.map_or(Duration::ZERO, |fps| Duration::from_secs(1) / fps);
     let mut frames = Vec::with_capacity(profile.frames);
     let mut resized = false;
+    let mut before = None;
     let mut began = (Instant::now(), Cpu::now());
     let mut next = Instant::now();
 
@@ -238,7 +241,9 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
         encoder.encode(&frame, None, &mut bytes);
         let encoded = Instant::now();
         let sent = screen.write(&bytes)?;
-        if n >= WARM_FRAMES {
+        if n < WARM_FRAMES {
+            before = sent;
+        } else {
             frames.push(Sample {
                 stages: [stepped - start, rendered - stepped, encoded - rendered],
                 encoded,
@@ -250,6 +255,7 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
     }
     Ok(Some(Run {
         cap,
+        before,
         frames,
         cpu: Cpu::now().since(began.1),
         wall: began.0.elapsed(),
@@ -304,6 +310,8 @@ fn stats(run: &Run) -> Stats {
     });
     let encoded: Vec<Instant> = run.frames.iter().map(|f| f.encoded).collect();
     let sent: Option<Vec<Instant>> = run.frames.iter().map(|f| f.sent).collect();
+    // A stall before the first measured send counts too.
+    let sent = sent.map(|sent| run.before.into_iter().chain(sent).collect::<Vec<_>>());
     let bytes = sorted(run.frames.iter().map(|f| f.bytes as f64).collect());
     Stats {
         encoded_per_second: rate(&encoded),
@@ -321,7 +329,8 @@ fn stats(run: &Run) -> Stats {
 }
 
 fn sends(run: &Run, sent: &[Instant]) -> Sends {
-    let times: Vec<f64> = sent.iter().map(|&t| ms(t - sent[0])).collect();
+    let since: Vec<Duration> = sent.iter().map(|&t| t - sent[0]).collect();
+    let times: Vec<f64> = since.iter().map(|&t| ms(t)).collect();
     let intervals: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
     let target = match run.cap {
         Some(fps) => 1e3 / f64::from(fps),
@@ -334,19 +343,20 @@ fn sends(run: &Run, sent: &[Instant]) -> Sends {
         per_second: rate(sent),
         interval: [percentile(&intervals, 0.99), percentile(&intervals, 1.0)],
         jitter: [mean(&jitter), percentile(&jitter, 0.99)],
-        dropped: run.cap.map(|_| dropped(&times, target)),
+        dropped: run.cap.map(|fps| dropped(&since, fps)),
         write: [mean(&write), percentile(&write, 0.99)],
     }
 }
 
-/// The slots of `period` with no send, from the first send to the last, given the sends'
-/// times since the first. A send fills the slot nearest to it, so a send less than half a
-/// period early or late still fills its own.
-fn dropped(times: &[f64], period: f64) -> usize {
-    let slot = |t: f64| (t / period).round() as usize;
+/// The slots of a cap of `fps` with no send, from the first send to the last, given the
+/// sends' times since the first. A send fills the slot nearest to it, so a send less than
+/// half a period early or late still fills its own, and one exactly half way fills the
+/// later one.
+fn dropped(times: &[Duration], fps: u32) -> usize {
+    let slot = |t: Duration| (t.as_nanos() * u128::from(fps) * 2 + 1_000_000_000) / 2_000_000_000;
     times
         .windows(2)
-        .map(|w| slot(w[1]).saturating_sub(slot(w[0]) + 1))
+        .map(|w| slot(w[1]).saturating_sub(slot(w[0]) + 1) as usize)
         .sum()
 }
 
@@ -752,6 +762,11 @@ mod tests {
 
     /// The sends of a run at a cap of 30, at these milliseconds.
     fn sends_at(ms: impl IntoIterator<Item = u64>) -> Sends {
+        sends_after(None, ms)
+    }
+
+    /// The same, after a last warm-up send at `before` milliseconds.
+    fn sends_after(before: Option<u64>, ms: impl IntoIterator<Item = u64>) -> Sends {
         let start = Instant::now();
         let frames = ms
             .into_iter()
@@ -764,6 +779,7 @@ mod tests {
             .collect();
         let run = Run {
             cap: Some(30),
+            before: before.map(|ms| start + Duration::from_millis(ms)),
             frames,
             cpu: Cpu {
                 user: Duration::ZERO,
@@ -803,6 +819,22 @@ mod tests {
         let stall = sends_at([10, 80, 84, 120]);
         assert_eq!(stall.dropped, Some(1));
         assert_eq!(stall.interval[1], 70.0);
+    }
+
+    /// A stall between the warm-up and the first measured frame is measured too.
+    #[test]
+    fn a_stall_before_the_first_measured_frame_counts() {
+        let stall = sends_after(Some(0), [500, 533, 567, 600]);
+        assert_eq!(stall.dropped, Some(14));
+        assert_eq!(stall.interval[1], 500.0);
+    }
+
+    /// A send exactly half way between two slots fills the later one, whatever the
+    /// numbers.
+    #[test]
+    fn a_send_half_way_fills_the_later_slot() {
+        assert_eq!(sends_at([0, 50]).dropped, Some(1));
+        assert_eq!(sends_at([0, 250]).dropped, Some(7));
     }
 
     #[test]
