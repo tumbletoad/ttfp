@@ -4,9 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{
-    CloseHandle, FALSE, HANDLE, TRUE, WAIT_FAILED, WAIT_OBJECT_0,
-};
+use windows_sys::Win32::Foundation::{CloseHandle, FALSE, HANDLE, TRUE, WAIT_FAILED};
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
@@ -21,10 +19,14 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::core::BOOL;
 
-use super::keys::Key;
+use super::keys::{Key, Parser};
 use super::{ENTER, LEAVE};
 
 const UTF8: u32 = 65001;
+const VK_LEFT: u16 = 0x25;
+const VK_UP: u16 = 0x26;
+const VK_RIGHT: u16 = 0x27;
+const VK_DOWN: u16 = 0x28;
 
 struct Saved {
     input_mode: u32,
@@ -44,6 +46,7 @@ pub struct Terminal {
     output: HANDLE,
     /// Wakes the frame loop on time. Plain waits round up to the 15.6 ms system tick.
     timer: HANDLE,
+    keys: Parser,
 }
 
 impl Terminal {
@@ -84,6 +87,7 @@ impl Terminal {
             input,
             output,
             timer,
+            keys: Parser::default(),
         };
 
         // No line input, echo or Ctrl+C signal, so Ctrl+C arrives as a key. No quick edit,
@@ -107,46 +111,64 @@ impl Terminal {
 
     /// Waits until `deadline`, or less if input arrives, and appends the keys read.
     pub fn wait(&mut self, deadline: Instant, keys: &mut Vec<Key>) -> io::Result<()> {
+        let deadline = self.keys.deadline().map_or(deadline, |d| d.min(deadline));
         let remaining = deadline.saturating_duration_since(Instant::now());
         if !remaining.is_zero() {
             // Negative means relative, in units of 100 ns.
             let due = -((remaining.as_nanos() / 100).max(1) as i64);
             check(unsafe { SetWaitableTimer(self.timer, &due, 0, None, null(), FALSE) })?;
             let handles = [self.input, self.timer];
-            match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), FALSE, INFINITE) } {
-                WAIT_FAILED => return Err(io::Error::last_os_error()),
-                r if r == WAIT_OBJECT_0 + 1 => return Ok(()),
-                _ => {}
+            if unsafe { WaitForMultipleObjects(2, handles.as_ptr(), FALSE, INFINITE) }
+                == WAIT_FAILED
+            {
+                return Err(io::Error::last_os_error());
             }
         }
         let mut pending = 0;
         check(unsafe { GetNumberOfConsoleInputEvents(self.input, &mut pending) })?;
-        if pending == 0 {
-            return Ok(());
-        }
         let mut records = [INPUT_RECORD::default(); 32];
         let mut read = 0;
-        check(unsafe {
-            ReadConsoleInputW(
-                self.input,
-                records.as_mut_ptr(),
-                records.len() as u32,
-                &mut read,
-            )
-        })?;
+        if pending > 0 {
+            check(unsafe {
+                ReadConsoleInputW(
+                    self.input,
+                    records.as_mut_ptr(),
+                    records.len() as u32,
+                    &mut read,
+                )
+            })?;
+        }
+        // Characters go through the parser, because some consoles send arrows as escape
+        // sequences. Others send them as key events with no character.
+        let mut bytes = Vec::new();
+        let now = Instant::now();
         for record in &records[..read as usize] {
             if u32::from(record.EventType) != KEY_EVENT {
                 continue;
             }
             let event = unsafe { record.Event.KeyEvent };
-            let unit = unsafe { event.uChar.UnicodeChar };
-            if let Some(key) = char::from_u32(unit.into())
-                .filter(|_| event.bKeyDown != 0)
-                .and_then(Key::from_char)
-            {
-                keys.push(key);
+            if event.bKeyDown == 0 {
+                continue;
             }
+            // A held key can arrive as one record that counts its repeats.
+            let repeats = usize::from(event.wRepeatCount.max(1));
+            let unit = unsafe { event.uChar.UnicodeChar };
+            if let Some(c) = char::from_u32(unit.into()).filter(|&c| c != '\0') {
+                bytes.extend_from_slice(c.to_string().repeat(repeats).as_bytes());
+                continue;
+            }
+            let arrow = match event.wVirtualKeyCode {
+                VK_UP => Key::Up,
+                VK_DOWN => Key::Down,
+                VK_LEFT => Key::Left,
+                VK_RIGHT => Key::Right,
+                _ => continue,
+            };
+            self.keys.parse(&bytes, now, keys);
+            bytes.clear();
+            keys.extend(std::iter::repeat_n(arrow, repeats));
         }
+        self.keys.parse(&bytes, now, keys);
         Ok(())
     }
 

@@ -5,10 +5,12 @@ use std::time::{Duration, Instant};
 
 use ttfp::fire::Fire;
 use ttfp::frame::Frame;
-use ttfp::params::Params;
-use ttfp::term::{self, Encoder, Key, Terminal};
+use ttfp::term::{self, Encoder, Terminal};
+
+use controls::{Action, Controls};
 
 mod args;
+mod controls;
 
 /// The longest step the fire takes at once, so it does not jump after the program was
 /// suspended. It is the frame period at the lowest `--fps`, so the fire keeps real time.
@@ -53,18 +55,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// What a key asks for.
-enum Action {
-    Quit,
-}
-
-fn action(key: Key) -> Option<Action> {
-    match key {
-        Key::Char('q' | 'Q') | Key::Esc | Key::Ctrl('c') => Some(Action::Quit),
-        _ => None,
-    }
-}
-
 /// Runs the fire until a key, a signal or `--frames` ends it. Frames come at a fixed
 /// pace. A frame that is late is not made up, so a slow terminal gets fewer frames.
 fn run(options: &args::Options) -> io::Result<()> {
@@ -73,7 +63,7 @@ fn run(options: &args::Options) -> io::Result<()> {
         .unwrap_or_else(|| RandomState::new().hash_one(Instant::now()));
     let mut terminal = Terminal::enter()?;
     let mut fire = Fire::new(seed);
-    let params = Params::default();
+    let mut controls = Controls::new(options.params);
     let mut frame = Frame::new(0, 0);
     let mut encoder = Encoder::new();
     let mut bytes = Vec::new();
@@ -85,13 +75,14 @@ fn run(options: &args::Options) -> io::Result<()> {
 
     loop {
         terminal.wait(next, &mut keys)?;
+        let now = Instant::now();
         for key in keys.drain(..) {
-            match action(key) {
+            match controls::action(key) {
                 Some(Action::Quit) => return Ok(()),
+                Some(action) => controls.apply(action, now),
                 None => {}
             }
         }
-        let now = Instant::now();
         if term::interrupted().is_some() {
             return Ok(());
         }
@@ -99,7 +90,7 @@ fn run(options: &args::Options) -> io::Result<()> {
             continue;
         }
 
-        fire.step((now - last).as_secs_f32().min(MAX_STEP), &params);
+        fire.step((now - last).as_secs_f32().min(MAX_STEP), &controls.params);
         last = now;
         let (columns, rows) = terminal.size()?;
         if (frame.width(), frame.height()) != (columns, 2 * rows) {
@@ -107,7 +98,8 @@ fn run(options: &args::Options) -> io::Result<()> {
         }
         fire.render(&mut frame);
         bytes.clear();
-        encoder.encode(&frame, &mut bytes);
+        let text = controls.overlay(now, columns, rows);
+        encoder.encode(&frame, text.as_ref(), &mut bytes);
         terminal.write(&bytes)?;
 
         frames += 1;
@@ -115,20 +107,5 @@ fn run(options: &args::Options) -> io::Result<()> {
             return Ok(());
         }
         next = (next + period).max(Instant::now());
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn quit_keys() {
-        for key in [Key::Char('q'), Key::Esc, Key::Ctrl('c')] {
-            assert!(matches!(action(key), Some(Action::Quit)), "{key:?}");
-        }
-        for key in [Key::Char('x'), Key::Ctrl('z'), Key::Char(' ')] {
-            assert!(action(key).is_none(), "{key:?}");
-        }
     }
 }
