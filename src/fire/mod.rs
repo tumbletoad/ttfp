@@ -18,7 +18,7 @@ use crate::params::Params;
 use life::Life;
 use noise::Rng;
 use render::Renderer;
-use scene::{Scene, Source};
+use scene::{Scene, Source, Surface};
 use sim::{DT, Sim};
 
 /// Height of the hearth the frame shows, meters.
@@ -40,9 +40,10 @@ const GRID_STEP: usize = 16;
 /// Longest stretch of time one call to `step` catches up on, seconds. After a longer
 /// pause the fire goes on from where it was.
 const MAX_CATCH_UP: f32 = 0.25;
-/// Wood laid onto a wider bed enters the flow after this long, seconds. Meanwhile the
-/// flame where it will lie dies down, faster and faster, up to this rate per second,
-/// so the wood does not cut a burning flame in one frame.
+/// A change of layout fades into the picture over this long, seconds, and only then
+/// changes the flow. Meanwhile the flame where new wood will lie dies down, faster
+/// and faster, up to this rate per second, so the wood does not cut a burning flame
+/// in one frame, and wood a narrower bed drops stays in the flow.
 const LAYING: f32 = 1.0;
 const LAYING_QUENCH: f32 = 12.0;
 
@@ -73,6 +74,14 @@ pub struct Fire {
     /// long ago it was laid, seconds.
     laying: Vec<usize>,
     laid_for: f32,
+    /// Whether the flow still holds the wood of an earlier layout, until the picture
+    /// has faded and the flame where new wood lies has died down.
+    unlaid: bool,
+    /// What the picture showed of the hearth when the bed last narrowed, and how far
+    /// it has faded to the narrower layout since, 0 to 1. Empty when nothing fades.
+    fading: Vec<Surface>,
+    faded: f32,
+    blended: Vec<Surface>,
     steps: u64,
     pending: f32,
 }
@@ -102,6 +111,10 @@ impl Fire {
             embers: Vec::new(),
             laying: Vec::new(),
             laid_for: 0.0,
+            unlaid: false,
+            fading: Vec::new(),
+            faded: 0.0,
+            blended: Vec::new(),
             steps: 0,
             pending: 0.0,
         };
@@ -124,6 +137,20 @@ impl Fire {
         self.fed = self.aim;
         let resized = self.scene.size() != (width, height);
         if resized || self.scene.spread() != spread {
+            // The picture fades from what it shows now, even halfway through an
+            // earlier fade, so no change of layout jumps. A new size, or the fire's
+            // first layout, is drawn at once.
+            self.fading = if !resized && self.steps > 0 {
+                let shown = if self.blend_hearth() {
+                    std::mem::take(&mut self.blended)
+                } else {
+                    self.scene.surfaces().to_vec()
+                };
+                self.faded = 0.0;
+                shown
+            } else {
+                Vec::new()
+            };
             self.scene = Scene::new(self.hearth, width, height, VIEW_HEIGHT, spread);
             moved = true;
         }
@@ -150,15 +177,21 @@ impl Fire {
             Vec::new()
         };
         self.handover = if gently { 0.0 } else { 1.0 };
-        self.laying.clear();
-        self.laid_for = 0.0;
+        let mut laying = Vec::new();
         if gently {
             // Air that the new wood cuts off goes with it, so it fades too.
             let sealed = sim::sealed(sim.nx, sim.ny, &solid);
-            self.laying
-                .extend((0..solid.len()).filter(|&k| sealed[k] && sim.air[k] > 0.0));
+            laying.extend((0..solid.len()).filter(|&k| sealed[k] && sim.air[k] > 0.0));
         }
-        if self.laying.is_empty() {
+        // A change that leaves the wood where it was, such as a new aim while the fire
+        // draws back, keeps the flame dying down on the same clock.
+        if laying != self.laying {
+            self.laid_for = 0.0;
+        }
+        self.laying = laying;
+        // No wood enters or leaves the flow while the picture fades.
+        self.unlaid = gently && !(self.laying.is_empty() && self.fading.is_empty());
+        if !self.unlaid {
             sim.set_solid(&solid);
         }
         // While the fire draws back, only the wood of the narrower layout gives fuel,
@@ -205,14 +238,27 @@ impl Fire {
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.sim.step(&weather);
+            if !self.fading.is_empty() {
+                self.faded += DT / LAYING;
+                if self.faded >= 1.0 {
+                    self.fading.clear();
+                }
+            }
             if !self.laying.is_empty() {
                 self.laid_for += DT;
                 if self.laid_for >= LAYING {
-                    self.settle(false);
+                    self.laying.clear();
                 } else {
                     let rate = LAYING_QUENCH * self.laid_for / LAYING;
                     self.sim.quench(&self.laying, (-rate * DT).exp());
                 }
+            }
+            // Only the wood changes then. The fuel goes on passing to the newest
+            // sources at its own pace.
+            if self.unlaid && self.fading.is_empty() && self.laying.is_empty() {
+                self.unlaid = false;
+                let sim = &mut self.sim;
+                sim.set_solid(&self.scene.ground(sim.nx, sim.ny, sim.h).0);
             }
             self.steps += 1;
         }
@@ -230,8 +276,25 @@ impl Fire {
         let reach = self.scene.reach(self.spread);
         self.scene
             .ember_temps(t, self.unrest, reach, &mut self.embers);
-        self.renderer
-            .render(&self.sim, &self.scene, &self.embers, frame);
+        let hearth = if self.blend_hearth() {
+            &self.blended
+        } else {
+            self.scene.surfaces()
+        };
+        self.renderer.render(&self.sim, hearth, &self.embers, frame);
+    }
+
+    /// Blends the hearth the picture fades from into the current layout, if it is
+    /// fading, and says whether it did.
+    fn blend_hearth(&mut self) -> bool {
+        if self.fading.is_empty() {
+            return false;
+        }
+        let surfaces = self.fading.iter().zip(self.scene.surfaces());
+        self.blended.clear();
+        self.blended
+            .extend(surfaces.map(|(was, now)| was.mix(*now, self.faded)));
+        true
     }
 
     /// How far from the middle the fire burns now, meters, and the height of the top
@@ -339,6 +402,73 @@ mod tests {
             at_entry < at_laying,
             "the flame grew where the wood enters the flow"
         );
+    }
+
+    /// A bed that narrows again while it still fades starts its new fade from the
+    /// picture shown, not from where the first fade began.
+    #[test]
+    fn a_second_narrowing_fades_from_the_picture_shown() {
+        let at = |spread| Params {
+            spread,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..300 {
+            fire.step(1.0 / 30.0, &at(0.7));
+        }
+        for _ in 0..60 {
+            if !fire.fading.is_empty() && fire.faded >= 0.4 {
+                break;
+            }
+            fire.step(1.0 / 30.0, &at(0.6));
+        }
+        assert!(
+            fire.blend_hearth() && fire.faded >= 0.4,
+            "the bed did not fade"
+        );
+        let shown = fire.blended.clone();
+        // The fire has drawn back to the next spread, so the bed narrows now.
+        fire.aim = 0.55;
+        fire.spread = 0.55;
+        fire.fit(120, 80);
+        assert_eq!(fire.faded, 0.0, "the new fade did not start");
+        assert!(fire.fading == shown, "the hearth jumped");
+    }
+
+    /// When the picture has faded to a wider bed, its wood enters the flow, but a
+    /// handover of the fuel that began since goes on at its own pace: no source
+    /// stops at once.
+    #[test]
+    fn laying_wood_leaves_a_newer_fuel_handover_alone() {
+        let at = |spread| Params {
+            spread,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..300 {
+            fire.step(1.0 / 30.0, &at(0.6));
+        }
+        fire.step(1.0 / 30.0, &at(0.7));
+        for _ in 0..120 {
+            if fire.faded >= 1.0 - 3.0 * DT / LAYING {
+                break;
+            }
+            fire.step(DT, &at(0.7));
+        }
+        assert!(
+            fire.faded >= 1.0 - 3.0 * DT / LAYING,
+            "the bed did not fade"
+        );
+        // Back to the narrower bed just before the wider one is laid.
+        fire.step(DT, &at(0.6));
+        assert!(fire.unlaid && fire.handover < 0.1);
+        for _ in 0..3 {
+            fire.step(DT, &at(0.6));
+        }
+        assert!(!fire.unlaid, "the wider bed's wood did not enter the flow");
+        assert!(fire.handover < 0.2, "the fuel handover jumped");
     }
 
     /// Over a long burn at the corners of the controls, every field stays a real

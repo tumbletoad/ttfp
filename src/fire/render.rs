@@ -2,7 +2,7 @@
 //! the picture a camera in a dark room takes of it. All light is linear and unbounded
 //! until the tone curve.
 
-use super::scene::Scene;
+use super::scene::Surface;
 use super::sim::{AMBIENT, Sim};
 use super::spectrum::{self, MAX_TEMP};
 use crate::frame::Frame;
@@ -104,15 +104,21 @@ impl Renderer {
         EXPOSURE * cover * (0.2126 * r + 0.7152 * g + 0.0722 * b)
     }
 
-    /// Draws the fire in its hearth. `scene` is at the frame's size, and `embers`
-    /// holds the embers' temperature below each column.
-    pub(crate) fn render(&mut self, sim: &Sim, scene: &Scene, embers: &[f32], frame: &mut Frame) {
+    /// Draws the fire in its hearth. `hearth` holds what each pixel of the frame shows
+    /// behind the flames, and `embers` the embers' temperature below each column.
+    pub(crate) fn render(
+        &mut self,
+        sim: &Sim,
+        hearth: &[Surface],
+        embers: &[f32],
+        frame: &mut Frame,
+    ) {
         let (w, h) = (frame.width(), frame.height());
         self.prepare(sim, w, h);
         self.emit(sim);
         self.add_glow(sim.nx, sim.ny);
         self.resample(sim.nx, w, h);
-        self.light_hearth(scene, embers, w, h);
+        self.light_hearth(hearth, embers, w, h);
         self.expose(frame);
     }
 
@@ -222,11 +228,11 @@ impl Renderer {
 
     /// Puts the hearth behind the flames: each surface reflects the fire light that
     /// reaches it and glows by its own heat, and the flames hide it by their cover.
-    fn light_hearth(&mut self, scene: &Scene, embers: &[f32], w: usize, h: usize) {
+    fn light_hearth(&mut self, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
         let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
         let per_meter = 1.0 / self.layout.as_ref().expect("prepared").pitch;
         let [r, g, b, cover, near, far] = &mut self.light;
-        for (p, s) in scene.surfaces().iter().enumerate() {
+        for (p, s) in hearth.iter().enumerate() {
             let (x, y) = (p % w, p / w);
             let n = s.normal;
             // The near light's gradient, per meter, points to where it comes from.
