@@ -59,11 +59,14 @@ const EDDY_REACH: f32 = 0.5;
 /// rolls up against the rising gas into a vortex, which pinches the flame off and rises
 /// with it, a new one about every fire's depth up. The picture is a slice through the
 /// fire and cannot hold vortices that turn about its own plane, so the air they mix in
-/// follows their phase instead: this share of it comes and goes with each puff. At
-/// the wood the flame stays anchored. The vortex grows to its full strength by half a
-/// depth above the bed, and from one depth up it breaks up, gone by one and a half.
+/// follows their phase instead: this share of it comes and goes with each puff. Low
+/// over the ember bed the flame burns steadily, and only its upper part comes and
+/// goes: the pinch starts half a depth above the bed and is full from one depth. From
+/// one and a half depths the vortex breaks up, gone by two. A pinch much stronger or
+/// lower dims and brightens the bright lower flames of a stretch together, and a small
+/// fire's whole picture pulses with them.
 const PUFF_RATE: f32 = 3.0;
-const PINCH: f32 = 0.8;
+const PINCH: f32 = 0.4;
 /// A stretch of bed about as long as the fire is deep puffs on its own. Neighbouring
 /// stretches drift in and out of step over about this many seconds.
 const PINCH_DRIFT: f64 = 3.0;
@@ -177,7 +180,7 @@ impl Life {
         for (j, row) in sim.pinch.chunks_exact_mut(nx).enumerate() {
             let y = (j as f32 + 0.5) * h;
             let above = (y - BED_TOP) / DEPTH;
-            let grown = (2.0 * above).min(3.0 - 2.0 * above).clamp(0.0, 1.0);
+            let grown = (2.0 * above - 1.0).min(4.0 - 2.0 * above).clamp(0.0, 1.0);
             // Each puff rises one depth of fire in one period.
             let (up_sin, up_cos) = (tau * y / DEPTH).sin_cos();
             for (pinch, &(s, c)) in row.iter_mut().zip(&along) {

@@ -205,10 +205,11 @@ struct Meter {
     areas: Vec<u16>,
     /// For each frame and column, the light of its flames.
     shine: Vec<f32>,
-    /// The light of all the flames, each frame, and the brightness of the embers in
-    /// the picture, 0 to 255.
+    /// The light of all the flames, each frame, and the brightness of the embers and
+    /// of the whole picture, 0 to 255.
     light: Vec<f32>,
     embers: Vec<f32>,
+    picture: Vec<f32>,
     /// Sums over the frames of the temperature, the upward speed, and the speed toward
     /// the middle at each point.
     heat: Vec<f64>,
@@ -236,6 +237,7 @@ impl Meter {
             shine: Vec::new(),
             light: Vec::new(),
             embers: Vec::new(),
+            picture: Vec::new(),
             heat: vec![0.0; cols * rows],
             rise: vec![0.0; cols * rows],
             inward: vec![0.0; cols * rows],
@@ -260,6 +262,8 @@ impl Meter {
         }
         let count = ((bottom + 1 - top) * (right - left)).max(1);
         self.embers.push(sum / (3 * count) as f32);
+        let all = frame.pixels().iter().flatten().map(|&c| f32::from(c));
+        self.picture.push(all.sum::<f32>() / (3 * w * h) as f32);
 
         let mut light = 0.0;
         for i in 0..self.cols {
@@ -478,6 +482,31 @@ impl Meter {
             "  flames lean toward the middle by {half:.1} deg in the outer half and {quarter:.1} deg in the outer quarter; the air there moves toward it at {} cm/s at {} cm above the bed",
             along.join(", "),
             ALONG.map(|z| format!("{:.0}", 100.0 * z)).join(", "),
+        );
+
+        // How far the whole picture's brightness swings within each third of a
+        // second, about one puff, and from one frame to the next.
+        let whole = mean(&self.picture).max(1e-6);
+        let third = (1.0 / (3.0 * FRAME_SECONDS)).round() as usize;
+        let mut swings: Vec<f32> = self
+            .picture
+            .windows(third)
+            .map(|w| {
+                w.iter().fold(f32::MIN, |a, &b| a.max(b))
+                    - w.iter().fold(f32::MAX, |a, &b| a.min(b))
+            })
+            .collect();
+        let mut steps: Vec<f32> = self
+            .picture
+            .windows(2)
+            .map(|p| (p[1] - p[0]).abs())
+            .collect();
+        swings.sort_by(f32::total_cmp);
+        steps.sort_by(f32::total_cmp);
+        println!(
+            "  whole picture's brightness: swings {:.1}% within a third of a second, median; changes {:.1}% from frame to frame, 95th percentile",
+            100.0 * swings[swings.len() / 2] / whole,
+            100.0 * steps[(0.95 * (steps.len() - 1) as f32) as usize] / whole,
         );
 
         let none = self.sparks.iter().filter(|&&n| n == 0).count();

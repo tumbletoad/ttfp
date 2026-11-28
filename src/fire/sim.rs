@@ -79,8 +79,8 @@ pub(crate) const DEPTH: f32 = 0.25;
 const DRAW: f32 = 0.5;
 /// Width of the narrowest throat, as a share of the width of the hearth.
 const NARROWEST: f32 = 0.1;
-/// A change of the chimney reaches the draft over this long, seconds.
-const DRAFT_EASE: f32 = 1.0;
+/// A change of the chimney reaches the draft over this many steps: one second.
+const DRAFT_EASE: u32 = 60;
 /// V-cycles that solve the draft from nothing, to within 0.1 mm/s.
 const DRAFT_CYCLES: usize = 10;
 
@@ -127,11 +127,13 @@ pub(crate) struct Sim {
     /// The chimney's draft at the faces, laid out like `u` and `v`: room air that the
     /// flue draws in through the open front and up through its throat. The gas moves
     /// with it as well as with its own flow. It eases toward the draft of `chimney`,
-    /// which it reaches in `easing` seconds.
+    /// which it reaches in `easing` steps. Meanwhile the top stays open over the
+    /// throat of `opened`, the widest chimney the draft may still leave through.
     draft: [Vec<f32>; 2],
     drawing: [Vec<f32>; 2],
     chimney: f32,
-    easing: f32,
+    easing: u32,
+    opened: f32,
     /// The draft and the gas's own flow together, laid out like `u` and `v`.
     moving: [Vec<f32>; 2],
     scratch_u: Vec<f32>,
@@ -180,7 +182,8 @@ impl Sim {
             draft: faces(),
             drawing: faces(),
             chimney,
-            easing: 0.0,
+            easing: 0,
+            opened: chimney,
             moving: faces(),
             scratch_u: vec![0.0; (nx + 1) * ny],
             scratch_v: vec![0.0; nx * (ny + 1)],
@@ -220,6 +223,8 @@ impl Sim {
                 next.burn[k] = taps.of(&self.burn);
             }
         }
+        // The new grid's walls stand where the old grid had air.
+        next.close_walls();
         next
     }
 
@@ -233,7 +238,7 @@ impl Sim {
     }
 
     /// Makes the marked cells solid: no air passes their faces and no gas stays in
-    /// them. Air cut off from the sides and the top by solids counts as solid too.
+    /// them. Air cut off from the top by solids counts as solid too.
     pub(crate) fn set_solid(&mut self, solid: &[bool]) {
         let (nx, ny) = (self.nx, self.ny);
         let sealed = sealed(nx, ny, solid);
@@ -293,6 +298,21 @@ impl Sim {
             return;
         }
         self.chimney = chimney;
+        self.drawing = self.draw(throat(self.nx, chimney));
+        if at_once {
+            self.draft.clone_from(&self.drawing);
+            self.easing = 0;
+            self.open_top(chimney);
+        } else {
+            self.easing = DRAFT_EASE;
+            // A narrower throat closes only once the draft there has eased away.
+            self.open_top(chimney.max(self.opened));
+        }
+    }
+
+    /// Opens the top of the picture over the throat of a chimney as wide as `chimney`
+    /// asks and closes it elsewhere.
+    fn open_top(&mut self, chimney: f32) {
         let (nx, ny) = (self.nx, self.ny);
         let throat = throat(nx, chimney);
         for (i, open) in self.open_v[ny * nx..].iter_mut().enumerate() {
@@ -302,13 +322,19 @@ impl Sim {
                 0.0
             };
         }
+        self.opened = chimney;
+        self.close_walls();
         self.pressure = Pressure::new(nx, ny, &self.open_u, &self.open_v, self.h, DEPTH);
-        self.drawing = self.draw(throat);
-        if at_once {
-            self.draft.clone_from(&self.drawing);
-            self.easing = 0.0;
-        } else {
-            self.easing = DRAFT_EASE;
+    }
+
+    /// Stops the gas's own flow through every closed face. The draft passes none, as
+    /// `draw` makes it.
+    fn close_walls(&mut self) {
+        for (u, open) in self.u.iter_mut().zip(&self.open_u) {
+            *u *= open;
+        }
+        for (v, open) in self.v.iter_mut().zip(&self.open_v) {
+            *v *= open;
         }
     }
 
@@ -346,14 +372,17 @@ impl Sim {
     }
 
     pub(crate) fn step(&mut self, weather: &Weather) {
-        if self.easing > 0.0 {
-            let share = (DT / self.easing).min(1.0);
+        if self.easing > 0 {
+            let share = 1.0 / self.easing as f32;
             for (now, aim) in self.draft.iter_mut().zip(&self.drawing) {
                 for (x, &to) in now.iter_mut().zip(aim) {
                     *x += share * (to - *x);
                 }
             }
-            self.easing -= DT;
+            self.easing -= 1;
+            if self.easing == 0 && self.opened != self.chimney {
+                self.open_top(self.chimney);
+            }
         }
         self.advect();
         self.diffuse();
@@ -366,12 +395,7 @@ impl Sim {
             *x *= keep;
         }
         self.stir();
-        for (u, open) in self.u.iter_mut().zip(&self.open_u) {
-            *u *= open;
-        }
-        for (v, open) in self.v.iter_mut().zip(&self.open_v) {
-            *v *= open;
-        }
+        self.close_walls();
         self.pressure.project(
             &mut self.u,
             &mut self.v,
@@ -687,6 +711,17 @@ impl Sim {
         self.u.iter().chain(&self.v).chain(du).chain(dv).copied()
     }
 
+    /// The fastest flow through a closed face, the gas's own with the draft, m/s.
+    #[cfg(test)]
+    pub(crate) fn leak(&self) -> f32 {
+        let [du, dv] = &self.draft;
+        let u = self.u.iter().zip(du).zip(&self.open_u);
+        let v = self.v.iter().zip(dv).zip(&self.open_v);
+        u.chain(v)
+            .filter(|&(_, &open)| open == 0.0)
+            .fold(0.0, |m: f32, ((own, draft), _)| m.max((own + draft).abs()))
+    }
+
     #[cfg(test)]
     pub(crate) fn max_divergence(&mut self) -> f32 {
         self.pressure.max_residual()
@@ -800,12 +835,11 @@ impl Taps {
 }
 
 /// The cells no air reaches once `solid` is laid: the solid cells, and air cut off
-/// from the open edges by them.
+/// from the top by them. The sides and the floor are walls, so air that the wood
+/// traps against them has no way out to the chimney.
 pub(crate) fn sealed(nx: usize, ny: usize, solid: &[bool]) -> Vec<bool> {
     let mut sealed = vec![true; nx * ny];
-    let mut todo: Vec<usize> = (0..nx * ny)
-        .filter(|&k| !solid[k] && (k % nx == 0 || k % nx == nx - 1 || k / nx == ny - 1))
-        .collect();
+    let mut todo: Vec<usize> = ((ny - 1) * nx..ny * nx).filter(|&k| !solid[k]).collect();
     for &k in &todo {
         sealed[k] = false;
     }
@@ -825,4 +859,76 @@ pub(crate) fn sealed(nx: usize, ny: usize, solid: &[bool]) -> Vec<bool> {
         }
     }
     sealed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A change of the chimney reaches the draft evenly over a second, with no jump.
+    #[test]
+    fn a_chimney_change_eases_the_draft() {
+        let (nx, ny) = (64, 48);
+        let h = 0.8 / ny as f32;
+        let still = Weather {
+            release: 0.0,
+            wind: [0.0; 2],
+            unrest: 0.0,
+        };
+        let points = [(-0.3, 0.1), (0.3, 0.3), (-0.2, 0.5), (0.25, 0.78)];
+        let flow = |sim: &Sim| points.map(|(x, y)| sim.velocity(x, y));
+        let drawing = |chimney| {
+            let mut sim = Sim::new(nx, ny, h, chimney);
+            sim.set_chimney(chimney, true);
+            sim
+        };
+        let target = flow(&drawing(0.0));
+        let mut sim = drawing(1.0);
+        let start = flow(&sim);
+        sim.set_chimney(0.0, false);
+        let mut last = start;
+        for n in 0..60 {
+            sim.step(&still);
+            let now = flow(&sim);
+            for p in 0..points.len() {
+                for axis in 0..2 {
+                    let whole = (target[p][axis] - start[p][axis]).abs();
+                    let step = (now[p][axis] - last[p][axis]).abs();
+                    assert!(
+                        step <= 1.5 * whole / 60.0 + 1e-4,
+                        "step {n}, point {p}: {step} m/s of {whole}"
+                    );
+                }
+            }
+            last = now;
+        }
+        for (now, aim) in last.iter().flatten().zip(target.iter().flatten()) {
+            assert!(
+                (now - aim).abs() < 1e-4,
+                "the draft is {now} m/s, not {aim}"
+            );
+        }
+    }
+
+    /// Air that a log traps against a side wall has no way out to the chimney, like
+    /// air trapped between logs: it holds no gas, and the draft moves none of it.
+    #[test]
+    fn air_trapped_against_a_wall_is_sealed() {
+        let (nx, ny) = (64, 48);
+        let mut sim = Sim::new(nx, ny, 0.8 / ny as f32, 0.8);
+        // A log over the left end of the floor, propped on a block at its far end.
+        let mut solid = vec![false; nx * ny];
+        for j in 0..10 {
+            for i in 0..10 {
+                solid[j * nx + i] = j == 9 || i == 9;
+            }
+        }
+        let pocket = 4 * nx + 4;
+        sim.heat[pocket] = 500.0;
+        sim.set_solid(&solid);
+        let (x, y) = ((4.5 - 0.5 * nx as f32) * sim.h, 4.5 * sim.h);
+        let (heat, flow, _) = sim.sample(x, y);
+        assert_eq!(heat, 0.0, "gas in the pocket");
+        assert_eq!(flow, [0.0, 0.0], "the draft moves the pocket's air");
+    }
 }

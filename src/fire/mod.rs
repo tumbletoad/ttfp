@@ -616,6 +616,80 @@ mod tests {
         }
     }
 
+    /// Wood that a narrower bed drops stays in the flow while the picture still shows
+    /// it: no gas enters its cells until the hearth has faded to the narrower bed.
+    #[test]
+    fn dropped_wood_holds_no_gas_while_it_shows() {
+        let at = |spread| Params {
+            spread,
+            sparks: 0.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..300 {
+            fire.step(1.0 / 30.0, &at(0.7));
+        }
+        let (nx, ny, h) = (fire.sim.nx, fire.sim.ny, fire.sim.h);
+        let ground =
+            |spread| Scene::new(fire.hearth, 120, 80, VIEW_HEIGHT, spread).ground(nx, ny, h);
+        let (wide, narrow) = (ground(0.7).0, ground(0.6).0);
+        let dropped: Vec<usize> = (0..nx * ny).filter(|&k| wide[k] && !narrow[k]).collect();
+        assert!(!dropped.is_empty(), "the narrower bed drops no wood");
+        let gas = |fire: &Fire| dropped.iter().map(|&k| fire.sim.heat[k]).sum::<f32>();
+        for n in 0..90 {
+            fire.step(1.0 / 30.0, &at(0.6));
+            let shown = fire.scene.spread() > 0.6 || !fire.fading.is_empty();
+            if shown {
+                assert_eq!(gas(&fire), 0.0, "frame {n}: gas in wood the picture shows");
+            }
+        }
+        assert!(gas(&fire) > 0.0, "the dropped wood never left the flow");
+    }
+
+    /// A narrower chimney closes the top beside its throat, and no air passes the top
+    /// where it is closed, during the change or after it.
+    #[test]
+    fn a_narrowing_chimney_passes_no_air_where_the_top_is_closed() {
+        let at = |chimney| Params {
+            chimney,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(160, 60));
+        for _ in 0..150 {
+            fire.step(1.0 / 30.0, &at(1.0));
+        }
+        let beside = 0.6;
+        assert!(
+            fire.gas(beside, VIEW_HEIGHT).rise > 0.1,
+            "nothing leaves beside"
+        );
+        for n in 0..45 {
+            fire.step(1.0 / 30.0, &at(0.0));
+            let leak = fire.sim.leak();
+            assert!(leak == 0.0, "frame {n}: {leak} m/s through a closed face");
+        }
+        let rise = fire.gas(beside, VIEW_HEIGHT).rise;
+        assert_eq!(rise, 0.0, "{rise} m/s leave beside the narrowed throat");
+    }
+
+    /// A resize keeps the walls closed, before the next step as after it.
+    #[test]
+    fn a_resize_passes_no_air_through_the_walls() {
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(320, 200));
+        for _ in 0..150 {
+            fire.step(1.0 / 30.0, &Params::default());
+        }
+        fire.render(&mut Frame::new(120, 120));
+        let leak = fire.sim.leak();
+        assert!(leak == 0.0, "{leak} m/s through a wall after the resize");
+        fire.step(1.0 / 30.0, &Params::default());
+        let leak = fire.sim.leak();
+        assert!(leak == 0.0, "{leak} m/s through a wall a step later");
+    }
+
     /// On the finest grid the solver allows, in the most restless air, the flow stays
     /// within the speeds a fire reaches.
     #[test]
