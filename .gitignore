@@ -1,0 +1,8 @@
+# Local only, never committed: private notes, frame dumps, scratch output.
+/local/
+
+# Build output.
+/target/
+
+# Agent worktrees and local agent state.
+.claude/

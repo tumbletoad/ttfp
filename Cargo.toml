@@ -1,0 +1,19 @@
+[package]
+name = "ttfp"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A fireplace for your terminal"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tumbletoad/ttfp"
+readme = "README.md"
+keywords = ["terminal", "fireplace", "fire", "simulation", "tui"]
+categories = ["command-line-utilities", "simulation"]
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

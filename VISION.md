@@ -1,0 +1,56 @@
+# Vision
+
+This is the experience TTFP is building toward, not a claim that every part exists today.
+
+## The promise
+
+TTFP is a fireplace for your terminal. You start it, it fills the window, and you leave it burning while you do something else.
+
+It is made for a cold evening and for the Christmas days. A terminal window in the corner of the screen becomes a hearth. There is nothing to read and nothing to do. The fire moves, the embers glow, and the room on your screen is a little warmer.
+
+## What you see
+
+A dark hearth. A few charred logs lie on a bed of embers at the bottom of the window. Flames rise from between the logs and fill the middle of the window. Above the flames there is darkness, and now and then a spark.
+
+**The flames.** They are brightest low down, where they leave the wood, in a yellow that is almost white. Higher up they turn orange, then a deep red where they thin out. The tips tear off, drift up, and vanish. Flames are partly transparent. You see the logs and the dark through the thin parts. Close to the wood there is sometimes a thin blue edge.
+
+**The embers.** They glow orange and red under a crust of dark ash. Bright veins run through the cracks. The glow breathes slowly with the draft, brighter when the fire pulls air and dimmer when it rests.
+
+**The logs.** They are black where they have charred, with a cracked surface and edges that glow. The flames light the logs from above. The logs are solid. Flames go around them, not through them.
+
+**The sparks.** There are few of them. A spark leaves the fire fast, curves with the moving air, cools from yellow to red, and goes out. Now and then a log pops and throws a handful at once.
+
+**The light.** The fire is the only source of light. It lights the logs, the hearth floor, and faintly the back wall, and that light moves with the flames. Everything else is black. The fire looks bright because its surroundings are dark, so the darkness is part of the picture and stays.
+
+**The smoke.** A faint warm haze above the flames, at the edge of what you notice. No gray clouds.
+
+## How it moves
+
+The fire follows physics. Hot gas rises, pulls air in from the sides, rolls into vortices, and breaks up. That gives the flames their rhythm: a slow puffing at the base, tongues that lean and split, and tips that detach. No animation is recorded and nothing loops. Two moments of the fire are never the same, and two runs are never the same.
+
+The fire also changes over minutes. It settles, a log shifts and it flares up, then it calms down. You can leave it for an evening and it stays a fire that someone is tending, not a clip on repeat.
+
+The motion is calm. This is a fire in a hearth, not an explosion and not a candle. Nothing flashes across the whole window. You can keep it at the edge of your sight for hours.
+
+## What it should feel like
+
+**Real before spectacular.** It looks like a fire that someone watched closely, not like a fire effect. Rare events stay rare. Where realism and drama pull apart, realism wins.
+
+**Nothing but the fire.** No border, no title, no status line, no text. Help appears when you press a key and fades after a few seconds.
+
+**It fits any window.** The fire uses every character cell of the window and follows each resize at once. In a small pane it is a single flame on a few embers. In a full-screen window it is a wide hearth with more logs. The flames keep their natural proportions. A wider window gets a wider fire, never a stretched one.
+
+**A few controls that matter.** You can change how much fire there is, how restless the air is, how many sparks fly, and whether it burns wood or gas. Each control changes the physics, so every setting still looks like a real fire. The defaults are the fire most people want.
+
+**Light on the machine.** One small file with nothing to install beside it. It starts at once and uses little of one processor core. A fireplace that makes the laptop fan spin has failed.
+
+**At home in every terminal.** It works in the common terminals on Windows, macOS, and Linux, over SSH, and inside tmux. It uses full color where the terminal has it, and it still looks like a fire where the terminal has less.
+
+**Overengineered where you can see it.** The effort goes into the physics of the fire and the quality of its light. The rest of the program stays small and plain.
+
+## What it is not
+
+- It is not a screensaver collection. There is one scene, the hearth.
+- It has no sound, because a terminal has none.
+- It has no decorations by default. The fire suits Christmas without a tree or stockings. Anything playful is opt-in and never changes the default fire.
+- It is not a dashboard. It shows no clock, no system load, and no messages.
