@@ -85,9 +85,10 @@ impl Terminal {
         }
     }
 
-    /// Writes all of `bytes`, unless a quit signal arrives first.
+    /// Writes all of `bytes`, or stops early when a quit signal has arrived, so a terminal
+    /// that has stopped reading cannot hold up the exit.
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        write_all(bytes)
+        write_until(bytes, || interrupted().is_some())
     }
 }
 
@@ -103,8 +104,9 @@ pub fn restore() {
     let Some(original) = saved().take() else {
         return;
     };
-    let _ = write_all(LEAVE);
+    // The input mode first: it cannot block, and the write can when the terminal is not reading.
     unsafe { libc::tcsetattr(INPUT, libc::TCSANOW, &original) };
+    let _ = write_all(LEAVE);
 }
 
 /// The signal that asked the program to quit, if one did.
@@ -120,12 +122,17 @@ fn saved() -> std::sync::MutexGuard<'static, Option<libc::termios>> {
     ORIGINAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn write_all(mut bytes: &[u8]) -> io::Result<()> {
-    while !bytes.is_empty() {
+fn write_all(bytes: &[u8]) -> io::Result<()> {
+    write_until(bytes, || false)
+}
+
+/// Writes `bytes` until all are written or `stop` says to give up.
+fn write_until(mut bytes: &[u8], stop: impl Fn() -> bool) -> io::Result<()> {
+    while !bytes.is_empty() && !stop() {
         let n = unsafe { libc::write(OUTPUT, bytes.as_ptr().cast(), bytes.len()) };
         if n < 0 {
             let error = io::Error::last_os_error();
-            if error.kind() == io::ErrorKind::Interrupted && interrupted().is_none() {
+            if error.kind() == io::ErrorKind::Interrupted {
                 continue;
             }
             return Err(error);

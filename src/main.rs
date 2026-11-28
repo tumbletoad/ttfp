@@ -10,8 +10,9 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 
 mod args;
 
-/// The longest step the fire takes at once, so it does not jump after a stall.
-const MAX_STEP: f32 = 0.1;
+/// The longest step the fire takes at once, so it does not jump after the program was
+/// suspended. It is the frame period at the lowest `--fps`, so the fire keeps real time.
+const MAX_STEP: f32 = 1.0;
 
 fn main() -> ExitCode {
     let options = match args::parse(std::env::args_os().skip(1)) {

@@ -65,52 +65,24 @@ impl Encoder {
                 if !changed(x) {
                     continue;
                 }
-                let pen = &mut self.pen;
-                match pen.cursor {
-                    Some((cx, cy)) if cy == row && cx < x && pen.fill_is_cheaper(cx, x, cell) => {
-                        for gap in cx..x {
-                            pen.put(out, cell(gap), columns);
-                        }
-                    }
-                    _ => pen.move_to(out, x, row),
-                }
-                pen.put(out, cell(x), columns);
+                self.pen.move_to(out, x, row);
+                self.pen.put(out, cell(x), columns);
             }
         }
 
+        if full {
+            self.shown.resize(frame.width(), frame.height());
+        }
         if out.len() == body {
             out.truncate(start);
             return;
         }
         out.extend_from_slice(END_SYNC);
-        if full {
-            self.shown.resize(frame.width(), frame.height());
-        }
         self.shown.pixels_mut().copy_from_slice(frame.pixels());
     }
 }
 
 impl Pen {
-    /// Whether rewriting the unchanged cells `from..to` costs fewer bytes than moving the
-    /// cursor over them. Only cells that need no color change are worth rewriting.
-    fn fill_is_cheaper(&self, from: usize, to: usize, cell: impl Fn(usize) -> Cell) -> bool {
-        let budget = horizontal(from, to).len();
-        let mut cost = 0;
-        for x in from..to {
-            cost += match cell(x) {
-                (top, bottom) if top == bottom && self.bg == Some(top) => 1,
-                (top, bottom) if self.fg == Some(top) && self.bg == Some(bottom) => {
-                    UPPER_HALF.len()
-                }
-                _ => return false,
-            };
-            if cost >= budget {
-                return false;
-            }
-        }
-        true
-    }
-
     /// Writes one cell at the cursor. A cell of one color is a space on that background,
     /// which needs only one color and one byte.
     fn put(&mut self, out: &mut Vec<u8>, (top, bottom): Cell, columns: usize) {
@@ -513,6 +485,22 @@ mod tests {
         screen.feed(&encode(&mut encoder, &large));
         assert_eq!(screen.cells_written, 31 * 11);
         screen.assert_shows(&large);
+    }
+
+    #[test]
+    fn frame_after_an_empty_window_is_redrawn() {
+        let mut rng = Lcg(4);
+        let mut encoder = Encoder::new();
+        let mut screen = Screen::new(3, 1);
+        let frame = random_frame(&mut rng, 3, 1);
+        screen.feed(&encode(&mut encoder, &frame));
+
+        // A window of no cells drops what the terminal showed.
+        assert!(encode(&mut encoder, &Frame::new(0, 0)).is_empty());
+        screen.resize(3, 1);
+        screen.feed(&encode(&mut encoder, &frame));
+        assert_eq!(screen.cells_written, 3);
+        screen.assert_shows(&frame);
     }
 
     #[test]
