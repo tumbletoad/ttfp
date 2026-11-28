@@ -99,7 +99,13 @@ fn run(o: &Options) -> io::Result<()> {
     // The first frame is written right after the warmup, the rest `every` steps apart.
     let steps = o.frames.saturating_sub(1) * every + o.frames.min(1);
     let mut times = Vec::with_capacity(steps);
-    let mut meter = Meter::new(&fire);
+    // The meter covers the bed the fire starts on and the one it ends on, so it holds
+    // a fire that grows or draws back. A fire's first step lays it at its width.
+    let (reach, bed) = fire.extent();
+    let mut ending = Fire::new(o.seed);
+    ending.render(&mut Frame::new(o.width, o.height));
+    ending.step(FRAME_SECONDS, &params);
+    let mut meter = Meter::new(reach.max(ending.extent().0), bed);
     for n in 0..steps {
         let start = Instant::now();
         fire.step(FRAME_SECONDS, &params);
@@ -193,8 +199,7 @@ struct Meter {
 }
 
 impl Meter {
-    fn new(fire: &Fire) -> Self {
-        let (reach, bed) = fire.extent();
+    fn new(reach: f32, bed: f32) -> Self {
         let cols = ((2.0 * reach / PROBE) as usize).max(1);
         let rows = (((VIEW_HEIGHT - bed) / PROBE) as usize).max(1);
         Self {
@@ -282,7 +287,8 @@ impl Meter {
         tops.sort_by(f32::total_cmp);
         let reached = |share: f32| tops[((1.0 - share) * (tops.len() - 1) as f32) as usize];
         println!(
-            "  flame height above the bed, on the flames' axes: {:.2} m half the time, {:.2} m a tenth of the time",
+            "  flame height above the bed, on the flames' axes: {:.2} m on average, {:.2} m half the time, {:.2} m a tenth of the time",
+            mean(&tops),
             reached(0.5),
             reached(0.1),
         );

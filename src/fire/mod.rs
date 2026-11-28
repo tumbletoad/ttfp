@@ -311,8 +311,12 @@ mod tests {
             for _ in 0..15 {
                 fire.step(1.0 / 30.0, &params);
             }
+            // `f32::max` passes over a NaN, so the bound is checked on every speed.
             let fastest = fire.sim.velocities().fold(0.0, |m: f32, v| m.max(v.abs()));
-            assert!(fastest < 30.0, "{fastest} m/s");
+            assert!(
+                fire.sim.velocities().all(|v| v.abs() < 30.0),
+                "{fastest} m/s, or not a number"
+            );
         }
     }
 }

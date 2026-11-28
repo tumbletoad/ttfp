@@ -223,8 +223,9 @@ fn new_wood_does_not_cut_a_flame() {
         ..held
     };
     // The same fire one frame after the spread steps up, and as it would have been.
+    // With this seed the new wood lands where a flame burns.
     let frame_after = |params: &Params| {
-        let mut fire = Fire::new(1);
+        let mut fire = Fire::new(2);
         let mut frame = Frame::new(120, 80);
         fire.render(&mut frame);
         burn(&mut fire, 5.0, &held);
@@ -252,12 +253,12 @@ fn wood_entering_the_flow_does_not_cut_a_flame() {
         spread: 0.7,
         ..held
     };
-    // With this seed the new log closes off a pocket of burning air when, a second
-    // after it is laid, it starts to block the flow.
+    // With this seed a flame still burns where the new log lies when, a second after
+    // it is laid, the log starts to block the flow.
     let mut fire = Fire::new(3);
     let mut frame = Frame::new(120, 80);
     fire.render(&mut frame);
-    burn(&mut fire, 10.0, &held);
+    burn(&mut fire, 6.0, &held);
     burn(&mut fire, 28.0 * FRAME, &wider);
     fire.render(&mut frame);
     for _ in 0..6 {
