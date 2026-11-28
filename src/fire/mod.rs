@@ -443,7 +443,7 @@ mod tests {
 
     /// The flame in the cells new wood will fill dies down before the wood enters
     /// the flow, so the wood does not cut it off. Fed by its neighbors, that flame
-    /// grows over the second without the quench.
+    /// holds or grows over the second without the quench.
     #[test]
     fn new_wood_puts_out_the_flame_where_it_will_lie() {
         let held = Params {
@@ -469,8 +469,8 @@ mod tests {
         let at_entry = heat(&fire);
         assert!(at_laying > 0.0, "no flame where the new wood lies");
         assert!(
-            at_entry < at_laying,
-            "the flame grew where the wood enters the flow"
+            at_entry < 0.5 * at_laying,
+            "the flame where the wood enters the flow went from {at_laying} to {at_entry}"
         );
     }
 

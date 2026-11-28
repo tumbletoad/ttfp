@@ -270,22 +270,22 @@ fn the_fire_grows_into_a_wider_spread() {
 /// Height above the bed up to which the wood and the roots of its flames reach, meters.
 const WOOD: f32 = 0.15;
 /// Pixels that make a patch of flame, not a stray tip or two.
-const PATCH: usize = 5;
+const PATCH: usize = 3;
 
 /// Whether wood cut a flame from one frame to the next: a patch of flame pixels,
-/// touching at sides or corners, lost most of their light at once, and the patch
-/// reaches down among the wood. What shows through a cut flame there is the wood and
-/// the embers, so the pixels dim rather than go black. A tip that tears off higher up
-/// may go out, and so may a stray pixel. A spark leaves its pixels as it flies, so the
-/// fires measured with this throw none.
+/// touching at sides or corners, went dark at once, and the patch reaches down among
+/// the wood. A tip that tears off higher up may go out, and so may a stray pixel. A
+/// spark leaves its pixels as it flies, so the fires measured with this throw none.
+/// Pixels that only dim cannot tell a cut from the fire's own motion at this size:
+/// the wood's entry into the flow is checked in the flow, by the crate's own tests.
 fn cuts_a_flame(fire: &Fire, before: &Frame, after: &Frame) -> bool {
     let (w, h) = (after.width(), after.height());
     let top = fire.extent().1.end + WOOD;
     let wood = ((1.0 - top / VIEW_HEIGHT) * h as f32) as usize;
-    let brightest = |p: &[u8; 3]| p.iter().copied().max().unwrap_or(0);
+    let lit = |p: &[u8; 3]| p.iter().max() > Some(&150);
     let pairs = before.pixels().iter().zip(after.pixels());
     let mut dark: Vec<bool> = pairs
-        .map(|(b, a)| brightest(b) > 150 && 3 * u16::from(brightest(a)) < u16::from(brightest(b)))
+        .map(|(b, a)| lit(b) && a.iter().max() < Some(&20))
         .collect();
     for first in 0..w * h {
         if !dark[first] {
