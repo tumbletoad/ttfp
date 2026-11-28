@@ -17,7 +17,7 @@ mod spectrum;
 use std::ops::Range;
 
 use crate::frame::Frame;
-use crate::params::{Fuel, Params};
+use crate::params::Params;
 use life::Life;
 use noise::Rng;
 use render::Renderer;
@@ -272,12 +272,7 @@ impl Fire {
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.life.fill_pinches(&mut self.sim, t);
             self.sim.step(&weather);
-            // A gas flame has no char to throw. Sparks already in the air fly on.
-            let sparks = match params.fuel {
-                Fuel::Wood => params.sparks,
-                Fuel::Gas => 0.0,
-            };
-            self.sparks.step(&self.sim, &self.fuel, sparks);
+            self.sparks.step(&self.sim, &self.fuel, params.sparks);
             if !self.fading.is_empty() {
                 self.faded += DT / LAYING;
                 if self.faded >= 1.0 {
@@ -539,22 +534,6 @@ mod tests {
         }
         assert!(!fire.unlaid, "the wider bed's wood did not enter the flow");
         assert!(fire.handover < 0.2, "the fuel handover jumped");
-    }
-
-    /// A gas flame throws no sparks, however many are asked for.
-    #[test]
-    fn gas_throws_no_sparks() {
-        let gas = Params {
-            fuel: Fuel::Gas,
-            sparks: 1.0,
-            ..Params::default()
-        };
-        let mut fire = Fire::new(1);
-        fire.render(&mut Frame::new(120, 80));
-        for _ in 0..120 {
-            fire.step(1.0 / 30.0, &gas);
-        }
-        assert_eq!(fire.sparks.count(), 0);
     }
 
     /// The opening runs on the caller's clock: a fire stepped once a second has
