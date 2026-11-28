@@ -242,6 +242,11 @@ impl Sim {
     pub(crate) fn set_solid(&mut self, solid: &[bool]) {
         let (nx, ny) = (self.nx, self.ny);
         let sealed = sealed(nx, ny, solid);
+        let same = self
+            .air
+            .iter()
+            .zip(&sealed)
+            .all(|(&air, &s)| s == (air == 0.0));
         let open = |i: usize, j: usize| if sealed[j * nx + i] { 0.0 } else { 1.0 };
         for j in 0..ny {
             for i in 0..=nx {
@@ -287,7 +292,13 @@ impl Sim {
         }
         self.release.fill(0.0);
         self.embers.fill(0.0);
-        self.set_chimney(self.chimney, true);
+        if same && self.easing > 0 {
+            // The draft of the same wood still holds, so a change of the chimney under
+            // way goes on as it was.
+            self.open_top(self.opened);
+        } else {
+            self.set_chimney(self.chimney, true);
+        }
     }
 
     /// Lets the chimney draw through a throat as wide as `chimney` asks, 0 to 1. The
@@ -908,6 +919,44 @@ mod tests {
                 "the draft is {now} m/s, not {aim}"
             );
         }
+    }
+
+    /// Laying the same wood again, as narrowing the spread does while the old logs
+    /// still lie, leaves a chimney change under way to ease on.
+    #[test]
+    fn the_same_wood_keeps_a_chimney_change_easing() {
+        let (nx, ny) = (64, 48);
+        let still = Weather {
+            release: 0.0,
+            wind: [0.0; 2],
+            unrest: 0.0,
+        };
+        let mut sim = Sim::new(nx, ny, 0.8 / ny as f32, 1.0);
+        sim.set_chimney(1.0, true);
+        let beside = (0.3, 0.78);
+        let start = sim.velocity(beside.0, beside.1)[1];
+        sim.set_chimney(0.0, false);
+        sim.step(&still);
+        sim.set_solid(&vec![false; nx * ny]);
+        let after = sim.velocity(beside.0, beside.1)[1];
+        assert!(
+            after > 0.9 * start,
+            "the draft beside the throat fell from {start} to {after} m/s at once"
+        );
+        let top = &sim.open_v[ny * nx..];
+        let i = ((beside.0 / sim.h) + 0.5 * nx as f32) as usize;
+        assert_eq!(
+            top[i], 1.0,
+            "the top beside the throat closed before its draft eased"
+        );
+        for _ in 0..DRAFT_EASE {
+            sim.step(&still);
+        }
+        assert_eq!(
+            sim.open_v[ny * nx + i],
+            0.0,
+            "the top beside the throat never closed"
+        );
     }
 
     /// Air that a log traps against a side wall has no way out to the chimney, like
