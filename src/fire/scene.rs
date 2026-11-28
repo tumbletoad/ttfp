@@ -98,7 +98,7 @@ const WALL_LIGHT: f32 = 0.8;
 const LOG_FAR_LIGHT: f32 = 0.4;
 
 /// What one pixel of the hearth shows, before the flames.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Surface {
     /// Reflectance, linear sRGB.
     pub(crate) albedo: [f32; 3],

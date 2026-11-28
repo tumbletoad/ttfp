@@ -280,6 +280,52 @@ fn dropped_wood_does_not_cut_a_flame() {
     }
 }
 
+/// Pixels of `after` that differ from `before` by a clear step in some channel.
+fn jumped(before: &Frame, after: &Frame) -> usize {
+    let pairs = before.pixels().iter().zip(after.pixels());
+    pairs
+        .filter(|(a, b)| a.iter().zip(b.iter()).any(|(&x, &y)| x.abs_diff(y) >= 32))
+        .count()
+}
+
+/// A second spread change that comes while the first still fades, the same way or
+/// back, changes nothing in the picture at once and cuts no flame after.
+#[test]
+fn spread_changes_mid_fade_do_not_jump() {
+    let at = |spread| Params {
+        spread,
+        ..Params::default()
+    };
+    for (first, second) in [(0.6, 0.5), (0.5, 0.6), (0.6, 0.8)] {
+        let mut fire = Fire::new(2);
+        let mut frame = Frame::new(120, 80);
+        fire.render(&mut frame);
+        burn(&mut fire, 10.0, &at(0.7));
+        // The fire draws back at 0.15 spread per second, then the bed fades. The
+        // second change comes a third of the way into that fade.
+        burn(&mut fire, (0.7 - first) / 0.15 + 0.33, &at(first));
+        fire.render(&mut frame);
+        let before = frame.clone();
+        fire.step(0.0, &at(second));
+        fire.render(&mut frame);
+        assert_eq!(
+            jumped(&before, &frame),
+            0,
+            "{first} then {second}: the hearth jumped"
+        );
+        for _ in 0..45 {
+            let before = frame.clone();
+            fire.step(FRAME, &at(second));
+            fire.render(&mut frame);
+            assert_eq!(
+                cut(&before, &frame),
+                0,
+                "{first} then {second}: pixels of flame gone dark in one frame"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_spread_change_right_after_a_resize_keeps_burning() {
     let mut fire = Fire::new(2);
