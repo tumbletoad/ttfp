@@ -30,6 +30,7 @@ Keys while it burns:
   C, c            wider or narrower chimney
   S, s            more or fewer sparks
   f               wood or gas
+  r               a fresh fire with random settings
   ?, h            show or hide the keys
   q, Esc, Ctrl+C  put the fire out
 ";

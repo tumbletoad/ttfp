@@ -14,7 +14,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2d. CI | done | #5 |
 | 2e. Framing | done | #13 |
 | 2f. Chimney | done | #12 |
-| 2g. Restart and opening | not started | |
+| 2g. Restart and opening | done | #14 |
 | 3a. Look review | done | #9 |
 | 3b. Performance | not started | |
 | 3c. Terminal coverage | not started | |

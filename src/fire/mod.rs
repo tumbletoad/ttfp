@@ -51,8 +51,17 @@ const MAX_CATCH_UP: f32 = 0.25;
 /// in one frame, and wood a narrower bed drops stays in the flow.
 const LAYING: f32 = 1.0;
 const LAYING_QUENCH: f32 = 12.0;
+/// A fresh fire opens: over its first this many seconds it catches from the middle of
+/// its bed outward and grows into its intensity, then holds both. The wood lies at the
+/// full width from the start, as in a hearth laid before it was lit.
+pub const OPENING: f32 = 5.0;
+/// How far from the middle a fresh fire burns at first, meters, and the share of its
+/// intensity it starts with.
+const FIRST_REACH: f32 = 0.15;
+const FIRST_INTENSITY: f32 = 0.5;
 
 /// A burning fire. The same seed, sizes, parameters, and calls give the same frames.
+/// A new one opens, see `OPENING`.
 pub struct Fire {
     life: Life,
     /// Key of the hearth's layout, the same at every frame size.
@@ -90,6 +99,10 @@ pub struct Fire {
     blended: Vec<Surface>,
     steps: u64,
     pending: f32,
+    /// Seconds the caller has stepped the fire through since it was lit, all of them:
+    /// the opening runs on the viewer's clock, also when a slow frame rate leaves
+    /// the solver behind.
+    age: f32,
 }
 
 impl Fire {
@@ -126,6 +139,7 @@ impl Fire {
             blended: Vec::new(),
             steps: 0,
             pending: 0.0,
+            age: 0.0,
         };
         fire.settle(false);
         fire
@@ -236,13 +250,19 @@ impl Fire {
             let chimney = params.chimney.clamp(0.0, 1.0);
             self.sim.set_chimney(chimney, self.steps == 0);
         }
+        self.age += dt.max(0.0);
         self.pending = (self.pending + dt.max(0.0)).min(MAX_CATCH_UP);
         while self.pending >= DT {
             self.pending -= DT;
             let t = self.steps as f64 * f64::from(DT);
-            let weather = self.life.weather(t, params);
+            let opened = self.opened();
+            let opening = Params {
+                intensity: params.intensity * (FIRST_INTENSITY + (1.0 - FIRST_INTENSITY) * opened),
+                ..*params
+            };
+            let weather = self.life.weather(t, &opening);
             self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
-            let reach = self.scene.reach(self.spread);
+            let reach = self.reach();
             self.handover = (self.handover + DT / LAYING).min(1.0);
             let air = &self.sim.air;
             blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
@@ -293,7 +313,7 @@ impl Fire {
         }
         self.fit(w, h);
         let t = self.steps as f64 * f64::from(DT);
-        let reach = self.scene.reach(self.spread);
+        let reach = self.reach();
         self.scene
             .ember_temps(t, self.unrest, reach, &mut self.embers);
         let hearth = if self.blend_hearth() {
@@ -303,6 +323,20 @@ impl Fire {
         };
         self.renderer
             .render(&self.sim, hearth, &self.embers, &self.sparks, frame);
+    }
+
+    /// How far the opening has come: 0 at the first step, 1 from its end on. It eases
+    /// in and out, so the fire neither starts nor stops growing with a jolt.
+    fn opened(&self) -> f32 {
+        scene::smooth(self.age / OPENING)
+    }
+
+    /// How far from the middle the fire burns now, meters: as far as it has spread,
+    /// once it has caught across its bed.
+    fn reach(&self) -> f32 {
+        let full = self.scene.reach(self.spread);
+        let first = FIRST_REACH.min(full);
+        first + (full - first) * self.opened()
     }
 
     /// Blends the hearth the picture fades from into the current layout, if it is
@@ -324,7 +358,7 @@ impl Fire {
     pub fn extent(&self) -> (f32, Range<f32>) {
         let (w, h) = self.scene.size();
         let half = 0.5 * w as f32 * VIEW_HEIGHT / h as f32;
-        let reach = self.scene.reach(self.spread).min(half);
+        let reach = self.reach().min(half);
         (reach, scene::BED_BOTTOM..scene::BED_TOP)
     }
 
@@ -521,6 +555,23 @@ mod tests {
             fire.step(1.0 / 30.0, &gas);
         }
         assert_eq!(fire.sparks.count(), 0);
+    }
+
+    /// The opening runs on the caller's clock: a fire stepped once a second has
+    /// opened after five seconds, though the solver caught up on less of them.
+    #[test]
+    fn a_slow_frame_rate_opens_on_time() {
+        let params = Params {
+            spread: 0.6,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(23);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..OPENING as usize {
+            fire.step(1.0, &params);
+        }
+        assert_eq!(fire.opened(), 1.0);
+        assert_eq!(fire.reach(), fire.scene.reach(fire.spread));
     }
 
     /// Over a long burn at the corners of the controls, every field stays a real
