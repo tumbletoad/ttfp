@@ -22,12 +22,12 @@ So the engineering goes into a cache-friendly solver, vectorizable inner loops, 
 
 ### Pipeline
 
-1. **Simulate.** A 2D grid fluid solver with buoyancy, vorticity confinement, and a combustion model: fuel and heat are released at the fuel bed, burn, rise, cool, and leave soot. The solver runs at a fixed time step on its own grid, sized from the window and capped.
-2. **Render.** Temperature and soot become light: blackbody emission in linear HDR, glow (bloom), light on the scene, a filmic tone map, then sRGB with dithering. The result is a `Frame` of sRGB pixels at the resolution of the cell grid.
-3. **Encode.** Pixels become cells. The default glyph is the upper half block `▀`, which gives two pixels per cell, each in any 24-bit color. The encoder keeps the last frame, sends only cells that changed visibly, and reuses color state between neighbors.
-4. **Present.** Alternate screen, hidden cursor, synchronized output (mode 2026) where supported, 24-bit color with a 256-color fallback. The terminal is restored on every exit path.
+1. **Simulate.** A 2D grid fluid solver with buoyancy, vorticity confinement, and a combustion model: fuel and heat are released at the fuel bed, burn, rise, cool, and leave soot. The solver works in metres and seconds, in real time. The window height is a fixed physical height of about 0.9 m, and fuel is given per metre of fuel bed, so a wider window gets a wider fire with the same flame height. Burning gas expands (a divergence source in the pressure solve), and a weak drag on the large scales keeps a 2D flow from collecting into a few slow vortices. Randomness goes into the flow and the fuel supply, never onto the temperature. The solver runs at a fixed time step on its own grid, sized from the window and capped.
+2. **Render.** Temperature and soot become light: blackbody emission in linear HDR, glow (bloom), and light on the scene. Then a partial white balance that maps a warm white of about 4500 K to the display white, a filmic tone map per channel, a blend of the hottest highlights toward white so the flame core reads yellow-white, and sRGB with dithering. The result is a `Frame` of sRGB pixels at the resolution of the cell grid.
+3. **Encode.** Pixels become cells. The default glyph is the upper half block `▀`, which gives two pixels per cell, each in any 24-bit color. The encoder keeps the last frame, sends only cells that changed visibly, and reuses color state between neighbors. A later step adds one higher-resolution mode behind `--glyphs auto|half|sextant|octant`: octants (2 by 4 pixels per cell) or sextants (2 by 3), each with two colors per cell, only in terminals that draw those glyphs themselves. The fit splits a cell's pixels by luminance and also scores the half-block split, so it is never worse than the half block. The VS Code terminal stays on the half block, because its minimum contrast setting changes sextant colors. Quadrants, braille, and pixel protocols are out.
+4. **Present.** Alternate screen, hidden cursor, and synchronized output (mode 2026) around every frame, sent without detection because a terminal that does not know the mode ignores it. Color is 24-bit unless a flag, then `COLORTERM`, then a short list of known terminals says otherwise. The fallback is 256 colors with a fixed ordered dither. The terminal is restored on every exit path.
 
-`Frame` and `Params` in `src/frame.rs` and `src/params.rs` are the contract between the stages.
+`Frame` and `Params` in `src/frame.rs` and `src/params.rs` are the contract between the stages. With the higher-resolution glyph modes a frame has more pixels per cell, and sextant pixels are not square. The step that adds those modes also gives the frame its pixel aspect ratio, so the fire keeps its proportions.
 
 ### Pacing
 
@@ -55,7 +55,8 @@ Technical flags: `--fps`, `--seed`, and a quality setting for the simulation gri
 
 ### Verification
 
-- `examples/dump.rs` runs the fire without a terminal and writes PNG frames. Agents and people look at the frames.
+- `examples/dump.rs` runs the fire without a terminal and writes PNG frames. Agents and people look at the frames and hold them against the look checklist in `research/fire-look.md`.
+- The dump also prints physical measurements for tuning: the time-mean flame height, the puffing rate per tongue, and the solver's mean centreline speed and temperature at a few heights. They are references to tune against, not test thresholds.
 - Unit tests cover invariants: the solver stays finite and bounded, a seed repeats, the encoder's bytes decode back to the frame, and the terminal state is restored.
 - Budgets, as guidelines until measured on real use:
 
@@ -70,11 +71,13 @@ Technical flags: `--fps`, `--seed`, and a quality setting for the simulation gri
 
 Free and open source under MIT or Apache-2.0, at the user's choice.
 
-- GitHub Releases with prebuilt binaries for Windows, macOS, and Linux, built by one CI release pipeline.
-- crates.io as `ttfp`, so `cargo install ttfp` works.
-- Then a Homebrew tap and WinGet. Other channels follow demand.
+- One release pipeline built with `dist` (cargo-dist): a pushed tag builds every target, writes checksums and attestations, creates the GitHub Release, generates the shell and PowerShell install scripts, and updates the Homebrew tap.
+- Six targets: Windows, macOS, and Linux, each on x64 and arm64, with static musl builds on Linux.
+- Install lines at launch: the shell script, the PowerShell script, `brew install tumbletoad/tap/ttfp`, `cargo install ttfp` or `cargo binstall ttfp`, and WinGet.
+- crates.io: the owner publishes the first version by hand. From the next version on the pipeline publishes with trusted publishing, so no long-lived token exists.
+- No npm package. Scoop, the AUR, nixpkgs, and homebrew-core follow demand.
 
-The distribution research report settles the tooling and the order.
+`research/distribution.md` holds the evidence, the launch order, and the list of actions for the owner.
 
 ## Steps
 
@@ -95,12 +98,13 @@ Steps in one group can run in parallel. A later group builds on the earlier ones
 
 ### Group 3: fidelity and efficiency
 
-- **3a. Look review.** Compare frame dumps with the look research and tune the fire.
-- **3b. Performance.** Measure against the budgets and optimize the solver and the encoder.
-- **3c. Terminal coverage.** The 256-color fallback, tmux, small windows, and the higher-resolution glyph modes if the research supports them.
+- **3a. Look review.** Add the measurements to the dump, hold frame dumps against the look checklist, and tune the fire: physical units, expansion, drag, and the color pipeline as decided above.
+- **3b. Performance.** Measure against the budgets with the program's own frame stream: bytes per frame, its CPU use and the terminal's, and the displayed frame rate. Then optimize the solver and the encoder.
+- **3c. Terminal coverage.** The color detection order and the 256-color fallback, tmux, small windows, the terminal identity and cell size probe, and the octant and sextant glyph modes with the pixel aspect ratio.
 
 ### Group 4: release
 
-- **4a. Release pipeline.** Tagged builds, checksums, and attestations for all targets.
-- **4b. README.** A recording of the fire, install lines for each channel, and the controls.
-- **4c. First release.** The owner publishes: the crate name on crates.io is permanent.
+- **4a. Release pipeline.** `dist` with the six targets, checksums, attestations, the install scripts, and the tap, tested with a prerelease tag.
+- **4b. README.** A recording of the fire, install lines for each channel, and the controls. It lands before the first release, because crates.io keeps the README of each version.
+- **4c. First release.** The owner tags and publishes: the crate name on crates.io is permanent. Then the pipeline takes over crates.io, and WinGet follows the first accepted manifest.
+- **4d. Launch.** A short post on how the fire works, then Show HN and the Reddit communities, then the lists.
