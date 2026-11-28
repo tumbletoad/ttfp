@@ -8,8 +8,9 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. Each push to main has its own group and always finishes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 env:
