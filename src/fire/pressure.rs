@@ -313,6 +313,20 @@ impl Pressure {
         fine.clear_ghosts();
     }
 
+    /// Air that the last projection drew in from in front and behind into each cell,
+    /// per volume and second: the drop in pressure times the leak. Air pushed out is
+    /// negative.
+    pub(crate) fn drawn(&self, out: &mut [f32], h: f32) {
+        let fine = &self.levels[0];
+        for (j, row) in out.chunks_exact_mut(fine.nx).enumerate() {
+            for (i, drawn) in row.iter_mut().enumerate() {
+                let k = fine.at(i, j);
+                let open = if fine.diag[k] > 0.0 { 1.0 } else { 0.0 };
+                *drawn = -open * fine.leak * fine.q[k] / h;
+            }
+        }
+    }
+
     /// Largest divergence the last projection left, m/s.
     #[cfg(test)]
     pub(crate) fn max_residual(&mut self) -> f32 {

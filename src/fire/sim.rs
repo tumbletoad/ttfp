@@ -12,6 +12,7 @@
 use super::life::Weather;
 use super::pressure::{self, Pressure};
 use super::spectrum::MAX_TEMP;
+use std::ops::Range;
 
 /// Seconds per internal step. Fixed, so the fire does not depend on the frame rate.
 pub(crate) const DT: f32 = 1.0 / 60.0;
@@ -80,8 +81,16 @@ const DRAW: f32 = 0.5;
 const NARROWEST: f32 = 0.1;
 /// A change of the chimney reaches the draft over this long, seconds.
 const DRAFT_EASE: f32 = 1.0;
-/// V-cycles that solve the draft from nothing.
-const DRAFT_CYCLES: usize = 40;
+/// V-cycles that solve the draft from nothing, to within 0.1 mm/s.
+const DRAFT_CYCLES: usize = 10;
+/// At a throat as wide as the hearth, the chimney's stream brings the fire this many
+/// times the air that its broad suction draws in from in front and behind by
+/// itself, see `Sim::feed`.
+const FRONT_DRAW: f32 = 8.0;
+/// The stream follows the fire's suction averaged over about this far to either
+/// side, meters, and this long, seconds.
+const FRONT_SPAN: f32 = 0.2;
+const FRONT_TIME: f32 = 0.25;
 
 pub(crate) struct Sim {
     pub(crate) nx: usize,
@@ -128,6 +137,9 @@ pub(crate) struct Sim {
     drawing: [Vec<f32>; 2],
     chimney: f32,
     easing: f32,
+    /// Room air that the chimney's stream brings into each cell from in front, per
+    /// volume and second.
+    front: Vec<f32>,
     /// The draft and the gas's own flow together, laid out like `u` and `v`.
     moving: [Vec<f32>; 2],
     scratch_u: Vec<f32>,
@@ -141,8 +153,9 @@ impl Sim {
     pub(crate) fn new(nx: usize, ny: usize, h: f32, chimney: f32) -> Self {
         let cells = nx * ny;
         let open_u = vec![1.0; (nx + 1) * ny];
-        let mut open_v = vec![1.0; nx * (ny + 1)];
-        open_v[..nx].fill(0.0);
+        let mut open_v = vec![0.0; nx * (ny + 1)];
+        open_v[nx..ny * nx].fill(1.0);
+        open_v[ny * nx..][throat(nx, chimney)].fill(1.0);
         let pressure = Pressure::new(nx, ny, &open_u, &open_v, h, DEPTH);
         let faces = || [vec![0.0; (nx + 1) * ny], vec![0.0; nx * (ny + 1)]];
         Self {
@@ -168,6 +181,7 @@ impl Sim {
             drawing: faces(),
             chimney,
             easing: 0.0,
+            front: vec![0.0; cells],
             moving: faces(),
             scratch_u: vec![0.0; (nx + 1) * ny],
             scratch_v: vec![0.0; nx * (ny + 1)],
@@ -205,6 +219,7 @@ impl Sim {
                 next.fuel[k] = taps.of(&self.fuel);
                 next.soot[k] = taps.of(&self.soot);
                 next.burn[k] = taps.of(&self.burn);
+                next.front[k] = taps.of(&self.front);
             }
         }
         next
@@ -270,18 +285,28 @@ impl Sim {
         }
         self.release.fill(0.0);
         self.embers.fill(0.0);
-        self.pressure = Pressure::new(nx, ny, &self.open_u, &self.open_v, self.h, DEPTH);
         self.set_chimney(self.chimney, true);
     }
 
     /// Lets the chimney draw through a throat as wide as `chimney` asks, 0 to 1. The
-    /// draft changes over `DRAFT_EASE`, or `at_once`.
+    /// top of the picture is open over the throat and closed elsewhere, for the gas
+    /// as for the draft. The draft changes over `DRAFT_EASE`, or `at_once`.
     pub(crate) fn set_chimney(&mut self, chimney: f32, at_once: bool) {
         if chimney == self.chimney && !at_once {
             return;
         }
         self.chimney = chimney;
-        self.drawing = self.draw(chimney);
+        let (nx, ny) = (self.nx, self.ny);
+        let throat = throat(nx, chimney);
+        for (i, open) in self.open_v[ny * nx..].iter_mut().enumerate() {
+            *open = if throat.contains(&i) {
+                self.air[(ny - 1) * nx + i]
+            } else {
+                0.0
+            };
+        }
+        self.pressure = Pressure::new(nx, ny, &self.open_u, &self.open_v, self.h, DEPTH);
+        self.drawing = self.draw(throat);
         if at_once {
             self.draft.clone_from(&self.drawing);
             self.easing = 0.0;
@@ -290,19 +315,18 @@ impl Sim {
         }
     }
 
-    /// The draft of a chimney as wide as `chimney` asks: the flow of room air that
-    /// enters the hearth through its open front, most of it low down, goes around the
-    /// logs, and leaves through the throat at the top of the picture, evenly over its
-    /// width. Its speed there is `DRAW` on average over the width of the hearth.
-    fn draw(&self, chimney: f32) -> [Vec<f32>; 2] {
+    /// The draft of a chimney with this `throat`: the flow of room air that enters the
+    /// hearth through its open front, most of it low down, goes around the logs, and
+    /// leaves through the throat at the top of the picture, evenly over its width. Its
+    /// speed there is `DRAW` on average over the width of the hearth. Most of this air
+    /// passes the flames, in front of them and behind: a chimney draws far more air
+    /// than a fire burns. So it mixes into the gas only as the gas's own motion
+    /// entrains it, see `react`.
+    fn draw(&self, throat: Range<usize>) -> [Vec<f32>; 2] {
         let (nx, ny, h) = (self.nx, self.ny, self.h);
         let [mut u, mut v] = [vec![0.0; (nx + 1) * ny], vec![0.0; nx * (ny + 1)]];
-        let half = 0.5 * nx as f32 * (NARROWEST + (1.0 - NARROWEST) * chimney);
-        let throat = (0..nx).filter(|&i| (i as f32 + 0.5 - 0.5 * nx as f32).abs() <= half);
-        let width = throat.clone().count();
-        for i in throat {
-            v[ny * nx + i] = DRAW * nx as f32 / width as f32;
-        }
+        let width = throat.len();
+        v[ny * nx..][throat].fill(DRAW * nx as f32 / width as f32);
         // The draft passes no wall and no log: the hearth's walls at the sides, and
         // the top of the picture but for the throat, whose flow is set above.
         let mut open_u = self.open_u.clone();
@@ -364,6 +388,31 @@ impl Sim {
             &self.open_v,
             pressure::CYCLES,
         );
+        self.feed();
+    }
+
+    /// The chimney draws its stream of room air in through the open front of the
+    /// hearth. A throat as wide as the hearth draws it evenly across the bed, so the
+    /// stream meets the fire's broad draw from in front. A narrow one draws it in near
+    /// the middle, and the outer flames pull their air along the bed from the sides,
+    /// which leans them in. So the stream adds to the air that the gas's pressure
+    /// exchanges with the room in front and behind, up to `FRONT_DRAW` times as much
+    /// at the widest throat. It follows only the broad, slow part of that exchange:
+    /// each tongue's quick eddies draw their air from close by, as they puff.
+    fn feed(&mut self) {
+        let nx = self.nx;
+        let [drawn, across, sum] = &mut self.scratch;
+        self.pressure.drawn(drawn, self.h);
+        let reach = (FRONT_SPAN / self.h).round().max(1.0) as usize;
+        for _ in 0..2 {
+            smear_across(drawn, across, nx, reach);
+            smear_down(across, drawn, &mut sum[..nx], nx, reach);
+        }
+        let pull = FRONT_DRAW * self.chimney;
+        let share = DT / FRONT_TIME;
+        for ((front, &drawn), &air) in self.front.iter_mut().zip(&*drawn).zip(&self.air) {
+            *front += share * (pull * drawn * air - *front);
+        }
     }
 
     fn dims(&self) -> Dims {
@@ -487,7 +536,7 @@ impl Sim {
         );
         let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
         let (release, embers, air) = (&self.release[..n], &self.embers[..n], &self.air[..n]);
-        let speed = &self.scratch[0][..n];
+        let (speed, front) = (&self.scratch[0][..n], &self.front[..n]);
         for k in 0..n {
             let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
 
@@ -508,8 +557,13 @@ impl Sim {
             th += heated;
             let plume = th / (th + PLUME_HEAT);
             let entrained = ENTRAINMENT * speed[k];
+            // The chimney's stream adds its volume, and like all air from in front and
+            // behind, mixes in only as far as the gas's motion entrains it.
             swell[k] = air[k]
-                * (release[k] + EXPANSION * heated / (DT * (AMBIENT + th)) + entrained * plume);
+                * (release[k]
+                    + EXPANSION * heated / (DT * (AMBIENT + th))
+                    + entrained * plume
+                    + front[k]);
 
             let t = AMBIENT + th;
             let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
@@ -711,6 +765,55 @@ impl Dims {
         let (mx, my) = (x - 0.5 * c * u0, y - 0.5 * c * v0);
         let (u1, v1) = (self.u(u, mx, my), self.v(v, mx, my));
         (x - c * u1, y - c * v1)
+    }
+}
+
+/// The columns of the throat of a chimney as wide as `chimney` asks, 0 to 1, over
+/// the middle of `nx` columns: at least the middle two.
+fn throat(nx: usize, chimney: f32) -> Range<usize> {
+    let half = 0.5 * nx as f32 * (NARROWEST + (1.0 - NARROWEST) * chimney);
+    let first = (0.5 * nx as f32 - half - 0.5).ceil().max(0.0) as usize;
+    let first = first.min((nx / 2).saturating_sub(1));
+    first..nx - first
+}
+
+/// Averages each row of `width` values of `from` over the `reach` values to either
+/// side, or as many as there are, into `to`.
+fn smear_across(from: &[f32], to: &mut [f32], width: usize, reach: usize) {
+    for (from, to) in from.chunks_exact(width).zip(to.chunks_exact_mut(width)) {
+        let (mut sum, mut lo, mut hi) = (0.0, 0, 0);
+        for (i, to) in to.iter_mut().enumerate() {
+            while hi < (i + reach + 1).min(width) {
+                sum += from[hi];
+                hi += 1;
+            }
+            while lo < i.saturating_sub(reach) {
+                sum -= from[lo];
+                lo += 1;
+            }
+            *to = sum / (hi - lo) as f32;
+        }
+    }
+}
+
+/// Averages `from`, rows of `width` values, over the `reach` rows above and below,
+/// or as many as there are, into `to`, a whole row at a time. `sum` holds a row.
+fn smear_down(from: &[f32], to: &mut [f32], sum: &mut [f32], width: usize, reach: usize) {
+    let rows = from.len() / width;
+    let row = |j: usize| &from[j * width..(j + 1) * width];
+    sum.fill(0.0);
+    let (mut lo, mut hi) = (0, 0);
+    for (j, to) in to.chunks_exact_mut(width).enumerate() {
+        while hi < (j + reach + 1).min(rows) {
+            sum.iter_mut().zip(row(hi)).for_each(|(s, x)| *s += x);
+            hi += 1;
+        }
+        while lo < j.saturating_sub(reach) {
+            sum.iter_mut().zip(row(lo)).for_each(|(s, x)| *s -= x);
+            lo += 1;
+        }
+        let count = (hi - lo) as f32;
+        to.iter_mut().zip(&*sum).for_each(|(t, s)| *t = s / count);
     }
 }
 

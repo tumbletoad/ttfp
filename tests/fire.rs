@@ -1,6 +1,6 @@
 //! What the terminal half and the frame dumps rely on from the fire.
 
-use ttfp::fire::Fire;
+use ttfp::fire::{Fire, VIEW_HEIGHT};
 use ttfp::frame::Frame;
 use ttfp::params::Params;
 
@@ -179,7 +179,7 @@ fn a_wider_spread_burns_wider() {
         width_after(&mut fire, &mut frame, 5.0, &params)
     };
     let (narrow, wide) = (width(0.0), width(1.0));
-    assert!(narrow > 0.08, "a compact fire still burns: {narrow}");
+    assert!(narrow > 0.09, "a compact fire still burns: {narrow}");
     assert!(wide > 0.6, "a wide fire spans most of the window: {wide}");
     assert!(
         wide > 1.8 * narrow,
@@ -330,30 +330,34 @@ fn spread_changes_mid_fade_do_not_jump() {
     }
 }
 
-/// How fast the flames in the outer half of the fire move toward the middle, m/s,
-/// weighted by their light, over `seconds` of a fire at `params`.
-fn inward_flame_speed(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
+/// How far the light of the flames in the outer half of the fire, above their roots,
+/// lies from the middle, weighted by that light, as a share of the fire's reach, over
+/// `seconds` of a fire at `params`. Flames that lean in bring it closer.
+fn outer_flame_reach(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
     let (reach, bed) = fire.extent();
-    let (mut moving, mut light) = (0.0, 0.0);
+    let (mut far, mut light) = (0.0, 0.0);
     for _ in 0..(seconds / 0.1).round() as usize {
         burn(fire, 0.1, params);
-        for i in 0..40 {
-            let x = reach * (0.5 + (i % 20) as f32 / 40.0) * if i < 20 { -1.0 } else { 1.0 };
+        for i in 0..80 {
+            let x = reach * ((i as f32 + 0.5) / 40.0 - 1.0);
+            if x.abs() < 0.5 * reach {
+                continue;
+            }
             for j in 0..20 {
-                let gas = fire.gas(x, bed + 0.02 * j as f32);
-                moving -= x.signum() * gas.drift * gas.light;
+                let gas = fire.gas(x, bed + 0.1 + 0.02 * j as f32);
+                far += x.abs() * gas.light;
                 light += gas.light;
             }
         }
     }
-    moving / light.max(1e-9)
+    far / (reach * light.max(1e-9))
 }
 
-/// A narrow chimney draws the flames of the outer half of the fire toward the middle
-/// faster than a throat as wide as the hearth.
+/// A narrow chimney gathers the flames toward the middle, and a throat as wide as
+/// the hearth lets them stand where they burn.
 #[test]
-fn a_narrow_chimney_pulls_the_flames_together() {
-    let inward = |chimney: f32| {
+fn a_narrow_chimney_gathers_the_flames() {
+    let reach = |chimney: f32| {
         let params = Params {
             spread: 1.0,
             chimney,
@@ -362,16 +366,52 @@ fn a_narrow_chimney_pulls_the_flames_together() {
         let mut fire = Fire::new(4);
         fire.render(&mut Frame::new(160, 60));
         burn(&mut fire, 2.0, &params);
-        inward_flame_speed(&mut fire, 3.0, &params)
+        outer_flame_reach(&mut fire, 3.0, &params)
     };
-    let (narrow, wide) = (inward(0.0), inward(1.0));
+    let (narrow, wide) = (reach(0.0), reach(1.0));
     assert!(
-        narrow > wide + 0.1,
-        "chimney 0 gives {narrow} m/s toward the middle, chimney 1 gives {wide} m/s"
+        wide > narrow + 0.03,
+        "the flames' light lies {narrow} of the reach from the middle at chimney 0, {wide} at 1"
     );
 }
 
-/// A new chimney eases into the flow, so no flame goes dark in one frame.
+/// Hot gas leaves the top of the picture through the chimney's throat only: the
+/// rest of the top is closed.
+#[test]
+fn hot_gas_leaves_through_the_throat() {
+    let params = Params {
+        spread: 1.0,
+        chimney: 0.0,
+        ..Params::default()
+    };
+    let (width, height) = (160, 60);
+    let mut fire = Fire::new(2);
+    fire.render(&mut Frame::new(width, height));
+    burn(&mut fire, 2.0, &params);
+    // The narrowest throat spans a tenth of the width over the middle.
+    let half = 0.5 * VIEW_HEIGHT * width as f32 / height as f32;
+    let throat = 0.1 * half;
+    let (mut through, mut beside) = (0.0, 0.0);
+    for _ in 0..30 {
+        burn(&mut fire, 0.1, &params);
+        for i in 0..200 {
+            let x = half * ((i as f32 + 0.5) / 100.0 - 1.0);
+            let out = fire.gas(x, VIEW_HEIGHT).rise.max(0.0);
+            if x.abs() < 0.8 * throat {
+                through += out;
+            } else if x.abs() > 1.2 * throat {
+                beside += out;
+            }
+        }
+    }
+    assert!(through > 0.0, "nothing leaves through the throat");
+    assert!(
+        beside < 0.01 * through,
+        "{beside} leaves beside the throat, {through} through it"
+    );
+}
+
+/// A change of the chimney cuts no flame dark in one frame.
 #[test]
 fn a_chimney_change_does_not_cut_a_flame() {
     for (from, to) in [(0.8, 0.0), (0.0, 1.0)] {
