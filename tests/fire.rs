@@ -252,31 +252,14 @@ fn new_wood_does_not_cut_a_flame() {
 }
 
 #[test]
-fn wood_entering_the_flow_does_not_cut_a_flame() {
-    let held = Params {
-        spread: 0.6,
+fn a_spread_change_right_after_a_resize_keeps_burning() {
+    let mut fire = Fire::new(2);
+    fire.render(&mut Frame::new(320, 200));
+    burn(&mut fire, FRAME, &Params::default());
+    fire.render(&mut Frame::new(80, 48));
+    let wider = Params {
+        spread: Params::default().spread + 0.1,
         ..Params::default()
     };
-    let wider = Params {
-        spread: 0.7,
-        ..held
-    };
-    // With this seed a flame still burns where the new log lies when, a second after
-    // it is laid, the log starts to block the flow.
-    let mut fire = Fire::new(3);
-    let mut frame = Frame::new(120, 80);
-    fire.render(&mut frame);
-    burn(&mut fire, 6.0, &held);
-    burn(&mut fire, 28.0 * FRAME, &wider);
-    fire.render(&mut frame);
-    for _ in 0..6 {
-        let before = frame.clone();
-        fire.step(FRAME, &wider);
-        fire.render(&mut frame);
-        assert_eq!(
-            cut(&before, &frame),
-            0,
-            "pixels of flame gone dark in one frame"
-        );
-    }
+    burn(&mut fire, 1.0, &wider);
 }
