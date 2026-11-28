@@ -174,6 +174,8 @@ const TONGUE: f32 = 0.05;
 const PUFF_BAND: (f32, f32) = (1.0, 8.0);
 const PUFF_STEP: f32 = 0.1;
 const PUFF_FRAMES: usize = 300;
+/// Real tongues of flame puff at about this many hertz.
+const PUFF_TYPICAL: (f32, f32) = (2.0, 5.0);
 /// Heights above the bed where the centreline is measured, meters.
 const HEIGHTS: [f32; 3] = [0.1, 0.25, 0.5];
 /// Heights above the bed where the air along the bed is measured, meters.
@@ -337,13 +339,20 @@ impl Meter {
             .collect();
         let swings: Vec<f32> = signals.iter().filter_map(|s| variation(s)).collect();
         if !peaks.is_empty() {
+            let typical = peaks
+                .iter()
+                .filter(|&&f| (PUFF_TYPICAL.0..=PUFF_TYPICAL.1).contains(&f))
+                .count();
             println!(
-                "  puffing of {} tongues {:.0} cm wide: median {:.1} Hz, quartiles {:.1} to {:.1} Hz",
+                "  puffing of {} tongues {:.0} cm wide: median {:.1} Hz, quartiles {:.1} to {:.1} Hz; {:.0}% within {:.0} to {:.0} Hz",
                 peaks.len(),
                 TONGUE * 100.0,
                 peaks[peaks.len() / 2],
                 peaks[peaks.len() / 4],
                 peaks[3 * peaks.len() / 4],
+                100.0 * typical as f32 / peaks.len() as f32,
+                PUFF_TYPICAL.0,
+                PUFF_TYPICAL.1,
             );
         }
         println!(
@@ -596,7 +605,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--then-spread" => o.then_spread = Some(number(&flag, &value()?)?),
             "--draft" => o.params.draft = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
-            "--chimney" => o.params.chimney = number(&flag, &value()?)?,
+            "--chimney" => o.params.chimney = fraction(&flag, &value()?)?,
             "--out" => o.out = PathBuf::from(value()?),
             "--zoom" => o.zoom = number(&flag, &value()?)?,
             _ => return Err(format!("unknown option {flag}")),
@@ -611,6 +620,16 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
 fn number<T: std::str::FromStr>(flag: &str, text: &str) -> Result<T, String> {
     text.parse()
         .map_err(|_| format!("{flag}: not a number: {text}"))
+}
+
+/// A number from 0 to 1, as the application takes it.
+fn fraction(flag: &str, text: &str) -> Result<f32, String> {
+    let x: f32 = number(flag, text)?;
+    if (0.0..=1.0).contains(&x) {
+        Ok(x)
+    } else {
+        Err(format!("{flag}: expected a number from 0 to 1, got {text}"))
+    }
 }
 
 /// The frame's pixels as RGB bytes, each pixel repeated `zoom` times along each axis.
