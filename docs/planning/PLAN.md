@@ -55,7 +55,7 @@ Six parameters, each one a physical input to the simulation. Flags set the start
 
 Technical flags: `--fps`, `--seed`, and a quality setting for the simulation grid.
 
-`r` lights a fresh fire: a new seed and random values for every parameter except `spread`, which stays at its full width. A fresh fire, at start or after `r`, opens over its first five seconds: the fire starts narrower and lower and grows into its `spread` and `intensity`, then holds them. The opening shapes the fire's inputs, not the settings, so the help shows the values the fire grows to.
+`r` lights a fresh fire: a new seed and random values, in tenths, for every parameter except `spread`, which keeps its value, the full width by default. `intensity` is drawn from 0.2 up, so every fresh fire has flames. The other knobs span their whole range, and the fuel is wood or gas at even odds. A fresh fire, at start or after `r`, opens over its first five seconds. The wood lies at its full spread from the start, the flames catch from the middle outward across it, and the intensity rises from half its value. Both follow an eased curve and then hold. The opening shapes the fire's inputs, not the settings, so the help shows the values the fire grows to, and a key pressed during the opening changes what it grows to.
 
 ### Verification
 

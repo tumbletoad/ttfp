@@ -1,11 +1,10 @@
-use std::hash::{BuildHasher, RandomState};
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use ttfp::fire::Fire;
 use ttfp::frame::Frame;
-use ttfp::term::{self, Encoder, Terminal};
+use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Action, Controls};
 
@@ -58,12 +57,10 @@ fn main() -> ExitCode {
 /// Runs the fire until a key, a signal or `--frames` ends it. Frames come at a fixed
 /// pace. A frame that is late is not made up, so a slow terminal gets fewer frames.
 fn run(options: &args::Options) -> io::Result<()> {
-    let seed = options
-        .seed
-        .unwrap_or_else(|| RandomState::new().hash_one(Instant::now()));
+    let seed = options.seed.unwrap_or_else(controls::random);
+    let mut controls = Controls::new(options.params, seed);
     let mut terminal = Terminal::enter()?;
     let mut fire = Fire::new(seed);
-    let mut controls = Controls::new(options.params);
     let mut frame = Frame::new(0, 0);
     let mut encoder = Encoder::new();
     let mut bytes = Vec::new();
@@ -77,10 +74,12 @@ fn run(options: &args::Options) -> io::Result<()> {
         terminal.wait(next, &mut keys)?;
         let now = Instant::now();
         for key in keys.drain(..) {
-            match controls::action(key) {
+            match press(key, &mut controls, &mut fire, now) {
                 Some(Action::Quit) => return Ok(()),
-                Some(action) => controls.apply(action, now),
-                None => {}
+                // A fresh fire's clock starts at the key, so it opens over the five
+                // seconds that follow.
+                Some(Action::Relight) => last = now,
+                _ => {}
             }
         }
         if term::interrupted().is_some() {
@@ -107,5 +106,49 @@ fn run(options: &args::Options) -> io::Result<()> {
             return Ok(());
         }
         next = (next + period).max(Instant::now());
+    }
+}
+
+/// Acts on one key: `r` lights a fresh fire, which opens anew, and other keys change
+/// the controls. Returns what the key asked for, if anything.
+fn press(key: Key, controls: &mut Controls, fire: &mut Fire, now: Instant) -> Option<Action> {
+    let action = controls::action(key)?;
+    match action {
+        Action::Quit => {}
+        Action::Relight => {
+            controls.apply(action, now);
+            *fire = Fire::new(controls.seed);
+        }
+        _ => controls.apply(action, now),
+    }
+    Some(action)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ttfp::fire::OPENING;
+    use ttfp::params::Params;
+
+    /// `r` puts out the burning fire and lights a fresh one from a new seed, which
+    /// opens again from the middle of its bed.
+    #[test]
+    fn r_lights_a_fresh_fire() {
+        let now = Instant::now();
+        let mut controls = Controls::new(Params::default(), 7);
+        let mut fire = Fire::new(controls.seed);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..(OPENING as usize + 1) * 30 {
+            fire.step(1.0 / 30.0, &controls.params);
+        }
+        let open = fire.extent().0;
+        let action = press(Key::Char('r'), &mut controls, &mut fire, now);
+        assert_eq!(action, Some(Action::Relight));
+        assert_ne!(controls.seed, 7, "the seed did not change");
+        let fresh = fire.extent().0;
+        assert!(
+            fresh < 0.5 * open,
+            "the fire burns {fresh} m from the middle after r, {open} m before"
+        );
     }
 }
