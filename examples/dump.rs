@@ -110,9 +110,7 @@ fn run(o: &Options) -> io::Result<()> {
     let (reach, bed) = fire.extent();
     let mut ending = Fire::new(o.seed);
     ending.render(&mut Frame::new(o.width, o.height));
-    for _ in 0..=(OPENING / FRAME_SECONDS).round() as usize {
-        ending.step(FRAME_SECONDS, &params);
-    }
+    ending.step(OPENING, &params);
     let mut meter = Meter::new(reach.max(ending.extent().0), bed);
     for n in 0..steps {
         let start = Instant::now();

@@ -74,8 +74,12 @@ fn run(options: &args::Options) -> io::Result<()> {
         terminal.wait(next, &mut keys)?;
         let now = Instant::now();
         for key in keys.drain(..) {
-            if press(key, &mut controls, &mut fire, now) {
-                return Ok(());
+            match press(key, &mut controls, &mut fire, now) {
+                Some(Action::Quit) => return Ok(()),
+                // A fresh fire's clock starts at the key, so it opens over the five
+                // seconds that follow.
+                Some(Action::Relight) => last = now,
+                _ => {}
             }
         }
         if term::interrupted().is_some() {
@@ -106,18 +110,18 @@ fn run(options: &args::Options) -> io::Result<()> {
 }
 
 /// Acts on one key: `r` lights a fresh fire, which opens anew, and other keys change
-/// the controls. Says whether the key quits.
-fn press(key: Key, controls: &mut Controls, fire: &mut Fire, now: Instant) -> bool {
-    match controls::action(key) {
-        Some(Action::Quit) => return true,
-        Some(Action::Relight) => {
-            controls.apply(Action::Relight, now);
+/// the controls. Returns what the key asked for, if anything.
+fn press(key: Key, controls: &mut Controls, fire: &mut Fire, now: Instant) -> Option<Action> {
+    let action = controls::action(key)?;
+    match action {
+        Action::Quit => {}
+        Action::Relight => {
+            controls.apply(action, now);
             *fire = Fire::new(controls.seed);
         }
-        Some(action) => controls.apply(action, now),
-        None => {}
+        _ => controls.apply(action, now),
     }
-    false
+    Some(action)
 }
 
 #[cfg(test)]
@@ -138,7 +142,8 @@ mod tests {
             fire.step(1.0 / 30.0, &controls.params);
         }
         let open = fire.extent().0;
-        assert!(!press(Key::Char('r'), &mut controls, &mut fire, now));
+        let action = press(Key::Char('r'), &mut controls, &mut fire, now);
+        assert_eq!(action, Some(Action::Relight));
         assert_ne!(controls.seed, 7, "the seed did not change");
         let fresh = fire.extent().0;
         assert!(
