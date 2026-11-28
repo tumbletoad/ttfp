@@ -10,9 +10,9 @@ It is made for a cold evening and for the Christmas days. A terminal window in t
 
 ## What you see
 
-A dark hearth. A few charred logs lie on a bed of embers at the bottom of the window. Flames rise from between the logs and fill the middle of the window. Above the flames there is darkness, and now and then a spark.
+A dark hearth. Charred logs lie across a wide bed of embers at the bottom of the window. Flames rise from many places along the bed: the gaps between the logs, the log ends, and the hottest embers. Together they spread across most of the window's width. There is no single central flame. Above the flames there is darkness, and now and then a spark.
 
-**The flames.** They are brightest low down, where they leave the wood, in a yellow that is almost white. Higher up they turn orange, then a deep red where they thin out. The tips tear off, drift up, and vanish. Flames are partly transparent. You see the logs and the dark through the thin parts. Close to the wood there is sometimes a thin blue edge.
+**The flames.** Each source burns as its own group of tongues. Neighbouring tongues lean together, merge for a moment, and part again, and the sources take turns being the tallest. They are brightest low down, where they leave the wood, in a yellow that is almost white. Higher up they turn orange, then a deep red where they thin out. The tips tear off, drift up, and vanish. Flames are partly transparent. You see the logs and the dark through the thin parts. Close to the wood there is sometimes a thin blue edge.
 
 **The embers.** They glow orange and red under a crust of dark ash. Bright veins run through the cracks. The glow breathes slowly with the draft, brighter when the fire pulls air and dimmer when it rests.
 
@@ -40,7 +40,7 @@ The motion is calm. This is a fire in a hearth, not an explosion and not a candl
 
 **It fits any window.** The fire uses every character cell of the window and follows each resize at once. In a small pane it is a single flame on a few embers. In a full-screen window it is a wide hearth with more logs. The flames keep their natural proportions. A wider window gets a wider fire, never a stretched one.
 
-**A few controls that matter.** You can change how much fire there is, how restless the air is, how many sparks fly, and whether it burns wood or gas. Each control changes the physics, so every setting still looks like a real fire. The defaults are the fire most people want.
+**A few controls that matter.** You can change how much fire there is, how wide it spreads, how restless the air is, how many sparks fly, and whether it burns wood or gas. Each control changes the physics, so every setting still looks like a real fire. The defaults are the fire most people want.
 
 **Light on the machine.** One small file with nothing to install beside it. It starts at once and uses little of one processor core. A fireplace that makes the laptop fan spin has failed.
 
