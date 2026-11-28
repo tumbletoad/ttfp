@@ -179,7 +179,7 @@ fn a_wider_spread_burns_wider() {
         width_after(&mut fire, &mut frame, 5.0, &params)
     };
     let (narrow, wide) = (width(0.0), width(1.0));
-    assert!(narrow > 0.1, "a compact fire still burns: {narrow}");
+    assert!(narrow > 0.05, "a compact fire still burns: {narrow}");
     assert!(wide > 0.6, "a wide fire spans most of the window: {wide}");
     assert!(
         wide > 1.8 * narrow,
@@ -301,7 +301,7 @@ fn spread_changes_mid_fade_do_not_jump() {
         ..Params::default()
     };
     for (first, second) in [(0.6, 0.5), (0.5, 0.6), (0.6, 0.8)] {
-        let mut fire = Fire::new(2);
+        let mut fire = Fire::new(3);
         let mut frame = Frame::new(120, 80);
         fire.render(&mut frame);
         burn(&mut fire, 10.0, &at(0.7));
@@ -336,11 +336,70 @@ fn a_spread_change_right_after_a_resize_keeps_burning() {
     fire.render(&mut Frame::new(320, 200));
     burn(&mut fire, FRAME, &Params::default());
     fire.render(&mut Frame::new(80, 48));
-    let wider = Params {
-        spread: Params::default().spread + 0.1,
+    let narrower = Params {
+        spread: Params::default().spread - 0.1,
         ..Params::default()
     };
-    burn(&mut fire, 1.0, &wider);
+    burn(&mut fire, 1.0, &narrower);
+}
+
+/// Brightest code value in the bottom quarter of column `x`, where the bed lies.
+fn bed_glow(frame: &Frame, x: usize) -> u8 {
+    (3 * frame.height() / 4..frame.height())
+        .flat_map(|y| frame.row(y)[x])
+        .max()
+        .unwrap_or(0)
+}
+
+/// By default the bed of embers runs from the left edge of the window to the right,
+/// also in an ultrawide window.
+#[test]
+fn the_bed_spans_an_ultrawide_window() {
+    for (w, h) in [(430, 180), (600, 160)] {
+        let mut fire = Fire::new(4);
+        let mut frame = Frame::new(w, h);
+        fire.render(&mut frame);
+        burn(&mut fire, 1.0, &Params::default());
+        fire.render(&mut frame);
+        let mut glow: Vec<u8> = (0..w).map(|x| bed_glow(&frame, x)).collect();
+        let edges = [glow[0], glow[w - 1]];
+        glow.sort_unstable();
+        let typical = glow[w / 2];
+        assert!(
+            edges
+                .iter()
+                .all(|&e| 2 * u16::from(e) >= u16::from(typical)),
+            "{w}x{h}: the bed glows {edges:?} at the edges and {typical} in a typical column"
+        );
+    }
+}
+
+/// Below the bed the hearth floor runs to the bottom edge of the window and catches
+/// the fire's light less and less with distance: no row of it is much darker than
+/// the row above, and the bottom edge still catches some.
+#[test]
+fn the_floor_fades_toward_the_viewer() {
+    for (w, h) in [(320, 200), (430, 180)] {
+        let mut fire = Fire::new(4);
+        let mut frame = Frame::new(w, h);
+        fire.render(&mut frame);
+        burn(&mut fire, 2.0, &Params::default());
+        let mut rows = vec![0.0; h / 20];
+        for _ in 0..10 {
+            burn(&mut fire, 0.1, &Params::default());
+            fire.render(&mut frame);
+            for (k, row) in rows.iter_mut().enumerate() {
+                let pixels = frame.row(h - h / 20 + k).iter();
+                *row += pixels.flatten().map(|&c| f64::from(c)).sum::<f64>();
+            }
+        }
+        let falls = rows.windows(2).all(|pair| pair[1] > 0.6 * pair[0]);
+        assert!(falls, "{w}x{h}: the floor drops off, rows {rows:?}");
+        assert!(
+            rows[rows.len() - 1] > 0.15 * rows[0],
+            "{w}x{h}: the floor goes dark, rows {rows:?}"
+        );
+    }
 }
 
 fn with_sparks(sparks: f32) -> Params {

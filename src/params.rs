@@ -11,7 +11,7 @@ pub struct Params {
     /// How much fuel burns: 0 is glowing embers, 1 is a roaring fire.
     pub intensity: f32,
     /// How wide the fire is: 0 is a compact fire of one or two logs in the middle, 1 is
-    /// a bed of embers and logs across nearly the full width.
+    /// a bed of embers and logs across the full width, on past the sides.
     pub spread: f32,
     /// How restless the air is: 0 is a still room, 1 is a gusty chimney.
     pub draft: f32,
@@ -24,7 +24,7 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             intensity: 0.6,
-            spread: 0.7,
+            spread: 1.0,
             draft: 0.3,
             sparks: 0.3,
             fuel: Fuel::Wood,
