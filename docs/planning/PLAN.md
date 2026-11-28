@@ -31,7 +31,7 @@ So the engineering goes into a cache-friendly solver, vectorizable inner loops, 
 
 ### Pacing
 
-- The simulation uses a fixed time step. The display runs at 30 frames per second by default, with a flag to change the cap.
+- The simulation uses a fixed time step. The display runs at 30 frames per second by default, with a flag and a setting to change the cap or lift it.
 - When the terminal cannot keep up, the program drops frames. It never queues them.
 - The whole grid is recomputed on resize. The fire keeps burning through a resize.
 
@@ -42,20 +42,23 @@ So the engineering goes into a cache-friendly solver, vectorizable inner loops, 
 
 ### Controls
 
-Six parameters, each one a physical input to the simulation. Flags set the start values and keys change them while the fire burns.
+Five parameters, each one a physical input to the simulation. The fire burns wood. Flags set the start values, and the settings change them while the fire burns.
 
 | Parameter | Meaning | Range |
 |---|---|---|
-| `intensity` | how much fuel burns: glowing embers to a roaring fire | 0 to 1 |
+| `intensity` | how much fuel burns: smouldering wood with a rare flame to a roaring fire | 0 to 1 |
 | `spread` | how wide the bed of embers and logs is: a compact fire of one or two logs to a bed across the window's full width, the default | 0 to 1 |
 | `draft` | how restless the air is: still room to gusty chimney | 0 to 1 |
 | `chimney` | how wide the opening is that draws the hot gas up: a narrow flue pulls the flames together toward the middle, a wide one lets each source rise on its own | 0 to 1 |
-| `sparks` | how many sparks fly | 0 to 1 |
-| `fuel` | wood logs or a gas burner | `wood`, `gas` |
+| `sparks` | how many sparks fly: none to a lively stream that stays calm to watch | 0 to 1 |
 
-Technical flags: `--fps`, `--seed`, and a quality setting for the simulation grid.
+Technical flags: `--fps`, `--seed`, `--bench`, `--meter`, and a quality setting for the simulation grid.
 
-`r` lights a fresh fire: a new seed and random values, in tenths, for every parameter except `spread`, which keeps its value, the full width by default. `intensity` is drawn from 0.2 up, so every fresh fire has flames. The other knobs span their whole range, and the fuel is wood or gas at even odds. A fresh fire, at start or after `r`, opens over its first five seconds. The wood lies at its full spread from the start, the flames catch from the middle outward across it, and the intensity rises from half its value. Both follow an eased curve and then hold. The opening shapes the fire's inputs, not the settings, so the help shows the values the fire grows to, and a key pressed during the opening changes what it grows to.
+A key opens the settings: a larger panel framed in a brick border, like a small fireplace, where the arrow keys pick a setting and change it. It holds the five parameters, the frame rate cap (30, 60, 120 or none, 30 by default) and the meter. Each change is saved at once to a plain `key = value` file in the platform's config folder, and the next run starts from it. Flags override the file for one run. The panel fades a few seconds after the last key.
+
+The meter is off by default. It draws red seven-segment digits on a dark LCD face in a corner of the picture, in one of two forms: the machine's power draw alone, which is the real heat the fireplace gives off, or the full meter with that power, the frame rate, the frame time, and the processor and graphics load. Each reading comes from the operating system or the GPU driver, loaded at run time with no new dependency. A reading the machine cannot give shows dashes, never an estimate.
+
+`r` lights a fresh fire: a new seed and random values, in tenths, for every parameter except `spread`, which keeps its value, the full width by default. `intensity` is drawn from 0.2 up, so every fresh fire has flames. The other knobs span their whole range. A fresh fire, at start or after `r`, opens. The wood lies at its full spread from the start and the flames catch from the middle outward across it: a short ease-in, about 70% of the spread by 1.5 s, and a long ease-out to all of it by about 4 s. The intensity lags behind. It starts at 0, smouldering wood, and reaches its value at about 8 s, with about 3 s of ease-in and 3 s of ease-out. Then both hold. The opening shapes the fire's inputs, not the settings, so the help shows the values the fire grows to, and a key pressed during the opening changes what it grows to.
 
 ### Verification
 
@@ -85,28 +88,37 @@ Free and open source under MIT or Apache-2.0, at the user's choice.
 
 ## Steps
 
-Steps in one group can run in parallel. A later group builds on the earlier ones.
+Steps in one group can run in parallel unless a step names one it comes after. A later group builds on the earlier ones.
 
 ### Group 1: the two halves
 
 - **1a. Terminal.** `src/term/` and `src/main.rs`: raw mode, alternate screen, size and resize, keys, the half-block encoder with frame diffing, pacing, and clean restore on Windows and Unix. Drives the stub fire.
 - **1b. Fire core.** `src/fire/`: the fluid solver, combustion, blackbody rendering with glow and tone map, and `examples/dump.rs` with the PNG writer. Flames on a plain fuel bed, no scene yet.
 - **1c. Research.** Reports in `docs/planning/research/`: terminal capabilities and glyph encodings, how a real hearth fire looks and how to reproduce it, and distribution.
+- **1d. Readings.** A report on what each operating system gives an unprivileged program without a new dependency: power draw of the processor, the graphics card and the whole machine, processor and graphics load, and on which hardware.
 
 ### Group 2: the hearth
 
 - **2a. Scene.** Logs, ember bed, hearth floor, and back wall. Logs are obstacles to the flow and sources of fuel. The fire lights the scene.
 - **2b. Sparks and slow life.** Sparks carried by the flow, log pops, and the slow drift of draft and fuel over minutes.
-- **2c. Controls.** Keys and flags for the four parameters, the gas burner, and the help overlay that fades.
+- **2c. Controls.** Keys and flags for the parameters, and the help overlay that fades.
 - **2d. CI.** Format, lint, test, and build on Windows, macOS, and Linux.
 - **2e. Framing.** The scene fills the window edge to edge: the bed at full spread spans the full width at any aspect ratio, the hearth floor glows toward the bottom edge and fades away from the fire, and no black band frames the picture.
 - **2f. Chimney.** The `chimney` parameter: the width of the flue that draws the hot gas, as a physical boundary of the flow, with its key and flag.
 - **2g. Restart and opening.** The `r` key with random settings, and the five-second opening of every fresh fire.
+- **2h. Wood only.** Remove the `fuel` parameter, its key, flag and setting. Sparks at 0 give the quiet fire gas gave.
+- **2i. Spark range.** The top of `sparks` becomes what about 0.75 gave before, and the range below scales with it.
+- **2j. Smouldering low end.** `intensity` 0 is wood that smoulders: glowing embers, charred logs, and now and then a small flame that rises and dies. The flames per metre of bed stay as they are, so a wider spread is more fire, as on a real hearth.
+- **2k. Opening curves.** The spread and intensity curves above. After 2j.
+- **2l. Settings.** The settings panel with its brick border, the config file, and the frame rate cap. After 2h.
+- **2m. Meter.** The meter in its two forms, after 1d and 2l.
 
 ### Group 3: fidelity and efficiency
 
 - **3a. Look review.** Add the measurements to the dump, hold frame dumps against the look checklist, and tune the fire: physical units, expansion, drag, and the color pipeline as decided above.
-- **3b. Performance.** Measure against the budgets with the program's own frame stream: bytes per frame, its CPU use and the terminal's, and the displayed frame rate. Then optimize the solver and the encoder.
+- **3b. Performance.** Measure with 3d against the budgets: bytes per frame, the program's CPU use and the terminal's, the displayed frame rate and its jitter, also on an ultrawide full-screen window. Find what limits each, then make the work cheaper rather than wider: the solver, the renderer and the encoder, and the fire and the terminal on their own threads so a slow write never stalls a step. After 3d.
+- **3d. Benchmark.** `--bench <profile>` runs a fixed fire, seed, settings and length in the current terminal, or headless, and prints one report: frame time percentiles, frame rate, jitter, the time in each stage, bytes per frame, the program's CPU use, and the machine, terminal and window size it ran on. Named profiles make runs comparable across machines and terminals.
+- **3e. Puffing from the flow.** The fire's front-to-back puffing comes out of the solver, not from an imposed 3 Hz clock. Prototype two or three ways to resolve it, such as a few cells of depth or side-view slices coupled to the front slice, and keep the one that holds the lean, the calm and the frame budget. After 3d.
 - **3c. Terminal coverage.** The color detection order and the 256-color fallback, tmux, small windows, the terminal identity and cell size probe, and the octant and sextant glyph modes with the pixel aspect ratio.
 
 ### Group 4: release

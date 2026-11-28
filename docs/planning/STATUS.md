@@ -8,6 +8,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 1a. Terminal | done | #4 |
 | 1b. Fire core | done | #6 |
 | 1c. Research | done | #1, #2, #3 |
+| 1d. Readings | not started | |
 | 2a. Scene | done | #8 |
 | 2b. Sparks and slow life | done | #11 |
 | 2c. Controls | done | #7 |
@@ -15,9 +16,17 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2e. Framing | done | #13 |
 | 2f. Chimney | done | #12 |
 | 2g. Restart and opening | done | #14 |
+| 2h. Wood only | not started | |
+| 2i. Spark range | not started | |
+| 2j. Smouldering low end | not started | |
+| 2k. Opening curves | not started | |
+| 2l. Settings | not started | |
+| 2m. Meter | not started | |
 | 3a. Look review | done | #9 |
 | 3b. Performance | not started | |
 | 3c. Terminal coverage | not started | |
+| 3d. Benchmark | not started | |
+| 3e. Puffing from the flow | not started | |
 | 4a. Release pipeline | not started | |
 | 4b. README | not started | |
 | 4c. First release | waits on the owner | |
