@@ -18,7 +18,7 @@ use crate::params::Params;
 use life::Life;
 use noise::Rng;
 use render::Renderer;
-use scene::{Scene, Source};
+use scene::{Scene, Source, Surface};
 use sim::{DT, Sim};
 
 /// Height of the hearth the frame shows, meters.
@@ -42,7 +42,8 @@ const GRID_STEP: usize = 16;
 const MAX_CATCH_UP: f32 = 0.25;
 /// Wood laid onto a wider bed enters the flow after this long, seconds. Meanwhile the
 /// flame where it will lie dies down, faster and faster, up to this rate per second,
-/// so the wood does not cut a burning flame in one frame.
+/// so the wood does not cut a burning flame in one frame. Wood a narrower bed drops
+/// fades from the picture over the same time, and then leaves the flow.
 const LAYING: f32 = 1.0;
 const LAYING_QUENCH: f32 = 12.0;
 
@@ -73,6 +74,11 @@ pub struct Fire {
     /// long ago it was laid, seconds.
     laying: Vec<usize>,
     laid_for: f32,
+    /// What the picture showed of the hearth when the bed last narrowed, and how far
+    /// it has faded to the narrower layout since, 0 to 1. Empty when nothing fades.
+    fading: Vec<Surface>,
+    faded: f32,
+    blended: Vec<Surface>,
     steps: u64,
     pending: f32,
 }
@@ -102,6 +108,9 @@ impl Fire {
             embers: Vec::new(),
             laying: Vec::new(),
             laid_for: 0.0,
+            fading: Vec::new(),
+            faded: 0.0,
+            blended: Vec::new(),
             steps: 0,
             pending: 0.0,
         };
@@ -124,6 +133,18 @@ impl Fire {
         self.fed = self.aim;
         let resized = self.scene.size() != (width, height);
         if resized || self.scene.spread() != spread {
+            // The wood a narrower bed drops fades out from what the picture shows now.
+            // Wood a wider bed adds is drawn at once, as is a new size.
+            self.fading = if !resized && spread < self.scene.spread() {
+                self.faded = 0.0;
+                if self.blend_hearth() {
+                    std::mem::take(&mut self.blended)
+                } else {
+                    self.scene.surfaces().to_vec()
+                }
+            } else {
+                Vec::new()
+            };
             self.scene = Scene::new(self.hearth, width, height, VIEW_HEIGHT, spread);
             moved = true;
         }
@@ -158,7 +179,8 @@ impl Fire {
             self.laying
                 .extend((0..solid.len()).filter(|&k| sealed[k] && sim.air[k] > 0.0));
         }
-        if self.laying.is_empty() {
+        // Wood a narrower bed drops stays in the flow while it fades from the picture.
+        if self.laying.is_empty() && (!gently || self.fading.is_empty()) {
             sim.set_solid(&solid);
         }
         // While the fire draws back, only the wood of the narrower layout gives fuel,
@@ -205,6 +227,13 @@ impl Fire {
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.sim.step(&weather);
+            if !self.fading.is_empty() {
+                self.faded += DT / LAYING;
+                if self.faded >= 1.0 {
+                    self.fading.clear();
+                    self.settle(false);
+                }
+            }
             if !self.laying.is_empty() {
                 self.laid_for += DT;
                 if self.laid_for >= LAYING {
@@ -230,8 +259,25 @@ impl Fire {
         let reach = self.scene.reach(self.spread);
         self.scene
             .ember_temps(t, self.unrest, reach, &mut self.embers);
-        self.renderer
-            .render(&self.sim, &self.scene, &self.embers, frame);
+        let hearth = if self.blend_hearth() {
+            &self.blended
+        } else {
+            self.scene.surfaces()
+        };
+        self.renderer.render(&self.sim, hearth, &self.embers, frame);
+    }
+
+    /// Blends the hearth the picture fades from into the current layout, if it is
+    /// fading, and says whether it did.
+    fn blend_hearth(&mut self) -> bool {
+        if self.fading.is_empty() {
+            return false;
+        }
+        let surfaces = self.fading.iter().zip(self.scene.surfaces());
+        self.blended.clear();
+        self.blended
+            .extend(surfaces.map(|(was, now)| was.mix(*now, self.faded)));
+        true
     }
 
     /// How far from the middle the fire burns now, meters, and the height of the top

@@ -252,6 +252,35 @@ fn new_wood_does_not_cut_a_flame() {
 }
 
 #[test]
+fn dropped_wood_does_not_cut_a_flame() {
+    let held = Params {
+        spread: 0.7,
+        ..Params::default()
+    };
+    let narrower = Params {
+        spread: 0.6,
+        ..held
+    };
+    // With this seed flames burn beside the end logs the narrower bed drops. The fire
+    // draws back for two thirds of a second, then the logs fade and leave the flow.
+    let mut fire = Fire::new(2);
+    let mut frame = Frame::new(120, 80);
+    fire.render(&mut frame);
+    burn(&mut fire, 10.0, &held);
+    fire.render(&mut frame);
+    for _ in 0..60 {
+        let before = frame.clone();
+        fire.step(FRAME, &narrower);
+        fire.render(&mut frame);
+        assert_eq!(
+            cut(&before, &frame),
+            0,
+            "pixels of flame gone dark in one frame"
+        );
+    }
+}
+
+#[test]
 fn a_spread_change_right_after_a_resize_keeps_burning() {
     let mut fire = Fire::new(2);
     fire.render(&mut Frame::new(320, 200));

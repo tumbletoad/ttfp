@@ -117,7 +117,7 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
-    fn mix(self, other: Surface, t: f32) -> Surface {
+    pub(crate) fn mix(self, other: Surface, t: f32) -> Surface {
         let lerp = |a: f32, b: f32| a + (b - a) * t;
         let lerp3 =
             |a: [f32; 3], b: [f32; 3]| [lerp(a[0], b[0]), lerp(a[1], b[1]), lerp(a[2], b[2])];
