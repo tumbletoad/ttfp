@@ -505,8 +505,8 @@ mod tests {
     fn no_place_maps_past_the_grid() {
         let sim = Sim::new(80, 48, 0.8 / 48.0);
         let (top, side) = (48.0 * sim.h, 40.0 * sim.h);
-        // The neighbouring floats on either side of `v`, without `next_up`, which is
-        // newer than the crate's minimum Rust.
+        // The neighbouring floats on either side of a nonzero `v`, without `next_up`,
+        // which is newer than the crate's minimum Rust.
         let near = |v: f32| {
             let bits = v.to_bits();
             [
@@ -515,8 +515,9 @@ mod tests {
                 f32::from_bits(bits + 1),
             ]
         };
-        let ys = [near(0.8), near(top), near(0.0)].concat();
-        let xs = [near(-side), near(0.0), near(side)].concat();
+        let zero = [-f32::from_bits(1), 0.0, f32::from_bits(1)];
+        let ys = [near(0.8), near(top), zero].concat();
+        let xs = [near(-side), zero, near(side)].concat();
         for y in ys.into_iter().chain([f32::NAN]) {
             for &x in xs.iter().chain(&[f32::NAN]) {
                 if let Some(k) = cell(&sim, [x, y]) {
