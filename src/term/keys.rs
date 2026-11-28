@@ -12,6 +12,9 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// Not a key: the terminal's reply to [`ASK_PIXELS`](super::ASK_PIXELS), the size of
+    /// its window in pixels, width and height.
+    WindowPixels(usize, usize),
 }
 
 /// How long an escape byte waits for the rest of its sequence before it counts as the Esc
@@ -109,11 +112,25 @@ fn escape(bytes: &[u8]) -> Option<(usize, Option<Key>)> {
         // CSI, with modifiers such as ESC [ 1 ; 5 A for Ctrl+Up.
         b'[' => {
             let end = 2 + bytes[2..].iter().position(|b| (0x40..=0x7e).contains(b))?;
-            Some((end + 1, arrow(bytes[end])))
+            let key = match bytes[end] {
+                b't' => window_pixels(&bytes[2..end]),
+                last => arrow(last),
+            };
+            Some((end + 1, key))
         }
         // SS3, which terminals send for arrows in application cursor mode.
         b'O' => Some((3, arrow(*bytes.get(2)?))),
         _ => Some((2, None)),
+    }
+}
+
+/// The window size in a reply `4;height;width` to the pixel size query.
+fn window_pixels(params: &[u8]) -> Option<Key> {
+    let mut numbers = std::str::from_utf8(params).ok()?.split(';');
+    let mut next = || numbers.next()?.parse::<usize>().ok();
+    match (next()?, next()?, next()?, next()) {
+        (4, height, width, None) => Some(Key::WindowPixels(width, height)),
+        _ => None,
     }
 }
 
@@ -171,6 +188,15 @@ mod tests {
         assert_eq!(keys(b"\x1bOP"), [], "F1");
         assert_eq!(keys(b"\x1b[3~"), [], "Delete");
         assert_eq!(keys(b"\x1bq"), [], "Alt+q is not q");
+    }
+
+    #[test]
+    fn window_size_reply() {
+        assert_eq!(
+            keys(b"q[4;600;1200tq"),
+            [Key::Char('q'), Key::WindowPixels(1200, 600), Key::Char('q')]
+        );
+        assert_eq!(keys(b"[8;30;120t"), [], "a reply in cells");
     }
 
     #[test]

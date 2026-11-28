@@ -75,15 +75,19 @@ impl Controls {
     /// change a setting in it, and Esc closes it.
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Press> {
         let open = matches!(self.showing, Showing::Panel { open: true, .. });
+        let toggle = Showing::Panel {
+            open: !open,
+            since: now,
+            from: self.panel_alpha(now),
+        };
         match key {
-            Key::Char('q' | 'Q') | Key::Ctrl('c') => Some(Press::Quit),
-            Key::Esc if !open => Some(Press::Quit),
-            Key::Esc | Key::Char('?' | 'h' | 'H') => {
-                self.showing = Showing::Panel {
-                    open: !open,
-                    since: now,
-                    from: self.panel_alpha(now),
-                };
+            Key::Esc if open => {
+                self.showing = toggle;
+                None
+            }
+            key if quits(key) => Some(Press::Quit),
+            Key::Char('?' | 'h' | 'H') => {
+                self.showing = toggle;
                 None
             }
             Key::Char('r' | 'R') => {
@@ -173,6 +177,11 @@ impl Controls {
         }
         text
     }
+}
+
+/// Whether `key` puts the fire out. Esc does so only while the panel is closed.
+pub fn quits(key: Key) -> bool {
+    matches!(key, Key::Char('q' | 'Q') | Key::Esc | Key::Ctrl('c'))
 }
 
 /// The knob a key changes while the panel is closed, and whether up.
