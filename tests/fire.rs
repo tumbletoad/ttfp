@@ -211,3 +211,33 @@ fn the_fire_grows_into_a_wider_spread() {
         "the fire grows rather than jumps: {before}, then {next}, then {late}"
     );
 }
+
+#[test]
+fn new_wood_does_not_cut_a_flame() {
+    let held = Params {
+        spread: 0.6,
+        ..Params::default()
+    };
+    let wider = Params {
+        spread: 0.7,
+        ..held
+    };
+    // The same fire one frame after the spread steps up, and as it would have been.
+    let frame_after = |params: &Params| {
+        let mut fire = Fire::new(1);
+        let mut frame = Frame::new(120, 80);
+        fire.render(&mut frame);
+        burn(&mut fire, 5.0, &held);
+        fire.step(FRAME, params);
+        fire.render(&mut frame);
+        frame
+    };
+    let (before, after) = (frame_after(&held), frame_after(&wider));
+    let cut = before
+        .pixels()
+        .iter()
+        .zip(after.pixels())
+        .filter(|(b, a)| b.iter().max() > Some(&150) && a.iter().max() < Some(&20))
+        .count();
+    assert_eq!(cut, 0, "pixels of flame gone dark in one frame");
+}

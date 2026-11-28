@@ -40,6 +40,11 @@ const GRID_STEP: usize = 16;
 /// Longest stretch of time one call to `step` catches up on, seconds. After a longer
 /// pause the fire goes on from where it was.
 const MAX_CATCH_UP: f32 = 0.25;
+/// Wood laid onto a wider bed enters the flow after this long, seconds. Meanwhile the
+/// flame where it will lie dies down, faster and faster, up to this rate per second,
+/// so the wood does not cut a burning flame in one frame.
+const LAYING: f32 = 1.0;
+const LAYING_QUENCH: f32 = 12.0;
 
 /// A burning fire. The same seed, sizes, parameters, and calls give the same frames.
 pub struct Fire {
@@ -58,6 +63,10 @@ pub struct Fire {
     /// The aim the fuel sources were laid out for.
     fed: f32,
     embers: Vec<f32>,
+    /// Cells of air that wood just laid will fill once it enters the flow, and how
+    /// long ago it was laid, seconds.
+    laying: Vec<usize>,
+    laid_for: f32,
     steps: u64,
     pending: f32,
 }
@@ -82,10 +91,12 @@ impl Fire {
             aim: spread,
             fed: spread,
             embers: Vec::new(),
+            laying: Vec::new(),
+            laid_for: 0.0,
             steps: 0,
             pending: 0.0,
         };
-        fire.settle();
+        fire.settle(false);
         fire
     }
 
@@ -102,7 +113,8 @@ impl Fire {
         };
         let mut moved = self.fed != self.aim;
         self.fed = self.aim;
-        if self.scene.size() != (width, height) || self.scene.spread() != spread {
+        let resized = self.scene.size() != (width, height);
+        if resized || self.scene.spread() != spread {
             self.scene = Scene::new(self.hearth, width, height, VIEW_HEIGHT, spread);
             moved = true;
         }
@@ -112,15 +124,24 @@ impl Fire {
             moved = true;
         }
         if moved {
-            self.settle();
+            self.settle(!resized);
         }
     }
 
-    /// Puts the hearth into the simulation grid.
-    fn settle(&mut self) {
+    /// Puts the hearth into the simulation grid. With `gently`, wood that would fill
+    /// cells of air waits to enter the flow, see `LAYING`.
+    fn settle(&mut self, gently: bool) {
         let sim = &mut self.sim;
         let (solid, mut sources) = self.scene.ground(sim.nx, sim.ny, sim.h);
-        sim.set_solid(&solid);
+        self.laying.clear();
+        self.laid_for = 0.0;
+        if gently {
+            self.laying
+                .extend((0..solid.len()).filter(|&k| solid[k] && sim.air[k] > 0.0));
+        }
+        if self.laying.is_empty() {
+            sim.set_solid(&solid);
+        }
         // While the fire draws back, only the wood of the narrower layout gives fuel,
         // so the logs about to go burn down before they go.
         if self.aim != self.scene.spread() {
@@ -158,6 +179,15 @@ impl Fire {
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.sim.step(&weather);
+            if !self.laying.is_empty() {
+                self.laid_for += DT;
+                if self.laid_for >= LAYING {
+                    self.settle(false);
+                } else {
+                    let rate = LAYING_QUENCH * self.laid_for / LAYING;
+                    self.sim.quench(&self.laying, (-rate * DT).exp());
+                }
+            }
             self.steps += 1;
         }
     }

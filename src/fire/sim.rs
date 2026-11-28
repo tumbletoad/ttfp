@@ -176,6 +176,15 @@ impl Sim {
         next
     }
 
+    /// Keeps `share` of the heat, fuel and soot in `cells`.
+    pub(crate) fn quench(&mut self, cells: &[usize], share: f32) {
+        for &k in cells {
+            self.heat[k] *= share;
+            self.fuel[k] *= share;
+            self.soot[k] *= share;
+        }
+    }
+
     /// Makes the marked cells solid: no air passes their faces and no gas stays in
     /// them. Air cut off from the open edges by solids counts as solid too, as
     /// nothing could flow into or out of it.
