@@ -84,13 +84,15 @@ fn run(o: &Options) -> io::Result<()> {
 
     let every = ((o.every / FRAME_SECONDS).round() as usize).max(1);
     let mut shots = Vec::with_capacity(o.frames);
-    let mut times = Vec::with_capacity(o.frames * every);
-    for n in 0..o.frames * every {
+    // The first frame is written right after the warmup, the rest `every` steps apart.
+    let steps = o.frames.saturating_sub(1) * every + o.frames.min(1);
+    let mut times = Vec::with_capacity(steps);
+    for n in 0..steps {
         let start = Instant::now();
         fire.step(FRAME_SECONDS, &o.params);
         fire.render(&mut frame);
         times.push(start.elapsed());
-        if n % every == every - 1 {
+        if n % every == 0 {
             shots.push(frame.clone());
         }
     }
