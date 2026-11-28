@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use ttfp::fire::{Fire, OPENING, VIEW_HEIGHT};
 use ttfp::frame::Frame;
-use ttfp::params::{Fuel, Params};
+use ttfp::params::Params;
 
 const HELP: &str = "\
 Burns the fire without a terminal and writes frames as PNG files.
@@ -33,7 +33,6 @@ Options:
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
-  --gas            burn gas instead of wood
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
                    top to bottom, instead of one file per frame
@@ -133,9 +132,6 @@ fn run(o: &Options) -> io::Result<()> {
     );
     if let Some(spread) = o.then_spread {
         name += &format!("-to{spread}");
-    }
-    if p.fuel == Fuel::Gas {
-        name += "-gas";
     }
     if o.sheet {
         let path = o.out.join(format!("{name}-sheet.png"));
@@ -625,7 +621,6 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
         match flag.as_str() {
             "-h" | "--help" => return Ok(None),
             "--sheet" => o.sheet = true,
-            "--gas" => o.params.fuel = Fuel::Gas,
             "--size" => {
                 let v = value()?;
                 let (w, h) = v

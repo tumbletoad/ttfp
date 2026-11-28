@@ -16,8 +16,8 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2e. Framing | done | #13 |
 | 2f. Chimney | done | #12 |
 | 2g. Restart and opening | done | #14 |
-| 2h. Wood only | in progress | |
-| 2i. Spark range | done | |
+| 2h. Wood only | done | #15 |
+| 2i. Spark range | done | #16 |
 | 2j. Smouldering low end | in progress | |
 | 2k. Opening curves | not started | |
 | 2l. Settings | not started | |

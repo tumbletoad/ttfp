@@ -1,10 +1,3 @@
-/// What burns.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Fuel {
-    Wood,
-    Gas,
-}
-
 /// The controls of the fire. Each one is a physical input to the simulation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Params {
@@ -21,7 +14,6 @@ pub struct Params {
     pub chimney: f32,
     /// How many sparks fly: 0 is none, 1 is many.
     pub sparks: f32,
-    pub fuel: Fuel,
 }
 
 impl Default for Params {
@@ -32,7 +24,6 @@ impl Default for Params {
             draft: 0.3,
             chimney: 0.8,
             sparks: 0.4,
-            fuel: Fuel::Wood,
         }
     }
 }

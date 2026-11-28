@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::str::FromStr;
 
-use ttfp::params::{Fuel, Params};
+use ttfp::params::Params;
 
 pub const HELP: &str = "\
 ttfp: a fireplace for your terminal
@@ -16,7 +16,6 @@ Options:
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.4)
-  --fuel F       wood or gas (default wood)
   --fps N        frames per second, 1 to 240 (default 30)
   --seed N       repeat the fire of an earlier run (default: a new fire each run)
   --frames N     stop after N frames
@@ -29,7 +28,6 @@ Keys while it burns:
   Right, Left     more or less draft
   C, c            wider or narrower chimney
   S, s            more or fewer sparks
-  f               wood or gas
   r               a fresh fire with random settings
   ?, h            show or hide the keys
   q, Esc, Ctrl+C  put the fire out
@@ -73,13 +71,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "--draft" => options.params.draft = fraction(&arg, &value()?)?,
             "--chimney" => options.params.chimney = fraction(&arg, &value()?)?,
             "--sparks" => options.params.sparks = fraction(&arg, &value()?)?,
-            "--fuel" => {
-                options.params.fuel = match value()?.as_str() {
-                    "wood" => Fuel::Wood,
-                    "gas" => Fuel::Gas,
-                    other => return Err(format!("--fuel must be wood or gas, not '{other}'")),
-                }
-            }
             "--fps" => {
                 options.fps = match number(&arg, &value()?)? {
                     n @ 1..=240 => n,
@@ -167,7 +158,6 @@ mod tests {
             draft: 0.0,
             chimney: 0.4,
             sparks: 1.0,
-            fuel: Fuel::Gas,
         };
         let args = [
             "--intensity",
@@ -180,11 +170,8 @@ mod tests {
             "0.4",
             "--sparks",
             "1",
-            "--fuel",
-            "gas",
         ];
         assert_eq!(params(&args), want);
-        assert_eq!(params(&["--fuel", "wood"]).fuel, Fuel::Wood);
         assert_eq!(params(&["--draft", ".25"]).draft, 0.25);
     }
 
@@ -206,7 +193,6 @@ mod tests {
             "--draft",
             "--chimney",
             "--sparks",
-            "--fuel",
             "--fps",
             "--seed",
             "--frames",
@@ -248,9 +234,6 @@ mod tests {
             &["--sparks", "many"],
             &["--chimney", "1.5"],
             &["--chimney"],
-            &["--fuel"],
-            &["--fuel", "coal"],
-            &["--fuel", "Gas"],
             &["--bogus"],
             &["fire"],
             &["--fps=30"],
@@ -264,11 +247,6 @@ mod tests {
         let error = parse_str(&["--draft", "1.5"]).unwrap_err();
         assert!(
             error.contains("--draft") && error.contains("1.5"),
-            "{error}"
-        );
-        let error = parse_str(&["--fuel", "coal"]).unwrap_err();
-        assert!(
-            error.contains("wood or gas") && error.contains("coal"),
             "{error}"
         );
     }
