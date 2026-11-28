@@ -548,6 +548,18 @@ mod tests {
             text_at(&mut controls, t + Duration::from_secs(3)).is_none(),
             "gone after 2 s"
         );
+
+        press(&mut controls, &[Key::Up], t + Duration::from_secs(4));
+        press(
+            &mut controls,
+            &[Key::Char('S')],
+            t + Duration::from_millis(4500),
+        );
+        let other = text_at(&mut controls, t + Duration::from_millis(4500)).expect("hint shows");
+        assert!(
+            other.contains("sparks") && !other.contains("intensity"),
+            "{other}"
+        );
     }
 
     #[test]
