@@ -59,8 +59,8 @@ pub struct Controls {
     /// The setting the arrows change while the panel is open.
     chosen: Setting,
     showing: Showing,
-    /// Whether the window had room for any of the open panel at the last frame since it
-    /// opened. Left and right change nothing that does not show.
+    /// Whether a frame has shown the chosen row of the open panel since it opened or the
+    /// choice moved. Left and right change nothing that does not show.
     room: bool,
 }
 
@@ -106,6 +106,7 @@ impl Controls {
                 let at = ALL.iter().position(|&s| s == self.chosen).unwrap_or(0);
                 let step = if key == Key::Down { 1 } else { ALL.len() - 1 };
                 self.chosen = ALL[(at + step) % ALL.len()];
+                self.room = false;
                 None
             }
             Key::Left | Key::Right if open => {
@@ -597,6 +598,10 @@ mod tests {
         press(&mut controls, &[Key::Down], t);
         let (back, _) = shown(&mut controls, t, 26, 3).expect("intensity again");
         assert!(back.contains("intensity"), "{back}");
+
+        // Chosen and changed before a frame shows that the row does not fit.
+        assert_eq!(press(&mut controls, &[Key::Up, Key::Right], t), []);
+        assert_eq!(controls.settings, Settings::default());
     }
 
     /// A window too small for the panel shows the chosen setting alone, or nothing, and

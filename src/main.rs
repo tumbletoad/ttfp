@@ -276,14 +276,14 @@ mod tests {
         let first = start(&file, &["--intensity", "0.9", "--fps", "120"]);
         assert_eq!((first.params.intensity, first.fps), (0.9, Some(120)));
 
-        let panel = [Key::Down, Key::Down, Key::Right];
         let flags = ["--intensity", "0.9", "--fps", "120"];
         run_keys(
             &file,
             &flags,
             &[
                 &[Key::Char('?')],
-                &panel,
+                &[Key::Down, Key::Down],
+                &[Key::Right],
                 &[Key::Esc, Key::Char('S')],
                 &[Key::Char('r')],
             ],
