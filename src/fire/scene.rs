@@ -1,6 +1,7 @@
 //! The hearth the fire burns in: the floor, a bed of embers, a few logs, and the
 //! back wall. The layout is in meters, x from the middle of the frame and y up from
 //! its bottom edge, so one layout serves both the picture and the simulation grid.
+//! The frame is a window onto a hearth that goes on past its sides.
 //!
 //! The simulation sees the bed and the logs as walls, and the air at their hot faces
 //! as where the fuel gas comes from. The picture sees each surface as the fire light
@@ -8,19 +9,41 @@
 
 use super::noise::{Noise, Rng};
 
-/// Height of the strip of hearth floor in front of the bed, meters.
-const FLOOR: f32 = 0.035;
-/// Width of the bed of embers at spread 0, meters, and the share of the frame's width
-/// it covers at spread 1.
+/// Height in the picture of the hearth floor in front of the bed, meters. The floor
+/// is seen at a low angle: each meter of it toward the viewer takes this share of a
+/// meter of the picture.
+const FLOOR: f32 = 0.06;
+const FORESHORTEN: f32 = 0.2;
+/// Height above the floor from which the fire's light falls on it, meters: about
+/// where the flames are brightest.
+const LIGHT_HEIGHT: f32 = 0.2;
+/// Height of the front face of the bed of embers, meters. The floor right before it
+/// sees that glowing face fill half its sky, and less of it farther out.
+const FRONT_HEIGHT: f32 = 0.05;
+/// Pieces of the bed lie spilled on the floor before it, out to this far in the
+/// picture, meters. They and the front of the bed as far into it face the cold room,
+/// so they burn cooler and under ash.
+const SPILL: f32 = 0.012;
+/// Width of the bed of embers at spread 0, meters. Up to the last step of spread below
+/// 1, its ends draw nearer the sides of the frame. Over that last step they move past
+/// the sides and out of the simulation, so at spread 1 the bed and the fire run full
+/// through the frame and on out of sight.
 const COMPACT_BED: f32 = 0.45;
-const WIDE_BED: f32 = 0.92;
-/// Greatest depth of the bed, meters, and the height of its top above the floor.
+const LAST_STEP: f32 = 0.1;
+/// Greatest depth of the bed, meters, and the heights of its bottom and its top in
+/// the picture.
 const BED_DEPTH: f32 = 0.035;
+pub(crate) const BED_BOTTOM: f32 = FLOOR;
 pub(crate) const BED_TOP: f32 = FLOOR + BED_DEPTH;
 /// The bed thins out to nothing over this distance at each end, meters.
 const BED_SLOPE: f32 = 0.1;
 /// The fire dies down over this distance toward the edge of where it burns, meters.
 const FIRE_EDGE: f32 = 0.08;
+/// The simulation covers the hearth this far past each side of the frame, meters.
+/// Room air comes in at its open sides and bends and tears the flames next to them,
+/// so those flames stay out of sight, and at spread 1 the fire burns on up to the
+/// sides, so no end of it draws the air in along the floor.
+pub(crate) const MARGIN: f32 = 0.15;
 /// Size of the pieces of charcoal in the bed, meters.
 const CHUNK: f32 = 0.03;
 /// Logs lie along the bed this far apart, meters, and their radii range so.
@@ -86,7 +109,7 @@ const CHAR: [f32; 3] = [0.05, 0.042, 0.036];
 const END_GRAIN: [f32; 3] = [0.075, 0.055, 0.04];
 const ASHEN: f32 = 0.35;
 const ASH: [f32; 3] = [0.12, 0.11, 0.1];
-const STONE: [f32; 3] = [0.1, 0.085, 0.07];
+const STONE: [f32; 3] = [0.18, 0.15, 0.12];
 const BRICK: [f32; 3] = [0.2, 0.11, 0.07];
 const MORTAR: [f32; 3] = [0.14, 0.12, 0.1];
 /// Firebrick with its joint, meters, and the joint's width.
@@ -114,6 +137,8 @@ pub(crate) struct Surface {
     /// embers below it, kelvin.
     pub(crate) glow: f32,
     pub(crate) heat: f32,
+    /// Share of the light of the embers in its column that reaches the surface.
+    pub(crate) ember_light: f32,
 }
 
 impl Surface {
@@ -129,6 +154,7 @@ impl Surface {
             front: lerp(self.front, other.front),
             glow: lerp(self.glow, other.glow),
             heat: lerp(self.heat, other.heat),
+            ember_light: lerp(self.ember_light, other.ember_light),
         }
     }
 }
@@ -528,6 +554,22 @@ impl Scene {
         FLOOR + self.bed_depth(x)
     }
 
+    /// How much of the pixel at `(x, y)` in front of the bed its spilled pieces cover.
+    /// Each piece of the bed lies out to its own distance, so fewer lie farther out.
+    fn spilled(&self, x: f32, y: f32) -> f32 {
+        let out = (FLOOR - y) / (SPILL * self.bed_edge(x)).max(1e-6);
+        if !(0.0..1.0).contains(&out) {
+            return 0.0;
+        }
+        let (near, next, key) = self.pieces.cells(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
+        // The key also sets the piece's ash, so its distance takes the key's next digit.
+        let lies = (4.0 * (key + 1.0)).fract();
+        if lies < out {
+            return 0.0;
+        }
+        (0.25 * (next - near) * CHUNK / self.pitch + 0.5).clamp(0.0, 1.0)
+    }
+
     /// How hot a point is from the hot faces near it, 0 to 1: the embers, and the
     /// logs other than `own`.
     fn exposure(&self, x: f32, y: f32, own: Option<usize>) -> f32 {
@@ -555,7 +597,7 @@ impl Scene {
             self.wall(x, y)
         };
         let fill = |d: f32| (d / self.pitch + 0.5).clamp(0.0, 1.0);
-        let bed = fill(self.bed_top(x) - y) * fill(y - FLOOR);
+        let bed = fill(self.bed_top(x) - y) * fill(y - FLOOR).max(self.spilled(x, y));
         if bed > 0.0 && self.bed_depth(x) > 0.0 {
             s = s.mix(self.bed(x, y), bed);
         }
@@ -592,36 +634,43 @@ impl Scene {
             front: 1.0,
             glow: 0.0,
             heat: 0.0,
+            ember_light: 0.0,
         }
     }
 
-    /// The top of the hearth stone, seen at a low angle: the light fades toward the
-    /// front edge, farther from the fire.
+    /// The top of the hearth stone in front of the bed. The fire's light reaches it as
+    /// from a long line of flame `LIGHT_HEIGHT` up, so it fades with the distance d
+    /// from the bed as h² / (h² + d²), down to the bottom edge of the frame. The front
+    /// of the bed, `FRONT_HEIGHT` tall, lights it by the view factor of a long face.
     fn floor(&self, x: f32, y: f32) -> Surface {
         let slab = self.bricks.lattice((x / 0.3).floor() as i64, -7);
-        let front = (y / FLOOR).clamp(0.0, 1.0);
+        let d = (FLOOR - y).max(0.0) / FORESHORTEN;
+        let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + d * d);
+        let seen = 0.5 * (1.0 - d / (d * d + FRONT_HEIGHT * FRONT_HEIGHT).sqrt());
         Surface {
             albedo: STONE.map(|c| c * (0.85 + 0.15 * slab)),
             normal: [0.0, 0.8, 0.6],
-            near: front,
-            far: 0.6 * front * front,
+            near: lit,
+            far: lit,
             front: 0.5,
             glow: 0.0,
             heat: 0.0,
+            ember_light: EMISSIVITY * seen * self.bed_edge(x),
         }
     }
 
     /// Pieces of charcoal, each a little hotter or cooler, glowing brightest through
     /// the seams between them, under patches of ash. The ash lies thicker away from
-    /// the logs, where the embers burn down. The bed is seen at a low angle, so its
-    /// pieces look flat.
+    /// the logs, where the embers burn down, and covers the front of the bed. The bed
+    /// is seen at a low angle, so its pieces look flat.
     fn bed(&self, x: f32, y: f32) -> Surface {
         let (near, next, key) = self.pieces.cells(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
         let apart = 0.25 * (next - near) * CHUNK;
         let seam =
             (1.0 - apart / self.pitch.max(CRACK)).max(0.0) * (2.0 * CRACK / self.pitch).min(1.0);
         let near_logs = self.log_exposure(x, y);
-        let crust = smooth(4.0 * (key + 0.1 - 0.7 * near_logs)) * (1.0 - seam);
+        let open = 1.0 - smooth((y - FLOOR + SPILL) / (2.0 * SPILL));
+        let crust = smooth(4.0 * (key + 0.1 - 0.7 * near_logs)).max(open) * (1.0 - seam);
         Surface {
             albedo: [0, 1, 2].map(|c| CHAR[c] + (ASH[c] - CHAR[c]) * crust),
             normal: [0.0, 0.6, 0.8],
@@ -632,7 +681,8 @@ impl Scene {
             heat: VEIN_HEAT * seam + PIECE_HEAT * key
                 - ASH_COOL * crust
                 - CHAR_COOL * (1.0 - self.bed_edge(x))
-                - 0.4 * CHAR_COOL * (1.0 - near_logs),
+                - 0.4 * CHAR_COOL * (1.0 - near_logs + open),
+            ember_light: 0.0,
         }
     }
 
@@ -702,6 +752,7 @@ impl Scene {
             front: 0.2,
             glow: EMISSIVITY * (crack * deep).max(blocks).max(0.15 * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.sqrt()),
+            ember_light: 0.0,
         }
     }
 
@@ -748,14 +799,17 @@ impl Scene {
                     .max(bark * hot * (0.7 + 0.3 * key))
                     .max(0.15 * hot * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot),
+            ember_light: 0.0,
         }
     }
 }
 
 /// Half the width of the bed at `spread`, in a frame `width` meters wide.
 fn bed_half(width: f32, spread: f32) -> f32 {
-    let wide = WIDE_BED * width;
-    0.5 * (COMPACT_BED.min(wide) + (wide - COMPACT_BED).max(0.0) * spread.clamp(0.0, 1.0))
+    let s = spread.clamp(0.0, 1.0);
+    let compact = 0.5 * COMPACT_BED.min(width);
+    let within = compact + (0.5 * width - compact).max(0.0) * s;
+    within + (MARGIN + BED_SLOPE) * smooth((s - 1.0) / LAST_STEP + 1.0)
 }
 
 /// 1 where the fire burns at `x` with the fire reaching `reach` from the middle,
@@ -795,10 +849,11 @@ mod tests {
         [log.a, b]
     }
 
-    /// A wider window and a wider spread each hold a wider fire with more logs, and
-    /// every log lies within the frame, on the hearth, below the middle of the window.
+    /// A wider window and a wider spread each hold a wider fire with more logs. Every
+    /// log lies on the bed, below the middle of the window, and below full spread
+    /// within the frame.
     #[test]
-    fn logs_fit_the_frame() {
+    fn logs_lie_on_the_bed() {
         for spread in [0.0, 0.7, 1.0] {
             let mut last = 0;
             for width in [4, 40, 80, 120, 240, 480, 960] {
@@ -808,7 +863,8 @@ mod tests {
                 last = scene.logs.len();
                 for log in &scene.logs {
                     for [x, y] in ends(log) {
-                        assert!(x.abs() + log.radius < half, "{width}: {x}");
+                        assert!(x.abs() < scene.bed_half, "{width}: {x} off the bed");
+                        assert!(spread == 1.0 || x.abs() + log.radius < half, "{width}: {x}");
                         assert!(y - log.radius > 0.0 && y + log.radius < 0.5 * VIEW, "{y}");
                     }
                 }
@@ -820,12 +876,34 @@ mod tests {
             };
             assert!(few.contains(&last), "spread {spread}, widest: {last} logs");
         }
-        for width in [20, 30] {
-            let narrow = Scene::new(5, width, 80, VIEW, 1.0);
+        for width in [10, 20] {
+            let narrow = Scene::new(5, width, 80, VIEW, 0.5);
             assert_eq!(
                 narrow.logs.len(),
                 1,
                 "a narrow pane burns one piece of wood"
+            );
+        }
+    }
+
+    /// At full spread the bed and the fire run full past both sides of the frame, at
+    /// any aspect. One step below, the fire ends inside the frame, so the step shows.
+    #[test]
+    fn a_full_spread_runs_past_the_sides() {
+        for (width, height) in [(40, 80), (120, 80), (320, 200), (430, 180), (600, 160)] {
+            let half = 0.5 * width as f32 * VIEW / height as f32;
+            let full = Scene::new(5, width, height, VIEW, 1.0);
+            for x in [-half - MARGIN, -half, half, half + MARGIN] {
+                let (bed, fire) = (full.bed_edge(x), burning(x, full.reach(1.0)));
+                assert!(bed > 0.999, "{width}x{height}: the bed thins at {x}");
+                assert!(fire > 0.999, "{width}x{height}: the fire dies down at {x}");
+            }
+            let below = 1.0 - LAST_STEP;
+            let step = Scene::new(5, width, height, VIEW, below);
+            let edge = burning(half, step.reach(below));
+            assert!(
+                edge < 0.5,
+                "{width}x{height}: the fire burns at the side, {edge}"
             );
         }
     }

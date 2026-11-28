@@ -161,7 +161,10 @@ impl Life {
             shares += share;
             whole += lit * s.gas;
         }
-        let vents = VENTS * burning_length(reach) / (sim.h * sim.h);
+        // The fire may burn on past the grid, where it feeds no source.
+        let half = 0.5 * sim.nx as f32 * sim.h;
+        let length = burning_length(reach) - burning_length(reach - half);
+        let vents = VENTS * length / (sim.h * sim.h);
         let scale = release * vents / shares.max(whole / MOST_GATHERED).max(1e-9);
         for s in sources {
             sim.release[s.cell] *= scale;

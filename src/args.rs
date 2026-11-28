@@ -12,7 +12,7 @@ Usage: ttfp [options]
 
 Options:
   --intensity X  how much fire, 0 to 1 (default 0.6)
-  --spread X     how wide the fire is, 0 to 1 (default 0.7)
+  --spread X     how wide the fire is, 0 to 1 (default 1)
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --sparks X     how many sparks fly, 0 to 1 (default 0.3)
   --fuel F       wood or gas (default wood)

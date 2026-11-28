@@ -22,10 +22,15 @@ const ROOT_RELEASE: f32 = 10.0;
 const HAZE: f32 = 0.25;
 /// The glow around bright flame: width in meters and strength of each blur added.
 const GLOW: [(f32, f32); 2] = [(0.010, 0.10), (0.045, 0.06)];
-/// The fire lights the hearth with a near light, as wide as a tongue of flame, and a
-/// far light that fills the hearth: their widths in meters and their strengths.
+/// The fire lights the hearth with a near light, as wide as a tongue of flame, its
+/// width in meters and its strength, and with a far light that fills the hearth.
 const NEAR_LIGHT: (f32, f32) = (0.03, 1.5);
-const FAR_LIGHT: (f32, f32) = (0.14, 1.5);
+const FAR_LIGHT: f32 = 1.5;
+/// The far light falls on a wall about 0.2 m behind the flames, so a point of flame
+/// lights it as z / (r² + z²)^(3/2) at a distance r along it. That falloff has a long
+/// tail, which carries a faint light to the top and the sides of the hearth. These
+/// Gaussians, widths in meters and shares, follow it within 12% out to 1 m.
+const FAR_FALLOFF: [(f32, f32); 3] = [(0.14, 0.38), (0.35, 0.33), (0.8, 0.18)];
 /// Near light changes over about this distance where no flame is close, meters. A
 /// steeper change shows the direction the light comes from.
 const LIGHT_SPAN: f32 = 0.05;
@@ -72,7 +77,8 @@ struct Layout {
     cols: Filter,
     rows: Filter,
     glow: [usize; 2],
-    lights: [usize; 2],
+    near: usize,
+    far: [usize; 3],
     /// Meters per pixel of the frame.
     pitch: f32,
 }
@@ -141,7 +147,8 @@ impl Renderer {
             cols: Filter::tent(sim.nx, sim.h, sim_left, w, pitch, frame_left),
             rows: Filter::tent(sim.ny, sim.h, 0.0, h, pitch, 0.0),
             glow: GLOW.map(|(width, _)| box_radius(width / sim.h)),
-            lights: [NEAR_LIGHT, FAR_LIGHT].map(|(width, _)| box_radius(width / sim.h)),
+            near: box_radius(NEAR_LIGHT.0 / sim.h),
+            far: FAR_FALLOFF.map(|(width, _)| box_radius(width / sim.h)),
             pitch,
         });
         for c in 0..6 {
@@ -206,14 +213,20 @@ impl Renderer {
     /// fire light that reaches the hearth is the flames' brightness, spread wider.
     fn add_glow(&mut self, w: usize, h: usize) {
         let layout = self.layout.as_ref().expect("prepared");
-        let (radii, lights) = (layout.glow, layout.lights);
+        let radii = layout.glow;
         let [a, b, wide, narrow] = &mut self.blur;
         let [r, g, bl, _, near, far] = &mut self.emitted;
         for (k, l) in narrow.iter_mut().enumerate() {
             *l = 0.2126 * r[k] + 0.7152 * g[k] + 0.0722 * bl[k];
         }
-        gaussian(narrow, near, a, b, w, h, lights[0]);
-        gaussian(narrow, far, a, b, w, h, lights[1]);
+        gaussian(narrow, near, a, b, w, h, layout.near);
+        far.fill(0.0);
+        for (&radius, (_, share)) in layout.far.iter().zip(FAR_FALLOFF) {
+            gaussian(narrow, wide, a, b, w, h, radius);
+            for (f, l) in far.iter_mut().zip(wide.iter()) {
+                *f += share * l;
+            }
+        }
         let (lights, rest) = self.emitted.split_at_mut(3);
         let (cover, far) = (&rest[0], &rest[2]);
         for (c, light) in lights.iter_mut().enumerate() {
@@ -231,8 +244,9 @@ impl Renderer {
         }
     }
 
-    /// Puts the hearth behind the flames: each surface reflects the fire light that
-    /// reaches it and glows by its own heat, and the flames hide it by their cover.
+    /// Puts the hearth behind the flames: each surface reflects the fire light and the
+    /// embers' light that reach it and glows by its own heat, and the flames hide it
+    /// by their cover.
     fn light_hearth(&mut self, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
         let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
         let per_meter = 1.0 / self.layout.as_ref().expect("prepared").pitch;
@@ -248,8 +262,12 @@ impl Renderer {
             let span = (gx * gx + gy * gy).sqrt().max(i_near / LIGHT_SPAN) + 1e-9;
             let toward = (n[0] * gx + n[1] * gy).max(0.0) / span;
             let lit = s.near * NEAR_LIGHT.1 * i_near * (s.front * n[2] + toward)
-                + s.far * FAR_LIGHT.1 * i_far * (s.front * n[2] + n[1].max(0.0));
-            let mut glow = [0.0; 3];
+                + s.far * FAR_LIGHT * i_far * (s.front * n[2] + n[1].max(0.0));
+            let (mut ember, mut glow) = ([0.0; 3], [0.0; 3]);
+            if s.ember_light > 0.0 {
+                let t = (embers[x].max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
+                ember = self.soot[t as usize].map(|c| c * s.ember_light);
+            }
             if s.glow > 0.0 {
                 let licked = LICK * i_near.min(1.0);
                 let t = ((embers[x] + s.heat + licked).max(0.0) * scale)
@@ -257,9 +275,9 @@ impl Renderer {
                 glow = self.soot[t as usize].map(|c| c * s.glow);
             }
             let clear = 1.0 - cover[p].clamp(0.0, 1.0);
-            r[p] += clear * (s.albedo[0] * self.tint[0] * lit + glow[0]);
-            g[p] += clear * (s.albedo[1] * self.tint[1] * lit + glow[1]);
-            b[p] += clear * (s.albedo[2] * self.tint[2] * lit + glow[2]);
+            r[p] += clear * (s.albedo[0] * (self.tint[0] * lit + ember[0]) + glow[0]);
+            g[p] += clear * (s.albedo[1] * (self.tint[1] * lit + ember[1]) + glow[1]);
+            b[p] += clear * (s.albedo[2] * (self.tint[2] * lit + ember[2]) + glow[2]);
         }
     }
 
@@ -298,8 +316,8 @@ struct Filter {
 impl Filter {
     /// A tent as wide as the coarser of the two spacings: it interpolates when it
     /// enlarges and averages when it shrinks. Samples are `pitch` meters apart from
-    /// `start`. Light beyond the input is dark, so the weights are normalized as if
-    /// the input went on.
+    /// `start`. The light goes on past the input as it is at its edge, so the edge of
+    /// the output is as bright as the edge of the input.
     fn tent(
         n_in: usize,
         in_pitch: f32,
@@ -321,8 +339,8 @@ impl Filter {
             for i in lo..=hi {
                 let x = in_start + (i as f32 + 0.5) * in_pitch;
                 let weight = (1.0 - (x - center).abs() / radius).max(0.0);
-                total += weight;
                 if weight > 0.0 && (0..n_in as i64).contains(&i) {
+                    total += weight;
                     taps.push((i as usize, weight));
                 }
             }

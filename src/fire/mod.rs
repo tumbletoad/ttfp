@@ -14,6 +14,8 @@ mod sim;
 mod sparks;
 mod spectrum;
 
+use std::ops::Range;
+
 use crate::frame::Frame;
 use crate::params::{Fuel, Params};
 use life::Life;
@@ -29,8 +31,9 @@ pub const VIEW_HEIGHT: f32 = 0.8;
 const FIRST_FRAME: (usize, usize) = (120, 80);
 /// How fast the fire spreads along its bed or draws back, in spread per second.
 const SPREAD_RATE: f32 = 0.15;
-/// Most simulation cells, whatever the frame size. Bounds the work per step.
-const MAX_CELLS: usize = 40_000;
+/// Most simulation cells, whatever the frame size. Bounds the work per step, and
+/// still gives a cell to about every 1.4 frame pixels up to an ultrawide window.
+const MAX_CELLS: usize = 52_000;
 /// Most simulation cells per frame pixel along each axis: past this, small frames
 /// gain nothing visible.
 const MAX_CELLS_PER_PIXEL: f32 = 1.0;
@@ -308,10 +311,14 @@ impl Fire {
         true
     }
 
-    /// How far from the middle the fire burns now, meters, and the height of the top
-    /// of the bed of embers above the floor. For measuring the fire.
-    pub fn extent(&self) -> (f32, f32) {
-        (self.scene.reach(self.spread), scene::BED_TOP)
+    /// How far from the middle the fire burns now within the frame, meters, and the
+    /// heights of the bottom and the top of the bed of embers in the frame. For
+    /// measuring the fire.
+    pub fn extent(&self) -> (f32, Range<f32>) {
+        let (w, h) = self.scene.size();
+        let half = 0.5 * w as f32 * VIEW_HEIGHT / h as f32;
+        let reach = self.scene.reach(self.spread).min(half);
+        (reach, scene::BED_BOTTOM..scene::BED_TOP)
     }
 
     /// How many sparks are in the air. For measuring the fire.
@@ -369,18 +376,21 @@ fn blend(was: &[Source], now: &[Source], f: f32, air: &[f32], out: &mut Vec<Sour
     }
 }
 
-/// The simulation grid for a frame: square cells, about the frame's aspect, as fine
-/// as the cell budget allows.
+/// The simulation grid for a frame: square cells, as fine as the cell budget allows,
+/// over the frame's height and at least its width and the hearth past its sides.
 fn grid_for(width: usize, height: usize) -> (usize, usize) {
-    let per_pixel = (MAX_CELLS as f32 / (width * height) as f32)
-        .sqrt()
-        .min(MAX_CELLS_PER_PIXEL);
-    let snap = |n: f32| (n / GRID_STEP as f32).round() as usize * GRID_STEP;
-    let ny = snap(height as f32 * per_pixel)
-        .clamp(MIN_ROWS, MAX_CELLS / MIN_COLS / GRID_STEP * GRID_STEP);
-    let most_cols = MAX_CELLS / ny / GRID_STEP * GRID_STEP;
-    let nx = snap(width as f32 / height as f32 * ny as f32).clamp(MIN_COLS, most_cols);
-    (nx, ny)
+    let span = width as f32 / height as f32 + 2.0 * scene::MARGIN / VIEW_HEIGHT;
+    let cols = |ny: usize| {
+        let n = (span * ny as f32 / GRID_STEP as f32).ceil() as usize * GRID_STEP;
+        n.max(MIN_COLS)
+    };
+    let finest = (height as f32 * MAX_CELLS_PER_PIXEL / GRID_STEP as f32).round() as usize;
+    let ny = (MIN_ROWS / GRID_STEP..=finest)
+        .rev()
+        .map(|n| n * GRID_STEP)
+        .find(|&ny| cols(ny) * ny <= MAX_CELLS)
+        .unwrap_or(MIN_ROWS);
+    (cols(ny).min(MAX_CELLS / ny / GRID_STEP * GRID_STEP), ny)
 }
 
 #[cfg(test)]
@@ -548,10 +558,10 @@ mod tests {
         };
         let mut fire = Fire::new(1);
         fire.render(&mut Frame::new(320, 200));
-        assert_eq!(
-            fire.sim.nx * fire.sim.ny,
-            240 * 160,
-            "the grid is at its cap"
+        let cells = fire.sim.nx * fire.sim.ny;
+        assert!(
+            cells > MAX_CELLS * 9 / 10,
+            "the grid is at its cap: {cells}"
         );
         for _ in 0..16 {
             for _ in 0..15 {
