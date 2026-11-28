@@ -10,7 +10,7 @@
 //! mixes in, not only along its edges.
 
 use super::life::Weather;
-use super::pressure::Pressure;
+use super::pressure::{self, Pressure};
 use super::spectrum::MAX_TEMP;
 
 /// Seconds per internal step. Fixed, so the fire does not depend on the frame rate.
@@ -72,6 +72,16 @@ const EXPANSION: f32 = 0.5;
 /// Depth of the fire from front to back, meters. Air reaches it from the room in
 /// front and behind as well as from the sides.
 const DEPTH: f32 = 0.25;
+/// Mean speed at which the chimney draws the gas up out of the top of the picture,
+/// m/s: the strong end of the pull of a hearth's chimney. Much more, and the steady
+/// stream calms the puffing of the flames.
+const DRAW: f32 = 0.5;
+/// Width of the narrowest throat, as a share of the width of the hearth.
+const NARROWEST: f32 = 0.1;
+/// A change of the chimney reaches the draft over this long, seconds.
+const DRAFT_EASE: f32 = 1.0;
+/// V-cycles that solve the draft from nothing.
+const DRAFT_CYCLES: usize = 40;
 
 pub(crate) struct Sim {
     pub(crate) nx: usize,
@@ -110,18 +120,31 @@ pub(crate) struct Sim {
     /// expanded by the heat of burning.
     swell: Vec<f32>,
     pressure: Pressure,
+    /// The chimney's draft at the faces, laid out like `u` and `v`: room air that the
+    /// flue draws in through the open front and up through its throat. The gas moves
+    /// with it as well as with its own flow. It eases toward the draft of `chimney`,
+    /// which it reaches in `easing` seconds.
+    draft: [Vec<f32>; 2],
+    drawing: [Vec<f32>; 2],
+    chimney: f32,
+    easing: f32,
+    /// The draft and the gas's own flow together, laid out like `u` and `v`.
+    moving: [Vec<f32>; 2],
     scratch_u: Vec<f32>,
     scratch_v: Vec<f32>,
     scratch: [Vec<f32>; 3],
 }
 
 impl Sim {
-    pub(crate) fn new(nx: usize, ny: usize, h: f32) -> Self {
+    /// An empty grid of `nx` by `ny` cells `h` meters wide, below a chimney as wide as
+    /// `chimney` asks.
+    pub(crate) fn new(nx: usize, ny: usize, h: f32, chimney: f32) -> Self {
         let cells = nx * ny;
         let open_u = vec![1.0; (nx + 1) * ny];
         let mut open_v = vec![1.0; nx * (ny + 1)];
         open_v[..nx].fill(0.0);
         let pressure = Pressure::new(nx, ny, &open_u, &open_v, h, DEPTH);
+        let faces = || [vec![0.0; (nx + 1) * ny], vec![0.0; nx * (ny + 1)]];
         Self {
             nx,
             ny,
@@ -141,6 +164,11 @@ impl Sim {
             eddies: vec![0.0; (nx + 1) * (ny + 1)],
             swell: vec![0.0; cells],
             pressure,
+            draft: faces(),
+            drawing: faces(),
+            chimney,
+            easing: 0.0,
+            moving: faces(),
             scratch_u: vec![0.0; (nx + 1) * ny],
             scratch_v: vec![0.0; nx * (ny + 1)],
             scratch: std::array::from_fn(|_| vec![0.0; cells]),
@@ -150,7 +178,7 @@ impl Sim {
     /// The same fire on a grid of another size: every field is sampled at the same
     /// place in meters, measured from the middle of the floor.
     pub(crate) fn resampled(&self, nx: usize, ny: usize, h: f32) -> Self {
-        let mut next = Sim::new(nx, ny, h);
+        let mut next = Sim::new(nx, ny, h, self.chimney);
         let d = self.dims();
         let scale = h / self.h;
         let shift_x = 0.5 * self.nx as f32 - 0.5 * nx as f32 * scale;
@@ -243,9 +271,73 @@ impl Sim {
         self.release.fill(0.0);
         self.embers.fill(0.0);
         self.pressure = Pressure::new(nx, ny, &self.open_u, &self.open_v, self.h, DEPTH);
+        self.set_chimney(self.chimney, true);
+    }
+
+    /// Lets the chimney draw through a throat as wide as `chimney` asks, 0 to 1. The
+    /// draft changes over `DRAFT_EASE`, or `at_once`.
+    pub(crate) fn set_chimney(&mut self, chimney: f32, at_once: bool) {
+        if chimney == self.chimney && !at_once {
+            return;
+        }
+        self.chimney = chimney;
+        self.drawing = self.draw(chimney);
+        if at_once {
+            self.draft.clone_from(&self.drawing);
+            self.easing = 0.0;
+        } else {
+            self.easing = DRAFT_EASE;
+        }
+    }
+
+    /// The draft of a chimney as wide as `chimney` asks: the flow of room air that
+    /// enters the hearth through its open front, most of it low down, goes around the
+    /// logs, and leaves through the throat at the top of the picture, evenly over its
+    /// width. Its speed there is `DRAW` on average over the width of the hearth.
+    fn draw(&self, chimney: f32) -> [Vec<f32>; 2] {
+        let (nx, ny, h) = (self.nx, self.ny, self.h);
+        let [mut u, mut v] = [vec![0.0; (nx + 1) * ny], vec![0.0; nx * (ny + 1)]];
+        let half = 0.5 * nx as f32 * (NARROWEST + (1.0 - NARROWEST) * chimney);
+        let throat = (0..nx).filter(|&i| (i as f32 + 0.5 - 0.5 * nx as f32).abs() <= half);
+        let width = throat.clone().count();
+        for i in throat {
+            v[ny * nx + i] = DRAW * nx as f32 / width as f32;
+        }
+        // The draft passes no wall and no log: the hearth's walls at the sides, and
+        // the top of the picture but for the throat, whose flow is set above.
+        let mut open_u = self.open_u.clone();
+        for row in open_u.chunks_exact_mut(nx + 1) {
+            row[0] = 0.0;
+            row[nx] = 0.0;
+        }
+        let mut open_v = self.open_v.clone();
+        open_v[ny * nx..].fill(0.0);
+        // Room air comes in under the hot gas, so the lower the more of it, and none
+        // at the top.
+        let mut inflow: Vec<f32> = (0..nx * ny)
+            .map(|k| self.air[k] * (1.0 - ((k / nx) as f32 + 0.5) / ny as f32))
+            .collect();
+        let scale = DRAW * nx as f32 / (h * inflow.iter().sum::<f32>());
+        for x in &mut inflow {
+            *x *= scale;
+        }
+        // The draft moves the air in front of the picture and behind it alike, so
+        // none of it passes in or out there: no depth screens it.
+        let mut solver = Pressure::new(nx, ny, &open_u, &open_v, h, f32::INFINITY);
+        solver.project(&mut u, &mut v, &inflow, h, &open_u, &open_v, DRAFT_CYCLES);
+        [u, v]
     }
 
     pub(crate) fn step(&mut self, weather: &Weather) {
+        if self.easing > 0.0 {
+            let share = (DT / self.easing).min(1.0);
+            for (now, aim) in self.draft.iter_mut().zip(&self.drawing) {
+                for (x, &to) in now.iter_mut().zip(aim) {
+                    *x += share * (to - *x);
+                }
+            }
+            self.easing -= DT;
+        }
         self.advect();
         self.diffuse();
         self.react();
@@ -270,6 +362,7 @@ impl Sim {
             self.h,
             &self.open_u,
             &self.open_v,
+            pressure::CYCLES,
         );
     }
 
@@ -289,7 +382,15 @@ impl Sim {
         }
         let (d, nx, ny) = (self.dims(), self.nx, self.ny);
         let c = DT / self.h;
-        let (u, v) = (&self.u, &self.v);
+        let own = [&self.u, &self.v];
+        for ((moving, own), draft) in self.moving.iter_mut().zip(own).zip(&self.draft) {
+            for ((x, &a), &b) in moving.iter_mut().zip(own).zip(draft) {
+                *x = a + b;
+            }
+        }
+        // The gas moves with the draft, but only its own flow is carried along.
+        let [u, v] = &self.moving;
+        let (own_u, own_v) = (&self.u, &self.v);
         // Each trace starts from the velocity where the sample lives: exact on its
         // own faces, the mean of the nearest faces of the other kind.
         for j in 0..ny {
@@ -299,7 +400,7 @@ impl Sim {
                 let v0 = 0.25 * (below[l] + below[r] + above[l] + above[r]);
                 let k = j * (nx + 1) + i;
                 let (x, y) = d.trace(c, u, v, (i as f32, j as f32 + 0.5), (u[k], v0));
-                self.scratch_u[k] = d.u(u, x, y);
+                self.scratch_u[k] = d.u(own_u, x, y);
             }
         }
         for j in 1..=ny {
@@ -309,7 +410,7 @@ impl Sim {
                 let u0 = 0.25 * (below[i] + below[i + 1] + above[i] + above[i + 1]);
                 let k = j * nx + i;
                 let (x, y) = d.trace(c, u, v, (i as f32 + 0.5, j as f32), (u0, v[k]));
-                self.scratch_v[k] = d.v(v, x, y);
+                self.scratch_v[k] = d.v(own_v, x, y);
             }
         }
         let [heat, fuel, soot] = &mut self.scratch;
@@ -532,21 +633,24 @@ impl Sim {
         }
     }
 
-    /// Temperature rise, upward speed and soot at a point `x` meters from the middle
-    /// and `y` meters above the floor.
-    pub(crate) fn sample(&self, x: f32, y: f32) -> (f32, f32, f32) {
+    /// Temperature rise, the gas's sideways and upward speed with the draft, and soot
+    /// at a point `x` meters from the middle and `y` meters above the floor.
+    pub(crate) fn sample(&self, x: f32, y: f32) -> (f32, [f32; 2], f32) {
         let d = self.dims();
         let (x, y) = (x / self.h + 0.5 * self.nx as f32, y / self.h);
         let taps = d.cell(x, y);
-        (taps.of(&self.heat), d.v(&self.v, x, y), taps.of(&self.soot))
+        let [du, dv] = &self.draft;
+        let flow = [
+            d.u(&self.u, x, y) + d.u(du, x, y),
+            d.v(&self.v, x, y) + d.v(dv, x, y),
+        ];
+        (taps.of(&self.heat), flow, taps.of(&self.soot))
     }
 
-    /// Velocity of the gas at a point `x` meters from the middle and `y` meters above
-    /// the floor, m/s.
+    /// Velocity of the gas, its own flow with the draft, at a point `x` meters from
+    /// the middle and `y` meters above the floor, m/s.
     pub(crate) fn velocity(&self, x: f32, y: f32) -> [f32; 2] {
-        let d = self.dims();
-        let (x, y) = (x / self.h + 0.5 * self.nx as f32, y / self.h);
-        [d.u(&self.u, x, y), d.v(&self.v, x, y)]
+        self.sample(x, y).1
     }
 
     /// Sets the whole flow blowing sideways at `u` m/s.
@@ -554,11 +658,16 @@ impl Sim {
     pub(crate) fn set_wind(&mut self, u: f32) {
         self.u.fill(u);
         self.v.fill(0.0);
+        for draft in &mut self.draft {
+            draft.fill(0.0);
+        }
     }
 
+    /// The speeds at the faces: the gas's own flow, then the draft.
     #[cfg(test)]
     pub(crate) fn velocities(&self) -> impl Iterator<Item = f32> + '_ {
-        self.u.iter().chain(&self.v).copied()
+        let [du, dv] = &self.draft;
+        self.u.iter().chain(&self.v).chain(du).chain(dv).copied()
     }
 
     #[cfg(test)]

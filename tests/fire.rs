@@ -179,7 +179,7 @@ fn a_wider_spread_burns_wider() {
         width_after(&mut fire, &mut frame, 5.0, &params)
     };
     let (narrow, wide) = (width(0.0), width(1.0));
-    assert!(narrow > 0.1, "a compact fire still burns: {narrow}");
+    assert!(narrow > 0.08, "a compact fire still burns: {narrow}");
     assert!(wide > 0.6, "a wide fire spans most of the window: {wide}");
     assert!(
         wide > 1.8 * narrow,
@@ -325,6 +325,74 @@ fn spread_changes_mid_fade_do_not_jump() {
                 cut(&before, &frame),
                 0,
                 "{first} then {second}: pixels of flame gone dark in one frame"
+            );
+        }
+    }
+}
+
+/// How fast the flames in the outer half of the fire move toward the middle, m/s,
+/// weighted by their light, over `seconds` of a fire at `params`.
+fn inward_flame_speed(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
+    let (reach, bed) = fire.extent();
+    let (mut moving, mut light) = (0.0, 0.0);
+    for _ in 0..(seconds / 0.1).round() as usize {
+        burn(fire, 0.1, params);
+        for i in 0..40 {
+            let x = reach * (0.5 + (i % 20) as f32 / 40.0) * if i < 20 { -1.0 } else { 1.0 };
+            for j in 0..20 {
+                let gas = fire.gas(x, bed + 0.02 * j as f32);
+                moving -= x.signum() * gas.drift * gas.light;
+                light += gas.light;
+            }
+        }
+    }
+    moving / light.max(1e-9)
+}
+
+/// A narrow chimney draws the flames of the outer half of the fire toward the middle
+/// faster than a throat as wide as the hearth.
+#[test]
+fn a_narrow_chimney_pulls_the_flames_together() {
+    let inward = |chimney: f32| {
+        let params = Params {
+            spread: 1.0,
+            chimney,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(4);
+        fire.render(&mut Frame::new(160, 60));
+        burn(&mut fire, 2.0, &params);
+        inward_flame_speed(&mut fire, 3.0, &params)
+    };
+    let (narrow, wide) = (inward(0.0), inward(1.0));
+    assert!(
+        narrow > wide + 0.1,
+        "chimney 0 gives {narrow} m/s toward the middle, chimney 1 gives {wide} m/s"
+    );
+}
+
+/// A new chimney eases into the flow, so no flame goes dark in one frame.
+#[test]
+fn a_chimney_change_does_not_cut_a_flame() {
+    for (from, to) in [(0.8, 0.0), (0.0, 1.0)] {
+        let at = |chimney| Params {
+            chimney,
+            sparks: 0.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        let mut frame = Frame::new(120, 80);
+        fire.render(&mut frame);
+        burn(&mut fire, 5.0, &at(from));
+        fire.render(&mut frame);
+        for _ in 0..45 {
+            let before = frame.clone();
+            fire.step(FRAME, &at(to));
+            fire.render(&mut frame);
+            assert_eq!(
+                cut(&before, &frame),
+                0,
+                "{from} then {to}: pixels of flame gone dark in one frame"
             );
         }
     }

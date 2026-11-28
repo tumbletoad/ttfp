@@ -476,7 +476,7 @@ mod tests {
     /// How far sideways a spark thrown at rest drifts in a tenth of a second, in a
     /// flow that blows sideways at `wind` m/s.
     fn drift(wind: f32) -> f32 {
-        let mut sim = Sim::new(64, 64, 0.8 / 64.0);
+        let mut sim = Sim::new(64, 64, 0.8 / 64.0, 1.0);
         sim.set_wind(wind);
         let mut sparks = Sparks::new(5);
         sparks.throw(&sim, [0.0, 0.4], 0.0, 1.0);
@@ -503,7 +503,7 @@ mod tests {
     /// Places at and around the edges of the grid, and NaN, map to no cell past it.
     #[test]
     fn no_place_maps_past_the_grid() {
-        let sim = Sim::new(80, 48, 0.8 / 48.0);
+        let sim = Sim::new(80, 48, 0.8 / 48.0, 1.0);
         let (top, side) = (48.0 * sim.h, 40.0 * sim.h);
         // The neighbouring floats on either side of a nonzero `v`, without `next_up`,
         // which is newer than the crate's minimum Rust.

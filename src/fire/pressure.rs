@@ -15,7 +15,9 @@ const OMEGA: f32 = 0.8;
 const PRE_SWEEPS: usize = 2;
 const POST_SWEEPS: usize = 2;
 const COARSE_SWEEPS: usize = 100;
-const CYCLES: usize = 2;
+/// V-cycles per step. The pressure changes little from one step to the next, so a
+/// warm start needs few.
+pub(crate) const CYCLES: usize = 2;
 
 pub(crate) struct Pressure {
     levels: Vec<Level>,
@@ -263,9 +265,10 @@ impl Pressure {
         Self { levels }
     }
 
-    /// Makes the flow out of every cell match the volume its gas gains. `swell` is
-    /// in volume per volume per second, `h` is the cell size in meters. The pressure of
-    /// the last call is the first guess, because it changes little between steps.
+    /// Makes the flow out of every cell match the volume its gas gains, in `cycles`
+    /// V-cycles. `swell` is in volume per volume per second, `h` is the cell size in
+    /// meters. The pressure of the last call is the first guess.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn project(
         &mut self,
         u: &mut [f32],
@@ -274,6 +277,7 @@ impl Pressure {
         h: f32,
         open_u: &[f32],
         open_v: &[f32],
+        cycles: usize,
     ) {
         let fine = &mut self.levels[0];
         let (nx, ny) = (fine.nx, fine.ny);
@@ -285,7 +289,7 @@ impl Pressure {
                 fine.b[k] = outflow - swell[j * nx + i] * h;
             }
         }
-        for _ in 0..CYCLES {
+        for _ in 0..cycles {
             vcycle(&mut self.levels);
         }
         let fine = &mut self.levels[0];

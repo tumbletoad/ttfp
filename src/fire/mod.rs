@@ -96,7 +96,9 @@ impl Fire {
         let hearth = rng.next_u64();
         let (w, h) = FIRST_FRAME;
         let (nx, ny) = grid_for(w, h);
-        let spread = Params::default().spread;
+        let Params {
+            spread, chimney, ..
+        } = Params::default();
         let mut fire = Self {
             life,
             hearth,
@@ -105,7 +107,7 @@ impl Fire {
             was: Vec::new(),
             handover: 1.0,
             fuel: Vec::new(),
-            sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32),
+            sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32, chimney),
             sparks: Sparks::new(rng.next_u64()),
             renderer: Renderer::new(),
             unrest: 0.0,
@@ -227,6 +229,10 @@ impl Fire {
         self.aim = aim;
         let (width, height) = self.scene.size();
         self.fit(width, height);
+        if params.chimney.is_finite() {
+            let chimney = params.chimney.clamp(0.0, 1.0);
+            self.sim.set_chimney(chimney, self.steps == 0);
+        }
         self.pending = (self.pending + dt.max(0.0)).min(MAX_CATCH_UP);
         while self.pending >= DT {
             self.pending -= DT;
@@ -322,9 +328,10 @@ impl Fire {
     /// The gas `x` meters from the middle and `y` meters above the floor of the
     /// hearth. For measuring the fire.
     pub fn gas(&self, x: f32, y: f32) -> Gas {
-        let (heat, rise, soot) = self.sim.sample(x, y);
+        let (heat, [drift, rise], soot) = self.sim.sample(x, y);
         Gas {
             temperature: sim::AMBIENT + heat,
+            drift,
             rise,
             light: self.renderer.flame_light(heat, soot),
         }
@@ -335,6 +342,8 @@ impl Fire {
 pub struct Gas {
     /// Kelvin.
     pub temperature: f32,
+    /// Speed to the right, meters per second.
+    pub drift: f32,
     /// Upward speed, meters per second.
     pub rise: f32,
     /// Luminance of the flame's own light after exposure, before the glow and the
@@ -508,10 +517,17 @@ mod tests {
     /// beyond what the fire releases.
     #[test]
     fn fields_stay_finite_and_bounded() {
-        for (intensity, draft) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.4, 1.0)] {
+        for (intensity, draft, chimney) in [
+            (0.0, 0.0, 0.0),
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, 0.0),
+            (0.4, 1.0, 1.0),
+            (1.0, 1.0, 1.0),
+        ] {
             let params = Params {
                 intensity,
                 draft,
+                chimney,
                 ..Params::default()
             };
             let mut fire = Fire::new(11);
@@ -531,7 +547,7 @@ mod tests {
                 );
                 assert!(
                     sim.velocities().all(|v| v.abs() < 30.0),
-                    "{intensity} {draft}"
+                    "{intensity} {draft} {chimney}"
                 );
                 assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
             }

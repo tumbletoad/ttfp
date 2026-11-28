@@ -14,6 +14,7 @@ Options:
   --intensity X  how much fire, 0 to 1 (default 0.6)
   --spread X     how wide the fire is, 0 to 1 (default 0.7)
   --draft X      how restless the air is, 0 to 1 (default 0.3)
+  --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.3)
   --fuel F       wood or gas (default wood)
   --fps N        frames per second, 1 to 240 (default 30)
@@ -26,6 +27,7 @@ Keys while it burns:
   Up, Down        more or less fire
   W, w            wider or narrower fire
   Right, Left     more or less draft
+  C, c            wider or narrower chimney
   S, s            more or fewer sparks
   f               wood or gas
   ?, h            show or hide the keys
@@ -68,6 +70,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "--intensity" => options.params.intensity = fraction(&arg, &value()?)?,
             "--spread" => options.params.spread = fraction(&arg, &value()?)?,
             "--draft" => options.params.draft = fraction(&arg, &value()?)?,
+            "--chimney" => options.params.chimney = fraction(&arg, &value()?)?,
             "--sparks" => options.params.sparks = fraction(&arg, &value()?)?,
             "--fuel" => {
                 options.params.fuel = match value()?.as_str() {
@@ -161,6 +164,7 @@ mod tests {
             intensity: 0.9,
             spread: 0.2,
             draft: 0.0,
+            chimney: 0.4,
             sparks: 1.0,
             fuel: Fuel::Gas,
         };
@@ -171,6 +175,8 @@ mod tests {
             "0.2",
             "--draft",
             "0",
+            "--chimney",
+            "0.4",
             "--sparks",
             "1",
             "--fuel",
@@ -197,6 +203,7 @@ mod tests {
             "--intensity",
             "--spread",
             "--draft",
+            "--chimney",
             "--sparks",
             "--fuel",
             "--fps",
@@ -210,6 +217,7 @@ mod tests {
             ("intensity", p.intensity),
             ("spread", p.spread),
             ("draft", p.draft),
+            ("chimney", p.chimney),
             ("sparks", p.sparks),
         ] {
             let line = help
@@ -237,6 +245,8 @@ mod tests {
             &["--draft", "nan"],
             &["--draft", "inf"],
             &["--sparks", "many"],
+            &["--chimney", "1.5"],
+            &["--chimney"],
             &["--fuel"],
             &["--fuel", "coal"],
             &["--fuel", "Gas"],
