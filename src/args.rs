@@ -1,9 +1,12 @@
 //! Command-line flags, parsed by hand.
 
 use std::ffi::OsString;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use ttfp::params::{Fuel, Params};
+
+use crate::bench;
 
 pub const HELP: &str = "\
 ttfp: a fireplace for your terminal
@@ -20,6 +23,15 @@ Options:
   --fps N        frames per second, 1 to 240 (default 30)
   --seed N       repeat the fire of an earlier run (default: a new fire each run)
   --frames N     stop after N frames
+  --bench P      time a fixed fire and print a report: a run at 30 frames per
+                 second, then one as fast as it goes. P is one of
+                   quick     the default fire, 150 frames a run, 120x40 headless
+                   standard  the default fire, 900 frames a run, 320x100 headless
+                   heavy     intensity 1 and sparks 1, 900 frames a run, 430x90
+                             headless
+  --headless     with --bench: no terminal, a window of the profile's size in
+                 cells, every frame encoded and none sent
+  --report FILE  with --bench: also write the report to FILE
   -h, --help     show this help
   -V, --version  show the version
 
@@ -38,6 +50,7 @@ Keys while it burns:
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Run(Options),
+    Bench(bench::Options),
     Help,
     Version,
 }
@@ -50,13 +63,20 @@ pub struct Options {
     pub frames: Option<u64>,
 }
 
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            params: Params::default(),
+            fps: 30,
+            seed: None,
+            frames: None,
+        }
+    }
+}
+
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
-    let mut options = Options {
-        params: Params::default(),
-        fps: 30,
-        seed: None,
-        frames: None,
-    };
+    let mut options = Options::default();
+    let (mut profile, mut headless, mut report) = (None, false, None);
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.to_string_lossy().into_owned();
@@ -93,10 +113,32 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
                     n => Some(n),
                 }
             }
+            "--bench" => {
+                let name = value()?;
+                profile = Some(bench::profile(&name).ok_or_else(|| {
+                    let names = bench::NAMES.join(", ");
+                    format!("--bench must be one of {names}, not '{name}'")
+                })?);
+            }
+            "--headless" => headless = true,
+            "--report" => report = Some(PathBuf::from(value()?)),
             _ => return Err(format!("unknown argument '{arg}'")),
         }
     }
-    Ok(Command::Run(options))
+    match profile {
+        None if headless || report.is_some() => {
+            Err("--headless and --report go with --bench".into())
+        }
+        None => Ok(Command::Run(options)),
+        Some(_) if options != Options::default() => {
+            Err("--bench burns a fixed fire, so it takes only --headless and --report".into())
+        }
+        Some(profile) => Ok(Command::Bench(bench::Options {
+            profile,
+            headless,
+            report,
+        })),
+    }
 }
 
 fn number<T: FromStr>(arg: &str, value: &str) -> Result<T, String> {
@@ -189,6 +231,27 @@ mod tests {
     }
 
     #[test]
+    fn bench_flags() {
+        let got = parse_str(&["--bench", "heavy", "--headless", "--report", "out.txt"]);
+        let want = bench::Options {
+            profile: bench::profile("heavy").unwrap(),
+            headless: true,
+            report: Some(PathBuf::from("out.txt")),
+        };
+        assert_eq!(got, Ok(Command::Bench(want)));
+        for args in [
+            &["--bench"][..],
+            &["--bench", "fast"],
+            &["--bench", "quick", "--intensity", "1"],
+            &["--bench", "quick", "--fps", "60"],
+            &["--headless"],
+            &["--report", "out.txt"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?} should be rejected");
+        }
+    }
+
+    #[test]
     fn help_and_version() {
         assert_eq!(parse_str(&["--help"]), Ok(Command::Help));
         assert_eq!(parse_str(&["-h"]), Ok(Command::Help));
@@ -210,8 +273,14 @@ mod tests {
             "--fps",
             "--seed",
             "--frames",
+            "--bench",
+            "--headless",
+            "--report",
         ] {
             assert!(help.contains(flag), "{flag}");
+        }
+        for name in bench::NAMES {
+            assert!(help.contains(&format!("  {name}  ")), "{name}");
         }
         let p = Params::default();
         for (flag, value) in [

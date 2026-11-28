@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 use controls::{Action, Controls};
 
 mod args;
+mod bench;
 mod controls;
 
 /// The longest step the fire takes at once, so it does not jump after the program was
@@ -16,8 +18,7 @@ mod controls;
 const MAX_STEP: f32 = 1.0;
 
 fn main() -> ExitCode {
-    let options = match args::parse(std::env::args_os().skip(1)) {
-        Ok(args::Command::Run(options)) => options,
+    let command = match args::parse(std::env::args_os().skip(1)) {
         Ok(args::Command::Help) => {
             print!("{}", args::HELP);
             return ExitCode::SUCCESS;
@@ -26,12 +27,14 @@ fn main() -> ExitCode {
             println!("ttfp {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
+        Ok(command) => command,
         Err(message) => {
             eprintln!("ttfp: {message}\nTry 'ttfp --help'.");
             return ExitCode::from(2);
         }
     };
-    if !io::stdout().is_terminal() {
+    let headless = matches!(&command, args::Command::Bench(b) if b.headless);
+    if !headless && !io::stdout().is_terminal() {
         eprintln!("ttfp: the output is not a terminal. Run ttfp in a terminal window.");
         return ExitCode::FAILURE;
     }
@@ -42,7 +45,12 @@ fn main() -> ExitCode {
         default_hook(info);
     }));
 
-    match run(&options) {
+    let result = match &command {
+        args::Command::Run(options) => run(options),
+        args::Command::Bench(options) => return bench(options),
+        args::Command::Help | args::Command::Version => Ok(()),
+    };
+    match result {
         Ok(()) => match term::interrupted() {
             Some(signal) => ExitCode::from(128 + signal as u8),
             None => ExitCode::SUCCESS,
@@ -107,6 +115,35 @@ fn run(options: &args::Options) -> io::Result<()> {
         }
         next = (next + period).max(Instant::now());
     }
+}
+
+/// Runs the benchmark and prints its report once the terminal is given back.
+fn bench(options: &bench::Options) -> ExitCode {
+    let report = match bench::run(options) {
+        Ok(Some(report)) => report,
+        Ok(None) => {
+            eprintln!("ttfp: the benchmark was stopped before its end");
+            return match term::interrupted() {
+                Some(signal) => ExitCode::from(128 + signal as u8),
+                None => ExitCode::FAILURE,
+            };
+        }
+        Err(error) => {
+            eprintln!("ttfp: terminal error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    print!("{report}");
+    if let Some(path) = &options.report {
+        if let Err(error) = fs::write(path, &report) {
+            eprintln!(
+                "ttfp: cannot write the report to {}: {error}",
+                path.display()
+            );
+            return ExitCode::FAILURE;
+        }
+    }
+    ExitCode::SUCCESS
 }
 
 /// Acts on one key: `r` lights a fresh fire, which opens anew, and other keys change
