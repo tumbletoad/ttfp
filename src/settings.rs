@@ -271,6 +271,10 @@ pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
         text.extend_from_slice(newline);
     }
 
+    if text.len() as u64 > LIMIT {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "too large"));
+    }
+
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -482,6 +486,30 @@ mod tests {
         let sparks = Setting::Knob(Knob::Sparks);
         assert!(store(&file, &[(sparks, "0.3".into())]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    }
+
+    /// A save that would grow the file past what a run reads leaves it as it was, so
+    /// the settings in it still load.
+    #[test]
+    fn a_save_never_grows_the_file_past_what_loads() {
+        let scratch = Scratch::new("full");
+        let mut text = String::from(
+            "sparks = 0.9
+",
+        );
+        let filler = "# a comment that someone wrote at length
+";
+        while (text.len() + filler.len()) as u64 <= LIMIT {
+            text += filler;
+        }
+        text += &"#".repeat(LIMIT as usize - text.len() - 1);
+        text += "
+";
+        let file = scratch.write(&text);
+        assert_eq!(load(&file).params.sparks, 0.9);
+        assert!(store(&file, &[(Setting::Fps, "60".into())]).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
+        assert_eq!(load(&file).params.sparks, 0.9);
     }
 
     #[test]

@@ -59,8 +59,8 @@ pub struct Controls {
     /// The setting the arrows change while the panel is open.
     chosen: Setting,
     showing: Showing,
-    /// Whether the window had room for any of the open panel at the last frame. The
-    /// arrows change nothing that does not show.
+    /// Whether the window had room for any of the open panel at the last frame since it
+    /// opened. Left and right change nothing that does not show.
     room: bool,
 }
 
@@ -93,6 +93,7 @@ impl Controls {
             key if quits(key) => Some(Press::Quit),
             Key::Char('?' | 'h' | 'H') => {
                 self.showing = toggle;
+                self.room = false;
                 None
             }
             Key::Char('r' | 'R') => {
@@ -100,7 +101,7 @@ impl Controls {
                 self.hint(FRESH.iter().map(|(knob, _)| Setting::Knob(*knob)), now);
                 Some(Press::Relight)
             }
-            Key::Up | Key::Down | Key::Left | Key::Right if open && !self.room => None,
+            Key::Left | Key::Right if open && !self.room => None,
             Key::Up | Key::Down if open => {
                 let at = ALL.iter().position(|&s| s == self.chosen).unwrap_or(0);
                 let step = if key == Key::Down { 1 } else { ALL.len() - 1 };
@@ -546,6 +547,7 @@ mod tests {
         );
 
         press(&mut controls, &[Key::Char('?'), Key::Up], t);
+        text(&mut controls, t).expect("the panel shows");
         assert_eq!(
             press(&mut controls, &[Key::Right], t),
             [],
@@ -574,6 +576,27 @@ mod tests {
             press(&mut controls, &[Key::Right], t),
             [Press::Changed(intensity)]
         );
+
+        // Opened and changed before a frame has shown whether it fits.
+        let mut controls = Controls::new(Settings::default(), 1);
+        let keys = [Key::Char('?'), Key::Right];
+        assert_eq!(press(&mut controls, &keys, t), []);
+        assert_eq!(controls.settings, Settings::default());
+    }
+
+    /// Where only some rows fit, the arrows still choose among all of them, so a row that
+    /// does not fit never strands the panel.
+    #[test]
+    fn a_row_too_wide_to_show_can_be_left() {
+        let t = Instant::now();
+        let mut controls = Controls::new(Settings::default(), 1);
+        press(&mut controls, &[Key::Char('?')], t);
+        assert!(shown(&mut controls, t, 26, 3).is_some(), "intensity fits");
+        press(&mut controls, &[Key::Up], t);
+        assert!(shown(&mut controls, t, 26, 3).is_none(), "fps does not");
+        press(&mut controls, &[Key::Down], t);
+        let (back, _) = shown(&mut controls, t, 26, 3).expect("intensity again");
+        assert!(back.contains("intensity"), "{back}");
     }
 
     /// A window too small for the panel shows the chosen setting alone, or nothing, and

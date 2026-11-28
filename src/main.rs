@@ -249,11 +249,12 @@ mod tests {
     }
 
     /// Runs the fire from `flags` and `file` and acts on `batches` of keys, each as one
-    /// read of the terminal.
+    /// read of the terminal, with a frame drawn after each.
     fn run_keys(file: &Path, flags: &[&str], batches: &[&[Key]]) {
         let now = Instant::now();
         let mut controls = Controls::new(start(file, flags), 1);
         let mut fire = Fire::new(1);
+        let mut frame = Frame::new(80, 48);
         for batch in batches {
             act(
                 batch.iter().copied(),
@@ -262,6 +263,7 @@ mod tests {
                 now,
                 Some(file),
             );
+            controls.overlay(now, &mut frame);
         }
     }
 
@@ -274,12 +276,17 @@ mod tests {
         let first = start(&file, &["--intensity", "0.9", "--fps", "120"]);
         assert_eq!((first.params.intensity, first.fps), (0.9, Some(120)));
 
-        let panel = [Key::Char('?'), Key::Down, Key::Down, Key::Right];
+        let panel = [Key::Down, Key::Down, Key::Right];
         let flags = ["--intensity", "0.9", "--fps", "120"];
         run_keys(
             &file,
             &flags,
-            &[&panel, &[Key::Esc, Key::Char('S')], &[Key::Char('r')]],
+            &[
+                &[Key::Char('?')],
+                &panel,
+                &[Key::Esc, Key::Char('S')],
+                &[Key::Char('r')],
+            ],
         );
 
         let next = start(&file, &[]);
