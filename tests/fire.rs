@@ -212,7 +212,8 @@ fn the_fire_grows_into_a_wider_spread() {
     );
 }
 
-/// Pixels of flame that went dark from one frame to the next.
+/// Pixels of flame that went dark from one frame to the next. A spark leaves its
+/// pixels as it flies, so the fires measured with this throw none.
 fn cut(before: &Frame, after: &Frame) -> usize {
     before
         .pixels()
@@ -226,6 +227,7 @@ fn cut(before: &Frame, after: &Frame) -> usize {
 fn new_wood_does_not_cut_a_flame() {
     let held = Params {
         spread: 0.6,
+        sparks: 0.0,
         ..Params::default()
     };
     let wider = Params {
@@ -255,6 +257,7 @@ fn new_wood_does_not_cut_a_flame() {
 fn dropped_wood_does_not_cut_a_flame() {
     let held = Params {
         spread: 0.7,
+        sparks: 0.0,
         ..Params::default()
     };
     let narrower = Params {
@@ -294,6 +297,7 @@ fn jumped(before: &Frame, after: &Frame) -> usize {
 fn spread_changes_mid_fade_do_not_jump() {
     let at = |spread| Params {
         spread,
+        sparks: 0.0,
         ..Params::default()
     };
     for (first, second) in [(0.6, 0.5), (0.5, 0.6), (0.6, 0.8)] {
@@ -337,4 +341,103 @@ fn a_spread_change_right_after_a_resize_keeps_burning() {
         ..Params::default()
     };
     burn(&mut fire, 1.0, &wider);
+}
+
+fn with_sparks(sparks: f32) -> Params {
+    Params {
+        sparks,
+        ..Params::default()
+    }
+}
+
+/// Sparks only add light to the picture, and once the control is at 0 and the
+/// last spark has gone out, the frame is the frame of a fire that never threw one.
+#[test]
+fn sparks_add_light_and_go_out() {
+    let (mut plain, mut sparked) = (Fire::new(4), Fire::new(4));
+    let (mut a, mut b) = (Frame::new(48, 32), Frame::new(48, 32));
+    plain.render(&mut a);
+    sparked.render(&mut b);
+    let mut brighter = 0;
+    for _ in 0..40 {
+        burn(&mut plain, 0.1, &with_sparks(0.0));
+        burn(&mut sparked, 0.1, &with_sparks(1.0));
+        plain.render(&mut a);
+        sparked.render(&mut b);
+        assert_eq!(plain.sparks(), 0, "a fire at sparks 0 throws none");
+        let pairs = a.pixels().iter().zip(b.pixels());
+        for (dark, lit) in pairs.flat_map(|(p, q)| p.iter().zip(q)) {
+            assert!(lit >= dark, "a spark took light away");
+            brighter += usize::from(lit > dark);
+        }
+    }
+    assert!(brighter > 0, "no spark showed");
+    let mut seconds = 0.0;
+    while sparked.sparks() > 0 && seconds < 30.0 {
+        burn(&mut plain, 0.1, &with_sparks(0.0));
+        burn(&mut sparked, 0.1, &with_sparks(0.0));
+        seconds += 0.1;
+    }
+    assert_eq!(sparked.sparks(), 0, "sparks still fly after {seconds} s");
+    burn(&mut plain, 0.1, &with_sparks(0.0));
+    burn(&mut sparked, 0.1, &with_sparks(0.0));
+    plain.render(&mut a);
+    sparked.render(&mut b);
+    assert_eq!(a, b, "the picture differs once the sparks are out");
+}
+
+/// The control sets how many sparks fly, and over a long burn at its top they die
+/// as fast as the fire throws them, so their number levels off.
+#[test]
+fn more_sparks_fly_at_a_higher_setting_and_their_number_levels_off() {
+    let counts = |sparks: f32| {
+        let mut fire = Fire::new(8);
+        fire.render(&mut Frame::new(64, 40));
+        burn(&mut fire, 2.0, &with_sparks(sparks));
+        (0..300)
+            .map(|_| {
+                burn(&mut fire, 0.1, &with_sparks(sparks));
+                fire.sparks()
+            })
+            .collect::<Vec<_>>()
+    };
+    let mean = |c: &[usize]| c.iter().sum::<usize>() as f64 / c.len() as f64;
+    let (few, many) = (counts(0.3), counts(1.0));
+    assert!(
+        mean(&few) > 0.2,
+        "the default throws sparks: {}",
+        mean(&few)
+    );
+    assert!(
+        mean(&many) > 3.0 * mean(&few),
+        "0.3 gives {}, 1 gives {}",
+        mean(&few),
+        mean(&many)
+    );
+    let (early, late) = (mean(&many[..100]), mean(&many[200..]));
+    assert!(
+        late < 2.0 * early && early < 2.0 * late,
+        "the number of sparks drifts: {early} then {late}"
+    );
+    assert!(many.iter().all(|&n| n < 200), "{:?}", many.iter().max());
+}
+
+#[test]
+fn a_seed_repeats_its_sparks() {
+    let run = || {
+        let mut fire = Fire::new(9);
+        let mut frame = Frame::new(48, 32);
+        fire.render(&mut frame);
+        burn(&mut fire, 2.0, &with_sparks(1.0));
+        (0..10)
+            .map(|_| {
+                burn(&mut fire, 0.1, &with_sparks(1.0));
+                fire.render(&mut frame);
+                (fire.sparks(), frame.clone())
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = run();
+    assert!(first.iter().any(|(n, _)| *n > 0), "no sparks flew");
+    assert!(first == run(), "the same seed threw other sparks");
 }
