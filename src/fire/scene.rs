@@ -830,7 +830,7 @@ pub(crate) fn burning_length(reach: f32) -> f32 {
 }
 
 /// 0 below 0, 1 above 1, smooth between.
-fn smooth(x: f32) -> f32 {
+pub(crate) fn smooth(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }

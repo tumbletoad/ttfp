@@ -1,4 +1,3 @@
-use std::hash::{BuildHasher, RandomState};
 use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -58,12 +57,10 @@ fn main() -> ExitCode {
 /// Runs the fire until a key, a signal or `--frames` ends it. Frames come at a fixed
 /// pace. A frame that is late is not made up, so a slow terminal gets fewer frames.
 fn run(options: &args::Options) -> io::Result<()> {
-    let seed = options
-        .seed
-        .unwrap_or_else(|| RandomState::new().hash_one(Instant::now()));
+    let seed = options.seed.unwrap_or_else(controls::random);
+    let mut controls = Controls::new(options.params, seed);
     let mut terminal = Terminal::enter()?;
     let mut fire = Fire::new(seed);
-    let mut controls = Controls::new(options.params);
     let mut frame = Frame::new(0, 0);
     let mut encoder = Encoder::new();
     let mut bytes = Vec::new();
@@ -79,6 +76,10 @@ fn run(options: &args::Options) -> io::Result<()> {
         for key in keys.drain(..) {
             match controls::action(key) {
                 Some(Action::Quit) => return Ok(()),
+                Some(Action::Relight) => {
+                    controls.apply(Action::Relight, now);
+                    fire = Fire::new(controls.seed);
+                }
                 Some(action) => controls.apply(action, now),
                 None => {}
             }

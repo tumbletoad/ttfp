@@ -1,6 +1,6 @@
 //! What the terminal half and the frame dumps rely on from the fire.
 
-use ttfp::fire::{Fire, VIEW_HEIGHT};
+use ttfp::fire::{Fire, OPENING, VIEW_HEIGHT};
 use ttfp::frame::Frame;
 use ttfp::params::Params;
 
@@ -77,6 +77,60 @@ fn frames(seed: u64, count: usize) -> Vec<Frame> {
             frame.clone()
         })
         .collect()
+}
+
+/// A fresh fire opens: it starts narrow and dim, catches from the middle of its bed
+/// outward and grows into its intensity, with no frame much brighter than the one
+/// before, and from the end of the opening on it burns as wide as its spread.
+#[test]
+fn a_fresh_fire_opens_into_its_settings() {
+    let params = Params {
+        spread: 0.6,
+        ..Params::default()
+    };
+    let mut fire = Fire::new(3);
+    let mut frame = Frame::new(120, 80);
+    fire.render(&mut frame);
+    let (mut reach, mut light) = (Vec::new(), Vec::new());
+    for _ in 0..((OPENING + 3.0) / FRAME).round() as usize {
+        fire.step(FRAME, &params);
+        fire.render(&mut frame);
+        reach.push(fire.extent().0);
+        light.push(brightness(&frame));
+    }
+    let opened = (OPENING / FRAME).round() as usize;
+    let mean = |l: &[f64]| l.iter().sum::<f64>() / l.len() as f64;
+    let (full, steady) = (reach[reach.len() - 1], mean(&light[opened..]));
+    let first = mean(&light[..30]);
+    assert!(
+        reach[0] < 0.5 * full,
+        "starts {} m wide of {full}",
+        reach[0]
+    );
+    assert!(first < 0.2 * steady, "first second {first}, then {steady}");
+    for (k, pair) in reach[..=opened].windows(2).enumerate() {
+        let grown = pair[1] - pair[0];
+        assert!(
+            (0.0..0.02 * full).contains(&grown),
+            "frame {k}: the reach went from {} to {}",
+            pair[0],
+            pair[1]
+        );
+    }
+    for (k, pair) in light[..opened].windows(2).enumerate() {
+        assert!(
+            pair[1] - pair[0] < 0.05 * steady,
+            "frame {k}: a flash from {} to {}, steady {steady}",
+            pair[0],
+            pair[1]
+        );
+    }
+    assert!(
+        reach[opened..]
+            .iter()
+            .all(|r| (r - full).abs() < 1e-3 * full),
+        "the reach moves after the opening"
+    );
 }
 
 #[test]
@@ -359,14 +413,14 @@ fn bed_glow(frame: &Frame, x: usize) -> u8 {
 }
 
 /// By default the bed of embers runs from the left edge of the window to the right,
-/// also in an ultrawide window.
+/// also in an ultrawide window, once the fire has opened.
 #[test]
 fn the_bed_spans_an_ultrawide_window() {
     for (w, h) in [(430, 180), (600, 160)] {
         let mut fire = Fire::new(4);
         let mut frame = Frame::new(w, h);
         fire.render(&mut frame);
-        burn(&mut fire, 1.0, &Params::default());
+        burn(&mut fire, OPENING + 0.5, &Params::default());
         fire.render(&mut frame);
         let mut glow: Vec<u8> = (0..w).map(|x| bed_glow(&frame, x)).collect();
         let edges = [glow[0], glow[w - 1]];
@@ -391,7 +445,7 @@ fn the_floor_fades_toward_the_viewer() {
         let mut fire = Fire::new(4);
         let mut frame = Frame::new(w, h);
         fire.render(&mut frame);
-        burn(&mut fire, 2.0, &Params::default());
+        burn(&mut fire, OPENING + 1.0, &Params::default());
         let floor = (fire.extent().1.start / VIEW_HEIGHT * h as f32).round() as usize;
         let mut rows = vec![0.0; floor + 1];
         for _ in 0..10 {

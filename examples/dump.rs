@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use ttfp::fire::{Fire, VIEW_HEIGHT};
+use ttfp::fire::{Fire, OPENING, VIEW_HEIGHT};
 use ttfp::frame::Frame;
-use ttfp::params::Params;
+use ttfp::params::{Fuel, Params};
 
 const HELP: &str = "\
 Burns the fire without a terminal and writes frames as PNG files.
@@ -23,7 +23,8 @@ Options:
   --frames N       frames to write  [default: 1]
   --every S        seconds of fire between written frames; the fire runs at
                    30 frames per second  [default: 0.0333]
-  --warmup S       seconds the fire burns before the first frame  [default: 10]
+  --warmup S       seconds the fire burns before the first frame; a fire opens
+                   over its first 5 s, so 0 shows the opening  [default: 10]
   --seed N         seed of the fire  [default: 1]
   --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
   --spread X       how wide the fire is, 0 to 1  [default: 1]
@@ -31,6 +32,7 @@ Options:
                    grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.3]
+  --gas            burn gas instead of wood
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
                    top to bottom, instead of one file per frame
@@ -103,11 +105,14 @@ fn run(o: &Options) -> io::Result<()> {
     let steps = o.frames.saturating_sub(1) * every + o.frames.min(1);
     let mut times = Vec::with_capacity(steps);
     // The meter covers the bed the fire starts on and the one it ends on, so it holds
-    // a fire that grows or draws back. A fire's first step lays it at its width.
+    // a fire that grows or draws back. A fire's first step lays it at its width, and
+    // it burns that wide once it has opened.
     let (reach, bed) = fire.extent();
     let mut ending = Fire::new(o.seed);
     ending.render(&mut Frame::new(o.width, o.height));
-    ending.step(FRAME_SECONDS, &params);
+    for _ in 0..=(OPENING / FRAME_SECONDS).round() as usize {
+        ending.step(FRAME_SECONDS, &params);
+    }
     let mut meter = Meter::new(reach.max(ending.extent().0), bed);
     for n in 0..steps {
         let start = Instant::now();
@@ -128,6 +133,9 @@ fn run(o: &Options) -> io::Result<()> {
     );
     if let Some(spread) = o.then_spread {
         name += &format!("-to{spread}");
+    }
+    if p.fuel == Fuel::Gas {
+        name += "-gas";
     }
     if o.sheet {
         let path = o.out.join(format!("{name}-sheet.png"));
@@ -535,6 +543,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
         match flag.as_str() {
             "-h" | "--help" => return Ok(None),
             "--sheet" => o.sheet = true,
+            "--gas" => o.params.fuel = Fuel::Gas,
             "--size" => {
                 let v = value()?;
                 let (w, h) = v

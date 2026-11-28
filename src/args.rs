@@ -28,6 +28,7 @@ Keys while it burns:
   Right, Left     more or less draft
   S, s            more or fewer sparks
   f               wood or gas
+  r               a fresh fire with random settings
   ?, h            show or hide the keys
   q, Esc, Ctrl+C  put the fire out
 ";
