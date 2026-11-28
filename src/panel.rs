@@ -23,7 +23,7 @@ const EMBERS: [Rgb; 3] = [[190, 45, 20], [255, 135, 35], [255, 220, 130]];
 
 /// The keys of the panel, under the settings: each key and what it does.
 const KEYS: [&[(&str, &str)]; 2] = [
-    &[("↑↓", "choose"), ("←→", "change"), ("?", "close")],
+    &[("↑↓", "choose"), ("←→", "change"), ("? Esc", "close")],
     &[("r", "fresh fire"), ("q", "put out")],
 ];
 

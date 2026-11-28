@@ -33,7 +33,7 @@ pub enum Press {
     Quit,
     /// A fresh fire from the new seed.
     Relight,
-    /// A setting changed by hand, to keep for the next run.
+    /// A setting moved by hand, to keep for the next run.
     Changed(Setting),
 }
 
@@ -59,6 +59,9 @@ pub struct Controls {
     /// The setting the arrows change while the panel is open.
     chosen: Setting,
     showing: Showing,
+    /// Whether the window had room for any of the open panel at the last frame. The
+    /// arrows change nothing that does not show.
+    room: bool,
 }
 
 impl Controls {
@@ -68,11 +71,13 @@ impl Controls {
             settings,
             chosen: ALL[0],
             showing: Showing::Nothing,
+            room: true,
         }
     }
 
     /// Acts on `key`, pressed at `now`. While the panel is open the arrows choose and
-    /// change a setting in it, and Esc closes it.
+    /// change a setting in it, and Esc closes it. A key at the end of its setting's range
+    /// changes nothing and reports no change.
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Press> {
         let open = matches!(self.showing, Showing::Panel { open: true, .. });
         let toggle = Showing::Panel {
@@ -95,6 +100,7 @@ impl Controls {
                 self.hint(FRESH.iter().map(|(knob, _)| Setting::Knob(*knob)), now);
                 Some(Press::Relight)
             }
+            Key::Up | Key::Down | Key::Left | Key::Right if open && !self.room => None,
             Key::Up | Key::Down if open => {
                 let at = ALL.iter().position(|&s| s == self.chosen).unwrap_or(0);
                 let step = if key == Key::Down { 1 } else { ALL.len() - 1 };
@@ -102,15 +108,15 @@ impl Controls {
                 None
             }
             Key::Left | Key::Right if open => {
-                self.chosen.step(&mut self.settings, key == Key::Right);
-                Some(Press::Changed(self.chosen))
+                let moved = self.chosen.step(&mut self.settings, key == Key::Right);
+                moved.then_some(Press::Changed(self.chosen))
             }
             _ => {
                 let (knob, up) = quick(key)?;
                 let setting = Setting::Knob(knob);
-                setting.step(&mut self.settings, up);
+                let moved = setting.step(&mut self.settings, up);
                 self.hint([setting], now);
-                Some(Press::Changed(setting))
+                moved.then_some(Press::Changed(setting))
             }
         }
     }
@@ -172,7 +178,9 @@ impl Controls {
                     .flatten()
             }
         };
-        if text.is_none() && !matches!(self.showing, Showing::Panel { open: true, .. }) {
+        if matches!(self.showing, Showing::Panel { open: true, .. }) {
+            self.room = text.is_some();
+        } else if text.is_none() {
             self.showing = Showing::Nothing;
         }
         text
@@ -514,6 +522,57 @@ mod tests {
         assert!(
             (closing - opening).abs() < 1e-3,
             "no jump: {opening} {closing}"
+        );
+    }
+
+    /// A key that would move a setting past the end of its range reports no change,
+    /// with the panel closed or open. The hint still shows the value.
+    #[test]
+    fn a_key_at_the_end_of_a_range_reports_no_change() {
+        let t = Instant::now();
+        let start = Settings {
+            fps: None,
+            ..Settings::default()
+        };
+        let mut controls = Controls::new(start, 1);
+        assert_eq!(controls.settings.params.spread, 1.0);
+        assert_eq!(press(&mut controls, &[Key::Char('W')], t), []);
+        let hint = text(&mut controls, t).expect("the hint shows");
+        assert!(line(&hint, "spread").contains("1.0"), "{hint}");
+        let spread = Setting::Knob(Knob::Spread);
+        assert_eq!(
+            press(&mut controls, &[Key::Char('w')], t),
+            [Press::Changed(spread)]
+        );
+
+        press(&mut controls, &[Key::Char('?'), Key::Up], t);
+        assert_eq!(
+            press(&mut controls, &[Key::Right], t),
+            [],
+            "no cap is the top"
+        );
+        assert_eq!(
+            press(&mut controls, &[Key::Left], t),
+            [Press::Changed(Setting::Fps)]
+        );
+    }
+
+    /// In a window with no room for any of the panel, the arrows change nothing, and
+    /// they work again once the panel shows.
+    #[test]
+    fn arrows_change_nothing_in_a_panel_that_does_not_show() {
+        let t = Instant::now();
+        let mut controls = Controls::new(Settings::default(), 1);
+        press(&mut controls, &[Key::Char('?')], t);
+        assert!(shown(&mut controls, t, 10, 3).is_none());
+        let arrows = [Key::Down, Key::Right, Key::Up, Key::Left, Key::Right];
+        assert_eq!(press(&mut controls, &arrows, t), []);
+        assert_eq!(controls.settings, Settings::default());
+        assert!(shown(&mut controls, t, 80, 24).is_some());
+        let intensity = Setting::Knob(Knob::Intensity);
+        assert_eq!(
+            press(&mut controls, &[Key::Right], t),
+            [Press::Changed(intensity)]
         );
     }
 

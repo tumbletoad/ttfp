@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use ttfp::params::Params;
@@ -129,15 +129,18 @@ impl Setting {
     }
 
     /// Moves this setting one step up or down: a knob onto the next tenth within 0 and
-    /// 1, the frame rate onto the next cap in `CAPS`.
-    pub fn step(self, settings: &mut Settings, up: bool) {
+    /// 1, the frame rate onto the next cap in `CAPS`. Returns whether the value moved,
+    /// which it does not at the end of its range.
+    pub fn step(self, settings: &mut Settings, up: bool) -> bool {
         match self {
             Setting::Knob(knob) => {
                 let value = knob.value_mut(&mut settings.params);
+                let before = *value;
                 let direction = if up { 1.0 } else { -1.0 };
                 let tenths = *value * 10.0 + direction * 1e-3;
                 let tenths = if up { tenths.floor() } else { tenths.ceil() };
                 *value = ((tenths + direction) / 10.0).clamp(0.0, 1.0);
+                *value != before
             }
             Setting::Fps => {
                 let now = rate(settings.fps);
@@ -146,7 +149,13 @@ impl Setting {
                 } else {
                     CAPS.into_iter().rev().find(|&c| rate(c) < now)
                 };
-                settings.fps = next.unwrap_or(settings.fps);
+                match next {
+                    Some(cap) => {
+                        settings.fps = cap;
+                        true
+                    }
+                    None => false,
+                }
             }
         }
     }
@@ -184,47 +193,82 @@ fn config_dir(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     }
 }
 
-/// The settings in the file at `path`, over the defaults. A missing or unreadable file,
-/// a line that is not `key = value`, an unknown key and a bad value leave the defaults.
+/// The most bytes a settings file holds. A larger one is not a file ttfp wrote, so it is
+/// neither read nor written.
+const LIMIT: u64 = 64 * 1024;
+
+/// The bytes of the file at `path`, if it is no larger than `LIMIT`.
+fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(LIMIT + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "too large"));
+    }
+    Ok(bytes)
+}
+
+/// The settings in the file at `path`, over the defaults. A missing, unreadable or too
+/// large file, a line that is not `key = value`, an unknown key and a bad value leave the
+/// defaults.
 pub fn load(path: &Path) -> Settings {
     let mut settings = Settings::default();
-    let text = fs::read(path).unwrap_or_default();
-    for line in String::from_utf8_lossy(&text).lines() {
-        if let Some((setting, value)) = entry(line) {
+    for line in read(path).unwrap_or_default().split(|&b| b == b'\n') {
+        if let Some((setting, value)) = std::str::from_utf8(line).ok().and_then(entry) {
             let _ = setting.parse(value, &mut settings);
         }
     }
     settings
 }
 
-/// Writes the `changed` settings' values from `settings` into the file at `path`, and
-/// keeps its other lines. The file is replaced at once, so a reader never sees half of it.
-pub fn store(path: &Path, settings: &Settings, changed: &[Setting]) -> io::Result<()> {
-    let old = fs::read(path).map_or(HEADER.into(), |b| String::from_utf8_lossy(&b).into_owned());
-    let mut left = Vec::new();
-    for &setting in changed {
-        if !left.contains(&setting) {
-            left.push(setting);
+/// Writes `changes`, each a setting and the value it was changed to, into the file at
+/// `path`. A setting changed twice takes its last value. The other lines keep their bytes
+/// and line endings. A file that exists but cannot be read is left alone. The file is
+/// replaced at once, so a reader never sees half of it. Two runs that save at the same
+/// moment can lose one's change: each writes what it read, and the later rename wins.
+pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
+    let old = match read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => HEADER.into(),
+        Err(error) => return Err(error),
+    };
+    let value = |setting: Setting| {
+        let last = changes.iter().rev().find(|(s, _)| *s == setting);
+        last.map(|(_, value)| value)
+    };
+    let newline: &[u8] = if old.windows(2).any(|w| w == b"\r\n") {
+        b"\r\n"
+    } else {
+        b"\n"
+    };
+    let line = |setting: Setting, value: &str| format!("{} = {value}", setting.name());
+    let mut left: Vec<Setting> = ALL.into_iter().filter(|&s| value(s).is_some()).collect();
+    let mut text = Vec::new();
+    for old_line in old.split_inclusive(|&b| b == b'\n') {
+        let setting = std::str::from_utf8(old_line).ok().and_then(entry);
+        match setting.and_then(|(s, _)| Some((s, value(s)?))) {
+            Some((setting, value)) => {
+                // A second line for a changed setting would win over the new value when read.
+                if left.contains(&setting) {
+                    text.extend_from_slice(line(setting, value).as_bytes());
+                    text.extend_from_slice(match old_line {
+                        [.., b'\r', b'\n'] => b"\r\n",
+                        [.., b'\n'] => b"\n",
+                        _ => newline,
+                    });
+                    left.retain(|&s| s != setting);
+                }
+            }
+            None => text.extend_from_slice(old_line),
         }
     }
-    let mut text = String::new();
-    let line = |setting: Setting| format!("{} = {}\n", setting.name(), setting.text(settings));
-    for old_line in old.lines() {
-        match entry(old_line).map(|(setting, _)| setting) {
-            Some(setting) if left.contains(&setting) => {
-                text += &line(setting);
-                left.retain(|&s| s != setting);
-            }
-            // A second line for a changed setting would win over the new value when read.
-            Some(setting) if changed.contains(&setting) => {}
-            _ => {
-                text += old_line;
-                text += "\n";
-            }
-        }
+    if !left.is_empty() && !text.is_empty() && !text.ends_with(b"\n") {
+        text.extend_from_slice(newline);
     }
     for setting in left {
-        text += &line(setting);
+        text.extend_from_slice(line(setting, value(setting).unwrap()).as_bytes());
+        text.extend_from_slice(newline);
     }
 
     if let Some(dir) = path.parent() {
@@ -280,6 +324,11 @@ impl Drop for Scratch {
 mod tests {
     use super::*;
 
+    /// The `settings` named in `which`, each with its value in `settings`.
+    fn changes(settings: &Settings, which: &[Setting]) -> Vec<(Setting, String)> {
+        which.iter().map(|&s| (s, s.text(settings))).collect()
+    }
+
     #[test]
     fn a_stored_change_is_loaded_at_the_next_start() {
         let scratch = Scratch::new("store");
@@ -289,17 +338,13 @@ mod tests {
 
         Setting::Knob(Knob::Sparks).step(&mut settings, true);
         Setting::Fps.step(&mut settings, true);
-        store(
-            &file,
-            &settings,
-            &[Setting::Knob(Knob::Sparks), Setting::Fps],
-        )
-        .unwrap();
+        let both = [Setting::Knob(Knob::Sparks), Setting::Fps];
+        store(&file, &changes(&settings, &both)).unwrap();
         assert_eq!(load(&file), settings);
 
         Setting::Fps.step(&mut settings, true);
         Setting::Fps.step(&mut settings, true);
-        store(&file, &settings, &[Setting::Fps]).unwrap();
+        store(&file, &changes(&settings, &[Setting::Fps])).unwrap();
         let loaded = load(&file);
         assert_eq!(loaded.fps, None, "no cap is kept");
         assert_eq!(loaded, settings);
@@ -314,7 +359,7 @@ mod tests {
         let mut settings = load(&file);
         settings.params.intensity = 0.9;
         settings.params.draft = 0.8;
-        store(&file, &settings, &[Setting::Knob(Knob::Draft)]).unwrap();
+        store(&file, &changes(&settings, &[Setting::Knob(Knob::Draft)])).unwrap();
         let loaded = load(&file);
         assert_eq!(loaded.params.intensity, 0.2);
         assert_eq!(loaded.params.draft, 0.8);
@@ -371,16 +416,13 @@ mod tests {
     fn storing_keeps_other_lines_and_drops_repeats() {
         let scratch = Scratch::new("keep");
         let file = scratch.write("# mine\nmeter = full\ndraft = 0.1\nspread = 0.5\ndraft = 0.9\n");
-        let mut settings = load(&file);
-        settings.params.draft = 0.4;
-        settings.fps = Some(60);
         let draft = Setting::Knob(Knob::Draft);
-        store(
-            &file,
-            &settings,
-            &[draft, Setting::Fps, draft, Setting::Fps],
-        )
-        .unwrap();
+        let changes = [
+            (draft, "0.2".into()),
+            (Setting::Fps, "60".into()),
+            (draft, "0.4".into()),
+        ];
+        store(&file, &changes).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(
             text,
@@ -397,12 +439,49 @@ mod tests {
     fn a_new_file_and_its_folder_are_made() {
         let scratch = Scratch::new("new");
         let file = scratch.file();
-        store(&file, &Settings::default(), &[Setting::Fps]).unwrap();
+        store(&file, &[(Setting::Fps, "30".into())]).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert!(
             text.starts_with('#') && text.ends_with("\nfps = 30\n"),
             "{text}"
         );
+    }
+
+    /// A line that is not a changed setting keeps its bytes, even when they are not
+    /// UTF-8, and the file keeps its line endings.
+    #[test]
+    fn storing_keeps_the_bytes_of_other_lines() {
+        let scratch = Scratch::new("bytes");
+        let file = scratch.file();
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(
+            &file,
+            b"# mine\r\nintensity = 0.2\r\n\xff\xfe old\r\ndraft = 0.1",
+        )
+        .unwrap();
+        let sparks = Setting::Knob(Knob::Sparks);
+        let intensity = Setting::Knob(Knob::Intensity);
+        store(&file, &[(intensity, "0.5".into()), (sparks, "0.9".into())]).unwrap();
+        assert_eq!(
+            fs::read(&file).unwrap(),
+            b"# mine\r\nintensity = 0.5\r\n\xff\xfe old\r\ndraft = 0.1\r\nsparks = 0.9\r\n"
+        );
+    }
+
+    /// A file that is there but cannot be read, here one too large to be a settings
+    /// file, is left as it is, and its settings are not loaded.
+    #[test]
+    fn a_file_that_cannot_be_read_is_left_alone() {
+        let scratch = Scratch::new("large");
+        let mut text = String::from("sparks = 0.9\n");
+        while text.len() as u64 <= LIMIT {
+            text += "# a comment that someone wrote at length\n";
+        }
+        let file = scratch.write(&text);
+        assert_eq!(load(&file), Settings::default());
+        let sparks = Setting::Knob(Knob::Sparks);
+        assert!(store(&file, &[(sparks, "0.3".into())]).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
 
     #[test]
@@ -415,13 +494,11 @@ mod tests {
         intensity.step(&mut settings, false);
         intensity.step(&mut settings, false);
         assert_eq!(settings.params.intensity, 0.2);
-        for _ in 0..15 {
-            intensity.step(&mut settings, false);
-        }
+        let moved =
+            |settings: &mut Settings, up| (0..15).filter(|_| intensity.step(settings, up)).count();
+        assert_eq!(moved(&mut settings, false), 2, "it stops at 0");
         assert_eq!(settings.params.intensity, 0.0);
-        for _ in 0..15 {
-            intensity.step(&mut settings, true);
-        }
+        assert_eq!(moved(&mut settings, true), 10, "it stops at 1");
         assert_eq!(settings.params.intensity, 1.0);
     }
 
@@ -429,11 +506,13 @@ mod tests {
     fn the_frame_rate_steps_through_the_caps() {
         let mut settings = Settings::default();
         let mut seen = vec![settings.fps];
+        let mut moved = Vec::new();
         for _ in 0..4 {
-            Setting::Fps.step(&mut settings, true);
+            moved.push(Setting::Fps.step(&mut settings, true));
             seen.push(settings.fps);
         }
         assert_eq!(seen, [Some(30), Some(60), Some(120), None, None]);
+        assert_eq!(moved, [true, true, true, false], "no cap is the end");
         for _ in 0..4 {
             Setting::Fps.step(&mut settings, false);
         }
@@ -447,7 +526,7 @@ mod tests {
             "a cap from a flag steps to the next"
         );
         settings.fps = Some(10);
-        Setting::Fps.step(&mut settings, false);
+        assert!(!Setting::Fps.step(&mut settings, false));
         assert_eq!(settings.fps, Some(10), "nothing below it");
     }
 

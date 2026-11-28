@@ -9,7 +9,7 @@ use ttfp::frame::Frame;
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
-use settings::{Setting, Settings};
+use settings::Settings;
 
 mod args;
 mod bench;
@@ -81,7 +81,6 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let mut encoder = Encoder::new();
     let mut bytes = Vec::new();
     let mut keys = Vec::new();
-    let mut changed = Vec::new();
     let mut frames = 0;
     let mut last = Instant::now();
     let mut next = last;
@@ -89,22 +88,14 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     loop {
         terminal.wait(next, &mut keys)?;
         let now = Instant::now();
-        let mut quit = false;
-        for key in keys.drain(..) {
-            match press(key, &mut controls, &mut fire, now) {
-                Some(Press::Quit) => {
-                    quit = true;
-                    break;
-                }
-                // A fresh fire's clock starts at the key, so it opens over the five
-                // seconds that follow.
-                Some(Press::Relight) => last = now,
-                Some(Press::Changed(setting)) => changed.push(setting),
-                None => {}
-            }
+        match act(keys.drain(..), &mut controls, &mut fire, now, file) {
+            Some(Press::Quit) => return Ok(()),
+            // A fresh fire's clock starts at the key, so it opens over the five seconds
+            // that follow.
+            Some(Press::Relight) => last = now,
+            _ => {}
         }
-        keep(file, &controls.settings, &mut changed);
-        if quit || term::interrupted().is_some() {
+        if term::interrupted().is_some() {
             return Ok(());
         }
         if now < next {
@@ -170,23 +161,40 @@ fn bench(options: &bench::Options) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Acts on one key: `r` lights a fresh fire, which opens anew, and other keys change
-/// the controls. Returns what the key asked for, if anything.
-fn press(key: Key, controls: &mut Controls, fire: &mut Fire, now: Instant) -> Option<Press> {
-    let press = controls.press(key, now);
-    if press == Some(Press::Relight) {
-        *fire = Fire::new(controls.seed);
+/// Acts on a batch of keys in order: `r` lights a fresh fire, which opens anew, and
+/// other keys change the controls. Writes each setting a key moved into `file`, if there
+/// is one, at the value that key gave it, so a later `r` in the batch does not change
+/// what is kept. A file that cannot be written leaves the fire burning as it is. Returns
+/// `Quit` if a key put the fire out, else `Relight` if one lit a fresh fire.
+fn act(
+    keys: impl IntoIterator<Item = Key>,
+    controls: &mut Controls,
+    fire: &mut Fire,
+    now: Instant,
+    file: Option<&Path>,
+) -> Option<Press> {
+    let mut asked = None;
+    let mut changes = Vec::new();
+    for key in keys {
+        match controls.press(key, now) {
+            Some(Press::Quit) => {
+                asked = Some(Press::Quit);
+                break;
+            }
+            Some(Press::Relight) => {
+                *fire = Fire::new(controls.seed);
+                asked = Some(Press::Relight);
+            }
+            Some(Press::Changed(setting)) => {
+                changes.push((setting, setting.text(&controls.settings)));
+            }
+            None => {}
+        }
     }
-    press
-}
-
-/// Writes the `changed` settings into the settings file, if there is one, and empties
-/// `changed`. A file that cannot be written leaves the fire burning as it is.
-fn keep(file: Option<&Path>, settings: &Settings, changed: &mut Vec<Setting>) {
-    if let Some(file) = file.filter(|_| !changed.is_empty()) {
-        let _ = settings::store(file, settings, changed);
+    if let Some(file) = file.filter(|_| !changes.is_empty()) {
+        let _ = settings::store(file, &changes);
     }
-    changed.clear();
+    asked
 }
 
 #[cfg(test)]
@@ -206,7 +214,7 @@ mod tests {
             fire.step(1.0 / 30.0, &controls.settings.params);
         }
         let open = fire.extent().0;
-        let action = press(Key::Char('r'), &mut controls, &mut fire, now);
+        let action = act([Key::Char('r')], &mut controls, &mut fire, now, None);
         assert_eq!(action, Some(Press::Relight));
         assert_ne!(controls.seed, 7, "the seed did not change");
         let fresh = fire.extent().0;
@@ -231,35 +239,50 @@ mod tests {
         assert_eq!(next_frame(t, t + ms(1), None), t + ms(1), "no cap, no wait");
     }
 
+    /// The settings a run starts from with `flags` and the settings file `file`.
+    fn start(file: &Path, flags: &[&str]) -> Settings {
+        let kept = settings::load(file);
+        match args::parse(flags.iter().map(std::ffi::OsString::from), kept) {
+            Ok(args::Command::Run(options)) => options.settings,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Runs the fire from `flags` and `file` and acts on `batches` of keys, each as one
+    /// read of the terminal.
+    fn run_keys(file: &Path, flags: &[&str], batches: &[&[Key]]) {
+        let now = Instant::now();
+        let mut controls = Controls::new(start(file, flags), 1);
+        let mut fire = Fire::new(1);
+        for batch in batches {
+            act(
+                batch.iter().copied(),
+                &mut controls,
+                &mut fire,
+                now,
+                Some(file),
+            );
+        }
+    }
+
     /// A change made with a key goes into the settings file, and the next run starts
     /// from it. A flag sets its value for its own run only.
     #[test]
     fn a_change_is_kept_for_the_next_run_but_a_flag_is_not() {
         let scratch = settings::Scratch::new("run");
         let file = scratch.file();
-        let start = |flags: &[&str]| {
-            let kept = settings::load(&file);
-            match args::parse(flags.iter().map(std::ffi::OsString::from), kept) {
-                Ok(args::Command::Run(options)) => options.settings,
-                other => panic!("{other:?}"),
-            }
-        };
-        let now = Instant::now();
-        let first = start(&["--intensity", "0.9", "--fps", "120"]);
+        let first = start(&file, &["--intensity", "0.9", "--fps", "120"]);
         assert_eq!((first.params.intensity, first.fps), (0.9, Some(120)));
 
-        let mut controls = Controls::new(first, 1);
-        let mut fire = Fire::new(1);
-        let mut changed = Vec::new();
-        let keys = [Key::Char('?'), Key::Down, Key::Down, Key::Right, Key::Esc];
-        for key in keys.into_iter().chain([Key::Char('S'), Key::Char('r')]) {
-            if let Some(Press::Changed(setting)) = press(key, &mut controls, &mut fire, now) {
-                changed.push(setting);
-            }
-            keep(Some(&file), &controls.settings, &mut changed);
-        }
+        let panel = [Key::Char('?'), Key::Down, Key::Down, Key::Right];
+        let flags = ["--intensity", "0.9", "--fps", "120"];
+        run_keys(
+            &file,
+            &flags,
+            &[&panel, &[Key::Esc, Key::Char('S')], &[Key::Char('r')]],
+        );
 
-        let next = start(&[]);
+        let next = start(&file, &[]);
         let defaults = Settings::default();
         assert_eq!(next.params.draft, 0.4, "changed in the panel");
         assert_eq!(next.params.sparks, 0.5, "changed with its key");
@@ -268,5 +291,37 @@ mod tests {
             "a flag, and r"
         );
         assert_eq!(next.fps, defaults.fps, "a flag");
+    }
+
+    /// A key that moves a setting and an `r` after it in the same read keep the value
+    /// the key chose, not the one `r` drew.
+    #[test]
+    fn a_change_keeps_its_value_when_r_follows_in_the_same_read() {
+        let scratch = settings::Scratch::new("batch");
+        // `r` draws 0.3 one time in eleven, so one run could pass by chance.
+        for _ in 0..20 {
+            let file = scratch.write("sparks = 0.2\n");
+            run_keys(
+                &file,
+                &[],
+                &[&[Key::Char('S'), Key::Char('r'), Key::Char('q')]],
+            );
+            assert_eq!(start(&file, &[]).params.sparks, 0.3);
+        }
+    }
+
+    /// A key at the end of a setting's range saves nothing, so the value a flag gave
+    /// does not get into the file.
+    #[test]
+    fn a_key_that_moves_nothing_saves_nothing() {
+        let scratch = settings::Scratch::new("limit");
+        let file = scratch.write("spread = 0.3\n");
+        let panel = [Key::Char('?'), Key::Up, Key::Right];
+        run_keys(
+            &file,
+            &["--spread", "1", "--fps", "none"],
+            &[&[Key::Char('W')], &panel, &[Key::Char('q')]],
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "spread = 0.3\n");
     }
 }

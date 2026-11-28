@@ -42,7 +42,8 @@ Keys while it burns:
   C, c            wider or narrower chimney
   S, s            more or fewer sparks
   r               a fresh fire with random settings
-  q, Esc, Ctrl+C  put the fire out
+  Esc             close the settings, or put the fire out when they are closed
+  q, Ctrl+C       put the fire out
 
 A setting you change with a key is kept for the next run. A flag sets its
 value for one run only.
