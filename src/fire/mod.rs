@@ -451,9 +451,16 @@ mod tests {
             fire.step(1.0 / 30.0, &at(0.6));
         }
         fire.step(1.0 / 30.0, &at(0.7));
-        while fire.faded < 1.0 - 3.0 * DT / LAYING {
+        for _ in 0..120 {
+            if fire.faded >= 1.0 - 3.0 * DT / LAYING {
+                break;
+            }
             fire.step(DT, &at(0.7));
         }
+        assert!(
+            fire.faded >= 1.0 - 3.0 * DT / LAYING,
+            "the bed did not fade"
+        );
         // Back to the narrower bed just before the wider one is laid.
         fire.step(DT, &at(0.6));
         assert!(fire.unlaid && fire.handover < 0.1);
