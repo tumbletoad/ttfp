@@ -1,18 +1,56 @@
-//! Frames to terminal bytes: half-block cells, only the cells that changed.
+//! Frames to terminal bytes: half-block cells and text, only the cells that changed.
 
 use crate::frame::{Frame, Rgb};
 
-const UPPER_HALF: &[u8] = "▀".as_bytes();
-const BEGIN_SYNC: &[u8] = b"\x1b[?2026h";
-const END_SYNC: &[u8] = b"\x1b[?2026l";
+const BEGIN_SYNC: &[u8] = b"[?2026h";
+const END_SYNC: &[u8] = b"[?2026l";
 
-/// One character cell: the top pixel is the foreground of `▀`, the bottom pixel its background.
-type Cell = (Rgb, Rgb);
+/// The color of text.
+const INK: Rgb = [255, 240, 220];
+/// How much of the picture's light is left behind text. Text stays readable over the
+/// brightest flame, and the picture still shows through.
+const SHADE: f32 = 0.3;
+
+/// Lines of text over the picture, from cell `column`, `row` rightwards and down, one
+/// character per cell. What falls outside the window is cut off. At `alpha` 1 the text is
+/// fully there, at 0 it is gone, and in between it blends into the picture under it.
+///
+/// Every character must take one cell, so no control and no wide characters.
+pub struct Text {
+    pub column: usize,
+    pub row: usize,
+    pub lines: Vec<String>,
+    pub alpha: f32,
+}
+
+/// One character cell as the terminal shows it. A space shows only its background, so
+/// its foreground is kept equal to it, and two spaces of one background compare equal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cell {
+    glyph: char,
+    fg: Rgb,
+    bg: Rgb,
+}
+
+impl Cell {
+    /// Two pixels: the top one is the foreground of `▀`, the bottom one its background.
+    fn pixels(top: Rgb, bottom: Rgb) -> Cell {
+        Cell::glyph(if top == bottom { ' ' } else { '▀' }, top, bottom)
+    }
+
+    fn glyph(glyph: char, fg: Rgb, bg: Rgb) -> Cell {
+        let fg = if glyph == ' ' { bg } else { fg };
+        Cell { glyph, fg, bg }
+    }
+}
 
 /// Turns frames into terminal bytes. It remembers what the screen shows, so it sends only
 /// the cells that changed.
 pub struct Encoder {
-    shown: Frame,
+    /// Columns and rows of `shown`.
+    size: (usize, usize),
+    shown: Vec<Cell>,
+    next: Vec<Cell>,
     pen: Pen,
 }
 
@@ -34,7 +72,9 @@ impl Default for Encoder {
 impl Encoder {
     pub fn new() -> Self {
         Self {
-            shown: Frame::new(0, 0),
+            size: (0, 0),
+            shown: Vec::new(),
+            next: Vec::new(),
             pen: Pen {
                 cursor: None,
                 fg: None,
@@ -43,56 +83,78 @@ impl Encoder {
         }
     }
 
-    /// Appends the bytes that turn the screen from the previous frame into `frame`, wrapped
-    /// in one synchronized update. A frame of a new size redraws every cell, because the
-    /// terminal may have moved or dropped what it showed. Appends nothing if no cell changed.
-    pub fn encode(&mut self, frame: &Frame, out: &mut Vec<u8>) {
-        let full = (frame.width(), frame.height()) != (self.shown.width(), self.shown.height());
+    /// Appends the bytes that turn the screen from the previous frame into `frame` with
+    /// `text` over it, wrapped in one synchronized update. A frame of a new size redraws
+    /// every cell, because the terminal may have moved or dropped what it showed. Appends
+    /// nothing if no cell changed.
+    pub fn encode(&mut self, frame: &Frame, text: Option<&Text>, out: &mut Vec<u8>) {
+        let size = (frame.width(), frame.height() / 2);
+        self.next.clear();
+        for row in 0..size.1 {
+            let pairs = frame.row(2 * row).iter().zip(frame.row(2 * row + 1));
+            self.next
+                .extend(pairs.map(|(&top, &bottom)| Cell::pixels(top, bottom)));
+        }
+        if let Some(text) = text {
+            text.draw(&mut self.next, size);
+        }
+
+        let full = size != self.size;
         if full {
             self.pen.cursor = None;
         }
         let start = out.len();
         out.extend_from_slice(BEGIN_SYNC);
         let body = out.len();
-
-        let columns = frame.width();
-        for row in 0..frame.height() / 2 {
-            let cell = |x: usize| (frame.row(2 * row)[x], frame.row(2 * row + 1)[x]);
-            let changed = |x: usize| {
-                full || cell(x) != (self.shown.row(2 * row)[x], self.shown.row(2 * row + 1)[x])
-            };
-            for x in 0..columns {
-                if !changed(x) {
-                    continue;
-                }
-                self.pen.move_to(out, x, row);
-                self.pen.put(out, cell(x), columns);
+        for (i, &cell) in self.next.iter().enumerate() {
+            if !full && self.shown[i] == cell {
+                continue;
             }
+            self.pen.move_to(out, i % size.0, i / size.0);
+            self.pen.put(out, cell, size.0);
         }
-
-        if full {
-            self.shown.resize(frame.width(), frame.height());
-        }
+        std::mem::swap(&mut self.shown, &mut self.next);
+        self.size = size;
         if out.len() == body {
             out.truncate(start);
-            return;
+        } else {
+            out.extend_from_slice(END_SYNC);
         }
-        out.extend_from_slice(END_SYNC);
-        self.shown.pixels_mut().copy_from_slice(frame.pixels());
     }
 }
 
-impl Pen {
-    /// Writes one cell at the cursor. A cell of one color is a space on that background,
-    /// which needs only one color and one byte.
-    fn put(&mut self, out: &mut Vec<u8>, (top, bottom): Cell, columns: usize) {
-        if top == bottom {
-            self.set_colors(out, None, Some(top));
-            out.push(b' ');
-        } else {
-            self.set_colors(out, Some(top), Some(bottom));
-            out.extend_from_slice(UPPER_HALF);
+impl Text {
+    /// Draws the text over the picture in `cells`, a grid of `columns` by `rows`.
+    fn draw(&self, cells: &mut [Cell], (columns, rows): (usize, usize)) {
+        if self.alpha <= 0.0 {
+            return;
         }
+        let alpha = self.alpha.min(1.0);
+        for (y, line) in (self.row..rows).zip(&self.lines) {
+            for (x, glyph) in (self.column..columns).zip(line.chars()) {
+                let cell = &mut cells[y * columns + x];
+                let under = mix(cell.fg, cell.bg, 0.5);
+                let shade = under.map(|c| (c as f32 * SHADE) as u8);
+                *cell = Cell::glyph(glyph, mix(under, INK, alpha), mix(under, shade, alpha));
+            }
+        }
+    }
+}
+
+/// `a` blended toward `b` by `t`, from 0 to 1.
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * t).round() as u8)
+}
+
+impl Pen {
+    /// Writes one cell at the cursor. A space needs only its background color.
+    fn put(&mut self, out: &mut Vec<u8>, cell: Cell, columns: usize) {
+        if cell.glyph == ' ' {
+            self.set_colors(out, None, Some(cell.bg));
+        } else {
+            self.set_colors(out, Some(cell.fg), Some(cell.bg));
+        }
+        out.extend_from_slice(cell.glyph.encode_utf8(&mut [0; 4]).as_bytes());
         self.cursor = match self.cursor {
             Some((x, y)) if x + 1 < columns => Some((x + 1, y)),
             _ => None,
@@ -105,7 +167,7 @@ impl Pen {
         if fg.is_none() && bg.is_none() {
             return;
         }
-        out.extend_from_slice(b"\x1b[");
+        out.extend_from_slice(b"[");
         if let Some(c) = fg {
             push_color(out, b"38;2;", c);
             self.fg = Some(c);
@@ -301,13 +363,6 @@ mod tests {
                     let params = std::str::from_utf8(&tail[..end]).unwrap();
                     self.csi(params, tail[end]);
                     rest = &tail[end + 1..];
-                } else if let Some(tail) = rest.strip_prefix(UPPER_HALF) {
-                    self.print((self.fg.expect("fg unset"), self.bg.expect("bg unset")));
-                    rest = tail;
-                } else if let Some(tail) = rest.strip_prefix(b" ") {
-                    let bg = self.bg.expect("bg unset");
-                    self.print((bg, bg));
-                    rest = tail;
                 } else if let Some(tail) = rest.strip_prefix(b"\r") {
                     assert!(
                         !self.cursor_lost,
@@ -315,6 +370,15 @@ mod tests {
                     );
                     self.cursor.0 = 0;
                     rest = tail;
+                } else if let Some(glyph) = printable(rest) {
+                    let bg = self.bg.expect("bg unset");
+                    let fg = if glyph == ' ' {
+                        bg
+                    } else {
+                        self.fg.expect("fg unset")
+                    };
+                    self.print(Cell { glyph, fg, bg });
+                    rest = &rest[glyph.len_utf8()..];
                 } else {
                     panic!("unexpected byte {:#x}", rest[0]);
                 }
@@ -382,13 +446,40 @@ mod tests {
             }
         }
 
+        fn cell(&self, x: usize, y: usize) -> Cell {
+            self.cells[y * self.columns + x].expect("cell never written")
+        }
+
         fn assert_shows(&self, frame: &Frame) {
             for y in 0..self.rows() {
                 for x in 0..self.columns {
-                    let want = (frame.row(2 * y)[x], frame.row(2 * y + 1)[x]);
-                    assert_eq!(self.cells[y * self.columns + x], Some(want), "cell {x},{y}");
+                    assert_eq!(self.cell(x, y), fire(frame, x, y), "cell {x},{y}");
                 }
             }
+        }
+    }
+
+    /// The printable character at the start of `bytes`, if one is there.
+    fn printable(bytes: &[u8]) -> Option<char> {
+        let len = bytes
+            .iter()
+            .skip(1)
+            .take_while(|&&b| b & 0xc0 == 0x80)
+            .count()
+            + 1;
+        let glyph = std::str::from_utf8(&bytes[..len]).ok()?.chars().next()?;
+        (!glyph.is_control()).then_some(glyph)
+    }
+
+    /// The cell that shows the pixels of `frame` at cell `x`, `y`.
+    fn fire(frame: &Frame, x: usize, y: usize) -> Cell {
+        let (top, bottom) = (frame.row(2 * y)[x], frame.row(2 * y + 1)[x]);
+        let glyph = if top == bottom { ' ' } else { '▀' };
+        let fg = if top == bottom { bottom } else { top };
+        Cell {
+            glyph,
+            fg,
+            bg: bottom,
         }
     }
 
@@ -420,8 +511,12 @@ mod tests {
     }
 
     fn encode(encoder: &mut Encoder, frame: &Frame) -> Vec<u8> {
+        encode_with(encoder, frame, None)
+    }
+
+    fn encode_with(encoder: &mut Encoder, frame: &Frame, text: Option<&Text>) -> Vec<u8> {
         let mut out = Vec::new();
-        encoder.encode(frame, &mut out);
+        encoder.encode(frame, text, &mut out);
         out
     }
 
@@ -508,5 +603,112 @@ mod tests {
         let mut encoder = Encoder::new();
         assert!(encode(&mut encoder, &Frame::new(0, 0)).is_empty());
         assert!(encode(&mut encoder, &Frame::new(5, 0)).is_empty());
+    }
+
+    fn brightness(c: Rgb) -> u32 {
+        c.iter().map(|&v| v as u32).sum()
+    }
+
+    fn text(column: usize, row: usize, lines: &[&str], alpha: f32) -> Text {
+        Text {
+            column,
+            row,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+            alpha,
+        }
+    }
+
+    /// Checks that `screen` shows `frame` with `text` over it: the text's characters on a
+    /// background darker than the picture under them, and the picture everywhere else.
+    fn assert_shows_text(screen: &Screen, frame: &Frame, text: &Text) {
+        for y in 0..screen.rows() {
+            for x in 0..screen.columns {
+                let glyph = (x.checked_sub(text.column), y.checked_sub(text.row));
+                let glyph = match glyph {
+                    (Some(dx), Some(dy)) => text.lines.get(dy).and_then(|l| l.chars().nth(dx)),
+                    _ => None,
+                };
+                let (cell, under) = (screen.cell(x, y), fire(frame, x, y));
+                let Some(glyph) = glyph else {
+                    assert_eq!(cell, under, "picture at {x},{y}");
+                    continue;
+                };
+                assert_eq!(cell.glyph, glyph, "text at {x},{y}");
+                let under = brightness(under.fg) + brightness(under.bg);
+                assert!(2 * brightness(cell.bg) <= under, "shaded at {x},{y}");
+                if glyph != ' ' {
+                    assert!(
+                        brightness(cell.fg) >= brightness(cell.bg) + 300,
+                        "readable at {x},{y}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bytes_reproduce_text_over_the_picture() {
+        let mut rng = Lcg(5);
+        let (columns, rows) = (23, 9);
+        let mut encoder = Encoder::new();
+        let mut screen = Screen::new(columns, rows);
+        let mut frame = random_frame(&mut rng, columns, rows);
+        for _ in 0..200 {
+            for _ in 0..rng.next() % 40 {
+                let i = rng.next() % frame.pixels().len();
+                frame.pixels_mut()[i] = rng.color();
+            }
+            // Positions run past the right and bottom edges, which cut the text off.
+            let text = text(
+                rng.next() % (columns + 3),
+                rng.next() % (rows + 2),
+                &[" ↑ ↓  intensity ", "", " ██████···· 0.6 ", " q "],
+                1.0,
+            );
+            screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
+            assert_shows_text(&screen, &frame, &text);
+        }
+    }
+
+    #[test]
+    fn faded_text_gives_the_picture_back() {
+        let frame = random_frame(&mut Lcg(6), 20, 6);
+        let mut encoder = Encoder::new();
+        let mut screen = Screen::new(20, 6);
+        let mut contrast = u32::MAX;
+        for alpha in [1.0, 0.75, 0.5, 0.25, 0.05] {
+            let text = text(2, 1, &["put the fire out"], alpha);
+            screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
+            let cell = screen.cell(2, 1);
+            assert_eq!(cell.glyph, 'p');
+            let now = brightness(cell.fg).abs_diff(brightness(cell.bg));
+            assert!(now < contrast, "text fades toward the picture");
+            contrast = now;
+        }
+        assert!(contrast < 30, "almost gone at the end of the fade");
+
+        let gone = text(2, 1, &["put the fire out"], 0.0);
+        screen.feed(&encode_with(&mut encoder, &frame, Some(&gone)));
+        screen.assert_shows(&frame);
+        assert!(encode(&mut encoder, &frame).is_empty());
+    }
+
+    #[test]
+    fn text_in_a_tiny_window() {
+        let text = text(
+            0,
+            0,
+            &["a line longer than the window", "and a second"],
+            1.0,
+        );
+        for (columns, rows) in [(0, 0), (1, 0), (0, 1), (1, 1), (3, 1), (2, 5)] {
+            let frame = random_frame(&mut Lcg(8), columns, rows);
+            let mut encoder = Encoder::new();
+            let mut screen = Screen::new(columns, rows);
+            screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
+            if columns * rows > 0 {
+                assert_shows_text(&screen, &frame, &text);
+            }
+        }
     }
 }

@@ -11,7 +11,7 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-pub use encode::Encoder;
+pub use encode::{Encoder, Text};
 pub use keys::Key;
 #[cfg(unix)]
 pub use unix::{Terminal, interrupted, restore};

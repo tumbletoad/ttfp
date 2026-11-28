@@ -1,63 +1,128 @@
 //! Keys a person presses, from either platform's input.
 
+use std::time::{Duration, Instant};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Char(char),
     /// Ctrl with a letter, given in lower case.
     Ctrl(char),
     Esc,
+    Up,
+    Down,
+    Left,
+    Right,
 }
 
-impl Key {
-    /// The key that types `c`, or `None` for a character no key here stands for.
-    pub fn from_char(c: char) -> Option<Key> {
-        match c {
-            '\x1b' => Some(Key::Esc),
-            '\x01'..='\x1a' => Some(Key::Ctrl((b'a' + c as u8 - 1) as char)),
-            c if c.is_control() => None,
-            c => Some(Key::Char(c)),
+/// How long an escape byte waits for the rest of its sequence before it counts as the Esc
+/// key. A sequence that a terminal sends at once can still arrive over two reads.
+const ESC_WAIT: Duration = Duration::from_millis(50);
+
+/// Turns terminal input into keys. It holds back an incomplete escape sequence or
+/// character until the rest arrives or `ESC_WAIT` passes.
+#[derive(Default)]
+pub struct Parser {
+    pending: Vec<u8>,
+    since: Option<Instant>,
+}
+
+impl Parser {
+    /// When the held-back input expires, if any is held back.
+    pub fn deadline(&self) -> Option<Instant> {
+        self.since.map(|since| since + ESC_WAIT)
+    }
+
+    /// Appends the keys in `bytes`, read at `now`. Call it with no bytes when a wait ends
+    /// without input, so that a lone escape byte becomes the Esc key.
+    pub fn parse(&mut self, bytes: &[u8], now: Instant, keys: &mut Vec<Key>) {
+        self.pending.extend_from_slice(bytes);
+        let used = parse_complete(&self.pending, keys);
+        self.pending.drain(..used);
+        if used > 0 || self.pending.is_empty() {
+            self.since = None;
+        }
+        if self.pending.is_empty() {
+            return;
+        }
+        let since = *self.since.get_or_insert(now);
+        if now >= since + ESC_WAIT {
+            if self.pending == [0x1b] {
+                keys.push(Key::Esc);
+            }
+            self.pending.clear();
+            self.since = None;
         }
     }
 }
 
-/// Parses bytes read from a Unix terminal in raw mode. Escape sequences such as arrow
-/// keys and Alt combinations are dropped. A lone escape byte is the Esc key.
-#[cfg(any(unix, test))]
-pub fn parse(bytes: &[u8], keys: &mut Vec<Key>) {
+/// Appends the keys of every complete key in `bytes` and returns how many bytes they took.
+/// The rest is the start of a sequence or character that is still arriving. Escape
+/// sequences other than the arrow keys, and Alt combinations, are dropped.
+fn parse_complete(bytes: &[u8], keys: &mut Vec<Key>) -> usize {
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == 0x1b {
-            i += match bytes.get(i + 1) {
-                None | Some(0x1b) => {
-                    keys.push(Key::Esc);
-                    1
+        let rest = &bytes[i..];
+        let len = if rest[0] == 0x1b {
+            match escape(rest) {
+                Some((len, key)) => {
+                    keys.extend(key);
+                    len
                 }
-                Some(b'[') => {
-                    let end = bytes[i + 2..]
-                        .iter()
-                        .position(|b| (0x40..=0x7e).contains(b));
-                    end.map_or(bytes.len() - i, |e| e + 3)
-                }
-                Some(b'O') => 3,
-                Some(_) => 2,
+                None => return i,
+            }
+        } else {
+            let len = match rest[0] {
+                0xf0.. => 4,
+                0xe0.. => 3,
+                0xc0.. => 2,
+                _ => 1,
             };
-            continue;
-        }
-        let len = match bytes[i] {
-            0xf0.. => 4,
-            0xe0.. => 3,
-            0xc0.. => 2,
-            _ => 1,
+            if rest.len() < len {
+                return i;
+            }
+            if let Some(key) = std::str::from_utf8(&rest[..len])
+                .ok()
+                .and_then(|s| s.chars().next())
+                .and_then(from_char)
+            {
+                keys.push(key);
+            }
+            len
         };
-        let end = (i + len).min(bytes.len());
-        if let Some(key) = std::str::from_utf8(&bytes[i..end])
-            .ok()
-            .and_then(|s| s.chars().next())
-            .and_then(Key::from_char)
-        {
-            keys.push(key);
+        i += len;
+    }
+    i
+}
+
+/// The length and key of the escape sequence at the start of `bytes`, or `None` if it is
+/// not complete yet.
+fn escape(bytes: &[u8]) -> Option<(usize, Option<Key>)> {
+    let arrow = |b: u8| match b {
+        b'A' => Some(Key::Up),
+        b'B' => Some(Key::Down),
+        b'C' => Some(Key::Right),
+        b'D' => Some(Key::Left),
+        _ => None,
+    };
+    match *bytes.get(1)? {
+        0x1b => Some((1, Some(Key::Esc))),
+        // CSI, with modifiers such as ESC [ 1 ; 5 A for Ctrl+Up.
+        b'[' => {
+            let end = 2 + bytes[2..].iter().position(|b| (0x40..=0x7e).contains(b))?;
+            Some((end + 1, arrow(bytes[end])))
         }
-        i = end;
+        // SS3, which terminals send for arrows in application cursor mode.
+        b'O' => Some((3, arrow(*bytes.get(2)?))),
+        _ => Some((2, None)),
+    }
+}
+
+/// The key that types `c`, or `None` for a character no key here stands for.
+fn from_char(c: char) -> Option<Key> {
+    match c {
+        '\x01'..='\x1a' => Some(Key::Ctrl((b'a' + c as u8 - 1) as char)),
+        c if c.is_control() => None,
+        c => Some(Key::Char(c)),
     }
 }
 
@@ -65,31 +130,98 @@ pub fn parse(bytes: &[u8], keys: &mut Vec<Key>) {
 mod tests {
     use super::*;
 
+    /// The keys in `bytes`, with no more input after them.
     fn keys(bytes: &[u8]) -> Vec<Key> {
+        let mut parser = Parser::default();
         let mut keys = Vec::new();
-        parse(bytes, &mut keys);
+        let now = Instant::now();
+        parser.parse(bytes, now, &mut keys);
+        parser.parse(b"", now + ESC_WAIT, &mut keys);
         keys
     }
 
     #[test]
     fn plain_and_control_keys() {
         assert_eq!(keys(b"q"), [Key::Char('q')]);
+        assert_eq!(keys(b"?S"), [Key::Char('?'), Key::Char('S')]);
         assert_eq!(keys(b"\x03"), [Key::Ctrl('c')]);
         assert_eq!(keys(b"\x1b"), [Key::Esc]);
         assert_eq!(keys("é".as_bytes()), [Key::Char('é')]);
     }
 
     #[test]
-    fn escape_sequences_are_not_keys() {
-        assert_eq!(keys(b"\x1b[A"), []);
-        assert_eq!(keys(b"\x1b[1;5C"), []);
-        assert_eq!(keys(b"\x1bOP"), []);
+    fn arrow_keys() {
+        assert_eq!(
+            keys(b"\x1b[A\x1b[B\x1b[C\x1b[D"),
+            [Key::Up, Key::Down, Key::Right, Key::Left]
+        );
+        assert_eq!(
+            keys(b"\x1bOA\x1bOB\x1bOC\x1bOD"),
+            [Key::Up, Key::Down, Key::Right, Key::Left]
+        );
+        assert_eq!(keys(b"\x1b[1;5C"), [Key::Right], "Ctrl+Right is Right");
+        assert_eq!(
+            keys(b"q\x1b[Bq"),
+            [Key::Char('q'), Key::Down, Key::Char('q')]
+        );
+    }
+
+    #[test]
+    fn other_escape_sequences_are_not_keys() {
+        assert_eq!(keys(b"\x1bOP"), [], "F1");
+        assert_eq!(keys(b"\x1b[3~"), [], "Delete");
         assert_eq!(keys(b"\x1bq"), [], "Alt+q is not q");
-        assert_eq!(keys(b"q\x1b[Bq"), [Key::Char('q'), Key::Char('q')]);
     }
 
     #[test]
     fn two_escapes_are_two_presses() {
         assert_eq!(keys(b"\x1b\x1b"), [Key::Esc, Key::Esc]);
+    }
+
+    #[test]
+    fn sequence_split_over_two_reads() {
+        let t = Instant::now();
+        let soon = t + ESC_WAIT / 2;
+        for (first, second) in [
+            (&b"\x1b"[..], &b"[A"[..]),
+            (b"\x1b[", b"A"),
+            (b"\x1bO", b"A"),
+        ] {
+            let mut parser = Parser::default();
+            let mut keys = Vec::new();
+            parser.parse(first, t, &mut keys);
+            assert_eq!(keys, [], "{first:?} waits for the rest");
+            assert_eq!(parser.deadline(), Some(t + ESC_WAIT));
+            parser.parse(b"", soon, &mut keys);
+            parser.parse(second, soon, &mut keys);
+            assert_eq!(keys, [Key::Up], "{first:?} then {second:?}");
+            assert_eq!(parser.deadline(), None);
+        }
+    }
+
+    #[test]
+    fn lone_escape_is_esc_once_the_wait_is_over() {
+        let t = Instant::now();
+        let mut parser = Parser::default();
+        let mut keys = Vec::new();
+        parser.parse(b"q\x1b", t, &mut keys);
+        assert_eq!(keys, [Key::Char('q')]);
+        parser.parse(b"", t + ESC_WAIT / 2, &mut keys);
+        assert_eq!(keys, [Key::Char('q')]);
+        parser.parse(b"", t + ESC_WAIT, &mut keys);
+        assert_eq!(keys, [Key::Char('q'), Key::Esc]);
+        parser.parse(b"[A", t + ESC_WAIT, &mut keys);
+        assert!(!keys.contains(&Key::Up), "the late rest is not an arrow");
+    }
+
+    #[test]
+    fn character_split_over_two_reads() {
+        let t = Instant::now();
+        let mut parser = Parser::default();
+        let mut keys = Vec::new();
+        let bytes = "é".as_bytes();
+        parser.parse(&bytes[..1], t, &mut keys);
+        parser.parse(&bytes[1..], t, &mut keys);
+        assert_eq!(keys, [Key::Char('é')]);
     }
 }

@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 
-use super::keys::{self, Key};
+use super::keys::{Key, Parser};
 use super::{ENTER, LEAVE};
 
 const INPUT: libc::c_int = libc::STDIN_FILENO;
@@ -16,7 +16,9 @@ static ORIGINAL: Mutex<Option<libc::termios>> = Mutex::new(None);
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 
 /// The terminal, taken over. Dropping it gives the terminal back.
-pub struct Terminal(());
+pub struct Terminal {
+    keys: Parser,
+}
 
 impl Terminal {
     /// Switches to raw mode, the alternate screen and a hidden cursor.
@@ -30,7 +32,9 @@ impl Terminal {
         unsafe { libc::cfmakeraw(&mut raw) };
         check(unsafe { libc::tcsetattr(INPUT, libc::TCSANOW, &raw) })?;
         *saved() = Some(original);
-        let terminal = Terminal(());
+        let terminal = Terminal {
+            keys: Parser::default(),
+        };
 
         // No SA_RESTART: a signal must interrupt a blocked read or write so the loop can quit.
         let handler = on_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
@@ -55,6 +59,7 @@ impl Terminal {
 
     /// Waits until `deadline`, or less if a key or a signal arrives, and appends the keys read.
     pub fn wait(&mut self, deadline: Instant, keys: &mut Vec<Key>) -> io::Result<()> {
+        let deadline = self.keys.deadline().map_or(deadline, |d| d.min(deadline));
         let timeout = deadline.saturating_duration_since(Instant::now());
         let mut timeout = libc::timeval {
             tv_sec: timeout.as_secs() as _,
@@ -68,21 +73,18 @@ impl Terminal {
             let null = std::ptr::null_mut();
             libc::select(INPUT + 1, set.as_mut_ptr(), null, null, &mut timeout)
         };
-        match ready {
-            0 => return Ok(()),
-            n if n < 0 => return interrupted_is_ok(io::Error::last_os_error()),
-            _ => {}
-        }
         let mut buf = [0u8; 64];
-        let n = unsafe { libc::read(INPUT, buf.as_mut_ptr().cast(), buf.len()) };
-        match n {
-            0 => Err(io::ErrorKind::UnexpectedEof.into()),
-            n if n < 0 => interrupted_is_ok(io::Error::last_os_error()),
-            n => {
-                keys::parse(&buf[..n as usize], keys);
-                Ok(())
-            }
-        }
+        let n = match ready {
+            0 => 0,
+            n if n < 0 => return interrupted_is_ok(io::Error::last_os_error()),
+            _ => match unsafe { libc::read(INPUT, buf.as_mut_ptr().cast(), buf.len()) } {
+                0 => return Err(io::ErrorKind::UnexpectedEof.into()),
+                n if n < 0 => return interrupted_is_ok(io::Error::last_os_error()),
+                n => n as usize,
+            },
+        };
+        self.keys.parse(&buf[..n], Instant::now(), keys);
+        Ok(())
     }
 
     /// Writes all of `bytes`, or stops early when a quit signal has arrived, so a terminal
