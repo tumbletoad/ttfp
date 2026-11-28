@@ -1,0 +1,227 @@
+use std::io;
+use std::ptr::null;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::time::Instant;
+
+use windows_sys::Win32::Foundation::{
+    CloseHandle, FALSE, HANDLE, TRUE, WAIT_FAILED, WAIT_OBJECT_0,
+};
+use windows_sys::Win32::Storage::FileSystem::WriteFile;
+use windows_sys::Win32::System::Console::{
+    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
+    ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetConsoleOutputCP,
+    GetConsoleScreenBufferInfo, GetNumberOfConsoleInputEvents, GetStdHandle, INPUT_RECORD,
+    KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
+    SetConsoleMode, SetConsoleOutputCP,
+};
+use windows_sys::Win32::System::Threading::{
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE, SetWaitableTimer,
+    Sleep, TIMER_ALL_ACCESS, WaitForMultipleObjects,
+};
+use windows_sys::core::BOOL;
+
+use super::keys::Key;
+use super::{ENTER, LEAVE};
+
+const UTF8: u32 = 65001;
+
+struct Saved {
+    input_mode: u32,
+    output_mode: u32,
+    code_page: u32,
+}
+
+/// The console settings from before `enter`. `Some` while the console is taken over.
+static ORIGINAL: Mutex<Option<Saved>> = Mutex::new(None);
+/// Set by the console control handler. Holds 2, like SIGINT, so exit codes match Unix.
+static SIGNAL: AtomicI32 = AtomicI32::new(0);
+static RESTORED: AtomicBool = AtomicBool::new(false);
+
+/// The terminal, taken over. Dropping it gives the terminal back.
+pub struct Terminal {
+    input: HANDLE,
+    output: HANDLE,
+    /// Wakes the frame loop on time. Plain waits round up to the 15.6 ms system tick.
+    timer: HANDLE,
+}
+
+impl Terminal {
+    /// Switches to virtual terminal processing, UTF-8 output, raw input, the alternate
+    /// screen and a hidden cursor.
+    pub fn enter() -> io::Result<Terminal> {
+        let (input, output) = unsafe {
+            (
+                GetStdHandle(STD_INPUT_HANDLE),
+                GetStdHandle(STD_OUTPUT_HANDLE),
+            )
+        };
+        let (mut input_mode, mut output_mode) = (0, 0);
+        check(unsafe { GetConsoleMode(output, &mut output_mode) })?;
+        check(unsafe { GetConsoleMode(input, &mut input_mode) })?;
+        let code_page = unsafe { GetConsoleOutputCP() };
+        let vt = output_mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+        check(unsafe { SetConsoleMode(output, vt) })?;
+        *saved() = Some(Saved {
+            input_mode,
+            output_mode,
+            code_page,
+        });
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                null(),
+                null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS,
+            )
+        };
+        if timer.is_null() {
+            let error = io::Error::last_os_error();
+            restore();
+            return Err(error);
+        }
+        let terminal = Terminal {
+            input,
+            output,
+            timer,
+        };
+
+        // No line input, echo or Ctrl+C signal, so Ctrl+C arrives as a key. No quick edit,
+        // so a click in the window does not freeze the output.
+        check(unsafe { SetConsoleMode(input, ENABLE_EXTENDED_FLAGS) })?;
+        check(unsafe { SetConsoleOutputCP(UTF8) })?;
+        check(unsafe { SetConsoleCtrlHandler(Some(on_control), TRUE) })?;
+        write_all(output, ENTER)?;
+        Ok(terminal)
+    }
+
+    /// The window size in cells: columns, rows.
+    pub fn size(&self) -> io::Result<(usize, usize)> {
+        let mut info: CONSOLE_SCREEN_BUFFER_INFO = unsafe { std::mem::zeroed() };
+        check(unsafe { GetConsoleScreenBufferInfo(self.output, &mut info) })?;
+        let window = info.srWindow;
+        let columns = (window.Right - window.Left + 1).max(0) as usize;
+        let rows = (window.Bottom - window.Top + 1).max(0) as usize;
+        Ok((columns, rows))
+    }
+
+    /// Waits until `deadline`, or less if input arrives, and appends the keys read.
+    pub fn wait(&mut self, deadline: Instant, keys: &mut Vec<Key>) -> io::Result<()> {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !remaining.is_zero() {
+            // Negative means relative, in units of 100 ns.
+            let due = -((remaining.as_nanos() / 100).max(1) as i64);
+            check(unsafe { SetWaitableTimer(self.timer, &due, 0, None, null(), FALSE) })?;
+            let handles = [self.input, self.timer];
+            match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), FALSE, INFINITE) } {
+                WAIT_FAILED => return Err(io::Error::last_os_error()),
+                r if r == WAIT_OBJECT_0 + 1 => return Ok(()),
+                _ => {}
+            }
+        }
+        let mut pending = 0;
+        check(unsafe { GetNumberOfConsoleInputEvents(self.input, &mut pending) })?;
+        if pending == 0 {
+            return Ok(());
+        }
+        let mut records = [INPUT_RECORD::default(); 32];
+        let mut read = 0;
+        check(unsafe {
+            ReadConsoleInputW(
+                self.input,
+                records.as_mut_ptr(),
+                records.len() as u32,
+                &mut read,
+            )
+        })?;
+        for record in &records[..read as usize] {
+            if u32::from(record.EventType) != KEY_EVENT {
+                continue;
+            }
+            let event = unsafe { record.Event.KeyEvent };
+            let unit = unsafe { event.uChar.UnicodeChar };
+            if let Some(key) = char::from_u32(unit.into())
+                .filter(|_| event.bKeyDown != 0)
+                .and_then(Key::from_char)
+            {
+                keys.push(key);
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes all of `bytes`.
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+        write_all(self.output, bytes)
+    }
+}
+
+impl Drop for Terminal {
+    fn drop(&mut self) {
+        restore();
+        unsafe { CloseHandle(self.timer) };
+    }
+}
+
+/// Gives the console back as it was before `enter`. Does nothing if it was not taken over
+/// or was already given back, so the panic hook and `Drop` may both call it.
+pub fn restore() {
+    let Some(saved) = saved().take() else {
+        return;
+    };
+    unsafe {
+        let output = GetStdHandle(STD_OUTPUT_HANDLE);
+        let _ = write_all(output, LEAVE);
+        SetConsoleMode(output, saved.output_mode);
+        SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), saved.input_mode);
+        SetConsoleOutputCP(saved.code_page);
+    }
+    RESTORED.store(true, Ordering::SeqCst);
+}
+
+/// The signal that asked the program to quit, if one did.
+pub fn interrupted() -> Option<i32> {
+    Some(SIGNAL.load(Ordering::SeqCst)).filter(|&s| s != 0)
+}
+
+/// Runs on its own thread for Ctrl+Break, a closed window, logoff and shutdown. Windows
+/// ends the process when this returns, so it gives the frame loop time to restore first.
+unsafe extern "system" fn on_control(_event: u32) -> BOOL {
+    SIGNAL.store(2, Ordering::SeqCst);
+    for _ in 0..200 {
+        if RESTORED.load(Ordering::SeqCst) {
+            break;
+        }
+        unsafe { Sleep(10) };
+    }
+    TRUE
+}
+
+fn saved() -> std::sync::MutexGuard<'static, Option<Saved>> {
+    ORIGINAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn write_all(output: HANDLE, mut bytes: &[u8]) -> io::Result<()> {
+    while !bytes.is_empty() {
+        let mut written = 0;
+        let len = bytes.len().min(u32::MAX as usize) as u32;
+        check(unsafe {
+            WriteFile(
+                output,
+                bytes.as_ptr(),
+                len,
+                &mut written,
+                std::ptr::null_mut(),
+            )
+        })?;
+        bytes = &bytes[written as usize..];
+    }
+    Ok(())
+}
+
+fn check(result: BOOL) -> io::Result<()> {
+    match result {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
