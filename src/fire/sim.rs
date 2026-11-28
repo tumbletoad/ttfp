@@ -190,28 +190,7 @@ impl Sim {
     /// nothing could flow into or out of it.
     pub(crate) fn set_solid(&mut self, solid: &[bool]) {
         let (nx, ny) = (self.nx, self.ny);
-        let mut sealed = vec![true; nx * ny];
-        let mut todo: Vec<usize> = (0..nx * ny)
-            .filter(|&k| !solid[k] && (k % nx == 0 || k % nx == nx - 1 || k / nx == ny - 1))
-            .collect();
-        for &k in &todo {
-            sealed[k] = false;
-        }
-        while let Some(k) = todo.pop() {
-            let (i, j) = (k % nx, k / nx);
-            let neighbors = [
-                (i > 0).then(|| k - 1),
-                (i + 1 < nx).then(|| k + 1),
-                (j > 0).then(|| k - nx),
-                (j + 1 < ny).then(|| k + nx),
-            ];
-            for n in neighbors.into_iter().flatten() {
-                if sealed[n] && !solid[n] {
-                    sealed[n] = false;
-                    todo.push(n);
-                }
-            }
-        }
+        let sealed = sealed(nx, ny, solid);
         let open = |i: usize, j: usize| if sealed[j * nx + i] { 0.0 } else { 1.0 };
         for j in 0..ny {
             for i in 0..=nx {
@@ -638,4 +617,32 @@ impl Taps {
             + self.w[2] * f[self.k[2]]
             + self.w[3] * f[self.k[3]]
     }
+}
+
+/// The cells no air reaches once `solid` is laid: the solid cells, and air cut off
+/// from the open edges by them.
+pub(crate) fn sealed(nx: usize, ny: usize, solid: &[bool]) -> Vec<bool> {
+    let mut sealed = vec![true; nx * ny];
+    let mut todo: Vec<usize> = (0..nx * ny)
+        .filter(|&k| !solid[k] && (k % nx == 0 || k % nx == nx - 1 || k / nx == ny - 1))
+        .collect();
+    for &k in &todo {
+        sealed[k] = false;
+    }
+    while let Some(k) = todo.pop() {
+        let (i, j) = (k % nx, k / nx);
+        let neighbors = [
+            (i > 0).then(|| k - 1),
+            (i + 1 < nx).then(|| k + 1),
+            (j > 0).then(|| k - nx),
+            (j + 1 < ny).then(|| k + nx),
+        ];
+        for n in neighbors.into_iter().flatten() {
+            if sealed[n] && !solid[n] {
+                sealed[n] = false;
+                todo.push(n);
+            }
+        }
+    }
+    sealed
 }

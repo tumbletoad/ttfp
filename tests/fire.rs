@@ -241,3 +241,35 @@ fn new_wood_does_not_cut_a_flame() {
         .count();
     assert_eq!(cut, 0, "pixels of flame gone dark in one frame");
 }
+
+#[test]
+fn wood_entering_the_flow_does_not_cut_a_flame() {
+    let held = Params {
+        spread: 0.6,
+        ..Params::default()
+    };
+    let wider = Params {
+        spread: 0.7,
+        ..held
+    };
+    // With this seed the new log closes off a pocket of burning air when, a second
+    // after it is laid, it starts to block the flow.
+    let mut fire = Fire::new(3);
+    let mut frame = Frame::new(120, 80);
+    fire.render(&mut frame);
+    burn(&mut fire, 10.0, &held);
+    burn(&mut fire, 28.0 * FRAME, &wider);
+    fire.render(&mut frame);
+    for _ in 0..6 {
+        let before = frame.clone();
+        fire.step(FRAME, &wider);
+        fire.render(&mut frame);
+        let cut = before
+            .pixels()
+            .iter()
+            .zip(frame.pixels())
+            .filter(|(b, a)| b.iter().max() > Some(&150) && a.iter().max() < Some(&20))
+            .count();
+        assert_eq!(cut, 0, "pixels of flame gone dark in one frame");
+    }
+}

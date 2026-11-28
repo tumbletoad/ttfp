@@ -136,8 +136,10 @@ impl Fire {
         self.laying.clear();
         self.laid_for = 0.0;
         if gently {
+            // Air that the new wood cuts off goes with it, so it fades too.
+            let sealed = sim::sealed(sim.nx, sim.ny, &solid);
             self.laying
-                .extend((0..solid.len()).filter(|&k| solid[k] && sim.air[k] > 0.0));
+                .extend((0..solid.len()).filter(|&k| sealed[k] && sim.air[k] > 0.0));
         }
         if self.laying.is_empty() {
             sim.set_solid(&solid);
