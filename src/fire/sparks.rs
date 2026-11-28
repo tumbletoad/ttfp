@@ -17,11 +17,12 @@ use super::spectrum::MAX_TEMP;
 const MOST: usize = 256;
 /// Sparks thrown per second at full `sparks`, for each m²/s of gas the wood gives off
 /// in the plane of the picture: a fire that burns harder throws more. The control
-/// counts as its square, which spans a spark or two in sight to many.
-const RATE: f32 = 500.0;
+/// counts as its square, which spans a spark or two in sight to a lively stream that
+/// stays calm to watch.
+const RATE: f32 = 281.25;
 /// Log pops per second at full `sparks`, for each m²/s of gas the wood gives off, and
 /// how many sparks one throws.
-const POP_RATE: f32 = 0.2;
+const POP_RATE: f32 = 0.15;
 const POP_SPARKS: (f32, f32) = (4.0, 12.0);
 /// Speed at which a spark leaves the wood, m/s, beside the speed of the gas there,
 /// and the speed of the sparks a pop throws. Both scatter around straight up by

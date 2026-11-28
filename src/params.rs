@@ -31,7 +31,7 @@ impl Default for Params {
             spread: 1.0,
             draft: 0.3,
             chimney: 0.8,
-            sparks: 0.3,
+            sparks: 0.4,
             fuel: Fuel::Wood,
         }
     }

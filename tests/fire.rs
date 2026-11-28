@@ -653,7 +653,7 @@ fn more_sparks_fly_at_a_higher_setting_and_their_number_levels_off() {
             .collect::<Vec<_>>()
     };
     let mean = |c: &[usize]| c.iter().sum::<usize>() as f64 / c.len() as f64;
-    let (few, many) = (counts(0.3), counts(1.0));
+    let (few, many) = (counts(Params::default().sparks), counts(1.0));
     assert!(
         mean(&few) > 0.2,
         "the default throws sparks: {}",
@@ -661,7 +661,7 @@ fn more_sparks_fly_at_a_higher_setting_and_their_number_levels_off() {
     );
     assert!(
         mean(&many) > 3.0 * mean(&few),
-        "0.3 gives {}, 1 gives {}",
+        "the default gives {}, 1 gives {}",
         mean(&few),
         mean(&many)
     );
