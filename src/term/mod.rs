@@ -18,6 +18,9 @@ pub use unix::{Terminal, interrupted, restore};
 #[cfg(windows)]
 pub use windows::{Terminal, interrupted, restore};
 
+/// Asks the terminal for the size of its window in pixels. A terminal that knows the
+/// query replies, and the reply comes in as [`Key::WindowPixels`].
+pub const ASK_PIXELS: &[u8] = b"[14t";
 /// Alternate screen, hidden cursor.
 const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l";
 /// Undoes `ENTER`, and ends a synchronized update and resets colors in case a frame was cut off.

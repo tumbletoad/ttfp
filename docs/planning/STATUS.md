@@ -25,7 +25,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 3a. Look review | done | #9 |
 | 3b. Performance | not started | |
 | 3c. Terminal coverage | not started | |
-| 3d. Benchmark | in progress | |
+| 3d. Benchmark | done | #18 |
 | 3e. Puffing from the flow | not started | |
 | 4a. Release pipeline | not started | |
 | 4b. README | not started | |
