@@ -17,6 +17,13 @@ const FORESHORTEN: f32 = 0.2;
 /// Height above the floor from which the fire's light falls on it, meters: about
 /// where the flames are brightest.
 const LIGHT_HEIGHT: f32 = 0.2;
+/// Height of the front face of the bed of embers, meters. The floor right before it
+/// sees that glowing face fill half its sky, and less of it farther out.
+const FRONT_HEIGHT: f32 = 0.05;
+/// Pieces of the bed lie spilled on the floor before it, out to this far in the
+/// picture, meters. They and the front of the bed as far into it face the cold room,
+/// so they burn cooler and under ash.
+const SPILL: f32 = 0.012;
 /// Width of the bed of embers at spread 0, meters. Up to the last step of spread below
 /// 1, its ends draw nearer the sides of the frame. Over that last step they move past
 /// the sides and out of the simulation, so at spread 1 the bed and the fire run full
@@ -130,6 +137,8 @@ pub(crate) struct Surface {
     /// embers below it, kelvin.
     pub(crate) glow: f32,
     pub(crate) heat: f32,
+    /// Share of the light of the embers in its column that reaches the surface.
+    pub(crate) ember_light: f32,
 }
 
 impl Surface {
@@ -145,6 +154,7 @@ impl Surface {
             front: lerp(self.front, other.front),
             glow: lerp(self.glow, other.glow),
             heat: lerp(self.heat, other.heat),
+            ember_light: lerp(self.ember_light, other.ember_light),
         }
     }
 }
@@ -544,6 +554,22 @@ impl Scene {
         FLOOR + self.bed_depth(x)
     }
 
+    /// How much of the pixel at `(x, y)` in front of the bed its spilled pieces cover.
+    /// Each piece of the bed lies out to its own distance, so fewer lie farther out.
+    fn spilled(&self, x: f32, y: f32) -> f32 {
+        let out = (FLOOR - y) / (SPILL * self.bed_edge(x)).max(1e-6);
+        if !(0.0..1.0).contains(&out) {
+            return 0.0;
+        }
+        let (near, next, key) = self.pieces.cells(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
+        // The key also sets the piece's ash, so its distance takes the key's next digit.
+        let lies = (4.0 * (key + 1.0)).fract();
+        if lies < out {
+            return 0.0;
+        }
+        (0.25 * (next - near) * CHUNK / self.pitch + 0.5).clamp(0.0, 1.0)
+    }
+
     /// How hot a point is from the hot faces near it, 0 to 1: the embers, and the
     /// logs other than `own`.
     fn exposure(&self, x: f32, y: f32, own: Option<usize>) -> f32 {
@@ -571,7 +597,7 @@ impl Scene {
             self.wall(x, y)
         };
         let fill = |d: f32| (d / self.pitch + 0.5).clamp(0.0, 1.0);
-        let bed = fill(self.bed_top(x) - y) * fill(y - FLOOR);
+        let bed = fill(self.bed_top(x) - y) * fill(y - FLOOR).max(self.spilled(x, y));
         if bed > 0.0 && self.bed_depth(x) > 0.0 {
             s = s.mix(self.bed(x, y), bed);
         }
@@ -608,16 +634,19 @@ impl Scene {
             front: 1.0,
             glow: 0.0,
             heat: 0.0,
+            ember_light: 0.0,
         }
     }
 
     /// The top of the hearth stone in front of the bed. The fire's light reaches it as
     /// from a long line of flame `LIGHT_HEIGHT` up, so it fades with the distance d
-    /// from the bed as h² / (h² + d²), down to the bottom edge of the frame.
+    /// from the bed as h² / (h² + d²), down to the bottom edge of the frame. The front
+    /// of the bed, `FRONT_HEIGHT` tall, lights it by the view factor of a long face.
     fn floor(&self, x: f32, y: f32) -> Surface {
         let slab = self.bricks.lattice((x / 0.3).floor() as i64, -7);
         let d = (FLOOR - y).max(0.0) / FORESHORTEN;
         let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + d * d);
+        let seen = 0.5 * (1.0 - d / (d * d + FRONT_HEIGHT * FRONT_HEIGHT).sqrt());
         Surface {
             albedo: STONE.map(|c| c * (0.85 + 0.15 * slab)),
             normal: [0.0, 0.8, 0.6],
@@ -626,20 +655,22 @@ impl Scene {
             front: 0.5,
             glow: 0.0,
             heat: 0.0,
+            ember_light: EMISSIVITY * seen * self.bed_edge(x),
         }
     }
 
     /// Pieces of charcoal, each a little hotter or cooler, glowing brightest through
     /// the seams between them, under patches of ash. The ash lies thicker away from
-    /// the logs, where the embers burn down. The bed is seen at a low angle, so its
-    /// pieces look flat.
+    /// the logs, where the embers burn down, and covers the front of the bed. The bed
+    /// is seen at a low angle, so its pieces look flat.
     fn bed(&self, x: f32, y: f32) -> Surface {
         let (near, next, key) = self.pieces.cells(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
         let apart = 0.25 * (next - near) * CHUNK;
         let seam =
             (1.0 - apart / self.pitch.max(CRACK)).max(0.0) * (2.0 * CRACK / self.pitch).min(1.0);
         let near_logs = self.log_exposure(x, y);
-        let crust = smooth(4.0 * (key + 0.1 - 0.7 * near_logs)) * (1.0 - seam);
+        let open = 1.0 - smooth((y - FLOOR + SPILL) / (2.0 * SPILL));
+        let crust = smooth(4.0 * (key + 0.1 - 0.7 * near_logs)).max(open) * (1.0 - seam);
         Surface {
             albedo: [0, 1, 2].map(|c| CHAR[c] + (ASH[c] - CHAR[c]) * crust),
             normal: [0.0, 0.6, 0.8],
@@ -650,7 +681,8 @@ impl Scene {
             heat: VEIN_HEAT * seam + PIECE_HEAT * key
                 - ASH_COOL * crust
                 - CHAR_COOL * (1.0 - self.bed_edge(x))
-                - 0.4 * CHAR_COOL * (1.0 - near_logs),
+                - 0.4 * CHAR_COOL * (1.0 - near_logs + open),
+            ember_light: 0.0,
         }
     }
 
@@ -720,6 +752,7 @@ impl Scene {
             front: 0.2,
             glow: EMISSIVITY * (crack * deep).max(blocks).max(0.15 * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.sqrt()),
+            ember_light: 0.0,
         }
     }
 
@@ -766,6 +799,7 @@ impl Scene {
                     .max(bark * hot * (0.7 + 0.3 * key))
                     .max(0.15 * hot * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot),
+            ember_light: 0.0,
         }
     }
 }

@@ -1,6 +1,6 @@
 //! What the terminal half and the frame dumps rely on from the fire.
 
-use ttfp::fire::Fire;
+use ttfp::fire::{Fire, VIEW_HEIGHT};
 use ttfp::frame::Frame;
 use ttfp::params::Params;
 
@@ -375,8 +375,9 @@ fn the_bed_spans_an_ultrawide_window() {
 }
 
 /// Below the bed the hearth floor runs to the bottom edge of the window and catches
-/// the fire's light less and less with distance: no row of it is much darker than
-/// the row above, and the bottom edge still catches some.
+/// the fire's light less and less with distance. The light carries from the bed onto
+/// the floor: from the bed's last row down, no row is much darker than the row
+/// above. The bottom edge is dimmer than the floor at the bed, and still catches some.
 #[test]
 fn the_floor_fades_toward_the_viewer() {
     for (w, h) in [(320, 200), (430, 180)] {
@@ -384,19 +385,25 @@ fn the_floor_fades_toward_the_viewer() {
         let mut frame = Frame::new(w, h);
         fire.render(&mut frame);
         burn(&mut fire, 2.0, &Params::default());
-        let mut rows = vec![0.0; h / 20];
+        let floor = (fire.extent().1.start / VIEW_HEIGHT * h as f32).round() as usize;
+        let mut rows = vec![0.0; floor + 1];
         for _ in 0..10 {
             burn(&mut fire, 0.1, &Params::default());
             fire.render(&mut frame);
             for (k, row) in rows.iter_mut().enumerate() {
-                let pixels = frame.row(h - h / 20 + k).iter();
+                let pixels = frame.row(h - 1 - floor + k).iter();
                 *row += pixels.flatten().map(|&c| f64::from(c)).sum::<f64>();
             }
         }
-        let falls = rows.windows(2).all(|pair| pair[1] > 0.6 * pair[0]);
-        assert!(falls, "{w}x{h}: the floor drops off, rows {rows:?}");
+        let falls = rows.windows(2).all(|pair| pair[1] > 0.65 * pair[0]);
+        assert!(falls, "{w}x{h}: the light drops off, rows {rows:?}");
+        let (near, far) = (rows[1], rows[floor]);
         assert!(
-            rows[rows.len() - 1] > 0.15 * rows[0],
+            far < 0.6 * near,
+            "{w}x{h}: the floor does not fade, rows {rows:?}"
+        );
+        assert!(
+            far > 0.15 * near,
             "{w}x{h}: the floor goes dark, rows {rows:?}"
         );
     }

@@ -244,8 +244,9 @@ impl Renderer {
         }
     }
 
-    /// Puts the hearth behind the flames: each surface reflects the fire light that
-    /// reaches it and glows by its own heat, and the flames hide it by their cover.
+    /// Puts the hearth behind the flames: each surface reflects the fire light and the
+    /// embers' light that reach it and glows by its own heat, and the flames hide it
+    /// by their cover.
     fn light_hearth(&mut self, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
         let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
         let per_meter = 1.0 / self.layout.as_ref().expect("prepared").pitch;
@@ -262,7 +263,11 @@ impl Renderer {
             let toward = (n[0] * gx + n[1] * gy).max(0.0) / span;
             let lit = s.near * NEAR_LIGHT.1 * i_near * (s.front * n[2] + toward)
                 + s.far * FAR_LIGHT * i_far * (s.front * n[2] + n[1].max(0.0));
-            let mut glow = [0.0; 3];
+            let (mut ember, mut glow) = ([0.0; 3], [0.0; 3]);
+            if s.ember_light > 0.0 {
+                let t = (embers[x].max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
+                ember = self.soot[t as usize].map(|c| c * s.ember_light);
+            }
             if s.glow > 0.0 {
                 let licked = LICK * i_near.min(1.0);
                 let t = ((embers[x] + s.heat + licked).max(0.0) * scale)
@@ -270,9 +275,9 @@ impl Renderer {
                 glow = self.soot[t as usize].map(|c| c * s.glow);
             }
             let clear = 1.0 - cover[p].clamp(0.0, 1.0);
-            r[p] += clear * (s.albedo[0] * self.tint[0] * lit + glow[0]);
-            g[p] += clear * (s.albedo[1] * self.tint[1] * lit + glow[1]);
-            b[p] += clear * (s.albedo[2] * self.tint[2] * lit + glow[2]);
+            r[p] += clear * (s.albedo[0] * (self.tint[0] * lit + ember[0]) + glow[0]);
+            g[p] += clear * (s.albedo[1] * (self.tint[1] * lit + ember[1]) + glow[1]);
+            b[p] += clear * (s.albedo[2] * (self.tint[2] * lit + ember[2]) + glow[2]);
         }
     }
 
