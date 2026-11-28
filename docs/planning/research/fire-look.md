@@ -150,7 +150,7 @@ Each check names its capture. Defaults apply unless the check says otherwise.
 - **[clip]** 5 s of consecutive frames at defaults, after the fire has settled. For colour and motion.
 - **[apart]** single frames from one run, at least 2 minutes apart. For variety.
 - **[long]** 10 minutes at defaults, watched in a terminal or dumped at a few frames per second. For event rates and ember breathing. A 5 s clip can rightly hold no sparks at all.
-- **[runs]** named comparison runs, each against a default run of the same seed: `draft` 0 and 1, `intensity` 0, two window widths, `fuel` gas.
+- **[runs]** named comparison runs, each against a default run of the same seed: `draft` 0 and 1, `intensity` 0, two window widths.
 
 1. [clip] The brightest pixels sit low in the flames, within the lowest third of their height. They are not in the tips and not in the embers.
 2. [clip] Going up, colour moves from a near-white yellow, through orange, to a deep red, then to black. No green, no pink, no grey.

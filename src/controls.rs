@@ -4,7 +4,7 @@ use std::hash::{BuildHasher, RandomState};
 use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
-use ttfp::params::{Fuel, Params};
+use ttfp::params::Params;
 use ttfp::term::{Key, Text};
 
 /// The help stays this long, and fades out over the last `HELP_FADE`.
@@ -62,7 +62,6 @@ pub enum Action {
     Help,
     Raise(Knob),
     Lower(Knob),
-    SwitchFuel,
     Relight,
 }
 
@@ -80,7 +79,6 @@ pub fn action(key: Key) -> Option<Action> {
         Key::Char('c') => Action::Lower(Knob::Chimney),
         Key::Char('S') => Action::Raise(Knob::Sparks),
         Key::Char('s') => Action::Lower(Knob::Sparks),
-        Key::Char('f' | 'F') => Action::SwitchFuel,
         Key::Char('r' | 'R') => Action::Relight,
         _ => return None,
     })
@@ -126,13 +124,6 @@ impl Controls {
             }
             Action::Raise(knob) => vec![self.step(knob, 1.0)],
             Action::Lower(knob) => vec![self.step(knob, -1.0)],
-            Action::SwitchFuel => {
-                self.params.fuel = match self.params.fuel {
-                    Fuel::Wood => Fuel::Gas,
-                    Fuel::Gas => Fuel::Wood,
-                };
-                vec![fuel_line(self.params.fuel)]
-            }
             Action::Relight => self.relight(),
         };
         self.showing = if help_shown {
@@ -145,8 +136,8 @@ impl Controls {
         };
     }
 
-    /// Draws a new seed and new values for the knobs in `FRESH` and the fuel. Returns
-    /// the hint lines for the new values.
+    /// Draws a new seed and new values for the knobs in `FRESH`. Returns the hint
+    /// lines for the new values.
     fn relight(&mut self) -> Vec<String> {
         self.seed = random();
         let mut lines = Vec::new();
@@ -157,8 +148,6 @@ impl Controls {
             *value = f32::from(drawn) / 10.0;
             lines.push(knob_line(knob, *value));
         }
-        self.params.fuel = [Fuel::Wood, Fuel::Gas][(random() % 2) as usize];
-        lines.push(fuel_line(self.params.fuel));
         lines
     }
 
@@ -205,7 +194,6 @@ impl Controls {
             knob("→ ←", Knob::Draft, p.draft),
             knob("C c", Knob::Chimney, p.chimney),
             knob("S s", Knob::Sparks, p.sparks),
-            format!("f    {}", fuel_line(p.fuel)),
             "r    light a fresh fire".into(),
             "? h  close this help".into(),
             "q    put the fire out".into(),
@@ -221,14 +209,6 @@ fn knob_line(knob: Knob, value: f32) -> String {
         .map(|i| if i < tenths { '█' } else { '·' })
         .collect();
     format!("{:<9}  {bar}  {}.{}", knob.name(), tenths / 10, tenths % 10)
-}
-
-fn fuel_line(fuel: Fuel) -> String {
-    let name = match fuel {
-        Fuel::Wood => "wood",
-        Fuel::Gas => "gas",
-    };
-    format!("{:<9}  {name}", "fuel")
 }
 
 /// A number from the operating system's randomness, new at every call.
@@ -308,7 +288,6 @@ mod tests {
             draft: 0.5,
             chimney: 0.5,
             sparks: 0.5,
-            fuel: Fuel::Wood,
         };
         let now = Instant::now();
         let cases = [
@@ -379,13 +358,6 @@ mod tests {
                 Key::Char('s'),
                 Params {
                     sparks: 0.4,
-                    ..start
-                },
-            ),
-            (
-                Key::Char('f'),
-                Params {
-                    fuel: Fuel::Gas,
                     ..start
                 },
             ),
@@ -480,7 +452,6 @@ mod tests {
         assert!(any(|p| p.draft == 0.0) && any(|p| p.draft == 1.0));
         assert!(any(|p| p.chimney == 0.0) && any(|p| p.chimney == 1.0));
         assert!(any(|p| p.sparks == 0.0) && any(|p| p.sparks == 1.0));
-        assert!(any(|p| p.fuel == Fuel::Wood) && any(|p| p.fuel == Fuel::Gas));
     }
 
     #[test]
@@ -490,13 +461,11 @@ mod tests {
         press(&mut controls, &[Key::Char('r')], t);
         let p = controls.params;
         let hint = text_at(&mut controls, t).expect("the new values show");
-        let fuel = if p.fuel == Fuel::Gas { "gas" } else { "wood" };
         for (name, value) in [
             ("intensity", format!("{:.1}", p.intensity)),
             ("draft", format!("{:.1}", p.draft)),
             ("chimney", format!("{:.1}", p.chimney)),
             ("sparks", format!("{:.1}", p.sparks)),
-            ("fuel", fuel.to_string()),
         ] {
             let line = hint.lines().find(|l| l.contains(name)).expect(name);
             assert!(line.contains(&value), "{name} {value} in\n{hint}");
@@ -505,16 +474,6 @@ mod tests {
             text_at(&mut controls, t + Duration::from_secs(3)).is_none(),
             "gone after 2 s"
         );
-    }
-
-    #[test]
-    fn fuel_switches_back_and_forth() {
-        let now = Instant::now();
-        let mut controls = Controls::new(Params::default(), 1);
-        press(&mut controls, &[Key::Char('f')], now);
-        assert_eq!(controls.params.fuel, Fuel::Gas);
-        press(&mut controls, &[Key::Char('f')], now);
-        assert_eq!(controls.params.fuel, Fuel::Wood);
     }
 
     #[test]
@@ -534,8 +493,6 @@ mod tests {
             "draft",
             "chimney",
             "sparks",
-            "fuel",
-            "wood",
             "0.6",
             "put the fire out",
             "fresh fire",
@@ -587,16 +544,21 @@ mod tests {
         let again =
             text_at(&mut controls, t + Duration::from_millis(2500)).expect("timer restarts");
         assert!(again.contains("0.8") && !again.contains("0.7"), "{again}");
-
-        press(&mut controls, &[Key::Char('f')], t + Duration::from_secs(1));
-        let fuel = text_at(&mut controls, t + Duration::from_secs(1)).unwrap();
-        assert!(
-            fuel.contains("gas") && !fuel.contains("intensity"),
-            "{fuel}"
-        );
         assert!(
             text_at(&mut controls, t + Duration::from_secs(3)).is_none(),
             "gone after 2 s"
+        );
+
+        press(&mut controls, &[Key::Up], t + Duration::from_secs(4));
+        press(
+            &mut controls,
+            &[Key::Char('S')],
+            t + Duration::from_millis(4500),
+        );
+        let other = text_at(&mut controls, t + Duration::from_millis(4500)).expect("hint shows");
+        assert!(
+            other.contains("sparks") && !other.contains("intensity"),
+            "{other}"
         );
     }
 
@@ -608,7 +570,7 @@ mod tests {
         press(&mut controls, &[Key::Char('S')], t + Duration::from_secs(4));
         let help = text_at(&mut controls, t + Duration::from_secs(8)).expect("help stays");
         assert!(
-            help.contains("put the fire out") && help.contains("0.4"),
+            help.contains("put the fire out") && help.contains("0.5"),
             "{help}"
         );
     }
@@ -616,7 +578,7 @@ mod tests {
     #[test]
     fn overlay_fits_the_window_or_does_not_show() {
         let t = Instant::now();
-        for keys in [&[Key::Char('?')][..], &[Key::Up], &[Key::Char('f')]] {
+        for keys in [&[Key::Char('?')][..], &[Key::Up]] {
             let mut shown = 0;
             for columns in 0..50 {
                 for rows in 0..12 {
@@ -648,9 +610,9 @@ mod tests {
         let t = Instant::now();
         let mut controls = Controls::new(Params::default(), 1);
         press(&mut controls, &[Key::Char('?')], t);
-        assert!(controls.overlay(t, 20, 5).is_none());
-        press(&mut controls, &[Key::Char('f')], t);
-        let hint = controls.overlay(t, 20, 5).expect("the fuel hint fits");
-        assert!(hint.lines.concat().contains("gas"));
+        assert!(controls.overlay(t, 28, 5).is_none());
+        press(&mut controls, &[Key::Up], t);
+        let hint = controls.overlay(t, 28, 5).expect("the intensity hint fits");
+        assert!(hint.lines.concat().contains("intensity"));
     }
 }
