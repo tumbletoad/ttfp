@@ -32,6 +32,7 @@ Options:
                    grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.3]
+  --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
   --gas            burn gas instead of wood
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
@@ -39,11 +40,12 @@ Options:
   --zoom N         scale each pixel up to N by N in the files  [default: 1]
   -h, --help       show this help
 
-Files are named after the settings, for example 160x90-s1-i0.6-w1-d0.3-k0.3-0000.png.
-The time per frame for step plus render, without file writing, goes to stdout,
-and so do measurements of the fire over every frame after the warmup: the flame
-height, the puffing of each tongue, which part of the fire burns tallest, how far
-the fire's light swings, and the speed and temperature of the gas on the
+Files are named after the settings, for example
+160x90-s1-i0.6-w1-d0.3-k0.3-c0.8-0000.png. The time per frame for step plus
+render, without file writing, goes to stdout, and so do measurements of the fire
+over every frame after the warmup: the flame height, the puffing of each tongue,
+which part of the fire burns tallest, how far the fire's light swings, how far
+the flames lean toward the middle, the speed and temperature of the gas on the
 centreline, and how many sparks are in the air. Measure over 20 s or more, for
 example --frames 2 --every 20.
 ";
@@ -126,8 +128,8 @@ fn run(o: &Options) -> io::Result<()> {
     fs::create_dir_all(&o.out)?;
     let p = &o.params;
     let mut name = format!(
-        "{}x{}-s{}-i{}-w{}-d{}-k{}",
-        o.width, o.height, o.seed, p.intensity, p.spread, p.draft, p.sparks
+        "{}x{}-s{}-i{}-w{}-d{}-k{}-c{}",
+        o.width, o.height, o.seed, p.intensity, p.spread, p.draft, p.sparks, p.chimney
     );
     if let Some(spread) = o.then_spread {
         name += &format!("-to{spread}");
@@ -179,8 +181,12 @@ const TONGUE: f32 = 0.05;
 const PUFF_BAND: (f32, f32) = (1.0, 8.0);
 const PUFF_STEP: f32 = 0.1;
 const PUFF_FRAMES: usize = 300;
+/// Real tongues of flame puff at about this many hertz.
+const PUFF_TYPICAL: (f32, f32) = (2.0, 5.0);
 /// Heights above the bed where the centreline is measured, meters.
 const HEIGHTS: [f32; 3] = [0.1, 0.25, 0.5];
+/// Heights above the bed where the air along the bed is measured, meters.
+const ALONG: [f32; 3] = [0.1, 0.2, 0.3];
 const GRAVITY: f32 = 9.81;
 const ROOM: f32 = 300.0;
 
@@ -199,13 +205,19 @@ struct Meter {
     areas: Vec<u16>,
     /// For each frame and column, the light of its flames.
     shine: Vec<f32>,
-    /// The light of all the flames, each frame, and the brightness of the embers in
-    /// the picture, 0 to 255.
+    /// The light of all the flames, each frame, and the brightness of the embers and
+    /// of the whole picture, 0 to 255.
     light: Vec<f32>,
     embers: Vec<f32>,
-    /// Sums over the frames of the temperature and the upward speed at each point.
+    picture: Vec<f32>,
+    /// Sums over the frames of the temperature, the upward speed, and the speed toward
+    /// the middle at each point.
     heat: Vec<f64>,
     rise: Vec<f64>,
+    inward: Vec<f64>,
+    /// In the outer half of the fire and in its outer quarter, sums of the flames'
+    /// light times their speed toward the middle and times their upward speed.
+    lean: [[f64; 2]; 2],
     /// The sparks in the air, each frame.
     sparks: Vec<usize>,
 }
@@ -225,8 +237,11 @@ impl Meter {
             shine: Vec::new(),
             light: Vec::new(),
             embers: Vec::new(),
+            picture: Vec::new(),
             heat: vec![0.0; cols * rows],
             rise: vec![0.0; cols * rows],
+            inward: vec![0.0; cols * rows],
+            lean: [[0.0; 2]; 2],
             sparks: Vec::new(),
         }
     }
@@ -247,17 +262,28 @@ impl Meter {
         }
         let count = ((bottom + 1 - top) * (right - left)).max(1);
         self.embers.push(sum / (3 * count) as f32);
+        let all = frame.pixels().iter().flatten().map(|&c| f32::from(c));
+        self.picture.push(all.sum::<f32>() / (3 * w * h) as f32);
 
         let mut light = 0.0;
         for i in 0..self.cols {
             let x = self.left + (i as f32 + 0.5) * PROBE;
+            let outer = (x / self.left).abs();
             let (mut top, mut area, mut shine) = (0.0, 0, 0.0);
             for j in 0..self.rows {
                 let z = (j as f32 + 0.5) * PROBE;
                 let gas = fire.gas(x, self.bed.end + z);
                 let k = j * self.cols + i;
+                let inward = -x.signum() * gas.drift;
                 self.heat[k] += f64::from(gas.temperature);
                 self.rise[k] += f64::from(gas.rise);
+                self.inward[k] += f64::from(inward);
+                for (part, edge) in self.lean.iter_mut().zip([0.5, 0.75]) {
+                    if outer > edge {
+                        part[0] += f64::from(gas.light * inward);
+                        part[1] += f64::from(gas.light * gas.rise);
+                    }
+                }
                 shine += gas.light;
                 if gas.light >= LUMINOUS {
                     top = z;
@@ -325,13 +351,20 @@ impl Meter {
             .collect();
         let swings: Vec<f32> = signals.iter().filter_map(|s| variation(s)).collect();
         if !peaks.is_empty() {
+            let typical = peaks
+                .iter()
+                .filter(|&&f| (PUFF_TYPICAL.0..=PUFF_TYPICAL.1).contains(&f))
+                .count();
             println!(
-                "  puffing of {} tongues {:.0} cm wide: median {:.1} Hz, quartiles {:.1} to {:.1} Hz",
+                "  puffing of {} tongues {:.0} cm wide: median {:.1} Hz, quartiles {:.1} to {:.1} Hz; {:.0}% within {:.0} to {:.0} Hz",
                 peaks.len(),
                 TONGUE * 100.0,
                 peaks[peaks.len() / 2],
                 peaks[peaks.len() / 4],
                 peaks[3 * peaks.len() / 4],
+                100.0 * typical as f32 / peaks.len() as f32,
+                PUFF_TYPICAL.0,
+                PUFF_TYPICAL.1,
             );
         }
         println!(
@@ -423,6 +456,57 @@ impl Meter {
             at(0.05),
             at(0.95),
             100.0 * jump,
+        );
+
+        // How far the flames lean toward the middle, and how fast the air along the
+        // bed moves there, in the outer half of the fire.
+        let [half, quarter] = self
+            .lean
+            .map(|[inward, rise]| inward.atan2(rise).to_degrees());
+        let along: Vec<String> = ALONG
+            .iter()
+            .map(|&z| {
+                let j = ((z / PROBE) as usize).min(self.rows - 1);
+                let (mut sum, mut n) = (0.0, 0);
+                for i in 0..cols {
+                    let x = self.left + (i as f32 + 0.5) * PROBE;
+                    if (x / self.left).abs() > 0.5 {
+                        sum += self.inward[j * cols + i];
+                        n += 1;
+                    }
+                }
+                format!("{:.0}", 100.0 * sum / (n.max(1) * frames) as f64)
+            })
+            .collect();
+        println!(
+            "  flames lean toward the middle by {half:.1} deg in the outer half and {quarter:.1} deg in the outer quarter; the air there moves toward it at {} cm/s at {} cm above the bed",
+            along.join(", "),
+            ALONG.map(|z| format!("{:.0}", 100.0 * z)).join(", "),
+        );
+
+        // How far the whole picture's brightness swings within each third of a
+        // second, about one puff, and from one frame to the next.
+        let whole = mean(&self.picture).max(1e-6);
+        let third = (1.0 / (3.0 * FRAME_SECONDS)).round() as usize;
+        let mut swings: Vec<f32> = self
+            .picture
+            .windows(third)
+            .map(|w| {
+                w.iter().fold(f32::MIN, |a, &b| a.max(b))
+                    - w.iter().fold(f32::MAX, |a, &b| a.min(b))
+            })
+            .collect();
+        let mut steps: Vec<f32> = self
+            .picture
+            .windows(2)
+            .map(|p| (p[1] - p[0]).abs())
+            .collect();
+        swings.sort_by(f32::total_cmp);
+        steps.sort_by(f32::total_cmp);
+        println!(
+            "  whole picture's brightness: swings {:.1}% within a third of a second, median; changes {:.1}% from frame to frame, 95th percentile",
+            100.0 * swings[swings.len() / 2] / whole,
+            100.0 * steps[(0.95 * (steps.len() - 1) as f32) as usize] / whole,
         );
 
         let none = self.sparks.iter().filter(|&&n| n == 0).count();
@@ -559,6 +643,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--then-spread" => o.then_spread = Some(number(&flag, &value()?)?),
             "--draft" => o.params.draft = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
+            "--chimney" => o.params.chimney = fraction(&flag, &value()?)?,
             "--out" => o.out = PathBuf::from(value()?),
             "--zoom" => o.zoom = number(&flag, &value()?)?,
             _ => return Err(format!("unknown option {flag}")),
@@ -573,6 +658,16 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
 fn number<T: std::str::FromStr>(flag: &str, text: &str) -> Result<T, String> {
     text.parse()
         .map_err(|_| format!("{flag}: not a number: {text}"))
+}
+
+/// A number from 0 to 1, as the application takes it.
+fn fraction(flag: &str, text: &str) -> Result<f32, String> {
+    let x: f32 = number(flag, text)?;
+    if (0.0..=1.0).contains(&x) {
+        Ok(x)
+    } else {
+        Err(format!("{flag}: expected a number from 0 to 1, got {text}"))
+    }
 }
 
 /// The frame's pixels as RGB bytes, each pixel repeated `zoom` times along each axis.

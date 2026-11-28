@@ -15,6 +15,10 @@ pub struct Params {
     pub spread: f32,
     /// How restless the air is: 0 is a still room, 1 is a gusty chimney.
     pub draft: f32,
+    /// How wide the throat is that the chimney draws the hot gas up through: 0 is a
+    /// narrow flue over the middle, which pulls the flames together, 1 is a throat as
+    /// wide as the hearth, which lets each source rise on its own.
+    pub chimney: f32,
     /// How many sparks fly: 0 is none, 1 is many.
     pub sparks: f32,
     pub fuel: Fuel,
@@ -26,6 +30,7 @@ impl Default for Params {
             intensity: 0.6,
             spread: 1.0,
             draft: 0.3,
+            chimney: 0.8,
             sparks: 0.3,
             fuel: Fuel::Wood,
         }

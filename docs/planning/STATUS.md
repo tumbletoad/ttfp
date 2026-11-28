@@ -13,7 +13,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2c. Controls | done | #7 |
 | 2d. CI | done | #5 |
 | 2e. Framing | done | #13 |
-| 2f. Chimney | not started | |
+| 2f. Chimney | done | #12 |
 | 2g. Restart and opening | done | #14 |
 | 3a. Look review | done | #9 |
 | 3b. Performance | not started | |

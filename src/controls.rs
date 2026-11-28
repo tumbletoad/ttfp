@@ -19,6 +19,7 @@ const HINT_FADE: Duration = Duration::from_millis(500);
 const FRESH: &[(Knob, RangeInclusive<u8>)] = &[
     (Knob::Intensity, 2..=10),
     (Knob::Draft, 0..=10),
+    (Knob::Chimney, 0..=10),
     (Knob::Sparks, 0..=10),
 ];
 
@@ -28,6 +29,7 @@ pub enum Knob {
     Intensity,
     Spread,
     Draft,
+    Chimney,
     Sparks,
 }
 
@@ -37,6 +39,7 @@ impl Knob {
             Knob::Intensity => "intensity",
             Knob::Spread => "spread",
             Knob::Draft => "draft",
+            Knob::Chimney => "chimney",
             Knob::Sparks => "sparks",
         }
     }
@@ -46,6 +49,7 @@ impl Knob {
             Knob::Intensity => &mut params.intensity,
             Knob::Spread => &mut params.spread,
             Knob::Draft => &mut params.draft,
+            Knob::Chimney => &mut params.chimney,
             Knob::Sparks => &mut params.sparks,
         }
     }
@@ -72,6 +76,8 @@ pub fn action(key: Key) -> Option<Action> {
         Key::Char('w') => Action::Lower(Knob::Spread),
         Key::Right => Action::Raise(Knob::Draft),
         Key::Left => Action::Lower(Knob::Draft),
+        Key::Char('C') => Action::Raise(Knob::Chimney),
+        Key::Char('c') => Action::Lower(Knob::Chimney),
         Key::Char('S') => Action::Raise(Knob::Sparks),
         Key::Char('s') => Action::Lower(Knob::Sparks),
         Key::Char('f' | 'F') => Action::SwitchFuel,
@@ -197,6 +203,7 @@ impl Controls {
             knob("↑ ↓", Knob::Intensity, p.intensity),
             knob("W w", Knob::Spread, p.spread),
             knob("→ ←", Knob::Draft, p.draft),
+            knob("C c", Knob::Chimney, p.chimney),
             knob("S s", Knob::Sparks, p.sparks),
             format!("f    {}", fuel_line(p.fuel)),
             "r    light a fresh fire".into(),
@@ -299,6 +306,7 @@ mod tests {
             intensity: 0.5,
             spread: 0.5,
             draft: 0.5,
+            chimney: 0.5,
             sparks: 0.5,
             fuel: Fuel::Wood,
         };
@@ -347,6 +355,20 @@ mod tests {
                 },
             ),
             (
+                Key::Char('C'),
+                Params {
+                    chimney: 0.6,
+                    ..start
+                },
+            ),
+            (
+                Key::Char('c'),
+                Params {
+                    chimney: 0.4,
+                    ..start
+                },
+            ),
+            (
                 Key::Char('S'),
                 Params {
                     sparks: 0.6,
@@ -383,13 +405,18 @@ mod tests {
         press(&mut controls, &[Key::Left; 15], now);
         press(&mut controls, &[Key::Char('S'); 15], now);
         press(&mut controls, &[Key::Char('w'); 15], now);
+        press(&mut controls, &[Key::Char('c'); 15], now);
         let p = controls.params;
         assert_eq!(
-            (p.intensity, p.draft, p.sparks, p.spread),
-            (1.0, 0.0, 1.0, 0.0)
+            (p.intensity, p.draft, p.sparks, p.spread, p.chimney),
+            (1.0, 0.0, 1.0, 0.0, 0.0)
         );
         press(&mut controls, &[Key::Char('W'); 15], now);
-        assert_eq!(controls.params.spread, 1.0);
+        press(&mut controls, &[Key::Char('C'); 15], now);
+        assert_eq!(
+            (controls.params.spread, controls.params.chimney),
+            (1.0, 1.0)
+        );
         press(&mut controls, &[Key::Down; 15], now);
         press(&mut controls, &[Key::Right; 15], now);
         let p = controls.params;
@@ -440,6 +467,7 @@ mod tests {
             for (name, value, lowest) in [
                 ("intensity", p.intensity, 0.2),
                 ("draft", p.draft, 0.0),
+                ("chimney", p.chimney, 0.0),
                 ("sparks", p.sparks, 0.0),
             ] {
                 assert!((lowest..=1.0).contains(&value), "{name} {value}");
@@ -450,6 +478,7 @@ mod tests {
         let any = |f: fn(&Params) -> bool| drawn.iter().any(f);
         assert!(any(|p| p.intensity == 0.2) && any(|p| p.intensity == 1.0));
         assert!(any(|p| p.draft == 0.0) && any(|p| p.draft == 1.0));
+        assert!(any(|p| p.chimney == 0.0) && any(|p| p.chimney == 1.0));
         assert!(any(|p| p.sparks == 0.0) && any(|p| p.sparks == 1.0));
         assert!(any(|p| p.fuel == Fuel::Wood) && any(|p| p.fuel == Fuel::Gas));
     }
@@ -465,6 +494,7 @@ mod tests {
         for (name, value) in [
             ("intensity", format!("{:.1}", p.intensity)),
             ("draft", format!("{:.1}", p.draft)),
+            ("chimney", format!("{:.1}", p.chimney)),
             ("sparks", format!("{:.1}", p.sparks)),
             ("fuel", fuel.to_string()),
         ] {
@@ -502,6 +532,7 @@ mod tests {
             "intensity",
             "spread",
             "draft",
+            "chimney",
             "sparks",
             "fuel",
             "wood",

@@ -39,10 +39,9 @@ pub(crate) const BED_TOP: f32 = FLOOR + BED_DEPTH;
 const BED_SLOPE: f32 = 0.1;
 /// The fire dies down over this distance toward the edge of where it burns, meters.
 const FIRE_EDGE: f32 = 0.08;
-/// The simulation covers the hearth this far past each side of the frame, meters.
-/// Room air comes in at its open sides and bends and tears the flames next to them,
-/// so those flames stay out of sight, and at spread 1 the fire burns on up to the
-/// sides, so no end of it draws the air in along the floor.
+/// The simulation covers the hearth this far past each side of the frame, meters, up
+/// to its walls. At spread 1 the fire burns on up to them, so no end of it draws air
+/// in along the floor within sight.
 pub(crate) const MARGIN: f32 = 0.15;
 /// Size of the pieces of charcoal in the bed, meters.
 const CHUNK: f32 = 0.03;

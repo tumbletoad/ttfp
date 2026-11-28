@@ -2,8 +2,8 @@
 //! air of the room moves. Each is smooth noise over time, keyed from the fire's seed.
 
 use super::noise::{Noise, Rng};
-use super::scene::{Source, burning, burning_length};
-use super::sim::Sim;
+use super::scene::{BED_TOP, Source, burning, burning_length};
+use super::sim::{DEPTH, Sim};
 use crate::params::Params;
 
 /// Gas the wood releases at full intensity, volume per volume of a fully open vent
@@ -54,6 +54,22 @@ const STIR: f32 = 2.0;
 const EDDY_SIZE: f64 = 0.05;
 const EDDY_RISE: f64 = 0.3;
 const EDDY_REACH: f32 = 0.5;
+/// A fire puffs across its depth at about 1.5 / sqrt(depth) Hz, measured on pool fires
+/// from 3 cm to 50 m across: here 3 Hz. The air drawn in from in front and behind
+/// rolls up against the rising gas into a vortex, which pinches the flame off and rises
+/// with it, a new one about every fire's depth up. The picture is a slice through the
+/// fire and cannot hold vortices that turn about its own plane, so the air they mix in
+/// follows their phase instead: this share of it comes and goes with each puff. Low
+/// over the ember bed the flame burns steadily, and only its upper part comes and
+/// goes: the pinch starts half a depth above the bed and is full from one depth. From
+/// one and a half depths the vortex breaks up, gone by two. A pinch much stronger or
+/// lower dims and brightens the bright lower flames of a stretch together, and a small
+/// fire's whole picture pulses with them.
+const PUFF_RATE: f32 = 3.0;
+const PINCH: f32 = 0.4;
+/// A stretch of bed about as long as the fire is deep puffs on its own. Neighbouring
+/// stretches drift in and out of step over about this many seconds.
+const PINCH_DRIFT: f64 = 3.0;
 /// Restlessness of the air in a still room, and over how many seconds it wanders.
 const STILL_AIR: f32 = 0.15;
 const UNREST_LIFE: f64 = 40.0;
@@ -68,6 +84,7 @@ pub(crate) struct Life {
     gust: Noise,
     shear: Noise,
     eddies: Noise,
+    pinches: Noise,
 }
 
 /// What the slow processes ask of the simulation for one step.
@@ -82,16 +99,28 @@ pub(crate) struct Weather {
 
 impl Life {
     pub(crate) fn new(rng: &mut Rng) -> Self {
+        let [
+            supply,
+            patches,
+            vents,
+            puffs,
+            drift,
+            unrest,
+            gust,
+            shear,
+            eddies,
+        ] = std::array::from_fn(|_| Noise::new(rng));
         Self {
-            supply: Noise::new(rng),
-            patches: Noise::new(rng),
-            vents: Noise::new(rng),
-            puffs: Noise::new(rng),
-            drift: Noise::new(rng),
-            unrest: Noise::new(rng),
-            gust: Noise::new(rng),
-            shear: Noise::new(rng),
-            eddies: Noise::new(rng),
+            supply,
+            patches,
+            vents,
+            puffs,
+            drift,
+            unrest,
+            gust,
+            shear,
+            eddies,
+            pinches: eddies.derived(1),
         }
     }
 
@@ -129,6 +158,33 @@ impl Life {
             self.eddies.row(left, step, y, row);
             for psi in row {
                 *psi *= gain;
+            }
+        }
+    }
+
+    /// Writes how much of its usual air from in front and behind each cell mixes in
+    /// at time `t`, as the fire puffs across its depth.
+    pub(crate) fn fill_pinches(&self, sim: &mut Sim, t: f64) {
+        let (nx, h) = (sim.nx, sim.h);
+        let tau = std::f32::consts::TAU;
+        let left = f64::from(-0.5 * nx as f32 * h / DEPTH);
+        let mut phase = vec![0.0; nx];
+        self.pinches
+            .row(left, f64::from(h / DEPTH), t / PINCH_DRIFT, &mut phase);
+        // Over the whole time, the phase of each stretch.
+        let turn = (t * f64::from(PUFF_RATE)).fract() as f32;
+        let along: Vec<(f32, f32)> = phase
+            .iter()
+            .map(|&p| (tau * (turn + p)).sin_cos())
+            .collect();
+        for (j, row) in sim.pinch.chunks_exact_mut(nx).enumerate() {
+            let y = (j as f32 + 0.5) * h;
+            let above = (y - BED_TOP) / DEPTH;
+            let grown = (2.0 * above - 1.0).min(4.0 - 2.0 * above).clamp(0.0, 1.0);
+            // Each puff rises one depth of fire in one period.
+            let (up_sin, up_cos) = (tau * y / DEPTH).sin_cos();
+            for (pinch, &(s, c)) in row.iter_mut().zip(&along) {
+                *pinch = 1.0 + PINCH * grown * (s * up_cos - c * up_sin);
             }
         }
     }

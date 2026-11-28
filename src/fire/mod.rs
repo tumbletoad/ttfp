@@ -112,7 +112,9 @@ impl Fire {
         let hearth = rng.next_u64();
         let (w, h) = FIRST_FRAME;
         let (nx, ny) = grid_for(w, h);
-        let spread = Params::default().spread;
+        let Params {
+            spread, chimney, ..
+        } = Params::default();
         let mut fire = Self {
             life,
             hearth,
@@ -121,7 +123,7 @@ impl Fire {
             was: Vec::new(),
             handover: 1.0,
             fuel: Vec::new(),
-            sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32),
+            sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32, chimney),
             sparks: Sparks::new(rng.next_u64()),
             renderer: Renderer::new(),
             unrest: 0.0,
@@ -244,6 +246,10 @@ impl Fire {
         self.aim = aim;
         let (width, height) = self.scene.size();
         self.fit(width, height);
+        if params.chimney.is_finite() {
+            let chimney = params.chimney.clamp(0.0, 1.0);
+            self.sim.set_chimney(chimney, self.steps == 0);
+        }
         self.age += dt.max(0.0);
         self.pending = (self.pending + dt.max(0.0)).min(MAX_CATCH_UP);
         while self.pending >= DT {
@@ -264,6 +270,7 @@ impl Fire {
                 .fill_sources(&mut self.sim, &self.fuel, t, weather.release, reach);
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
+            self.life.fill_pinches(&mut self.sim, t);
             self.sim.step(&weather);
             // A gas flame has no char to throw. Sparks already in the air fly on.
             let sparks = match params.fuel {
@@ -363,9 +370,10 @@ impl Fire {
     /// The gas `x` meters from the middle and `y` meters above the floor of the
     /// hearth. For measuring the fire.
     pub fn gas(&self, x: f32, y: f32) -> Gas {
-        let (heat, rise, soot) = self.sim.sample(x, y);
+        let (heat, [drift, rise], soot) = self.sim.sample(x, y);
         Gas {
             temperature: sim::AMBIENT + heat,
+            drift,
             rise,
             light: self.renderer.flame_light(heat, soot),
         }
@@ -376,6 +384,8 @@ impl Fire {
 pub struct Gas {
     /// Kelvin.
     pub temperature: f32,
+    /// Speed to the right, meters per second.
+    pub drift: f32,
     /// Upward speed, meters per second.
     pub rise: f32,
     /// Luminance of the flame's own light after exposure, before the glow and the
@@ -433,7 +443,7 @@ mod tests {
 
     /// The flame in the cells new wood will fill dies down before the wood enters
     /// the flow, so the wood does not cut it off. Fed by its neighbors, that flame
-    /// grows over the second without the quench.
+    /// holds or grows over the second without the quench.
     #[test]
     fn new_wood_puts_out_the_flame_where_it_will_lie() {
         let held = Params {
@@ -459,8 +469,8 @@ mod tests {
         let at_entry = heat(&fire);
         assert!(at_laying > 0.0, "no flame where the new wood lies");
         assert!(
-            at_entry < at_laying,
-            "the flame grew where the wood enters the flow"
+            at_entry < 0.5 * at_laying,
+            "the flame where the wood enters the flow went from {at_laying} to {at_entry}"
         );
     }
 
@@ -569,10 +579,17 @@ mod tests {
     /// beyond what the fire releases.
     #[test]
     fn fields_stay_finite_and_bounded() {
-        for (intensity, draft) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.4, 1.0)] {
+        for (intensity, draft, chimney) in [
+            (0.0, 0.0, 0.0),
+            (1.0, 0.0, 1.0),
+            (1.0, 1.0, 0.0),
+            (0.4, 1.0, 1.0),
+            (1.0, 1.0, 1.0),
+        ] {
             let params = Params {
                 intensity,
                 draft,
+                chimney,
                 ..Params::default()
             };
             let mut fire = Fire::new(11);
@@ -592,11 +609,85 @@ mod tests {
                 );
                 assert!(
                     sim.velocities().all(|v| v.abs() < 30.0),
-                    "{intensity} {draft}"
+                    "{intensity} {draft} {chimney}"
                 );
                 assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
             }
         }
+    }
+
+    /// Wood that a narrower bed drops stays in the flow while the picture still shows
+    /// it: no gas enters its cells until the hearth has faded to the narrower bed.
+    #[test]
+    fn dropped_wood_holds_no_gas_while_it_shows() {
+        let at = |spread| Params {
+            spread,
+            sparks: 0.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..300 {
+            fire.step(1.0 / 30.0, &at(0.7));
+        }
+        let (nx, ny, h) = (fire.sim.nx, fire.sim.ny, fire.sim.h);
+        let ground =
+            |spread| Scene::new(fire.hearth, 120, 80, VIEW_HEIGHT, spread).ground(nx, ny, h);
+        let (wide, narrow) = (ground(0.7).0, ground(0.6).0);
+        let dropped: Vec<usize> = (0..nx * ny).filter(|&k| wide[k] && !narrow[k]).collect();
+        assert!(!dropped.is_empty(), "the narrower bed drops no wood");
+        let gas = |fire: &Fire| dropped.iter().map(|&k| fire.sim.heat[k]).sum::<f32>();
+        for n in 0..90 {
+            fire.step(1.0 / 30.0, &at(0.6));
+            let shown = fire.scene.spread() > 0.6 || !fire.fading.is_empty();
+            if shown {
+                assert_eq!(gas(&fire), 0.0, "frame {n}: gas in wood the picture shows");
+            }
+        }
+        assert!(gas(&fire) > 0.0, "the dropped wood never left the flow");
+    }
+
+    /// A narrower chimney closes the top beside its throat, and no air passes the top
+    /// where it is closed, during the change or after it.
+    #[test]
+    fn a_narrowing_chimney_passes_no_air_where_the_top_is_closed() {
+        let at = |chimney| Params {
+            chimney,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(160, 60));
+        for _ in 0..150 {
+            fire.step(1.0 / 30.0, &at(1.0));
+        }
+        let beside = 0.6;
+        assert!(
+            fire.gas(beside, VIEW_HEIGHT).rise > 0.1,
+            "nothing leaves beside"
+        );
+        for n in 0..45 {
+            fire.step(1.0 / 30.0, &at(0.0));
+            let leak = fire.sim.leak();
+            assert!(leak == 0.0, "frame {n}: {leak} m/s through a closed face");
+        }
+        let rise = fire.gas(beside, VIEW_HEIGHT).rise;
+        assert_eq!(rise, 0.0, "{rise} m/s leave beside the narrowed throat");
+    }
+
+    /// A resize keeps the walls closed, before the next step as after it.
+    #[test]
+    fn a_resize_passes_no_air_through_the_walls() {
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(320, 200));
+        for _ in 0..150 {
+            fire.step(1.0 / 30.0, &Params::default());
+        }
+        fire.render(&mut Frame::new(120, 120));
+        let leak = fire.sim.leak();
+        assert!(leak == 0.0, "{leak} m/s through a wall after the resize");
+        fire.step(1.0 / 30.0, &Params::default());
+        let leak = fire.sim.leak();
+        assert!(leak == 0.0, "{leak} m/s through a wall a step later");
     }
 
     /// On the finest grid the solver allows, in the most restless air, the flow stays
