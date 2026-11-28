@@ -150,9 +150,11 @@ impl Terminal {
             if event.bKeyDown == 0 {
                 continue;
             }
+            // A held key can arrive as one record that counts its repeats.
+            let repeats = usize::from(event.wRepeatCount.max(1));
             let unit = unsafe { event.uChar.UnicodeChar };
             if let Some(c) = char::from_u32(unit.into()).filter(|&c| c != '\0') {
-                bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+                bytes.extend_from_slice(c.to_string().repeat(repeats).as_bytes());
                 continue;
             }
             let arrow = match event.wVirtualKeyCode {
@@ -164,7 +166,7 @@ impl Terminal {
             };
             self.keys.parse(&bytes, now, keys);
             bytes.clear();
-            keys.push(arrow);
+            keys.extend(std::iter::repeat_n(arrow, repeats));
         }
         self.keys.parse(&bytes, now, keys);
         Ok(())

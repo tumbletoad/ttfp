@@ -10,7 +10,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 1c. Research | done | #1, #2, #3 |
 | 2a. Scene | in progress | |
 | 2b. Sparks and slow life | not started | |
-| 2c. Controls | in progress | |
+| 2c. Controls | done | #7 |
 | 2d. CI | done | #5 |
 | 3a. Look review | not started | |
 | 3b. Performance | not started | |

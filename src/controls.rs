@@ -134,16 +134,16 @@ impl Controls {
     /// The text to lay over a window of `columns` by `rows` at `now`, if any. A help that
     /// does not fit the window closes, so that the value hints show instead.
     pub fn overlay(&mut self, now: Instant, columns: usize, rows: usize) -> Option<Text> {
-        let (lines, alpha) = match &self.showing {
+        let alpha = match &self.showing {
             Showing::Nothing => return None,
-            Showing::Help { since } => (self.help(), fade(*since, now, HELP, HELP_FADE)),
-            Showing::Hint { since, line } => {
-                (vec![line.clone()], fade(*since, now, HINT, HINT_FADE))
-            }
+            Showing::Help { since } => fade(*since, now, HELP, HELP_FADE),
+            Showing::Hint { since, .. } => fade(*since, now, HINT, HINT_FADE),
         };
-        if alpha <= 0.0 {
-            return None;
-        }
+        let lines = match &self.showing {
+            Showing::Help { .. } if alpha > 0.0 => self.help(),
+            Showing::Hint { line, .. } if alpha > 0.0 => vec![line.clone()],
+            _ => Vec::new(),
+        };
         let text = place(lines, columns, rows, alpha);
         if text.is_none() {
             self.showing = Showing::Nothing;
