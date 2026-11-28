@@ -653,7 +653,7 @@ fn more_sparks_fly_at_a_higher_setting_and_their_number_levels_off() {
             .collect::<Vec<_>>()
     };
     let mean = |c: &[usize]| c.iter().sum::<usize>() as f64 / c.len() as f64;
-    let (few, many) = (counts(0.3), counts(1.0));
+    let (few, many) = (counts(Params::default().sparks), counts(1.0));
     assert!(
         mean(&few) > 0.2,
         "the default throws sparks: {}",
@@ -661,8 +661,15 @@ fn more_sparks_fly_at_a_higher_setting_and_their_number_levels_off() {
     );
     assert!(
         mean(&many) > 3.0 * mean(&few),
-        "0.3 gives {}, 1 gives {}",
+        "the default gives {}, 1 gives {}",
         mean(&few),
+        mean(&many)
+    );
+    // The top is a lively stream, not a storm: about 27 in the air here, where the
+    // busier top it replaced kept about 50.
+    assert!(
+        mean(&many) < 38.0,
+        "1 keeps {} sparks in the air",
         mean(&many)
     );
     let (early, late) = (mean(&many[..100]), mean(&many[200..]));

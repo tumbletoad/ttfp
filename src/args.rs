@@ -15,7 +15,7 @@ Options:
   --spread X     how wide the fire is, 0 to 1 (default 1)
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
-  --sparks X     how many sparks fly, 0 to 1 (default 0.3)
+  --sparks X     how many sparks fly, 0 to 1 (default 0.4)
   --fuel F       wood or gas (default wood)
   --fps N        frames per second, 1 to 240 (default 30)
   --seed N       repeat the fire of an earlier run (default: a new fire each run)
