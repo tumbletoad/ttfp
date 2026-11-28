@@ -311,8 +311,6 @@ impl Spark {
     /// whether it still glows in the air.
     fn fly(&mut self, sim: &Sim, rng: &mut Rng) -> bool {
         let dt = DT / PARTS as f32;
-        let top = sim.ny as f32 * sim.h;
-        let side = 0.5 * sim.nx as f32 * sim.h;
         for _ in 0..PARTS {
             let [x, y] = self.at;
             let (heat, ..) = sim.sample(x, y);
@@ -367,18 +365,24 @@ impl Spark {
                 angle: self.angle,
             };
 
-            // A spark that reaches the wood or the bed lands there and goes out.
-            let [x, y] = self.at;
-            let i = x / sim.h + 0.5 * sim.nx as f32;
-            let landed = (0.0..sim.nx as f32).contains(&i)
-                && y < top
-                && (y < 0.0 || sim.air[(y / sim.h) as usize * sim.nx + i as usize] == 0.0);
-            if self.temp < DARK || landed || y > top || x.abs() > side {
-                return false;
+            // A spark that leaves the window goes, and one that reaches the wood or the
+            // bed lands there and goes out.
+            match cell(sim, self.at) {
+                Some(k) if self.temp >= DARK && sim.air[k] > 0.0 => {}
+                _ => return false,
             }
         }
         true
     }
+}
+
+/// The grid cell at `at`, or none past the grid's sides, top or floor. The test is
+/// in cells, as the lookup is: in meters, a place at the top edge passes and then
+/// rounds into a row past the grid. A NaN is in no cell.
+fn cell(sim: &Sim, [x, y]: [f32; 2]) -> Option<usize> {
+    let (i, j) = (x / sim.h + 0.5 * sim.nx as f32, y / sim.h);
+    let inside = (0.0..sim.nx as f32).contains(&i) && (0.0..sim.ny as f32).contains(&j);
+    inside.then(|| j as usize * sim.nx + i as usize)
 }
 
 /// Heat a spark of `size` at `temp` exchanges with gas at `gas` per kelvin of
@@ -460,6 +464,55 @@ impl Canvas<'_> {
             let k = j as usize * self.w + i as usize;
             for (channel, c) in self.rgb.iter_mut().zip(light) {
                 channel[k] += c;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How far sideways a spark thrown at rest drifts in a tenth of a second, in a
+    /// flow that blows sideways at `wind` m/s.
+    fn drift(wind: f32) -> f32 {
+        let mut sim = Sim::new(64, 64, 0.8 / 64.0);
+        sim.set_wind(wind);
+        let mut sparks = Sparks::new(5);
+        sparks.throw(&sim, [0.0, 0.4], 0.0, 1.0);
+        let Sparks { live, rng, .. } = &mut sparks;
+        let spark = &mut live[0];
+        spark.velocity = [0.0; 2];
+        for _ in 0..(0.1 / DT).round() as usize {
+            if !spark.fly(&sim, rng) {
+                break;
+            }
+        }
+        spark.at[0]
+    }
+
+    /// Sparks ride the gas: a sideways flow carries a spark sideways, and still air
+    /// does not.
+    #[test]
+    fn the_flow_carries_a_spark() {
+        let (still, blown) = (drift(0.0), drift(1.0));
+        assert!(still.abs() < 1e-3, "a spark drifted {still} m in still air");
+        assert!(blown > 0.02, "a 1 m/s flow carried a spark only {blown} m");
+    }
+
+    /// Places at and around the edges of the grid, and NaN, map to no cell past it.
+    #[test]
+    fn no_place_maps_past_the_grid() {
+        let sim = Sim::new(80, 48, 0.8 / 48.0);
+        let (top, side) = (48.0 * sim.h, 40.0 * sim.h);
+        let near = |v: f32| [v.next_down(), v, v.next_up()];
+        let ys = [near(0.8), near(top), near(0.0)].concat();
+        let xs = [near(-side), near(0.0), near(side)].concat();
+        for y in ys.into_iter().chain([f32::NAN]) {
+            for &x in xs.iter().chain(&[f32::NAN]) {
+                if let Some(k) = cell(&sim, [x, y]) {
+                    assert!(k < sim.air.len(), "{x} m, {y} m maps past the grid");
+                }
             }
         }
     }

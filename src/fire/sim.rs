@@ -549,6 +549,13 @@ impl Sim {
         [d.u(&self.u, x, y), d.v(&self.v, x, y)]
     }
 
+    /// Sets the whole flow blowing sideways at `u` m/s.
+    #[cfg(test)]
+    pub(crate) fn set_wind(&mut self, u: f32) {
+        self.u.fill(u);
+        self.v.fill(0.0);
+    }
+
     #[cfg(test)]
     pub(crate) fn velocities(&self) -> impl Iterator<Item = f32> + '_ {
         self.u.iter().chain(&self.v).copied()

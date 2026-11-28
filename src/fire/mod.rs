@@ -15,7 +15,7 @@ mod sparks;
 mod spectrum;
 
 use crate::frame::Frame;
-use crate::params::Params;
+use crate::params::{Fuel, Params};
 use life::Life;
 use noise::Rng;
 use render::Renderer;
@@ -242,7 +242,12 @@ impl Fire {
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.sim.step(&weather);
-            self.sparks.step(&self.sim, &self.fuel, params.sparks);
+            // A gas flame has no char to throw. Sparks already in the air fly on.
+            let sparks = match params.fuel {
+                Fuel::Wood => params.sparks,
+                Fuel::Gas => 0.0,
+            };
+            self.sparks.step(&self.sim, &self.fuel, sparks);
             if !self.fading.is_empty() {
                 self.faded += DT / LAYING;
                 if self.faded >= 1.0 {
@@ -480,6 +485,22 @@ mod tests {
         }
         assert!(!fire.unlaid, "the wider bed's wood did not enter the flow");
         assert!(fire.handover < 0.2, "the fuel handover jumped");
+    }
+
+    /// A gas flame throws no sparks, however many are asked for.
+    #[test]
+    fn gas_throws_no_sparks() {
+        let gas = Params {
+            fuel: Fuel::Gas,
+            sparks: 1.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(1);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..120 {
+            fire.step(1.0 / 30.0, &gas);
+        }
+        assert_eq!(fire.sparks.count(), 0);
     }
 
     /// Over a long burn at the corners of the controls, every field stays a real
