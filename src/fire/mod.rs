@@ -357,6 +357,11 @@ impl Fire {
         (reach, scene::BED_BOTTOM..scene::BED_TOP)
     }
 
+    /// The size of the simulation grid in cells: columns, rows. For measuring the fire.
+    pub fn grid(&self) -> (usize, usize) {
+        (self.sim.nx, self.sim.ny)
+    }
+
     /// How many sparks are in the air. For measuring the fire.
     pub fn sparks(&self) -> usize {
         self.sparks.count()
