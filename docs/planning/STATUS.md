@@ -11,7 +11,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2a. Scene | not started | |
 | 2b. Sparks and slow life | not started | |
 | 2c. Controls | not started | |
-| 2d. CI | not started | |
+| 2d. CI | done | #5 |
 | 3a. Look review | not started | |
 | 3b. Performance | not started | |
 | 3c. Terminal coverage | not started | |
