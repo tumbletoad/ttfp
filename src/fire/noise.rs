@@ -71,6 +71,28 @@ impl Noise {
         }
     }
 
+    /// Cellular noise: one point in each unit cell of the lattice, placed at random.
+    /// The distances from `(x, y)` to the nearest point and to the next nearest, and
+    /// a value in [-1, 1] that keys the nearest point. Where the two distances meet,
+    /// the plane splits into irregular cells, like cracked char or pieces of coal.
+    pub(crate) fn cells(self, x: f32, y: f32) -> (f32, f32, f32) {
+        let (ix, iy) = (x.floor() as i64, y.floor() as i64);
+        let (mut near, mut next, mut key) = (f32::MAX, f32::MAX, 0.0);
+        for cy in iy - 1..=iy + 1 {
+            for cx in ix - 1..=ix + 1 {
+                let px = cx as f32 + 0.5 + 0.45 * self.lattice(cx, 2 * cy);
+                let py = cy as f32 + 0.5 + 0.45 * self.lattice(cx, 2 * cy + 1);
+                let d = ((x - px) * (x - px) + (y - py) * (y - py)).sqrt();
+                if d < near {
+                    (next, near, key) = (near, d, self.lattice(cx ^ 0x5bd1, cy));
+                } else if d < next {
+                    next = d;
+                }
+            }
+        }
+        (near, next, key)
+    }
+
     /// Octaves along one axis, each half the size and half the weight of the last,
     /// rescaled so the result spans about the same range as one octave.
     pub(crate) fn fbm(self, x: f64, octaves: u32) -> f32 {

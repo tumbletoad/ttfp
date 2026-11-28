@@ -6,8 +6,9 @@ use super::scene::{Source, burning};
 use super::sim::Sim;
 use crate::params::Params;
 
-/// Gas a fully open vent releases at full intensity, volume per volume per second.
-const RELEASE: f32 = 40.0;
+/// Gas the wood releases at full intensity, volume per volume of a fully open vent
+/// per second, on average over the vents.
+const RELEASE: f32 = 36.0;
 /// Share of that gas the wood still gives off at intensity 0, where only the embers
 /// glow and small flames lick up now and then.
 const IDLE_RELEASE: f32 = 0.12;
@@ -24,14 +25,20 @@ const VENT_SLANT: f32 = 0.6;
 const VENT_SPACING: f64 = 0.06;
 const VENT_LIFE: f64 = 20.0;
 /// Size of the stretches of wood that burn well or poorly, about one source of flame
-/// each, meters, and how long they last. The sources take turns being the tallest.
-const PATCH_SPACING: f64 = 0.25;
-const PATCH_LIFE: f64 = 8.0;
+/// each, meters, how long they last, seconds, and how far their share of the gas
+/// wanders, as the log of a factor. The sources take turns being the tallest.
+const PATCH_SPACING: f64 = 0.12;
+const PATCH_LIFE: f64 = 6.0;
+const PATCH_SWING: f32 = 1.5;
+/// Where the wood burns poorly all over, the stretches that burn best give off at
+/// most this many times their usual gas.
+const MOST_GATHERED: f32 = 20.0;
 /// Size and time scale of the puffs within a vent.
 const PUFF_SPACING: f64 = 0.04;
 const PUFF_LIFE: f64 = 1.2;
-/// How far the fuel supply wanders, as a factor, and over how many seconds.
-const SUPPLY_SPREAD: f32 = 0.45;
+/// How far the fuel supply of the whole fire wanders, as the log of a factor, and
+/// over how many seconds.
+const SUPPLY_SPREAD: f32 = 0.2;
 const SUPPLY_LIFE: f64 = 70.0;
 /// Sideways air speed of a gust at full draft, m/s, and how long a gust lasts.
 const WIND: f32 = 0.35;
@@ -123,6 +130,8 @@ impl Life {
 
     /// Writes the gas that the hot wood and embers give off into the cells that
     /// `sources` names, and the embers' heat, as far as `reach` from the middle.
+    /// The whole fire heats the wood, so the gas of all the sources together follows
+    /// `release`, and only its share among them wanders.
     pub(crate) fn fill_sources(
         &self,
         sim: &mut Sim,
@@ -132,15 +141,23 @@ impl Life {
         reach: f32,
     ) {
         let drift = 1.5 * f64::from(self.drift.fbm(t / (4.0 * VENT_LIFE), 2));
+        let (mut shares, mut whole) = (0.0, 0.0);
         for s in sources {
             let lit = burning(s.x, reach);
             let x = f64::from(s.x + VENT_SLANT * s.y);
             let patch = self.patches.at(x / PATCH_SPACING, t / PATCH_LIFE);
             let vent = self.vents.at(x / VENT_SPACING + drift, t / VENT_LIFE);
             let puff = self.puffs.at(x / PUFF_SPACING, t / PUFF_LIFE);
-            let open = smooth_edge((vent + 1.2 * patch + 0.3 * puff + VENT_BIAS) / VENT_RAMP);
-            sim.release[s.cell] = lit * release * open * s.gas;
+            let open = smooth_edge((vent + 0.3 * puff + VENT_BIAS) / VENT_RAMP);
+            let share = lit * open * (PATCH_SWING * patch).exp() * s.gas;
+            sim.release[s.cell] = share;
             sim.embers[s.cell] = lit * EMBER_RATE * s.heat;
+            shares += share;
+            whole += lit * s.gas;
+        }
+        let scale = release * whole / shares.max(whole / MOST_GATHERED).max(1e-9);
+        for s in sources {
+            sim.release[s.cell] *= scale;
         }
     }
 }

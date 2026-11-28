@@ -4,6 +4,11 @@
 //! Every face carries a weight, 1 where air passes and 0 at a wall. The floor is a
 //! wall, the sides and the top are open to still air at ambient pressure. Obstacles
 //! close more faces without changing the solver.
+//!
+//! The picture is a slice through a fire of some depth, open to the room in front and
+//! behind. Where the pressure in the slice drops, air flows in from there, in
+//! proportion to the drop. That screens the pressure: a difference fades over a
+//! distance about the depth over pi, the slowest mode across the depth.
 
 /// Weight of each Jacobi update. 4/5 damps the fine-scale error fastest in 2D.
 const OMEGA: f32 = 0.8;
@@ -22,6 +27,9 @@ pub(crate) struct Pressure {
 struct Level {
     nx: usize,
     ny: usize,
+    /// Air drawn in from in front and behind per unit of pressure drop, in the units
+    /// of the face weights.
+    leak: f32,
     west: Vec<f32>,
     east: Vec<f32>,
     south: Vec<f32>,
@@ -43,12 +51,13 @@ impl Level {
         (j + 1) * self.stride() + i + 1
     }
 
-    fn empty(nx: usize, ny: usize) -> Self {
+    fn empty(nx: usize, ny: usize, leak: f32) -> Self {
         let len = (nx + 2) * (ny + 2);
         let zeros = || vec![0.0; len];
         Self {
             nx,
             ny,
+            leak,
             west: zeros(),
             east: zeros(),
             south: zeros(),
@@ -73,6 +82,9 @@ impl Level {
                 diag += if i == self.nx - 1 { self.east[k] } else { 0.0 };
                 diag += if j == 0 { self.south[k] } else { 0.0 };
                 diag += if j == self.ny - 1 { self.north[k] } else { 0.0 };
+                if diag > 0.0 {
+                    diag += self.leak;
+                }
                 self.diag[k] = diag;
                 self.inv_diag[k] = if diag > 0.0 { 1.0 / diag } else { 0.0 };
             }
@@ -80,9 +92,10 @@ impl Level {
         self
     }
 
-    /// Half the cells per axis. A coarse face is open as much as the fine faces it covers.
+    /// Half the cells per axis. A coarse face is open as much as the fine faces it
+    /// covers, and a coarse cell draws in the air of the four fine cells it covers.
     fn coarsen(&self) -> Self {
-        let mut c = Level::empty(self.nx.div_ceil(2), self.ny.div_ceil(2));
+        let mut c = Level::empty(self.nx.div_ceil(2), self.ny.div_ceil(2), 4.0 * self.leak);
         for jc in 0..c.ny {
             let (j0, j1) = (2 * jc, (2 * jc + 1).min(self.ny - 1));
             for ic in 0..c.nx {
@@ -218,9 +231,18 @@ fn vcycle(levels: &mut [Level]) {
 
 impl Pressure {
     /// `open_u` and `open_v` hold the weight of each vertical and horizontal face, in
-    /// the layout of the velocity fields.
-    pub(crate) fn new(nx: usize, ny: usize, open_u: &[f32], open_v: &[f32]) -> Self {
-        let mut fine = Level::empty(nx, ny);
+    /// the layout of the velocity fields. Cells `h` meters wide lie in a slice
+    /// through a fire `depth` meters deep.
+    pub(crate) fn new(
+        nx: usize,
+        ny: usize,
+        open_u: &[f32],
+        open_v: &[f32],
+        h: f32,
+        depth: f32,
+    ) -> Self {
+        let leak = (std::f32::consts::PI * h / depth).powi(2);
+        let mut fine = Level::empty(nx, ny, leak);
         for j in 0..ny {
             for i in 0..nx {
                 let k = fine.at(i, j);

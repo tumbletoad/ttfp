@@ -22,10 +22,10 @@ fn brightness(frame: &Frame) -> f64 {
     sum as f64 / (3 * frame.pixels().len().max(1)) as f64
 }
 
-/// Mean brightness of the upper two thirds of a frame, above the hearth, where only
+/// Mean brightness of the upper three quarters of a frame, above the logs, where only
 /// the flames shine.
 fn flame_light(frame: &Frame) -> f64 {
-    let rows = 2 * frame.height() / 3;
+    let rows = 3 * frame.height() / 4;
     let sum: u64 = (0..rows)
         .flat_map(|y| frame.row(y))
         .map(|p| p.iter().map(|&c| u64::from(c)).sum::<u64>())

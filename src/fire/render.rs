@@ -10,9 +10,15 @@ use crate::frame::Frame;
 const SOOT_TABLE_LEN: usize = 2048;
 /// Optical depth of the flame per unit of soot. Thin flame lets the dark through,
 /// dense soot glows like a solid body.
-const OPACITY: f32 = 40.0;
-/// Light of the flame front per unit of fuel burnt per second.
+const OPACITY: f32 = 20.0;
+/// Light of the flame front per unit of fuel burnt per second. It shows only where
+/// the wood gives off gas, and fades in as the gas comes off faster than this, per
+/// second: the blue sits in the first centimeters of a flame, before soot forms.
 const FRONT: f32 = 0.002;
+const ROOT_RELEASE: f32 = 10.0;
+/// Share of the fire light that soot scatters toward the viewer: the smoke above the
+/// flames shows as a faint warm haze, not as a dark cloud.
+const HAZE: f32 = 0.25;
 /// The glow around bright flame: width in meters and strength of each blur added.
 const GLOW: [(f32, f32); 2] = [(0.010, 0.10), (0.045, 0.06)];
 /// The fire lights the hearth with a near light, as wide as a tongue of flame, and a
@@ -24,6 +30,9 @@ const FAR_LIGHT: (f32, f32) = (0.14, 1.5);
 const LIGHT_SPAN: f32 = 0.05;
 /// Temperature of the flame whose color the fire light takes, kelvin.
 const LIGHT_TEMP: f32 = 1450.0;
+/// Flames that lick a glowing surface heat it by up to this much, kelvin, as their
+/// near light reaches the light of a dense flame at the hottest soot temperature.
+const LICK: f32 = 260.0;
 /// Linear light is multiplied by this before the tone curve.
 const EXPOSURE: f32 = 4.0;
 /// Share by which each channel moves toward the luminance before the curve, so the
@@ -86,6 +95,15 @@ impl Renderer {
         }
     }
 
+    /// Luminance of the flame where the gas is `heat` above the room and carries
+    /// `soot`, after exposure: 1 is display white.
+    pub(crate) fn flame_light(&self, heat: f32, soot: f32) -> f32 {
+        let t = ((AMBIENT + heat) / MAX_TEMP * (SOOT_TABLE_LEN - 1) as f32) as usize;
+        let [r, g, b] = self.soot[t.min(SOOT_TABLE_LEN - 1)];
+        let cover = 1.0 - (-OPACITY * soot).exp();
+        EXPOSURE * cover * (0.2126 * r + 0.7152 * g + 0.0722 * b)
+    }
+
     /// Draws the fire in its hearth. `scene` is at the frame's size, and `embers`
     /// holds the embers' temperature below each column.
     pub(crate) fn render(&mut self, sim: &Sim, scene: &Scene, embers: &[f32], frame: &mut Frame) {
@@ -137,7 +155,8 @@ impl Renderer {
             let (lo, hi) = (self.soot[i], self.soot[i + 1]);
             let cover = 1.0 - (-OPACITY * sim.soot[k]).exp();
             // Soot hides the blue of the flame front behind it.
-            let front = FRONT * sim.burn[k] * (1.0 - cover);
+            let root = (sim.release[k] / ROOT_RELEASE).min(1.0);
+            let front = FRONT * sim.burn[k] * root * (1.0 - cover);
             r[k] = cover * (lo[0] + (hi[0] - lo[0]) * f) + front * self.front[0];
             g[k] = cover * (lo[1] + (hi[1] - lo[1]) * f) + front * self.front[1];
             b[k] = cover * (lo[2] + (hi[2] - lo[2]) * f) + front * self.front[2];
@@ -184,6 +203,14 @@ impl Renderer {
         }
         gaussian(narrow, near, a, b, w, h, lights[0]);
         gaussian(narrow, far, a, b, w, h, lights[1]);
+        let (lights, rest) = self.emitted.split_at_mut(3);
+        let (cover, far) = (&rest[0], &rest[2]);
+        for (c, light) in lights.iter_mut().enumerate() {
+            let tint = HAZE * self.tint[c];
+            for ((l, cover), far) in light.iter_mut().zip(cover).zip(far) {
+                *l += tint * cover * far;
+            }
+        }
         for light in &mut self.emitted[..3] {
             gaussian(light, narrow, a, b, w, h, radii[0]);
             gaussian(light, wide, a, b, w, h, radii[1]);
@@ -213,7 +240,9 @@ impl Renderer {
                 + s.far * FAR_LIGHT.1 * i_far * (s.front * n[2] + n[1].max(0.0));
             let mut glow = [0.0; 3];
             if s.glow > 0.0 {
-                let t = ((embers[x] + s.heat).max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
+                let licked = LICK * i_near.min(1.0);
+                let t = ((embers[x] + s.heat + licked).max(0.0) * scale)
+                    .min((SOOT_TABLE_LEN - 1) as f32);
                 glow = self.soot[t as usize].map(|c| c * s.glow);
             }
             let clear = 1.0 - cover[p].clamp(0.0, 1.0);

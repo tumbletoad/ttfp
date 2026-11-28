@@ -22,7 +22,7 @@ use scene::{Scene, Source};
 use sim::{DT, Sim};
 
 /// Height of the hearth the frame shows, meters.
-const VIEW_HEIGHT: f32 = 0.8;
+pub const VIEW_HEIGHT: f32 = 0.8;
 /// Frame size the fire starts with, before the first call to `render`.
 const FIRST_FRAME: (usize, usize) = (120, 80);
 /// How fast the fire spreads along its bed or draws back, in spread per second.
@@ -209,6 +209,34 @@ impl Fire {
         self.renderer
             .render(&self.sim, &self.scene, &self.embers, frame);
     }
+
+    /// How far from the middle the fire burns now, meters, and the height of the top
+    /// of the bed of embers above the floor. For measuring the fire.
+    pub fn extent(&self) -> (f32, f32) {
+        (self.scene.reach(self.spread), scene::BED_TOP)
+    }
+
+    /// The gas `x` meters from the middle and `y` meters above the floor of the
+    /// hearth. For measuring the fire.
+    pub fn gas(&self, x: f32, y: f32) -> Gas {
+        let (heat, rise, soot) = self.sim.sample(x, y);
+        Gas {
+            temperature: sim::AMBIENT + heat,
+            rise,
+            light: self.renderer.flame_light(heat, soot),
+        }
+    }
+}
+
+/// The gas at one point of the fire.
+pub struct Gas {
+    /// Kelvin.
+    pub temperature: f32,
+    /// Upward speed, meters per second.
+    pub rise: f32,
+    /// Luminance of the flame's own light after exposure, before the glow and the
+    /// tone curve: 1 shows as display white.
+    pub light: f32,
 }
 
 /// The simulation grid for a frame: square cells, about the frame's aspect, as fine
@@ -261,6 +289,30 @@ mod tests {
                 );
                 assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
             }
+        }
+    }
+
+    /// On the finest grid the solver allows, in the most restless air, the flow stays
+    /// within the speeds a fire reaches.
+    #[test]
+    fn the_finest_grid_stays_bounded() {
+        let params = Params {
+            draft: 1.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(1);
+        fire.render(&mut Frame::new(320, 200));
+        assert_eq!(
+            fire.sim.nx * fire.sim.ny,
+            240 * 160,
+            "the grid is at its cap"
+        );
+        for _ in 0..16 {
+            for _ in 0..15 {
+                fire.step(1.0 / 30.0, &params);
+            }
+            let fastest = fire.sim.velocities().fold(0.0, |m: f32, v| m.max(v.abs()));
+            assert!(fastest < 30.0, "{fastest} m/s");
         }
     }
 }
