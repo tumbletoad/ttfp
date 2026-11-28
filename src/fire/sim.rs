@@ -883,6 +883,7 @@ mod tests {
         let h = 0.8 / ny as f32;
         let still = Weather {
             release: 0.0,
+            flaming: 0.0,
             wind: [0.0; 2],
             unrest: 0.0,
         };
@@ -928,6 +929,7 @@ mod tests {
         let (nx, ny) = (64, 48);
         let still = Weather {
             release: 0.0,
+            flaming: 0.0,
             wind: [0.0; 2],
             unrest: 0.0,
         };

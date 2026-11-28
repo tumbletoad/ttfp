@@ -44,9 +44,10 @@ Files are named after the settings, for example
 render, without file writing, goes to stdout, and so do measurements of the fire
 over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far
-the flames lean toward the middle, the speed and temperature of the gas on the
-centreline, and how many sparks are in the air. Measure over 20 s or more, for
-example --frames 2 --every 20.
+the flames lean toward the middle, how often a flame shows and how long the
+fire goes without one, the fuel the flames burn and their light, the speed and
+temperature of the gas on the centreline, and how many sparks are in the air.
+Measure over 20 s or more, for example --frames 2 --every 20.
 ";
 
 const FRAME_SECONDS: f32 = 1.0 / 30.0;
@@ -216,6 +217,8 @@ struct Meter {
     lean: [[f64; 2]; 2],
     /// The sparks in the air, each frame.
     sparks: Vec<usize>,
+    /// The fuel the flames in the frame burn, each frame, m³/s.
+    burnt: Vec<f32>,
 }
 
 impl Meter {
@@ -239,6 +242,7 @@ impl Meter {
             inward: vec![0.0; cols * rows],
             lean: [[0.0; 2]; 2],
             sparks: Vec::new(),
+            burnt: Vec::new(),
         }
     }
 
@@ -293,6 +297,7 @@ impl Meter {
         }
         self.light.push(light);
         self.sparks.push(fire.sparks());
+        self.burnt.push(fire.fuel_burnt());
         self.frames += 1;
     }
 
@@ -511,6 +516,42 @@ impl Meter {
             self.sparks.iter().sum::<usize>() as f32 / frames as f32,
             100.0 * none as f32 / frames as f32,
             self.sparks.iter().max().unwrap_or(&0),
+        );
+
+        // Whether a flame shows anywhere, frame by frame: how often, how many flames
+        // rise into a frame without one, and how long the stretches without one last.
+        let lit: Vec<bool> = self
+            .areas
+            .chunks_exact(cols)
+            .map(|row| row.iter().any(|&a| a > 0))
+            .collect();
+        let shown = lit.iter().filter(|&&l| l).count();
+        let rises = lit.windows(2).filter(|p| !p[0] && p[1]).count();
+        let mut clear: Vec<f32> = lit
+            .split(|&l| l)
+            .filter(|run| !run.is_empty())
+            .map(|run| run.len() as f32 * FRAME_SECONDS)
+            .collect();
+        clear.sort_by(f32::total_cmp);
+        let seconds = frames as f32 * FRAME_SECONDS;
+        println!(
+            "  flame in sight in {:.0}% of frames; {:.1} flames rise into an empty frame a minute; stretches with none: {}, median {:.1} s, longest {:.1} s",
+            100.0 * shown as f32 / frames as f32,
+            60.0 * rises as f32 / seconds,
+            clear.len(),
+            clear.get(clear.len() / 2).unwrap_or(&0.0),
+            clear.last().unwrap_or(&0.0),
+        );
+        // The fuel the flames burn, which the heat they release follows, and their
+        // light, as the area of display white that gives as much.
+        let (burnt, width) = (mean(&self.burnt), -2.0 * self.left);
+        let light = mean(&self.light) * PROBE * PROBE;
+        println!(
+            "  fuel burnt in the frame: {:.2} l/s, {:.2} l/s per meter of the {width:.2} m where the fire burns; flames' light {:.4} m² of display white, {:.4} m² per meter",
+            1e3 * burnt,
+            1e3 * burnt / width,
+            light,
+            light / width,
         );
 
         println!("  centreline, the hottest column of the mean flow:");
