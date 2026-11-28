@@ -53,6 +53,12 @@ pub struct Fire {
     hearth: u64,
     scene: Scene,
     sources: Vec<Source>,
+    /// The sources that fed the flow when the layout last changed, how far the fuel
+    /// has passed from them to `sources` since, 0 to 1, and the sources in between
+    /// that feed it now.
+    was: Vec<Source>,
+    handover: f32,
+    fuel: Vec<Source>,
     sim: Sim,
     renderer: Renderer,
     /// How restless the air was at the last step, which the embers breathe with.
@@ -84,6 +90,9 @@ impl Fire {
             hearth,
             scene: Scene::new(hearth, w, h, VIEW_HEIGHT, spread),
             sources: Vec::new(),
+            was: Vec::new(),
+            handover: 1.0,
+            fuel: Vec::new(),
             sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32),
             renderer: Renderer::new(),
             unrest: 0.0,
@@ -124,7 +133,7 @@ impl Fire {
             moved = true;
         }
         if moved {
-            self.settle(!resized);
+            self.settle(!resized && self.steps > 0);
         }
     }
 
@@ -133,6 +142,14 @@ impl Fire {
     fn settle(&mut self, gently: bool) {
         let sim = &mut self.sim;
         let (solid, mut sources) = self.scene.ground(sim.nx, sim.ny, sim.h);
+        // Gently, the fuel passes from the old layout's sources to the new ones, so no
+        // source starts or stops in one step.
+        self.was = if gently {
+            std::mem::take(&mut self.fuel)
+        } else {
+            Vec::new()
+        };
+        self.handover = if gently { 0.0 } else { 1.0 };
         self.laying.clear();
         self.laid_for = 0.0;
         if gently {
@@ -151,7 +168,6 @@ impl Fire {
             let fuel = Scene::new(self.hearth, w, h, VIEW_HEIGHT, self.aim);
             sources = fuel.ground(sim.nx, sim.ny, sim.h).1;
         }
-        sources.retain(|s| sim.air[s.cell] > 0.0);
         self.sources = sources;
     }
 
@@ -176,8 +192,11 @@ impl Fire {
             let weather = self.life.weather(t, params);
             self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
             let reach = self.scene.reach(self.spread);
+            self.handover = (self.handover + DT / LAYING).min(1.0);
+            let air = &self.sim.air;
+            blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
             self.life
-                .fill_sources(&mut self.sim, &self.sources, t, weather.release, reach);
+                .fill_sources(&mut self.sim, &self.fuel, t, weather.release, reach);
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.sim.step(&weather);
@@ -237,6 +256,33 @@ pub struct Gas {
     /// Luminance of the flame's own light after exposure, before the glow and the
     /// tone curve: 1 shows as display white.
     pub light: f32,
+}
+
+/// The sources `f` of the way from `was` to `now`, cell by cell, in the cells of air.
+/// Both list their cells in order.
+fn blend(was: &[Source], now: &[Source], f: f32, air: &[f32], out: &mut Vec<Source>) {
+    out.clear();
+    let (mut a, mut b) = (was.iter().peekable(), now.iter().peekable());
+    loop {
+        let (old, new) = match (a.peek(), b.peek()) {
+            (None, None) => break,
+            (Some(o), Some(n)) if o.cell == n.cell => (a.next(), b.next()),
+            (Some(o), Some(n)) if o.cell < n.cell => (a.next(), None),
+            (Some(_), None) => (a.next(), None),
+            _ => (None, b.next()),
+        };
+        let mix = |pick: fn(&Source) -> f32| {
+            (1.0 - f) * old.map_or(0.0, pick) + f * new.map_or(0.0, pick)
+        };
+        let s = Source {
+            gas: mix(|s| s.gas),
+            heat: mix(|s| s.heat),
+            ..*new.or(old).unwrap()
+        };
+        if air[s.cell] > 0.0 {
+            out.push(s);
+        }
+    }
 }
 
 /// The simulation grid for a frame: square cells, about the frame's aspect, as fine

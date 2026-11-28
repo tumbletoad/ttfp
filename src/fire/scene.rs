@@ -234,6 +234,7 @@ impl Log {
 }
 
 /// A cell of air next to hot wood or embers.
+#[derive(Clone, Copy)]
 pub(crate) struct Source {
     pub(crate) cell: usize,
     /// Place of the cell, meters.
