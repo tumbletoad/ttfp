@@ -42,11 +42,12 @@ So the engineering goes into a cache-friendly solver, vectorizable inner loops, 
 
 ### Controls
 
-Four parameters, each one a physical input to the simulation. Flags set the start values and keys change them while the fire burns.
+Five parameters, each one a physical input to the simulation. Flags set the start values and keys change them while the fire burns.
 
 | Parameter | Meaning | Range |
 |---|---|---|
 | `intensity` | how much fuel burns: glowing embers to a roaring fire | 0 to 1 |
+| `spread` | how wide the bed of embers and logs is: a compact fire of one or two logs to a bed across nearly the full width | 0 to 1 |
 | `draft` | how restless the air is: still room to gusty chimney | 0 to 1 |
 | `sparks` | how many sparks fly | 0 to 1 |
 | `fuel` | wood logs or a gas burner | `wood`, `gas` |

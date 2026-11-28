@@ -1,33 +1,32 @@
-//! The slow life of the fire: where the bed gives off gas and how much, and how the
+//! The slow life of the fire: where the wood gives off gas and how much, and how the
 //! air of the room moves. Each is smooth noise over time, keyed from the fire's seed.
 
 use super::noise::{Noise, Rng};
+use super::scene::{Source, burning};
 use super::sim::Sim;
 use crate::params::Params;
 
 /// Gas a fully open vent releases at full intensity, volume per volume per second.
-const RELEASE: f32 = 22.0;
-/// Share of that gas the bed still gives off at intensity 0, where only the embers
+const RELEASE: f32 = 40.0;
+/// Share of that gas the wood still gives off at intensity 0, where only the embers
 /// glow and small flames lick up now and then.
 const IDLE_RELEASE: f32 = 0.12;
-/// The bed releases gas up to this height above the floor, meters.
-const BED_DEPTH: f32 = 0.035;
-/// Share of the width the bed covers.
-const BED_WIDTH: f32 = 0.72;
 /// How fast the embers bring the gas above them to their temperature, per second.
 const EMBER_RATE: f32 = 12.0;
-/// A vent opens as the bed's noise plus this bias climbs from 0 to the ramp. A higher
-/// bias opens more of the bed.
-const VENT_BIAS: f32 = 0.35;
+/// A vent opens as the wood's noise plus this bias climbs from 0 to the ramp. A higher
+/// bias opens more of the wood.
+const VENT_BIAS: f32 = 0.5;
 const VENT_RAMP: f32 = 0.4;
-/// Gas from a vent spreads this far to each side before it leaves the bed, meters.
-const GAS_SPREAD: f32 = 0.015;
+/// Faces stacked above one another vent apart: the noise runs along a slant this
+/// steep, meters across per meter up.
+const VENT_SLANT: f32 = 0.6;
 /// Typical distance between vents, meters, and the time a layout of vents lasts, seconds.
 const VENT_SPACING: f64 = 0.06;
 const VENT_LIFE: f64 = 20.0;
-/// Size of the stretches of bed that burn well or poorly, meters, and how long they last.
+/// Size of the stretches of wood that burn well or poorly, about one source of flame
+/// each, meters, and how long they last. The sources take turns being the tallest.
 const PATCH_SPACING: f64 = 0.25;
-const PATCH_LIFE: f64 = 60.0;
+const PATCH_LIFE: f64 = 8.0;
 /// Size and time scale of the puffs within a vent.
 const PUFF_SPACING: f64 = 0.04;
 const PUFF_LIFE: f64 = 1.2;
@@ -122,51 +121,28 @@ impl Life {
         }
     }
 
-    /// Writes the fuel source map and the ember heat along the floor.
-    pub(crate) fn fill_bed(&self, sim: &mut Sim, t: f64, release: f32) {
-        let (nx, h) = (sim.nx, sim.h);
-        let half = 0.5 * BED_WIDTH * nx as f32 * h;
-        let rows = ((BED_DEPTH / h).ceil() as usize).clamp(1, sim.ny);
+    /// Writes the gas that the hot wood and embers give off into the cells that
+    /// `sources` names, and the embers' heat, as far as `reach` from the middle.
+    pub(crate) fn fill_sources(
+        &self,
+        sim: &mut Sim,
+        sources: &[Source],
+        t: f64,
+        release: f32,
+        reach: f32,
+    ) {
         let drift = 1.5 * f64::from(self.drift.fbm(t / (4.0 * VENT_LIFE), 2));
-        let x_at = |i: usize| (i as f32 + 0.5 - 0.5 * nx as f32) * h;
-        let vents: Vec<f32> = (0..nx)
-            .map(|i| {
-                let x = f64::from(x_at(i));
-                let patch = self.patches.at(x / PATCH_SPACING, t / PATCH_LIFE);
-                let vent = self.vents.at(x / VENT_SPACING + drift, t / VENT_LIFE);
-                let puff = self.puffs.at(x / PUFF_SPACING, t / PUFF_LIFE);
-                let sum = vent + 0.5 * patch + 0.3 * puff;
-                smooth_edge((sum + VENT_BIAS) / VENT_RAMP)
-            })
-            .collect();
-        let vents = spread(&vents, (GAS_SPREAD / h).round() as usize);
-        for (i, open) in vents.iter().enumerate() {
-            let edge = smooth_edge(4.0 * (1.0 - x_at(i).abs() / half.max(1e-6)));
-            for j in 0..rows {
-                let depth = 1.0 - j as f32 / rows as f32;
-                let k = j * nx + i;
-                sim.release[k] = release * open * edge * depth;
-                sim.embers[k] = EMBER_RATE * edge * depth;
-            }
+        for s in sources {
+            let lit = burning(s.x, reach);
+            let x = f64::from(s.x + VENT_SLANT * s.y);
+            let patch = self.patches.at(x / PATCH_SPACING, t / PATCH_LIFE);
+            let vent = self.vents.at(x / VENT_SPACING + drift, t / VENT_LIFE);
+            let puff = self.puffs.at(x / PUFF_SPACING, t / PUFF_LIFE);
+            let open = smooth_edge((vent + 1.2 * patch + 0.3 * puff + VENT_BIAS) / VENT_RAMP);
+            sim.release[s.cell] = lit * release * open * s.gas;
+            sim.embers[s.cell] = lit * EMBER_RATE * s.heat;
         }
     }
-}
-
-/// Each value averaged with its neighbors up to `r` away, twice over, which spreads
-/// it like a tent. Past the ends, the end value goes on.
-fn spread(values: &[f32], r: usize) -> Vec<f32> {
-    let average = |v: &[f32]| -> Vec<f32> {
-        let last = v.len() as isize - 1;
-        (0..v.len() as isize)
-            .map(|i| {
-                let sum: f32 = (i - r as isize..=i + r as isize)
-                    .map(|j| v[j.clamp(0, last) as usize])
-                    .sum();
-                sum / (2 * r + 1) as f32
-            })
-            .collect()
-    };
-    average(&average(values))
 }
 
 /// 0 below 0, 1 above 1, smooth between.

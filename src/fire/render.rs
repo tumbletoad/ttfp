@@ -1,6 +1,8 @@
-//! Light: what the hot gas gives off, the glow around it, and the picture a camera in
-//! a dark room takes of it. All light is linear and unbounded until the tone curve.
+//! Light: what the hot gas gives off, the glow around it, the hearth it lights, and
+//! the picture a camera in a dark room takes of it. All light is linear and unbounded
+//! until the tone curve.
 
+use super::scene::Scene;
 use super::sim::{AMBIENT, Sim};
 use super::spectrum::{self, MAX_TEMP};
 use crate::frame::Frame;
@@ -13,6 +15,15 @@ const OPACITY: f32 = 40.0;
 const FRONT: f32 = 0.002;
 /// The glow around bright flame: width in meters and strength of each blur added.
 const GLOW: [(f32, f32); 2] = [(0.010, 0.10), (0.045, 0.06)];
+/// The fire lights the hearth with a near light, as wide as a tongue of flame, and a
+/// far light that fills the hearth: their widths in meters and their strengths.
+const NEAR_LIGHT: (f32, f32) = (0.03, 1.5);
+const FAR_LIGHT: (f32, f32) = (0.14, 1.5);
+/// Near light changes over about this distance where no flame is close, meters. A
+/// steeper change shows the direction the light comes from.
+const LIGHT_SPAN: f32 = 0.05;
+/// Temperature of the flame whose color the fire light takes, kelvin.
+const LIGHT_TEMP: f32 = 1450.0;
 /// Linear light is multiplied by this before the tone curve.
 const EXPOSURE: f32 = 4.0;
 /// Share by which each channel moves toward the luminance before the curve, so the
@@ -28,16 +39,20 @@ const TONE_SHIFT: u32 = 15;
 pub(crate) struct Renderer {
     soot: Vec<[f32; 3]>,
     front: [f32; 3],
+    /// Color of the fire light, luminance 1.
+    tint: [f32; 3],
     /// sRGB code value of exposed light, indexed by its float bits.
     tone: Vec<f32>,
     tone_first: u32,
     layout: Option<Layout>,
-    /// Light at each cell of the simulation, row 0 at the floor.
-    emitted: [Vec<f32>; 3],
-    /// Light filtered to the frame's columns, still on the simulation's rows.
-    wide: [Vec<f32>; 3],
-    /// Light at each pixel of the frame, row 0 at the top.
-    light: [Vec<f32>; 3],
+    /// Light of the flames at each cell of the simulation, row 0 at the floor, then
+    /// how much of what is behind the flames they hide, then the near and far fire
+    /// light that reaches the hearth.
+    emitted: [Vec<f32>; 6],
+    /// The same filtered to the frame's columns, still on the simulation's rows.
+    wide: Vec<f32>,
+    /// The same at each pixel of the frame, row 0 at the top.
+    light: [Vec<f32>; 6],
     blur: [Vec<f32>; 4],
 }
 
@@ -47,12 +62,19 @@ struct Layout {
     cols: Filter,
     rows: Filter,
     glow: [usize; 2],
+    lights: [usize; 2],
+    /// Meters per pixel of the frame.
+    pitch: f32,
 }
 
 impl Renderer {
     pub(crate) fn new() -> Self {
+        let soot = spectrum::soot_table(SOOT_TABLE_LEN);
+        let flame = soot[(LIGHT_TEMP / MAX_TEMP * (SOOT_TABLE_LEN - 1) as f32) as usize];
+        let luma = 0.2126 * flame[0] + 0.7152 * flame[1] + 0.0722 * flame[2];
         Self {
-            soot: spectrum::soot_table(SOOT_TABLE_LEN),
+            tint: flame.map(|c| c / luma),
+            soot,
             front: spectrum::flame_front(),
             tone: tone_table(),
             tone_first: tone_first(),
@@ -64,12 +86,15 @@ impl Renderer {
         }
     }
 
-    pub(crate) fn render(&mut self, sim: &Sim, frame: &mut Frame) {
+    /// Draws the fire in its hearth. `scene` is at the frame's size, and `embers`
+    /// holds the embers' temperature below each column.
+    pub(crate) fn render(&mut self, sim: &Sim, scene: &Scene, embers: &[f32], frame: &mut Frame) {
         let (w, h) = (frame.width(), frame.height());
         self.prepare(sim, w, h);
         self.emit(sim);
         self.add_glow(sim.nx, sim.ny);
         self.resample(sim.nx, w, h);
+        self.light_hearth(scene, embers, w, h);
         self.expose(frame);
     }
 
@@ -87,12 +112,14 @@ impl Renderer {
             cols: Filter::tent(sim.nx, sim.h, sim_left, w, pitch, frame_left),
             rows: Filter::tent(sim.ny, sim.h, 0.0, h, pitch, 0.0),
             glow: GLOW.map(|(width, _)| box_radius(width / sim.h)),
+            lights: [NEAR_LIGHT, FAR_LIGHT].map(|(width, _)| box_radius(width / sim.h)),
+            pitch,
         });
-        for c in 0..3 {
+        for c in 0..6 {
             self.emitted[c].resize(sim.nx * sim.ny, 0.0);
-            self.wide[c].resize(sim.ny * w, 0.0);
             self.light[c].resize(w * h, 0.0);
         }
+        self.wide.resize(sim.ny * w, 0.0);
         for b in &mut self.blur {
             b.resize(sim.nx * sim.ny, 0.0);
         }
@@ -102,25 +129,27 @@ impl Renderer {
     /// The flame front adds the faint blue of burning gas.
     fn emit(&mut self, sim: &Sim) {
         let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
-        let [r, g, b] = &mut self.emitted;
+        let [r, g, b, cover_of, ..] = &mut self.emitted;
         for k in 0..sim.heat.len() {
             let t = (AMBIENT + sim.heat[k]) * scale;
             let i = (t as usize).min(SOOT_TABLE_LEN - 2);
             let f = t - i as f32;
             let (lo, hi) = (self.soot[i], self.soot[i + 1]);
             let cover = 1.0 - (-OPACITY * sim.soot[k]).exp();
-            let front = FRONT * sim.burn[k];
+            // Soot hides the blue of the flame front behind it.
+            let front = FRONT * sim.burn[k] * (1.0 - cover);
             r[k] = cover * (lo[0] + (hi[0] - lo[0]) * f) + front * self.front[0];
             g[k] = cover * (lo[1] + (hi[1] - lo[1]) * f) + front * self.front[1];
             b[k] = cover * (lo[2] + (hi[2] - lo[2]) * f) + front * self.front[2];
+            cover_of[k] = cover;
         }
     }
 
-    /// Filters the light from the simulation grid to the frame, columns first.
+    /// Filters every field from the simulation grid to the frame, columns first.
     fn resample(&mut self, nx: usize, w: usize, h: usize) {
         let layout = self.layout.as_ref().expect("prepared");
-        for c in 0..3 {
-            let (src, wide) = (&self.emitted[c], &mut self.wide[c]);
+        let wide = &mut self.wide;
+        for (src, light) in self.emitted.iter().zip(&mut self.light) {
             for (src_row, wide_row) in src.chunks_exact(nx).zip(wide.chunks_exact_mut(w)) {
                 for (x, out) in wide_row.iter_mut().enumerate() {
                     *out = layout
@@ -131,7 +160,6 @@ impl Renderer {
                         .sum();
                 }
             }
-            let light = &mut self.light[c];
             for (y, out) in light.chunks_exact_mut(w).enumerate() {
                 out.fill(0.0);
                 for &(j, wt) in layout.rows.taps(h - 1 - y) {
@@ -144,16 +172,54 @@ impl Renderer {
     }
 
     /// Bright flame scatters in the air and the eye: a soft glow around it. The glow
-    /// is smooth, so the simulation grid carries it as well as the frame would.
+    /// is smooth, so the simulation grid carries it as well as the frame would. The
+    /// fire light that reaches the hearth is the flames' brightness, spread wider.
     fn add_glow(&mut self, w: usize, h: usize) {
-        let radii = self.layout.as_ref().expect("prepared").glow;
+        let layout = self.layout.as_ref().expect("prepared");
+        let (radii, lights) = (layout.glow, layout.lights);
         let [a, b, wide, narrow] = &mut self.blur;
-        for light in &mut self.emitted {
+        let [r, g, bl, _, near, far] = &mut self.emitted;
+        for (k, l) in narrow.iter_mut().enumerate() {
+            *l = 0.2126 * r[k] + 0.7152 * g[k] + 0.0722 * bl[k];
+        }
+        gaussian(narrow, near, a, b, w, h, lights[0]);
+        gaussian(narrow, far, a, b, w, h, lights[1]);
+        for light in &mut self.emitted[..3] {
             gaussian(light, narrow, a, b, w, h, radii[0]);
             gaussian(light, wide, a, b, w, h, radii[1]);
             for ((l, n), wd) in light.iter_mut().zip(narrow.iter()).zip(wide.iter()) {
                 *l += GLOW[0].1 * n + GLOW[1].1 * wd;
             }
+        }
+    }
+
+    /// Puts the hearth behind the flames: each surface reflects the fire light that
+    /// reaches it and glows by its own heat, and the flames hide it by their cover.
+    fn light_hearth(&mut self, scene: &Scene, embers: &[f32], w: usize, h: usize) {
+        let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
+        let per_meter = 1.0 / self.layout.as_ref().expect("prepared").pitch;
+        let [r, g, b, cover, near, far] = &mut self.light;
+        for (p, s) in scene.surfaces().iter().enumerate() {
+            let (x, y) = (p % w, p / w);
+            let n = s.normal;
+            // The near light's gradient, per meter, points to where it comes from.
+            let at = |x: usize, y: usize| near[y * w + x];
+            let gx = 0.5 * (at((x + 1).min(w - 1), y) - at(x.saturating_sub(1), y)) * per_meter;
+            let gy = 0.5 * (at(x, y.saturating_sub(1)) - at(x, (y + 1).min(h - 1))) * per_meter;
+            let (i_near, i_far) = (near[p].max(0.0), far[p].max(0.0));
+            let span = (gx * gx + gy * gy).sqrt().max(i_near / LIGHT_SPAN) + 1e-9;
+            let toward = (n[0] * gx + n[1] * gy).max(0.0) / span;
+            let lit = s.near * NEAR_LIGHT.1 * i_near * (s.front * n[2] + toward)
+                + s.far * FAR_LIGHT.1 * i_far * (s.front * n[2] + n[1].max(0.0));
+            let mut glow = [0.0; 3];
+            if s.glow > 0.0 {
+                let t = ((embers[x] + s.heat).max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
+                glow = self.soot[t as usize].map(|c| c * s.glow);
+            }
+            let clear = 1.0 - cover[p].clamp(0.0, 1.0);
+            r[p] += clear * (s.albedo[0] * self.tint[0] * lit + glow[0]);
+            g[p] += clear * (s.albedo[1] * self.tint[1] * lit + glow[1]);
+            b[p] += clear * (s.albedo[2] * self.tint[2] * lit + glow[2]);
         }
     }
 
@@ -169,7 +235,7 @@ impl Renderer {
                 .min(last);
             self.tone[i as usize]
         };
-        let [r, g, b] = &self.light;
+        let [r, g, b, ..] = &self.light;
         for (y, pixels) in frame.pixels_mut().chunks_exact_mut(w).enumerate() {
             let span = y * w..(y + 1) * w;
             let (r, g, b) = (&r[span.clone()], &g[span.clone()], &b[span]);

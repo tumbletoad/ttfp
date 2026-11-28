@@ -25,6 +25,9 @@ Options:
   --warmup S       seconds the fire burns before the first frame  [default: 10]
   --seed N         seed of the fire  [default: 1]
   --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
+  --spread X       how wide the fire is, 0 to 1  [default: 0.7]
+  --then-spread X  change the spread to X after the warmup, to watch the fire
+                   grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
@@ -32,7 +35,7 @@ Options:
   --zoom N         scale each pixel up to N by N in the files  [default: 1]
   -h, --help       show this help
 
-Files are named after the settings, for example 160x90-s1-i0.6-d0.3-0000.png.
+Files are named after the settings, for example 160x90-s1-i0.6-w0.7-d0.3-0000.png.
 The time per frame for step plus render, without file writing, goes to stdout.
 ";
 
@@ -48,6 +51,7 @@ struct Options {
     warmup: f32,
     seed: u64,
     params: Params,
+    then_spread: Option<f32>,
     out: PathBuf,
     sheet: bool,
     zoom: usize,
@@ -82,6 +86,10 @@ fn run(o: &Options) -> io::Result<()> {
         fire.step(FRAME_SECONDS, &o.params);
     }
 
+    let params = Params {
+        spread: o.then_spread.unwrap_or(o.params.spread),
+        ..o.params
+    };
     let every = ((o.every / FRAME_SECONDS).round() as usize).max(1);
     let mut shots = Vec::with_capacity(o.frames);
     // The first frame is written right after the warmup, the rest `every` steps apart.
@@ -89,7 +97,7 @@ fn run(o: &Options) -> io::Result<()> {
     let mut times = Vec::with_capacity(steps);
     for n in 0..steps {
         let start = Instant::now();
-        fire.step(FRAME_SECONDS, &o.params);
+        fire.step(FRAME_SECONDS, &params);
         fire.render(&mut frame);
         times.push(start.elapsed());
         if n % every == 0 {
@@ -99,10 +107,13 @@ fn run(o: &Options) -> io::Result<()> {
 
     fs::create_dir_all(&o.out)?;
     let p = &o.params;
-    let name = format!(
-        "{}x{}-s{}-i{}-d{}",
-        o.width, o.height, o.seed, p.intensity, p.draft
+    let mut name = format!(
+        "{}x{}-s{}-i{}-w{}-d{}",
+        o.width, o.height, o.seed, p.intensity, p.spread, p.draft
     );
+    if let Some(spread) = o.then_spread {
+        name += &format!("-to{spread}");
+    }
     if o.sheet {
         let path = o.out.join(format!("{name}-sheet.png"));
         let (w, h, rgb) = sheet(&shots, o.zoom);
@@ -142,6 +153,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
         warmup: 10.0,
         seed: 1,
         params: Params::default(),
+        then_spread: None,
         out: PathBuf::from("local/frames"),
         sheet: false,
         zoom: 1,
@@ -173,6 +185,8 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--warmup" => o.warmup = number(&flag, &value()?)?,
             "--seed" => o.seed = number(&flag, &value()?)?,
             "--intensity" => o.params.intensity = number(&flag, &value()?)?,
+            "--spread" => o.params.spread = number(&flag, &value()?)?,
+            "--then-spread" => o.then_spread = Some(number(&flag, &value()?)?),
             "--draft" => o.params.draft = number(&flag, &value()?)?,
             "--out" => o.out = PathBuf::from(value()?),
             "--zoom" => o.zoom = number(&flag, &value()?)?,

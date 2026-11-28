@@ -15,6 +15,7 @@ const HINT_FADE: Duration = Duration::from_millis(500);
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Knob {
     Intensity,
+    Spread,
     Draft,
     Sparks,
 }
@@ -23,6 +24,7 @@ impl Knob {
     fn name(self) -> &'static str {
         match self {
             Knob::Intensity => "intensity",
+            Knob::Spread => "spread",
             Knob::Draft => "draft",
             Knob::Sparks => "sparks",
         }
@@ -31,6 +33,7 @@ impl Knob {
     fn value(self, params: &mut Params) -> &mut f32 {
         match self {
             Knob::Intensity => &mut params.intensity,
+            Knob::Spread => &mut params.spread,
             Knob::Draft => &mut params.draft,
             Knob::Sparks => &mut params.sparks,
         }
@@ -53,6 +56,8 @@ pub fn action(key: Key) -> Option<Action> {
         Key::Char('?' | 'h' | 'H') => Action::Help,
         Key::Up => Action::Raise(Knob::Intensity),
         Key::Down => Action::Lower(Knob::Intensity),
+        Key::Char('W') => Action::Raise(Knob::Spread),
+        Key::Char('w') => Action::Lower(Knob::Spread),
         Key::Right => Action::Raise(Knob::Draft),
         Key::Left => Action::Lower(Knob::Draft),
         Key::Char('S') => Action::Raise(Knob::Sparks),
@@ -156,6 +161,7 @@ impl Controls {
         let knob = |keys, knob, value| format!("{keys}  {}", knob_line(knob, value));
         vec![
             knob("↑ ↓", Knob::Intensity, p.intensity),
+            knob("W w", Knob::Spread, p.spread),
             knob("→ ←", Knob::Draft, p.draft),
             knob("S s", Knob::Sparks, p.sparks),
             format!("f    {:<9}  {}", "fuel", fuel_name(p.fuel)),
@@ -250,6 +256,7 @@ mod tests {
     fn each_key_changes_its_value_by_a_tenth() {
         let start = Params {
             intensity: 0.5,
+            spread: 0.5,
             draft: 0.5,
             sparks: 0.5,
             fuel: Fuel::Wood,
@@ -267,6 +274,20 @@ mod tests {
                 Key::Down,
                 Params {
                     intensity: 0.4,
+                    ..start
+                },
+            ),
+            (
+                Key::Char('W'),
+                Params {
+                    spread: 0.6,
+                    ..start
+                },
+            ),
+            (
+                Key::Char('w'),
+                Params {
+                    spread: 0.4,
                     ..start
                 },
             ),
@@ -320,8 +341,14 @@ mod tests {
         press(&mut controls, &[Key::Up; 15], now);
         press(&mut controls, &[Key::Left; 15], now);
         press(&mut controls, &[Key::Char('S'); 15], now);
+        press(&mut controls, &[Key::Char('w'); 15], now);
         let p = controls.params;
-        assert_eq!((p.intensity, p.draft, p.sparks), (1.0, 0.0, 1.0));
+        assert_eq!(
+            (p.intensity, p.draft, p.sparks, p.spread),
+            (1.0, 0.0, 1.0, 0.0)
+        );
+        press(&mut controls, &[Key::Char('W'); 15], now);
+        assert_eq!(controls.params.spread, 1.0);
         press(&mut controls, &[Key::Down; 15], now);
         press(&mut controls, &[Key::Right; 15], now);
         let p = controls.params;
@@ -366,6 +393,7 @@ mod tests {
         let help = text_at(&mut controls, t).expect("help shows");
         for word in [
             "intensity",
+            "spread",
             "draft",
             "sparks",
             "fuel",

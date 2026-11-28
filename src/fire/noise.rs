@@ -12,6 +12,11 @@ impl Rng {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         mix(self.0)
     }
+
+    /// A number drawn evenly from `lo` to `hi`.
+    pub(crate) fn uniform(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + (hi - lo) * (self.next_u64() >> 40) as f32 / 16_777_216.0
+    }
 }
 
 fn mix(mut z: u64) -> u64 {
@@ -29,7 +34,8 @@ impl Noise {
         Self(rng.next_u64())
     }
 
-    fn lattice(self, x: i64, y: i64) -> f32 {
+    /// A value in [-1, 1] for each point of the integer lattice, without smoothing.
+    pub(crate) fn lattice(self, x: i64, y: i64) -> f32 {
         let h = mix(self.0 ^ mix(x as u64 ^ mix(y as u64)));
         (h >> 40) as f32 * (2.0 / 16_777_216.0) - 1.0
     }

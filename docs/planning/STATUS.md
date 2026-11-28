@@ -8,7 +8,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 1a. Terminal | done | #4 |
 | 1b. Fire core | done | #6 |
 | 1c. Research | done | #1, #2, #3 |
-| 2a. Scene | in progress | |
+| 2a. Scene | done | #8 |
 | 2b. Sparks and slow life | not started | |
 | 2c. Controls | done | #7 |
 | 2d. CI | done | #5 |

@@ -26,6 +26,10 @@ const GRAVITY: f32 = 9.81;
 const CONFINEMENT: f32 = 30.0;
 /// How fast the air of a row takes on the sideways speed of the room, per second.
 const WIND_PULL: f32 = 1.5;
+/// Drag on all motion, per second. Flames rise through the window in well under a
+/// second and hardly feel it. It stops the slow eddies that span the window, which a
+/// flow in two dimensions keeps feeding, from pulling the flames into one column.
+const DRAG: f32 = 0.5;
 
 /// Temperature rise of the gas as it leaves the wood above the embers.
 const GAS_HEAT: f32 = 500.0;
@@ -47,8 +51,18 @@ const SOOT_BURNING: (f32, f32) = (1200.0, 1600.0);
 const SOOT_BURN_RATE: f32 = 4.0;
 /// Glowing soot sheds heat as light, kelvin per second at 1000 K per unit soot.
 const RADIATION: f32 = 1500.0;
-/// Air from in front and behind mixes into the hot gas and dilutes it, per second.
-const DILUTION: f32 = 1.2;
+/// Air from in front and behind mixes into the hot gas, per volume and second: a
+/// plume entrains through its faces at about a tenth of its rising speed of some
+/// 3 m/s, over a bed about 0.2 m deep. The air dilutes the gas and adds its volume.
+/// Without the volume every plume would draw all its air from the sides, and the
+/// sides would pull neighboring flames into one.
+const DILUTION: f32 = 3.0;
+/// Gas this much hotter than the room is half hot gas and half room air, kelvin.
+const PLUME_HEAT: f32 = 100.0;
+/// Heat, fuel, and soot diffuse through hot gas at about this rate, m²/s: the thermal
+/// diffusivity of air near 1000 K. Transport alone mixes nothing where the gas
+/// stands still, and there every cell would ignite and smoke on its own.
+const DIFFUSIVITY: f32 = 2e-4;
 /// Share of the expansion of heated gas that shows in the plane of the picture. The
 /// rest swells the flame toward and away from the viewer.
 const EXPANSION: f32 = 0.5;
@@ -65,6 +79,12 @@ pub(crate) struct Sim {
     /// How freely air passes each face, 1 open and 0 a wall, laid out like `u` and `v`.
     open_u: Vec<f32>,
     open_v: Vec<f32>,
+    /// 1 in cells of air, 0 in solid cells, which hold no gas.
+    pub(crate) air: Vec<f32>,
+    /// Solid cells next to air, with their neighbors of air. Before transport they
+    /// take on the gas beside them, so gas that flows along a wall does not mix
+    /// with the empty inside of the wall.
+    rim: Vec<(usize, Vec<usize>)>,
     /// Temperature above ambient.
     pub(crate) heat: Vec<f32>,
     /// Share of the gas that is unburnt fuel.
@@ -104,6 +124,8 @@ impl Sim {
             v: vec![0.0; nx * (ny + 1)],
             open_u,
             open_v,
+            air: vec![1.0; cells],
+            rim: Vec::new(),
             heat: vec![0.0; cells],
             fuel: vec![0.0; cells],
             soot: vec![0.0; cells],
@@ -154,12 +176,80 @@ impl Sim {
         next
     }
 
+    /// Keeps `share` of the heat, fuel and soot in `cells`.
+    pub(crate) fn quench(&mut self, cells: &[usize], share: f32) {
+        for &k in cells {
+            self.heat[k] *= share;
+            self.fuel[k] *= share;
+            self.soot[k] *= share;
+        }
+    }
+
+    /// Makes the marked cells solid: no air passes their faces and no gas stays in
+    /// them. Air cut off from the open edges by solids counts as solid too, as
+    /// nothing could flow into or out of it.
+    pub(crate) fn set_solid(&mut self, solid: &[bool]) {
+        let (nx, ny) = (self.nx, self.ny);
+        let sealed = sealed(nx, ny, solid);
+        let open = |i: usize, j: usize| if sealed[j * nx + i] { 0.0 } else { 1.0 };
+        for j in 0..ny {
+            for i in 0..=nx {
+                let west = if i > 0 { open(i - 1, j) } else { 1.0 };
+                let east = if i < nx { open(i, j) } else { 1.0 };
+                self.open_u[j * (nx + 1) + i] = west * east;
+            }
+        }
+        for j in 0..=ny {
+            for i in 0..nx {
+                let south = if j > 0 { open(i, j - 1) } else { 0.0 };
+                let north = if j < ny { open(i, j) } else { 1.0 };
+                self.open_v[j * nx + i] = south * north;
+            }
+        }
+        for (k, air) in self.air.iter_mut().enumerate() {
+            *air = open(k % nx, k / nx);
+        }
+        self.rim = (0..nx * ny)
+            .filter(|&k| sealed[k])
+            .map(|k| {
+                let (i, j) = (k % nx, k / nx);
+                let neighbors = [
+                    (i > 0).then(|| k - 1),
+                    (i + 1 < nx).then(|| k + 1),
+                    (j > 0).then(|| k - nx),
+                    (j + 1 < ny).then(|| k + nx),
+                ];
+                let air = neighbors.into_iter().flatten().filter(|&n| !sealed[n]);
+                (k, air.collect::<Vec<_>>())
+            })
+            .filter(|(_, air)| !air.is_empty())
+            .collect();
+        for field in [
+            &mut self.heat,
+            &mut self.fuel,
+            &mut self.soot,
+            &mut self.burn,
+        ] {
+            for (x, air) in field.iter_mut().zip(&self.air) {
+                *x *= air;
+            }
+        }
+        self.release.fill(0.0);
+        self.embers.fill(0.0);
+        self.pressure = Pressure::new(nx, ny, &self.open_u, &self.open_v);
+    }
+
     pub(crate) fn step(&mut self, weather: &Weather) {
         self.advect();
+        self.diffuse();
         self.react();
         self.lift();
         self.confine(CONFINEMENT * weather.unrest);
         self.blow(weather.wind);
+        let keep = 1.0 - DRAG * DT;
+        for x in self.u.iter_mut().chain(self.v.iter_mut()) {
+            *x *= keep;
+        }
         self.stir();
         for (u, open) in self.u.iter_mut().zip(&self.open_u) {
             *u *= open;
@@ -186,6 +276,11 @@ impl Sim {
 
     /// Semi-Lagrangian transport of the velocity and of every cell field.
     fn advect(&mut self) {
+        for field in [&mut self.heat, &mut self.fuel, &mut self.soot] {
+            for (k, air) in &self.rim {
+                field[*k] = air.iter().map(|&n| field[n]).sum::<f32>() / air.len() as f32;
+            }
+        }
         let (d, nx, ny) = (self.dims(), self.nx, self.ny);
         let c = DT / self.h;
         let (u, v) = (&self.u, &self.v);
@@ -231,6 +326,41 @@ impl Sim {
         std::mem::swap(&mut self.soot, &mut self.scratch[2]);
     }
 
+    /// Heat, fuel, and soot spread to the neighboring cells of air.
+    fn diffuse(&mut self) {
+        let (nx, ny) = (self.nx, self.ny);
+        // Explicit diffusion is stable below a quarter per step. Grids that fine see
+        // the gas move further than a cell per step anyway.
+        let rate = (DIFFUSIVITY * DT / (self.h * self.h)).min(0.2);
+        let air = &self.air;
+        for (field, out) in [&mut self.heat, &mut self.fuel, &mut self.soot]
+            .into_iter()
+            .zip(&mut self.scratch)
+        {
+            for j in 0..ny {
+                for i in 0..nx {
+                    let k = j * nx + i;
+                    let at = |n: usize| air[n] * (field[n] - field[k]);
+                    let mut flow = 0.0;
+                    if i > 0 {
+                        flow += at(k - 1);
+                    }
+                    if i + 1 < nx {
+                        flow += at(k + 1);
+                    }
+                    if j > 0 {
+                        flow += at(k - nx);
+                    }
+                    if j + 1 < ny {
+                        flow += at(k + nx);
+                    }
+                    out[k] = field[k] + rate * air[k] * flow;
+                }
+            }
+            std::mem::swap(field, out);
+        }
+    }
+
     /// Gas leaves the bed, ignites, burns, makes soot, glows, and cools.
     fn react(&mut self) {
         let dilution = 1.0 - DILUTION * DT;
@@ -241,7 +371,7 @@ impl Sim {
             &mut self.soot[..n],
         );
         let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
-        let (release, embers) = (&self.release[..n], &self.embers[..n]);
+        let (release, embers, air) = (&self.release[..n], &self.embers[..n], &self.air[..n]);
         for k in 0..n {
             let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
 
@@ -260,7 +390,9 @@ impl Sim {
             let near = (th / FLAME_HEAT).min(1.0);
             let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
             th += heated;
-            swell[k] = release[k] + EXPANSION * heated / (DT * (AMBIENT + th));
+            let plume = th / (th + PLUME_HEAT);
+            swell[k] = air[k]
+                * (release[k] + EXPANSION * heated / (DT * (AMBIENT + th)) + DILUTION * plume);
 
             let t = AMBIENT + th;
             let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
@@ -271,10 +403,11 @@ impl Sim {
             let glow = (t * 1e-3) * (t * 1e-3);
             th -= RADIATION * DT * s * (glow * glow - 0.0081);
 
-            heat[k] = (th * dilution).clamp(0.0, MAX_HEAT);
-            fuel[k] = (f * dilution).clamp(0.0, 1.0);
-            soot[k] = (s * dilution).clamp(0.0, 1.0);
-            burn[k] = burned / DT;
+            let keep = dilution * air[k];
+            heat[k] = (th * keep).clamp(0.0, MAX_HEAT);
+            fuel[k] = (f * keep).clamp(0.0, 1.0);
+            soot[k] = (s * keep).clamp(0.0, 1.0);
+            burn[k] = air[k] * burned / DT;
         }
     }
 
@@ -484,4 +617,32 @@ impl Taps {
             + self.w[2] * f[self.k[2]]
             + self.w[3] * f[self.k[3]]
     }
+}
+
+/// The cells no air reaches once `solid` is laid: the solid cells, and air cut off
+/// from the open edges by them.
+pub(crate) fn sealed(nx: usize, ny: usize, solid: &[bool]) -> Vec<bool> {
+    let mut sealed = vec![true; nx * ny];
+    let mut todo: Vec<usize> = (0..nx * ny)
+        .filter(|&k| !solid[k] && (k % nx == 0 || k % nx == nx - 1 || k / nx == ny - 1))
+        .collect();
+    for &k in &todo {
+        sealed[k] = false;
+    }
+    while let Some(k) = todo.pop() {
+        let (i, j) = (k % nx, k / nx);
+        let neighbors = [
+            (i > 0).then(|| k - 1),
+            (i + 1 < nx).then(|| k + 1),
+            (j > 0).then(|| k - nx),
+            (j + 1 < ny).then(|| k + nx),
+        ];
+        for n in neighbors.into_iter().flatten() {
+            if sealed[n] && !solid[n] {
+                sealed[n] = false;
+                todo.push(n);
+            }
+        }
+    }
+    sealed
 }
