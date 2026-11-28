@@ -2,13 +2,18 @@
 //! air of the room moves. Each is smooth noise over time, keyed from the fire's seed.
 
 use super::noise::{Noise, Rng};
-use super::scene::{Source, burning};
+use super::scene::{Source, burning, burning_length};
 use super::sim::Sim;
 use crate::params::Params;
 
 /// Gas the wood releases at full intensity, volume per volume of a fully open vent
 /// per second, on average over the vents.
 const RELEASE: f32 = 36.0;
+/// Cross-section of fully open vent the wood offers per meter of burning bed, square
+/// meters per meter: about what a row of logs with a gap every 0.3 m offers. Fuel is
+/// given per meter of bed, so the flames stand as tall over any layout of the wood and
+/// at any width, and the wood only decides where the gas comes off.
+const VENTS: f32 = 0.01;
 /// Share of that gas the wood still gives off at intensity 0, where only the embers
 /// glow and small flames lick up now and then.
 const IDLE_RELEASE: f32 = 0.12;
@@ -131,7 +136,8 @@ impl Life {
     /// Writes the gas that the hot wood and embers give off into the cells that
     /// `sources` names, and the embers' heat, as far as `reach` from the middle.
     /// The whole fire heats the wood, so the gas of all the sources together follows
-    /// `release`, and only its share among them wanders.
+    /// `release` and the length of bed that burns, and only its share among them
+    /// wanders.
     pub(crate) fn fill_sources(
         &self,
         sim: &mut Sim,
@@ -155,7 +161,8 @@ impl Life {
             shares += share;
             whole += lit * s.gas;
         }
-        let scale = release * whole / shares.max(whole / MOST_GATHERED).max(1e-9);
+        let vents = VENTS * burning_length(reach) / (sim.h * sim.h);
+        let scale = release * vents / shares.max(whole / MOST_GATHERED).max(1e-9);
         for s in sources {
             sim.release[s.cell] *= scale;
         }

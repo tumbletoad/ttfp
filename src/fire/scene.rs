@@ -764,6 +764,17 @@ pub(crate) fn burning(x: f32, reach: f32) -> f32 {
     smooth((reach - x.abs()) / FIRE_EDGE)
 }
 
+/// Length of bed where the fire burns as far as `reach` from the middle, meters, each
+/// point counted by how much it burns.
+pub(crate) fn burning_length(reach: f32) -> f32 {
+    let r = (reach / FIRE_EDGE).max(0.0);
+    if r >= 1.0 {
+        2.0 * reach - FIRE_EDGE
+    } else {
+        2.0 * FIRE_EDGE * (r * r * r - 0.5 * r * r * r * r)
+    }
+}
+
 /// 0 below 0, 1 above 1, smooth between.
 fn smooth(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
