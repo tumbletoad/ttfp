@@ -118,17 +118,19 @@ impl Surface {
 }
 
 /// A log seen from the front: a cylinder lying in the plane of the picture, drawn as
-/// the segment from `a` along `axis` for `length`, thickened by `radius`.
-#[derive(Clone, Copy)]
+/// the segment from `a` along `axis` for `length`, thickened by `radius`. `grain`
+/// keys its cracks, so the log looks the same in every layout that holds it.
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Log {
     a: [f32; 2],
     axis: [f32; 2],
     length: f32,
     radius: f32,
+    grain: i64,
 }
 
 impl Log {
-    fn new(a: [f32; 2], b: [f32; 2], radius: f32) -> Self {
+    fn new(a: [f32; 2], b: [f32; 2], radius: f32, grain: i64) -> Self {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let length = (dx * dx + dy * dy).sqrt().max(1e-6);
         Self {
@@ -136,6 +138,7 @@ impl Log {
             axis: [dx / length, dy / length],
             length,
             radius,
+            grain,
         }
     }
 
@@ -345,80 +348,98 @@ impl Scene {
         (solid, sources)
     }
 
-    /// Lays the logs on the bed: a row along it with gaps where the flames rise, a
-    /// second row across the gaps, and a shorter log leaning on each end of the pile
-    /// where the bed has room. A bed too short for a log holds embers only.
-    /// The logs lie on a lattice centered on the middle of the hearth, and each place
-    /// of the lattice keys its own log, so a wider bed adds logs at the ends and
-    /// leaves the others where they are.
+    /// Lays the logs on the bed: a row along it with gaps where the flames rise, and
+    /// a shorter log leaning from the outer end of each log of the row, into the gap
+    /// to the next one, or onto the bed past the end of the pile where it has room.
+    /// A bed too short for a log holds one short piece of wood.
+    /// The logs lie on a lattice centered on the middle of the hearth, each place of
+    /// the lattice keys its own log, and the logs rest on the bed as deep as it is at
+    /// its widest. So a wider bed adds logs at the ends and leaves the others as they
+    /// are, and a fire that spreads or draws back keeps burning on the same wood.
     fn stack(&self) -> Vec<Log> {
+        let rest = |x: f32, lift: f32, radius: f32| self.full_top(x) + (1.0 - SINK + lift) * radius;
         let half = (self.bed_half / LOG_SLOT - 0.47).floor();
         if half < 0.0 {
-            return Vec::new();
+            let (mut rng, grain) = self.place(0, 3);
+            let radius = LOG_RADIUS.0.min(0.4 * self.bed_half);
+            let x1 = (0.6 * self.bed_half - radius) * rng.uniform(0.8, 1.0);
+            let lift = rng.uniform(0.0, 0.3);
+            return vec![Log::new(
+                [-x1, rest(-x1, 0.3 - lift, radius)],
+                [x1, rest(x1, lift, radius)],
+                radius,
+                grain,
+            )];
         }
         let half = half as i64;
         let mut logs = Vec::new();
         for m in -half..=half {
-            let mut rng = self.place(m, 0);
+            let (mut rng, grain) = self.place(m, 0);
             let radius = rng.uniform(LOG_RADIUS.0, LOG_RADIUS.1);
             let length = LOG_SLOT * rng.uniform(0.72, 0.84) - 2.0 * radius;
             let mid = (m as f32 + rng.uniform(-0.05, 0.05)) * LOG_SLOT;
-            let rest = |x: f32, lift: f32| self.bed_top(x) + (1.0 - SINK + lift) * radius;
             let (x0, x1) = (mid - 0.5 * length, mid + 0.5 * length);
             let (l0, l1) = (rng.uniform(0.0, 0.4), rng.uniform(0.0, 0.4));
-            logs.push(Log::new([x0, rest(x0, l0)], [x1, rest(x1, l1)], radius));
+            logs.push(Log::new(
+                [x0, rest(x0, l0, radius)],
+                [x1, rest(x1, l1, radius)],
+                radius,
+                grain,
+            ));
         }
-        // A top log rests on whatever lies highest under each of its ends.
+        // A leaning log rests on whatever lies highest under each of its ends, of the
+        // bed and the logs of the row as far out as `j` from the middle. A log laid
+        // later farther out may touch it, at another depth, but never lifts it.
         let bottom = logs.clone();
-        let support = |x: f32| {
-            bottom
+        let support = |x: f32, j: i64| {
+            bottom[(half - j) as usize..=(half + j) as usize]
                 .iter()
                 .filter_map(|log| log.top(x))
-                .fold(self.bed_top(x), f32::max)
+                .fold(self.full_top(x), f32::max)
         };
-        let mut lay = |rng: &mut Rng, gap: f32, reach: f32, wobble: f32| {
+        let mut lay = |(mut rng, grain): (Rng, i64), at: f32, j: i64| {
             let radius = rng.uniform(LOG_RADIUS.0, LOG_RADIUS.1);
-            let length = LOG_SLOT * rng.uniform(reach - 0.06, reach + 0.06) - 2.0 * radius;
-            let mid = gap + rng.uniform(-wobble, wobble) * LOG_SLOT;
+            let length = LOG_SLOT * rng.uniform(0.49, 0.61) - 2.0 * radius;
+            let mid = at + rng.uniform(-0.04, 0.04) * LOG_SLOT;
             let (x0, x1) = (mid - 0.5 * length, mid + 0.5 * length);
             let lift = (1.0 - TOP_SINK) * radius;
             logs.push(Log::new(
-                [x0, support(x0) + lift],
-                [x1, support(x1) + lift],
+                [x0, support(x0, j) + lift],
+                [x1, support(x1, j) + lift],
                 radius,
+                grain,
             ));
         };
-        let outer = half as f32 + 0.75;
-        if outer * LOG_SLOT <= self.bed_half {
-            for side in [-1.0, 1.0] {
-                let mut rng = self.place(side as i64 * (half + 1), 2);
-                lay(&mut rng, side * (outer - 0.35) * LOG_SLOT, 0.55, 0.04);
+        let room = |j: i64| (j as f32 + 0.74) * LOG_SLOT <= self.bed_half;
+        for j in (0..=half).take_while(|&j| room(j)) {
+            for side in [-1, 1] {
+                lay(
+                    self.place(side * (j + 1), 2),
+                    side as f32 * (j as f32 + 0.4) * LOG_SLOT,
+                    j,
+                );
             }
-        } else if half == 0 {
-            let mut rng = self.place(0, 1);
+        }
+        if half == 0 && !room(0) {
+            let (mut rng, grain) = self.place(0, 1);
             let side = if rng.uniform(-1.0, 1.0) < 0.0 {
                 -1.0
             } else {
                 1.0
             };
-            lay(&mut rng, 0.22 * side * LOG_SLOT, 0.55, 0.04);
-        }
-        for pair in bottom.windows(2) {
-            let end = pair[0].a[0] + pair[0].axis[0] * pair[0].length;
-            let gap = 0.5 * (end + pair[1].a[0]);
-            let mut rng = self.place((gap / LOG_SLOT).floor() as i64, 1);
-            lay(&mut rng, gap, 0.7, 0.08);
+            lay((rng, grain), 0.22 * side * LOG_SLOT, 0);
         }
         logs
     }
 
-    /// The random draws of the log at place `m` of row `row`.
-    fn place(&self, m: i64, row: u64) -> Rng {
-        Rng::new(
+    /// The random draws of the log at place `m` of row `row`, and the key of its grain.
+    fn place(&self, m: i64, row: u64) -> (Rng, i64) {
+        let rng = Rng::new(
             self.key
                 ^ (m as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
                 ^ row.wrapping_mul(0xD1B5_4A32_D192_ED03),
-        )
+        );
+        (rng, 4 * m + row as i64)
     }
 
     /// 0 past the ends of the bed, rising to 1 where it is full.
@@ -427,8 +448,13 @@ impl Scene {
     }
 
     fn bed_depth(&self, x: f32) -> f32 {
+        self.bed_edge(x) * (self.full_top(x) - FLOOR)
+    }
+
+    /// Height of the bed's top where it is full, whatever its width.
+    fn full_top(&self, x: f32) -> f32 {
         let lumps = 0.75 + 0.25 * self.lumps.at(f64::from(x / (1.5 * CHUNK)), 0.5);
-        BED_DEPTH * self.bed_edge(x) * lumps
+        FLOOR + BED_DEPTH * lumps
     }
 
     fn bed_top(&self, x: f32) -> f32 {
@@ -576,7 +602,7 @@ impl Scene {
         // the cosine of the turn.
         let around = b.asin() * r / BLOCK.1;
         let ring = around.floor();
-        let lane = n as i64 * 64 + ring as i64;
+        let lane = log.grain * 64 + ring as i64;
         let u = along / BLOCK.0 + 0.5 * self.blocks.lattice(lane, 0);
         let block = u.floor() as i64;
         let mut gap_along = f32::INFINITY;
@@ -668,34 +694,31 @@ mod tests {
             };
             assert!(few.contains(&last), "spread {spread}, widest: {last} logs");
         }
-        let narrow = Scene::new(5, 30, 80, VIEW, 1.0);
-        assert_eq!(narrow.logs.len(), 0, "a narrow pane has embers only");
+        for width in [20, 30] {
+            let narrow = Scene::new(5, width, 80, VIEW, 1.0);
+            assert_eq!(
+                narrow.logs.len(),
+                1,
+                "a narrow pane burns one piece of wood"
+            );
+        }
     }
 
-    /// A wider spread adds logs at the ends of the bed and leaves the logs that lie
-    /// on the bed in place.
+    /// A step of the spread either way keeps every log that both layouts hold where it
+    /// was, with the same grain, and only adds or takes away logs at the ends.
     #[test]
-    fn spreading_keeps_the_middle_logs() {
-        let (mut last, mut count) = (Vec::new(), 0);
-        for tenths in 0..=10 {
-            let scene = Scene::new(9, 480, 200, VIEW, tenths as f32 / 10.0);
-            let low = FLOOR + BED_DEPTH + LOG_RADIUS.1;
-            let on_bed: Vec<f32> = scene
-                .logs
-                .iter()
-                .filter(|log| ends(log).iter().all(|[_, y]| *y < low))
-                .map(|log| log.a[0])
-                .collect();
-            for x in &last {
-                assert!(
-                    on_bed.contains(x),
-                    "the log at {x} stays at spread {tenths}/10"
-                );
+    fn spreading_keeps_the_logs_in_place() {
+        for (key, width, height) in [(1, 120, 80), (9, 320, 200), (9, 480, 200)] {
+            let mut last = Scene::new(key, width, height, VIEW, 0.0).logs;
+            for tenths in 1..=10 {
+                let logs = Scene::new(key, width, height, VIEW, tenths as f32 / 10.0).logs;
+                for log in &last {
+                    assert!(logs.contains(log), "{width}: {log:?} stays at {tenths}/10");
+                }
+                last = logs;
             }
-            assert!(scene.logs.len() >= count);
-            (last, count) = (on_bed, scene.logs.len());
+            assert!(last.len() >= 5, "{width}: {}", last.len());
         }
-        assert!(count >= 9, "{count}");
     }
 
     /// On any grid, the logs and the bed are walls that the hot faces feed, and the

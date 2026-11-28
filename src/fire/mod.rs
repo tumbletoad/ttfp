@@ -55,6 +55,8 @@ pub struct Fire {
     /// How far the fire has spread, and how far the controls ask it to.
     spread: f32,
     aim: f32,
+    /// The aim the fuel sources were laid out for.
+    fed: f32,
     embers: Vec<f32>,
     steps: u64,
     pending: f32,
@@ -78,6 +80,7 @@ impl Fire {
             unrest: 0.0,
             spread,
             aim: spread,
+            fed: spread,
             embers: Vec::new(),
             steps: 0,
             pending: 0.0,
@@ -88,7 +91,8 @@ impl Fire {
 
     /// Lays out the hearth for a frame of `width` by `height` and the spread asked
     /// for, and puts it into the simulation grid. A wider bed is laid out at once and
-    /// the fire grows into it. A narrower one waits until the fire has drawn back.
+    /// the fire grows into it. A narrower one waits until the fire has drawn back,
+    /// and meanwhile only its wood gives fuel.
     fn fit(&mut self, width: usize, height: usize) {
         let drawing_back = self.spread > self.aim + 1e-3;
         let spread = if drawing_back {
@@ -96,7 +100,8 @@ impl Fire {
         } else {
             self.aim
         };
-        let mut moved = false;
+        let mut moved = self.fed != self.aim;
+        self.fed = self.aim;
         if self.scene.size() != (width, height) || self.scene.spread() != spread {
             self.scene = Scene::new(self.hearth, width, height, VIEW_HEIGHT, spread);
             moved = true;
@@ -116,6 +121,13 @@ impl Fire {
         let sim = &mut self.sim;
         let (solid, mut sources) = self.scene.ground(sim.nx, sim.ny, sim.h);
         sim.set_solid(&solid);
+        // While the fire draws back, only the wood of the narrower layout gives fuel,
+        // so the logs about to go burn down before they go.
+        if self.aim != self.scene.spread() {
+            let (w, h) = self.scene.size();
+            let fuel = Scene::new(self.hearth, w, h, VIEW_HEIGHT, self.aim);
+            sources = fuel.ground(sim.nx, sim.ny, sim.h).1;
+        }
         sources.retain(|s| sim.air[s.cell] > 0.0);
         self.sources = sources;
     }
