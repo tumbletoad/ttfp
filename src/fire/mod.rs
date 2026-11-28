@@ -11,15 +11,17 @@ mod pressure;
 mod render;
 mod scene;
 mod sim;
+mod sparks;
 mod spectrum;
 
 use crate::frame::Frame;
-use crate::params::Params;
+use crate::params::{Fuel, Params};
 use life::Life;
 use noise::Rng;
 use render::Renderer;
 use scene::{Scene, Source, Surface};
 use sim::{DT, Sim};
+use sparks::Sparks;
 
 /// Height of the hearth the frame shows, meters.
 pub const VIEW_HEIGHT: f32 = 0.8;
@@ -61,6 +63,7 @@ pub struct Fire {
     handover: f32,
     fuel: Vec<Source>,
     sim: Sim,
+    sparks: Sparks,
     renderer: Renderer,
     /// How restless the air was at the last step, which the embers breathe with.
     unrest: f32,
@@ -103,6 +106,7 @@ impl Fire {
             handover: 1.0,
             fuel: Vec::new(),
             sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32),
+            sparks: Sparks::new(rng.next_u64()),
             renderer: Renderer::new(),
             unrest: 0.0,
             spread,
@@ -238,6 +242,12 @@ impl Fire {
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.sim.step(&weather);
+            // A gas flame has no char to throw. Sparks already in the air fly on.
+            let sparks = match params.fuel {
+                Fuel::Wood => params.sparks,
+                Fuel::Gas => 0.0,
+            };
+            self.sparks.step(&self.sim, &self.fuel, sparks);
             if !self.fading.is_empty() {
                 self.faded += DT / LAYING;
                 if self.faded >= 1.0 {
@@ -281,7 +291,8 @@ impl Fire {
         } else {
             self.scene.surfaces()
         };
-        self.renderer.render(&self.sim, hearth, &self.embers, frame);
+        self.renderer
+            .render(&self.sim, hearth, &self.embers, &self.sparks, frame);
     }
 
     /// Blends the hearth the picture fades from into the current layout, if it is
@@ -301,6 +312,11 @@ impl Fire {
     /// of the bed of embers above the floor. For measuring the fire.
     pub fn extent(&self) -> (f32, f32) {
         (self.scene.reach(self.spread), scene::BED_TOP)
+    }
+
+    /// How many sparks are in the air. For measuring the fire.
+    pub fn sparks(&self) -> usize {
+        self.sparks.count()
     }
 
     /// The gas `x` meters from the middle and `y` meters above the floor of the
@@ -469,6 +485,22 @@ mod tests {
         }
         assert!(!fire.unlaid, "the wider bed's wood did not enter the flow");
         assert!(fire.handover < 0.2, "the fuel handover jumped");
+    }
+
+    /// A gas flame throws no sparks, however many are asked for.
+    #[test]
+    fn gas_throws_no_sparks() {
+        let gas = Params {
+            fuel: Fuel::Gas,
+            sparks: 1.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(1);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..120 {
+            fire.step(1.0 / 30.0, &gas);
+        }
+        assert_eq!(fire.sparks.count(), 0);
     }
 
     /// Over a long burn at the corners of the controls, every field stays a real

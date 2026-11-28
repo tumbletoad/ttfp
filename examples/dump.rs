@@ -29,18 +29,20 @@ Options:
   --then-spread X  change the spread to X after the warmup, to watch the fire
                    grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
+  --sparks X       how many sparks fly, 0 to 1  [default: 0.3]
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
                    top to bottom, instead of one file per frame
   --zoom N         scale each pixel up to N by N in the files  [default: 1]
   -h, --help       show this help
 
-Files are named after the settings, for example 160x90-s1-i0.6-w0.7-d0.3-0000.png.
+Files are named after the settings, for example 160x90-s1-i0.6-w0.7-d0.3-k0.3-0000.png.
 The time per frame for step plus render, without file writing, goes to stdout,
 and so do measurements of the fire over every frame after the warmup: the flame
 height, the puffing of each tongue, which part of the fire burns tallest, how far
 the fire's light swings, and the speed and temperature of the gas on the
-centreline. Measure over 20 s or more, for example --frames 2 --every 20.
+centreline, and how many sparks are in the air. Measure over 20 s or more, for
+example --frames 2 --every 20.
 ";
 
 const FRAME_SECONDS: f32 = 1.0 / 30.0;
@@ -120,8 +122,8 @@ fn run(o: &Options) -> io::Result<()> {
     fs::create_dir_all(&o.out)?;
     let p = &o.params;
     let mut name = format!(
-        "{}x{}-s{}-i{}-w{}-d{}",
-        o.width, o.height, o.seed, p.intensity, p.spread, p.draft
+        "{}x{}-s{}-i{}-w{}-d{}-k{}",
+        o.width, o.height, o.seed, p.intensity, p.spread, p.draft, p.sparks
     );
     if let Some(spread) = o.then_spread {
         name += &format!("-to{spread}");
@@ -196,6 +198,8 @@ struct Meter {
     /// Sums over the frames of the temperature and the upward speed at each point.
     heat: Vec<f64>,
     rise: Vec<f64>,
+    /// The sparks in the air, each frame.
+    sparks: Vec<usize>,
 }
 
 impl Meter {
@@ -215,6 +219,7 @@ impl Meter {
             embers: Vec::new(),
             heat: vec![0.0; cols * rows],
             rise: vec![0.0; cols * rows],
+            sparks: Vec::new(),
         }
     }
 
@@ -257,6 +262,7 @@ impl Meter {
             light += shine;
         }
         self.light.push(light);
+        self.sparks.push(fire.sparks());
         self.frames += 1;
     }
 
@@ -411,6 +417,14 @@ impl Meter {
             100.0 * jump,
         );
 
+        let none = self.sparks.iter().filter(|&&n| n == 0).count();
+        println!(
+            "  sparks in the air: {:.1} on average, none in {:.0}% of frames, at most {}",
+            self.sparks.iter().sum::<usize>() as f32 / frames as f32,
+            100.0 * none as f32 / frames as f32,
+            self.sparks.iter().max().unwrap_or(&0),
+        );
+
         println!("  centreline, the hottest column of the mean flow:");
         for z in HEIGHTS {
             let j = (z / PROBE) as usize;
@@ -535,6 +549,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--spread" => o.params.spread = number(&flag, &value()?)?,
             "--then-spread" => o.then_spread = Some(number(&flag, &value()?)?),
             "--draft" => o.params.draft = number(&flag, &value()?)?,
+            "--sparks" => o.params.sparks = number(&flag, &value()?)?,
             "--out" => o.out = PathBuf::from(value()?),
             "--zoom" => o.zoom = number(&flag, &value()?)?,
             _ => return Err(format!("unknown option {flag}")),

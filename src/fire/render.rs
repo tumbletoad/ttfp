@@ -4,6 +4,7 @@
 
 use super::scene::Surface;
 use super::sim::{AMBIENT, Sim};
+use super::sparks::Sparks;
 use super::spectrum::{self, MAX_TEMP};
 use crate::frame::Frame;
 
@@ -106,11 +107,13 @@ impl Renderer {
 
     /// Draws the fire in its hearth. `hearth` holds what each pixel of the frame shows
     /// behind the flames, and `embers` the embers' temperature below each column.
+    /// The sparks fly in front of it all.
     pub(crate) fn render(
         &mut self,
         sim: &Sim,
         hearth: &[Surface],
         embers: &[f32],
+        sparks: &Sparks,
         frame: &mut Frame,
     ) {
         let (w, h) = (frame.width(), frame.height());
@@ -119,6 +122,8 @@ impl Renderer {
         self.add_glow(sim.nx, sim.ny);
         self.resample(sim.nx, w, h);
         self.light_hearth(hearth, embers, w, h);
+        let pitch = self.layout.as_ref().expect("prepared").pitch;
+        sparks.draw(&mut self.light, w, h, pitch, &self.soot);
         self.expose(frame);
     }
 

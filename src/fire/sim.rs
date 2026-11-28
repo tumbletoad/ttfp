@@ -541,6 +541,21 @@ impl Sim {
         (taps.of(&self.heat), d.v(&self.v, x, y), taps.of(&self.soot))
     }
 
+    /// Velocity of the gas at a point `x` meters from the middle and `y` meters above
+    /// the floor, m/s.
+    pub(crate) fn velocity(&self, x: f32, y: f32) -> [f32; 2] {
+        let d = self.dims();
+        let (x, y) = (x / self.h + 0.5 * self.nx as f32, y / self.h);
+        [d.u(&self.u, x, y), d.v(&self.v, x, y)]
+    }
+
+    /// Sets the whole flow blowing sideways at `u` m/s.
+    #[cfg(test)]
+    pub(crate) fn set_wind(&mut self, u: f32) {
+        self.u.fill(u);
+        self.v.fill(0.0);
+    }
+
     #[cfg(test)]
     pub(crate) fn velocities(&self) -> impl Iterator<Item = f32> + '_ {
         self.u.iter().chain(&self.v).copied()
