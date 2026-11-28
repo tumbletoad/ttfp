@@ -61,20 +61,16 @@ pub struct Options {
     pub frames: Option<u64>,
 }
 
-impl Default for Options {
-    fn default() -> Self {
-        Self {
-            params: Params::default(),
-            fps: 30,
-            seed: None,
-            frames: None,
-        }
-    }
-}
-
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
-    let mut options = Options::default();
+    let mut options = Options {
+        params: Params::default(),
+        fps: 30,
+        seed: None,
+        frames: None,
+    };
     let (mut profile, mut headless, mut report) = (None, false, None);
+    // The first flag that sets the fire or the run, which a benchmark fixes.
+    let mut setting = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let arg = arg.to_string_lossy().into_owned();
@@ -83,6 +79,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
                 .map(|v| v.to_string_lossy().into_owned())
                 .ok_or(format!("{arg} needs a value"))
         };
+        if let "--intensity" | "--spread" | "--draft" | "--chimney" | "--sparks" | "--fps"
+        | "--seed" | "--frames" = arg.as_str()
+        {
+            setting.get_or_insert_with(|| arg.clone());
+        }
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
@@ -116,15 +117,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             _ => return Err(format!("unknown argument '{arg}'")),
         }
     }
-    match profile {
-        None if headless || report.is_some() => {
+    match (profile, setting) {
+        (None, _) if headless || report.is_some() => {
             Err("--headless and --report go with --bench".into())
         }
-        None => Ok(Command::Run(options)),
-        Some(_) if options != Options::default() => {
-            Err("--bench burns a fixed fire, so it takes only --headless and --report".into())
-        }
-        Some(profile) => Ok(Command::Bench(bench::Options {
+        (None, _) => Ok(Command::Run(options)),
+        (Some(_), Some(flag)) => Err(format!(
+            "--bench burns a fixed fire, so it takes only --headless and --report, not {flag}"
+        )),
+        (Some(profile), None) => Ok(Command::Bench(bench::Options {
             profile,
             headless,
             report,
@@ -230,6 +231,8 @@ mod tests {
             &["--bench"][..],
             &["--bench", "fast"],
             &["--bench", "quick", "--intensity", "1"],
+            &["--bench", "heavy", "--intensity", "0.6"],
+            &["--bench", "quick", "--fps", "30"],
             &["--bench", "quick", "--fps", "60"],
             &["--headless"],
             &["--report", "out.txt"],

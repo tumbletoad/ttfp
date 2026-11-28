@@ -25,6 +25,9 @@ const FRAME_SECONDS: f32 = 1.0 / 30.0;
 /// Frames sent and not measured before the measured ones. The first frame redraws
 /// every cell.
 const WARM_FRAMES: usize = 30;
+/// How long after the pixel size query an Esc may be the start of its reply, cut off
+/// from the rest, and does not stop the benchmark.
+const REPLY_WAIT: Duration = Duration::from_secs(1);
 
 /// A named benchmark: one fire, the same on every machine.
 #[derive(Debug, PartialEq)]
@@ -75,14 +78,17 @@ pub fn run(options: &Options) -> io::Result<Option<String>> {
         true => None,
         false => Some(Terminal::enter()?),
     };
+    // No window has size zero, so the first size read in a terminal asks for the pixels.
+    let cells = match options.headless {
+        true => options.profile.cells,
+        false => (0, 0),
+    };
     let mut screen = Screen {
         terminal,
-        cells: options.profile.cells,
+        cells,
         pixels: None,
+        asked: None,
     };
-    if let Some(terminal) = &mut screen.terminal {
-        terminal.write(term::ASK_PIXELS)?;
-    }
     let mut runs = Vec::new();
     for cap in [Some(CAP), None] {
         match measure(&mut screen, &options.profile, cap)? {
@@ -90,26 +96,35 @@ pub fn run(options: &Options) -> io::Result<Option<String>> {
             None => return Ok(None),
         }
     }
-    let pixels = screen.pixels;
     drop(screen);
-    Ok(Some(report(options, pixels, &runs)))
+    Ok(Some(report(options, &runs)))
 }
 
 /// Where the frames go: the terminal, or nowhere in a headless run.
 struct Screen {
     terminal: Option<Terminal>,
-    /// The window of a headless run.
+    /// The window in cells: the profile's headless, else the size last read.
     cells: (usize, usize),
-    /// The window in pixels, once the terminal has said.
+    /// The window in pixels, once the terminal has replied for its current size.
     pixels: Option<(usize, usize)>,
+    /// When the pixel size was asked for, until the reply comes.
+    asked: Option<Instant>,
 }
 
 impl Screen {
-    fn size(&self) -> io::Result<(usize, usize)> {
-        match &self.terminal {
-            Some(terminal) => terminal.size(),
-            None => Ok(self.cells),
+    /// The window in cells. A new size asks the terminal for its pixels again.
+    fn size(&mut self) -> io::Result<(usize, usize)> {
+        let Some(terminal) = &mut self.terminal else {
+            return Ok(self.cells);
+        };
+        let cells = terminal.size()?;
+        if cells != self.cells {
+            self.cells = cells;
+            self.pixels = None;
+            self.asked = Some(Instant::now());
+            terminal.write(term::ASK_PIXELS)?;
         }
+        Ok(cells)
     }
 
     /// Waits until `deadline` and reads the keys that come in meanwhile. False if a key
@@ -123,7 +138,11 @@ impl Screen {
             terminal.wait(deadline, keys)?;
             for key in keys.drain(..) {
                 match key {
-                    Key::WindowPixels(width, height) => self.pixels = Some((width, height)),
+                    Key::WindowPixels(width, height) => {
+                        self.pixels = Some((width, height));
+                        self.asked = None;
+                    }
+                    Key::Esc if self.asked.is_some_and(|at| at.elapsed() < REPLY_WAIT) => {}
                     key if controls::action(key) == Some(Action::Quit) => return Ok(false),
                     _ => {}
                 }
@@ -137,11 +156,14 @@ impl Screen {
         }
     }
 
-    fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        match &mut self.terminal {
-            Some(terminal) => terminal.write(bytes),
-            None => Ok(()),
-        }
+    /// Writes the bytes and returns when the write finished. None headless, where nothing
+    /// is written.
+    fn write(&mut self, bytes: &[u8]) -> io::Result<Option<Instant>> {
+        let Some(terminal) = &mut self.terminal else {
+            return Ok(None);
+        };
+        terminal.write(bytes)?;
+        Ok(Some(Instant::now()))
     }
 }
 
@@ -152,16 +174,25 @@ struct Run {
     cpu: Cpu,
     wall: Duration,
     cells: (usize, usize),
+    pixels: Option<(usize, usize)>,
     grid: (usize, usize),
     resized: bool,
 }
 
 struct Sample {
-    /// Fire step, render, encode, write.
-    stages: [Duration; 4],
-    /// When the write finished.
-    sent: Instant,
+    /// Fire step, render, encode.
+    stages: [Duration; 3],
+    /// When the encode finished.
+    encoded: Instant,
+    /// When the write finished. None headless.
+    sent: Option<Instant>,
     bytes: usize,
+}
+
+impl Sample {
+    fn write(&self) -> Duration {
+        self.sent.map_or(Duration::ZERO, |sent| sent - self.encoded)
+    }
 }
 
 /// Burns a fresh fire through its opening, sends the warm-up frames, then measures the
@@ -191,29 +222,26 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
         if !screen.wait(next, &mut keys)? {
             return Ok(None);
         }
-        let start = Instant::now();
-        fire.step(FRAME_SECONDS, params);
-        let stepped = Instant::now();
+        // The size is read before the timed stages: a console call that measures the
+        // console, not the fire.
         let (columns, rows) = screen.size()?;
         if (frame.width(), frame.height()) != (columns, 2 * rows) {
             frame.resize(columns, 2 * rows);
             resized |= n >= WARM_FRAMES;
         }
+        let start = Instant::now();
+        fire.step(FRAME_SECONDS, params);
+        let stepped = Instant::now();
         fire.render(&mut frame);
         let rendered = Instant::now();
         bytes.clear();
         encoder.encode(&frame, None, &mut bytes);
         let encoded = Instant::now();
-        screen.write(&bytes)?;
-        let sent = Instant::now();
+        let sent = screen.write(&bytes)?;
         if n >= WARM_FRAMES {
             frames.push(Sample {
-                stages: [
-                    stepped - start,
-                    rendered - stepped,
-                    encoded - rendered,
-                    sent - encoded,
-                ],
+                stages: [stepped - start, rendered - stepped, encoded - rendered],
+                encoded,
                 sent,
                 bytes: bytes.len(),
             });
@@ -226,6 +254,7 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
         cpu: Cpu::now().since(began.1),
         wall: began.0.elapsed(),
         cells: (frame.width(), frame.height() / 2),
+        pixels: screen.pixels,
         grid: fire.grid(),
         resized,
     }))
@@ -233,64 +262,108 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
 
 /// What a run comes to, in milliseconds where it is a time.
 struct Stats {
-    sent_per_second: f64,
-    /// p50, p95, p99, max of the time from the step to the end of the write.
+    encoded_per_second: f64,
+    /// p50, p95, p99, max of the time from the step to the end of the write, or of the
+    /// encode headless.
     frame: [f64; 4],
-    /// Mean and p99 of how far the intervals between sends stray from the cap, or from
-    /// their mean without one.
-    jitter: [f64; 2],
-    /// Slots of the cap that passed with no frame sent. None without a cap.
-    dropped: Option<usize>,
-    /// Mean and p99 of each stage.
-    stages: [[f64; 2]; 4],
+    /// Mean and p99 of each stage before the write.
+    stages: [[f64; 2]; 3],
+    /// None headless, where nothing is sent.
+    sends: Option<Sends>,
     bytes: [f64; 2],
     /// CPU time over wall time, as a share of one core.
     cpu: f64,
 }
 
-const STAGES: [&str; 4] = ["step", "render", "encode", "write"];
+/// How the frames went out to the terminal, in milliseconds where it is a time.
+struct Sends {
+    per_second: f64,
+    /// p99 and max of the intervals between sends.
+    interval: [f64; 2],
+    /// Mean and p99 of how far the intervals between sends stray from the cap, or from
+    /// their mean without one.
+    jitter: [f64; 2],
+    /// Slots of the cap that passed with no frame sent. None without a cap.
+    dropped: Option<usize>,
+    /// Mean and p99 of the write.
+    write: [f64; 2],
+}
+
+const STAGES: [&str; 3] = ["step", "render", "encode"];
 
 fn stats(run: &Run) -> Stats {
-    let ms = |d: Duration| d.as_secs_f64() * 1e3;
-    let intervals: Vec<f64> = run
-        .frames
-        .windows(2)
-        .map(|w| ms(w[1].sent - w[0].sent))
-        .collect();
-    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
-    let span: f64 = intervals.iter().sum();
-    let target = match run.cap {
-        Some(fps) => 1e3 / f64::from(fps),
-        None => mean(&intervals),
-    };
-    let jitter = sorted(intervals.iter().map(|i| (i - target).abs()).collect());
     let frame = sorted(
         run.frames
             .iter()
-            .map(|f| ms(f.stages.iter().sum()))
+            .map(|f| ms(f.stages.iter().sum::<Duration>() + f.write()))
             .collect(),
     );
     let stages = std::array::from_fn(|i| {
         let times = sorted(run.frames.iter().map(|f| ms(f.stages[i])).collect());
         [mean(&times), percentile(&times, 0.99)]
     });
+    let encoded: Vec<Instant> = run.frames.iter().map(|f| f.encoded).collect();
+    let sent: Option<Vec<Instant>> = run.frames.iter().map(|f| f.sent).collect();
     let bytes = sorted(run.frames.iter().map(|f| f.bytes as f64).collect());
     Stats {
-        sent_per_second: intervals.len() as f64 / span * 1e3,
+        encoded_per_second: rate(&encoded),
         frame: [
             percentile(&frame, 0.5),
             percentile(&frame, 0.95),
             percentile(&frame, 0.99),
             percentile(&frame, 1.0),
         ],
-        jitter: [mean(&jitter), percentile(&jitter, 0.99)],
-        dropped: run
-            .cap
-            .map(|_| ((span / target).round() as usize).saturating_sub(intervals.len())),
         stages,
+        sends: sent.map(|sent| sends(run, &sent)),
         bytes: [mean(&bytes), percentile(&bytes, 1.0)],
         cpu: run.cpu.total().as_secs_f64() / run.wall.as_secs_f64(),
     }
+}
+
+fn sends(run: &Run, sent: &[Instant]) -> Sends {
+    let times: Vec<f64> = sent.iter().map(|&t| ms(t - sent[0])).collect();
+    let intervals: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+    let target = match run.cap {
+        Some(fps) => 1e3 / f64::from(fps),
+        None => mean(&intervals),
+    };
+    let jitter = sorted(intervals.iter().map(|i| (i - target).abs()).collect());
+    let intervals = sorted(intervals);
+    let write = sorted(run.frames.iter().map(|f| ms(f.write())).collect());
+    Sends {
+        per_second: rate(sent),
+        interval: [percentile(&intervals, 0.99), percentile(&intervals, 1.0)],
+        jitter: [mean(&jitter), percentile(&jitter, 0.99)],
+        dropped: run.cap.map(|_| dropped(&times, target)),
+        write: [mean(&write), percentile(&write, 0.99)],
+    }
+}
+
+/// The slots of `period` with no send, from the first send to the last, given the sends'
+/// times since the first. A send fills the slot nearest to it, so a send less than half a
+/// period early or late still fills its own.
+fn dropped(times: &[f64], period: f64) -> usize {
+    let slot = |t: f64| (t / period).round() as usize;
+    times
+        .windows(2)
+        .map(|w| slot(w[1]).saturating_sub(slot(w[0]) + 1))
+        .sum()
+}
+
+/// Events per second over the span from the first to the last.
+fn rate(times: &[Instant]) -> f64 {
+    match (times.first(), times.last()) {
+        (Some(&first), Some(&last)) => (times.len() - 1) as f64 / (last - first).as_secs_f64(),
+        _ => f64::NAN,
+    }
+}
+
+fn ms(d: Duration) -> f64 {
+    d.as_secs_f64() * 1e3
+}
+
+fn mean(values: &[f64]) -> f64 {
+    values.iter().sum::<f64>() / values.len().max(1) as f64
 }
 
 fn sorted(mut values: Vec<f64>) -> Vec<f64> {
@@ -339,7 +412,7 @@ impl Setup {
     }
 }
 
-fn report(options: &Options, pixels: Option<(usize, usize)>, runs: &[Run]) -> String {
+fn report(options: &Options, runs: &[Run]) -> String {
     let profile = &options.profile;
     let p = &profile.params;
     let setup = Setup::now();
@@ -347,7 +420,7 @@ fn report(options: &Options, pixels: Option<(usize, usize)>, runs: &[Run]) -> St
     let (columns, rows) = runs[0].cells;
     let (grid_x, grid_y) = runs[0].grid;
     let shown = |s: &str| if s.is_empty() { "-" } else { s }.to_string();
-    let window = match (options.headless, pixels) {
+    let window = match (options.headless, runs[0].pixels) {
         (true, _) => "headless".to_string(),
         (false, Some((w, h))) => format!("{w}x{h} px"),
         (false, None) => "pixels unknown".to_string(),
@@ -378,30 +451,52 @@ fn report(options: &Options, pixels: Option<(usize, usize)>, runs: &[Run]) -> St
             2 * rows
         ),
     ];
-    if runs.iter().any(|r| r.resized || r.cells != runs[0].cells) {
+    if runs
+        .iter()
+        .any(|r| r.resized || (r.cells, r.pixels) != (runs[0].cells, runs[0].pixels))
+    {
         lines.push("warning   the window changed size during the benchmark".into());
     }
 
-    let two = |[a, b]: [f64; 2]| format!("{a:.2} / {b:.2}");
+    fn two([a, b]: [f64; 2]) -> String {
+        format!("{a:.2} / {b:.2}")
+    }
     let mut table: Vec<(String, Vec<String>)> = Vec::new();
     let mut row = |label: String, value: &dyn Fn(&Stats) -> String| {
         table.push((label, stats.iter().map(value).collect()));
     };
-    row("frames sent per second".into(), &|s| {
-        format!("{:.1}", s.sent_per_second)
-    });
+    let sent =
+        |value: fn(&Sends) -> String| move |s: &Stats| s.sends.as_ref().map_or("-".into(), value);
+    match options.headless {
+        true => row("frames encoded per second".into(), &|s| {
+            format!("{:.1}", s.encoded_per_second)
+        }),
+        false => row(
+            "frames sent per second".into(),
+            &sent(|s| format!("{:.1}", s.per_second)),
+        ),
+    }
     for (i, name) in ["p50", "p95", "p99", "max"].into_iter().enumerate() {
         row(format!("frame time, ms, {name}"), &|s| {
             format!("{:.2}", s.frame[i])
         });
     }
-    row("send jitter, ms, mean / p99".into(), &|s| two(s.jitter));
-    row("dropped frames".into(), &|s| {
-        s.dropped.map_or("-".into(), |d| d.to_string())
-    });
+    row(
+        "send interval, ms, p99 / max".into(),
+        &sent(|s| two(s.interval)),
+    );
+    row(
+        "send jitter, ms, mean / p99".into(),
+        &sent(|s| two(s.jitter)),
+    );
+    row(
+        "dropped frames".into(),
+        &sent(|s| s.dropped.map_or("-".into(), |d| d.to_string())),
+    );
     for (i, name) in STAGES.into_iter().enumerate() {
         row(format!("{name}, ms, mean / p99"), &|s| two(s.stages[i]));
     }
+    row("write, ms, mean / p99".into(), &sent(|s| two(s.write)));
     row("bytes per frame, mean / max".into(), &|s| {
         format!("{:.0} / {:.0}", s.bytes[0], s.bytes[1])
     });
@@ -418,16 +513,21 @@ fn report(options: &Options, pixels: Option<(usize, usize)>, runs: &[Run]) -> St
     lines.extend(
         [
             "",
-            "Frame time runs from the start of the fire step to the end of the write. A send is a",
-            "finished write: the terminal took the bytes, which says nothing of when it drew them.",
-            "Jitter is how far the intervals between sends stray from the cap, or uncapped from",
-            "their mean. CPU is ttfp's own user and system time over wall time.",
+            "Frame time runs from the start of the fire step to the end of the write, or headless",
+            "to the end of the encode. A send is a finished write: the terminal took the bytes,",
+            "which says nothing of when it drew them. Headless sends nothing. Jitter is how far",
+            "the intervals between sends stray from the cap, or uncapped from their mean. A",
+            "dropped frame is a slot of the cap with no send. CPU is ttfp's own user and system",
+            "time over wall time.",
+            "Every frame steps 1/30 s of fire at any frame rate, so runs compare across machines.",
+            "A normal run steps the time since its last frame: where it falls to 15 frames per",
+            "second, each frame steps twice the fire, and the solver work, measured here.",
             "",
         ]
         .map(String::from),
     );
     for (run, s) in runs.iter().zip(&stats) {
-        lines.push(json(options, &setup, pixels, run, s));
+        lines.push(json(options, &setup, run, s));
     }
     lines.join("\n") + "\n"
 }
@@ -440,13 +540,7 @@ fn name(run: &Run) -> String {
 }
 
 /// One run as one line of JSON, with all it takes to compare it with another.
-fn json(
-    options: &Options,
-    setup: &Setup,
-    pixels: Option<(usize, usize)>,
-    run: &Run,
-    s: &Stats,
-) -> String {
+fn json(options: &Options, setup: &Setup, run: &Run, s: &Stats) -> String {
     let text = |v: &str| {
         let mut out = String::from("\"");
         for c in v.chars() {
@@ -463,10 +557,9 @@ fn json(
         false => "null".into(),
     };
     let pixel = |axis: fn((usize, usize)) -> usize| {
-        pixels
-            .filter(|_| !options.headless)
-            .map_or("null".into(), |p| axis(p).to_string())
+        run.pixels.map_or("null".into(), |p| axis(p).to_string())
     };
+    let sent = |value: fn(&Sends) -> f64| s.sends.as_ref().map_or(f64::NAN, value);
     let p = &options.profile.params;
     let mut body = Vec::new();
     let mut field = |key: &str, value: String| body.push(format!("\"{key}\":{value}"));
@@ -494,19 +587,25 @@ fn json(
     field("draft", number(p.draft.into()));
     field("chimney", number(p.chimney.into()));
     field("sparks", number(p.sparks.into()));
+    field("fire_s_per_frame", number(FRAME_SECONDS.into()));
     field("frames", run.frames.len().to_string());
-    field("sent_per_second", number(s.sent_per_second));
+    field("encoded_per_second", number(s.encoded_per_second));
+    field("sent_per_second", number(sent(|s| s.per_second)));
     for (name, value) in ["p50", "p95", "p99", "max"].iter().zip(s.frame) {
         field(&format!("frame_ms_{name}"), number(value));
     }
-    field("jitter_ms_mean", number(s.jitter[0]));
-    field("jitter_ms_p99", number(s.jitter[1]));
-    let dropped = s.dropped.map_or("null".into(), |d| d.to_string());
-    field("dropped", dropped);
+    field("interval_ms_p99", number(sent(|s| s.interval[0])));
+    field("interval_ms_max", number(sent(|s| s.interval[1])));
+    field("jitter_ms_mean", number(sent(|s| s.jitter[0])));
+    field("jitter_ms_p99", number(sent(|s| s.jitter[1])));
+    let dropped = s.sends.as_ref().and_then(|s| s.dropped);
+    field("dropped", dropped.map_or("null".into(), |d| d.to_string()));
     for (name, [mean, p99]) in STAGES.iter().zip(s.stages) {
         field(&format!("{name}_ms_mean"), number(mean));
         field(&format!("{name}_ms_p99"), number(p99));
     }
+    field("write_ms_mean", number(sent(|s| s.write[0])));
+    field("write_ms_p99", number(sent(|s| s.write[1])));
     field("bytes_mean", number(s.bytes[0]));
     field("bytes_max", number(s.bytes[1]));
     field("cpu_user_s", number(run.cpu.user.as_secs_f64()));
@@ -651,16 +750,19 @@ fn processor() -> Option<String> {
 mod tests {
     use super::*;
 
-    /// Frames that each come a little late add up to the slots of the cap they miss.
-    #[test]
-    fn late_frames_are_dropped_frames() {
+    /// The sends of a run at a cap of 30, at these milliseconds.
+    fn sends_at(ms: impl IntoIterator<Item = u64>) -> Sends {
         let start = Instant::now();
-        let at = |ms: u64| Sample {
-            stages: [Duration::ZERO; 4],
-            sent: start + Duration::from_millis(ms),
-            bytes: 0,
-        };
-        let run = |frames: Vec<Sample>| Run {
+        let frames = ms
+            .into_iter()
+            .map(|ms| Sample {
+                stages: [Duration::ZERO; 3],
+                encoded: start + Duration::from_millis(ms),
+                sent: Some(start + Duration::from_millis(ms)),
+                bytes: 0,
+            })
+            .collect();
+        let run = Run {
             cap: Some(30),
             frames,
             cpu: Cpu {
@@ -669,17 +771,38 @@ mod tests {
             },
             wall: Duration::from_secs(1),
             cells: (1, 1),
+            pixels: None,
             grid: (1, 1),
             resized: false,
         };
-        let steady = stats(&run((0..31).map(|n| at(n * 100 / 3)).collect()));
+        stats(&run).sends.unwrap()
+    }
+
+    /// Frames that each come a little late add up to the slots of the cap they miss.
+    #[test]
+    fn late_frames_are_dropped_frames() {
+        let steady = sends_at((0..31).map(|n| n * 100 / 3));
         assert_eq!(steady.dropped, Some(0));
-        let slow = stats(&run((0..31).map(|n| at(n * 40)).collect()));
+        assert!(
+            (steady.per_second - 30.0).abs() < 0.01,
+            "{}",
+            steady.per_second
+        );
+        let slow = sends_at((0..31).map(|n| n * 40));
         assert_eq!(slow.dropped, Some(6), "30 frames over 1.2 s at a cap of 30");
-        let gap = stats(&run((0..31)
-            .map(|n| at(n * 100 / 3 + 100 * (n / 20)))
-            .collect()));
+        assert!((slow.per_second - 25.0).abs() < 0.01, "{}", slow.per_second);
+        let gap = sends_at((0..31).map(|n| n * 100 / 3 + 100 * (n / 20)));
         assert_eq!(gap.dropped, Some(3), "one gap of 0.1 s");
+        assert_eq!(gap.interval[1], 133.0, "the gap is the longest interval");
+    }
+
+    /// Sends that come close together after a stall do not make up for the slot it left
+    /// empty.
+    #[test]
+    fn a_stall_is_a_dropped_frame_after_close_sends() {
+        let stall = sends_at([10, 80, 84, 120]);
+        assert_eq!(stall.dropped, Some(1));
+        assert_eq!(stall.interval[1], 70.0);
     }
 
     #[test]
@@ -691,7 +814,7 @@ mod tests {
     }
 
     /// A headless benchmark measures every frame of both runs and gives each run one
-    /// line of JSON, and the run at the cap sends at about the cap.
+    /// line of JSON, with no numbers for the sends it does not make.
     #[test]
     fn headless_run_reports_both_runs() {
         let options = Options {
@@ -711,16 +834,17 @@ mod tests {
         for line in &lines {
             assert!(line.contains("\"columns\":40,\"rows\":12,"), "{line}");
             assert!(line.contains("\"frames\":20,"), "{line}");
+            assert!(!line.contains("\"encoded_per_second\":null"), "{line}");
+            for key in [
+                "sent_per_second",
+                "interval_ms_max",
+                "dropped",
+                "write_ms_mean",
+            ] {
+                assert!(line.contains(&format!("\"{key}\":null")), "{key}: {line}");
+            }
         }
-        let rate: f64 = lines[0]
-            .split("\"sent_per_second\":")
-            .nth(1)
-            .and_then(|rest| rest.split(',').next())
-            .and_then(|v| v.parse().ok())
-            .unwrap();
-        assert!(
-            (20.0..=31.0).contains(&rate),
-            "{rate} sends a second at a cap of 30"
-        );
+        assert!(report.contains("frames encoded per second"), "{report}");
+        assert!(!report.contains("frames sent per second"), "{report}");
     }
 }
