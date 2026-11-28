@@ -1,9 +1,9 @@
 //! Pressure projection: removes the part of the flow that would compress the air,
 //! by multigrid V-cycles on a cell-centered Poisson problem.
 //!
-//! Every face carries a weight, 1 where air passes and 0 at a wall. The floor is a
-//! wall, the sides and the top are open to still air at ambient pressure. Obstacles
-//! close more faces without changing the solver.
+//! Every face carries a weight, 1 where air passes and 0 at a wall. An open face at
+//! the edge of the grid opens onto still air at ambient pressure. Obstacles close
+//! more faces without changing the solver.
 //!
 //! The picture is a slice through a fire of some depth, open to the room in front and
 //! behind. Where the pressure in the slice drops, air flows in from there, in
@@ -311,20 +311,6 @@ impl Pressure {
             }
         }
         fine.clear_ghosts();
-    }
-
-    /// Air that the last projection drew in from in front and behind into each cell,
-    /// per volume and second: the drop in pressure times the leak. Air pushed out is
-    /// negative.
-    pub(crate) fn drawn(&self, out: &mut [f32], h: f32) {
-        let fine = &self.levels[0];
-        for (j, row) in out.chunks_exact_mut(fine.nx).enumerate() {
-            for (i, drawn) in row.iter_mut().enumerate() {
-                let k = fine.at(i, j);
-                let open = if fine.diag[k] > 0.0 { 1.0 } else { 0.0 };
-                *drawn = -open * fine.leak * fine.q[k] / h;
-            }
-        }
     }
 
     /// Largest divergence the last projection left, m/s.

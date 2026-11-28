@@ -212,15 +212,24 @@ fn the_fire_grows_into_a_wider_spread() {
     );
 }
 
-/// Pixels of flame that went dark from one frame to the next. A spark leaves its
-/// pixels as it flies, so the fires measured with this throw none.
-fn cut(before: &Frame, after: &Frame) -> usize {
-    before
-        .pixels()
-        .iter()
-        .zip(after.pixels())
-        .filter(|(b, a)| b.iter().max() > Some(&150) && a.iter().max() < Some(&20))
-        .count()
+/// Pixels of flame that went dark from one frame to the next, and the pixels of
+/// flame there were. A spark leaves its pixels as it flies, so the fires measured
+/// with this throw none.
+fn cut(before: &Frame, after: &Frame) -> (usize, usize) {
+    let lit = |p: &[u8; 3]| p.iter().max() > Some(&150);
+    let pairs = before.pixels().iter().zip(after.pixels());
+    let gone = pairs.filter(|(b, a)| lit(b) && a.iter().max() < Some(&20));
+    (
+        gone.count(),
+        before.pixels().iter().filter(|p| lit(p)).count(),
+    )
+}
+
+/// Whether a flame went dark from one frame to the next. Where a tongue pinches off,
+/// a few pixels at its neck go dark at once. A flame cut short takes far more.
+fn cuts_a_flame(before: &Frame, after: &Frame) -> bool {
+    let (gone, lit) = cut(before, after);
+    100 * gone > lit
 }
 
 #[test]
@@ -245,9 +254,8 @@ fn new_wood_does_not_cut_a_flame() {
         let before = frame.clone();
         fire.step(FRAME, &wider);
         fire.render(&mut frame);
-        assert_eq!(
-            cut(&before, &frame),
-            0,
+        assert!(
+            !cuts_a_flame(&before, &frame),
             "pixels of flame gone dark in one frame"
         );
     }
@@ -275,9 +283,8 @@ fn dropped_wood_does_not_cut_a_flame() {
         let before = frame.clone();
         fire.step(FRAME, &narrower);
         fire.render(&mut frame);
-        assert_eq!(
-            cut(&before, &frame),
-            0,
+        assert!(
+            !cuts_a_flame(&before, &frame),
             "pixels of flame gone dark in one frame"
         );
     }
@@ -327,9 +334,8 @@ fn spread_changes_mid_fade_do_not_jump() {
                 let before = frame.clone();
                 fire.step(FRAME, &at(second));
                 fire.render(&mut frame);
-                assert_eq!(
-                    cut(&before, &frame),
-                    0,
+                assert!(
+                    !cuts_a_flame(&before, &frame),
                     "{first} then {second}: pixels of flame gone dark in one frame"
                 );
             }
@@ -337,12 +343,12 @@ fn spread_changes_mid_fade_do_not_jump() {
     }
 }
 
-/// How far the light of the flames in the outer half of the fire, above their roots,
-/// lies from the middle, weighted by that light, as a share of the fire's reach, over
-/// `seconds` of a fire at `params`. Flames that lean in bring it closer.
-fn outer_flame_reach(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
+/// How far the flames in the outer half of the fire lean toward the middle, in
+/// degrees: the direction of their gas's motion, weighted by its light, above their
+/// roots, over `seconds` of a fire at `params`.
+fn outer_flame_lean(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
     let (reach, bed) = fire.extent();
-    let (mut far, mut light) = (0.0, 0.0);
+    let (mut inward, mut rise) = (0.0, 0.0);
     for _ in 0..(seconds / 0.1).round() as usize {
         burn(fire, 0.1, params);
         for i in 0..80 {
@@ -351,34 +357,34 @@ fn outer_flame_reach(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
                 continue;
             }
             for j in 0..20 {
-                let gas = fire.gas(x, bed.end + 0.1 + 0.02 * j as f32);
-                far += x.abs() * gas.light;
-                light += gas.light;
+                let gas = fire.gas(x, bed.end + 0.05 + 0.02 * j as f32);
+                inward -= x.signum() * gas.drift * gas.light;
+                rise += gas.rise * gas.light;
             }
         }
     }
-    far / (reach * light.max(1e-9))
+    f32::atan2(inward, rise).to_degrees()
 }
 
 /// A narrow chimney gathers the flames toward the middle, and a throat as wide as
 /// the hearth lets them stand where they burn.
 #[test]
 fn a_narrow_chimney_gathers_the_flames() {
-    let reach = |chimney: f32| {
+    let lean = |chimney: f32| {
         let params = Params {
-            spread: 1.0,
             chimney,
+            sparks: 0.0,
             ..Params::default()
         };
         let mut fire = Fire::new(4);
         fire.render(&mut Frame::new(160, 60));
         burn(&mut fire, 2.0, &params);
-        outer_flame_reach(&mut fire, 3.0, &params)
+        outer_flame_lean(&mut fire, 4.0, &params)
     };
-    let (narrow, wide) = (reach(0.0), reach(1.0));
+    let (narrow, wide) = (lean(0.0), lean(1.0));
     assert!(
-        wide > narrow + 0.03,
-        "the flames' light lies {narrow} of the reach from the middle at chimney 0, {wide} at 1"
+        narrow > wide + 10.0 && wide < 15.0,
+        "the outer flames lean in by {narrow} degrees at chimney 0, {wide} at 1"
     );
 }
 
@@ -437,9 +443,8 @@ fn a_chimney_change_does_not_cut_a_flame() {
             let before = frame.clone();
             fire.step(FRAME, &at(to));
             fire.render(&mut frame);
-            assert_eq!(
-                cut(&before, &frame),
-                0,
+            assert!(
+                !cuts_a_flame(&before, &frame),
                 "{from} then {to}: pixels of flame gone dark in one frame"
             );
         }

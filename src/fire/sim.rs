@@ -72,7 +72,7 @@ const DIFFUSIVITY: f32 = 2e-4;
 const EXPANSION: f32 = 0.5;
 /// Depth of the fire from front to back, meters. Air reaches it from the room in
 /// front and behind as well as from the sides.
-const DEPTH: f32 = 0.25;
+pub(crate) const DEPTH: f32 = 0.25;
 /// Mean speed at which the chimney draws the gas up out of the top of the picture,
 /// m/s: the strong end of the pull of a hearth's chimney. Much more, and the steady
 /// stream calms the puffing of the flames.
@@ -83,14 +83,6 @@ const NARROWEST: f32 = 0.1;
 const DRAFT_EASE: f32 = 1.0;
 /// V-cycles that solve the draft from nothing, to within 0.1 mm/s.
 const DRAFT_CYCLES: usize = 10;
-/// At a throat as wide as the hearth, the chimney's stream brings the fire this many
-/// times the air that its broad suction draws in from in front and behind by
-/// itself, see `Sim::feed`.
-const FRONT_DRAW: f32 = 8.0;
-/// The stream follows the fire's suction averaged over about this far to either
-/// side, meters, and this long, seconds.
-const FRONT_SPAN: f32 = 0.2;
-const FRONT_TIME: f32 = 0.25;
 
 pub(crate) struct Sim {
     pub(crate) nx: usize,
@@ -125,6 +117,9 @@ pub(crate) struct Sim {
     /// Stream function of the stirring of restless air, at the cell corners,
     /// (nx + 1) by (ny + 1), in m²/s². Its curl is the force, so it adds no divergence.
     pub(crate) eddies: Vec<f32>,
+    /// How much of its usual air from in front and behind each cell of gas mixes in
+    /// now, as the fire puffs across its depth.
+    pub(crate) pinch: Vec<f32>,
     /// Volume the gas gains per volume per second: released by the bed, and
     /// expanded by the heat of burning.
     swell: Vec<f32>,
@@ -137,9 +132,6 @@ pub(crate) struct Sim {
     drawing: [Vec<f32>; 2],
     chimney: f32,
     easing: f32,
-    /// Room air that the chimney's stream brings into each cell from in front, per
-    /// volume and second.
-    front: Vec<f32>,
     /// The draft and the gas's own flow together, laid out like `u` and `v`.
     moving: [Vec<f32>; 2],
     scratch_u: Vec<f32>,
@@ -152,7 +144,14 @@ impl Sim {
     /// `chimney` asks.
     pub(crate) fn new(nx: usize, ny: usize, h: f32, chimney: f32) -> Self {
         let cells = nx * ny;
-        let open_u = vec![1.0; (nx + 1) * ny];
+        // The frame is a window onto a hearth that goes on past it, so the sides of
+        // the grid are walls: the fire beyond them draws its own air from in front
+        // and behind, and none comes along the bed from there.
+        let mut open_u = vec![1.0; (nx + 1) * ny];
+        for row in open_u.chunks_exact_mut(nx + 1) {
+            row[0] = 0.0;
+            row[nx] = 0.0;
+        }
         let mut open_v = vec![0.0; nx * (ny + 1)];
         open_v[nx..ny * nx].fill(1.0);
         open_v[ny * nx..][throat(nx, chimney)].fill(1.0);
@@ -175,13 +174,13 @@ impl Sim {
             release: vec![0.0; cells],
             embers: vec![0.0; cells],
             eddies: vec![0.0; (nx + 1) * (ny + 1)],
+            pinch: vec![1.0; cells],
             swell: vec![0.0; cells],
             pressure,
             draft: faces(),
             drawing: faces(),
             chimney,
             easing: 0.0,
-            front: vec![0.0; cells],
             moving: faces(),
             scratch_u: vec![0.0; (nx + 1) * ny],
             scratch_v: vec![0.0; nx * (ny + 1)],
@@ -219,7 +218,6 @@ impl Sim {
                 next.fuel[k] = taps.of(&self.fuel);
                 next.soot[k] = taps.of(&self.soot);
                 next.burn[k] = taps.of(&self.burn);
-                next.front[k] = taps.of(&self.front);
             }
         }
         next
@@ -235,16 +233,15 @@ impl Sim {
     }
 
     /// Makes the marked cells solid: no air passes their faces and no gas stays in
-    /// them. Air cut off from the open edges by solids counts as solid too, as
-    /// nothing could flow into or out of it.
+    /// them. Air cut off from the sides and the top by solids counts as solid too.
     pub(crate) fn set_solid(&mut self, solid: &[bool]) {
         let (nx, ny) = (self.nx, self.ny);
         let sealed = sealed(nx, ny, solid);
         let open = |i: usize, j: usize| if sealed[j * nx + i] { 0.0 } else { 1.0 };
         for j in 0..ny {
             for i in 0..=nx {
-                let west = if i > 0 { open(i - 1, j) } else { 1.0 };
-                let east = if i < nx { open(i, j) } else { 1.0 };
+                let west = if i > 0 { open(i - 1, j) } else { 0.0 };
+                let east = if i < nx { open(i, j) } else { 0.0 };
                 self.open_u[j * (nx + 1) + i] = west * east;
             }
         }
@@ -327,13 +324,8 @@ impl Sim {
         let [mut u, mut v] = [vec![0.0; (nx + 1) * ny], vec![0.0; nx * (ny + 1)]];
         let width = throat.len();
         v[ny * nx..][throat].fill(DRAW * nx as f32 / width as f32);
-        // The draft passes no wall and no log: the hearth's walls at the sides, and
-        // the top of the picture but for the throat, whose flow is set above.
-        let mut open_u = self.open_u.clone();
-        for row in open_u.chunks_exact_mut(nx + 1) {
-            row[0] = 0.0;
-            row[nx] = 0.0;
-        }
+        // The draft passes no wall and no log, and leaves through the throat at the
+        // flow set above.
         let mut open_v = self.open_v.clone();
         open_v[ny * nx..].fill(0.0);
         // Room air comes in under the hot gas, so the lower the more of it, and none
@@ -347,8 +339,9 @@ impl Sim {
         }
         // The draft moves the air in front of the picture and behind it alike, so
         // none of it passes in or out there: no depth screens it.
-        let mut solver = Pressure::new(nx, ny, &open_u, &open_v, h, f32::INFINITY);
-        solver.project(&mut u, &mut v, &inflow, h, &open_u, &open_v, DRAFT_CYCLES);
+        let open_u = &self.open_u;
+        let mut solver = Pressure::new(nx, ny, open_u, &open_v, h, f32::INFINITY);
+        solver.project(&mut u, &mut v, &inflow, h, open_u, &open_v, DRAFT_CYCLES);
         [u, v]
     }
 
@@ -388,31 +381,6 @@ impl Sim {
             &self.open_v,
             pressure::CYCLES,
         );
-        self.feed();
-    }
-
-    /// The chimney draws its stream of room air in through the open front of the
-    /// hearth. A throat as wide as the hearth draws it evenly across the bed, so the
-    /// stream meets the fire's broad draw from in front. A narrow one draws it in near
-    /// the middle, and the outer flames pull their air along the bed from the sides,
-    /// which leans them in. So the stream adds to the air that the gas's pressure
-    /// exchanges with the room in front and behind, up to `FRONT_DRAW` times as much
-    /// at the widest throat. It follows only the broad, slow part of that exchange:
-    /// each tongue's quick eddies draw their air from close by, as they puff.
-    fn feed(&mut self) {
-        let nx = self.nx;
-        let [drawn, across, sum] = &mut self.scratch;
-        self.pressure.drawn(drawn, self.h);
-        let reach = (FRONT_SPAN / self.h).round().max(1.0) as usize;
-        for _ in 0..2 {
-            smear_across(drawn, across, nx, reach);
-            smear_down(across, drawn, &mut sum[..nx], nx, reach);
-        }
-        let pull = FRONT_DRAW * self.chimney;
-        let share = DT / FRONT_TIME;
-        for ((front, &drawn), &air) in self.front.iter_mut().zip(&*drawn).zip(&self.air) {
-            *front += share * (pull * drawn * air - *front);
-        }
     }
 
     fn dims(&self) -> Dims {
@@ -536,7 +504,7 @@ impl Sim {
         );
         let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
         let (release, embers, air) = (&self.release[..n], &self.embers[..n], &self.air[..n]);
-        let (speed, front) = (&self.scratch[0][..n], &self.front[..n]);
+        let (speed, pinch) = (&self.scratch[0][..n], &self.pinch[..n]);
         for k in 0..n {
             let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
 
@@ -556,14 +524,9 @@ impl Sim {
             let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
             th += heated;
             let plume = th / (th + PLUME_HEAT);
-            let entrained = ENTRAINMENT * speed[k];
-            // The chimney's stream adds its volume, and like all air from in front and
-            // behind, mixes in only as far as the gas's motion entrains it.
+            let entrained = ENTRAINMENT * speed[k] * pinch[k];
             swell[k] = air[k]
-                * (release[k]
-                    + EXPANSION * heated / (DT * (AMBIENT + th))
-                    + entrained * plume
-                    + front[k]);
+                * (release[k] + EXPANSION * heated / (DT * (AMBIENT + th)) + entrained * plume);
 
             let t = AMBIENT + th;
             let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
@@ -777,54 +740,15 @@ fn throat(nx: usize, chimney: f32) -> Range<usize> {
     first..nx - first
 }
 
-/// Averages each row of `width` values of `from` over the `reach` values to either
-/// side, or as many as there are, into `to`.
-fn smear_across(from: &[f32], to: &mut [f32], width: usize, reach: usize) {
-    for (from, to) in from.chunks_exact(width).zip(to.chunks_exact_mut(width)) {
-        let (mut sum, mut lo, mut hi) = (0.0, 0, 0);
-        for (i, to) in to.iter_mut().enumerate() {
-            while hi < (i + reach + 1).min(width) {
-                sum += from[hi];
-                hi += 1;
-            }
-            while lo < i.saturating_sub(reach) {
-                sum -= from[lo];
-                lo += 1;
-            }
-            *to = sum / (hi - lo) as f32;
-        }
-    }
-}
-
-/// Averages `from`, rows of `width` values, over the `reach` rows above and below,
-/// or as many as there are, into `to`, a whole row at a time. `sum` holds a row.
-fn smear_down(from: &[f32], to: &mut [f32], sum: &mut [f32], width: usize, reach: usize) {
-    let rows = from.len() / width;
-    let row = |j: usize| &from[j * width..(j + 1) * width];
-    sum.fill(0.0);
-    let (mut lo, mut hi) = (0, 0);
-    for (j, to) in to.chunks_exact_mut(width).enumerate() {
-        while hi < (j + reach + 1).min(rows) {
-            sum.iter_mut().zip(row(hi)).for_each(|(s, x)| *s += x);
-            hi += 1;
-        }
-        while lo < j.saturating_sub(reach) {
-            sum.iter_mut().zip(row(lo)).for_each(|(s, x)| *s -= x);
-            lo += 1;
-        }
-        let count = (hi - lo) as f32;
-        to.iter_mut().zip(&*sum).for_each(|(t, s)| *t = s / count);
-    }
-}
-
 fn smoothstep((lo, hi): (f32, f32), x: f32) -> f32 {
     let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
 
 /// The four grid points around a sample point and their bilinear weights. Beyond
-/// the open sides and top lies still air at room temperature, where every field is
-/// 0. Below the floor, fields keep their value at the floor.
+/// the sides and the top every field is 0: no air crosses the walls, and above the
+/// throat lies still air at room temperature. Below the floor, fields keep their
+/// value at the floor.
 #[derive(Clone, Copy)]
 struct Taps {
     k: [usize; 4],

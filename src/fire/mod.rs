@@ -250,6 +250,7 @@ impl Fire {
                 .fill_sources(&mut self.sim, &self.fuel, t, weather.release, reach);
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
+            self.life.fill_pinches(&mut self.sim, t);
             self.sim.step(&weather);
             // A gas flame has no char to throw. Sparks already in the air fly on.
             let sparks = match params.fuel {
