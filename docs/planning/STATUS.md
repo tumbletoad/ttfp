@@ -5,7 +5,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | Step | State | Pull request |
 |---|---|---|
 | 0. Repository, vision, plan, skeleton | done | first commit |
-| 1a. Terminal | in progress | |
+| 1a. Terminal | done | #4 |
 | 1b. Fire core | in progress | |
 | 1c. Research | done | #1, #2, #3 |
 | 2a. Scene | not started | |
