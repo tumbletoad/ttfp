@@ -22,7 +22,7 @@ use scene::{Scene, Source};
 use sim::{DT, Sim};
 
 /// Height of the hearth the frame shows, meters.
-const VIEW_HEIGHT: f32 = 0.8;
+pub const VIEW_HEIGHT: f32 = 0.8;
 /// Frame size the fire starts with, before the first call to `render`.
 const FIRST_FRAME: (usize, usize) = (120, 80);
 /// How fast the fire spreads along its bed or draws back, in spread per second.
@@ -53,6 +53,12 @@ pub struct Fire {
     hearth: u64,
     scene: Scene,
     sources: Vec<Source>,
+    /// The sources that fed the flow when the layout last changed, how far the fuel
+    /// has passed from them to `sources` since, 0 to 1, and the sources in between
+    /// that feed it now.
+    was: Vec<Source>,
+    handover: f32,
+    fuel: Vec<Source>,
     sim: Sim,
     renderer: Renderer,
     /// How restless the air was at the last step, which the embers breathe with.
@@ -84,6 +90,9 @@ impl Fire {
             hearth,
             scene: Scene::new(hearth, w, h, VIEW_HEIGHT, spread),
             sources: Vec::new(),
+            was: Vec::new(),
+            handover: 1.0,
+            fuel: Vec::new(),
             sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32),
             renderer: Renderer::new(),
             unrest: 0.0,
@@ -124,7 +133,7 @@ impl Fire {
             moved = true;
         }
         if moved {
-            self.settle(!resized);
+            self.settle(!resized && self.steps > 0);
         }
     }
 
@@ -133,6 +142,14 @@ impl Fire {
     fn settle(&mut self, gently: bool) {
         let sim = &mut self.sim;
         let (solid, mut sources) = self.scene.ground(sim.nx, sim.ny, sim.h);
+        // Gently, the fuel passes from the old layout's sources to the new ones, so no
+        // source starts or stops in one step.
+        self.was = if gently {
+            std::mem::take(&mut self.fuel)
+        } else {
+            Vec::new()
+        };
+        self.handover = if gently { 0.0 } else { 1.0 };
         self.laying.clear();
         self.laid_for = 0.0;
         if gently {
@@ -151,7 +168,11 @@ impl Fire {
             let fuel = Scene::new(self.hearth, w, h, VIEW_HEIGHT, self.aim);
             sources = fuel.ground(sim.nx, sim.ny, sim.h).1;
         }
-        sources.retain(|s| sim.air[s.cell] > 0.0);
+        // Laid at once, the fuel is the new sources from now on. A gentle change that
+        // follows hands over from these, which index the current grid.
+        if !gently {
+            blend(&[], &sources, 1.0, &sim.air, &mut self.fuel);
+        }
         self.sources = sources;
     }
 
@@ -176,8 +197,11 @@ impl Fire {
             let weather = self.life.weather(t, params);
             self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
             let reach = self.scene.reach(self.spread);
+            self.handover = (self.handover + DT / LAYING).min(1.0);
+            let air = &self.sim.air;
+            blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
             self.life
-                .fill_sources(&mut self.sim, &self.sources, t, weather.release, reach);
+                .fill_sources(&mut self.sim, &self.fuel, t, weather.release, reach);
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.sim.step(&weather);
@@ -209,6 +233,61 @@ impl Fire {
         self.renderer
             .render(&self.sim, &self.scene, &self.embers, frame);
     }
+
+    /// How far from the middle the fire burns now, meters, and the height of the top
+    /// of the bed of embers above the floor. For measuring the fire.
+    pub fn extent(&self) -> (f32, f32) {
+        (self.scene.reach(self.spread), scene::BED_TOP)
+    }
+
+    /// The gas `x` meters from the middle and `y` meters above the floor of the
+    /// hearth. For measuring the fire.
+    pub fn gas(&self, x: f32, y: f32) -> Gas {
+        let (heat, rise, soot) = self.sim.sample(x, y);
+        Gas {
+            temperature: sim::AMBIENT + heat,
+            rise,
+            light: self.renderer.flame_light(heat, soot),
+        }
+    }
+}
+
+/// The gas at one point of the fire.
+pub struct Gas {
+    /// Kelvin.
+    pub temperature: f32,
+    /// Upward speed, meters per second.
+    pub rise: f32,
+    /// Luminance of the flame's own light after exposure, before the glow and the
+    /// tone curve: 1 shows as display white.
+    pub light: f32,
+}
+
+/// The sources `f` of the way from `was` to `now`, cell by cell, in the cells of air.
+/// Both list their cells in order.
+fn blend(was: &[Source], now: &[Source], f: f32, air: &[f32], out: &mut Vec<Source>) {
+    out.clear();
+    let (mut a, mut b) = (was.iter().peekable(), now.iter().peekable());
+    loop {
+        let (old, new) = match (a.peek(), b.peek()) {
+            (None, None) => break,
+            (Some(o), Some(n)) if o.cell == n.cell => (a.next(), b.next()),
+            (Some(o), Some(n)) if o.cell < n.cell => (a.next(), None),
+            (Some(_), None) => (a.next(), None),
+            _ => (None, b.next()),
+        };
+        let mix = |pick: fn(&Source) -> f32| {
+            (1.0 - f) * old.map_or(0.0, pick) + f * new.map_or(0.0, pick)
+        };
+        let s = Source {
+            gas: mix(|s| s.gas),
+            heat: mix(|s| s.heat),
+            ..*new.or(old).unwrap()
+        };
+        if air[s.cell] > 0.0 {
+            out.push(s);
+        }
+    }
 }
 
 /// The simulation grid for a frame: square cells, about the frame's aspect, as fine
@@ -228,6 +307,39 @@ fn grid_for(width: usize, height: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The flame in the cells new wood will fill dies down before the wood enters
+    /// the flow, so the wood does not cut it off. Fed by its neighbors, that flame
+    /// grows over the second without the quench.
+    #[test]
+    fn new_wood_puts_out_the_flame_where_it_will_lie() {
+        let held = Params {
+            spread: 0.6,
+            ..Params::default()
+        };
+        let wider = Params {
+            spread: 0.7,
+            ..held
+        };
+        let mut fire = Fire::new(3);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..180 {
+            fire.step(1.0 / 30.0, &held);
+        }
+        fire.step(1.0 / 30.0, &wider);
+        let cells = fire.laying.clone();
+        let heat = |fire: &Fire| cells.iter().map(|&k| fire.sim.heat[k]).sum::<f32>();
+        let at_laying = heat(&fire);
+        while fire.laid_for < LAYING - 2.0 * DT {
+            fire.step(1.0 / 30.0, &wider);
+        }
+        let at_entry = heat(&fire);
+        assert!(at_laying > 0.0, "no flame where the new wood lies");
+        assert!(
+            at_entry < at_laying,
+            "the flame grew where the wood enters the flow"
+        );
+    }
 
     /// Over a long burn at the corners of the controls, every field stays a real
     /// number in its physical range, and the flow neither gains nor loses volume
@@ -261,6 +373,34 @@ mod tests {
                 );
                 assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
             }
+        }
+    }
+
+    /// On the finest grid the solver allows, in the most restless air, the flow stays
+    /// within the speeds a fire reaches.
+    #[test]
+    fn the_finest_grid_stays_bounded() {
+        let params = Params {
+            draft: 1.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(1);
+        fire.render(&mut Frame::new(320, 200));
+        assert_eq!(
+            fire.sim.nx * fire.sim.ny,
+            240 * 160,
+            "the grid is at its cap"
+        );
+        for _ in 0..16 {
+            for _ in 0..15 {
+                fire.step(1.0 / 30.0, &params);
+            }
+            // `f32::max` passes over a NaN, so the bound is checked on every speed.
+            let fastest = fire.sim.velocities().fold(0.0, |m: f32, v| m.max(v.abs()));
+            assert!(
+                fire.sim.velocities().all(|v| v.abs() < 30.0),
+                "{fastest} m/s, or not a number"
+            );
         }
     }
 }

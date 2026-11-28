@@ -21,9 +21,12 @@ pub(crate) const AMBIENT: f32 = 300.0;
 const MAX_HEAT: f32 = MAX_TEMP - AMBIENT - 1.0;
 
 const GRAVITY: f32 = 9.81;
-/// Strength of vorticity confinement in fully restless air, per second. It returns
-/// the small eddies that the grid smooths away.
-const CONFINEMENT: f32 = 30.0;
+/// Strength of vorticity confinement, per second. It returns the small eddies that
+/// the grid smooths away in the hot gas, where they show. It makes up for the grid,
+/// not for the room, so the draft leaves it alone: much stronger, and it would spin
+/// up the grid's own noise faster than the grid damps it. In the slow, cold air
+/// around the fire the grid damps too little to hold it at all.
+const CONFINEMENT: f32 = 8.0;
 /// How fast the air of a row takes on the sideways speed of the room, per second.
 const WIND_PULL: f32 = 1.5;
 /// Drag on all motion, per second. Flames rise through the window in well under a
@@ -47,16 +50,16 @@ const SOOTING: (f32, f32) = (1100.0, 1500.0);
 const SOOT_RATE: f32 = 3.0;
 /// Soot burns away where it is this hot, kelvin, at this rate per second, as long
 /// as the fuel around it no longer takes all the air.
-const SOOT_BURNING: (f32, f32) = (1200.0, 1600.0);
-const SOOT_BURN_RATE: f32 = 4.0;
+const SOOT_BURNING: (f32, f32) = (1100.0, 1450.0);
+const SOOT_BURN_RATE: f32 = 6.0;
 /// Glowing soot sheds heat as light, kelvin per second at 1000 K per unit soot.
 const RADIATION: f32 = 1500.0;
-/// Air from in front and behind mixes into the hot gas, per volume and second: a
-/// plume entrains through its faces at about a tenth of its rising speed of some
-/// 3 m/s, over a bed about 0.2 m deep. The air dilutes the gas and adds its volume.
-/// Without the volume every plume would draw all its air from the sides, and the
-/// sides would pull neighboring flames into one.
-const DILUTION: f32 = 3.0;
+/// Air from in front and behind mixes into the moving gas, per volume and second
+/// for each m/s of its speed: a plume entrains through its faces at about a tenth of
+/// its speed, over a bed about 0.2 m deep. The air dilutes the gas and adds its
+/// volume. Without the volume every plume would draw all its air from the sides, and
+/// the sides would pull neighboring flames into one.
+const ENTRAINMENT: f32 = 1.5;
 /// Gas this much hotter than the room is half hot gas and half room air, kelvin.
 const PLUME_HEAT: f32 = 100.0;
 /// Heat, fuel, and soot diffuse through hot gas at about this rate, m²/s: the thermal
@@ -66,6 +69,9 @@ const DIFFUSIVITY: f32 = 2e-4;
 /// Share of the expansion of heated gas that shows in the plane of the picture. The
 /// rest swells the flame toward and away from the viewer.
 const EXPANSION: f32 = 0.5;
+/// Depth of the fire from front to back, meters. Air reaches it from the room in
+/// front and behind as well as from the sides.
+const DEPTH: f32 = 0.25;
 
 pub(crate) struct Sim {
     pub(crate) nx: usize,
@@ -115,7 +121,7 @@ impl Sim {
         let open_u = vec![1.0; (nx + 1) * ny];
         let mut open_v = vec![1.0; nx * (ny + 1)];
         open_v[..nx].fill(0.0);
-        let pressure = Pressure::new(nx, ny, &open_u, &open_v);
+        let pressure = Pressure::new(nx, ny, &open_u, &open_v, h, DEPTH);
         Self {
             nx,
             ny,
@@ -236,7 +242,7 @@ impl Sim {
         }
         self.release.fill(0.0);
         self.embers.fill(0.0);
-        self.pressure = Pressure::new(nx, ny, &self.open_u, &self.open_v);
+        self.pressure = Pressure::new(nx, ny, &self.open_u, &self.open_v, self.h, DEPTH);
     }
 
     pub(crate) fn step(&mut self, weather: &Weather) {
@@ -244,7 +250,7 @@ impl Sim {
         self.diffuse();
         self.react();
         self.lift();
-        self.confine(CONFINEMENT * weather.unrest);
+        self.confine(CONFINEMENT);
         self.blow(weather.wind);
         let keep = 1.0 - DRAG * DT;
         for x in self.u.iter_mut().chain(self.v.iter_mut()) {
@@ -363,7 +369,15 @@ impl Sim {
 
     /// Gas leaves the bed, ignites, burns, makes soot, glows, and cools.
     fn react(&mut self) {
-        let dilution = 1.0 - DILUTION * DT;
+        let (nx, ny) = (self.nx, self.ny);
+        let speed = &mut self.scratch[0];
+        for j in 0..ny {
+            for i in 0..nx {
+                let u = 0.5 * (self.u[j * (nx + 1) + i] + self.u[j * (nx + 1) + i + 1]);
+                let v = 0.5 * (self.v[j * nx + i] + self.v[(j + 1) * nx + i]);
+                speed[j * nx + i] = (u * u + v * v).sqrt();
+            }
+        }
         let n = self.heat.len();
         let (heat, fuel, soot) = (
             &mut self.heat[..n],
@@ -372,13 +386,14 @@ impl Sim {
         );
         let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
         let (release, embers, air) = (&self.release[..n], &self.embers[..n], &self.air[..n]);
+        let speed = &self.scratch[0][..n];
         for k in 0..n {
             let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
 
             // Gas from the wood, and the embers' heat. Neither cools a flame that
             // already burns: seen from the front, the burning sheath hides the
-            // fresh gas inside it.
-            let fresh = (release[k] * DT).min(1.0);
+            // fresh gas inside it. A cell full of fresh gas takes no more.
+            let fresh = release[k] * DT / (1.0 + release[k] * DT);
             f += fresh * (1.0 - f);
             s -= fresh * s;
             th += fresh * (GAS_HEAT - th).max(0.0);
@@ -391,8 +406,9 @@ impl Sim {
             let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
             th += heated;
             let plume = th / (th + PLUME_HEAT);
+            let entrained = ENTRAINMENT * speed[k];
             swell[k] = air[k]
-                * (release[k] + EXPANSION * heated / (DT * (AMBIENT + th)) + DILUTION * plume);
+                * (release[k] + EXPANSION * heated / (DT * (AMBIENT + th)) + entrained * plume);
 
             let t = AMBIENT + th;
             let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
@@ -403,7 +419,7 @@ impl Sim {
             let glow = (t * 1e-3) * (t * 1e-3);
             th -= RADIATION * DT * s * (glow * glow - 0.0081);
 
-            let keep = dilution * air[k];
+            let keep = (1.0 - (entrained * DT).min(0.5)) * air[k];
             heat[k] = (th * keep).clamp(0.0, MAX_HEAT);
             fuel[k] = (f * keep).clamp(0.0, 1.0);
             soot[k] = (s * keep).clamp(0.0, 1.0);
@@ -411,8 +427,10 @@ impl Sim {
         }
     }
 
-    /// Hot gas is lighter than the air around it and rises. Its lift per unit mass is
-    /// gravity times its share of missing density, (T - T_room) / T.
+    /// Hot gas is lighter than the air around it and rises. The lift on a volume is
+    /// gravity times the density it lacks, and the hot gas it lifts weighs T_room / T
+    /// of room air, so it accelerates at gravity times (T - T_room) / T_room. Flames
+    /// then rise and puff at the speeds and rates measured on real fires.
     fn lift(&mut self) {
         let (nx, ny) = (self.nx, self.ny);
         let accel = DT * GRAVITY;
@@ -423,12 +441,13 @@ impl Sim {
             let v = &mut self.v[j * nx..(j + 1) * nx];
             for i in 0..nx {
                 let th = 0.5 * (below[i] + above[i]);
-                v[i] += accel * th / (th + AMBIENT);
+                v[i] += accel * th / AMBIENT;
             }
         }
     }
 
-    /// Vorticity confinement: spins up existing eddies to make up for numerical damping.
+    /// Vorticity confinement: spins up the eddies of the hot gas to make up for
+    /// numerical damping.
     fn confine(&mut self, strength: f32) {
         let (nx, ny, h) = (self.nx, self.ny, self.h);
         let [cu, cv, curl] = &mut self.scratch;
@@ -458,8 +477,9 @@ impl Sim {
                 let gx = curl[k + 1].abs() - curl[k - 1].abs();
                 let gy = curl[k + nx].abs() - curl[k - nx].abs();
                 let len = (gx * gx + gy * gy).sqrt() + 1e-6;
-                fx[k] = gain * gy / len * curl[k];
-                fy[k] = -gain * gx / len * curl[k];
+                let hot = self.heat[k] / (self.heat[k] + PLUME_HEAT);
+                fx[k] = hot * gain * gy / len * curl[k];
+                fy[k] = -hot * gain * gx / len * curl[k];
             }
         }
         for j in 0..ny {
@@ -510,6 +530,15 @@ impl Sim {
                 *u += push;
             }
         }
+    }
+
+    /// Temperature rise, upward speed and soot at a point `x` meters from the middle
+    /// and `y` meters above the floor.
+    pub(crate) fn sample(&self, x: f32, y: f32) -> (f32, f32, f32) {
+        let d = self.dims();
+        let (x, y) = (x / self.h + 0.5 * self.nx as f32, y / self.h);
+        let taps = d.cell(x, y);
+        (taps.of(&self.heat), d.v(&self.v, x, y), taps.of(&self.soot))
     }
 
     #[cfg(test)]
