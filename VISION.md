@@ -10,7 +10,7 @@ It is made for a cold evening and for the Christmas days. A terminal window in t
 
 ## What you see
 
-A dark hearth. Charred logs lie across a wide bed of embers at the bottom of the window. Flames rise from many places along the bed: the gaps between the logs, the log ends, and the hottest embers. Together they spread across most of the window's width. There is no single central flame. Above the flames there is darkness, and now and then a spark.
+A dark hearth that fills the window from edge to edge, with no border around it. Charred logs lie across a bed of embers along the bottom of the window. Flames rise from many places along the bed: the gaps between the logs, the log ends, and the hottest embers. By default they span the window's full width, also on an ultrawide screen. There is no single central flame. In front of the bed the hearth floor runs toward you, down to the bottom edge, and catches the glow less and less the farther it lies from the fire. Above the flames the light fades into the dark, and sparks rise through it.
 
 **The flames.** Each source burns as its own group of tongues. Neighbouring tongues lean together, merge for a moment, and part again, and the sources take turns being the tallest. They are brightest low down, where they leave the wood, in a yellow that is almost white. Higher up they turn orange, then a deep red where they thin out. The tips tear off, drift up, and vanish. Flames are partly transparent. You see the logs and the dark through the thin parts. Close to the wood there is sometimes a thin blue edge.
 
@@ -18,9 +18,9 @@ A dark hearth. Charred logs lie across a wide bed of embers at the bottom of the
 
 **The logs.** They are black where they have charred, with a cracked surface and edges that glow. The flames light the logs from above. The logs are solid. Flames go around them, not through them.
 
-**The sparks.** There are few of them. A spark leaves the fire fast, curves with the moving air, cools from yellow to red, and goes out. Now and then a log pops and throws a handful at once.
+**The sparks.** A few at a time, they keep rising from the fire, and they are a pleasure to follow with the eye. A spark leaves the fire fast, rides and curls with the moving air, flickers as it tumbles, cools from yellow-white through orange to a deep red, and goes out. Some climb high, most die young. Now and then a log pops and throws a handful at once.
 
-**The light.** The fire is the only source of light. It lights the logs, the hearth floor, and faintly the back wall, and that light moves with the flames. Everything else is black. The fire looks bright because its surroundings are dark, so the darkness is part of the picture and stays.
+**The light.** The fire is the only source of light. It lights the logs, the hearth floor, and faintly the back wall, and that light moves with the flames. It falls off with distance from the fire, without a hard edge anywhere, into darkness where it no longer reaches. The fire looks bright because its surroundings are dark, so that darkness is part of the picture and stays. A black band or frame around the scene is not.
 
 **The smoke.** A faint warm haze above the flames, at the edge of what you notice. No gray clouds.
 
@@ -38,9 +38,11 @@ The motion is calm. This is a fire in a hearth, not an explosion and not a candl
 
 **Nothing but the fire.** No border, no title, no status line, no text. Help appears when you press a key and fades after a few seconds.
 
-**It fits any window.** The fire uses every character cell of the window and follows each resize at once. In a small pane it is a single flame on a few embers. In a full-screen window it is a wide hearth with more logs. The flames keep their natural proportions. A wider window gets a wider fire, never a stretched one.
+**It fits any window.** The fire uses every character cell of the window and follows each resize at once. In a small pane it is a single flame on a few embers. In a full-screen window it is a wide hearth with more logs, from the left edge to the right. The flames keep their natural proportions. A wider window gets a wider fire, never a stretched one.
 
-**A few controls that matter.** You can change how much fire there is, how wide it spreads, how restless the air is, how many sparks fly, and whether it burns wood or gas. Each control changes the physics, so every setting still looks like a real fire. The defaults are the fire most people want.
+**A few controls that matter.** You can change how much fire there is, how wide it spreads, how restless the air is, how wide the chimney draws, how many sparks fly, and whether it burns wood or gas. Each control changes the physics, so every setting still looks like a real fire. The defaults are the fire most people want. One key lights a fresh fire with new random settings across the full width.
+
+**An opening.** Every fresh fire, at start and after that key, opens like the first shot of a film. Over its first five seconds it grows from a smaller, lower fire to its settings, and from then on it stays at them.
 
 **Light on the machine.** One small file with nothing to install beside it. It starts at once and uses little of one processor core. A fireplace that makes the laptop fan spin has failed.
 

@@ -42,17 +42,20 @@ So the engineering goes into a cache-friendly solver, vectorizable inner loops, 
 
 ### Controls
 
-Five parameters, each one a physical input to the simulation. Flags set the start values and keys change them while the fire burns.
+Six parameters, each one a physical input to the simulation. Flags set the start values and keys change them while the fire burns.
 
 | Parameter | Meaning | Range |
 |---|---|---|
 | `intensity` | how much fuel burns: glowing embers to a roaring fire | 0 to 1 |
-| `spread` | how wide the bed of embers and logs is: a compact fire of one or two logs to a bed across nearly the full width | 0 to 1 |
+| `spread` | how wide the bed of embers and logs is: a compact fire of one or two logs to a bed across the window's full width, the default | 0 to 1 |
 | `draft` | how restless the air is: still room to gusty chimney | 0 to 1 |
+| `chimney` | how wide the opening is that draws the hot gas up: a narrow flue pulls the flames together toward the middle, a wide one lets each source rise on its own | 0 to 1 |
 | `sparks` | how many sparks fly | 0 to 1 |
 | `fuel` | wood logs or a gas burner | `wood`, `gas` |
 
 Technical flags: `--fps`, `--seed`, and a quality setting for the simulation grid.
+
+`r` lights a fresh fire: a new seed and random values for every parameter except `spread`, which stays at its full width. A fresh fire, at start or after `r`, opens over its first five seconds: the fire starts narrower and lower and grows into its `spread` and `intensity`, then holds them. The opening shapes the fire's inputs, not the settings, so the help shows the values the fire grows to.
 
 ### Verification
 
@@ -96,6 +99,9 @@ Steps in one group can run in parallel. A later group builds on the earlier ones
 - **2b. Sparks and slow life.** Sparks carried by the flow, log pops, and the slow drift of draft and fuel over minutes.
 - **2c. Controls.** Keys and flags for the four parameters, the gas burner, and the help overlay that fades.
 - **2d. CI.** Format, lint, test, and build on Windows, macOS, and Linux.
+- **2e. Framing.** The scene fills the window edge to edge: the bed at full spread spans the full width at any aspect ratio, the hearth floor glows toward the bottom edge and fades away from the fire, and no black band frames the picture.
+- **2f. Chimney.** The `chimney` parameter: the width of the flue that draws the hot gas, as a physical boundary of the flow, with its key and flag.
+- **2g. Restart and opening.** The `r` key with random settings, and the five-second opening of every fresh fire.
 
 ### Group 3: fidelity and efficiency
 
