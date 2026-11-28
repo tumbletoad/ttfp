@@ -31,7 +31,7 @@ Options:
   --then-spread X  change the spread to X after the warmup, to watch the fire
                    grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
-  --sparks X       how many sparks fly, 0 to 1  [default: 0.3]
+  --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
@@ -40,7 +40,7 @@ Options:
   -h, --help       show this help
 
 Files are named after the settings, for example
-160x90-s1-i0.6-w1-d0.3-k0.3-c0.8-0000.png. The time per frame for step plus
+160x90-s1-i0.6-w1-d0.3-k0.4-c0.8-0000.png. The time per frame for step plus
 render, without file writing, goes to stdout, and so do measurements of the fire
 over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far

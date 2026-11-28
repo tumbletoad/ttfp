@@ -570,7 +570,7 @@ mod tests {
         press(&mut controls, &[Key::Char('S')], t + Duration::from_secs(4));
         let help = text_at(&mut controls, t + Duration::from_secs(8)).expect("help stays");
         assert!(
-            help.contains("put the fire out") && help.contains("0.4"),
+            help.contains("put the fire out") && help.contains("0.5"),
             "{help}"
         );
     }
