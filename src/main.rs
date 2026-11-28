@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use ttfp::fire::Fire;
 use ttfp::frame::Frame;
-use ttfp::term::{self, Encoder, Terminal};
+use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Action, Controls};
 
@@ -74,14 +74,8 @@ fn run(options: &args::Options) -> io::Result<()> {
         terminal.wait(next, &mut keys)?;
         let now = Instant::now();
         for key in keys.drain(..) {
-            match controls::action(key) {
-                Some(Action::Quit) => return Ok(()),
-                Some(Action::Relight) => {
-                    controls.apply(Action::Relight, now);
-                    fire = Fire::new(controls.seed);
-                }
-                Some(action) => controls.apply(action, now),
-                None => {}
+            if press(key, &mut controls, &mut fire, now) {
+                return Ok(());
             }
         }
         if term::interrupted().is_some() {
@@ -108,5 +102,48 @@ fn run(options: &args::Options) -> io::Result<()> {
             return Ok(());
         }
         next = (next + period).max(Instant::now());
+    }
+}
+
+/// Acts on one key: `r` lights a fresh fire, which opens anew, and other keys change
+/// the controls. Says whether the key quits.
+fn press(key: Key, controls: &mut Controls, fire: &mut Fire, now: Instant) -> bool {
+    match controls::action(key) {
+        Some(Action::Quit) => return true,
+        Some(Action::Relight) => {
+            controls.apply(Action::Relight, now);
+            *fire = Fire::new(controls.seed);
+        }
+        Some(action) => controls.apply(action, now),
+        None => {}
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ttfp::fire::OPENING;
+    use ttfp::params::Params;
+
+    /// `r` puts out the burning fire and lights a fresh one from a new seed, which
+    /// opens again from the middle of its bed.
+    #[test]
+    fn r_lights_a_fresh_fire() {
+        let now = Instant::now();
+        let mut controls = Controls::new(Params::default(), 7);
+        let mut fire = Fire::new(controls.seed);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..(OPENING as usize + 1) * 30 {
+            fire.step(1.0 / 30.0, &controls.params);
+        }
+        let open = fire.extent().0;
+        assert!(!press(Key::Char('r'), &mut controls, &mut fire, now));
+        assert_ne!(controls.seed, 7, "the seed did not change");
+        let fresh = fire.extent().0;
+        assert!(
+            fresh < 0.5 * open,
+            "the fire burns {fresh} m from the middle after r, {open} m before"
+        );
     }
 }

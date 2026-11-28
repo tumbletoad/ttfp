@@ -99,6 +99,10 @@ pub struct Fire {
     blended: Vec<Surface>,
     steps: u64,
     pending: f32,
+    /// Seconds the caller has stepped the fire through since it was lit, all of them:
+    /// the opening runs on the viewer's clock, also when a slow frame rate leaves
+    /// the solver behind.
+    age: f32,
 }
 
 impl Fire {
@@ -133,6 +137,7 @@ impl Fire {
             blended: Vec::new(),
             steps: 0,
             pending: 0.0,
+            age: 0.0,
         };
         fire.settle(false);
         fire
@@ -239,6 +244,7 @@ impl Fire {
         self.aim = aim;
         let (width, height) = self.scene.size();
         self.fit(width, height);
+        self.age += dt.max(0.0);
         self.pending = (self.pending + dt.max(0.0)).min(MAX_CATCH_UP);
         while self.pending >= DT {
             self.pending -= DT;
@@ -315,7 +321,7 @@ impl Fire {
     /// How far the opening has come: 0 at the first step, 1 from its end on. It eases
     /// in and out, so the fire neither starts nor stops growing with a jolt.
     fn opened(&self) -> f32 {
-        scene::smooth(self.steps as f32 * DT / OPENING)
+        scene::smooth(self.age / OPENING)
     }
 
     /// How far from the middle the fire burns now, meters: as far as it has spread,
@@ -539,6 +545,23 @@ mod tests {
             fire.step(1.0 / 30.0, &gas);
         }
         assert_eq!(fire.sparks.count(), 0);
+    }
+
+    /// The opening runs on the caller's clock: a fire stepped once a second has
+    /// opened after five seconds, though the solver caught up on less of them.
+    #[test]
+    fn a_slow_frame_rate_opens_on_time() {
+        let params = Params {
+            spread: 0.6,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(23);
+        fire.render(&mut Frame::new(120, 80));
+        for _ in 0..OPENING as usize {
+            fire.step(1.0, &params);
+        }
+        assert_eq!(fire.opened(), 1.0);
+        assert_eq!(fire.reach(), fire.scene.reach(fire.spread));
     }
 
     /// Over a long burn at the corners of the controls, every field stays a real

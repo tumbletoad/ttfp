@@ -16,7 +16,7 @@ const HINT_FADE: Duration = Duration::from_millis(500);
 /// The knobs a fresh fire draws anew, each from the tenths it may take. Intensity
 /// starts at 0.2, so that every fresh fire has flames once it has opened. Spread keeps
 /// its value: a fresh fire is as wide as the viewer chose.
-const FRESH: [(Knob, RangeInclusive<u8>); 3] = [
+const FRESH: &[(Knob, RangeInclusive<u8>)] = &[
     (Knob::Intensity, 2..=10),
     (Knob::Draft, 0..=10),
     (Knob::Sparks, 0..=10),
@@ -144,7 +144,7 @@ impl Controls {
     fn relight(&mut self) -> Vec<String> {
         self.seed = random();
         let mut lines = Vec::new();
-        for (knob, tenths) in FRESH {
+        for (knob, tenths) in FRESH.iter().cloned() {
             let (low, high) = tenths.into_inner();
             let drawn = low + (random() % u64::from(high - low + 1)) as u8;
             let value = knob.value(&mut self.params);

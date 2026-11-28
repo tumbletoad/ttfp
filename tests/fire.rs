@@ -412,15 +412,24 @@ fn bed_glow(frame: &Frame, x: usize) -> u8 {
         .unwrap_or(0)
 }
 
+/// A fire of `seed` that has opened, in a frame of `w` by `h`. It opens in a small
+/// frame, which keeps the tests quick, and then takes the larger size.
+fn opened(seed: u64, w: usize, h: usize) -> (Fire, Frame) {
+    let mut fire = Fire::new(seed);
+    fire.render(&mut Frame::new(48, 32));
+    burn(&mut fire, OPENING, &Params::default());
+    let mut frame = Frame::new(w, h);
+    fire.render(&mut frame);
+    (fire, frame)
+}
+
 /// By default the bed of embers runs from the left edge of the window to the right,
 /// also in an ultrawide window, once the fire has opened.
 #[test]
 fn the_bed_spans_an_ultrawide_window() {
     for (w, h) in [(430, 180), (600, 160)] {
-        let mut fire = Fire::new(4);
-        let mut frame = Frame::new(w, h);
-        fire.render(&mut frame);
-        burn(&mut fire, OPENING + 0.5, &Params::default());
+        let (mut fire, mut frame) = opened(4, w, h);
+        burn(&mut fire, 0.5, &Params::default());
         fire.render(&mut frame);
         let mut glow: Vec<u8> = (0..w).map(|x| bed_glow(&frame, x)).collect();
         let edges = [glow[0], glow[w - 1]];
@@ -442,10 +451,8 @@ fn the_bed_spans_an_ultrawide_window() {
 #[test]
 fn the_floor_fades_toward_the_viewer() {
     for (w, h) in [(320, 200), (430, 180)] {
-        let mut fire = Fire::new(4);
-        let mut frame = Frame::new(w, h);
-        fire.render(&mut frame);
-        burn(&mut fire, OPENING + 1.0, &Params::default());
+        let (mut fire, mut frame) = opened(4, w, h);
+        burn(&mut fire, 1.0, &Params::default());
         let floor = (fire.extent().1.start / VIEW_HEIGHT * h as f32).round() as usize;
         let mut rows = vec![0.0; floor + 1];
         for _ in 0..10 {
