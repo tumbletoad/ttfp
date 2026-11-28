@@ -12,7 +12,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2b. Sparks and slow life | done | #11 |
 | 2c. Controls | done | #7 |
 | 2d. CI | done | #5 |
-| 2e. Framing | not started | |
+| 2e. Framing | done | #13 |
 | 2f. Chimney | done | #12 |
 | 2g. Restart and opening | not started | |
 | 3a. Look review | done | #9 |

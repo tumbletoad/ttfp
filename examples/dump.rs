@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -25,7 +26,7 @@ Options:
   --warmup S       seconds the fire burns before the first frame  [default: 10]
   --seed N         seed of the fire  [default: 1]
   --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
-  --spread X       how wide the fire is, 0 to 1  [default: 0.7]
+  --spread X       how wide the fire is, 0 to 1  [default: 1]
   --then-spread X  change the spread to X after the warmup, to watch the fire
                    grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
@@ -38,7 +39,7 @@ Options:
   -h, --help       show this help
 
 Files are named after the settings, for example
-160x90-s1-i0.6-w0.7-d0.3-k0.3-c0.8-0000.png. The time per frame for step plus
+160x90-s1-i0.6-w1-d0.3-k0.3-c0.8-0000.png. The time per frame for step plus
 render, without file writing, goes to stdout, and so do measurements of the fire
 over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far
@@ -187,7 +188,8 @@ const ROOM: f32 = 300.0;
 /// across the width where the fire burns, from the bed up.
 struct Meter {
     left: f32,
-    bed: f32,
+    /// Heights of the bed's bottom and top.
+    bed: Range<f32>,
     cols: usize,
     rows: usize,
     frames: usize,
@@ -214,9 +216,9 @@ struct Meter {
 }
 
 impl Meter {
-    fn new(reach: f32, bed: f32) -> Self {
+    fn new(reach: f32, bed: Range<f32>) -> Self {
         let cols = ((2.0 * reach / PROBE) as usize).max(1);
-        let rows = (((VIEW_HEIGHT - bed) / PROBE) as usize).max(1);
+        let rows = (((VIEW_HEIGHT - bed.end) / PROBE) as usize).max(1);
         Self {
             left: -reach,
             bed,
@@ -237,12 +239,12 @@ impl Meter {
     }
 
     fn record(&mut self, fire: &Fire, frame: &Frame) {
-        // The upper half of the bed, in the middle half of the width where it burns.
+        // The bed, in the middle half of the width where it burns.
         let (w, h) = (frame.width(), frame.height());
         let pitch = VIEW_HEIGHT / h as f32;
         let row = |height: f32| h.saturating_sub(1 + (height / pitch) as usize);
         let col = |x: f32| ((x / pitch + 0.5 * w as f32) as usize).min(w);
-        let (top, bottom) = (row(self.bed), row(0.5 * self.bed));
+        let (top, bottom) = (row(self.bed.end), row(self.bed.start));
         let (left, right) = (col(0.5 * self.left), col(-0.5 * self.left));
         let mut sum = 0.0;
         for y in top..=bottom {
@@ -260,7 +262,7 @@ impl Meter {
             let (mut top, mut area, mut shine) = (0.0, 0, 0.0);
             for j in 0..self.rows {
                 let z = (j as f32 + 0.5) * PROBE;
-                let gas = fire.gas(x, self.bed + z);
+                let gas = fire.gas(x, self.bed.end + z);
                 let k = j * self.cols + i;
                 let inward = -x.signum() * gas.drift;
                 self.heat[k] += f64::from(gas.temperature);
