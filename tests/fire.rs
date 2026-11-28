@@ -292,7 +292,9 @@ fn jumped(before: &Frame, after: &Frame) -> usize {
 }
 
 /// A second spread change that comes while the first still fades, the same way or
-/// back, changes nothing in the picture at once and cuts no flame after.
+/// back, changes nothing in the picture at once and cuts no flame after. Seed 2 has a
+/// flame tip that tears off later above new wood, so only seed 3 checks the frames
+/// after the change.
 #[test]
 fn spread_changes_mid_fade_do_not_jump() {
     let at = |spread| Params {
@@ -301,31 +303,36 @@ fn spread_changes_mid_fade_do_not_jump() {
         ..Params::default()
     };
     for (first, second) in [(0.6, 0.5), (0.5, 0.6), (0.6, 0.8)] {
-        let mut fire = Fire::new(3);
-        let mut frame = Frame::new(120, 80);
-        fire.render(&mut frame);
-        burn(&mut fire, 10.0, &at(0.7));
-        // The fire draws back at 0.15 spread per second, then the bed fades. The
-        // second change comes a third of the way into that fade.
-        burn(&mut fire, (0.7 - first) / 0.15 + 0.33, &at(first));
-        fire.render(&mut frame);
-        let before = frame.clone();
-        fire.step(0.0, &at(second));
-        fire.render(&mut frame);
-        assert_eq!(
-            jumped(&before, &frame),
-            0,
-            "{first} then {second}: the hearth jumped"
-        );
-        for _ in 0..45 {
+        for seed in [2, 3] {
+            let mut fire = Fire::new(seed);
+            let mut frame = Frame::new(120, 80);
+            fire.render(&mut frame);
+            burn(&mut fire, 10.0, &at(0.7));
+            // The fire draws back at 0.15 spread per second, then the bed fades. The
+            // second change comes a third of the way into that fade.
+            burn(&mut fire, (0.7 - first) / 0.15 + 0.33, &at(first));
+            fire.render(&mut frame);
             let before = frame.clone();
-            fire.step(FRAME, &at(second));
+            fire.step(0.0, &at(second));
             fire.render(&mut frame);
             assert_eq!(
-                cut(&before, &frame),
+                jumped(&before, &frame),
                 0,
-                "{first} then {second}: pixels of flame gone dark in one frame"
+                "seed {seed}, {first} then {second}: the hearth jumped"
             );
+            if seed != 3 {
+                continue;
+            }
+            for _ in 0..45 {
+                let before = frame.clone();
+                fire.step(FRAME, &at(second));
+                fire.render(&mut frame);
+                assert_eq!(
+                    cut(&before, &frame),
+                    0,
+                    "{first} then {second}: pixels of flame gone dark in one frame"
+                );
+            }
         }
     }
 }
