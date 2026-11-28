@@ -12,6 +12,7 @@ Usage: ttfp [options]
 
 Options:
   --intensity X  how much fire, 0 to 1 (default 0.6)
+  --spread X     how wide the fire is, 0 to 1 (default 0.7)
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --sparks X     how many sparks fly, 0 to 1 (default 0.3)
   --fuel F       wood or gas (default wood)
@@ -23,6 +24,7 @@ Options:
 
 Keys while it burns:
   Up, Down        more or less fire
+  W, w            wider or narrower fire
   Right, Left     more or less draft
   S, s            more or fewer sparks
   f               wood or gas
@@ -64,6 +66,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
             "--intensity" => options.params.intensity = fraction(&arg, &value()?)?,
+            "--spread" => options.params.spread = fraction(&arg, &value()?)?,
             "--draft" => options.params.draft = fraction(&arg, &value()?)?,
             "--sparks" => options.params.sparks = fraction(&arg, &value()?)?,
             "--fuel" => {
@@ -156,6 +159,7 @@ mod tests {
     fn fire_flags_set_the_start_values() {
         let want = Params {
             intensity: 0.9,
+            spread: 0.2,
             draft: 0.0,
             sparks: 1.0,
             fuel: Fuel::Gas,
@@ -163,6 +167,8 @@ mod tests {
         let args = [
             "--intensity",
             "0.9",
+            "--spread",
+            "0.2",
             "--draft",
             "0",
             "--sparks",
@@ -189,6 +195,7 @@ mod tests {
         let help = HELP;
         for flag in [
             "--intensity",
+            "--spread",
             "--draft",
             "--sparks",
             "--fuel",
@@ -201,6 +208,7 @@ mod tests {
         let p = Params::default();
         for (flag, value) in [
             ("intensity", p.intensity),
+            ("spread", p.spread),
             ("draft", p.draft),
             ("sparks", p.sparks),
         ] {
@@ -225,6 +233,7 @@ mod tests {
             &["--intensity"],
             &["--intensity", "1.1"],
             &["--intensity", "-0.1"],
+            &["--spread", "2"],
             &["--draft", "nan"],
             &["--draft", "inf"],
             &["--sparks", "many"],

@@ -22,6 +22,49 @@ fn brightness(frame: &Frame) -> f64 {
     sum as f64 / (3 * frame.pixels().len().max(1)) as f64
 }
 
+/// Mean brightness of the upper two thirds of a frame, above the hearth, where only
+/// the flames shine.
+fn flame_light(frame: &Frame) -> f64 {
+    let rows = 2 * frame.height() / 3;
+    let sum: u64 = (0..rows)
+        .flat_map(|y| frame.row(y))
+        .map(|p| p.iter().map(|&c| u64::from(c)).sum::<u64>())
+        .sum();
+    sum as f64 / (3 * rows * frame.width()).max(1) as f64
+}
+
+/// Share of the frame's width between the outermost columns that glow at their base:
+/// the width of the fire, gaps between its flames included.
+fn lit_width(frame: &Frame) -> f64 {
+    let (w, h) = (frame.width(), frame.height());
+    let glow: Vec<u64> = (0..w)
+        .map(|x| {
+            (2 * h / 3..h)
+                .map(|y| frame.row(y)[x].iter().map(|&c| u64::from(c)).sum::<u64>())
+                .sum()
+        })
+        .collect();
+    let brightest = glow.iter().copied().max().unwrap_or(0).max(1);
+    let lit = |&g: &u64| 4 * g > brightest;
+    match (glow.iter().position(lit), glow.iter().rposition(lit)) {
+        (Some(first), Some(last)) => (last + 1 - first) as f64 / w as f64,
+        _ => 0.0,
+    }
+}
+
+/// The lit width of a fire that burns for `seconds` at `params`, averaged over a
+/// second at the end.
+fn width_after(fire: &mut Fire, frame: &mut Frame, seconds: f32, params: &Params) -> f64 {
+    burn(fire, seconds - 1.0, params);
+    let mut total = 0.0;
+    for _ in 0..10 {
+        burn(fire, 0.1, params);
+        fire.render(frame);
+        total += lit_width(frame);
+    }
+    total / 10.0
+}
+
 fn frames(seed: u64, count: usize) -> Vec<Frame> {
     let mut fire = Fire::new(seed);
     let mut frame = Frame::new(48, 32);
@@ -55,7 +98,7 @@ fn a_new_size_continues_the_fire() {
 
     let mut large = Frame::new(96, 54);
     fire.render(&mut large);
-    let (before, after) = (brightness(&small), brightness(&large));
+    let (before, after) = (flame_light(&small), flame_light(&large));
     assert!(before > 1.0, "the fire burns before the resize: {before}");
     assert!(
         after > 0.4 * before,
@@ -64,7 +107,10 @@ fn a_new_size_continues_the_fire() {
 
     let mut fresh = Frame::new(96, 54);
     Fire::new(7).render(&mut fresh);
-    assert!(brightness(&fresh) < 0.1 * after, "a new fire starts cold");
+    assert!(
+        flame_light(&fresh) < 0.1 * after,
+        "a new fire has no flames yet"
+    );
 }
 
 #[test]
@@ -117,5 +163,51 @@ fn no_fuel_is_dimmer_than_a_full_fire() {
     assert!(
         embers < 0.5 * roaring,
         "intensity 0 gives {embers}, intensity 1 gives {roaring}"
+    );
+}
+
+#[test]
+fn a_wider_spread_burns_wider() {
+    let width = |spread: f32| {
+        let params = Params {
+            spread,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(5);
+        let mut frame = Frame::new(160, 60);
+        fire.render(&mut frame);
+        width_after(&mut fire, &mut frame, 5.0, &params)
+    };
+    let (narrow, wide) = (width(0.0), width(1.0));
+    assert!(narrow > 0.1, "a compact fire still burns: {narrow}");
+    assert!(wide > 0.6, "a wide fire spans most of the window: {wide}");
+    assert!(
+        wide > 1.8 * narrow,
+        "spread 0 gives {narrow}, spread 1 gives {wide}"
+    );
+}
+
+#[test]
+fn the_fire_grows_into_a_wider_spread() {
+    let narrow = Params {
+        spread: 0.0,
+        ..Params::default()
+    };
+    let wide = Params {
+        spread: 1.0,
+        ..narrow
+    };
+    let mut fire = Fire::new(6);
+    let mut frame = Frame::new(160, 60);
+    fire.render(&mut frame);
+    let before = width_after(&mut fire, &mut frame, 5.0, &narrow);
+    burn(&mut fire, 0.5, &wide);
+    fire.render(&mut frame);
+    let next = lit_width(&frame);
+    let late = width_after(&mut fire, &mut frame, 9.0, &wide);
+    assert!(late > 1.8 * before, "{before} then {late}");
+    assert!(
+        next < before + 0.25 * (late - before),
+        "the fire grows rather than jumps: {before}, then {next}, then {late}"
     );
 }
