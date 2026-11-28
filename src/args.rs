@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 use std::str::FromStr;
 
-use ttfp::params::Params;
+use crate::settings::{Setting, Settings};
 
 pub const HELP: &str = "\
 ttfp: a fireplace for your terminal
@@ -16,21 +16,24 @@ Options:
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.4)
-  --fps N        frames per second, 1 to 240 (default 30)
+  --fps N        the most frames per second, 1 to 240, or none (default 30)
   --seed N       repeat the fire of an earlier run (default: a new fire each run)
   --frames N     stop after N frames
   -h, --help     show this help
   -V, --version  show the version
 
 Keys while it burns:
-  Up, Down        more or less fire
+  ?, h            open or close the settings
+  Up, Down        more or less fire, or in the settings: choose a setting
+  Right, Left     more or less draft, or in the settings: change it
   W, w            wider or narrower fire
-  Right, Left     more or less draft
   C, c            wider or narrower chimney
   S, s            more or fewer sparks
   r               a fresh fire with random settings
-  ?, h            show or hide the keys
   q, Esc, Ctrl+C  put the fire out
+
+A setting you change with a key is kept for the next run. A flag sets its
+value for one run only.
 ";
 
 #[derive(Debug, PartialEq)]
@@ -42,16 +45,19 @@ pub enum Command {
 
 #[derive(Debug, PartialEq)]
 pub struct Options {
-    pub params: Params,
-    pub fps: u32,
+    pub settings: Settings,
     pub seed: Option<u64>,
     pub frames: Option<u64>,
 }
 
-pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String> {
+/// Parses the flags. A setting's flag overrides its value in `settings`, the values the
+/// run starts from otherwise.
+pub fn parse(
+    args: impl IntoIterator<Item = OsString>,
+    settings: Settings,
+) -> Result<Command, String> {
     let mut options = Options {
-        params: Params::default(),
-        fps: 30,
+        settings,
         seed: None,
         frames: None,
     };
@@ -66,17 +72,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
-            "--intensity" => options.params.intensity = fraction(&arg, &value()?)?,
-            "--spread" => options.params.spread = fraction(&arg, &value()?)?,
-            "--draft" => options.params.draft = fraction(&arg, &value()?)?,
-            "--chimney" => options.params.chimney = fraction(&arg, &value()?)?,
-            "--sparks" => options.params.sparks = fraction(&arg, &value()?)?,
-            "--fps" => {
-                options.fps = match number(&arg, &value()?)? {
-                    n @ 1..=240 => n,
-                    n => return Err(format!("--fps must be from 1 to 240, not {n}")),
-                }
-            }
             "--seed" => options.seed = Some(number(&arg, &value()?)?),
             "--frames" => {
                 options.frames = match number(&arg, &value()?)? {
@@ -84,7 +79,14 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command, String
                     n => Some(n),
                 }
             }
-            _ => return Err(format!("unknown argument '{arg}'")),
+            _ => {
+                let setting = arg.strip_prefix("--").and_then(Setting::named);
+                let setting = setting.ok_or(format!("unknown argument '{arg}'"))?;
+                let value = value()?;
+                setting
+                    .parse(&value, &mut options.settings)
+                    .map_err(|range| format!("{arg} must be {range}, not '{value}'"))?;
+            }
         }
     }
     Ok(Command::Run(options))
@@ -96,24 +98,18 @@ fn number<T: FromStr>(arg: &str, value: &str) -> Result<T, String> {
         .map_err(|_| format!("{arg} needs a whole number, not '{value}'"))
 }
 
-fn fraction(arg: &str, value: &str) -> Result<f32, String> {
-    match value.parse() {
-        Ok(x) if (0.0..=1.0).contains(&x) => Ok(x),
-        _ => Err(format!("{arg} must be a number from 0 to 1, not '{value}'")),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ttfp::params::Params;
 
     fn parse_str(args: &[&str]) -> Result<Command, String> {
-        parse(args.iter().map(OsString::from))
+        parse(args.iter().map(OsString::from), Settings::default())
     }
 
     fn params(args: &[&str]) -> Params {
         match parse_str(args) {
-            Ok(Command::Run(options)) => options.params,
+            Ok(Command::Run(options)) => options.settings.params,
             other => panic!("{args:?} gave {other:?}"),
         }
     }
@@ -121,19 +117,45 @@ mod tests {
     #[test]
     fn defaults() {
         let want = Options {
-            params: Params::default(),
-            fps: 30,
+            settings: Settings::default(),
             seed: None,
             frames: None,
         };
         assert_eq!(parse_str(&[]), Ok(Command::Run(want)));
     }
 
+    /// The run starts from the kept settings, and each flag overrides its own.
+    #[test]
+    fn flags_override_the_kept_settings() {
+        let kept = Settings {
+            params: Params {
+                intensity: 0.2,
+                draft: 0.7,
+                ..Params::default()
+            },
+            fps: None,
+        };
+        let args = ["--draft", "0.1", "--fps", "60"].map(OsString::from);
+        let Ok(Command::Run(options)) = parse(args, kept) else {
+            panic!("flags rejected");
+        };
+        let want = Settings {
+            params: Params {
+                draft: 0.1,
+                ..kept.params
+            },
+            fps: Some(60),
+        };
+        assert_eq!(options.settings, want);
+    }
+
     #[test]
     fn accepts_flags() {
         let want = Options {
-            params: Params::default(),
-            fps: 60,
+            settings: Settings {
+                fps: Some(60),
+                ..Settings::default()
+            },
             seed: Some(18446744073709551615),
             frames: Some(5),
         };
@@ -148,6 +170,8 @@ mod tests {
         assert_eq!(got, Ok(Command::Run(want)));
         assert_eq!(parse_str(&["--fps", "1"]).map(|_| ()), Ok(()));
         assert_eq!(parse_str(&["--fps", "240"]).map(|_| ()), Ok(()));
+        let uncapped = parse_str(&["--fps", "none"]);
+        assert!(matches!(uncapped, Ok(Command::Run(o)) if o.settings.fps.is_none()));
     }
 
     #[test]
@@ -222,6 +246,7 @@ mod tests {
             &["--fps", "0"],
             &["--fps", "241"],
             &["--fps", "fast"],
+            &["--fps", "None"],
             &["--seed", "-1"],
             &["--frames", "1.5"],
             &["--frames", "0"],

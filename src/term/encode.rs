@@ -5,21 +5,18 @@ use crate::frame::{Frame, Rgb};
 const BEGIN_SYNC: &[u8] = b"[?2026h";
 const END_SYNC: &[u8] = b"[?2026l";
 
-/// The color of text.
-const INK: Rgb = [255, 240, 220];
-/// How much of the picture's light is left behind text. Text stays readable over the
-/// brightest flame, and the picture still shows through.
-const SHADE: f32 = 0.3;
-
 /// Lines of text over the picture, from cell `column`, `row` rightwards and down, one
-/// character per cell. What falls outside the window is cut off. At `alpha` 1 the text is
-/// fully there, at 0 it is gone, and in between it blends into the picture under it.
+/// character per cell, each in its own color. Behind the text the picture keeps `shade`
+/// of its light, channel by channel. What falls outside the window is cut off. At
+/// `alpha` 1 the text is fully there, at 0 it is gone, and in between it blends into the
+/// picture under it.
 ///
 /// Every character must take one cell, so no control and no wide characters.
 pub struct Text {
     pub column: usize,
     pub row: usize,
-    pub lines: Vec<String>,
+    pub lines: Vec<Vec<(char, Rgb)>>,
+    pub shade: [f32; 3],
     pub alpha: f32,
 }
 
@@ -131,11 +128,11 @@ impl Text {
         }
         let alpha = self.alpha.min(1.0);
         for (y, line) in (self.row..rows).zip(&self.lines) {
-            for (x, glyph) in (self.column..columns).zip(line.chars()) {
+            for (x, &(glyph, ink)) in (self.column..columns).zip(line) {
                 let cell = &mut cells[y * columns + x];
                 let under = mix(cell.fg, cell.bg, 0.5);
-                let shade = under.map(|c| (c as f32 * SHADE) as u8);
-                *cell = Cell::glyph(glyph, mix(under, INK, alpha), mix(under, shade, alpha));
+                let shade: Rgb = std::array::from_fn(|i| (under[i] as f32 * self.shade[i]) as u8);
+                *cell = Cell::glyph(glyph, mix(under, ink, alpha), mix(under, shade, alpha));
             }
         }
     }
@@ -609,31 +606,42 @@ mod tests {
         c.iter().map(|&v| v as u32).sum()
     }
 
+    /// Text with its lines in turn in cream and in gold.
     fn text(column: usize, row: usize, lines: &[&str], alpha: f32) -> Text {
+        const INKS: [Rgb; 2] = [[255, 240, 220], [255, 200, 120]];
         Text {
             column,
             row,
-            lines: lines.iter().map(|l| l.to_string()).collect(),
+            lines: lines
+                .iter()
+                .zip(INKS.iter().cycle())
+                .map(|(l, &ink)| l.chars().map(|c| (c, ink)).collect())
+                .collect(),
+            shade: [0.3; 3],
             alpha,
         }
     }
 
-    /// Checks that `screen` shows `frame` with `text` over it: the text's characters on a
-    /// background darker than the picture under them, and the picture everywhere else.
+    /// Checks that `screen` shows `frame` with `text` over it: the text's characters in
+    /// their colors on a background darker than the picture under them, and the picture
+    /// everywhere else.
     fn assert_shows_text(screen: &Screen, frame: &Frame, text: &Text) {
         for y in 0..screen.rows() {
             for x in 0..screen.columns {
                 let glyph = (x.checked_sub(text.column), y.checked_sub(text.row));
                 let glyph = match glyph {
-                    (Some(dx), Some(dy)) => text.lines.get(dy).and_then(|l| l.chars().nth(dx)),
+                    (Some(dx), Some(dy)) => text.lines.get(dy).and_then(|l| l.get(dx)),
                     _ => None,
                 };
                 let (cell, under) = (screen.cell(x, y), fire(frame, x, y));
-                let Some(glyph) = glyph else {
+                let Some(&(glyph, ink)) = glyph else {
                     assert_eq!(cell, under, "picture at {x},{y}");
                     continue;
                 };
                 assert_eq!(cell.glyph, glyph, "text at {x},{y}");
+                if glyph != ' ' && text.alpha >= 1.0 {
+                    assert_eq!(cell.fg, ink, "color at {x},{y}");
+                }
                 let under = brightness(under.fg) + brightness(under.bg);
                 assert!(2 * brightness(cell.bg) <= under, "shaded at {x},{y}");
                 if glyph != ' ' {
