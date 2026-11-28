@@ -1,0 +1,297 @@
+//! Pressure projection: removes the part of the flow that would compress the air,
+//! by multigrid V-cycles on a cell-centered Poisson problem.
+//!
+//! Every face carries a weight, 1 where air passes and 0 at a wall. The floor is a
+//! wall, the sides and the top are open to still air at ambient pressure. Obstacles
+//! close more faces without changing the solver.
+
+/// Weight of each Jacobi update. 4/5 damps the fine-scale error fastest in 2D.
+const OMEGA: f32 = 0.8;
+const PRE_SWEEPS: usize = 2;
+const POST_SWEEPS: usize = 2;
+const COARSE_SWEEPS: usize = 100;
+const CYCLES: usize = 2;
+
+pub(crate) struct Pressure {
+    levels: Vec<Level>,
+}
+
+/// One grid of the hierarchy. Arrays are padded by one ghost cell on every side, so
+/// the stencil needs no branches. Ghosts hold 0 while smoothing: the pull of the
+/// ambient pressure at an open edge is part of the diagonal.
+struct Level {
+    nx: usize,
+    ny: usize,
+    west: Vec<f32>,
+    east: Vec<f32>,
+    south: Vec<f32>,
+    north: Vec<f32>,
+    diag: Vec<f32>,
+    inv_diag: Vec<f32>,
+    q: Vec<f32>,
+    b: Vec<f32>,
+    r: Vec<f32>,
+    scratch: Vec<f32>,
+}
+
+impl Level {
+    fn stride(&self) -> usize {
+        self.nx + 2
+    }
+
+    fn at(&self, i: usize, j: usize) -> usize {
+        (j + 1) * self.stride() + i + 1
+    }
+
+    fn empty(nx: usize, ny: usize) -> Self {
+        let len = (nx + 2) * (ny + 2);
+        let zeros = || vec![0.0; len];
+        Self {
+            nx,
+            ny,
+            west: zeros(),
+            east: zeros(),
+            south: zeros(),
+            north: zeros(),
+            diag: zeros(),
+            inv_diag: zeros(),
+            q: zeros(),
+            b: zeros(),
+            r: zeros(),
+            scratch: zeros(),
+        }
+    }
+
+    /// The ambient pressure sits on the outer faces, half a cell from the outer cells,
+    /// at the same place on every level. That doubles the weight of an open outer face.
+    fn finish(mut self) -> Self {
+        for j in 0..self.ny {
+            for i in 0..self.nx {
+                let k = self.at(i, j);
+                let mut diag = self.west[k] + self.east[k] + self.south[k] + self.north[k];
+                diag += if i == 0 { self.west[k] } else { 0.0 };
+                diag += if i == self.nx - 1 { self.east[k] } else { 0.0 };
+                diag += if j == 0 { self.south[k] } else { 0.0 };
+                diag += if j == self.ny - 1 { self.north[k] } else { 0.0 };
+                self.diag[k] = diag;
+                self.inv_diag[k] = if diag > 0.0 { 1.0 / diag } else { 0.0 };
+            }
+        }
+        self
+    }
+
+    /// Half the cells per axis. A coarse face is open as much as the fine faces it covers.
+    fn coarsen(&self) -> Self {
+        let mut c = Level::empty(self.nx.div_ceil(2), self.ny.div_ceil(2));
+        for jc in 0..c.ny {
+            let (j0, j1) = (2 * jc, (2 * jc + 1).min(self.ny - 1));
+            for ic in 0..c.nx {
+                let (i0, i1) = (2 * ic, (2 * ic + 1).min(self.nx - 1));
+                let k = c.at(ic, jc);
+                c.west[k] = 0.5 * (self.west[self.at(i0, j0)] + self.west[self.at(i0, j1)]);
+                c.east[k] = 0.5 * (self.east[self.at(i1, j0)] + self.east[self.at(i1, j1)]);
+                c.south[k] = 0.5 * (self.south[self.at(i0, j0)] + self.south[self.at(i1, j0)]);
+                c.north[k] = 0.5 * (self.north[self.at(i0, j1)] + self.north[self.at(i1, j1)]);
+            }
+        }
+        c.finish()
+    }
+
+    /// Sets each ghost so the outer face sees ambient pressure where it is open and
+    /// no gradient where it is a wall.
+    fn fill_ghosts(&mut self) {
+        let (nx, ny, s) = (self.nx, self.ny, self.stride());
+        let mirror = |w: f32| 1.0 - 2.0 * w;
+        for j in 0..ny {
+            let (first, last) = (self.at(0, j), self.at(nx - 1, j));
+            self.q[first - 1] = self.q[first] * mirror(self.west[first]);
+            self.q[last + 1] = self.q[last] * mirror(self.east[last]);
+        }
+        for pi in 0..s {
+            let i = pi.clamp(1, nx) - 1;
+            let (bottom, top) = (self.at(i, 0), self.at(i, ny - 1));
+            self.q[pi] = self.q[s + pi] * mirror(self.south[bottom]);
+            self.q[(ny + 1) * s + pi] = self.q[ny * s + pi] * mirror(self.north[top]);
+        }
+    }
+
+    fn clear_ghosts(&mut self) {
+        let (nx, ny, s) = (self.nx, self.ny, self.stride());
+        self.q[..s].fill(0.0);
+        self.q[(ny + 1) * s..].fill(0.0);
+        for j in 1..=ny {
+            self.q[j * s] = 0.0;
+            self.q[j * s + nx + 1] = 0.0;
+        }
+    }
+
+    fn smooth(&mut self, sweeps: usize) {
+        let (nx, s) = (self.nx, self.stride());
+        for _ in 0..sweeps {
+            for j in 1..=self.ny {
+                let row = j * s + 1;
+                let span = row..row + nx;
+                let (w, e) = (&self.west[span.clone()], &self.east[span.clone()]);
+                let (so, n) = (&self.south[span.clone()], &self.north[span.clone()]);
+                let (inv, b) = (&self.inv_diag[span.clone()], &self.b[span.clone()]);
+                let qc = &self.q[span.clone()];
+                let qw = &self.q[row - 1..row - 1 + nx];
+                let qe = &self.q[row + 1..row + 1 + nx];
+                let qs = &self.q[row - s..row - s + nx];
+                let qn = &self.q[row + s..row + s + nx];
+                let out = &mut self.scratch[span];
+                for i in 0..nx {
+                    let jacobi = (w[i] * qw[i] + e[i] * qe[i] + so[i] * qs[i] + n[i] * qn[i]
+                        - b[i])
+                        * inv[i];
+                    out[i] = qc[i] + OMEGA * (jacobi - qc[i]);
+                }
+            }
+            std::mem::swap(&mut self.q, &mut self.scratch);
+        }
+    }
+
+    fn residual(&mut self) {
+        let (nx, s) = (self.nx, self.stride());
+        for j in 1..=self.ny {
+            let row = j * s + 1;
+            let span = row..row + nx;
+            let (w, e) = (&self.west[span.clone()], &self.east[span.clone()]);
+            let (so, n) = (&self.south[span.clone()], &self.north[span.clone()]);
+            let (diag, b) = (&self.diag[span.clone()], &self.b[span.clone()]);
+            let qc = &self.q[span.clone()];
+            let qw = &self.q[row - 1..row - 1 + nx];
+            let qe = &self.q[row + 1..row + 1 + nx];
+            let qs = &self.q[row - s..row - s + nx];
+            let qn = &self.q[row + s..row + s + nx];
+            let out = &mut self.r[span];
+            for i in 0..nx {
+                let lap =
+                    w[i] * qw[i] + e[i] * qe[i] + so[i] * qs[i] + n[i] * qn[i] - diag[i] * qc[i];
+                out[i] = b[i] - lap;
+            }
+        }
+    }
+}
+
+fn vcycle(levels: &mut [Level]) {
+    let (fine, rest) = levels.split_first_mut().expect("at least one level");
+    let Some(coarse) = rest.first_mut() else {
+        fine.smooth(COARSE_SWEEPS);
+        return;
+    };
+    fine.smooth(PRE_SWEEPS);
+    fine.residual();
+    // The coarse operator spans cells twice as wide, so it is four times the fine
+    // one: the coarse right-hand side is the sum of the fine residuals, not the mean.
+    for jc in 0..coarse.ny {
+        for ic in 0..coarse.nx {
+            let mut sum = 0.0;
+            for j in 2 * jc..(2 * jc + 2).min(fine.ny) {
+                for i in 2 * ic..(2 * ic + 2).min(fine.nx) {
+                    sum += fine.r[fine.at(i, j)];
+                }
+            }
+            let k = coarse.at(ic, jc);
+            coarse.b[k] = sum;
+            coarse.q[k] = 0.0;
+        }
+    }
+    vcycle(rest);
+    let coarse = &mut rest[0];
+    coarse.fill_ghosts();
+    let s = coarse.stride() as isize;
+    for j in 0..fine.ny {
+        let dj = if j % 2 == 0 { -s } else { s };
+        for i in 0..fine.nx {
+            let di = if i % 2 == 0 { -1 } else { 1 };
+            let c = coarse.at(i / 2, j / 2) as isize;
+            let at = |k: isize| coarse.q[k as usize];
+            let e = 0.5625 * at(c) + 0.1875 * (at(c + di) + at(c + dj)) + 0.0625 * at(c + di + dj);
+            let k = fine.at(i, j);
+            fine.q[k] += e;
+        }
+    }
+    coarse.clear_ghosts();
+    fine.smooth(POST_SWEEPS);
+}
+
+impl Pressure {
+    /// `open_u` and `open_v` hold the weight of each vertical and horizontal face, in
+    /// the layout of the velocity fields.
+    pub(crate) fn new(nx: usize, ny: usize, open_u: &[f32], open_v: &[f32]) -> Self {
+        let mut fine = Level::empty(nx, ny);
+        for j in 0..ny {
+            for i in 0..nx {
+                let k = fine.at(i, j);
+                fine.west[k] = open_u[j * (nx + 1) + i];
+                fine.east[k] = open_u[j * (nx + 1) + i + 1];
+                fine.south[k] = open_v[j * nx + i];
+                fine.north[k] = open_v[(j + 1) * nx + i];
+            }
+        }
+        let mut levels = vec![fine.finish()];
+        while let Some(last) = levels
+            .last()
+            .filter(|l| l.nx % 2 == 0 && l.ny % 2 == 0 && l.nx > 2 && l.ny > 2)
+        {
+            let coarse = last.coarsen();
+            levels.push(coarse);
+        }
+        Self { levels }
+    }
+
+    /// Makes the flow out of every cell match the volume its gas gains. `swell` is
+    /// in volume per volume per second, `h` is the cell size in meters. The pressure of
+    /// the last call is the first guess, because it changes little between steps.
+    pub(crate) fn project(
+        &mut self,
+        u: &mut [f32],
+        v: &mut [f32],
+        swell: &[f32],
+        h: f32,
+        open_u: &[f32],
+        open_v: &[f32],
+    ) {
+        let fine = &mut self.levels[0];
+        let (nx, ny) = (fine.nx, fine.ny);
+        for j in 0..ny {
+            for i in 0..nx {
+                let outflow = u[j * (nx + 1) + i + 1] - u[j * (nx + 1) + i] + v[(j + 1) * nx + i]
+                    - v[j * nx + i];
+                let k = fine.at(i, j);
+                fine.b[k] = outflow - swell[j * nx + i] * h;
+            }
+        }
+        for _ in 0..CYCLES {
+            vcycle(&mut self.levels);
+        }
+        let fine = &mut self.levels[0];
+        fine.fill_ghosts();
+        let s = fine.stride();
+        for j in 0..ny {
+            let q = &fine.q[(j + 1) * s..(j + 2) * s];
+            let row = j * (nx + 1);
+            for i in 0..=nx {
+                u[row + i] -= open_u[row + i] * (q[i + 1] - q[i]);
+            }
+        }
+        for j in 0..=ny {
+            let below = &fine.q[j * s + 1..j * s + 1 + nx];
+            let above = &fine.q[(j + 1) * s + 1..(j + 1) * s + 1 + nx];
+            let row = j * nx;
+            for i in 0..nx {
+                v[row + i] -= open_v[row + i] * (above[i] - below[i]);
+            }
+        }
+        fine.clear_ghosts();
+    }
+
+    /// Largest divergence the last projection left, m/s.
+    #[cfg(test)]
+    pub(crate) fn max_residual(&mut self) -> f32 {
+        let fine = &mut self.levels[0];
+        fine.residual();
+        fine.r.iter().fold(0.0, |m: f32, r| m.max(r.abs()))
+    }
+}

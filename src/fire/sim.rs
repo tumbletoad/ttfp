@@ -1,0 +1,487 @@
+//! The air in front of the hearth: a grid that moves, burns, and cools.
+//!
+//! Velocities live on cell faces (a MAC grid), everything else at cell centers.
+//! Row 0 is at the floor. Lengths are in meters, times in seconds, temperatures in
+//! kelvin, so the fire keeps its proportions at any resolution.
+//!
+//! The grid is the fire seen from the front, so each cell stands for the whole depth
+//! of flame behind it. Air reaches the burning gas from the front and back as well
+//! as from the sides, so fuel burns throughout a tongue of flame at the rate air
+//! mixes in, not only along its edges.
+
+use super::life::Weather;
+use super::pressure::Pressure;
+use super::spectrum::MAX_TEMP;
+
+/// Seconds per internal step. Fixed, so the fire does not depend on the frame rate.
+pub(crate) const DT: f32 = 1.0 / 60.0;
+/// Temperature of the room, kelvin.
+pub(crate) const AMBIENT: f32 = 300.0;
+/// Temperature rise the fields may reach, so the light table covers every value.
+const MAX_HEAT: f32 = MAX_TEMP - AMBIENT - 1.0;
+
+const GRAVITY: f32 = 9.81;
+/// Strength of vorticity confinement in fully restless air, per second. It returns
+/// the small eddies that the grid smooths away.
+const CONFINEMENT: f32 = 30.0;
+/// How fast the air of a row takes on the sideways speed of the room, per second.
+const WIND_PULL: f32 = 1.5;
+
+/// Temperature rise of the gas as it leaves the wood above the embers.
+const GAS_HEAT: f32 = 500.0;
+/// Temperatures between which the fuel gas ignites, kelvin.
+const IGNITION: (f32, f32) = (550.0, 850.0);
+/// How fast lit fuel burns as air mixes in, per second.
+const BURN_RATE: f32 = 3.0;
+/// Temperature rise from burning a cell of pure fuel gas, kelvin.
+const HEAT_OF_COMBUSTION: f32 = 4000.0;
+/// Temperature rise of a burning flame sheet. Burning gas approaches it and does not
+/// pass it: more fuel makes the flame larger, not hotter.
+const FLAME_HEAT: f32 = 1350.0;
+/// Fuel turns into soot where it is this hot, kelvin, at this rate per second.
+const SOOTING: (f32, f32) = (1100.0, 1500.0);
+const SOOT_RATE: f32 = 3.0;
+/// Soot burns away where it is this hot, kelvin, at this rate per second, as long
+/// as the fuel around it no longer takes all the air.
+const SOOT_BURNING: (f32, f32) = (1200.0, 1600.0);
+const SOOT_BURN_RATE: f32 = 4.0;
+/// Glowing soot sheds heat as light, kelvin per second at 1000 K per unit soot.
+const RADIATION: f32 = 1500.0;
+/// Air from in front and behind mixes into the hot gas and dilutes it, per second.
+const DILUTION: f32 = 1.2;
+/// Share of the expansion of heated gas that shows in the plane of the picture. The
+/// rest swells the flame toward and away from the viewer.
+const EXPANSION: f32 = 0.5;
+
+pub(crate) struct Sim {
+    pub(crate) nx: usize,
+    pub(crate) ny: usize,
+    /// Cell size, meters.
+    pub(crate) h: f32,
+    /// Horizontal velocity on the vertical faces, (nx + 1) by ny.
+    u: Vec<f32>,
+    /// Vertical velocity on the horizontal faces, nx by (ny + 1).
+    v: Vec<f32>,
+    /// How freely air passes each face, 1 open and 0 a wall, laid out like `u` and `v`.
+    open_u: Vec<f32>,
+    open_v: Vec<f32>,
+    /// Temperature above ambient.
+    pub(crate) heat: Vec<f32>,
+    /// Share of the gas that is unburnt fuel.
+    pub(crate) fuel: Vec<f32>,
+    /// Soot carried by the gas, as a share of it.
+    pub(crate) soot: Vec<f32>,
+    /// Fuel burnt per second in the last step.
+    pub(crate) burn: Vec<f32>,
+    /// The fuel source map: volume of gas released per volume per second.
+    pub(crate) release: Vec<f32>,
+    /// How fast embers below bring the gas to their temperature, per second.
+    pub(crate) embers: Vec<f32>,
+    /// Stream function of the stirring of restless air, at the cell corners,
+    /// (nx + 1) by (ny + 1), in m²/s². Its curl is the force, so it adds no divergence.
+    pub(crate) eddies: Vec<f32>,
+    /// Volume the gas gains per volume per second: released by the bed, and
+    /// expanded by the heat of burning.
+    swell: Vec<f32>,
+    pressure: Pressure,
+    scratch_u: Vec<f32>,
+    scratch_v: Vec<f32>,
+    scratch: [Vec<f32>; 3],
+}
+
+impl Sim {
+    pub(crate) fn new(nx: usize, ny: usize, h: f32) -> Self {
+        let cells = nx * ny;
+        let open_u = vec![1.0; (nx + 1) * ny];
+        let mut open_v = vec![1.0; nx * (ny + 1)];
+        open_v[..nx].fill(0.0);
+        let pressure = Pressure::new(nx, ny, &open_u, &open_v);
+        Self {
+            nx,
+            ny,
+            h,
+            u: vec![0.0; (nx + 1) * ny],
+            v: vec![0.0; nx * (ny + 1)],
+            open_u,
+            open_v,
+            heat: vec![0.0; cells],
+            fuel: vec![0.0; cells],
+            soot: vec![0.0; cells],
+            burn: vec![0.0; cells],
+            release: vec![0.0; cells],
+            embers: vec![0.0; cells],
+            eddies: vec![0.0; (nx + 1) * (ny + 1)],
+            swell: vec![0.0; cells],
+            pressure,
+            scratch_u: vec![0.0; (nx + 1) * ny],
+            scratch_v: vec![0.0; nx * (ny + 1)],
+            scratch: std::array::from_fn(|_| vec![0.0; cells]),
+        }
+    }
+
+    /// The same fire on a grid of another size: every field is sampled at the same
+    /// place in meters, measured from the middle of the floor.
+    pub(crate) fn resampled(&self, nx: usize, ny: usize, h: f32) -> Self {
+        let mut next = Sim::new(nx, ny, h);
+        let d = self.dims();
+        let scale = h / self.h;
+        let shift_x = 0.5 * self.nx as f32 - 0.5 * nx as f32 * scale;
+        // A point at (x, y) in the new grid's cell units sits here in the old one.
+        let old = |x: f32, y: f32| (shift_x + x * scale, y * scale);
+        for j in 0..ny {
+            for i in 0..=nx {
+                let (x, y) = old(i as f32, j as f32 + 0.5);
+                next.u[j * (nx + 1) + i] = d.u(&self.u, x, y);
+            }
+        }
+        for j in 1..=ny {
+            for i in 0..nx {
+                let (x, y) = old(i as f32 + 0.5, j as f32);
+                next.v[j * nx + i] = d.v(&self.v, x, y);
+            }
+        }
+        for j in 0..ny {
+            for i in 0..nx {
+                let (x, y) = old(i as f32 + 0.5, j as f32 + 0.5);
+                let taps = d.cell(x, y);
+                let k = j * nx + i;
+                next.heat[k] = taps.of(&self.heat);
+                next.fuel[k] = taps.of(&self.fuel);
+                next.soot[k] = taps.of(&self.soot);
+                next.burn[k] = taps.of(&self.burn);
+            }
+        }
+        next
+    }
+
+    pub(crate) fn step(&mut self, weather: &Weather) {
+        self.advect();
+        self.react();
+        self.lift();
+        self.confine(CONFINEMENT * weather.unrest);
+        self.blow(weather.wind);
+        self.stir();
+        for (u, open) in self.u.iter_mut().zip(&self.open_u) {
+            *u *= open;
+        }
+        for (v, open) in self.v.iter_mut().zip(&self.open_v) {
+            *v *= open;
+        }
+        self.pressure.project(
+            &mut self.u,
+            &mut self.v,
+            &self.swell,
+            self.h,
+            &self.open_u,
+            &self.open_v,
+        );
+    }
+
+    fn dims(&self) -> Dims {
+        Dims {
+            nx: self.nx,
+            ny: self.ny,
+        }
+    }
+
+    /// Semi-Lagrangian transport of the velocity and of every cell field.
+    fn advect(&mut self) {
+        let (d, nx, ny) = (self.dims(), self.nx, self.ny);
+        let c = DT / self.h;
+        let (u, v) = (&self.u, &self.v);
+        // Each trace starts from the velocity where the sample lives: exact on its
+        // own faces, the mean of the nearest faces of the other kind.
+        for j in 0..ny {
+            let (below, above) = (&v[j * nx..(j + 1) * nx], &v[(j + 1) * nx..(j + 2) * nx]);
+            for i in 0..=nx {
+                let (l, r) = (i.saturating_sub(1), i.min(nx - 1));
+                let v0 = 0.25 * (below[l] + below[r] + above[l] + above[r]);
+                let k = j * (nx + 1) + i;
+                let (x, y) = d.trace(c, u, v, (i as f32, j as f32 + 0.5), (u[k], v0));
+                self.scratch_u[k] = d.u(u, x, y);
+            }
+        }
+        for j in 1..=ny {
+            let (low, high) = (j - 1, j.min(ny - 1));
+            let (below, above) = (&u[low * (nx + 1)..], &u[high * (nx + 1)..]);
+            for i in 0..nx {
+                let u0 = 0.25 * (below[i] + below[i + 1] + above[i] + above[i + 1]);
+                let k = j * nx + i;
+                let (x, y) = d.trace(c, u, v, (i as f32 + 0.5, j as f32), (u0, v[k]));
+                self.scratch_v[k] = d.v(v, x, y);
+            }
+        }
+        let [heat, fuel, soot] = &mut self.scratch;
+        for j in 0..ny {
+            for i in 0..nx {
+                let u0 = 0.5 * (u[j * (nx + 1) + i] + u[j * (nx + 1) + i + 1]);
+                let v0 = 0.5 * (v[j * nx + i] + v[(j + 1) * nx + i]);
+                let (x, y) = d.trace(c, u, v, (i as f32 + 0.5, j as f32 + 0.5), (u0, v0));
+                let taps = d.cell(x, y);
+                let k = j * nx + i;
+                heat[k] = taps.of(&self.heat);
+                fuel[k] = taps.of(&self.fuel);
+                soot[k] = taps.of(&self.soot);
+            }
+        }
+        std::mem::swap(&mut self.u, &mut self.scratch_u);
+        std::mem::swap(&mut self.v, &mut self.scratch_v);
+        std::mem::swap(&mut self.heat, &mut self.scratch[0]);
+        std::mem::swap(&mut self.fuel, &mut self.scratch[1]);
+        std::mem::swap(&mut self.soot, &mut self.scratch[2]);
+    }
+
+    /// Gas leaves the bed, ignites, burns, makes soot, glows, and cools.
+    fn react(&mut self) {
+        let dilution = 1.0 - DILUTION * DT;
+        let n = self.heat.len();
+        let (heat, fuel, soot) = (
+            &mut self.heat[..n],
+            &mut self.fuel[..n],
+            &mut self.soot[..n],
+        );
+        let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
+        let (release, embers) = (&self.release[..n], &self.embers[..n]);
+        for k in 0..n {
+            let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
+
+            // Gas from the wood, and the embers' heat. Neither cools a flame that
+            // already burns: seen from the front, the burning sheath hides the
+            // fresh gas inside it.
+            let fresh = (release[k] * DT).min(1.0);
+            f += fresh * (1.0 - f);
+            s -= fresh * s;
+            th += fresh * (GAS_HEAT - th).max(0.0);
+            th += (embers[k] * DT).min(1.0) * (GAS_HEAT - th).max(0.0);
+
+            let rate = BURN_RATE * DT * smoothstep(IGNITION, AMBIENT + th);
+            let burned = f * rate / (1.0 + rate);
+            f -= burned;
+            let near = (th / FLAME_HEAT).min(1.0);
+            let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
+            th += heated;
+            swell[k] = release[k] + EXPANSION * heated / (DT * (AMBIENT + th));
+
+            let t = AMBIENT + th;
+            let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
+            f -= formed;
+            s += formed;
+            s -= s * (SOOT_BURN_RATE * DT * (1.0 - f) * smoothstep(SOOT_BURNING, t)).min(1.0);
+
+            let glow = (t * 1e-3) * (t * 1e-3);
+            th -= RADIATION * DT * s * (glow * glow - 0.0081);
+
+            heat[k] = (th * dilution).clamp(0.0, MAX_HEAT);
+            fuel[k] = (f * dilution).clamp(0.0, 1.0);
+            soot[k] = (s * dilution).clamp(0.0, 1.0);
+            burn[k] = burned / DT;
+        }
+    }
+
+    /// Hot gas is lighter than the air around it and rises. Its lift per unit mass is
+    /// gravity times its share of missing density, (T - T_room) / T.
+    fn lift(&mut self) {
+        let (nx, ny) = (self.nx, self.ny);
+        let accel = DT * GRAVITY;
+        for j in 1..=ny {
+            let above = j.min(ny - 1);
+            let below = &self.heat[(j - 1) * nx..j * nx];
+            let above = &self.heat[above * nx..(above + 1) * nx];
+            let v = &mut self.v[j * nx..(j + 1) * nx];
+            for i in 0..nx {
+                let th = 0.5 * (below[i] + above[i]);
+                v[i] += accel * th / (th + AMBIENT);
+            }
+        }
+    }
+
+    /// Vorticity confinement: spins up existing eddies to make up for numerical damping.
+    fn confine(&mut self, strength: f32) {
+        let (nx, ny, h) = (self.nx, self.ny, self.h);
+        let [cu, cv, curl] = &mut self.scratch;
+        for j in 0..ny {
+            for i in 0..nx {
+                let k = j * nx + i;
+                cu[k] = 0.5 * (self.u[j * (nx + 1) + i] + self.u[j * (nx + 1) + i + 1]);
+                cv[k] = 0.5 * (self.v[j * nx + i] + self.v[(j + 1) * nx + i]);
+            }
+        }
+        let inv = 0.5 / h;
+        curl.fill(0.0);
+        for j in 1..ny - 1 {
+            for i in 1..nx - 1 {
+                let k = j * nx + i;
+                curl[k] = ((cv[k + 1] - cv[k - 1]) - (cu[k + nx] - cu[k - nx])) * inv;
+            }
+        }
+        // The force on each cell, in the buffers that held the cell velocities.
+        let (fx, fy) = (cu, cv);
+        fx.fill(0.0);
+        fy.fill(0.0);
+        let gain = strength * h;
+        for j in 2..ny - 2 {
+            for i in 2..nx - 2 {
+                let k = j * nx + i;
+                let gx = curl[k + 1].abs() - curl[k - 1].abs();
+                let gy = curl[k + nx].abs() - curl[k - nx].abs();
+                let len = (gx * gx + gy * gy).sqrt() + 1e-6;
+                fx[k] = gain * gy / len * curl[k];
+                fy[k] = -gain * gx / len * curl[k];
+            }
+        }
+        for j in 0..ny {
+            for i in 1..nx {
+                let k = j * nx + i;
+                self.u[j * (nx + 1) + i] += DT * 0.5 * (fx[k - 1] + fx[k]);
+            }
+        }
+        for j in 1..ny {
+            for i in 0..nx {
+                let k = j * nx + i;
+                self.v[j * nx + i] += DT * 0.5 * (fy[k - nx] + fy[k]);
+            }
+        }
+    }
+
+    /// Restless air pushes the gas around: the curl of the eddies' stream function.
+    fn stir(&mut self) {
+        let (nx, ny) = (self.nx, self.ny);
+        let gain = DT / self.h;
+        let psi = &self.eddies;
+        for j in 0..ny {
+            let (low, high) = (&psi[j * (nx + 1)..], &psi[(j + 1) * (nx + 1)..]);
+            let u = &mut self.u[j * (nx + 1)..(j + 1) * (nx + 1)];
+            for i in 0..=nx {
+                u[i] += gain * (high[i] - low[i]);
+            }
+        }
+        for j in 1..ny {
+            let row = &psi[j * (nx + 1)..(j + 1) * (nx + 1)];
+            let v = &mut self.v[j * nx..(j + 1) * nx];
+            for i in 0..nx {
+                v[i] -= gain * (row[i + 1] - row[i]);
+            }
+        }
+    }
+
+    /// The room's air drifts sideways. Each row is nudged as a whole toward the wind
+    /// at its height, which leaves its eddies alone and adds no divergence.
+    fn blow(&mut self, wind: [f32; 2]) {
+        let row_len = self.nx + 1;
+        for (j, row) in self.u.chunks_exact_mut(row_len).enumerate() {
+            let height = (j as f32 + 0.5) / self.ny as f32;
+            let target = wind[0] + (wind[1] - wind[0]) * height;
+            let mean = row.iter().sum::<f32>() / row_len as f32;
+            let push = DT * WIND_PULL * (target - mean);
+            for u in row {
+                *u += push;
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn velocities(&self) -> impl Iterator<Item = f32> + '_ {
+        self.u.iter().chain(&self.v).copied()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn max_divergence(&mut self) -> f32 {
+        self.pressure.max_residual()
+    }
+}
+
+/// Grid size, for sampling the fields at points given in cell units, with the origin
+/// at the bottom left corner of the grid.
+#[derive(Clone, Copy)]
+struct Dims {
+    nx: usize,
+    ny: usize,
+}
+
+impl Dims {
+    fn u(self, u: &[f32], x: f32, y: f32) -> f32 {
+        Taps::new(x, y - 0.5, self.nx + 1, self.ny).of(u)
+    }
+
+    fn v(self, v: &[f32], x: f32, y: f32) -> f32 {
+        Taps::new(x - 0.5, y, self.nx, self.ny + 1).of(v)
+    }
+
+    fn cell(self, x: f32, y: f32) -> Taps {
+        Taps::new(x - 0.5, y - 0.5, self.nx, self.ny)
+    }
+
+    /// Where the air at a point was one step ago: a second-order trace back along
+    /// the flow from velocity `(u0, v0)` at the point. `c` converts a velocity to
+    /// cells per step.
+    fn trace(
+        self,
+        c: f32,
+        u: &[f32],
+        v: &[f32],
+        (x, y): (f32, f32),
+        (u0, v0): (f32, f32),
+    ) -> (f32, f32) {
+        let (mx, my) = (x - 0.5 * c * u0, y - 0.5 * c * v0);
+        let (u1, v1) = (self.u(u, mx, my), self.v(v, mx, my));
+        (x - c * u1, y - c * v1)
+    }
+}
+
+fn smoothstep((lo, hi): (f32, f32), x: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The four grid points around a sample point and their bilinear weights. Beyond
+/// the open sides and top lies still air at room temperature, where every field is
+/// 0. Below the floor, fields keep their value at the floor.
+#[derive(Clone, Copy)]
+struct Taps {
+    k: [usize; 4],
+    w: [f32; 4],
+}
+
+impl Taps {
+    /// `gx` and `gy` count grid points from the first one, of `w` by `h`.
+    fn new(gx: f32, gy: f32, w: usize, h: usize) -> Self {
+        if gx >= 0.0 && gy >= 0.0 && gx < (w - 1) as f32 && gy < (h - 1) as f32 {
+            let (i0, j0) = (gx as usize, gy as usize);
+            let (fx, fy) = (gx - i0 as f32, gy - j0 as f32);
+            let k = j0 * w + i0;
+            return Self {
+                k: [k, k + 1, k + w, k + w + 1],
+                w: [
+                    (1.0 - fx) * (1.0 - fy),
+                    fx * (1.0 - fy),
+                    (1.0 - fx) * fy,
+                    fx * fy,
+                ],
+            };
+        }
+        let gx = gx.clamp(-1.0, w as f32);
+        let gy = gy.clamp(0.0, h as f32);
+        // Truncation is the floor here, as neither can be below -1, and it is far
+        // cheaper than a call to floor on the baseline x86-64 target.
+        let i0 = (gx + 1.0) as isize - 1;
+        let j0 = gy as isize;
+        let (fx, fy) = (gx - i0 as f32, gy - j0 as f32);
+        let inside = |i: isize, n: usize| if (i as usize) < n { 1.0 } else { 0.0 };
+        let (wx0, wx1) = ((1.0 - fx) * inside(i0, w), fx * inside(i0 + 1, w));
+        let (wy0, wy1) = ((1.0 - fy) * inside(j0, h), fy * inside(j0 + 1, h));
+        let col = |i: isize| i.clamp(0, w as isize - 1) as usize;
+        let row = |j: isize| j.min(h as isize - 1) as usize * w;
+        let (c0, c1, r0, r1) = (col(i0), col(i0 + 1), row(j0), row(j0 + 1));
+        Self {
+            k: [r0 + c0, r0 + c1, r1 + c0, r1 + c1],
+            w: [wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1],
+        }
+    }
+
+    fn of(&self, f: &[f32]) -> f32 {
+        self.w[0] * f[self.k[0]]
+            + self.w[1] * f[self.k[1]]
+            + self.w[2] * f[self.k[2]]
+            + self.w[3] * f[self.k[3]]
+    }
+}
