@@ -15,8 +15,7 @@ struct Grid {
   diff_rate: f32, eddy_top: u32, src_gas: u32, src_heat: u32,
   was_gas: u32, was_heat: u32, solid: u32, laying: u32,
   colsum: u32, stats: u32, band: u32, visc_rate: f32,
-  t0: u32, t1: u32, t2: u32, t3: u32,
-  tu: u32, tv: u32, dt: f32, gust: u32,
+  dt: f32, gust: u32, _g0: u32, _g1: u32,
 }
 
 // What changes from one step to the next. The sides take a still copy.

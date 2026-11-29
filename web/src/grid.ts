@@ -30,7 +30,7 @@ const GRID_FIELDS = [
   's2', 's3', 'u', 'v', 'mu', 'mv', 'su', 'sv', 'open_u', 'open_v', 'du0', 'dv0',
   'du1', 'dv1', 'psi', 'scalars', 'diff_rate', 'eddy_top', 'src_gas', 'src_heat',
   'was_gas', 'was_heat', 'solid', 'laying', 'colsum', 'stats', 'band', 'visc_rate',
-  't0', 't1', 't2', 't3', 'tu', 'tv', 'dt', 'gust',
+  'dt', 'gust', 'g0', 'g1',
 ] as const;
 type GridField = (typeof GRID_FIELDS)[number];
 const FLOAT_FIELDS = new Set<GridField>(['h', 'leak', 'entrainment', 'expansion', 'diff_rate', 'visc_rate', 'dt']);
@@ -88,7 +88,7 @@ export class Kernels {
       this.pipes.set(name, device.createComputePipeline({ layout: this.layout, compute: { module, entryPoint, constants } }));
     };
     for (const e of [
-      'moving', 'rim', 'advect_u', 'advect_v', 'advect_c', 'mac_u', 'mac_v', 'mac_c', 'react', 'lift', 'curl', 'finish_u', 'finish_v',
+      'moving', 'rim', 'advect_u', 'advect_v', 'advect_c', 'react', 'lift', 'curl', 'finish_u', 'finish_v',
       'divergence', 'restrict_q', 'prolong', 'coarse_solve', 'gradient_u', 'gradient_v', 'neck',
       'weights0', 'coarsen', 'finish_weights', 'zero_q',
     ]) {
@@ -198,12 +198,12 @@ export class Grid {
     };
     const fb = front ? 1 : 0;
     const at = {} as Record<GridField, number>;
-    for (const f of ['heat', 'fuel', 'soot', 'thin', 'burn', 'rel', 'emb', 'air', 'puff', 'swell', 's0', 's1', 's2', 's3', 't0', 't1', 't2', 't3'] as const) {
+    for (const f of ['heat', 'fuel', 'soot', 'thin', 'burn', 'rel', 'emb', 'air', 'puff', 'swell', 's0', 's1', 's2', 's3'] as const) {
       at[f] = alloc(cells * batch);
     }
     for (const f of ['src_gas', 'src_heat', 'was_gas', 'was_heat', 'solid', 'laying'] as const) at[f] = alloc(cells * fb);
-    for (const f of ['u', 'mu', 'su', 'tu', 'open_u'] as const) at[f] = alloc(uf * batch);
-    for (const f of ['v', 'mv', 'sv', 'tv', 'open_v'] as const) at[f] = alloc(vf * batch);
+    for (const f of ['u', 'mu', 'su', 'open_u'] as const) at[f] = alloc(uf * batch);
+    for (const f of ['v', 'mv', 'sv', 'open_v'] as const) at[f] = alloc(vf * batch);
     for (const f of ['du0', 'du1'] as const) at[f] = alloc(uf * fb);
     for (const f of ['dv0', 'dv1'] as const) at[f] = alloc(vf * fb);
     at.psi = alloc(pf * fb);
@@ -409,9 +409,6 @@ export class Grid {
     this.cellsDispatch(pass, 'advect_u', g2, 1, 0);
     this.cellsDispatch(pass, 'advect_v', g2, 0, 1);
     this.cellsDispatch(pass, 'advect_c', g2);
-    this.cellsDispatch(pass, 'mac_u', g2, 1, 0);
-    this.cellsDispatch(pass, 'mac_v', g2, 0, 1);
-    this.cellsDispatch(pass, 'mac_c', g2);
     for (let p = 0; p < this.viscousPasses; p++) {
       this.cellsDispatch(pass, p % 2 === 0 ? 'viscous0' : 'viscous1', g2, 1, 1);
     }

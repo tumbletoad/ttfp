@@ -5,9 +5,11 @@
 //   height of the strongest repeat beyond the first dip, 0 for none and 1 for a perfect
 //   chain. Averaged over columns and frames.
 // - replay: at fixed points 0.15, 0.25 and 0.35 m up, the light's autocorrelation at
-//   lags of 1.5 to 25 s: how far a spot replays what it did before. Averaged over points.
-// - peaks: spectral peakiness at those points, the strongest frequency from 0.1 to 7 Hz
-//   against the median, averaged over points. A clock-like rhythm scores high.
+//   lags of 1.5 to 25 s, after a 4 s running mean is taken off: how far a spot replays
+//   what it did before. The median over points, and the 90th percentile.
+// - peaks: spectral peakiness at those points, the strongest frequency from 0.3 to 7 Hz
+//   against the median, as the median over points and the 90th percentile. A clock-like
+//   rhythm scores high.
 //
 //   node tools/repetition.mjs --seed 1 --size 1280x720 [--seconds 60] [--extra "&grid=256"]
 
@@ -40,6 +42,13 @@ const rows = async (tab, j0, j1) => {
   }, [j0, j1]);
   return { ...r, light: new Float32Array(Buffer.from(r.b64, 'base64').buffer.slice(0)) };
 };
+
+const quantile = (xs, q) => {
+  if (!xs.length) return 0;
+  const s = xs.slice().sort((a, b) => a - b);
+  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
+};
+const median = (xs) => quantile(xs, 0.5);
 
 function acf(x, maxLag) {
   const n = x.length;
@@ -117,20 +126,30 @@ try {
     series.push(rowsNow);
   }
   const cols = series[0][0].cols;
-  let replaySum = 0;
-  let peakSum = 0;
-  let points = 0;
+  const replays = [];
+  const peaks = [];
   for (let hIdx = 0; hIdx < heights.length; hIdx++) {
     for (let c = 0; c < cols; c += 6) {
-      const x = series.map((s) => s[hIdx].light[c]);
-      if (Math.max(...x) < 0.2) continue;
+      const raw = series.map((s) => s[hIdx].light[c]);
+      if (Math.max(...raw) < 0.2) continue;
+      // Only the fire's own motion counts: the slow swell of the whole fire is taken off.
+      const half = 30;
+      const x = raw.map((v, i) => {
+        let sum = 0;
+        let n = 0;
+        for (let k = Math.max(0, i - half); k <= Math.min(raw.length - 1, i + half); k++) {
+          sum += raw[k];
+          n++;
+        }
+        return v - sum / n;
+      });
       const r = acf(x, Math.min(25 * 15, x.length - 2));
       let replay = 0;
       for (let l = Math.round(1.5 * 15); l < r.length; l++) replay = Math.max(replay, r[l]);
       const n = x.length;
       const m = x.reduce((a, b) => a + b, 0) / n;
       const power = [];
-      for (let k = Math.ceil((0.1 * n) / 15); k <= Math.floor((7 * n) / 15); k++) {
+      for (let k = Math.ceil((0.3 * n) / 15); k <= Math.floor((7 * n) / 15); k++) {
         let re = 0;
         let im = 0;
         for (let i = 0; i < n; i++) {
@@ -141,9 +160,8 @@ try {
         power.push(re * re + im * im);
       }
       const sorted = power.slice().sort((a, b) => a - b);
-      replaySum += replay;
-      peakSum += sorted[sorted.length - 1] / Math.max(sorted[Math.floor(sorted.length / 2)], 1e-12);
-      points++;
+      replays.push(replay);
+      peaks.push(sorted[sorted.length - 1] / Math.max(sorted[Math.floor(sorted.length / 2)], 1e-12));
     }
   }
   lags.sort((a, b) => a - b);
@@ -154,9 +172,11 @@ try {
       beadColumns: beadN,
       strongBeadShare: +(lags.length / Math.max(beadN, 1)).toFixed(3),
       beadSpacingMedianCm: lags.length ? +(100 * lags[Math.floor(lags.length / 2)]).toFixed(1) : null,
-      replay: +(replaySum / Math.max(points, 1)).toFixed(3),
-      peaks: +(peakSum / Math.max(points, 1)).toFixed(1),
-      points,
+      replay: +median(replays).toFixed(3),
+      replayTop: +quantile(replays, 0.9).toFixed(3),
+      peaks: +median(peaks).toFixed(1),
+      peaksTop: +quantile(peaks, 0.9).toFixed(1),
+      points: replays.length,
       seconds,
     }),
   );
