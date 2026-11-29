@@ -37,11 +37,17 @@ impl Source {
         }
     }
 
+    /// The cards are read only while the battery does not give the whole machine:
+    /// reading a laptop's card can wake it.
     pub fn sample(&mut self) -> Sample {
+        let system = battery(&self.root.join("sys/class/power_supply"));
         Sample {
-            system: battery(&self.root.join("sys/class/power_supply")),
+            system,
             package: self.package(Instant::now()),
-            cards: cards(&self.root.join("sys/class/drm")),
+            cards: match system {
+                Ok(_) => Err(Missing::NoCounter),
+                Err(_) => cards(&self.root.join("sys/class/drm")),
+            },
         }
     }
 
@@ -165,8 +171,8 @@ fn packages(powercap: &Path) -> Result<Vec<Zone>, Missing> {
 }
 
 /// The machine's power from its batteries while they feed it alone: every external
-/// supply listed says it is offline, and every battery that drains says at what rate.
-/// Otherwise it is not known, and the parts stand in.
+/// supply listed says it is offline, and every battery says it is idle or at what rate
+/// it drains. Otherwise it is not known, and the parts stand in.
 fn battery(supplies: &Path) -> Reading {
     let (mut watts, mut draining, mut external) = (0.0, false, false);
     for entry in fs::read_dir(supplies).into_iter().flatten().flatten() {
@@ -177,16 +183,20 @@ fn battery(supplies: &Path) -> Reading {
             continue;
         }
         if file("type").is_ok_and(|t| t == "Battery") {
-            if file("status").is_ok_and(|s| s == "Discharging") {
-                let power = number(&supply.join("power_now")).map(|uw| uw / 1e6);
-                let product = || {
-                    let current = number(&supply.join("current_now"))?;
-                    Some(current * number(&supply.join("voltage_now"))? / 1e12)
-                };
-                let Some(w) = power.or_else(product).filter(|&w| w > 0.0) else {
-                    return Err(Missing::NoCounter);
-                };
-                (watts, draining) = (watts + w as f32, true);
+            match file("status").as_deref() {
+                Ok("Discharging") => {
+                    let power = number(&supply.join("power_now")).map(|uw| uw / 1e6);
+                    let product = || {
+                        let current = number(&supply.join("current_now"))?;
+                        Some(current * number(&supply.join("voltage_now"))? / 1e12)
+                    };
+                    let Some(w) = power.or_else(product).filter(|&w| w > 0.0) else {
+                        return Err(Missing::NoCounter);
+                    };
+                    (watts, draining) = (watts + w as f32, true);
+                }
+                Ok("Not charging" | "Full") => {}
+                _ => return Err(Missing::NoCounter),
             }
         } else {
             external = true;
@@ -231,8 +241,9 @@ fn cards(drm: &Path) -> Reading {
 
 /// The power of a discrete AMD card from amdgpu's hwmon. On an APU the same file holds
 /// the processor too, which the package already counts, so an APU gives none. amdgpu
-/// shows `temp1_crit` only on a discrete card and `in1_input`, the north bridge's
-/// voltage, only on an APU, so a card counts only with the first and without the second.
+/// shows `in1_input`, the north bridge's voltage, only on an APU, and that is what
+/// keeps an APU out. A card counts only with `temp1_crit` as well, so one that shows
+/// neither is not taken for discrete.
 fn amdgpu_watts(device: &Path) -> Option<f32> {
     let hwmon = fs::read_dir(device.join("hwmon"))
         .ok()?
@@ -341,6 +352,39 @@ mod tests {
         assert_eq!(battery_of(&tree), Err(Missing::NoCounter));
         tree.file(&format!("{SUPPLY}/BAT1/status"), "Not charging");
         assert_eq!(battery_of(&tree), Ok(12.0), "an idle battery adds nothing");
+        tree.file(&format!("{SUPPLY}/BAT1/status"), "Unknown");
+        assert_eq!(battery_of(&tree), Err(Missing::NoCounter), "unknown");
+        fs::remove_file(tree.0.join(format!("{SUPPLY}/BAT1/status"))).unwrap();
+        assert_eq!(battery_of(&tree), Err(Missing::NoCounter), "unreadable");
+    }
+
+    /// While the battery gives the whole machine the cards are not read, as reading one
+    /// can wake it. Plugged in, they are.
+    #[test]
+    fn the_cards_are_read_only_when_the_battery_does_not_cover_them() {
+        let tree = Tree::new("hybrid");
+        let card = format!("{DRM}/card1/device");
+        tree.file(&format!("{SUPPLY}/AC/type"), "Mains")
+            .file(&format!("{SUPPLY}/AC/online"), "0")
+            .file(&format!("{SUPPLY}/BAT0/type"), "Battery")
+            .file(&format!("{SUPPLY}/BAT0/status"), "Discharging")
+            .file(&format!("{SUPPLY}/BAT0/power_now"), "30000000")
+            .file(&format!("{card}/vendor"), AMD)
+            .file(&format!("{card}/hwmon/hwmon5/name"), "amdgpu")
+            .file(&format!("{card}/hwmon/hwmon5/temp1_crit"), "100000")
+            .file(&format!("{card}/hwmon/hwmon5/power1_average"), "8000000");
+        let mut source = Source::at(&tree.0);
+        let sample = source.sample();
+        assert_eq!(
+            (sample.system, sample.cards),
+            (Ok(30.0), Err(Missing::NoCounter))
+        );
+        tree.file(&format!("{SUPPLY}/AC/online"), "1");
+        let sample = source.sample();
+        assert_eq!(
+            (sample.system, sample.cards),
+            (Err(Missing::NoCounter), Ok(8.0))
+        );
     }
 
     const DRM: &str = "sys/class/drm";

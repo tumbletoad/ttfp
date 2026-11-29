@@ -254,6 +254,12 @@ impl Worker {
                     let latest = sample();
                     *theirs.sample.lock().unwrap_or_else(PoisonError::into_inner) = latest;
                     next += tick;
+                    // After a slow read or a suspension, the ticks missed are skipped,
+                    // so each reading still covers a tick.
+                    let now = Instant::now();
+                    if next < now {
+                        next = now + tick;
+                    }
                     while running() && Instant::now() < next {
                         std::thread::park_timeout(next.saturating_duration_since(Instant::now()));
                     }
@@ -546,6 +552,39 @@ mod tests {
             std::thread::yield_now();
         }
         assert_eq!(samples.load(Ordering::SeqCst), 1);
+    }
+
+    /// A slow first read is not made up for with a burst of readings: the next ones
+    /// still come about a tick apart.
+    #[test]
+    fn a_slow_read_skips_the_ticks_it_missed() {
+        let tick = Duration::from_millis(20);
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let theirs = starts.clone();
+        let worker = Worker::start(tick, move || {
+            move || {
+                let mut starts = theirs.lock().unwrap();
+                starts.push(Instant::now());
+                if starts.len() == 1 {
+                    std::thread::sleep(10 * tick);
+                }
+                Sample::WAITING
+            }
+        });
+        let begun = Instant::now();
+        while starts.lock().unwrap().len() < 4 {
+            assert!(
+                begun.elapsed() < Duration::from_secs(10),
+                "too few readings"
+            );
+            std::thread::sleep(tick);
+        }
+        drop(worker);
+        let starts = starts.lock().unwrap();
+        for pair in starts.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(gap >= tick / 2, "readings {gap:?} apart: {starts:?}");
+        }
     }
 
     #[test]

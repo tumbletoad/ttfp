@@ -83,8 +83,9 @@ const LAYOUTS: [Layout; 6] = [
 /// Draws the panel for `settings` with the `chosen` one marked, at `alpha`: lays its
 /// bricks into `frame` and returns its text. `note` follows the meter: what its power
 /// covers, or why it shows dashes. The panel takes the roomiest layout that leaves a third
-/// of the window's rows to the fire. A window too small for any shows the chosen setting
-/// alone, or nothing.
+/// of the window's rows to the fire, with the note beside the meter or under it if any
+/// layout has room for it. A window too small for any shows the chosen setting alone, or
+/// nothing.
 pub fn panel(
     frame: &mut Frame,
     settings: &Settings,
@@ -93,7 +94,12 @@ pub fn panel(
     note: Option<&str>,
 ) -> Option<Text> {
     let (columns, rows) = (frame.width(), frame.height() / 2);
-    for layout in &LAYOUTS {
+    let with = LAYOUTS.iter().flat_map(|layout| {
+        let places = note.map(|note| [Note::Beside(note), Note::Below(note)]);
+        places.into_iter().flatten().map(move |note| (layout, note))
+    });
+    let tries = with.chain(LAYOUTS.iter().map(|layout| (layout, Note::Out)));
+    for (layout, note) in tries {
         let lines = layout.lines(settings, chosen, note);
         let inside = (lines[0].len(), lines.len());
         let (bx, by) = (layout.brick.1, layout.brick.0);
@@ -118,9 +124,22 @@ pub fn panel(
     hint(vec![row(chosen, settings, INK)], columns, rows, alpha)
 }
 
+/// Where the meter's note goes.
+#[derive(Clone, Copy)]
+enum Note<'a> {
+    /// After the meter's modes, on their line.
+    Beside(&'a str),
+    /// On a line of its own, under the meter's modes: a row more, but narrower.
+    Below(&'a str),
+    Out,
+}
+
+/// The column where a setting's value starts in the panel: after the mark and the name.
+const VALUES: usize = 13;
+
 impl Layout {
     /// The lines inside the opening, padded to one width.
-    fn lines(&self, settings: &Settings, chosen: Setting, note: Option<&str>) -> Vec<Line> {
+    fn lines(&self, settings: &Settings, chosen: Setting, note: Note) -> Vec<Line> {
         let mut body = Vec::new();
         for (i, setting) in ALL.into_iter().enumerate() {
             if i > 0 {
@@ -134,8 +153,15 @@ impl Layout {
                 push(&mut line, "  ", MARK);
                 line.extend(row(setting, settings, SOFT));
             }
-            if let Some(note) = note.filter(|_| setting == Setting::Meter) {
-                push(&mut line, &format!("   {note}"), DIM);
+            if setting == Setting::Meter {
+                match note {
+                    Note::Beside(note) => push(&mut line, &format!("   {note}"), DIM),
+                    Note::Below(note) => {
+                        body.push(std::mem::take(&mut line));
+                        push(&mut line, &format!("{:VALUES$}{note}", ""), DIM);
+                    }
+                    Note::Out => {}
+                }
             }
             body.push(line);
         }
@@ -419,9 +445,18 @@ mod tests {
     /// The panel's text over a window of `columns` by `rows`, and the cells of the
     /// picture that its bricks changed.
     fn draw(columns: usize, rows: usize) -> Option<(Text, Vec<(usize, usize)>)> {
+        draw_with(columns, rows, None)
+    }
+
+    /// As `draw`, with `note` after the meter.
+    fn draw_with(
+        columns: usize,
+        rows: usize,
+        note: Option<&str>,
+    ) -> Option<(Text, Vec<(usize, usize)>)> {
         let before = picture(columns, rows);
         let mut frame = before.clone();
-        let text = panel(&mut frame, &Settings::default(), ALL[0], 1.0, None);
+        let text = panel(&mut frame, &Settings::default(), ALL[0], 1.0, note);
         let changed: Vec<_> = (0..frame.pixels().len())
             .filter(|&i| frame.pixels()[i] != before.pixels()[i])
             .map(|i| (i % columns, i / columns / 2))
@@ -523,6 +558,35 @@ mod tests {
             }
             assert!(!bricks.is_empty(), "bricks in {columns}x{rows}");
         }
+    }
+
+    /// A long note after the meter moves under it, and gives way before the settings
+    /// do.
+    #[test]
+    fn a_long_note_never_costs_a_setting() {
+        let note = "power: CPU+GPU, needs a larger window";
+        for (columns, rows) in [(60, 24), (68, 24), (80, 24), (120, 40)] {
+            let (text, bricks) = draw_with(columns, rows, Some(note)).expect("the panel shows");
+            let shown = plain(&text);
+            for setting in ALL {
+                let name = setting.name();
+                assert!(
+                    shown.contains(name),
+                    "{name} in {columns}x{rows}:
+{shown}"
+                );
+            }
+            assert!(!bricks.is_empty(), "bricks in {columns}x{rows}");
+            assert!(
+                shown.contains(note),
+                "the note in {columns}x{rows}:
+{shown}"
+            );
+        }
+        let (text, bricks) = draw_with(48, 24, Some(note)).expect("the panel shows");
+        let shown = plain(&text);
+        assert!(!shown.contains(note) && shown.contains("meter"), "{shown}");
+        assert!(!bricks.is_empty(), "the note gives way, not the bricks");
     }
 
     #[test]

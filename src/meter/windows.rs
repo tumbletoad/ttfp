@@ -72,7 +72,8 @@ impl Library {
     fn load(name: &CStr) -> Option<Library> {
         let name = name.as_ptr().cast();
         let module = unsafe { LoadLibraryExA(name, null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
-        (!module.is_null()).then_some(Library(module))
+        // The wrapper frees what it holds, so it is built only for a module that loaded.
+        (!module.is_null()).then(|| Library(module))
     }
 
     /// The function `name` as `F`. It stays valid while the library is loaded.
