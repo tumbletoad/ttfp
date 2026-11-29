@@ -802,12 +802,11 @@ mod tests {
                 screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
                 let mut redrawn = Screen::new(columns, rows);
                 redrawn.feed(&encode_with(&mut Encoder::new(), &frame, Some(&text)));
-                for y in 0..rows {
-                    for x in 0..columns {
-                        if text.covers(x, y) {
-                            let (shown, want) = (screen.cell(x, y), redrawn.cell(x, y));
-                            assert_eq!(shown, want, "alpha {alpha}, frame {n}, cell {x},{y}");
-                        }
+                for (dy, line) in text.lines.iter().enumerate() {
+                    for dx in 0..line.len() {
+                        let (x, y) = (text.column + dx, text.row + dy);
+                        let (shown, want) = (screen.cell(x, y), redrawn.cell(x, y));
+                        assert_eq!(shown, want, "alpha {alpha}, frame {n}, cell {x},{y}");
                     }
                 }
             }
