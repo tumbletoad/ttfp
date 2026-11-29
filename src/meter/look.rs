@@ -1,9 +1,10 @@
 //! What the meter looks like: one line of red seven-segment digits with their units in
 //! small letters beside them, on a dimmed patch of the picture. The power sits in the top
 //! right corner, the profiling line in the top left. All of it is drawn into the
-//! picture's pixels.
+//! picture's pixels, a meter pixel to a column across and half a row down, or as near to
+//! that as the frame's pixels come.
 
-use ttfp::frame::{Frame, Rgb};
+use ttfp::frame::{Frame, Glyphs, Rgb};
 
 /// How many pixels tall a line is: the digits' height. Letters are five pixels tall and
 /// stand on the digits' baseline.
@@ -164,19 +165,31 @@ impl Patch {
         self.pixels.len() / self.width
     }
 
-    fn draw(&self, frame: &mut Frame) {
+    /// Draws the patch into `frame`, each of its pixels as `sx` by `sy` of the frame's.
+    fn draw(&self, frame: &mut Frame, (sx, sy): (usize, usize)) {
         let stride = frame.width();
         let pixels = frame.pixels_mut();
         for (i, row) in self.pixels.chunks(self.width).enumerate() {
-            let start = (self.y + i) * stride + self.x;
-            for (under, &(light, keep)) in pixels[start..start + row.len()].iter_mut().zip(row) {
-                *under = std::array::from_fn(|c| {
-                    let kept = under[c] as u32 * keep as u32 / 255;
-                    (kept + light[c] as u32).min(255) as u8
-                });
+            for y in (self.y + i) * sy..(self.y + i + 1) * sy {
+                let start = y * stride + self.x * sx;
+                let unders = pixels[start..start + row.len() * sx].chunks_mut(sx);
+                for (under, &(light, keep)) in unders.zip(row) {
+                    for under in under {
+                        *under = std::array::from_fn(|c| {
+                            let kept = under[c] as u32 * keep as u32 / 255;
+                            (kept + light[c] as u32).min(255) as u8
+                        });
+                    }
+                }
             }
         }
     }
+}
+
+/// How many pixels of a frame in `glyphs` draw one pixel of the meter, across and down.
+fn scale(glyphs: Glyphs) -> (usize, usize) {
+    let (x, y) = glyphs.cell();
+    (x, y.div_ceil(2))
 }
 
 /// The meter drawn for some lines in a window of some size, kept until either changes.
@@ -184,7 +197,9 @@ impl Patch {
 pub struct Look {
     left: Option<String>,
     right: String,
+    /// The window in pixels of the meter, and how many of the frame's each one takes.
     window: (usize, usize),
+    scale: (usize, usize),
     patches: Vec<Patch>,
     fits: bool,
 }
@@ -195,15 +210,17 @@ impl Look {
     /// the width and a third of the height. The left line shows where it leaves room
     /// before the right one.
     pub fn draw(&mut self, left: Option<&str>, right: &str, frame: &mut Frame) -> bool {
-        let window = (frame.width(), frame.height());
-        if self.window != window || self.left.as_deref() != left || self.right != right {
+        let scale = scale(frame.glyphs());
+        let window = (frame.width() / scale.0, frame.height() / scale.1);
+        let moved = (self.window, self.scale) != (window, scale);
+        if moved || self.left.as_deref() != left || self.right != right {
             (self.patches, self.fits) = place(left, right, window);
             self.left = left.map(str::to_owned);
             self.right = right.to_owned();
-            self.window = window;
+            (self.window, self.scale) = (window, scale);
         }
         for patch in &self.patches {
-            patch.draw(frame);
+            patch.draw(frame, scale);
         }
         self.fits
     }
@@ -300,6 +317,35 @@ mod tests {
             !fits && boxes.len() == 1,
             "only the power in 80x24: {boxes:?}"
         );
+    }
+
+    /// In any glyphs the meter takes the same columns, and about as many rows.
+    #[test]
+    fn the_meter_keeps_its_size_in_any_glyphs() {
+        let cells = |glyphs: Glyphs| {
+            let mut frame = Frame::new(0, 0);
+            frame.resize(120, 40, glyphs);
+            frame.pixels_mut().fill([77; 3]);
+            assert!(Look::default().draw(Some(PROFILE), POWER, &mut frame));
+            let ((w, h), width) = (glyphs.cell(), frame.width());
+            let changed: Vec<(usize, usize)> = (0..frame.pixels().len())
+                .filter(|&i| frame.pixels()[i] != [77; 3])
+                .map(|i| (i % width / w, i / width / h))
+                .collect();
+            let mut columns: Vec<usize> = changed.iter().map(|c| c.0).collect();
+            columns.sort_unstable();
+            columns.dedup();
+            (columns, changed.iter().map(|c| c.1).max().unwrap() + 1)
+        };
+        let (columns, rows) = cells(Glyphs::Half);
+        for glyphs in [Glyphs::Sextant, Glyphs::Octant] {
+            let (c, r) = cells(glyphs);
+            assert_eq!(c, columns, "{glyphs:?}");
+            assert!(
+                r.abs_diff(rows) <= 2,
+                "{r} rows against {rows} in {glyphs:?}"
+            );
+        }
     }
 
     /// Each digit has a shape of its own.

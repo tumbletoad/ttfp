@@ -73,16 +73,17 @@ pub(crate) struct Renderer {
     sums: Vec<f32>,
 }
 
-/// The filters and sizes that depend only on the grid and frame sizes.
+/// The filters and sizes that depend only on the grid and the frame: the sizes, and the
+/// bits of the frame's pixel aspect.
 struct Layout {
-    key: (usize, usize, usize, usize),
+    key: (usize, usize, usize, usize, u32),
     cols: Filter,
     rows: Filter,
     glow: [usize; 2],
     near: usize,
     far: [usize; 3],
-    /// Meters per pixel of the frame.
-    pitch: f32,
+    /// Meters per pixel of the frame, across and down.
+    pitch: [f32; 2],
 }
 
 impl Renderer {
@@ -126,7 +127,7 @@ impl Renderer {
         frame: &mut Frame,
     ) {
         let (w, h) = (frame.width(), frame.height());
-        self.prepare(sim, w, h);
+        self.prepare(sim, w, h, frame.aspect());
         self.emit(sim);
         self.add_glow(sim.nx, sim.ny);
         self.resample(sim.nx, w, h);
@@ -136,23 +137,24 @@ impl Renderer {
         self.expose(frame);
     }
 
-    fn prepare(&mut self, sim: &Sim, w: usize, h: usize) {
-        let key = (sim.nx, sim.ny, w, h);
+    fn prepare(&mut self, sim: &Sim, w: usize, h: usize, aspect: f32) {
+        let key = (sim.nx, sim.ny, w, h, aspect.to_bits());
         if self.layout.as_ref().is_some_and(|l| l.key == key) {
             return;
         }
         // The frame shows the full height of the simulation and is centered on it.
-        let pitch = sim.ny as f32 * sim.h / h as f32;
+        let down = sim.ny as f32 * sim.h / h as f32;
+        let across = down * aspect;
         let sim_left = -0.5 * sim.nx as f32 * sim.h;
-        let frame_left = -0.5 * w as f32 * pitch;
+        let frame_left = -0.5 * w as f32 * across;
         self.layout = Some(Layout {
             key,
-            cols: Filter::tent(sim.nx, sim.h, sim_left, w, pitch, frame_left),
-            rows: Filter::tent(sim.ny, sim.h, 0.0, h, pitch, 0.0),
+            cols: Filter::tent(sim.nx, sim.h, sim_left, w, across, frame_left),
+            rows: Filter::tent(sim.ny, sim.h, 0.0, h, down, 0.0),
             glow: GLOW.map(|(width, _)| box_radius(width / sim.h)),
             near: box_radius(NEAR_LIGHT.0 / sim.h),
             far: FAR_FALLOFF.map(|(width, _)| box_radius(width / sim.h)),
-            pitch,
+            pitch: [across, down],
         });
         for c in 0..6 {
             self.emitted[c].resize(sim.nx * sim.ny, 0.0);
@@ -253,15 +255,15 @@ impl Renderer {
     /// by their cover.
     fn light_hearth(&mut self, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
         let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
-        let per_meter = 1.0 / self.layout.as_ref().expect("prepared").pitch;
+        let [across, down] = self.layout.as_ref().expect("prepared").pitch;
         let [r, g, b, cover, near, far] = &mut self.light;
         for (p, s) in hearth.iter().enumerate() {
             let (x, y) = (p % w, p / w);
             let n = s.normal;
             // The near light's gradient, per meter, points to where it comes from.
             let at = |x: usize, y: usize| near[y * w + x];
-            let gx = 0.5 * (at((x + 1).min(w - 1), y) - at(x.saturating_sub(1), y)) * per_meter;
-            let gy = 0.5 * (at(x, y.saturating_sub(1)) - at(x, (y + 1).min(h - 1))) * per_meter;
+            let gx = 0.5 * (at((x + 1).min(w - 1), y) - at(x.saturating_sub(1), y)) / across;
+            let gy = 0.5 * (at(x, y.saturating_sub(1)) - at(x, (y + 1).min(h - 1))) / down;
             let (i_near, i_far) = (near[p].max(0.0), far[p].max(0.0));
             let span = (gx * gx + gy * gy).sqrt().max(i_near / LIGHT_SPAN) + 1e-9;
             let toward = (n[0] * gx + n[1] * gy).max(0.0) / span;

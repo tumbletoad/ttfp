@@ -21,6 +21,9 @@ Options:
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.4)
   --fps N        the most frames per second, 1 to 240, or none (default 30)
+  --glyphs G     auto, half, sextant or octant (default auto): what each cell
+                 of the window draws, from 2 pixels with half blocks to 8 with
+                 octants; auto takes the finest the terminal draws itself
   --meter M      off, power, or full (default off): red segment digits with
                  the machine's power draw, or that with the frame rate, the
                  frame time and ttfp's own share of a processor core
@@ -80,8 +83,10 @@ pub fn parse(
         frames: None,
     };
     let (mut profile, mut headless, mut report) = (None, false, None);
-    // The meter as a flag sets it, which a benchmark takes too: not from the file.
+    // The meter and the glyphs as flags set them, which a benchmark takes too: not from
+    // the file.
     let mut meter = Mode::Off;
+    let mut glyphs = None;
     // The first flag that sets the fire or the run, which a benchmark fixes.
     let mut setting = None;
     let mut args = args.into_iter();
@@ -123,8 +128,10 @@ pub fn parse(
                 setting
                     .parse(&value, &mut options.settings)
                     .map_err(|range| format!("{arg} must be {range}, not '{value}'"))?;
-                if setting == Setting::Meter {
-                    meter = options.settings.meter;
+                match setting {
+                    Setting::Meter => meter = options.settings.meter,
+                    Setting::Glyphs => glyphs = options.settings.glyphs,
+                    _ => {}
                 }
             }
         }
@@ -135,13 +142,14 @@ pub fn parse(
         }
         (None, _) => Ok(Command::Run(options)),
         (Some(_), Some(flag)) => Err(format!(
-            "--bench burns a fixed fire, so it takes only --headless, --report and --meter, not {flag}"
+            "--bench burns a fixed fire, so it takes only --headless, --report, --meter and --glyphs, not {flag}"
         )),
         (Some(profile), None) => Ok(Command::Bench(bench::Options {
             profile,
             headless,
             report,
             meter,
+            glyphs,
         })),
     }
 }
@@ -155,6 +163,7 @@ fn number<T: FromStr>(arg: &str, value: &str) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ttfp::frame::Glyphs;
     use ttfp::params::Params;
 
     fn parse_str(args: &[&str]) -> Result<Command, String> {
@@ -188,6 +197,7 @@ mod tests {
                 ..Params::default()
             },
             fps: None,
+            glyphs: Some(Glyphs::Octant),
             meter: Mode::Power,
         };
         let args = ["--draft", "0.1", "--fps", "60"].map(OsString::from);
@@ -200,9 +210,30 @@ mod tests {
                 ..kept.params
             },
             fps: Some(60),
+            glyphs: Some(Glyphs::Octant),
             meter: Mode::Power,
         };
         assert_eq!(options.settings, want);
+    }
+
+    #[test]
+    fn the_glyphs_flag_takes_auto_and_the_three_glyphs() {
+        let glyphs = |args: &[&str]| match parse_str(args) {
+            Ok(Command::Run(options)) => options.settings.glyphs,
+            other => panic!("{args:?} gave {other:?}"),
+        };
+        assert_eq!(glyphs(&[]), None, "auto by default");
+        assert_eq!(glyphs(&["--glyphs", "auto"]), None);
+        assert_eq!(glyphs(&["--glyphs", "half"]), Some(Glyphs::Half));
+        assert_eq!(glyphs(&["--glyphs", "sextant"]), Some(Glyphs::Sextant));
+        assert_eq!(glyphs(&["--glyphs", "octant"]), Some(Glyphs::Octant));
+        for args in [
+            &["--glyphs"][..],
+            &["--glyphs", "quadrant"],
+            &["--glyphs", "Half"],
+        ] {
+            assert!(parse_str(args).is_err(), "{args:?} should be rejected");
+        }
     }
 
     #[test]
@@ -278,10 +309,17 @@ mod tests {
             headless: true,
             report: Some(PathBuf::from("out.txt")),
             meter: Mode::Off,
+            glyphs: None,
         };
         assert_eq!(got, Ok(Command::Bench(want)));
+        let octants = parse_str(&["--bench", "quick", "--headless", "--glyphs", "octant"]);
+        assert!(
+            matches!(&octants, Ok(Command::Bench(o)) if o.glyphs == Some(Glyphs::Octant)),
+            "{octants:?}"
+        );
         let kept = Settings {
             meter: Mode::Power,
+            glyphs: Some(Glyphs::Half),
             ..Settings::default()
         };
         let metered = parse(
@@ -294,8 +332,8 @@ mod tests {
         );
         let kept = parse(["--bench", "quick"].map(OsString::from), kept);
         assert!(
-            matches!(&kept, Ok(Command::Bench(o)) if o.meter == Mode::Off),
-            "the file's meter stays out of a benchmark: {kept:?}"
+            matches!(&kept, Ok(Command::Bench(o)) if o.meter == Mode::Off && o.glyphs.is_none()),
+            "the file's meter and glyphs stay out of a benchmark: {kept:?}"
         );
         for args in [
             &["--bench"][..],
@@ -330,6 +368,7 @@ mod tests {
             "--chimney",
             "--sparks",
             "--fps",
+            "--glyphs",
             "--meter",
             "--seed",
             "--frames",

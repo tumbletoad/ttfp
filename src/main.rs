@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use ttfp::fire::Fire;
-use ttfp::frame::Frame;
+use ttfp::frame::{Frame, Glyphs};
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
@@ -78,6 +78,8 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let seed = options.seed.unwrap_or_else(controls::random);
     let mut controls = Controls::new(options.settings, seed);
     let mut terminal = Terminal::enter()?;
+    terminal.write(term::ASK_VERSION)?;
+    let mut drawn = drawn_glyphs();
     let mut fire = Fire::new(seed);
     let mut frame = Frame::new(0, 0);
     let mut encoder = Encoder::new();
@@ -90,6 +92,7 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
 
     loop {
         terminal.wait(next, &mut keys)?;
+        drawn = replied(&keys).unwrap_or(drawn);
         let now = Instant::now();
         match act(keys.drain(..), &mut controls, &mut fire, now, file) {
             Some(Press::Quit) => return Ok(()),
@@ -111,9 +114,7 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
         );
         last = now;
         let (columns, rows) = terminal.size()?;
-        if (frame.width(), frame.height()) != (columns, 2 * rows) {
-            frame.resize(columns, 2 * rows);
-        }
+        frame.resize(columns, rows, controls.settings.glyphs.unwrap_or(drawn));
         fire.render(&mut frame);
         meter.draw(controls.settings.meter, now, &mut frame);
         bytes.clear();
@@ -128,6 +129,20 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
         }
         next = next_frame(next, Instant::now(), controls.settings.fps);
     }
+}
+
+/// The glyphs the terminal draws itself, as far as its environment tells.
+fn drawn_glyphs() -> Glyphs {
+    term::glyphs(|name| std::env::var(name).ok())
+}
+
+/// The glyphs the terminal draws itself, if `keys` hold its reply to the version query
+/// and the reply names a terminal known to draw them.
+fn replied(keys: &[Key]) -> Option<Glyphs> {
+    keys.iter().rev().find_map(|key| match key {
+        Key::Version(glyphs) => *glyphs,
+        _ => None,
+    })
 }
 
 /// When the frame after the one due at `due` is due, at a cap of `fps` frames per

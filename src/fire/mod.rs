@@ -27,8 +27,9 @@ use sparks::Sparks;
 
 /// Height of the hearth the frame shows, meters.
 pub const VIEW_HEIGHT: f32 = 0.8;
-/// Frame size the fire starts with, before the first call to `render`.
-const FIRST_FRAME: (usize, usize) = (120, 80);
+/// Frame the fire starts with, before the first call to `render`: width and height
+/// in pixels, and how wide a pixel is for its height.
+const FIRST_FRAME: (usize, usize, f32) = (120, 80, 1.0);
 /// How fast the fire spreads along its bed or draws back, in spread per second.
 const SPREAD_RATE: f32 = 0.15;
 /// Most simulation cells, whatever the frame size. Bounds the work per step, and
@@ -118,15 +119,14 @@ impl Fire {
         let mut rng = Rng::new(seed);
         let life = Life::new(&mut rng);
         let hearth = rng.next_u64();
-        let (w, h) = FIRST_FRAME;
-        let (nx, ny) = grid_for(w, h);
+        let (nx, ny) = grid_for(FIRST_FRAME);
         let Params {
             spread, chimney, ..
         } = Params::default();
         let mut fire = Self {
             life,
             hearth,
-            scene: Scene::new(hearth, w, h, VIEW_HEIGHT, spread),
+            scene: Scene::new(hearth, FIRST_FRAME, VIEW_HEIGHT, spread),
             sources: Vec::new(),
             was: Vec::new(),
             handover: 1.0,
@@ -153,11 +153,12 @@ impl Fire {
         fire
     }
 
-    /// Lays out the hearth for a frame of `width` by `height` and the spread asked
-    /// for, and puts it into the simulation grid. A wider bed is laid out at once and
-    /// the fire grows into it. A narrower one waits until the fire has drawn back,
-    /// and meanwhile only its wood gives fuel.
-    fn fit(&mut self, width: usize, height: usize) {
+    /// Lays out the hearth for a frame of `shape`, its width and height in pixels and
+    /// how wide a pixel is for its height, and the spread asked for, and puts it into
+    /// the simulation grid. A wider bed is laid out at once and the fire grows into it.
+    /// A narrower one waits until the fire has drawn back, and meanwhile only its wood
+    /// gives fuel.
+    fn fit(&mut self, shape: (usize, usize, f32)) {
         let drawing_back = self.spread > self.aim + 1e-3;
         let spread = if drawing_back {
             self.scene.spread().max(self.aim)
@@ -166,7 +167,7 @@ impl Fire {
         };
         let mut moved = self.fed != self.aim;
         self.fed = self.aim;
-        let resized = self.scene.size() != (width, height);
+        let resized = self.scene.shape() != shape;
         if resized || self.scene.spread() != spread {
             // The picture fades from what it shows now, even halfway through an
             // earlier fade, so no change of layout jumps. A new size, or the fire's
@@ -182,10 +183,10 @@ impl Fire {
             } else {
                 Vec::new()
             };
-            self.scene = Scene::new(self.hearth, width, height, VIEW_HEIGHT, spread);
+            self.scene = Scene::new(self.hearth, shape, VIEW_HEIGHT, spread);
             moved = true;
         }
-        let (nx, ny) = grid_for(width, height);
+        let (nx, ny) = grid_for(shape);
         if (nx, ny) != (self.sim.nx, self.sim.ny) {
             self.sim = self.sim.resampled(nx, ny, VIEW_HEIGHT / ny as f32);
             moved = true;
@@ -228,8 +229,7 @@ impl Fire {
         // While the fire draws back, only the wood of the narrower layout gives fuel,
         // so the logs about to go burn down before they go.
         if self.aim != self.scene.spread() {
-            let (w, h) = self.scene.size();
-            let fuel = Scene::new(self.hearth, w, h, VIEW_HEIGHT, self.aim);
+            let fuel = Scene::new(self.hearth, self.scene.shape(), VIEW_HEIGHT, self.aim);
             sources = fuel.ground(sim.nx, sim.ny, sim.h).1;
         }
         // Laid at once, the fuel is the new sources from now on. A gentle change that
@@ -252,8 +252,7 @@ impl Fire {
             self.spread = aim;
         }
         self.aim = aim;
-        let (width, height) = self.scene.size();
-        self.fit(width, height);
+        self.fit(self.scene.shape());
         if params.chimney.is_finite() {
             let chimney = params.chimney.clamp(0.0, 1.0);
             self.sim.set_chimney(chimney, self.steps == 0);
@@ -306,14 +305,14 @@ impl Fire {
         }
     }
 
-    /// Draws the fire into `frame`, at the frame's size. The fire keeps burning
-    /// when the size differs from the previous call.
+    /// Draws the fire into `frame`, at the frame's size and with its pixels' aspect.
+    /// The fire keeps burning when the frame differs from the previous call.
     pub fn render(&mut self, frame: &mut Frame) {
         let (w, h) = (frame.width(), frame.height());
         if w == 0 || h == 0 {
             return;
         }
-        self.fit(w, h);
+        self.fit((w, h, frame.aspect()));
         let t = self.steps as f64 * f64::from(DT);
         let reach = self.reach();
         self.scene
@@ -352,9 +351,7 @@ impl Fire {
     /// heights of the bottom and the top of the bed of embers in the frame. For
     /// measuring the fire.
     pub fn extent(&self) -> (f32, Range<f32>) {
-        let (w, h) = self.scene.size();
-        let half = 0.5 * w as f32 * VIEW_HEIGHT / h as f32;
-        let reach = self.reach().min(half);
+        let reach = self.reach().min(self.scene.half_width());
         (reach, scene::BED_BOTTOM..scene::BED_TOP)
     }
 
@@ -371,9 +368,8 @@ impl Fire {
     /// Fuel gas the flames within the frame burn now, cubic meters per second over the
     /// fire's depth. The heat the fire releases follows it. For measuring the fire.
     pub fn fuel_burnt(&self) -> f32 {
-        let (w, h) = self.scene.size();
         let (nx, cell) = (self.sim.nx, self.sim.h);
-        let half = 0.5 * w as f32 * VIEW_HEIGHT / h as f32;
+        let half = self.scene.half_width();
         let seen = |k: &usize| ((k % nx) as f32 + 0.5 - 0.5 * nx as f32).abs() * cell < half;
         let burnt: f32 = (0..self.sim.burn.len())
             .filter(seen)
@@ -466,10 +462,11 @@ fn blend(was: &[Source], now: &[Source], f: f32, air: &[f32], out: &mut Vec<Sour
     }
 }
 
-/// The simulation grid for a frame: square cells, as fine as the cell budget allows,
-/// over the frame's height and at least its width and the hearth past its sides.
-fn grid_for(width: usize, height: usize) -> (usize, usize) {
-    let span = width as f32 / height as f32 + 2.0 * scene::MARGIN / VIEW_HEIGHT;
+/// The simulation grid for a frame of `width` by `height` pixels, each `aspect` as wide
+/// as it is tall: square cells, as fine as the cell budget allows, over the frame's
+/// height and at least its width and the hearth past its sides.
+fn grid_for((width, height, aspect): (usize, usize, f32)) -> (usize, usize) {
+    let span = width as f32 * aspect / height as f32 + 2.0 * scene::MARGIN / VIEW_HEIGHT;
     let cols = |ny: usize| {
         let n = (span * ny as f32 / GRID_STEP as f32).ceil() as usize * GRID_STEP;
         n.max(MIN_COLS)
@@ -547,7 +544,7 @@ mod tests {
         // The fire has drawn back to the next spread, so the bed narrows now.
         fire.aim = 0.55;
         fire.spread = 0.55;
-        fire.fit(120, 80);
+        fire.fit((120, 80, 1.0));
         assert_eq!(fire.faded, 0.0, "the new fade did not start");
         assert!(fire.fading == shown, "the hearth jumped");
     }
@@ -816,7 +813,7 @@ mod tests {
         }
         let (nx, ny, h) = (fire.sim.nx, fire.sim.ny, fire.sim.h);
         let ground =
-            |spread| Scene::new(fire.hearth, 120, 80, VIEW_HEIGHT, spread).ground(nx, ny, h);
+            |spread| Scene::new(fire.hearth, (120, 80, 1.0), VIEW_HEIGHT, spread).ground(nx, ny, h);
         let (wide, narrow) = (ground(0.7).0, ground(0.6).0);
         let dropped: Vec<usize> = (0..nx * ny).filter(|&k| wide[k] && !narrow[k]).collect();
         assert!(!dropped.is_empty(), "the narrower bed drops no wood");

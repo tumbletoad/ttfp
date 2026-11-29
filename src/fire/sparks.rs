@@ -245,15 +245,15 @@ impl Sparks {
     }
 
     /// Adds the light of the sparks to the linear red, green and blue light of a
-    /// frame `w` by `h` pixels, each `pitch` meters across, centered on the hearth
-    /// with its bottom row on the floor. `colors` holds the light of hot char from
+    /// frame `w` by `h` pixels, each `pitch` meters across and down, centered on the
+    /// hearth with its bottom row on the floor. `colors` holds the light of hot char from
     /// 0 K to `MAX_TEMP`, luminance 1 at 1500 K.
     pub(crate) fn draw(
         &self,
         rgb: &mut [Vec<f32>],
         w: usize,
         h: usize,
-        pitch: f32,
+        [across, down]: [f32; 2],
         colors: &[[f32; 3]],
     ) {
         let [r, g, b, ..] = rgb else {
@@ -264,8 +264,8 @@ impl Sparks {
             w,
             h,
         };
-        let pixel = |[x, y]: [f32; 2]| [x / pitch + 0.5 * w as f32, h as f32 - y / pitch];
-        let glow = (GLOW.1 / pitch).max(0.7);
+        let pixel = |[x, y]: [f32; 2]| [x / across + 0.5 * w as f32, h as f32 - y / down];
+        let glow = [(GLOW.1 / across).max(0.7), (GLOW.1 / down).max(0.7)];
         let color = |temp: f32| {
             let i = (temp * (colors.len() - 1) as f32 / MAX_TEMP) as usize;
             colors[i.min(colors.len() - 1)]
@@ -275,7 +275,7 @@ impl Sparks {
         let mean_fade = AFTERGLOW / exposure * (1.0 - (-exposure / AFTERGLOW).exp());
         for spark in &self.live {
             let area = (spark.size / SIZE).powi(2);
-            let light = LIGHT * area * PITCH / pitch / (TRAIL as f32 * mean_fade);
+            let light = LIGHT * area * PITCH / down / (TRAIL as f32 * mean_fade);
             for (n, pair) in spark.trail.windows(2).enumerate() {
                 let (from, to) = (pair[0], pair[1]);
                 let (a, z) = (pixel(from.at), pixel(to.at));
@@ -297,7 +297,7 @@ impl Sparks {
                     let (p, c) = at((k as f32 + 0.5) / samples as f32);
                     out.point(p, c.map(|c| c / samples as f32));
                 }
-                let glows = (length / glow).ceil().max(1.0) as usize;
+                let glows = (length / glow[0].min(glow[1])).ceil().max(1.0) as usize;
                 for k in 0..glows {
                     let (p, c) = at((k as f32 + 0.5) / glows as f32);
                     out.blob(p, glow, c.map(|c| c * GLOW.0 / glows as f32));
@@ -433,16 +433,16 @@ impl Canvas<'_> {
     }
 
     /// Adds `light` at a point given in pixels, spread over a Gaussian `sigma` pixels
-    /// wide.
-    fn blob(&mut self, [x, y]: [f32; 2], sigma: f32, light: [f32; 3]) {
+    /// wide across and down.
+    fn blob(&mut self, [x, y]: [f32; 2], sigma: [f32; 2], light: [f32; 3]) {
         const MOST_REACH: usize = 16;
-        let reach = ((2.5 * sigma).ceil() as usize).min(MOST_REACH);
-        let n = 2 * reach + 1;
+        let reach = sigma.map(|s| ((2.5 * s).ceil() as usize).min(MOST_REACH));
+        let n = reach.map(|r| 2 * r + 1);
         let (ci, cj) = (
-            x.floor() as isize - reach as isize,
-            y.floor() as isize - reach as isize,
+            x.floor() as isize - reach[0] as isize,
+            y.floor() as isize - reach[1] as isize,
         );
-        let weights = |first: isize, center: f32| {
+        let weights = |first: isize, center: f32, sigma: f32, n: usize| {
             let mut w = [0.0f32; 2 * MOST_REACH + 1];
             for (k, w) in w[..n].iter_mut().enumerate() {
                 let d = (first + k as isize) as f32 + 0.5 - center;
@@ -451,9 +451,10 @@ impl Canvas<'_> {
             let sum: f32 = w.iter().sum();
             w.map(|w| w / sum)
         };
-        let (wx, wy) = (weights(ci, x), weights(cj, y));
-        for (dj, wy) in wy[..n].iter().enumerate() {
-            for (di, wx) in wx[..n].iter().enumerate() {
+        let wx = weights(ci, x, sigma[0], n[0]);
+        let wy = weights(cj, y, sigma[1], n[1]);
+        for (dj, wy) in wy[..n[1]].iter().enumerate() {
+            for (di, wx) in wx[..n[0]].iter().enumerate() {
                 let share = wx * wy;
                 self.add(ci + di as isize, cj + dj as isize, light.map(|c| c * share));
             }
