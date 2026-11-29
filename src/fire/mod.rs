@@ -611,6 +611,9 @@ mod tests {
     fn the_opening_climbs_smoothly_and_the_heat_lags() {
         assert!((caught(1.5) - 0.7).abs() < 0.05, "{}", caught(1.5));
         assert!(kindled(1.5) < 0.1, "{}", kindled(1.5));
+        assert!((caught(4.0) - 1.0).abs() < 1e-6, "{}", caught(4.0));
+        assert!((kindled(4.0) - 0.5).abs() < 0.05, "{}", kindled(4.0));
+        assert!(kindled(7.0) < 1.0, "the heat settles before 8 s");
         let ms = 1e-3;
         for (name, curve) in [("caught", caught as fn(f32) -> f32), ("kindled", kindled)] {
             let slopes: Vec<f32> = (0..(OPENING + 2.0) as usize * 1000)
