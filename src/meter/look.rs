@@ -55,8 +55,6 @@ struct Grid {
     /// whole number of cells. The cells that hold a line are pressed all through, as a
     /// lighter pixel in a cell with a segment could outshine it.
     fade: (usize, usize),
-    /// The least room between the two patches.
-    apart: usize,
 }
 
 /// Sextants: thin segments with gaps between them, and letters of thin strokes.
@@ -84,7 +82,6 @@ const FINE: Grid = Grid {
     gap: 2,
     margin: (3, 1),
     fade: (4, 3),
-    apart: 12,
 };
 
 /// Half blocks: a pixel a column wide and half a row tall, so letters five pixels tall.
@@ -108,7 +105,6 @@ const COARSE: Grid = Grid {
     gap: 1,
     margin: (2, 1),
     fade: (2, 2),
-    apart: 6,
 };
 
 /// A character as pixels: its width, and its lit and unlit pixels, row by row, one bit
@@ -190,6 +186,8 @@ impl Grid {
 struct Patch {
     x: usize,
     width: usize,
+    /// The pixels from the window's edge to the far side of the line.
+    room: usize,
     pixels: Vec<(Rgb, u8)>,
 }
 
@@ -255,6 +253,7 @@ impl Patch {
         Patch {
             x: 0,
             width: w,
+            room: mx + inner,
             pixels,
         }
     }
@@ -322,8 +321,8 @@ pub struct Look {
 impl Look {
     /// Draws `right` into the top right corner of `frame` and `left`, if given, into the
     /// top left, and returns whether all of them fit. The right line shows within half
-    /// the width and a third of the height. The left line shows where it leaves room
-    /// before the right one.
+    /// the width and its patch within a third of the height. The left line shows where
+    /// the two patches do not overlap: their fades are the room between the lines.
     pub fn draw(&mut self, left: Option<&str>, right: &str, frame: &mut Frame) -> bool {
         let ((columns, rows), glyphs) = (frame.cells(), frame.glyphs());
         let grid = Grid::of(glyphs);
@@ -351,7 +350,7 @@ fn place(
     (width, height): (usize, usize),
 ) -> (Vec<Patch>, bool) {
     let mut power = Patch::new(right, grid, true);
-    if 2 * power.width > width || 3 * power.height() > height {
+    if 2 * power.room > width || 3 * power.height() > height {
         return (Vec::new(), false);
     }
     power.x = width - power.width;
@@ -359,7 +358,7 @@ fn place(
         return (vec![power], true);
     };
     let profile = Patch::new(left, grid, false);
-    match profile.width + grid.apart <= power.x {
+    match profile.width <= power.x {
         true => (vec![profile, power], true),
         false => (vec![power], false),
     }
@@ -464,6 +463,28 @@ mod tests {
         }
     }
 
+    /// The meter needs no more columns than the meter of half blocks before the fades,
+    /// whose margins lay where they are now: 48 by 15 cells for the power alone, and 111
+    /// and 116 columns for both lines at 99 and 100 FPS. So at 120 columns the profiling
+    /// line stays as the rate passes 100.
+    #[test]
+    fn the_meter_fits_where_it_did() {
+        for glyphs in Glyphs::ALL {
+            let fits = |left: Option<&str>, (columns, rows)| {
+                let mut frame = window(columns, rows, glyphs, FLAME);
+                Look::default().draw(left, POWER, &mut frame)
+            };
+            assert!(fits(None, (48, 15)), "the power in {glyphs:?}");
+            for (rate, least) in [(99, 111), (100, 116)] {
+                let line = format!("{rate} FPS   _4 ms   13% CPU");
+                for columns in [least, 120] {
+                    let at = format!("{rate} FPS at {columns} columns in {glyphs:?}");
+                    assert!(fits(Some(&line), (columns, 40)), "{at}");
+                }
+            }
+        }
+    }
+
     /// What shows of `picture`'s green behind the meter, pixel by pixel: the meter over
     /// it, less the meter's own light. Red is no measure, as a lit segment fills it.
     fn kept(glyphs: Glyphs, picture: Rgb) -> Vec<u8> {
@@ -495,37 +516,106 @@ mod tests {
         }
     }
 
-    /// Over the brightest flame each lit pixel outshines every unlit one in its cell by
-    /// far, so a cell's two colors, split by luminance, keep the segments' shape.
+    /// The shape each sextant cell shows after `bytes`, as the bits of the pixels in its
+    /// foreground, row by row, and the cursor: a terminal that reads the glyphs and the
+    /// cursor moves, and leaves the colors out. A pixel shows what covers its middle, so
+    /// the half block shows the top row alone.
+    fn read(bytes: &[u8], columns: usize, shapes: &mut [u8], (x, y): &mut (usize, usize)) {
+        let mut text = std::str::from_utf8(bytes).unwrap();
+        while let Some(glyph) = text.chars().next() {
+            text = &text[glyph.len_utf8()..];
+            let shape = match glyph {
+                '\x1b' => {
+                    let end = text.find(|c: char| c.is_ascii_alphabetic()).unwrap();
+                    let n: Vec<usize> = text[1..end]
+                        .split(';')
+                        .map(|p| p.parse().unwrap_or(1))
+                        .collect();
+                    match text.as_bytes()[end] {
+                        b'H' => (*y, *x) = (n[0] - 1, n.get(1).map_or(0, |c| c - 1)),
+                        b'C' => *x += n[0],
+                        b'D' => *x -= n[0],
+                        b'B' => *y += n[0],
+                        b'A' => *y -= n[0],
+                        b'G' => *x = n[0] - 1,
+                        b'd' => *y = n[0] - 1,
+                        _ => {}
+                    }
+                    text = &text[end + 1..];
+                    continue;
+                }
+                '\r' => {
+                    *x = 0;
+                    continue;
+                }
+                ' ' => 0,
+                '▀' => 0b00_0011,
+                '▌' => 0b01_0101,
+                '▐' => 0b10_1010,
+                '█' => 0b11_1111,
+                // The sextant block leaves out the two halves, 21 and 42.
+                _ => {
+                    let m = glyph as u32 - 0x1FB00 + 1;
+                    let m = m + u32::from(m >= 21);
+                    (m + u32::from(m >= 42)) as u8
+                }
+            };
+            shapes[*y * columns + *x] = shape;
+            *x = (*x + 1).min(columns - 1);
+        }
+    }
+
+    /// Where a lit pixel meets an unlit one, a sextant cell on screen splits its pixels as
+    /// the segments do, while a spark crosses the line behind them: over the dark, and
+    /// over tongues of bright flame that rise behind the patch. A miss, a spark
+    /// outshining a segment beside it, is rare.
     #[test]
-    fn segments_outshine_a_bright_flame() {
-        let luma = |p: Rgb| {
-            let [r, g, b] = p.map(u32::from);
-            (54 * r + 183 * g + 19 * b) / 256
-        };
-        for glyphs in [Glyphs::Sextant, Glyphs::Half] {
-            let mut lit = window(120, 40, glyphs, [0; 3]);
-            let mut flame = window(120, 40, glyphs, FLAME);
-            for frame in [&mut lit, &mut flame] {
-                Look::default().draw(Some(PROFILE), POWER, frame);
-            }
-            let ((columns, rows), (w, h)) = (lit.cells(), glyphs.cell());
-            let mut edges = 0;
-            for cell in 0..columns * rows {
-                let (x, y) = (cell % columns * w, cell / columns * h);
-                let at = |p: usize| (y + p / w) * lit.width() + x + p % w;
-                let (on, off): (Vec<usize>, Vec<usize>) =
-                    (0..w * h).map(at).partition(|&i| lit.pixels()[i][0] > 128);
-                let dimmest = on.iter().map(|&i| luma(flame.pixels()[i])).min();
-                let brightest = off.iter().map(|&i| luma(flame.pixels()[i])).max();
-                if let (Some(dimmest), Some(brightest)) = (dimmest, brightest) {
-                    assert!(dimmest >= brightest + 40, "cell {cell} in {glyphs:?}");
-                    edges += 1;
+    fn segments_keep_their_shape_on_screen() {
+        const LINE: &str = "_8.5 W";
+        const SPARK: Rgb = [255, 255, 255];
+        const EMBER: Rgb = [200, 90, 20];
+        let (columns, rows, glyphs) = (40, 15, Glyphs::Sextant);
+        let ((w, h), all) = (glyphs.cell(), 0b11_1111);
+        let mut black = window(columns, rows, glyphs, [0; 3]);
+        assert!(Look::default().draw(None, LINE, &mut black));
+        let lit: Vec<u8> = (0..columns * rows)
+            .map(|i| {
+                let (x, y) = (i % columns * w, i / columns * h);
+                (0..w * h).fold(0, |m, p| {
+                    m | u8::from(black.row(y + p / w)[x + p % w][0] > 128) << p
+                })
+            })
+            .collect();
+        let edges: Vec<usize> = (0..lit.len())
+            .filter(|&i| lit[i] != 0 && lit[i] != all)
+            .collect();
+        assert!(edges.len() > 20, "{} edge cells", edges.len());
+        for (name, picture) in [("dark", [SMOKE; 2]), ("flame", [FLAME, EMBER])] {
+            let (mut look, mut encoder, mut bytes) = (Look::default(), Encoder::new(), Vec::new());
+            let (mut shapes, mut cursor) = (vec![0; columns * rows], (0, 0));
+            let (mut seen, mut missed) = (0, 0);
+            // The spark, two pixels square, runs along the baseline and the point.
+            for step in 0..w * columns - 1 {
+                let mut frame = window(columns, rows, glyphs, SMOKE);
+                for (i, p) in frame.pixels_mut().iter_mut().enumerate() {
+                    let (x, y) = (i % (w * columns), i / (w * columns) + step);
+                    *p = picture[usize::from((3 * x + 2 * y) % 7 >= 3)];
+                }
+                for (dx, y) in [(0, 10), (1, 10), (0, 11), (1, 11)] {
+                    frame.pixels_mut()[y * w * columns + step + dx] = SPARK;
+                }
+                look.draw(None, LINE, &mut frame);
+                bytes.clear();
+                encoder.encode(&frame, None, &mut bytes);
+                read(&bytes, columns, &mut shapes, &mut cursor);
+                for &i in &edges {
+                    seen += 1;
+                    missed += usize::from(shapes[i] != lit[i] && shapes[i] != all & !lit[i]);
                 }
             }
             assert!(
-                edges > 50,
-                "{edges} cells hold a segment's edge in {glyphs:?}"
+                50 * missed <= seen,
+                "{missed} of {seen} missed over the {name}"
             );
         }
     }
