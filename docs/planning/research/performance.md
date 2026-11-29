@@ -97,3 +97,54 @@ The next steps that would pay all change the fire's numbers, so they need the sa
 - One pressure cycle in the front view.
 - An exact solve on the side views' coarsest grid in place of 100 sweeps, about 0.07 ms at 120x40.
 - Multiplication by reciprocals in the combustion.
+
+## Frame pacing
+
+Measured in late November 2026 on a Ryzen 9 7950X under Windows 11. The two builds are `944a678` and the change that paces frames by the fire's steps. Unless a section says otherwise, the window is 120x40 cells in half blocks, with seed 1 and the default fire.
+
+### How it was measured
+
+- A scratch harness ran each build in a pseudo console of its own (ConPTY), with no window, and sent keys and resizes through it. The CPU is ttfp's processor time from the operating system, from 10 s to 20 s after the start, so the opening is not in it.
+- The frames per second, write intervals and steps per frame came from scratch builds of both commits. Each logged every frame's write time and the fire's step count. That log is not in the repository.
+- ConPTY repaints its own picture at most 60 times a second, so counts taken on its output are not ttfp's frames.
+
+### Before and after
+
+The CPU is the median of four interleaved rounds, with the range. The other columns come from one traced run each. [measured]
+
+| Run | Frames per second | Steps per frame | Write interval, ms, p1–p99 | CPU, % of one core |
+|---|---|---|---|---|
+| before, `none` | 1248 | none in 95 %, one in 5 % | 0.54–3.93 | 75 (68–77) |
+| before, 30 | 30.0 | two | 31.6–35.5 | 16.5 (15.5–16.6) |
+| `auto` | 60.0 | one | 15.5–17.8 | 20 (15–20) |
+| 60 | 60.0 | one | 15.1–18.4 | 21 (13–21) |
+| 30 | 30.0 | two | 32.7–34.3 | 16 (11–17) |
+| 20 | 20.0 | three | 47.6–53.1 | 13.5 (11–15) |
+
+- Uncapped, 19 of 20 frames redrew a fire that had not moved.
+- The old loop stepped the time since the last frame. At 120x40 and 30 frames per second its writes kept two steps a frame. At 430x90 in octants, where ConPTY takes about 15 frames a second, it took 3 to 7 steps a frame, at 30 and uncapped alike, and up to 15 after a stall.
+- `--bench quick --headless` does the same work on both builds. Over five interleaved pairs its CPU at 30 frames per second is 15.0 % (9.1–15.9) before and 13.7 % (9.7–15.0) after, which is no measurable difference. Its bytes per frame match to the byte, so the frames are the same.
+
+### Where auto settles
+
+One traced run of `auto` at each size. [measured]
+
+| Window | Settles at | After |
+|---|---|---|
+| 120x40, half | 60 | |
+| 240x67, half | 30 | 4.1 s |
+| 240x67, octant | 20 | 8.2 s |
+| 320x100, half | 20, at 19.6 frames per second | 4.2 s |
+| 320x100, sextant | 20 | 5.2 s |
+| 430x90, octant | 20, at 6.5 to 19 frames per second | 3.3 s |
+
+- In each case ttfp waits in its writes while ConPTY parses them. The fire grows in its opening, so auto steps down as the frames grow.
+- Once settled, auto did not step back up, over 20 s to 45 s.
+- Twenty resizes in 2 s left it at 60.
+- Where even 20 frames per second is more than the terminal takes, every frame still steps the fire three times, so the fire runs slower than real time. At 430x90 in octants it ran at 33 % to 95 % of real time over six runs, while the old loop kept real time with uneven steps. This is the one case where the old loop's fire kept time better.
+
+### The thresholds
+
+- **A quarter of a second's frames late.** At 60 frames per second in a quiet run, about 1 % of the write intervals pass 17.8 ms. A resize, a fresh fire or a stall of the machine makes one late frame. A quarter of a second's frames, 15 at 60, does not come from hiccups like these.
+- **3/4 of a frame, at most 1 in 20 over, 3 s in a row.** Headless, a frame's p99 is 1.2 times its median: 3.36 against 2.85 ms in the quick profile. At 3/4 of the period, the frame time can stray that far and still leave room for the write. Three seconds hold off a step up after a passing lull.
+- **A step up that fails doubles the wait, up to 192 s.** A unit test models a terminal that keeps up at 30 and not at 60. There, auto tries 60 eight times in ten minutes, not about 150.
