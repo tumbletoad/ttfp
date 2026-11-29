@@ -3,7 +3,7 @@
 // all. Then the eye's glow, and the camera's tone curve to the display.
 
 @group(0) @binding(1) var<storage, read> SOOT: array<vec4f>;
-@group(0) @binding(2) var<storage, read> EMBERS: array<f32>;
+@group(0) @binding(2) var<storage, read> THERM: array<f32>;
 @group(0) @binding(3) var flame: texture_2d<f32>;
 @group(0) @binding(4) var near_tex: texture_2d<f32>;
 @group(0) @binding(5) var far0: texture_2d<f32>;
@@ -23,7 +23,8 @@ const NEAR_LIGHT: f32 = 1.5;
 const FAR_LIGHT: f32 = 1.5;
 const FAR_SHARE: vec3f = vec3f(0.38, 0.33, 0.18);
 const LIGHT_SPAN: f32 = 0.05;
-const LICK: f32 = 260.0;
+/** Height of the middle of the bed of embers, meters: the floor sees its front face glow. */
+const BED_MIDDLE: f32 = 0.075;
 
 struct Full { @builtin(position) pos: vec4f }
 
@@ -78,6 +79,18 @@ fn surface_at(p: vec2i) -> Surf {
     mix(was.glow, now.glow, t), mix(was.heat, now.heat, t), mix(was.gas, now.gas, t));
 }
 
+// The surface's heat between the cells, see `thermal` in emit.wgsl.
+fn therm_at(g: vec2f) -> f32 {
+  let a = clamp(g - 0.5, vec2f(0.0), vec2f(f32(V.nx) - 1.001, f32(V.ny) - 1.001));
+  let i = u32(a.x);
+  let j = u32(a.y);
+  let f = a - vec2f(f32(i), f32(j));
+  let k = j * V.nx + i;
+  let low = mix(THERM[k], THERM[k + 1u], f.x);
+  let high = mix(THERM[k + V.nx], THERM[k + V.nx + 1u], f.x);
+  return mix(low, high, f.y);
+}
+
 fn light_at(t: texture_2d<f32>, uv: vec2f) -> f32 {
   return max(textureSampleLevel(t, lin, uv, 0.0).r, 0.0);
 }
@@ -104,13 +117,13 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let span = max(length(vec2f(gx, gy)), i_near / LIGHT_SPAN) + 1e-9;
   let toward = max(n.x * gx + n.y * gy, 0.0) / span;
   let lit = s.near * NEAR_LIGHT * i_near * (s.front * n.z + toward) + s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
-  let embers = EMBERS[min(u32(px.x), V.w - 1u)];
   var ember = vec3f(0.0);
-  if (s.ember_light > 0.0) { ember = soot_color(&SOOT, max(embers, 0.0)) * s.ember_light; }
+  if (s.ember_light > 0.0) {
+    ember = soot_color(&SOOT, therm_at(vec2f(g.x, BED_MIDDLE / V.cell))) * s.ember_light;
+  }
   var glow = vec3f(0.0);
   if (s.glow > 0.0) {
-    let licked = LICK * min(i_near, 1.0);
-    glow = soot_color(&SOOT, max(embers + s.heat + licked, 0.0)) * s.glow;
+    glow = soot_color(&SOOT, max(therm_at(g) + s.heat, 0.0)) * s.glow;
   }
   rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + glow);
   return vec4f(rgb, 1.0);

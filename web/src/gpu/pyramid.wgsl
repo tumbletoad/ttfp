@@ -8,16 +8,21 @@ struct Blur { sigma: f32, horizontal: u32, w: u32, h: u32 }
 @group(0) @binding(0) var<uniform> B: Blur;
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var embers: texture_2d<f32>;
 
 const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 
-// The first level: the flames' luminance, two by two cells to a texel.
+// The first level: the light of the flames and of the glowing embers and char, two by
+// two cells to a texel.
 @compute @workgroup_size(8, 8)
 fn luminance(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= B.w || id.y >= B.h) { return; }
   let p = 2u * id.xy;
-  let l = dot(textureLoad(src, p, 0).rgb, LUMA) + dot(textureLoad(src, p + vec2u(1u, 0u), 0).rgb, LUMA)
-    + dot(textureLoad(src, p + vec2u(0u, 1u), 0).rgb, LUMA) + dot(textureLoad(src, p + vec2u(1u, 1u), 0).rgb, LUMA);
+  var l = 0.0;
+  for (var n = 0u; n < 4u; n++) {
+    let q = p + vec2u(n & 1u, n >> 1u);
+    l += dot(textureLoad(src, q, 0).rgb, LUMA) + textureLoad(embers, q, 0).w;
+  }
   textureStore(dst, id.xy, vec4f(0.25 * l, 0.0, 0.0, 0.0));
 }
 

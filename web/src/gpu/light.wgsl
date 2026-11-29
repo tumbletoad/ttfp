@@ -5,13 +5,13 @@
 struct View {
   w: u32, h: u32, nx: u32, ny: u32,
   pitch: f32, cell: f32, alpha: f32, fading: f32,
-  unrest: f32, reach: f32, whole: f32, breath_ti: i32,
-  breath_tf: f32, heat: u32, soot: u32, rel: u32,
+  mu: u32, reach: f32, mv: u32, therm_rate: f32,
+  gust: u32, heat: u32, soot: u32, rel: u32,
   burn: u32, air: u32, scalars: u32, near_texel: f32,
   near_du: f32, near_dv: f32, spark_light: f32, glow_sigma: f32,
   front: vec4f,
   tint: vec4f,
-  breath: vec4u,
+  _v1: vec4u,
 }
 
 @group(0) @binding(0) var<uniform> V: View;

@@ -339,7 +339,7 @@ async function start(): Promise<void> {
   const draw = (target?: GPUTextureView): void => {
     // At a display as fast as the solver each frame shows its own step. Faster displays
     // blend toward the next.
-    renderer.update(fire.alpha, fire.fading, fire.unrest, fire.reach(), fire.steps / 60);
+    renderer.update(fire.alpha, fire.fading, fire.reach());
     if (fire.fading === undefined) renderer.faded();
     const encoder = device.createCommandEncoder();
     renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
@@ -456,7 +456,7 @@ async function start(): Promise<void> {
       const texture = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
       const bpr = Math.ceil((4 * w) / 256) * 256;
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      renderer.update(alpha, fire.fading, fire.unrest, fire.reach(), fire.steps / 60);
+      renderer.update(alpha, fire.fading, fire.reach());
       const encoder = device.createCommandEncoder();
       renderer.frame(encoder, texture.createView(), passes);
       encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);

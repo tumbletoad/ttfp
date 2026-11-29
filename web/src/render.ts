@@ -13,7 +13,6 @@ import compositeWgsl from './gpu/composite.wgsl';
 import surfacesWgsl from './gpu/surfaces.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
 import { DT, type Grid } from './grid';
-import { noise } from './rng';
 import type { Scene } from './scene';
 import { flameFront, sootTable, tint } from './spectrum';
 import type { Label } from './timing';
@@ -26,7 +25,9 @@ const GLOW_WIDE = 0.045;
 const GLOW_SHARE: [number, number] = [0.1, 0.03];
 const EXPOSURE = 2.5;
 const INSET = 0.08;
-const BREATH_LIFE = 6;
+/** The width the surface's heat takes the air and gas around it over, meters, and how fast it follows them. */
+const SURFACE_REACH = 0.01;
+const SURFACE_TAU = 2;
 const SPARK_LIGHT = 4;
 const SPARK_PITCH = 0.01;
 const AFTERGLOW = 0.006;
@@ -56,7 +57,6 @@ const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, 
 export class Renderer {
   private readonly view = new Float32Array(VIEW_FLOATS);
   private readonly viewU = new Uint32Array(this.view.buffer);
-  private readonly viewI = new Int32Array(this.view.buffer);
   private readonly viewBuf: GPUBuffer;
   private readonly toneBuf: GPUBuffer;
   private readonly soot: GPUBuffer;
@@ -67,7 +67,7 @@ export class Renderer {
     halve: GPUComputePipeline;
     blur: GPUComputePipeline;
     blend: GPUComputePipeline;
-    embers: GPUComputePipeline;
+    thermal: GPUComputePipeline;
     surfaces: GPURenderPipeline;
     composite: GPURenderPipeline;
     streak: GPURenderPipeline;
@@ -88,7 +88,6 @@ export class Renderer {
   h = 0;
   private hdr!: GPUTexture;
   private hdrView!: GPUTextureView;
-  private embers!: GPUBuffer;
   private surfaces: GPUTexture[] = [];
   private old: GPUTexture[] | undefined;
   private bloom: GPUTexture[] = [];
@@ -97,9 +96,13 @@ export class Renderer {
   private compositeGroup!: GPUBindGroup;
   private streakGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
-  private scene!: Scene;
   private sceneBuf!: GPUBuffer;
-  private whole = 0;
+  private aux!: GPUTexture;
+  private auxLevels: GPUTexture[] = [];
+  private auxGroups: GPUBindGroup[] = [];
+  private auxBlur!: Blur;
+  private therm!: GPUBuffer;
+  private thermalGroup!: GPUBindGroup;
 
   constructor(private readonly device: GPUDevice, format: GPUTextureFormat, private readonly sceneBuffer: (s: Scene) => GPUBuffer) {
     this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -128,7 +131,7 @@ export class Renderer {
       halve: compute(pyramid, 'halve'),
       blur: compute(pyramid, 'blur'),
       blend: compute(frame, 'blend'),
-      embers: compute(frame, 'embers'),
+      thermal: compute(light, 'thermal'),
       surfaces: device.createRenderPipeline({
         layout: 'auto',
         vertex: { module: surfaces, entryPoint: 'full' },
@@ -212,13 +215,23 @@ export class Renderer {
   /** The textures at the simulation's resolution, for a front view of this grid. */
   setGrid(grid: Grid): void {
     const d = this.device;
-    for (const t of [...this.flames, ...this.pyramid, ...this.lights.map((l) => l.out)]) t.destroy();
+    for (const t of [...this.flames, ...this.pyramid, ...this.lights.map((l) => l.out), ...this.auxLevels]) t.destroy();
     this.flameMix?.destroy();
+    this.aux?.destroy();
+    this.auxBlur?.out.destroy();
+    this.therm?.destroy();
     this.grid = grid;
     const { nx, ny, h } = grid;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     this.flames = [tex(d, nx, ny, 'rgba16float', usage), tex(d, nx, ny, 'rgba16float', usage)];
     this.flameMix = tex(d, nx, ny, 'rgba16float', usage);
+    this.aux = tex(d, nx, ny, 'rgba16float', usage);
+    // The wood starts cold and warms as the fire opens.
+    this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
+    new Float32Array(this.therm.getMappedRange()).fill(700);
+    this.therm.unmap();
+    [this.auxLevels, this.auxGroups] = this.halvings(this.aux, nx, ny, 1, this.pipes.halve);
+    this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), nx >> 1, ny >> 1);
     this.emitGroups = this.flames.map((t) =>
       d.createBindGroup({
         layout: this.pipes.emit.getBindGroupLayout(0),
@@ -227,6 +240,8 @@ export class Renderer {
           { binding: 1, resource: { buffer: grid.buffer } },
           { binding: 2, resource: { buffer: this.soot } },
           { binding: 3, resource: t.createView() },
+          { binding: 4, resource: this.aux.createView() },
+          { binding: 5, resource: { buffer: this.therm } },
         ],
       }),
     );
@@ -245,12 +260,24 @@ export class Renderer {
           { binding: 0, resource: { buffer: uniforms[0] } },
           { binding: 1, resource: f.createView() },
           { binding: 2, resource: pyramid[0].createView() },
+          { binding: 3, resource: this.aux.createView() },
         ],
       }),
     );
     this.lights = [NEAR, ...FAR].map((sigma, i) => {
       const l = wanted[i];
       return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), nx >> l, ny >> l);
+    });
+    this.thermalGroup = d.createBindGroup({
+      layout: this.pipes.thermal.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 1, resource: { buffer: this.grid.buffer } },
+        { binding: 5, resource: { buffer: this.therm } },
+        { binding: 6, resource: this.auxBlur.out.createView() },
+        { binding: 7, resource: this.lights[0].out.createView() },
+        { binding: 8, resource: this.linear },
+      ],
     });
     this.cur = 0;
     this.write();
@@ -262,12 +289,10 @@ export class Renderer {
     const d = this.device;
     this.hdr?.destroy();
     for (const t of [...this.bloom, ...this.glows.map((g) => g.out)]) t.destroy();
-    this.embers?.destroy();
     this.w = w;
     this.h = h;
     this.hdr = tex(d, w, h, HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
     this.hdrView = this.hdr.createView();
-    this.embers = d.createBuffer({ size: 4 * w, usage: GPUBufferUsage.STORAGE });
     const pitch = 0.8 / h;
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
@@ -286,7 +311,6 @@ export class Renderer {
     if (this.old) for (const t of this.old) t.destroy();
     this.old = fade && this.surfaces.length ? this.surfaces : undefined;
     if (!fade) for (const t of this.surfaces) t.destroy();
-    this.scene = scene;
     this.sceneBuf = this.sceneBuffer(scene);
     this.surfaces = SURFACE_FORMATS.map((f) => tex(d, this.w, this.h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING));
     const encoder = d.createCommandEncoder();
@@ -327,19 +351,12 @@ export class Renderer {
         ],
       }),
     );
-    this.emberGroup = d.createBindGroup({
-      layout: this.pipes.embers.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 4, resource: { buffer: this.embers } },
-      ],
-    });
     this.compositeGroup = d.createBindGroup({
       layout: this.pipes.composite.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.viewBuf } },
         { binding: 1, resource: { buffer: this.soot } },
-        { binding: 2, resource: { buffer: this.embers } },
+        { binding: 2, resource: { buffer: this.therm } },
         { binding: 3, resource: this.flameMix.createView() },
         { binding: 4, resource: this.lights[0].out.createView() },
         { binding: 5, resource: this.lights[1].out.createView() },
@@ -366,8 +383,6 @@ export class Renderer {
     });
   }
 
-  private emberGroup!: GPUBindGroup;
-
   bindSparks(sparks: GPUBuffer): void {
     this.streakGroup = this.device.createBindGroup({
       layout: this.pipes.streak.getBindGroupLayout(0),
@@ -380,10 +395,9 @@ export class Renderer {
   }
 
   /** Fills the view uniform for the state of the fire now. */
-  update(alpha: number, fading: number | undefined, unrest: number, reach: number, t: number): void {
+  update(alpha: number, fading: number | undefined, reach: number): void {
     const v = this.view;
     const u = this.viewU;
-    const i = this.viewI;
     const g = this.grid;
     const pitch = 0.8 / this.h;
     u[0] = this.w;
@@ -394,13 +408,11 @@ export class Renderer {
     v[5] = g.h;
     v[6] = alpha;
     v[7] = fading ?? 1;
-    v[8] = unrest;
+    u[8] = g.at.mu;
     v[9] = reach;
-    this.whole = noise(this.scene.breathKey, -17, t / (1.5 * BREATH_LIFE));
-    v[10] = this.whole;
-    const bt = t / BREATH_LIFE;
-    i[11] = Math.floor(bt);
-    v[12] = bt - Math.floor(bt);
+    u[10] = g.at.mv;
+    u[12] = g.at.gust;
+    v[11] = 1 - Math.exp(-DT / SURFACE_TAU);
     u[13] = g.at.heat;
     u[14] = g.at.soot;
     u[15] = g.at.rel;
@@ -416,8 +428,6 @@ export class Renderer {
     const meanFade = (AFTERGLOW / exposure) * (1 - Math.exp(-exposure / AFTERGLOW));
     v[22] = (SPARK_LIGHT * SPARK_PITCH) / pitch / (TRAIL * meanFade);
     v[23] = Math.max(0.01 / pitch, 0.7);
-    u[32] = this.scene.breathKey[0];
-    u[33] = this.scene.breathKey[1];
     this.write();
   }
 
@@ -432,6 +442,10 @@ export class Renderer {
     const pass = encoder.beginComputePass(passes.compute('light'));
     pass.setPipeline(this.pipes.emit);
     pass.setBindGroup(0, this.emitGroups[this.cur]);
+    pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    this.runPyramid(pass, this.auxGroups, this.auxLevels, [this.auxBlur]);
+    pass.setPipeline(this.pipes.thermal);
+    pass.setBindGroup(0, this.thermalGroup);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
     // The pyramid starts from the newest light.
     this.pyramidGroups[0] = this.pyramidFirst[this.cur];
@@ -463,9 +477,6 @@ export class Renderer {
     pass.setPipeline(this.pipes.blend);
     pass.setBindGroup(0, this.blendGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
-    pass.setPipeline(this.pipes.embers);
-    pass.setBindGroup(0, this.emberGroup);
-    pass.dispatchWorkgroups(Math.ceil(this.w / 64));
     pass.end();
     const rp = encoder.beginRenderPass(passes.render('composite', this.hdrView, 'clear'));
     rp.setPipeline(this.pipes.composite);
