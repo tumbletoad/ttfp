@@ -1,6 +1,6 @@
 # Even beds: why a wider bed burns more per metre
 
-Research for step 2n. It measures the fire per metre of bed across spreads, finds what makes a wide bed burn taller and brighter, and tests a fix. The fix works but changes the default fire, so it waits on the owner. Measured on the fire at `cdc8c65` in late November 2026.
+Research for step 2n. It measures the fire per metre of bed across spreads, finds what makes a wide bed burn taller and brighter, tests a fix, and records what the owner chose and how the fire measures after it. Measured on the fire at `cdc8c65` in late November 2026.
 
 **[measured]** means run on this solver and averaged as stated. **[derived]** is arithmetic on measured or sourced numbers. **[abstract]** means read only in a search summary.
 
@@ -12,7 +12,7 @@ Research for step 2n. It measures the fire per metre of bed across spreads, find
 4. **The fix changes the default fire.** The flame curtain at full width breaks into separate tongues. The mean flame top falls from about 0.33 m to 0.25 m, below the look checklist's 0.3–0.45 m. The dump's per-tongue puffing at full width drops to 1.3–1.7 Hz on four of six runs. At intensity 0 a full bed flares 3 to 15 times as often, and one window of the smouldering test shows a flame 41 % of the time. [measured]
 5. **A compact bed at intensity 0 never flares at 96x64 and 160x90, with or without the fix.** Its lean gas cools at its open ends. It would need about twice the gas per gap to flare. [measured]
 
-The owner decides between the options at the end. Nothing in the code changes with this report.
+The owner took the narrowing with a simpler re-tune than option 1 below: the wood's gas per metre now comes from four ends of the spread and the intensity. "What was done" at the end measures the result against `cdc8c65`.
 
 ## How it was measured
 
@@ -154,8 +154,67 @@ So a compact bed's lean gas needs about twice the gas per gap to light. Its open
 
 For intensity 0, independently: raise the smouldering gas for every bed, so a compact bed flares at all, or accept that a compact bed only glows.
 
+## What was done
+
+The owner took the narrowing above and asked for a simple re-tune on top of it, with the gas set by spread and intensity.
+
+- **The narrowing.** Unchanged from the candidate. The same gas per metre burns alike at every spread.
+- **The wood's gas per metre** is set at four ends, in litres a second per metre of bed: 2.5 and 150 for a compact bed at intensity 0 and 1, 0.9 and 200 for a wide one. `cdc8c65` gave 1.08 and 90 at every spread. Along intensity it keeps the old curve. Along spread it follows w(s) = (1 − e^(−3s)) / (1 − e^(−3)): a fire's burning rate grows with its size and levels off, as on pool fires (Babrauskas), so by spread 0.5 the gas has gone 0.82 of the way to a wide bed's. The advanced settings change the four.
+- **Why those values.** More gas barely lifts the flames: at intensity 0.6 a wide bed's mean flame top rose from 0.24 m at 90 l/s to 0.28–0.31 m at 200, and no higher at 240. 200 brings the top near the look checklist's 0.3 m. 150 keeps a compact bed lower and dimmer than a wide one. At intensity 0, a compact bed needs about 2.5 l/s to flare at 160x90. A wide bed at 1.1 flared too long at the frame's edge on seed 15, and at 0.6 hardly ever. [measured]
+- **The side views.** The picture takes 0.2 of their puffing instead of 0.3. With twice the gas, the whole picture's brightness swung 7.4–8.0 % within a third of a second at 0.3, against 4.9 % on `cdc8c65`. At 0.2 it is 5.5–6.8 %, and a full bed's tongues puff at 3.1–4.1 Hz. [measured]
+- **Sparks.** They come in proportion to the gas, so their rate per unit of gas is scaled by 90/200 to keep the number step 2i chose: 29 in the air at sparks 1 in the spark test, against 26 on `cdc8c65`. [measured]
+
+Measured as above, three seeds of 30 s after a 10 s warmup, against `cdc8c65`, which is the same as `main` for the fire. Each cell reads `cdc8c65` → final.
+
+### Per metre of bed
+
+| Size | Spread | Fuel burnt, l/s per m, i 0 / 0.5 / 1 | Light, m² per m, i 0 / 0.5 / 1 | Height, m, i 0 / 0.5 / 1 |
+|---|---|---|---|---|
+| 160x90 | 0 | 0.4 / 29.2 / 45.9 → 0.5 / 33.5 / 55.3 | 0.000 / 0.049 / 0.103 → 0.000 / 0.063 / 0.109 | 0.00 / 0.17 / 0.23 → 0.00 / 0.22 / 0.27 |
+| 160x90 | 0.5 | 0.7 / 40.0 / 57.7 → 0.2 / 41.5 / 65.7 | 0.000 / 0.067 / 0.123 → 0.000 / 0.099 / 0.133 | 0.00 / 0.24 / 0.30 → 0.00 / 0.27 / 0.29 |
+| 160x90 | 1 | 1.8 / 67.2 / 87.4 → 0.1 / 42.7 / 64.8 | 0.000 / 0.120 / 0.185 → 0.000 / 0.128 / 0.159 | 0.00 / 0.32 / 0.36 → 0.00 / 0.30 / 0.32 |
+| 320x200 | 0 | 0.4 / 29.1 / 45.3 → 0.5 / 33.7 / 54.5 | 0.000 / 0.061 / 0.097 → 0.000 / 0.061 / 0.085 | 0.00 / 0.18 / 0.23 → 0.00 / 0.22 / 0.25 |
+| 320x200 | 0.5 | 0.5 / 29.2 / 44.1 → 0.2 / 40.9 / 57.5 | 0.000 / 0.060 / 0.091 → 0.000 / 0.075 / 0.067 | 0.00 / 0.22 / 0.27 → 0.00 / 0.25 / 0.23 |
+| 320x200 | 1 | 1.6 / 64.9 / 86.3 → 0.2 / 42.2 / 58.7 | 0.000 / 0.120 / 0.168 → 0.000 / 0.102 / 0.108 | 0.00 / 0.32 / 0.35 → 0.00 / 0.28 / 0.28 |
+
+### A compact bed against a full one
+
+| Size | Intensity | Fuel burnt | Light | Height |
+|---|---|---|---|---|
+| 160x90 | 0.5 | 0.43 → 0.78 | 0.41 → 0.49 | 0.52 → 0.73 |
+| 160x90 | 0.6 | 0.44 → 0.79 | 0.44 → 0.54 | 0.53 → 0.76 |
+| 160x90 | 1 | 0.52 → 0.85 | 0.56 → 0.69 | 0.62 → 0.83 |
+| 320x200 | 0.5 | 0.45 → 0.80 | 0.51 → 0.59 | 0.55 → 0.79 |
+| 320x200 | 0.6 | 0.47 → 0.82 | 0.55 → 0.62 | 0.59 → 0.84 |
+| 320x200 | 1 | 0.52 → 0.93 | 0.58 → 0.79 | 0.65 → 0.88 |
+
+### At the default intensity 0.6, three seeds
+
+| Size | Spread | Mean flame top, m | Puffing median, Hz | Tongues in 2–5 Hz, % | Lean in the outer half, ° | Whole picture's swing, % |
+|---|---|---|---|---|---|---|
+| 160x90 | 0 | 0.17–0.21 → 0.21–0.27 | 2.7–3.2 → 2.2–3.4 | 60–83 → 50–86 | 11–25 → 3–7 | 4.3–7.4 → 5.6–6.3 |
+| 160x90 | 0.5 | 0.24–0.27 → 0.27–0.30 | 3.1–3.3 → 2.3–3.4 | 69–100 → 50–69 | 36–51 → 12–14 | 3.8–7.6 → 4.5–5.1 |
+| 160x90 | 1 | 0.33–0.36 → 0.30–0.31 | 3.1–3.3 → 3.1–3.9 | 68–96 → 50–85 | 1–5 → -0–3 | 4.0–5.5 → 5.5–6.0 |
+| 320x200 | 0 | 0.17–0.22 → 0.20–0.28 | 1.3–5.1 → 1.4–3.5 | 20–80 → 29–71 | 14–32 → 3–9 | 4.2–7.8 → 6.0–7.7 |
+| 320x200 | 0.5 | 0.21–0.26 → 0.21–0.27 | 1.7–3.5 → 1.8–3.5 | 40–100 → 36–75 | 32–42 → 11–16 | 4.5–10.0 → 5.9–11.4 |
+| 320x200 | 1 | 0.31–0.34 → 0.24–0.30 | 2.9–3.4 → 3.5–4.1 | 71–96 → 60–79 | 4–14 → -1–2 | 4.8–5.2 → 6.0–6.8 |
+
+### Intensity 0, four seeds of 120 s each
+
+| Size | Spread 0 | Spread 0.5 | Spread 1 |
+|---|---|---|---|
+| 96x64 | 0.0/min, 0.0 % → 0.6/min, 0.5 % | 0.0/min, 0.0 % → 0.4/min, 0.1 % | 0.0/min, 0.0 % → 0.0/min, 0.0 % |
+| 160x90 | 0.0/min, 0.0 % → 1.0/min, 0.2 % | 0.0/min, 0.0 % → 0.6/min, 0.4 % | 0.5/min, 1.4 % → 0.1/min, 0.2 % |
+| 320x200 | 0.1/min, 0.4 % → 5.1/min, 14.3 % | 0.8/min, 1.8 % → 4.2/min, 7.2 % | 0.2/min, 0.1 % → 1.9/min, 3.3 % |
+
+- **More consistent across spreads, not equal.** A compact bed now burns 0.78–0.93 of a full bed's fuel per metre, gives 0.49–0.79 of its light, and stands 0.73–0.88 as tall.
+- **The default fire.** At 160x90 the mean flame top is 0.30–0.31 m. At 320x200 it is 0.24–0.30 m, just under the checklist's band. Separate tongues curl and part, where `cdc8c65` showed a curtain of straight, braided columns. They lean much less toward the middle.
+- **Intensity 0 depends on the grid.** At 160x90 every bed flares now and then, at most once a minute. A 320x200 frame has a 5 mm grid that smears lean gas less than the 8 mm grid of 160x90, so its compact and half beds flare 4–5 times a minute. At 96x64, with a 12.5 mm grid, a wide bed did not flare in 8 minutes. No single value of a corner serves every size. [measured]
+- **A narrow chimney gathers the flames less.** Over 12 hearths at 160x60, the light of the flames draws in by 0.016 of the half width more at chimney 0 than at 1, on 11 of the 12, against 0.044 on `cdc8c65` over three. The faster flames of a larger fire bend less in the draft. The test of it now averages six hearths at a margin of 0.005. [measured]
+- **Cost.** `ttfp --bench standard --headless`, 320x100 cells, three pairs of runs interleaved on a Ryzen 9 7950X: the step takes 10.67–10.89 ms against 10.26–10.58 ms, mostly the narrowing, and the encoder 0.73 ms against 0.61. The separate moving tongues change more cells, so a frame sends 605 KB against 476 KB, 27 % more for the terminal to draw. At 30 frames a second ttfp takes 41–42 % of a core against 39–41 %. The release binary grows by 12.8 KB, to 568 KB. [measured]
+
 ## Not checked
 
-- The fix in a real terminal.
+- The fire and the advanced page in a real terminal.
 - Sides that wrap around instead of walls.
-- Intensities between 0 and 0.5, the chimney and draft controls, and frames smaller than 96x64.
+- Intensities between 0 and 0.5, the draft control, and frames smaller than 96x64.
