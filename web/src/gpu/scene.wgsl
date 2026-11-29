@@ -1,19 +1,24 @@
-// The hearth of src/fire/scene.rs: the floor, the bed of embers, the logs and the back
-// wall, in meters, x from the middle and y up from the bottom of the picture. The
-// including module defines `scn(i)`, the scene buffer the host lays out in scene.ts.
+// The hearth: the floor, the bed of embers, the logs and the back wall. x runs from the
+// middle to the right, y up from the bottom of the picture and z toward the viewer from
+// the middle of the fire's depth, in meters. The viewer looks a little down: a point
+// `z` toward them shows `SLANT * z` lower. The including module defines `scn(i)`, the
+// scene buffer the host lays out in scene.ts.
 
 const FLOOR: f32 = 0.06;
-const FORESHORTEN: f32 = 0.2;
+const SLANT: f32 = 0.25;
+const WALL: f32 = -0.2;
 const LIGHT_HEIGHT: f32 = 0.2;
-const FRONT_HEIGHT: f32 = 0.05;
-const SPILL: f32 = 0.012;
 const BED_DEPTH: f32 = 0.035;
 const BED_TOP: f32 = FLOOR + BED_DEPTH;
+const BED_FRONT: f32 = 0.07;
+const FRONT_JAG: f32 = 0.025;
+const BED_BACK: f32 = 0.13;
+const FRONT_RAMP: f32 = 0.04;
+const BACK_RAMP: f32 = 0.05;
 const CHUNK: f32 = 0.03;
 const INSET: f32 = 0.005;
-const BLOCK: vec2f = vec2f(0.032, 0.022);
+const BLOCK: vec2f = vec2f(0.022, 0.017);
 const CRACK: f32 = 0.0025;
-const CORNER: f32 = 0.7;
 const RING: f32 = 0.004;
 const GAP: f32 = 0.04;
 const WARMTH: f32 = 0.045;
@@ -23,15 +28,11 @@ const WOOD_GAS: f32 = 0.02;
 const BED_GAS: f32 = 0.05;
 const EMBER_REACH: f32 = 0.025;
 const WOOD_HEAT: f32 = 0.0;
-const VEIN_HEAT: f32 = 90.0;
-const PIECE_HEAT: f32 = 45.0;
-const ASH_COOL: f32 = 110.0;
-const CHAR_COOL: f32 = 480.0;
 const EMISSIVITY: f32 = 0.8;
 const CHAR: vec3f = vec3f(0.05, 0.042, 0.036);
 const END_GRAIN: vec3f = vec3f(0.075, 0.055, 0.04);
 const ASHEN: f32 = 0.35;
-const ASH: vec3f = vec3f(0.12, 0.11, 0.1);
+const ASH: vec3f = vec3f(0.16, 0.15, 0.14);
 const STONE: vec3f = vec3f(0.18, 0.15, 0.12);
 const BRICK: vec3f = vec3f(0.2, 0.11, 0.07);
 const MORTAR: vec3f = vec3f(0.14, 0.12, 0.1);
@@ -55,105 +56,111 @@ fn pieces_key() -> vec2u { return scn_key(6u); }
 fn blocks_key() -> vec2u { return scn_key(8u); }
 fn bricks_key() -> vec2u { return scn_key(10u); }
 
-struct Log {
-  a: vec2f, axis: vec2f, length: f32, radius: f32, girth: vec4f, kind: u32, grain: i32,
-  taper: f32, cap: f32, depth: f32, solid: bool, occludes: bool,
-}
+struct Log { a: vec3f, b: vec3f, ra: f32, rb: f32, girth: vec4f, kind: u32, grain: i32, solid: bool }
 
-const ROUND: u32 = 0u;
-const END_ON: u32 = 1u;
 const SPLIT: u32 = 2u;
 
 fn log_at(n: u32) -> Log {
-  let b = LOGS_AT + n * LOG_LEN;
-  let flags = u32(scn(b + 15u));
+  let o = LOGS_AT + n * LOG_LEN;
   return Log(
-    vec2f(scn(b), scn(b + 1u)), vec2f(scn(b + 2u), scn(b + 3u)), scn(b + 4u), scn(b + 5u),
-    vec4f(scn(b + 6u), scn(b + 7u), scn(b + 8u), scn(b + 9u)), u32(scn(b + 10u)), i32(scn(b + 11u)),
-    scn(b + 12u), scn(b + 13u), scn(b + 14u), (flags & 1u) != 0u, (flags & 2u) != 0u,
+    vec3f(scn(o), scn(o + 1u), scn(o + 2u)), vec3f(scn(o + 3u), scn(o + 4u), scn(o + 5u)), scn(o + 6u), scn(o + 7u),
+    vec4f(scn(o + 8u), scn(o + 9u), scn(o + 10u), scn(o + 11u)), u32(scn(o + 12u)), i32(scn(o + 13u)), scn(o + 14u) > 0.5,
   );
 }
 
-fn girth_at(l: Log, along: f32) -> f32 {
-  let u = clamp(along / l.length, 0.0, 1.0);
-  let t = 3.0 * u;
+/** The log's radius `u` of the way from `a` to `b`: its taper, and a girth that swells and narrows in three parts. */
+fn radius_at(l: Log, u: f32) -> f32 {
+  let t = 3.0 * clamp(u, 0.0, 1.0);
   let i = min(u32(t), 2u);
-  let f = smooth01(t - f32(i));
-  return l.radius * (1.0 + (l.taper - 1.0) * u) * (l.girth[i] + (l.girth[i + 1u] - l.girth[i]) * f);
+  return mix(l.ra, l.rb, clamp(u, 0.0, 1.0)) * mix(l.girth[i], l.girth[i + 1u], t - f32(i));
 }
 
-// Where the cut end of a log turned toward the viewer shows: the point in the end's own
-// frame, scaled so the end's edge lies at 1, and the end's radius. Zero when it shows none.
-fn cap_at(l: Log, along: f32, across: f32) -> vec3f {
-  if (l.kind == END_ON || abs(l.cap) < 0.05) { return vec3f(9.0, 9.0, 0.0); }
-  let e = select(0.0, l.length, l.cap > 0.0);
-  let r = girth_at(l, e);
-  return vec3f((along - e) / (r * abs(l.cap)), across / r, r);
-}
+// Where a point shows in the picture.
+fn in_picture(p: vec3f) -> vec2f { return vec2f(p.x, p.y - SLANT * p.z); }
 
-// Along the axis from `a`, across it (positive on the upper side), and outside the
-// surface: a box with rounded corners, with the cut end as an ellipse where it shows.
-fn log_local(l: Log, p: vec2f) -> vec3f {
-  let d = p - l.a;
-  let along = dot(d, l.axis);
-  let across = d.y * l.axis.x - d.x * l.axis.y;
-  let r = girth_at(l, along);
-  if (l.kind == END_ON) {
-    return vec3f(along, across, length(vec2f(along, across)) - r);
-  }
-  let c = CORNER * r;
-  let ex = abs(along - 0.5 * l.length) - 0.5 * l.length + c;
-  let ey = abs(across) - r + c;
-  var outside = length(vec2f(max(ex, 0.0), max(ey, 0.0))) + min(max(ex, ey), 0.0) - c;
-  let q = cap_at(l, along, across);
-  if (q.z > 0.0) {
-    outside = min(outside, (length(q.xy) - 1.0) * q.z * abs(l.cap));
-  }
-  return vec3f(along, across, outside);
-}
-
-fn log_below(l: Log, x: f32, y: f32) -> bool {
-  if (l.kind == END_ON) {
-    return abs(x - l.a.x) < l.radius && y < l.a.y;
-  }
-  let b = l.a.x + l.axis.x * l.length;
-  if (x < min(l.a.x, b) || x > max(l.a.x, b)) { return false; }
-  let t = (x - l.a.x) / (l.axis.x * l.length);
-  return y < l.a.y + t * l.axis.y * l.length;
-}
+// ---- The bed of embers ----
 
 fn bed_edge(x: f32) -> f32 {
   return smooth01((bed_half() - abs(x)) / max(bed_slope(), 1e-6));
 }
 
-fn full_top(x: f32) -> f32 {
-  let lumps = 0.75 + 0.25 * noise(lumps_key(), x / (1.5 * CHUNK), 0.5);
-  return FLOOR + BED_DEPTH * lumps;
+// What the bed is at `x`: how thick its lumps make it, how far the bed reaches there
+// across the hearth, and where its front and back edges lie. As `bedBase` in scene.ts.
+struct BedRow { lumps: f32, edge: f32, front: f32, back: f32 }
+
+fn bed_row(x: f32) -> BedRow {
+  return BedRow(
+    0.75 + 0.25 * noise(lumps_key(), x / (1.5 * CHUNK), 0.5), bed_edge(x),
+    BED_FRONT + FRONT_JAG * noise(lumps_key(), x / 0.07, 2.5), -BED_BACK + 0.02 * noise(lumps_key(), x / 0.09, 4.5),
+  );
 }
 
-fn bed_depth(x: f32) -> f32 { return bed_edge(x) * (full_top(x) - FLOOR); }
-fn bed_top(x: f32) -> f32 { return FLOOR + bed_depth(x); }
+fn bed_base(b: BedRow, z: f32) -> f32 {
+  return FLOOR + BED_DEPTH * b.lumps * b.edge * smooth01((b.front - z) / FRONT_RAMP) * smooth01((z - b.back) / BACK_RAMP);
+}
+
+// The bed's top where the flames rise from it, in the middle of the fire's depth.
+fn bed_top(x: f32) -> f32 { return bed_base(bed_row(x), 0.0); }
 
 // ---- The hearth on the simulation grid ----
 
+// A log as the picture shows it: along its axis from `a`, across it, and outside its
+// outline, meters. Its side shows as a band as wide as the log, and each cut end as an
+// ellipse, rounder the more it faces the viewer.
+fn footprint(l: Log, p: vec2f) -> vec3f {
+  let a = in_picture(l.a);
+  let b = in_picture(l.b);
+  let ab = b - a;
+  let len = length(ab);
+  let dir = select(vec2f(1.0, 0.0), ab / len, len > 1e-5);
+  let d = p - a;
+  let along = dot(d, dir);
+  let across = d.y * dir.x - d.x * dir.y;
+  let u = clamp(along / max(len, 1e-5), 0.0, 1.0);
+  let r = radius_at(l, u);
+  let band = max(max(-along, along - len), abs(across) - r);
+  let axis = normalize(l.b - l.a);
+  let face = max(abs(dot(axis, normalize(vec3f(0.0, -SLANT, -1.0)))), 0.05);
+  let ea = (length(vec2f(along / (face * l.ra * l.girth.x), across / (l.ra * l.girth.x))) - 1.0) * face * l.ra;
+  let eb = (length(vec2f((along - len) / (face * l.rb * l.girth.w), across / (l.rb * l.girth.w))) - 1.0) * face * l.rb;
+  return vec3f(along, across, min(band, min(ea, eb)));
+}
+
+fn log_below(l: Log, x: f32, y: f32) -> bool {
+  let a = in_picture(l.a);
+  let b = in_picture(l.b);
+  if (abs(b.x - a.x) < 1e-4) { return abs(x - a.x) < l.ra && y < min(a.y, b.y); }
+  if (x < min(a.x, b.x) || x > max(a.x, b.x)) { return false; }
+  return y < mix(a.y, b.y, (x - a.x) / (b.x - a.x));
+}
+
 struct Ground { solid: bool, gas: f32, heat: f32 }
+
+// Whether the log shows at the picture's point (x, y).
+fn covers(l: Log, x: f32, y: f32) -> bool { return log_hit(l, ray_from(x, y), ray_dir()).x > 0.0; }
 
 fn ground_at(x: f32, y: f32, h: f32) -> Ground {
   let layer = max(LAYER, 1.5 * h);
   let reach = max(EMBER_REACH, 1.5 * h);
   let inset = max(INSET, h);
-  let above_bed = y - FLOOR - bed_depth(x);
+  let top = bed_top(x);
+  let above_bed = y - top;
   if (above_bed < 0.0) { return Ground(true, 0.0, 0.0); }
   var first = vec3f(1e30, 0.0, 0.0);
   var second = vec3f(1e30, 0.0, 0.0);
-  if (bed_depth(x) > 0.0) { first = vec3f(above_bed, bed_edge(x), 0.0); }
+  if (top > FLOOR) { first = vec3f(above_bed, bed_edge(x), 0.0); }
   var under = false;
   for (var n = 0u; n < log_count(); n++) {
     let l = log_at(n);
-    let raw = log_local(l, vec2f(x, y)).z + inset;
+    let raw = footprint(l, vec2f(x, y)).z + inset;
     // Only the middle row stands across the fire's depth. The gas passes in front of
-    // the logs before it and behind those behind it, and takes their gas along.
-    if (l.solid && raw < 0.0) { return Ground(true, 0.0, 0.0); }
+    // the logs before it and behind those behind it, and takes their gas along. The
+    // wall is the log as the picture shows it, shrunk by the inset, so the flames meet
+    // the wood where it is drawn.
+    if (l.solid && raw < 0.02 && covers(l, x, y) && covers(l, x - inset, y) && covers(l, x + inset, y)
+      && covers(l, x, y - inset) && covers(l, x, y + inset)) {
+      return Ground(true, 0.0, 0.0);
+    }
     let d = max(raw, 0.0);
     if (d < first.x) {
       second = first;
@@ -173,6 +180,221 @@ fn ground_at(x: f32, y: f32, h: f32) -> Ground {
   return Ground(false, gas, heat);
 }
 
+// ---- Rays from the viewer ----
+
+// The ray through the picture's point (x, y): it starts in front of everything and runs
+// down and back, so `t` along it is distance from that start.
+const RAY_START: f32 = 0.6;
+fn ray_dir() -> vec3f { return normalize(vec3f(0.0, -SLANT, -1.0)); }
+fn ray_from(x: f32, y: f32) -> vec3f { return vec3f(x, y + SLANT * RAY_START, RAY_START); }
+
+// Where a ray first meets a capped cone from `pa`, radius `ra`, to `pb`, radius `rb`:
+// the distance and the outward normal, and a negative distance for none. After Inigo
+// Quilez's capped cone intersection.
+fn cone_hit(ro: vec3f, rd: vec3f, pa: vec3f, pb: vec3f, ra: f32, rb: f32) -> vec4f {
+  let ba = pb - pa;
+  let oa = ro - pa;
+  let ob = ro - pb;
+  let m0 = dot(ba, ba);
+  let m1 = dot(oa, ba);
+  let m2 = dot(rd, ba);
+  let m3 = dot(rd, oa);
+  let m5 = dot(oa, oa);
+  let m9 = dot(ob, ba);
+  if (m1 < 0.0) {
+    let q = oa * m2 - rd * m1;
+    if (dot(q, q) < ra * ra * m2 * m2) { return vec4f(-m1 / m2, -ba * inverseSqrt(m0)); }
+  } else if (m9 > 0.0) {
+    let t = -m9 / m2;
+    let q = ob + rd * t;
+    if (dot(q, q) < rb * rb) { return vec4f(t, ba * inverseSqrt(m0)); }
+  }
+  let rr = ra - rb;
+  let hy = m0 + rr * rr;
+  let k2 = m0 * m0 - m2 * m2 * hy;
+  let k1 = m0 * m0 * m3 - m1 * m2 * hy + m0 * ra * rr * m2;
+  let k0 = m0 * m0 * m5 - m1 * m1 * hy + m0 * ra * (rr * m1 * 2.0 - m0 * ra);
+  let h = k1 * k1 - k2 * k0;
+  if (h < 0.0) { return vec4f(-1.0); }
+  let t = (-k1 - sqrt(h)) / k2;
+  let y = m1 + t * m2;
+  if (y < 0.0 || y > m0) { return vec4f(-1.0); }
+  return vec4f(t, normalize(m0 * (m0 * (oa + t * rd) + rr * ba * ra) - ba * hy * y));
+}
+
+// A log as three cones joined end to end, for its girth.
+fn log_hit(l: Log, ro: vec3f, rd: vec3f) -> vec4f {
+  var best = vec4f(-1.0);
+  for (var k = 0u; k < 3u; k++) {
+    let u0 = f32(k) / 3.0;
+    let u1 = f32(k + 1u) / 3.0;
+    let h = cone_hit(ro, rd, mix(l.a, l.b, u0), mix(l.a, l.b, u1), radius_at(l, u0), radius_at(l, u1));
+    if (h.x > 0.0 && (best.x < 0.0 || h.x < best.x)) { best = h; }
+  }
+  return best;
+}
+
+// A cheap hash for the coals, which the bed's march asks for many times a pixel.
+fn coal_hash(v: u32) -> u32 {
+  let s = v * 747796405u + 2891336453u;
+  let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+  return (w >> 22u) ^ w;
+}
+
+fn fhash(seed: u32, x: i32, y: i32) -> f32 {
+  return f32(coal_hash(seed ^ coal_hash(bitcast<u32>(x) ^ coal_hash(bitcast<u32>(y) + 0x9e3779b9u)))) * (1.0 / 4294967296.0);
+}
+
+// Smooth noise in octaves on the cheap hash, in [-1, 1], for the bed's fine texture.
+fn coal_noise(seed: u32, p: vec2f) -> f32 {
+  let i = vec2i(floor(p));
+  let f = p - floor(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = fhash(seed, i.x, i.y);
+  let b = fhash(seed, i.x + 1, i.y);
+  let c = fhash(seed, i.x, i.y + 1);
+  let d = fhash(seed, i.x + 1, i.y + 1);
+  return 2.0 * mix(mix(a, b, u.x), mix(c, d, u.x), u.y) - 1.0;
+}
+
+fn coal_fbm(seed: u32, p: vec2f, octaves: i32) -> f32 {
+  var sum = 0.0;
+  var weight = 0.5;
+  var total = 0.0;
+  var q = p;
+  for (var o = 0; o < octaves; o++) {
+    sum += weight * coal_noise(seed + u32(o) * 101u, q);
+    total += weight;
+    weight *= 0.5;
+    q *= 2.03;
+  }
+  return sum / total;
+}
+
+// Cellular noise on the cheap hash: the distances to the nearest and next nearest
+// point, the nearest point's own number, and where it lies.
+struct Chunk { near: f32, next: f32, id: f32, at: vec2f }
+
+fn chunks(seed: u32, p: vec2f) -> Chunk {
+  let i = vec2i(floor(p));
+  var near = 9.0;
+  var next = 9.0;
+  var id = 0.0;
+  var at = vec2f(0.0);
+  for (var cy = -1; cy <= 1; cy++) {
+    for (var cx = -1; cx <= 1; cx++) {
+      let c = i + vec2i(cx, cy);
+      let q = vec2f(c) + vec2f(0.15 + 0.7 * fhash(seed, c.x, c.y), 0.15 + 0.7 * fhash(seed + 1u, c.x, c.y));
+      let d = length(p - q);
+      if (d < near) {
+        next = near;
+        near = d;
+        id = fhash(seed + 2u, c.x, c.y);
+        at = q;
+      } else if (d < next) {
+        next = d;
+      }
+    }
+  }
+  return Chunk(near, next, id, at);
+}
+
+/** Coals of two sizes, meters across, and how high each stands at most. */
+const BIG_COAL: f32 = 0.019;
+const SMALL_COAL: f32 = 0.009;
+const COAL_HIGH: f32 = 0.007;
+/** How far beyond the bed's front edge loose coals lie on the floor, meters. */
+const SPILL: f32 = 0.05;
+/** The march's step through the layer the coals stand in, meters. */
+const FINE_STEP: f32 = 0.001;
+
+// Where coals lie: 1 in the bed, fewer and fewer on the floor in front of it.
+fn coal_cover(b: BedRow, z: f32) -> f32 {
+  let inside = smooth01((b.front + 0.01 - z) / 0.02) * smooth01((z - b.back) / BACK_RAMP);
+  let loose = 0.35 * smooth01((b.front + SPILL - z) / SPILL) * smooth01((z - b.front + 0.02) / 0.02);
+  return b.edge * max(inside, loose);
+}
+
+// One size of coal at a plan point, in cells of that size: how high the coal stands as a
+// share of its most, and which coal it is. A coal is a rounded lump around its cell's
+// point, of its own size and height, overlapping its neighbours or leaving a gap.
+// Whether a coal lies there is decided where its middle lies, so the bed's edges take
+// or leave whole coals and never cut one.
+fn lump(seed: u32, x: f32, z: f32, size: f32, shift: f32, b: BedRow, more: f32) -> vec2f {
+  let c = chunks(seed, vec2f(x, z) / size + shift);
+  if (c.id >= more * coal_cover(b, (c.at.y - shift) * size)) { return vec2f(0.0, c.id); }
+  let reach = 0.55 + 0.25 * fract(11.3 * c.id);
+  let d = c.near / reach;
+  // Rounded on top and meeting the bed at a slope, never at a wall, whose normal would
+  // flip from one pixel to the next.
+  return vec2f(min(1.3 * max(1.0 - d * d, 0.0), 1.0) * (0.55 + 0.45 * fract(7.1 * c.id)), c.id);
+}
+
+// The coals at a plan point: how high they stand above the bed's base, which coal it is
+// (the small ones from 2 on), and how far up its own coal the point lies, 0 in a crevice.
+fn coal_at(x: f32, z: f32, b: BedRow) -> vec3f {
+  let seed = pieces_key().x;
+  let big = lump(seed, x, z, BIG_COAL, 0.0, b, 1.0);
+  let small = lump(seed ^ 0x51ed27u, x, z, SMALL_COAL, 0.37, b, 1.1);
+  let hs = 0.6 * small.x;
+  if (big.x >= hs) { return vec3f(COAL_HIGH * big.x, big.y, big.x); }
+  return vec3f(COAL_HIGH * hs, 2.0 + small.y, small.x);
+}
+
+struct BedHit { z: f32, coal: vec3f, hit: bool }
+
+// Marches the ray at (x, y) back through the bed, from where it could first meet a coal
+// to where it meets the floor: steps of a few millimeters over the bed's top plus its
+// highest coal, then within that layer steps as long as the ray's height above the
+// coals allows without passing over a coal's top, whose sides rise no steeper than
+// `STEEPEST_COAL`, then halving onto the surface. A ray that grazes a coal's top is
+// still caught, so the coals' outlines do not break into pixels.
+const STEEPEST_COAL: f32 = 4.0;
+
+fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
+  var miss = BedHit(0.0, vec3f(0.0), false);
+  let floor_z = (FLOOR - y) / SLANT;
+  var z = min(b.front + SPILL, (FLOOR + BED_DEPTH + COAL_HIGH - y) / SLANT);
+  let stop = max(floor_z, max(b.back, WALL));
+  if (z <= stop) { return miss; }
+  let step = 0.003;
+  var last = z;
+  for (var n = 0; n < 400 && z > stop; n++) {
+    let ry = y + SLANT * z;
+    let base = bed_base(b, z);
+    let coals = COAL_HIGH * select(0.0, 1.0, b.edge > 0.0 && z < b.front + SPILL + BIG_COAL);
+    var next = step;
+    if (ry <= base + coals) {
+      let c = coal_at(x, z, b);
+      let top = base + c.x;
+      // Bare floor between loose coals is the floor's, not the bed's.
+      if (ry <= top && top > FLOOR + 2e-4) {
+        var hi = last;
+        var lo = z;
+        for (var k = 0; k < 8; k++) {
+          let m = 0.5 * (hi + lo);
+          let cm = coal_at(x, m, b);
+          if (y + SLANT * m <= bed_base(b, m) + cm.x) { lo = m; } else { hi = m; }
+        }
+        let zc = 0.5 * (hi + lo);
+        return BedHit(zc, coal_at(x, zc, b), true);
+      }
+      next = clamp((ry - top) / (SLANT + STEEPEST_COAL), 1.5e-4, FINE_STEP);
+    }
+    last = z;
+    z -= next;
+  }
+  return miss;
+}
+
+fn bed_normal(x: f32, z: f32, b: BedRow) -> vec3f {
+  let e = 0.0015;
+  let hz = bed_base(b, z) + coal_at(x, z, b).x;
+  let hx = bed_base(b, z) + coal_at(x + e, z, b).x;
+  let hz2 = bed_base(b, z + e) + coal_at(x, z + e, b).x;
+  return normalize(vec3f(-(hx - hz) / e, 1.0, -(hz2 - hz) / e));
+}
+
 // ---- What each pixel of the hearth shows, before the flames ----
 
 struct Surface {
@@ -180,41 +402,24 @@ struct Surface {
   glow: f32, heat: f32, ember_light: f32, gas: f32,
 }
 
-fn surface_mix(a: Surface, b: Surface, t: f32) -> Surface {
+fn surface_add(a: Surface, b: Surface, w: f32) -> Surface {
   return Surface(
-    mix(a.albedo, b.albedo, t), mix(a.normal, b.normal, t), mix(a.near, b.near, t),
-    mix(a.far, b.far, t), mix(a.front, b.front, t), mix(a.glow, b.glow, t),
-    mix(a.heat, b.heat, t), mix(a.ember_light, b.ember_light, t), mix(a.gas, b.gas, t),
+    a.albedo + w * b.albedo, a.normal + w * b.normal, a.near + w * b.near, a.far + w * b.far,
+    a.front + w * b.front, a.glow + w * b.glow, a.heat + w * b.heat, a.ember_light + w * b.ember_light, a.gas + w * b.gas,
   );
 }
 
 fn fill(d: f32) -> f32 { return clamp(d / pitch() + 0.5, 0.0, 1.0); }
 
-fn spilled(x: f32, y: f32) -> f32 {
-  let out = (FLOOR - y) / max(SPILL * bed_edge(x), 1e-6);
-  if (out < 0.0 || out >= 1.0) { return 0.0; }
-  let c = cells(pieces_key(), x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
-  // Some pieces lie out on the floor as rounded lumps, fewer the farther out.
-  let lies = fract(4.0 * (c.z + 1.0));
-  if (lies < 0.45) { return 0.0; }
-  let lump = clamp((0.42 - c.x) * 0.4 * CHUNK / pitch() + 0.5, 0.0, 1.0);
-  return lump * (1.0 - smooth01((out - lies + 0.3) / 0.3));
-}
-
-fn exposure(x: f32, y: f32, own: u32) -> f32 {
-  var nearest = 1e30;
-  if (bed_depth(x) > 0.0) { nearest = max(y - bed_top(x), 0.0); }
+// How near a point lies to wood or embers other than log `own`, as 1 at a touch.
+fn exposure(p: vec3f, own: u32) -> f32 {
+  var nearest = max(p.y - bed_base(bed_row(p.x), p.z), 0.0);
   for (var n = 0u; n < log_count(); n++) {
     if (n == own) { continue; }
-    nearest = min(nearest, max(log_local(log_at(n), vec2f(x, y)).z, 0.0));
-  }
-  return exp(-nearest / WARMTH);
-}
-
-fn log_exposure(x: f32, y: f32) -> f32 {
-  var nearest = 1e30;
-  for (var n = 0u; n < log_count(); n++) {
-    nearest = min(nearest, max(log_local(log_at(n), vec2f(x, y)).z, 0.0));
+    let l = log_at(n);
+    let ab = l.b - l.a;
+    let u = clamp(dot(p - l.a, ab) / dot(ab, ab), 0.0, 1.0);
+    nearest = min(nearest, max(length(p - l.a - u * ab) - radius_at(l, u), 0.0));
   }
   return exp(-nearest / WARMTH);
 }
@@ -235,7 +440,7 @@ fn fbm2(key: vec2u, p: vec2f, octaves: i32) -> f32 {
 }
 
 // How far a point lies inside its cell of cellular noise, 0 at the cell's edge, and
-// which way that grows: the relief of a convex block or a coal, as a slope.
+// which way that grows: the relief of a convex block, as a slope.
 fn relief(key: vec2u, p: vec2f) -> vec3f {
   let d = 0.05;
   let c = cells(key, p.x, p.y);
@@ -245,6 +450,7 @@ fn relief(key: vec2u, p: vec2f) -> vec3f {
   return vec3f(e, ((cx.y - cx.x) - e) / d, ((cy.y - cy.x) - e) / d);
 }
 
+// The back wall at height `y` above the floor's level, seen from `x`.
 fn wall(x: f32, y: f32) -> Surface {
   let v = (y - FLOOR) / BRICK_SIZE.y;
   let course = floor(v);
@@ -264,57 +470,70 @@ fn wall(x: f32, y: f32) -> Surface {
 }
 
 const SLAB: f32 = 0.3;
+const SLAB_EDGE: f32 = 0.17;
 // The viewer stands this far from the bed, meters: the hearth stones' joints spread
 // toward the bottom edge as the floor comes nearer.
 const VIEWER: f32 = 1.5;
 
-fn floor_surface(x: f32, y: f32) -> Surface {
-  let d = max(FLOOR - y, 0.0) / FORESHORTEN;
+// The hearth's floor at `x`, `z`: stone slabs, lit less the farther they lie from the
+// fire, and the front face of the bed glowing onto them.
+fn floor_surface(x: f32, z: f32) -> Surface {
+  let d = max(z, 0.0);
   let near = VIEWER / (VIEWER - d);
   let u = x / near / SLAB;
-  let slab = lattice(bricks_key(), i32(floor(u)), select(-7, -8, d > 0.2));
-  let edge = min(min(fract(u), 1.0 - fract(u)) * SLAB * near, abs(d - 0.2) * FORESHORTEN);
+  let slab = lattice(bricks_key(), i32(floor(u)), select(-7, -8, z > SLAB_EDGE));
+  let edge = min(min(fract(u), 1.0 - fract(u)) * SLAB * near, abs(z - SLAB_EDGE) * SLANT);
   let joint = clamp(1.0 - (edge - 0.4 * JOINT * near) / pitch(), 0.0, 1.0);
-  let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + d * d);
-  let seen = 0.5 * (1.0 - d / sqrt(d * d + FRONT_HEIGHT * FRONT_HEIGHT));
-  let stone = 0.8 + 0.3 * fbm2(bricks_key(), vec2f(x / near / 0.02, d / 0.02) + 90.0, 4);
+  let out = max(z - BED_FRONT, 0.0);
+  let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + out * out);
+  let seen = 0.4 * BED_DEPTH / (BED_DEPTH + out) * smooth01(z / 0.03);
+  let stone = 0.8 + 0.3 * fbm2(bricks_key(), vec2f(x / near / 0.02, z / 0.02) + 90.0, 4);
   let albedo = mix(STONE * (0.85 + 0.15 * slab) * stone, MORTAR * 0.6, joint);
-  return Surface(albedo, vec3f(0.0, 0.8, 0.6), lit, lit, 0.5, 0.0, 0.0,
+  return Surface(albedo, vec3f(0.0, 1.0, 0.0), lit, lit, 0.5, 0.0, 0.0,
     EMISSIVITY * seen * bed_edge(x), 1.0);
 }
 
-// Pieces of charcoal heaped in the bed: rounded coals of two sizes, the gaps between
-// them dark but hot inside, under a patchy dust of grey ash that lies thicker at the
-// front, where the bed meets the cold room. How brightly they glow comes from the
-// bed's heat, see `thermal` in emit.wgsl.
-fn bed_surface(x: f32, y: f32) -> Surface {
-  let p = vec2f(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
-  let c = cells(pieces_key(), p.x, p.y);
-  let r = relief(pieces_key(), p);
-  let small = cells(pieces_key(), 1.9 * p.x + 17.0, 1.9 * p.y);
-  let big = c.y - c.x;
-  let little = small.y - small.x;
-  // A small coal sits in the gap between big ones where the cellular noise says so.
-  let lump = max(smooth01(big * 2.2), smooth01(little * 2.6) * smooth01(0.4 - small.z));
-  let seam = (1.0 - lump) * min(2.0 * CRACK / pitch(), 1.0);
-  let open = 1.0 - smooth01((y - FLOOR + SPILL) / (2.0 * SPILL));
-  let ashy = fbm2(pieces_key(), vec2f(x / 0.03, (y - FLOOR) / 0.012) + 70.0, 4);
-  let ash = clamp(smooth01(2.5 * (ashy + 0.25 * c.z) - 0.15) * 0.85 + 0.6 * open, 0.0, 1.0) * lump;
-  let dome = vec2f(r.y / CHUNK, r.z / (0.5 * CHUNK)) * 0.004 * select(0.0, 1.0, r.x < 0.35);
-  let normal = normalize(vec3f(-dome.x, 0.6 - dome.y, 0.8));
-  let speck = fbm2(pieces_key(), vec2f(x, y) / 0.003, 2);
-  let coal = CHAR * (0.7 + 0.5 * speck);
-  return Surface(
-    mix(coal * (0.4 + 0.6 * lump), ASH * (1.0 + 0.6 * ashy), ash), normal, 1.0, 1.0, 0.5,
-    EMISSIVITY * (1.0 - 0.9 * ash) * (0.75 + 0.25 * speck),
-    VEIN_HEAT * seam + PIECE_HEAT * c.z + 30.0 * speck - ASH_COOL * ash
-      - CHAR_COOL * (1.0 - bed_edge(x)) - 0.3 * CHAR_COOL * open,
-    0.0, 1.0,
-  );
+/** Embers at the bed's front edge meet the room's air and lie under no flame: this much cooler, K. */
+const FRONT_COOL: f32 = 260.0;
+const BACK_COOL: f32 = 90.0;
+// The bed of embers: lumps of charcoal of two sizes, heaped thicker in the middle, with
+// loose ones on the floor before it. Each coal glows orange and red under a crust of
+// dark ash, broken where it has cracked, with bright veins along the cracks. Coals that
+// lie cooler, toward the front, wear more of the crust and grey ash on their tops; the
+// hottest have shed most of it. The gaps between them lie in shadow. How brightly they
+// glow comes from the bed's heat, see `thermal` in emit.wgsl, which composite.wgsl reads
+// at the bed for these pixels, a little along it for each coal, so they pulse unevenly.
+fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) -> Surface {
+  let id = fract(coal.y);
+  let small = coal.y >= 2.0;
+  let crest = coal.z;
+  let front = smooth01((z - (b.front - 0.03)) / 0.05);
+  let loose = smooth01((z - b.front) / 0.01);
+  // Fine texture lies on the coals' faces, which look at the viewer: in the picture's
+  // own plane, so it does not streak where the bed recedes.
+  let q = vec2f(x, y - SLANT * z) + 3.0 * id;
+  let seed = pieces_key().y;
+  let speck = coal_fbm(seed, q / 0.0025, 2);
+  let flakes = coal_fbm(seed + 7u, q / 0.006, 3);
+  let crack = coal_fbm(seed + 13u, q / 0.0045, 3);
+  let cool = clamp(0.55 * front + 0.5 * loose + 0.25, 0.0, 1.0);
+  // The crust covers more of a cooler coal, and each coal has shed its own share of it:
+  // some lie dark, some cracked, a few bare. The glow shows through where it has broken.
+  let own = 1.3 * (fract(3.7 * id) - 0.5);
+  let crust = smooth01((0.6 * flakes + own + 0.75 - 1.1 * (1.0 - cool)) / 0.2);
+  let vein = smooth01(1.0 - abs(crack) / 0.07) * crust * (1.0 - 0.7 * loose);
+  let ash = smooth01(2.0 * (cool - 0.45) + 0.8 * normal.y * crest + 0.5 * speck) * crust;
+  let gap = smooth01(crest * 3.0);
+  let albedo = mix(CHAR * (0.6 + 0.6 * speck), ASH * (0.75 + 0.5 * flakes), ash) * (0.4 + 0.6 * gap);
+  let glows = ((1.0 - crust) * (0.55 + 0.25 * speck) + 0.9 * vein) * (0.3 + 0.7 * gap) * (1.0 - 0.8 * ash);
+  let heat = -FRONT_COOL * front - 0.6 * FRONT_COOL * loose - BACK_COOL * smooth01((-0.06 - z) / 0.05)
+    + 120.0 * (fract(9.1 * id) - 0.5) - 90.0 * crust + 60.0 * vein - select(0.0, 40.0, small) - 60.0 * (1.0 - gap);
+  // Where along the bed the coal reads the bed's heat: a few centimeters either way.
+  let along = fract(13.7 * id);
+  return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glows, heat, -1.0 - along, 0.0);
 }
 
-fn end_grain(n: u32, l: Log, x: f32, y: f32, dx: f32, dy: f32) -> Surface {
-  let r = l.radius;
+fn end_grain(n: u32, l: Log, p: vec3f, r: f32, dx: f32, dy: f32, normal: vec3f) -> Surface {
   let out = min(length(vec2f(dx, dy)) / r, 1.0);
   let angle = atan2(dy, dx);
   let lane = l.grain;
@@ -331,22 +550,25 @@ fn end_grain(n: u32, l: Log, x: f32, y: f32, dx: f32, dy: f32) -> Surface {
     check = max(check, open * smooth01((out - start) / 0.12));
   }
   let bark = smooth01((out - 0.8) / 0.12);
-  let hot = exposure(x, y, n);
-  let key = lattice(blocks_key(), lane, 9100);
+  let hot = exposure(p, n);
   let grain = fbm2(blocks_key(), vec2f(dx, dy) / 0.004 + f32(lane), 3);
   let tone = (0.75 + 0.25 * ring + 0.2 * grain) * (1.0 - 0.6 * check);
-  let dome = 0.25 / r;
-  let len = sqrt(1.0 + dome * dome * (dx * dx + dy * dy));
+  // The end is charred too, more toward its rim and where the fire is near.
+  let charred = clamp(0.55 + 0.3 * out + 0.3 * hot + 0.2 * grain, 0.0, 1.0);
   return Surface(
-    tone * (END_GRAIN + (CHAR - END_GRAIN) * max(bark, 0.5)), vec3f(dome * dx / len, dome * dy / len, 1.0 / len),
+    tone * (END_GRAIN + (CHAR - END_GRAIN) * max(bark, charred)), normal,
     1.0, LOG_FAR_LIGHT, 0.5,
-    EMISSIVITY * max(max(check * hot, 0.35 * bark * hot * (0.6 + 0.4 * grain)), 0.12 * hot * hot),
-    PIECE_HEAT * key - CHAR_COOL * (1.0 - hot), 0.0, 1.0,
+    EMISSIVITY * max(check * hot, 0.35 * bark * hot * (0.6 + 0.4 * grain)),
+    -CHAR_COOL * (1.0 - hot) - 120.0 * (1.0 - bark), 0.0, 1.0,
   );
 }
 
 const BARK: vec3f = vec3f(0.085, 0.066, 0.052);
 const SPLIT_WOOD: vec3f = vec3f(0.13, 0.085, 0.05);
+/** How much cooler than the bed char is where nothing else is near it, K. */
+const CHAR_COOL: f32 = 520.0;
+/** Fissures in the char glow this much cooler than the faces around them are hot, K. */
+const FISSURE_COOL: f32 = 60.0;
 
 // Wood that the fire has not charred yet: bark in long ridges with fissures between,
 // lighter on their crests.
@@ -366,91 +588,150 @@ fn split_face(l: Log, along: f32, around: f32) -> vec3f {
   return SPLIT_WOOD * (0.7 + 0.35 * lines) * (1.0 - 0.35 * late);
 }
 
-// Wood: bark where the fire has not reached, black char cracked into blocks that bulge
-// between their cracks where it has, with a finer net of checks, and a split face with
-// its grain on a split log. Cracks glow where hot faces are near, and so do the edges
-// of the blocks that face the embers. A log turned toward the viewer shows its cut end.
-fn wood(n: u32, l: Log, x: f32, y: f32, along: f32, across: f32) -> Surface {
-  if (l.kind == END_ON) { return end_grain(n, l, x, y, along, across); }
-  let q = cap_at(l, along, across);
-  if (q.z > 0.0 && length(q.xy) < 1.0) {
-    var end = l;
-    end.radius = q.z;
-    return end_grain(n, end, x, y, q.x * q.z, q.y * q.z);
+// Wood: bark where the fire has not reached, black char where it has, split into blocks
+// by fissures. A fissure is a fine crack of uneven width that opens and closes along the
+// block's edge, so the net breaks into pieces rather than outlining every block. The
+// fissures and the faces near the embers glow, only as hot as the char there is: the
+// bed's heat, less where nothing else burns near. A log's cut ends show its end grain.
+fn wood(n: u32, l: Log, p: vec3f, normal_in: vec3f) -> Surface {
+  let ab = l.b - l.a;
+  let len = length(ab);
+  let axis = ab / len;
+  let along = dot(p - l.a, axis);
+  let radial = p - l.a - axis * along;
+  var e1 = cross(axis, vec3f(0.0, 1.0, 0.0));
+  if (dot(e1, e1) < 1e-6) { e1 = vec3f(0.0, 0.0, 1.0); }
+  e1 = normalize(e1);
+  let e2 = cross(e1, axis);
+  let r = radius_at(l, along / len);
+  if (abs(dot(normal_in, axis)) > 0.98) {
+    return end_grain(n, l, p, r, dot(radial, e1), dot(radial, e2), normal_in);
   }
-  let r = girth_at(l, along);
-  let c = CORNER * r;
-  let middle = along - 0.5 * l.length;
-  let a = min(max(abs(middle) - 0.5 * l.length + c, 0.0) / c, 1.0) * sign(middle);
-  let b = clamp(across / r, -1.0, 1.0);
-  let flat = min(a * a + b * b, 1.0);
-  let up = vec2f(-l.axis.y, l.axis.x);
-  var normal = vec3f(a * l.axis.x + b * up.x, a * l.axis.y + b * up.y, sqrt(1.0 - flat));
+  var normal = normal_in;
+  let around = atan2(dot(radial, e2), dot(radial, e1)) * r;
   if (l.kind == SPLIT) {
     // The split face looks at the viewer; only its edges turn away.
-    let edge = smooth01((abs(b) - 0.8) / 0.2);
-    normal = normalize(mix(vec3f(0.0, 0.0, 1.0), normal, edge));
+    let facing = smooth01((normal.z - 0.55) / 0.2);
+    normal = normalize(mix(normal, vec3f(0.0, 0.2, 1.0), facing));
   }
 
-  let around = asin(b) * r;
   let lane = f32(l.grain) * 37.0;
-  let p = vec2f(along / BLOCK.x + lane, around / BLOCK.y);
-  let cl = cells(blocks_key(), p.x, p.y);
-  let rel = relief(blocks_key(), p);
-  let small = cells(blocks_key(), 2.4 * p.x + 11.0, 2.4 * p.y);
-  let apart = 0.5 * (cl.y - cl.x) * BLOCK.y * max(normal.z, 0.3);
-  let deep = smooth01(1.5 * noise(blocks_key(), along / (2.0 * BLOCK.x) + lane, around / (2.0 * BLOCK.y) + 50.0) + 0.5);
-  let width = CRACK * (0.3 + 1.1 * deep) * (0.7 + 0.6 * noise(blocks_key(), p.x * 3.0, p.y * 3.0));
+  let q = vec2f(along / BLOCK.x + lane, around / BLOCK.y);
+  let cl = cells(blocks_key(), q.x, q.y);
+  let rel = relief(blocks_key(), q);
+  let apart = 0.5 * (cl.y - cl.x) * BLOCK.y;
+  // A fissure opens along part of a block's edge and closes along the rest.
+  let open = smooth01(2.2 * noise(blocks_key(), q.x * 2.3 + 40.0, q.y * 2.3) - 0.35);
+  let width = CRACK * open * (0.4 + 0.9 * smooth01(noise(blocks_key(), q.x * 5.0, q.y * 5.0 + 9.0) + 0.5));
   let crack = max(1.0 - apart / max(pitch(), width), 0.0) * min(2.0 * width / pitch(), 1.0);
-  let fine_apart = 0.5 * (small.y - small.x) * BLOCK.y / 2.4 * max(normal.z, 0.3);
-  let check = max(1.0 - fine_apart / max(pitch(), 0.35 * CRACK), 0.0) * min(0.7 * CRACK / pitch(), 1.0)
-    * smooth01(2.0 * small.z + 0.6);
 
-  let hot = exposure(x, y, n);
+  let hot = exposure(p, n);
   let grain = fbm2(blocks_key(), vec2f(along / 0.012, around / 0.003) + lane, 3);
   let below = smooth01(0.5 - 2.0 * normal.y);
   // Char where the fire reaches: low on the log, near hot faces, ragged at its edge.
   let charred = smooth01(2.2 * hot + 0.8 * below - 0.55 + 0.5 * grain);
   if (charred > 0.0) {
-    let slope = select(vec2f(0.0), vec2f(rel.y / BLOCK.x, rel.z / BLOCK.y), rel.x < 0.3) * 0.0035 * charred;
-    let bump = l.axis * slope.x + up * slope.y * normal.z;
-    normal = normalize(vec3f(normal.xy - bump, normal.z));
+    let slope = select(vec2f(0.0), vec2f(rel.y / BLOCK.x, rel.z / BLOCK.y), rel.x < 0.3) * 0.0015 * charred;
+    normal = normalize(normal - (axis * slope.x + e2 * slope.y) * max(normal.z, 0.0));
   }
-  let rim = 1.0 - smooth01(rel.x * 3.0);
-  let blocks = 0.7 * below * hot * (0.5 + 0.2 * rim + 0.3 * grain);
   let ash = ASHEN * smooth01(2.0 * normal.y) * smooth01(2.0 * cl.z + 1.4 * grain + 0.2) * (1.0 - hot);
-  let tone = (0.7 + 0.15 * cl.z + 0.3 * grain) * (1.0 - 0.6 * max(crack, 0.6 * check));
+  let tone = (0.7 + 0.15 * cl.z + 0.3 * grain) * (1.0 - 0.7 * crack);
   let char_albedo = tone * (CHAR * 0.85 + (ASH - CHAR * 0.85) * ash);
   var raw = bark(l, along, around);
   if (l.kind == SPLIT) { raw = split_face(l, along, around); }
+  // The faces themselves glow faintly where they face the embers, the fissures more.
+  let faces = 0.45 * below * hot * (0.6 + 0.4 * grain);
   return Surface(
     mix(raw, char_albedo, charred), normal, 1.0, LOG_FAR_LIGHT, 0.6,
-    EMISSIVITY * charred * max(max(crack * deep * hot, 0.5 * check * hot * hot), blocks),
-    PIECE_HEAT * cl.z + 40.0 * grain - CHAR_COOL * (1.0 - sqrt(hot)), 0.0, 1.0,
+    EMISSIVITY * charred * max(crack, faces),
+    -CHAR_COOL * (1.0 - hot) + 50.0 * (cl.z + grain) - FISSURE_COOL * (1.0 - crack), 0.0, 1.0,
   );
 }
 
-fn surface(x: f32, y: f32) -> Surface {
-  var s: Surface;
-  if (y < FLOOR) { s = floor_surface(x, y); } else { s = wall(x, y); }
-  let lumps = 0.004 * bed_edge(x) * noise(pieces_key(), x / (0.6 * CHUNK), 3.3);
-  let bed = fill(bed_top(x) + lumps - y) * max(fill(y - FLOOR), spilled(x, y));
-  if (bed > 0.0 && bed_depth(x) > 0.0) {
-    s = surface_mix(s, bed_surface(x, y), bed);
+// What the ray at the picture's point (x, y) meets first: 0 the wall, 1 the floor, 2 the
+// bed, 3 and on a log; where, and its normal.
+struct Hit { what: u32, p: vec3f, normal: vec3f, coal: vec3f }
+
+fn first_hit(x: f32, y: f32, b: BedRow) -> Hit {
+  let ro = ray_from(x, y);
+  let rd = ray_dir();
+  var best = 1e9;
+  var hit = Hit(0u, vec3f(x, y + SLANT * WALL, WALL), vec3f(0.0, 0.0, 1.0), vec3f(0.0));
+  let floor_z = (FLOOR - y) / SLANT;
+  if (floor_z > WALL) {
+    hit = Hit(1u, vec3f(x, FLOOR, floor_z), vec3f(0.0, 1.0, 0.0), vec3f(0.0));
   }
-  var gas = fill(y - bed_top(x) - lumps);
+  best = (RAY_START - hit.p.z) * length(vec3f(0.0, SLANT, 1.0));
+  if (b.edge > 0.0) {
+    let bh = bed_hit(x, y, b);
+    if (bh.hit) {
+      let p = vec3f(x, y + SLANT * bh.z, bh.z);
+      hit = Hit(2u, p, bed_normal(x, bh.z, b), bh.coal);
+      best = (RAY_START - bh.z) * length(vec3f(0.0, SLANT, 1.0));
+    }
+  }
   for (var n = 0u; n < log_count(); n++) {
-    let l = log_at(n);
-    var loc = log_local(l, vec2f(x, y));
-    if (l.kind != END_ON) {
-      loc.z += 0.0025 * noise(blocks_key(), loc.x / 0.014 + f32(l.grain) * 13.0, sign(loc.y) * 5.0);
+    let h = log_hit(log_at(n), ro, rd);
+    if (h.x > 0.0 && h.x < best) {
+      best = h.x;
+      hit = Hit(3u + n, ro + h.x * rd, h.yzw, vec3f(0.0));
     }
-    let cover = fill(-loc.z);
-    if (cover > 0.0) {
-      s = surface_mix(s, wood(n, l, x, y, loc.x, loc.y), cover);
-    }
-    if (l.occludes) { gas *= fill(loc.z + INSET); }
   }
-  s.gas = gas;
+  return hit;
+}
+
+fn shade(h: Hit, b: BedRow) -> Surface {
+  var s: Surface;
+  if (h.what == 0u) {
+    s = wall(h.p.x, h.p.y);
+  } else if (h.what == 1u) {
+    s = floor_surface(h.p.x, h.p.z);
+  } else if (h.what == 2u) {
+    s = bed_surface(h.p.x, h.p.y, h.p.z, h.coal, h.normal, b);
+  } else {
+    let n = h.what - 3u;
+    s = wood(n, log_at(n), h.p, h.normal);
+  }
+  // The flames burn in the middle of the fire's depth: what lies in front hides them,
+  // and so does all of a log the flow meets as a wall.
+  s.gas = 1.0 - smooth01((h.p.z + 0.02) / 0.04);
+  if (h.what >= 3u && log_at(h.what - 3u).solid) { s.gas = 0.0; }
   return s;
+}
+
+// The pixel at (x, y), `px` meters wide: four rays through it, each surface they meet
+// shaded once and weighed by how many of them met it. The bed is shaded at every ray:
+// the rays graze it, and those through one pixel may meet different coals.
+fn surface(x: f32, y: f32, px: f32) -> Surface {
+  let b = bed_row(x);
+  var hits: array<Hit, 4>;
+  for (var k = 0u; k < 4u; k++) {
+    let o = (vec2f(f32(k & 1u), f32(k >> 1u)) - 0.5) * 0.5 * px;
+    hits[k] = first_hit(x + o.x, y + o.y, b);
+  }
+  var sum = Surface(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  var done = 0u;
+  // The embers mark themselves in `ember_light`, which does not blend: the pixel takes
+  // the mark of the surface most of its rays met.
+  var mark = 0.0;
+  var most = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    if (((done >> k) & 1u) != 0u) { continue; }
+    var count = 0.0;
+    for (var m = k; m < 4u; m++) {
+      if (hits[m].what == hits[k].what && (m == k || hits[k].what != 2u)) {
+        count += 1.0;
+        done |= 1u << m;
+      }
+    }
+    let s = shade(hits[k], b);
+    sum = surface_add(sum, s, 0.25 * count);
+    if (count > most) {
+      most = count;
+      mark = s.ember_light;
+    }
+  }
+  sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
+  sum.normal = normalize(sum.normal);
+  return sum;
 }

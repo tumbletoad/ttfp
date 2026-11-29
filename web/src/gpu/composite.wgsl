@@ -25,6 +25,14 @@ const FAR_SHARE: vec3f = vec3f(0.38, 0.33, 0.18);
 const LIGHT_SPAN: f32 = 0.05;
 /** Height of the middle of the bed of embers, meters: the floor sees its front face glow. */
 const BED_MIDDLE: f32 = 0.075;
+/** How far along the bed the coals read its heat, meters, so neighbours glow out of step. */
+const COAL_SPREAD: f32 = 0.08;
+/** The bed's top, how deep the strip of embers lies, meters, and how much of their heat's light its surface gives. */
+const BED_TOP: f32 = 0.095;
+const BED_SPAN: f32 = 0.2;
+const BED_EMISSIVITY: f32 = 0.5;
+/** Where along the bed the light on a surface is gathered from, meters apart. */
+const ROOM_STEP: f32 = 0.1;
 
 struct Full { @builtin(position) pos: vec4f }
 
@@ -121,9 +129,27 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   if (s.ember_light > 0.0) {
     ember = soot_color(&SOOT, therm_at(vec2f(g.x, BED_MIDDLE / V.cell))) * s.ember_light;
   }
+  // The embers read the bed's heat, each coal a little along the bed from where it shows
+  // (`bed_surface` in scene.wgsl marks them), and the wood the heat where it shows.
+  var at = g;
+  if (s.ember_light < 0.0) {
+    at = vec2f(g.x + (fract(-s.ember_light) - 0.5) * COAL_SPREAD / V.cell, BED_MIDDLE / V.cell);
+  }
   var glow = vec3f(0.0);
   if (s.glow > 0.0) {
-    glow = soot_color(&SOOT, max(therm_at(g) + s.heat, 0.0)) * s.glow;
+    glow = soot_color(&SOOT, max(therm_at(at) + s.heat, 0.0)) * s.glow;
+  }
+  // The bed's own glow lights what stands over it and the wall behind: a strip of embers
+  // as deep as the bed, seen from `h` above it, fills this share of the view below.
+  let h = max(y - BED_TOP, 0.0);
+  let seen = 0.5 * (1.0 - h / sqrt(h * h + BED_SPAN * BED_SPAN));
+  let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
+  if (facing > 0.0 && s.ember_light >= 0.0) {
+    var bed = vec3f(0.0);
+    for (var k = -2; k <= 2; k++) {
+      bed += soot_color(&SOOT, therm_at(vec2f(g.x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
+    }
+    ember += BED_EMISSIVITY * 0.35 * bed * seen * facing;
   }
   rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + glow);
   return vec4f(rgb, 1.0);

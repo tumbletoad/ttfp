@@ -25,7 +25,7 @@ fn surfaces(@builtin(position) pos: vec4f) -> Out {
   let h = scn(15u);
   let x = (pos.x - 0.5 * w) * pitch();
   let y = (h - pos.y) * pitch();
-  let s = surface(x, y);
+  let s = surface(x, y, pitch());
   return Out(
     vec4f(s.albedo, s.gas),
     vec4f(s.normal.xy * 0.5 + 0.5, s.front, s.ember_light),

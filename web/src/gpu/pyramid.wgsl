@@ -60,7 +60,7 @@ fn blur(@builtin(global_invocation_id) id: vec3u) {
 // `MOST_ADAPT` times. The mean comes from the smallest level of the glow's pyramid,
 // and `B.sigma` is how far the exposure moves toward its aim in one frame.
 const BRIGHT: f32 = 0.08;
-const MOST_ADAPT: f32 = 3.0;
+const MOST_ADAPT: f32 = 8.0;
 var<workgroup> sums: array<f32, 256>;
 
 @compute @workgroup_size(256)
