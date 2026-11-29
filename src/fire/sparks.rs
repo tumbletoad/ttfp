@@ -15,14 +15,15 @@ use super::spectrum::MAX_TEMP;
 /// Most sparks in the air at once. Even a roaring fire on a wide screen throws fewer,
 /// so the bound only caps the work.
 const MOST: usize = 256;
-/// Sparks thrown per second at full `sparks`, for each m²/s of gas the wood gives off
-/// in the plane of the picture: a fire that burns harder throws more. The control
-/// counts as its square, which spans a spark or two in sight to a lively stream that
-/// stays calm to watch.
-const RATE: f32 = 126.5625;
-/// Log pops per second at full `sparks`, for each m²/s of gas the wood gives off, and
-/// how many sparks one throws.
-const POP_RATE: f32 = 0.0675;
+/// Sparks thrown per second at full `sparks`, per meter of bed that burns at full
+/// intensity: a fire that burns harder throws more. They rise with the flames that loft
+/// them, and the flames grow about in step with the intensity while the gas behind them
+/// grows 500-fold, so the sparks follow the intensity. The control counts as its square,
+/// which spans a spark or two in sight to a lively stream that stays calm to watch.
+const RATE: f32 = 109.0;
+/// Log pops per second at full `sparks`, per meter of bed that burns at full intensity,
+/// and how many sparks one throws.
+const POP_RATE: f32 = 0.058;
 const POP_SPARKS: (f32, f32) = (4.0, 12.0);
 /// Speed at which a spark leaves the wood, m/s, beside the speed of the gas there,
 /// and the speed of the sparks a pop throws. Both scatter around straight up by
@@ -144,17 +145,17 @@ impl Sparks {
         self.live.len()
     }
 
-    /// Throws new sparks from `sources` as `sparks` asks, and moves every spark one
-    /// step through the flow.
-    pub(crate) fn step(&mut self, sim: &Sim, sources: &[Source], sparks: f32) {
+    /// Throws new sparks from `sources` as `sparks` asks, for `burning` meters of bed
+    /// that burn at full intensity, and moves every spark one step through the flow.
+    pub(crate) fn step(&mut self, sim: &Sim, sources: &[Source], sparks: f32, burning: f32) {
         let sparks = if sparks.is_finite() {
             sparks.clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let flow = sources.iter().map(|s| sim.release[s.cell]).sum::<f32>() * sim.h * sim.h;
-        if sparks > 0.0 && flow > 0.0 {
-            let born = self.poisson(RATE * sparks * sparks * flow * DT);
+        let flow = sources.iter().map(|s| sim.release[s.cell]).sum::<f32>();
+        if sparks > 0.0 && burning > 0.0 && flow > 0.0 {
+            let born = self.poisson(RATE * sparks * sparks * burning * DT);
             for _ in 0..born {
                 let field = if self.rng.uniform(0.0, 1.0) < FROM_EMBERS {
                     &sim.embers
@@ -165,7 +166,7 @@ impl Sparks {
                 let speed = self.rng.uniform(THROW.0, THROW.1);
                 self.throw(sim, at, speed, 1.0);
             }
-            if self.rng.uniform(0.0, 1.0) < POP_RATE * sparks * flow * DT {
+            if self.rng.uniform(0.0, 1.0) < POP_RATE * sparks * burning * DT {
                 let at = self.pick(sim, sources, &sim.release);
                 let count = self.rng.uniform(POP_SPARKS.0, POP_SPARKS.1 + 1.0) as usize;
                 for _ in 0..count {

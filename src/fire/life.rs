@@ -11,20 +11,13 @@ use crate::params::Params;
 /// given per meter of bed, so the flames stand as tall over any layout of the wood and
 /// at any width, and the wood only decides where the gas comes off.
 const VENTS: f32 = 0.01;
-/// The shape of the gas's rise with intensity, between what the wood gives off at 0 and
-/// at 1. Wood that flames gives off gas in step with the intensity, from this share of
-/// its most at 0. Flames heat the wood they rise from, so wood that only smoulders gives
-/// off far less: this share of that. Up to `FLAMING_FROM` the wood passes smoothly from
-/// smouldering to flaming.
-const IDLE_RELEASE: f32 = 0.12;
-const SMOULDERING: f32 = 0.1;
+/// Gas the wood gives off, litres a second per meter of burning bed, at intensity 0,
+/// where it smoulders, at a half, and at 1, where it roars. The same gas comes off a
+/// meter of bed at every spread.
+const GAS: [f32; 3] = [1.0, 50.0, 500.0];
+/// Up to this intensity the wood passes smoothly from smouldering, where its gas comes
+/// off only where air reaches the char, to flaming, where the flames heat it all over.
 const FLAMING_FROM: f32 = 0.1;
-/// How fast the gas per meter of bed passes from a compact bed's toward a wide bed's as
-/// the spread grows. A wider fire's flames radiate more heat back onto the wood until
-/// they grow thick enough to hide one another, so the burning rate of a fire grows with
-/// its size as 1 - e^(-kD) and levels off, as on pool fires (Babrauskas). The gas tapers
-/// off toward a wide bed's the same way: by half the spread it has gone most of the way.
-const TAPER: f32 = 3.0;
 /// Smouldering char glows only as fast as air reaches it: the room air the chimney
 /// draws past. In a stream slower than this, m/s, the wood gives off gas about in step
 /// with its speed, and at this speed half of what a fast stream would draw. A crack or
@@ -122,13 +115,13 @@ impl Life {
     }
 
     pub(crate) fn weather(&self, t: f64, params: &Params) -> Weather {
-        let intensity = params.intensity.clamp(0.0, 1.0);
+        let intensity = fraction(params.intensity);
         let draft = params.draft.clamp(0.0, 1.0);
         let supply = (SUPPLY_SPREAD * self.supply.fbm(t / SUPPLY_LIFE, 3)).exp();
         let flaming = smooth_edge(intensity / FLAMING_FROM);
         // Litres a second per meter of bed, as volume per volume of open vent.
         let per_vent = 1e-3 / (VENTS * DEPTH);
-        let wood = gas_per_meter(&params.gas, params.spread, intensity) * per_vent;
+        let wood = gas_per_meter(intensity) * per_vent;
         let unrest = STILL_AIR + draft * (1.0 + 0.5 * self.unrest.fbm(t / UNREST_LIFE, 2));
         let gust = self.gust.fbm(t / GUST_LIFE, 3);
         let shear = self.shear.fbm(t / (1.7 * GUST_LIFE), 2);
@@ -169,6 +162,7 @@ impl Life {
     /// The whole fire heats the wood, so the gas of all the sources together follows
     /// `weather.release` and the length of bed that burns, and only its share among
     /// them wanders. Wood that smoulders gives off its share where air reaches it.
+    /// Returns that length within the grid, meters.
     pub(crate) fn fill_sources(
         &self,
         sim: &mut Sim,
@@ -176,7 +170,7 @@ impl Life {
         t: f64,
         weather: &Weather,
         reach: f32,
-    ) {
+    ) -> f32 {
         let drift = 1.5 * f64::from(self.drift.fbm(t / (4.0 * VENT_LIFE), 2));
         let flaming = weather.flaming;
         let (mut shares, mut whole) = (0.0, 0.0);
@@ -207,22 +201,25 @@ impl Life {
         for s in sources {
             sim.release[s.cell] *= scale;
         }
+        length
     }
 }
 
-/// Gas the wood gives off, litres a second per meter of burning bed, at `spread` and
-/// `intensity`, from what `gas` gives at the ends of each: `gas[spread][intensity]`.
-pub(crate) fn gas_per_meter(gas: &[[f32; 2]; 2], spread: f32, intensity: f32) -> f32 {
-    let wood = |i: f32| {
-        let flaming = smooth_edge(i / FLAMING_FROM);
-        (IDLE_RELEASE + (1.0 - IDLE_RELEASE) * i) * SMOULDERING.powf(1.0 - flaming)
-    };
-    let rise = (wood(intensity.clamp(0.0, 1.0)) - wood(0.0)) / (wood(1.0) - wood(0.0));
-    let s = spread.clamp(0.0, 1.0);
-    let wide = (1.0 - (-TAPER * s).exp()) / (1.0 - (-TAPER).exp());
-    let at = |[idle, roaring]: [f32; 2]| idle + (roaring - idle) * rise;
-    let (compact, full) = (at(gas[0]), at(gas[1]));
-    (compact + (full - compact) * wide).max(0.0)
+/// Gas the wood gives off at `intensity`, from 0 to 1, in litres a second per meter of
+/// burning bed: through the three of `GAS` along `g = low + a (x^(2i) - 1)`. It grows
+/// slowly at the low end, as a logarithm would, so the small flames get fine steps, and
+/// steeply toward the top.
+pub fn gas_per_meter(intensity: f32) -> f32 {
+    let [low, half, high] = GAS;
+    // The growth over half the range, which puts the curve through all three.
+    let x = (high - low) / (half - low) - 1.0;
+    let a = (half - low) / (x - 1.0);
+    low + a * (x.powf(2.0 * fraction(intensity)) - 1.0)
+}
+
+/// `x` within 0 and 1, and 0 for a NaN.
+fn fraction(x: f32) -> f32 {
+    if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
 }
 
 /// 0 below 0, 1 above 1, smooth between.
@@ -235,45 +232,26 @@ fn smooth_edge(x: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// The gas of each end of the spread and the intensity is what the person set there.
-    /// Between a compact bed and a wide one it tapers off toward the wide bed, and along
-    /// the intensity it rises as the wood passes from smouldering to flaming, the same
-    /// curve at every spread.
+    /// The gas runs through 1 litre a second per meter at intensity 0, 50 at a half and
+    /// 500 at 1, rises with every percent, and by more with each percent than with the
+    /// one before, so the low end is the finest.
     #[test]
-    fn the_gas_meets_its_four_ends_and_tapers_between() {
-        let gas = [[2.0, 150.0], [0.8, 200.0]];
-        for (spread, intensity, want) in [
-            (0.0, 0.0, 2.0),
-            (0.0, 1.0, 150.0),
-            (1.0, 0.0, 0.8),
-            (1.0, 1.0, 200.0),
-        ] {
-            let got = gas_per_meter(&gas, spread, intensity);
-            assert!((got - want).abs() < 1e-3, "{spread} {intensity}: {got}");
+    fn the_gas_runs_through_its_three_ends_and_rises_ever_faster() {
+        for (intensity, want) in [(0.0, 1.0), (0.5, 50.0), (1.0, 500.0)] {
+            let got = gas_per_meter(intensity);
+            assert!(
+                (got / want - 1.0).abs() < 1e-4,
+                "{intensity}: {got}, not {want}"
+            );
         }
-        let half = gas_per_meter(&gas, 0.5, 1.0);
-        let share = (half - 150.0) / (200.0 - 150.0);
-        assert!(
-            (0.7..0.9).contains(&share),
-            "half the spread goes {share} of the way to a wide bed"
-        );
-        let rise = |spread| {
-            let at = |i| gas_per_meter(&gas, spread, i);
-            (at(0.05) - at(0.0)) / (at(1.0) - at(0.0))
-        };
-        assert!((rise(0.0) - rise(1.0)).abs() < 1e-4);
-        assert!(gas_per_meter(&gas, 2.0, -1.0) == gas_per_meter(&gas, 1.0, 0.0));
-    }
-
-    /// Between intensity 0 and 1 the gas follows the curve the wood had before its ends
-    /// could be set, which with 1.08 and 90 litres a second gave these: in step with the
-    /// intensity from 0.1 up, and a smooth passage from smouldering below.
-    #[test]
-    fn the_intensity_keeps_its_curve() {
-        let gas = [[1.08, 90.0]; 2];
-        for (intensity, want) in [(0.0, 1.08), (0.05, 4.668), (0.1, 18.72), (0.6, 58.32)] {
-            let got = gas_per_meter(&gas, 0.5, intensity);
-            assert!((got - want).abs() < 0.01, "{intensity}: {got}, not {want}");
-        }
+        let gas: Vec<f32> = (0..=100u8)
+            .map(|p| gas_per_meter(f32::from(p) / 100.0))
+            .collect();
+        let steps: Vec<f32> = gas.windows(2).map(|g| g[1] - g[0]).collect();
+        assert!(steps.iter().all(|&s| s > 0.0), "{gas:?}");
+        assert!(steps.windows(2).all(|s| s[1] > s[0]), "{steps:?}");
+        assert_eq!(gas_per_meter(-1.0), 1.0);
+        assert_eq!(gas_per_meter(f32::NAN), 1.0);
+        assert_eq!(gas_per_meter(2.0), gas_per_meter(1.0));
     }
 }

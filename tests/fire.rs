@@ -160,7 +160,7 @@ fn a_new_size_continues_the_fire() {
     let mut fire = Fire::new(7);
     let mut small = Frame::new(48, 32);
     fire.render(&mut small);
-    burn(&mut fire, 3.0, &params);
+    burn(&mut fire, OPENING, &params);
     fire.render(&mut small);
 
     let mut large = Frame::new(96, 54);

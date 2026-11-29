@@ -9,11 +9,11 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Console::{
-    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
+    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_MOUSE_INPUT, ENABLE_PROCESSED_OUTPUT,
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetConsoleOutputCP,
     GetConsoleScreenBufferInfo, GetConsoleWindow, GetNumberOfConsoleInputEvents, GetStdHandle,
-    INPUT_RECORD, KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
-    SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP,
+    INPUT_RECORD, KEY_EVENT, MOUSE_EVENT, MOUSE_WHEELED, ReadConsoleInputW, STD_INPUT_HANDLE,
+    STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -34,6 +34,8 @@ const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
+/// How far a mouse event says the wheel turned for one notch.
+const WHEEL_DELTA: i32 = 120;
 
 struct Saved {
     input_mode: u32,
@@ -54,6 +56,7 @@ pub struct Terminal {
     /// Wakes the frame loop on time. Plain waits round up to the 15.6 ms system tick.
     timer: HANDLE,
     keys: Parser,
+    wheel: Wheel,
 }
 
 impl Terminal {
@@ -95,11 +98,15 @@ impl Terminal {
             output,
             timer,
             keys: Parser::default(),
+            wheel: Wheel::default(),
         };
 
         // No line input, echo or Ctrl+C signal, so Ctrl+C arrives as a key. No quick edit,
-        // so a click in the window does not freeze the output.
-        check(unsafe { SetConsoleMode(input, ENABLE_EXTENDED_FLAGS) })?;
+        // so a click in the window does not freeze the output. Mouse input, so the wheel
+        // comes as a mouse event: from the console's own window, and from a pseudo
+        // console, which asks its terminal for the mouse when a program takes it.
+        let mode = ENABLE_EXTENDED_FLAGS | ENABLE_MOUSE_INPUT;
+        check(unsafe { SetConsoleMode(input, mode) })?;
         check(unsafe { SetConsoleOutputCP(UTF8) })?;
         check(unsafe { SetConsoleCtrlHandler(Some(on_control), TRUE) })?;
         write_all(output, ENTER)?;
@@ -116,7 +123,8 @@ impl Terminal {
         Ok((columns, rows))
     }
 
-    /// Waits until `deadline`, or less if input arrives, and appends the keys read.
+    /// Waits until `deadline`, or less if input arrives, and appends the keys and turns of
+    /// the wheel read.
     pub fn wait(&mut self, deadline: Instant, keys: &mut Vec<Key>) -> io::Result<()> {
         let deadline = self.keys.deadline().map_or(deadline, |d| d.min(deadline));
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -146,10 +154,27 @@ impl Terminal {
             })?;
         }
         // Characters go through the parser, because some consoles send arrows as escape
-        // sequences. Others send them as key events with no character.
+        // sequences. Others send them as key events with no character. A pseudo console
+        // turns the terminal's mouse sequences into mouse events.
         let mut bytes = Vec::new();
         let now = Instant::now();
         for record in &records[..read as usize] {
+            if u32::from(record.EventType) == MOUSE_EVENT {
+                let event = unsafe { record.Event.MouseEvent };
+                if event.dwEventFlags & MOUSE_WHEELED != 0 {
+                    // The high word is the signed distance turned, away from the person.
+                    let notches = self.wheel.turn((event.dwButtonState >> 16) as i16);
+                    self.keys.parse(&bytes, now, keys);
+                    bytes.clear();
+                    let key = if notches > 0 {
+                        Key::WheelUp
+                    } else {
+                        Key::WheelDown
+                    };
+                    keys.extend(std::iter::repeat_n(key, notches.unsigned_abs() as usize));
+                }
+                continue;
+            }
             if u32::from(record.EventType) != KEY_EVENT {
                 continue;
             }
@@ -182,6 +207,32 @@ impl Terminal {
     /// Writes all of `bytes`.
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         write_all(self.output, bytes)
+    }
+}
+
+/// Counts the notches the wheel turns from the distances its mouse events report. A
+/// fine wheel reports a notch in parts. A pseudo console reports each notch of its
+/// terminal as one event of a little more than a notch.
+#[derive(Default)]
+struct Wheel {
+    turned: i32,
+}
+
+impl Wheel {
+    /// The notches, up or down, that a turn of `distance` completes. Once a notch is
+    /// complete what is left over is dropped, so an event of a little more than a notch
+    /// counts once, and a turn the other way starts afresh.
+    fn turn(&mut self, distance: i16) -> i32 {
+        let distance = i32::from(distance);
+        if self.turned.signum() == -distance.signum() {
+            self.turned = 0;
+        }
+        self.turned += distance;
+        let notches = self.turned / WHEEL_DELTA;
+        if notches != 0 {
+            self.turned = 0;
+        }
+        notches
     }
 }
 
@@ -323,5 +374,27 @@ fn check(result: BOOL) -> io::Result<()> {
     match result {
         0 => Err(io::Error::last_os_error()),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Parts of a notch add up to one, a turn of two notches counts twice, and the 128 a
+    /// pseudo console reports for each notch of its terminal counts once.
+    #[test]
+    fn the_wheel_counts_notches() {
+        let count = |distances: &[i16]| {
+            let mut wheel = Wheel::default();
+            distances.iter().map(|&d| wheel.turn(d)).collect::<Vec<_>>()
+        };
+        assert_eq!(count(&[60, 60]), [0, 1]);
+        assert_eq!(count(&[30, 30, 30, 30]), [0, 0, 0, 1]);
+        assert_eq!(count(&[240]), [2]);
+        assert_eq!(count(&[-240]), [-2]);
+        assert_eq!(count(&[128; 16]), [1; 16]);
+        assert_eq!(count(&[-128, -128]), [-1, -1]);
+        assert_eq!(count(&[60, -128]), [0, -1], "a turn back starts afresh");
     }
 }
