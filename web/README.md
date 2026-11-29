@@ -1,6 +1,6 @@
 # TTFP for the browser
 
-The fireplace in a browser tab. The fire is simulated and lit on the GPU through WebGPU, at the canvas's own pixels. Everything ships as one `index.html` of about 125 KB, 43 KB gzipped. It has no runtime dependencies and needs no server setup.
+The fireplace in a browser tab. The fire is simulated and lit on the GPU through WebGPU, at the canvas's own pixels. Everything ships as one `index.html` of about 132 KB, 46 KB gzipped. It has no runtime dependencies and needs no server setup.
 
 `docs/planning/research/web.md` explains how it works and what it costs.
 
