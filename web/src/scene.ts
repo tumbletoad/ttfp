@@ -21,6 +21,16 @@ const TOP_SINK = 0.1;
 const CORNER = 0.7;
 const GIRTH = 0.12;
 const END_ON = 0.35;
+/** The rows behind and before the middle one: how far from it, meters, how much higher the
+ * bed lies behind as seen from the front, how much smaller logs look there, and how many
+ * places hold a log. */
+const BACK_DEPTH = 0.08;
+const BACK_RISE = 0.022;
+const BACK_SCALE = 0.9;
+const BACK_SHARE = 0.75;
+const FRONT_DEPTH = 0.07;
+const FRONT_SCALE = 1.05;
+const FRONT_SHARE = 0.45;
 
 const LOGS_AT = 16;
 const LOG_LEN = 16;
@@ -30,34 +40,65 @@ export const smooth = (x: number): number => {
   return t * t * (3 - 2 * t);
 };
 
+/** How a log shows itself: its round side with bark, its cut end pointing at the viewer, or a split face. */
+const ROUND = 0;
+const END_ON_LOG = 1;
+const SPLIT = 2;
+
 interface Log {
   a: [number, number];
   axis: [number, number];
   length: number;
   radius: number;
+  /** Radius at the far end, as a share of `radius` at `a`. */
+  taper: number;
   girth: [number, number, number, number];
-  endOn: boolean;
+  kind: number;
   grain: number;
+  /** How much of a cut end shows, as the sine of the angle the log turns toward the viewer: at the far end when above 0, at `a` when below. */
+  cap: number;
+  /** Meters toward the viewer from the middle of the fire's depth. */
+  depth: number;
+  /** Whether the flow meets the log as a wall across the fire's depth, and whether it hides the flames behind it. */
+  solid: boolean;
+  occludes: boolean;
 }
 
-function log(a: [number, number], b: [number, number], radius: number, grain: number, rng: Rng): Log {
+interface Shape {
+  taper?: number;
+  kind?: number;
+  cap?: number;
+  depth?: number;
+  solid?: boolean;
+  occludes?: boolean;
+}
+
+function log(a: [number, number], b: [number, number], radius: number, grain: number, rng: Rng, shape: Shape = {}): Log {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const length = Math.max(Math.hypot(dx, dy), 1e-6);
   const girth: [number, number, number, number] = [0, 0, 0, 0];
   for (let i = 0; i < 4; i++) girth[i] = 1 + rng.uniform(-GIRTH, GIRTH);
-  return { a, axis: [dx / length, dy / length], length, radius, girth, endOn: false, grain };
+  return {
+    a, axis: [dx / length, dy / length], length, radius, girth, grain,
+    taper: shape.taper ?? 1, kind: shape.kind ?? ROUND, cap: shape.cap ?? 0, depth: shape.depth ?? 0,
+    solid: shape.solid ?? true, occludes: shape.occludes ?? true,
+  };
 }
 
 function endOn(a: [number, number], radius: number, grain: number): Log {
-  return { a, axis: [1, 0], length: 1e-6, radius, girth: [1, 1, 1, 1], endOn: true, grain };
+  return {
+    a, axis: [1, 0], length: 1e-6, radius, girth: [1, 1, 1, 1], grain,
+    taper: 1, kind: END_ON_LOG, cap: 0, depth: 0, solid: true, occludes: true,
+  };
 }
 
 function girthAt(l: Log, along: number): number {
   const t = 3 * Math.min(Math.max(along / l.length, 0), 1);
   const i = Math.min(Math.floor(t), 2);
   const f = smooth(t - i);
-  return l.radius * (l.girth[i] + (l.girth[i + 1] - l.girth[i]) * f);
+  const taper = 1 + (l.taper - 1) * Math.min(Math.max(along / l.length, 0), 1);
+  return l.radius * taper * (l.girth[i] + (l.girth[i + 1] - l.girth[i]) * f);
 }
 
 /** Height of the upper surface of a log lying in the picture at `x`, if it spans `x`. */
@@ -148,9 +189,14 @@ export class Scene {
   }
 
   /**
-   * A row of logs along the bed with gaps where the flames rise, a thin log pointing at
-   * the viewer in each gap beside the middle one, and a shorter log leaning from the outer
-   * end of each other log into the next gap. See `Scene::stack` in scene.rs.
+   * A pile in three rows of depth. The middle row lies along the bed with gaps where the
+   * flames rise, as in the terminal's `Scene::stack`, with a thin log pointing at the
+   * viewer in each gap beside the middle one and shorter logs leaning into the others.
+   * Behind it, logs rest higher on the bed and look a little smaller, and the flames burn
+   * in front of them. Before it, now and then a log leans across from the front of the
+   * bed onto the middle row, turned toward the viewer so its cut end shows, and hides the
+   * roots of the flames behind it. The flow meets only the middle row as walls: the gas
+   * passes in front of and behind the others.
    */
   private stack(): Log[] {
     const rest = (x: number, lift: number, radius: number): number => this.fullTop(x) + (1 - SINK + lift) * radius;
@@ -163,7 +209,13 @@ export class Scene {
       return [log([-x1, rest(-x1, 0.3 - lift, radius)], [x1, rest(x1, lift, radius)], radius, grain, rng)];
     }
     const half = halfF;
-    const logs: Log[] = [];
+    const middle: Log[] = [];
+    // Each log draws its own look after its place, so the layout keeps the terminal's.
+    const look = (rng: Rng, split: number, turn: number): Shape => ({
+      taper: rng.uniform(0.78, 1),
+      kind: rng.uniform(0, 1) < split ? SPLIT : ROUND,
+      cap: rng.uniform(0, 1) < turn ? (rng.uniform(-1, 1) < 0 ? -1 : 1) * rng.uniform(0.25, 0.55) : 0,
+    });
     for (let m = -half; m <= half; m++) {
       const [rng, grain] = this.place(m, 0);
       const radius = rng.uniform(LOG_RADIUS[0], LOG_RADIUS[1]);
@@ -173,9 +225,10 @@ export class Scene {
       const x1 = mid + 0.5 * length;
       const l0 = rng.uniform(0, 0.4);
       const l1 = rng.uniform(0, 0.4);
-      logs.push(log([x0, rest(x0, l0, radius)], [x1, rest(x1, l1, radius)], radius, grain, rng));
+      const shape = look(new Rng(placeSeed(this.key, m, 7)), 0.25, 0.4);
+      middle.push(log([x0, rest(x0, l0, radius)], [x1, rest(x1, l1, radius)], radius, grain, rng, shape));
     }
-    const bottom = logs.slice();
+    const bottom = middle.slice();
     const support = (x: number, j: number): number => {
       let y = this.fullTop(x);
       for (const l of bottom.slice(half - j, half + j + 1)) {
@@ -191,7 +244,8 @@ export class Scene {
       const x0 = mid - 0.5 * length;
       const x1 = mid + 0.5 * length;
       const lift = (1 - TOP_SINK) * radius;
-      const leaning = log([x0, support(x0, j) + lift], [x1, support(x1, j) + lift], radius, grain, rng);
+      const leaning = log([x0, support(x0, j) + lift], [x1, support(x1, j) + lift], radius, grain, rng,
+        look(new Rng(placeSeed(this.key, Math.round(at * 100), 8)), 0.3, 0.5));
       return rng.uniform(0, 1) < END_ON ? endOn([mid, rest(mid, 0, radius)], radius, grain) : leaning;
     };
     const room = (j: number): boolean => (j + 0.74) * LOG_SLOT <= this.bedHalf;
@@ -200,18 +254,55 @@ export class Scene {
         const place = this.place(side * (j + 1), 2);
         if (j === 0) {
           const at = side * 0.5 * LOG_SLOT;
-          logs.push(endOn([at, rest(at, 0, LOG_RADIUS[0])], LOG_RADIUS[0], place[1]));
+          middle.push(endOn([at, rest(at, 0, LOG_RADIUS[0])], LOG_RADIUS[0], place[1]));
         } else {
-          logs.push(lay(place, side * (j + 0.4) * LOG_SLOT, j));
+          middle.push(lay(place, side * (j + 0.4) * LOG_SLOT, j));
         }
       }
     }
     if (half === 0 && !room(0)) {
       const [rng, grain] = this.place(0, 1);
       const side = rng.uniform(-1, 1) < 0 ? -1 : 1;
-      logs.push(lay([rng, grain], 0.22 * side * LOG_SLOT, 0));
+      middle.push(lay([rng, grain], 0.22 * side * LOG_SLOT, 0));
     }
-    return logs;
+
+    // Behind: the bed rises away from the viewer, so these rest higher and look smaller.
+    const back: Log[] = [];
+    for (let m = -half; m <= half + 1; m++) {
+      const [rng, grain] = this.place(m, 5);
+      if (rng.uniform(0, 1) > BACK_SHARE) continue;
+      const radius = BACK_SCALE * rng.uniform(LOG_RADIUS[0], LOG_RADIUS[1]);
+      const length = BACK_SCALE * LOG_SLOT * rng.uniform(0.75, 1.0);
+      const mid = (m - 0.5 + rng.uniform(-0.12, 0.12)) * LOG_SLOT;
+      if (Math.abs(mid) > this.bedHalf) continue;
+      const x0 = mid - 0.5 * length;
+      const x1 = mid + 0.5 * length;
+      const y = (x: number, lift: number): number => this.fullTop(x) + BACK_RISE + (1 - SINK + lift) * radius;
+      back.push(log([x0, y(x0, rng.uniform(0, 0.5))], [x1, y(x1, rng.uniform(0, 0.5))], radius, grain + 1000, rng, {
+        ...look(rng, 0.15, 0.3), depth: -BACK_DEPTH, solid: false, occludes: false,
+      }));
+    }
+
+    // Before: a log now and then leans from the front of the bed onto the middle row.
+    const front: Log[] = [];
+    for (let m = -half; m < half; m++) {
+      const [rng, grain] = this.place(m, 6);
+      if (rng.uniform(0, 1) > FRONT_SHARE) continue;
+      const radius = FRONT_SCALE * rng.uniform(LOG_RADIUS[0], 0.9 * LOG_RADIUS[1]);
+      const length = LOG_SLOT * rng.uniform(0.55, 0.8);
+      const mid = (m + 0.5 + rng.uniform(-0.15, 0.15)) * LOG_SLOT;
+      if (Math.abs(mid) + 0.5 * length > this.bedHalf) continue;
+      const down = rng.uniform(-1, 1) < 0 ? -1 : 1;
+      const xLow = mid - 0.5 * down * length;
+      const xHigh = mid + 0.5 * down * length;
+      const low: [number, number] = [xLow, FLOOR + 0.4 * BED_DEPTH + 0.8 * radius];
+      const high: [number, number] = [xHigh, support(xHigh, half) + 0.85 * radius];
+      const turned = rng.uniform(0.3, 0.6);
+      front.push(log(low, high, radius, grain + 2000, rng, {
+        ...look(rng, 0.2, 0), cap: -turned, depth: FRONT_DEPTH, solid: false, occludes: true,
+      }));
+    }
+    return [...back, ...middle, ...front];
   }
 
   /** The scene as scene.wgsl reads it. */
@@ -230,7 +321,8 @@ export class Scene {
     out[15] = this.height;
     this.logs.forEach((l, n) => {
       const b = LOGS_AT + n * LOG_LEN;
-      out.set([l.a[0], l.a[1], l.axis[0], l.axis[1], l.length, l.radius, ...l.girth, l.endOn ? 1 : 0, l.grain], b);
+      const flags = (l.solid ? 1 : 0) | (l.occludes ? 2 : 0);
+      out.set([l.a[0], l.a[1], l.axis[0], l.axis[1], l.length, l.radius, ...l.girth, l.kind, l.grain, l.taper, l.cap, l.depth, flags], b);
     });
     return out;
   }

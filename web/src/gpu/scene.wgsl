@@ -16,7 +16,7 @@ const CRACK: f32 = 0.0025;
 const CORNER: f32 = 0.7;
 const RING: f32 = 0.004;
 const GAP: f32 = 0.04;
-const WARMTH: f32 = 0.07;
+const WARMTH: f32 = 0.045;
 const LAYER: f32 = 0.03;
 const GAP_GAS: f32 = 1.6;
 const WOOD_GAS: f32 = 0.02;
@@ -56,43 +56,64 @@ fn blocks_key() -> vec2u { return scn_key(8u); }
 fn bricks_key() -> vec2u { return scn_key(10u); }
 
 struct Log {
-  a: vec2f, axis: vec2f, length: f32, radius: f32, girth: vec4f, end_on: bool, grain: i32,
+  a: vec2f, axis: vec2f, length: f32, radius: f32, girth: vec4f, kind: u32, grain: i32,
+  taper: f32, cap: f32, depth: f32, solid: bool, occludes: bool,
 }
+
+const ROUND: u32 = 0u;
+const END_ON: u32 = 1u;
+const SPLIT: u32 = 2u;
 
 fn log_at(n: u32) -> Log {
   let b = LOGS_AT + n * LOG_LEN;
+  let flags = u32(scn(b + 15u));
   return Log(
     vec2f(scn(b), scn(b + 1u)), vec2f(scn(b + 2u), scn(b + 3u)), scn(b + 4u), scn(b + 5u),
-    vec4f(scn(b + 6u), scn(b + 7u), scn(b + 8u), scn(b + 9u)), scn(b + 10u) > 0.5, i32(scn(b + 11u)),
+    vec4f(scn(b + 6u), scn(b + 7u), scn(b + 8u), scn(b + 9u)), u32(scn(b + 10u)), i32(scn(b + 11u)),
+    scn(b + 12u), scn(b + 13u), scn(b + 14u), (flags & 1u) != 0u, (flags & 2u) != 0u,
   );
 }
 
 fn girth_at(l: Log, along: f32) -> f32 {
-  let t = 3.0 * clamp(along / l.length, 0.0, 1.0);
+  let u = clamp(along / l.length, 0.0, 1.0);
+  let t = 3.0 * u;
   let i = min(u32(t), 2u);
   let f = smooth01(t - f32(i));
-  return l.radius * (l.girth[i] + (l.girth[i + 1u] - l.girth[i]) * f);
+  return l.radius * (1.0 + (l.taper - 1.0) * u) * (l.girth[i] + (l.girth[i + 1u] - l.girth[i]) * f);
+}
+
+// Where the cut end of a log turned toward the viewer shows: the point in the end's own
+// frame, scaled so the end's edge lies at 1, and the end's radius. Zero when it shows none.
+fn cap_at(l: Log, along: f32, across: f32) -> vec3f {
+  if (l.kind == END_ON || abs(l.cap) < 0.05) { return vec3f(9.0, 9.0, 0.0); }
+  let e = select(0.0, l.length, l.cap > 0.0);
+  let r = girth_at(l, e);
+  return vec3f((along - e) / (r * abs(l.cap)), across / r, r);
 }
 
 // Along the axis from `a`, across it (positive on the upper side), and outside the
-// surface.
+// surface: a box with rounded corners, with the cut end as an ellipse where it shows.
 fn log_local(l: Log, p: vec2f) -> vec3f {
   let d = p - l.a;
   let along = dot(d, l.axis);
   let across = d.y * l.axis.x - d.x * l.axis.y;
   let r = girth_at(l, along);
-  if (l.end_on) {
+  if (l.kind == END_ON) {
     return vec3f(along, across, length(vec2f(along, across)) - r);
   }
   let c = CORNER * r;
   let ex = abs(along - 0.5 * l.length) - 0.5 * l.length + c;
   let ey = abs(across) - r + c;
-  let outside = length(vec2f(max(ex, 0.0), max(ey, 0.0))) + min(max(ex, ey), 0.0) - c;
+  var outside = length(vec2f(max(ex, 0.0), max(ey, 0.0))) + min(max(ex, ey), 0.0) - c;
+  let q = cap_at(l, along, across);
+  if (q.z > 0.0) {
+    outside = min(outside, (length(q.xy) - 1.0) * q.z * abs(l.cap));
+  }
   return vec3f(along, across, outside);
 }
 
 fn log_below(l: Log, x: f32, y: f32) -> bool {
-  if (l.end_on) {
+  if (l.kind == END_ON) {
     return abs(x - l.a.x) < l.radius && y < l.a.y;
   }
   let b = l.a.x + l.axis.x * l.length;
@@ -129,15 +150,18 @@ fn ground_at(x: f32, y: f32, h: f32) -> Ground {
   var under = false;
   for (var n = 0u; n < log_count(); n++) {
     let l = log_at(n);
-    let d = log_local(l, vec2f(x, y)).z + inset;
-    if (d < 0.0) { return Ground(true, 0.0, 0.0); }
+    let raw = log_local(l, vec2f(x, y)).z + inset;
+    // Only the middle row stands across the fire's depth. The gas passes in front of
+    // the logs before it and behind those behind it, and takes their gas along.
+    if (l.solid && raw < 0.0) { return Ground(true, 0.0, 0.0); }
+    let d = max(raw, 0.0);
     if (d < first.x) {
       second = first;
       first = vec3f(d, 1.0, 1.0);
     } else if (d < second.x) {
       second = vec3f(d, 1.0, 1.0);
     }
-    under = under || log_below(l, x, y);
+    if (l.solid) { under = under || log_below(l, x, y); }
   }
   let wood = first.z > 0.5;
   let facing = second.y * exp(-second.x / GAP);
@@ -259,31 +283,32 @@ fn floor_surface(x: f32, y: f32) -> Surface {
     EMISSIVITY * seen * bed_edge(x), 1.0);
 }
 
-// Pieces of charcoal heaped in the bed, each a rounded lump, under patches of grey ash
-// that lie thicker away from the logs. Seams between them glow where the bed is hot.
+// Pieces of charcoal heaped in the bed: rounded coals of two sizes, the gaps between
+// them dark but hot inside, under a patchy dust of grey ash that lies thicker at the
+// front, where the bed meets the cold room. How brightly they glow comes from the
+// bed's heat, see `thermal` in emit.wgsl.
 fn bed_surface(x: f32, y: f32) -> Surface {
   let p = vec2f(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
   let c = cells(pieces_key(), p.x, p.y);
   let r = relief(pieces_key(), p);
-  let small = cells(pieces_key(), 2.7 * p.x + 17.0, 2.7 * p.y);
-  let apart = 0.25 * (c.y - c.x) * CHUNK;
-  let fine = 0.25 * (small.y - small.x) * CHUNK / 2.7;
-  let near_logs = log_exposure(x, y);
+  let small = cells(pieces_key(), 1.9 * p.x + 17.0, 1.9 * p.y);
+  let big = c.y - c.x;
+  let little = small.y - small.x;
+  // A small coal sits in the gap between big ones where the cellular noise says so.
+  let lump = max(smooth01(big * 2.2), smooth01(little * 2.6) * smooth01(0.4 - small.z));
+  let seam = (1.0 - lump) * min(2.0 * CRACK / pitch(), 1.0);
   let open = 1.0 - smooth01((y - FLOOR + SPILL) / (2.0 * SPILL));
-  let hot = smooth01(1.6 * near_logs - 0.1);
-  let width = CRACK * (0.5 + 0.8 * hot);
-  let seam = max(1.0 - apart / max(pitch(), width), 0.0) * min(2.0 * width / pitch(), 1.0);
-  let check = max(1.0 - fine / max(pitch(), 0.4 * CRACK), 0.0) * min(0.8 * CRACK / pitch(), 1.0) * smooth01(small.z + 0.3);
-  let ashy = fbm2(pieces_key(), vec2f(x / 0.025, (y - FLOOR) / 0.01) + 70.0, 3);
-  let crust = max(smooth01(3.0 * (ashy + 0.35 * c.z + 0.15 - 0.9 * near_logs)), open) * (1.0 - seam);
+  let ashy = fbm2(pieces_key(), vec2f(x / 0.03, (y - FLOOR) / 0.012) + 70.0, 4);
+  let ash = clamp(smooth01(2.5 * (ashy + 0.25 * c.z) - 0.15) * 0.85 + 0.6 * open, 0.0, 1.0) * lump;
   let dome = vec2f(r.y / CHUNK, r.z / (0.5 * CHUNK)) * 0.004 * select(0.0, 1.0, r.x < 0.35);
   let normal = normalize(vec3f(-dome.x, 0.6 - dome.y, 0.8));
   let speck = fbm2(pieces_key(), vec2f(x, y) / 0.003, 2);
+  let coal = CHAR * (0.7 + 0.5 * speck);
   return Surface(
-    mix(CHAR * (0.8 + 0.4 * speck), ASH * (1.1 + 0.5 * ashy), crust), normal, 1.0, 1.0, 0.5,
-    EMISSIVITY * (1.0 - 0.92 * crust) * (0.75 + 0.25 * speck),
-    VEIN_HEAT * max(seam * hot, 0.6 * check * hot) + PIECE_HEAT * c.z + 30.0 * speck - ASH_COOL * crust
-      - CHAR_COOL * (1.0 - bed_edge(x)) - 0.4 * CHAR_COOL * (1.0 - near_logs + open),
+    mix(coal * (0.4 + 0.6 * lump), ASH * (1.0 + 0.6 * ashy), ash), normal, 1.0, 1.0, 0.5,
+    EMISSIVITY * (1.0 - 0.9 * ash) * (0.75 + 0.25 * speck),
+    VEIN_HEAT * seam + PIECE_HEAT * c.z + 30.0 * speck - ASH_COOL * ash
+      - CHAR_COOL * (1.0 - bed_edge(x)) - 0.3 * CHAR_COOL * open,
     0.0, 1.0,
   );
 }
@@ -320,11 +345,39 @@ fn end_grain(n: u32, l: Log, x: f32, y: f32, dx: f32, dy: f32) -> Surface {
   );
 }
 
-// Charred wood: near black, cracked into blocks that bulge between their cracks, and a
-// finer net of shallow checks. Cracks glow where hot faces are near, and so do the
-// edges of the blocks that face the embers.
+const BARK: vec3f = vec3f(0.085, 0.066, 0.052);
+const SPLIT_WOOD: vec3f = vec3f(0.13, 0.085, 0.05);
+
+// Wood that the fire has not charred yet: bark in long ridges with fissures between,
+// lighter on their crests.
+fn bark(l: Log, along: f32, around: f32) -> vec3f {
+  let lane = f32(l.grain) * 37.0;
+  let c = cells(blocks_key(), along / 0.05 + lane, around / 0.008);
+  let ridge = smooth01((c.y - c.x) * 2.5);
+  let tone = (0.75 + 0.35 * c.z) * (0.45 + 0.55 * ridge);
+  return BARK * tone;
+}
+
+// The face of a split log: long grain, a few darker lines of late wood.
+fn split_face(l: Log, along: f32, around: f32) -> vec3f {
+  let lane = f32(l.grain) * 37.0;
+  let lines = fbm2(blocks_key(), vec2f(along / 0.09 + lane, around / 0.0022), 3);
+  let late = smooth01(abs(fract(around / 0.006 + 0.3 * lines) - 0.5) * 6.0 - 1.5);
+  return SPLIT_WOOD * (0.7 + 0.35 * lines) * (1.0 - 0.35 * late);
+}
+
+// Wood: bark where the fire has not reached, black char cracked into blocks that bulge
+// between their cracks where it has, with a finer net of checks, and a split face with
+// its grain on a split log. Cracks glow where hot faces are near, and so do the edges
+// of the blocks that face the embers. A log turned toward the viewer shows its cut end.
 fn wood(n: u32, l: Log, x: f32, y: f32, along: f32, across: f32) -> Surface {
-  if (l.end_on) { return end_grain(n, l, x, y, along, across); }
+  if (l.kind == END_ON) { return end_grain(n, l, x, y, along, across); }
+  let q = cap_at(l, along, across);
+  if (q.z > 0.0 && length(q.xy) < 1.0) {
+    var end = l;
+    end.radius = q.z;
+    return end_grain(n, end, x, y, q.x * q.z, q.y * q.z);
+  }
   let r = girth_at(l, along);
   let c = CORNER * r;
   let middle = along - 0.5 * l.length;
@@ -333,6 +386,11 @@ fn wood(n: u32, l: Log, x: f32, y: f32, along: f32, across: f32) -> Surface {
   let flat = min(a * a + b * b, 1.0);
   let up = vec2f(-l.axis.y, l.axis.x);
   var normal = vec3f(a * l.axis.x + b * up.x, a * l.axis.y + b * up.y, sqrt(1.0 - flat));
+  if (l.kind == SPLIT) {
+    // The split face looks at the viewer; only its edges turn away.
+    let edge = smooth01((abs(b) - 0.8) / 0.2);
+    normal = normalize(mix(vec3f(0.0, 0.0, 1.0), normal, edge));
+  }
 
   let around = asin(b) * r;
   let lane = f32(l.grain) * 37.0;
@@ -348,21 +406,26 @@ fn wood(n: u32, l: Log, x: f32, y: f32, along: f32, across: f32) -> Surface {
   let check = max(1.0 - fine_apart / max(pitch(), 0.35 * CRACK), 0.0) * min(0.7 * CRACK / pitch(), 1.0)
     * smooth01(2.0 * small.z + 0.6);
 
-  // Each block bulges between its cracks, so it catches the light at its rounded edges.
-  let slope = select(vec2f(0.0), vec2f(rel.y / BLOCK.x, rel.z / BLOCK.y), rel.x < 0.3) * 0.0035;
-  let bump = l.axis * slope.x + up * slope.y * normal.z;
-  normal = normalize(vec3f(normal.xy - bump, normal.z));
-
   let hot = exposure(x, y, n);
   let grain = fbm2(blocks_key(), vec2f(along / 0.012, around / 0.003) + lane, 3);
   let below = smooth01(0.5 - 2.0 * normal.y);
+  // Char where the fire reaches: low on the log, near hot faces, ragged at its edge.
+  let charred = smooth01(2.2 * hot + 0.8 * below - 0.55 + 0.5 * grain);
+  if (charred > 0.0) {
+    let slope = select(vec2f(0.0), vec2f(rel.y / BLOCK.x, rel.z / BLOCK.y), rel.x < 0.3) * 0.0035 * charred;
+    let bump = l.axis * slope.x + up * slope.y * normal.z;
+    normal = normalize(vec3f(normal.xy - bump, normal.z));
+  }
   let rim = 1.0 - smooth01(rel.x * 3.0);
   let blocks = below * hot * (0.35 + 0.45 * rim + 0.2 * grain);
   let ash = ASHEN * smooth01(2.0 * normal.y) * smooth01(2.0 * cl.z + 1.4 * grain + 0.2) * (1.0 - hot);
   let tone = (0.7 + 0.15 * cl.z + 0.3 * grain) * (1.0 - 0.6 * max(crack, 0.6 * check));
+  let char_albedo = tone * (CHAR * 0.85 + (ASH - CHAR * 0.85) * ash);
+  var raw = bark(l, along, around);
+  if (l.kind == SPLIT) { raw = split_face(l, along, around); }
   return Surface(
-    tone * (CHAR * 0.85 + (ASH - CHAR * 0.85) * ash), normal, 1.0, LOG_FAR_LIGHT, 0.2,
-    EMISSIVITY * max(max(crack * deep * (0.25 + 0.75 * hot), 0.5 * check * hot * hot), blocks),
+    mix(raw, char_albedo, charred), normal, 1.0, LOG_FAR_LIGHT, 0.2,
+    EMISSIVITY * charred * max(max(crack * deep * hot, 0.5 * check * hot * hot), blocks),
     PIECE_HEAT * cl.z + 40.0 * grain - CHAR_COOL * (1.0 - sqrt(hot)), 0.0, 1.0,
   );
 }
@@ -379,14 +442,14 @@ fn surface(x: f32, y: f32) -> Surface {
   for (var n = 0u; n < log_count(); n++) {
     let l = log_at(n);
     var loc = log_local(l, vec2f(x, y));
-    if (!l.end_on) {
+    if (l.kind != END_ON) {
       loc.z += 0.0025 * noise(blocks_key(), loc.x / 0.014 + f32(l.grain) * 13.0, sign(loc.y) * 5.0);
     }
     let cover = fill(-loc.z);
     if (cover > 0.0) {
       s = surface_mix(s, wood(n, l, x, y, loc.x, loc.y), cover);
     }
-    gas *= fill(loc.z + INSET);
+    if (l.occludes) { gas *= fill(loc.z + INSET); }
   }
   s.gas = gas;
   return s;

@@ -151,7 +151,7 @@ async function start(): Promise<void> {
     fire = new Fire(kernels, seed, w, h, rowsNow(), params);
     fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
     fire.onGrid = (grid) => renderer.setGrid(grid);
-    fire.onStep = (encoder) => renderer.step(encoder, passes);
+    fire.onStep = (encoder) => renderer.step(encoder, passes, fire.reach());
     renderer.setGrid(fire.front);
     renderer.setScene(fire.scene, false);
     renderer.bindSparks(fire.sparkBuffer);

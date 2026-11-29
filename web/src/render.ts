@@ -436,8 +436,11 @@ export class Renderer {
   }
 
   /** After each step: the light the flames give off and the fire light on the hearth. */
-  step(encoder: GPUCommandEncoder, passes: PassDescriptors): void {
+  step(encoder: GPUCommandEncoder, passes: PassDescriptors, reach: number): void {
     const g = this.grid;
+    // The wood's heat follows the fire's reach step by step, also between frames.
+    this.view[9] = reach;
+    this.write();
     this.cur = 1 - this.cur;
     const pass = encoder.beginComputePass(passes.compute('light'));
     pass.setPipeline(this.pipes.emit);

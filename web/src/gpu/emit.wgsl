@@ -78,10 +78,13 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
 const TOO_STILL: f32 = 0.3;
 /** Oxygen the room air drawn in through the open front brings to every face that looks out, in steady air. */
 const FRONT_AIR: f32 = 0.8;
-const SMOULDER: vec2f = vec2f(1050.0, 260.0);
+const SMOULDER: vec2f = vec2f(1100.0, 280.0);
 const LICK: f32 = 260.0;
 const GAS_SHARE: f32 = 0.15;
 const COLD_CHAR: f32 = 750.0;
+/** Wood above the bed burns cooler than the embers: its char glows where the flames heat it. */
+const WOOD_COOL: f32 = 220.0;
+const BED_SURFACE: f32 = 0.1;
 const FIRE_EDGE: f32 = 0.08;
 
 @compute @workgroup_size(8, 8)
@@ -97,7 +100,8 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
   let burning = SMOULDER.x + SMOULDER.y * oxygen / (oxygen + 0.6);
   let rad = max(textureSampleLevel(near_tex, lin, uv, 0.0).r, 0.0);
   let gas = AMBIENT + a.y / air;
-  let fire = burning + LICK * min(rad, 1.0) + GAS_SHARE * max(gas - burning, 0.0);
+  let wood = smooth01(((f32(j) + 0.5) * V.cell - BED_SURFACE) / 0.01);
+  let fire = burning - WOOD_COOL * wood + LICK * min(rad, 1.0) + GAS_SHARE * max(gas - burning, 0.0);
   let x = (f32(i) + 0.5 - 0.5 * f32(V.nx)) * V.cell;
   let lit = smooth01((V.reach - abs(x)) / FIRE_EDGE);
   let k = j * V.nx + i;
