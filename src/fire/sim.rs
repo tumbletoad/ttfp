@@ -964,8 +964,10 @@ impl Taps {
     /// `gx` and `gy` count grid points from the first one, of `w` by `h`.
     fn new(gx: f32, gy: f32, w: usize, h: usize) -> Self {
         if gx >= 0.0 && gy >= 0.0 && gx < (w - 1) as f32 && gy < (h - 1) as f32 {
-            // SAFETY: both are finite, at least 0 and below the grid's size, so they
-            // fit an i32. A checked cast costs a fifth of the transport.
+            // SAFETY: both are finite, at least 0 and below the grid's size, which is
+            // far below i32::MAX (the front grid is capped at 52,000 cells, a side
+            // slice is 40x36), so they fit an i32. A checked cast costs a fifth of the
+            // transport.
             let (i0, j0): (i32, i32) = unsafe { (gx.to_int_unchecked(), gy.to_int_unchecked()) };
             let (fx, fy) = (gx - i0 as f32, gy - j0 as f32);
             let k = j0 as usize * w + i0 as usize;
