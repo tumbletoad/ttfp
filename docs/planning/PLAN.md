@@ -112,6 +112,7 @@ Steps run in parallel unless a step names one it comes after.
 - **2k. Opening curves.** The spread and intensity curves above. After 2j.
 - **2l. Settings.** The settings panel with its brick border, the config file, and the frame rate cap. After 2h.
 - **2m. Meter.** The meter in its two forms, after 1d and 2l.
+- **2n. Even beds.** A wider bed now burns taller and brighter per metre than merging flames explain: a compact bed burns less of its gas in sight, and gas from past the window's sides drifts in at full width. Make the fire per metre of bed match across spreads where physics says it should, so a compact bed at intensity 0 flares now and then too. After 3e.
 
 ### Group 3: fidelity and efficiency
 
