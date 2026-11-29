@@ -69,6 +69,8 @@ pub(crate) struct Renderer {
     /// The same at each pixel of the frame, row 0 at the top.
     light: [Vec<f32>; 6],
     blur: [Vec<f32>; 4],
+    /// The running sums of a box blur.
+    sums: Vec<f32>,
 }
 
 /// The filters and sizes that depend only on the grid and frame sizes.
@@ -99,6 +101,7 @@ impl Renderer {
             wide: Default::default(),
             light: Default::default(),
             blur: Default::default(),
+            sums: Vec::new(),
         }
     }
 
@@ -215,14 +218,15 @@ impl Renderer {
         let layout = self.layout.as_ref().expect("prepared");
         let radii = layout.glow;
         let [a, b, wide, narrow] = &mut self.blur;
+        let s = &mut self.sums;
         let [r, g, bl, _, near, far] = &mut self.emitted;
         for (k, l) in narrow.iter_mut().enumerate() {
             *l = 0.2126 * r[k] + 0.7152 * g[k] + 0.0722 * bl[k];
         }
-        gaussian(narrow, near, a, b, w, h, layout.near);
+        gaussian(narrow, near, a, b, s, (w, h), layout.near);
         far.fill(0.0);
         for (&radius, (_, share)) in layout.far.iter().zip(FAR_FALLOFF) {
-            gaussian(narrow, wide, a, b, w, h, radius);
+            gaussian(narrow, wide, a, b, s, (w, h), radius);
             for (f, l) in far.iter_mut().zip(wide.iter()) {
                 *f += share * l;
             }
@@ -236,8 +240,8 @@ impl Renderer {
             }
         }
         for light in &mut self.emitted[..3] {
-            gaussian(light, narrow, a, b, w, h, radii[0]);
-            gaussian(light, wide, a, b, w, h, radii[1]);
+            gaussian(light, narrow, a, b, s, (w, h), radii[0]);
+            gaussian(light, wide, a, b, s, (w, h), radii[1]);
             for ((l, n), wd) in light.iter_mut().zip(narrow.iter()).zip(wide.iter()) {
                 *l += GLOW[0].1 * n + GLOW[1].1 * wd;
             }
@@ -364,49 +368,55 @@ fn box_radius(sigma: f32) -> usize {
 }
 
 /// A Gaussian blur from three box blurs along each axis. Light beyond the edge is dark.
+/// The blurs along the rows run down the columns of the field turned on its side: a
+/// running sum along a row waits on itself, and the sums of many rows run side by side.
 fn gaussian(
     src: &[f32],
     out: &mut [f32],
     a: &mut [f32],
     b: &mut [f32],
-    w: usize,
-    h: usize,
+    s: &mut Vec<f32>,
+    (w, h): (usize, usize),
     r: usize,
 ) {
-    box_rows(src, a, w, r);
-    box_rows(a, b, w, r);
-    box_rows(b, a, w, r);
-    box_cols(a, b, w, h, r);
-    box_cols(b, a, w, h, r);
-    box_cols(a, out, w, h, r);
+    transpose(src, a, w, h);
+    box_cols(a, b, s, h, w, r);
+    box_cols(b, a, s, h, w, r);
+    box_cols(a, b, s, h, w, r);
+    transpose(b, a, h, w);
+    box_cols(a, b, s, w, h, r);
+    box_cols(b, a, s, w, h, r);
+    box_cols(a, out, s, w, h, r);
 }
 
-fn box_rows(src: &[f32], dst: &mut [f32], w: usize, r: usize) {
-    let inv = 1.0 / (2 * r + 1) as f32;
-    for (s, d) in src.chunks_exact(w).zip(dst.chunks_exact_mut(w)) {
-        let mut sum: f32 = s[..(r + 1).min(w)].iter().sum();
-        for i in 0..w {
-            d[i] = sum * inv;
-            if i + r + 1 < w {
-                sum += s[i + r + 1];
-            }
-            if i >= r {
-                sum -= s[i - r];
+/// Writes `src`, `w` wide and `h` tall, into `dst` with its rows as columns. It goes in
+/// tiles, so both sides stay in the cache.
+fn transpose(src: &[f32], dst: &mut [f32], w: usize, h: usize) {
+    const TILE: usize = 16;
+    for y0 in (0..h).step_by(TILE) {
+        for x0 in (0..w).step_by(TILE) {
+            for y in y0..(y0 + TILE).min(h) {
+                for x in x0..(x0 + TILE).min(w) {
+                    dst[x * h + y] = src[y * w + x];
+                }
             }
         }
     }
 }
 
-fn box_cols(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+/// A box blur down the columns of `src`, `w` wide and `h` tall, with `sum` for its
+/// running sums.
+fn box_cols(src: &[f32], dst: &mut [f32], sum: &mut Vec<f32>, w: usize, h: usize, r: usize) {
     let inv = 1.0 / (2 * r + 1) as f32;
-    let mut sum = vec![0.0; w];
+    sum.clear();
+    sum.resize(w, 0.0);
     for row in src.chunks_exact(w).take(r + 1) {
         for (s, v) in sum.iter_mut().zip(row) {
             *s += v;
         }
     }
     for y in 0..h {
-        for (d, s) in dst[y * w..(y + 1) * w].iter_mut().zip(&sum) {
+        for (d, s) in dst[y * w..(y + 1) * w].iter_mut().zip(sum.iter()) {
             *d = s * inv;
         }
         if y + r + 1 < h {
