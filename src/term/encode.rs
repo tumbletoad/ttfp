@@ -5,8 +5,8 @@ use crate::frame::{Frame, Rgb};
 const BEGIN_SYNC: &[u8] = b"[?2026h";
 const END_SYNC: &[u8] = b"[?2026l";
 
-/// How far, in sRGB code values, any channel of a cell the terminal shows may be from the
-/// frame before the cell is sent again. One step is what the renderer's dither already
+/// How far, in sRGB code values, any channel of a cell of the picture the terminal shows
+/// may be from the frame before the cell is sent again. Cells under text are exact. One step is what the renderer's dither already
 /// moves a pixel by, so it does not show. The fire light moves much of the hearth by one
 /// step from one frame to the next, and those cells need not go out.
 const TOLERANCE: u8 = 1;
@@ -128,11 +128,20 @@ impl Encoder {
         out.extend_from_slice(BEGIN_SYNC);
         let body = out.len();
         for (i, cell) in self.next.iter_mut().enumerate() {
-            if !full && self.shown[i].looks_like(cell) {
+            let (x, y) = (i % size.0, i / size.0);
+            // Text has no dither to hide a step, and a one-step error on a flat label
+            // would stay for as long as the label.
+            let unchanged = !full
+                && if text.is_some_and(|t| t.covers(x, y)) {
+                    self.shown[i] == *cell
+                } else {
+                    self.shown[i].looks_like(cell)
+                };
+            if unchanged {
                 *cell = self.shown[i];
                 continue;
             }
-            self.pen.move_to(out, i % size.0, i / size.0);
+            self.pen.move_to(out, x, y);
             self.pen.put(out, *cell, size.0);
         }
         std::mem::swap(&mut self.shown, &mut self.next);
@@ -146,6 +155,14 @@ impl Encoder {
 }
 
 impl Text {
+    /// Whether the text is drawn over cell `x`, `y`, spaces included.
+    fn covers(&self, x: usize, y: usize) -> bool {
+        let (Some(dx), Some(dy)) = (x.checked_sub(self.column), y.checked_sub(self.row)) else {
+            return false;
+        };
+        self.alpha > 0.0 && self.lines.get(dy).is_some_and(|line| dx < line.len())
+    }
+
     /// Draws the text over the picture in `cells`, a grid of `columns` by `rows`.
     fn draw(&self, cells: &mut [Cell], (columns, rows): (usize, usize)) {
         if self.alpha <= 0.0 {
@@ -513,9 +530,13 @@ mod tests {
         (frame.row(2 * y)[x], frame.row(2 * y + 1)[x])
     }
 
+    /// The most a channel of the picture may show off the frame, in sRGB code values.
+    /// This is the viewer's limit, so it stays one step whatever the encoder allows.
+    const VISIBLE: u8 = 1;
+
     /// Whether two colors differ by no more than the eye can tell.
     fn near(a: Rgb, b: Rgb) -> bool {
-        (0..3).all(|i| a[i].abs_diff(b[i]) <= TOLERANCE)
+        (0..3).all(|i| a[i].abs_diff(b[i]) <= VISIBLE)
     }
 
     /// A small deterministic generator, so a failure repeats.
@@ -624,6 +645,20 @@ mod tests {
         let mut rng = Lcg(10);
         let moved = nudged(&frame, |_| if rng.next() % 2 == 0 { 1 } else { -1 });
         assert!(encode(&mut encoder, &moved).is_empty());
+    }
+
+    #[test]
+    fn a_change_of_two_steps_sends_the_exact_color() {
+        let (columns, rows) = (6, 3);
+        let mut frame = random_frame(&mut Lcg(14), columns, rows);
+        frame.pixels_mut()[columns + 2] = [100, 100, 100];
+        let mut encoder = Encoder::new();
+        let mut screen = Screen::new(columns, rows);
+        screen.feed(&encode(&mut encoder, &frame));
+        frame.pixels_mut()[columns + 2] = [100, 102, 100];
+        screen.feed(&encode(&mut encoder, &frame));
+        assert_eq!(screen.cells_written, 1);
+        assert_eq!(screen.pixels(2, 0).1, [100, 102, 100]);
     }
 
     /// Light that creeps a step per frame, or flickers by one, never leaves the screen
@@ -746,6 +781,34 @@ mod tests {
                         brightness(cell.fg) >= brightness(cell.bg) + 300,
                         "readable at {x},{y}"
                     );
+                }
+            }
+        }
+    }
+
+    /// Under text that stays put, the fire that creeps or flickers by a step a frame
+    /// leaves every cell of the text, its spaces included, exactly as a full redraw
+    /// shows it: half faded, where the fire shows through the letters, and opaque.
+    #[test]
+    fn still_text_over_changing_fire_stays_exact() {
+        let (columns, rows) = (20, 6);
+        for alpha in [0.5, 1.0] {
+            let text = text(3, 2, &[" quit  q ", " more sparks  + "], alpha);
+            let mut frame = random_frame(&mut Lcg(13), columns, rows);
+            let mut encoder = Encoder::new();
+            let mut screen = Screen::new(columns, rows);
+            for n in 0..60 {
+                frame = nudged(&frame, |i| if n < 30 || i % 2 == 0 { 1 } else { -1 });
+                screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
+                let mut redrawn = Screen::new(columns, rows);
+                redrawn.feed(&encode_with(&mut Encoder::new(), &frame, Some(&text)));
+                for y in 0..rows {
+                    for x in 0..columns {
+                        if text.covers(x, y) {
+                            let (shown, want) = (screen.cell(x, y), redrawn.cell(x, y));
+                            assert_eq!(shown, want, "alpha {alpha}, frame {n}, cell {x},{y}");
+                        }
+                    }
                 }
             }
         }
