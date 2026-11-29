@@ -12,6 +12,8 @@ use ttfp::frame::{Frame, Glyphs, Rgb};
 use ttfp::params::Params;
 use ttfp::term::Encoder;
 
+#[path = "../src/meter/look.rs"]
+mod look;
 mod png;
 
 const HELP: &str = "\
@@ -31,6 +33,12 @@ Options:
   --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
   --spread X       how wide the fire is, 0 to 1  [default: 1]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
+  --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
+  --gas A,B,C,D    wood gas, litres a second per meter of bed, of a compact
+                   bed at intensity 0 and 1, then of a wide one
+  --meter L|R      draw the meter's lines over the fire, the left one and the
+                   right one parted by |, as \"60 FPS   _2 ms   _9% CPU|129 W\",
+                   where _ is an unlit digit, or only the right one
   --out DIR        folder for the PNG files  [default: local/frames]
   -h, --help       show this help
 
@@ -39,7 +47,9 @@ every mode shows the fire in its true proportions. Files are named after the
 window, the mode and the frame, for example 120x40-sextant-0000.png, and a file
 ending in -frame.png beside each shows the frame the fire rendered, before the
 cells fitted it in two colors each. The mean bytes per frame after the first,
-which draws every cell, go to stdout.
+which draws every cell, go to stdout, and with --meter how many of the cells
+where a segment of the meter ends show that edge, and how many of those change
+their shape from one frame to the next.
 ";
 
 /// Screen pixels of one cell: columns, rows.
@@ -54,6 +64,7 @@ struct Options {
     warmup: f32,
     seed: u64,
     params: Params,
+    meter: Option<(Option<String>, String)>,
     out: PathBuf,
 }
 
@@ -94,14 +105,25 @@ fn run(o: &Options, glyphs: Glyphs) -> io::Result<()> {
     let mut encoder = Encoder::new();
     let mut screen = Screen::new(columns, rows);
     let (mut bytes, mut sent) = (Vec::new(), Vec::new());
+    let mut look = look::Look::default();
+    let mut edges = o
+        .meter
+        .as_ref()
+        .map(|(left, right)| Edges::new(&frame, left, right));
     for n in 0..(o.frames - 1) * every + 1 {
         if n > 0 {
             fire.step(FRAME_SECONDS, &o.params);
         }
         fire.render(&mut frame);
+        if let Some((left, right)) = &o.meter {
+            look.draw(left.as_deref(), right, &mut frame);
+        }
         bytes.clear();
         encoder.encode(&frame, None, &mut bytes);
         screen.feed(&bytes);
+        if let Some(edges) = &mut edges {
+            edges.count(&screen, glyphs);
+        }
         sent.push(bytes.len());
         if n % every == 0 {
             let name = format!("{columns}x{rows}-{}-{:04}", glyphs.name(), n / every);
@@ -125,7 +147,83 @@ fn run(o: &Options, glyphs: Glyphs) -> io::Result<()> {
         sent[0],
         later.len()
     );
+    if let Some(edges) = edges {
+        edges.report();
+    }
     Ok(())
+}
+
+/// The cells where the meter's lit pixels meet unlit ones, and how the screen shows
+/// them: whether a cell splits its pixels as the segments do, and whether its shape
+/// changed from the frame before. A pixel shows the color at its middle, so a half
+/// block's foreground leaves out a sextant's middle row.
+struct Edges {
+    /// Each such cell, and the bits of its lit pixels, row by row.
+    cells: Vec<(usize, u8)>,
+    shown: Vec<Option<u8>>,
+    counted: usize,
+    read: usize,
+    changed: usize,
+}
+
+impl Edges {
+    /// The edges of the meter `left` and `right` draw over a black `frame` of the size
+    /// to come: the lit pixels are the bright ones.
+    fn new(frame: &Frame, left: &Option<String>, right: &str) -> Edges {
+        let mut black = frame.clone();
+        black.pixels_mut().fill([0; 3]);
+        look::Look::default().draw(left.as_deref(), right, &mut black);
+        let ((columns, rows), (w, h)) = (black.cells(), black.glyphs().cell());
+        let all = ((1u16 << (w * h)) - 1) as u8;
+        let cells: Vec<(usize, u8)> = (0..columns * rows)
+            .map(|i| {
+                let (x, y) = (i % columns * w, i / columns * h);
+                let lit = (0..w * h).fold(0, |m, p| {
+                    let pixel = black.row(y + p / w)[x + p % w];
+                    m | u8::from(pixel[0] > 128) << p
+                });
+                (i, lit)
+            })
+            .filter(|&(_, lit)| lit != 0 && lit != all)
+            .collect();
+        Edges {
+            shown: vec![None; cells.len()],
+            cells,
+            counted: 0,
+            read: 0,
+            changed: 0,
+        }
+    }
+
+    fn count(&mut self, screen: &Screen, glyphs: Glyphs) {
+        let (w, h) = glyphs.cell();
+        let all = ((1u16 << (w * h)) - 1) as u8;
+        for (&(i, lit), before) in self.cells.iter().zip(&mut self.shown) {
+            let glyph = screen.cells[i].0;
+            let shape = (0..w * h).fold(0, |m, p| {
+                let at = [
+                    ((p % w) as f32 + 0.5) / w as f32,
+                    ((p / w) as f32 + 0.5) / h as f32,
+                ];
+                m | u8::from(covers(glyph, at)) << p
+            });
+            self.counted += 1;
+            self.read += usize::from(shape == lit || shape == all & !lit);
+            self.changed += usize::from(before.is_some_and(|b| b != shape));
+            *before = Some(shape);
+        }
+    }
+
+    fn report(&self) {
+        let share = |n: usize, of: usize| 100.0 * n as f64 / of.max(1) as f64;
+        let later = self.counted - self.cells.len();
+        println!(
+            "  meter: {} cells hold a segment's edge; {:.1}% show it, {:.1}% change shape a frame",
+            self.cells.len(),
+            share(self.read, self.counted),
+            share(self.changed, later)
+        );
+    }
 }
 
 /// The frame's pixels at `CELL` screen pixels a cell.
@@ -268,6 +366,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
         warmup: 10.0,
         seed: 1,
         params: Params::default(),
+        meter: None,
         out: PathBuf::from("local/frames"),
     };
     while let Some(flag) = args.next() {
@@ -300,6 +399,25 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--intensity" => o.params.intensity = number(&flag, &value()?)?,
             "--spread" => o.params.spread = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
+            "--chimney" => o.params.chimney = number(&flag, &value()?)?,
+            "--gas" => {
+                let v = value()?;
+                let corners: Vec<f32> = v
+                    .split(',')
+                    .map(|x| number(&flag, x))
+                    .collect::<Result<_, _>>()?;
+                let [a, b, c, d] = corners[..] else {
+                    return Err(format!("--gas {v}: expected four numbers"));
+                };
+                o.params.gas = [[a, b], [c, d]];
+            }
+            "--meter" => {
+                let v = value()?;
+                o.meter = Some(match v.split_once('|') {
+                    Some((left, right)) => (Some(left.into()), right.into()),
+                    None => (None, v),
+                });
+            }
             "--out" => o.out = PathBuf::from(value()?),
             _ => return Err(format!("unknown option {flag}")),
         }
