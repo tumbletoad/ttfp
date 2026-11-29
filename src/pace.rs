@@ -42,22 +42,32 @@ impl Rate {
     fn slower(self) -> Option<Rate> {
         Rate::ALL.into_iter().find(|r| r.steps() > self.steps())
     }
+
+    /// When auto steps down from this rate: after this many seconds in a row that lost
+    /// more than this share of their time, all told, to late frames. From 60 that is a
+    /// second below 54 frames a second. From 30 it is 3 s that average below 25, because
+    /// 20 moves less evenly than 30 with a few frames dropped, and a passing slow second
+    /// would hold it there for long.
+    fn strain(self) -> (usize, f32) {
+        match self {
+            Rate::Sixty => (1, 0.1),
+            Rate::Thirty | Rate::Twenty => (3, 1.0 / 6.0),
+        }
+    }
 }
 
 /// Auto judges the frames of each second on their own.
 const VERDICT: Duration = Duration::from_secs(1);
-/// It steps down after a second that lost more than this share of its time to late
-/// frames, as the time each ended past its slot. A frame late by more than a period
-/// loses one, a frame missed, so one stall does not count for more.
-const LOST: f32 = 0.1;
 /// It steps up after `HOLD` seconds in a row in which at most `TIGHT` of the frames would
-/// have taken more than `ROOM` of a frame at the faster rate. Those would lose at most
-/// `TIGHT` of the time there, well short of `LOST`, so a step up does not undo itself.
+/// have taken more than `ROOM` of a frame at the faster rate. Those frames would lose at
+/// most `TIGHT` of the time there, short of what steps down, as `Rate::strain` gives it.
 const ROOM: f32 = 0.75;
 const TIGHT: f32 = 0.05;
 const HOLD: u32 = 3;
-/// A step up that does not last its hold doubles the hold, up to this, so a machine that
-/// keeps the faster rate only for a moment does not swing between the two.
+/// A step up undone by seconds that began within its hold doubles the hold, up to this.
+/// A machine that keeps the faster rate only for a moment so tries it 6 times, then once
+/// in 192 s, for a second at 60 or 3 s at 30 each time. That bounds the swing and does
+/// not rule it out: a load that changes more slowly than the hold can still swing it.
 const MOST_HOLD: u32 = 192;
 
 /// The clock of the frame loop: when the next frame is due, and at what rate.
@@ -144,6 +154,8 @@ struct Timing {
 /// What auto keeps: the tally of this second's frames, and how the seconds before went.
 struct Auto {
     tally: Tally,
+    /// The last seconds at this rate, as many as `Rate::strain` looks at.
+    recent: Vec<Second>,
     /// Seconds in a row with room for the faster rate.
     roomy: u32,
     /// Seconds with room it takes to step up.
@@ -162,6 +174,14 @@ struct Tally {
     tight: u32,
 }
 
+/// A second of frames, judged.
+struct Second {
+    since: Instant,
+    /// The time its frames lost by ending late, and its length.
+    lost: Duration,
+    spent: Duration,
+}
+
 impl Tally {
     fn new(since: Instant) -> Tally {
         Tally {
@@ -177,6 +197,7 @@ impl Auto {
     fn new(now: Instant) -> Auto {
         Auto {
             tally: Tally::new(now),
+            recent: Vec::new(),
             roomy: 0,
             hold: HOLD,
             raised: None,
@@ -186,6 +207,7 @@ impl Auto {
     /// Starts over, as after a new window size, where the seconds before tell nothing.
     fn restart(&mut self, now: Instant) {
         self.tally = Tally::new(now);
+        self.recent.clear();
         self.roomy = 0;
     }
 
@@ -204,18 +226,31 @@ impl Auto {
         if spent < VERDICT {
             return rate;
         }
-        let lost = tally.late.as_secs_f32() / spent.as_secs_f32();
         let tight = tally.tight as f32 / tally.frames as f32;
+        let second = Second {
+            since: tally.since,
+            lost: tally.late,
+            spent,
+        };
         self.tally = Tally::new(done);
-        if lost > LOST {
+        let (seconds, most) = rate.strain();
+        self.recent.push(second);
+        if self.recent.len() > seconds {
+            self.recent.remove(0);
+        }
+        let lost: Duration = self.recent.iter().map(|s| s.lost).sum();
+        let spent: Duration = self.recent.iter().map(|s| s.spent).sum();
+        if self.recent.len() == seconds && lost.as_secs_f32() > most * spent.as_secs_f32() {
             self.roomy = 0;
             let Some(slower) = rate.slower() else {
                 return rate;
             };
+            let began = self.recent[0].since;
+            self.recent.clear();
             let held = Duration::from_secs(self.hold.into());
             if self
                 .raised
-                .is_some_and(|at| done.saturating_duration_since(at) < held)
+                .is_some_and(|at| began.saturating_duration_since(at) < held)
             {
                 self.hold = (2 * self.hold).min(MOST_HOLD);
             }
@@ -230,6 +265,7 @@ impl Auto {
             return rate;
         }
         self.roomy = 0;
+        self.recent.clear();
         self.raised = Some(done);
         faster
     }
@@ -322,7 +358,7 @@ mod tests {
         let shown = burn(&mut pace, &mut clock, 3.0, jitter, |_, _| 20 * MS);
         assert_eq!(shown[0].rate, Rate::Sixty);
         assert_eq!(pace.rate(), Rate::Thirty, "20 ms frames fit 30 a second");
-        let shown = burn(&mut pace, &mut clock, 3.0, jitter, |_, _| 40 * MS);
+        let shown = burn(&mut pace, &mut clock, 4.0, jitter, |_, _| 40 * MS);
         assert_eq!(shown.last().unwrap().rate, Rate::Twenty);
         let steps: Vec<u32> = shown.iter().map(|f| f.steps).collect();
         assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
@@ -371,6 +407,38 @@ mod tests {
         }
     }
 
+    /// Frames written every `ms`, on time to the microsecond: `1000 / ms` a second at 30.
+    fn every(ms: f32) -> impl Fn(Rate, usize) -> Duration {
+        move |_, _| Duration::from_secs_f32(ms / 1e3)
+    }
+
+    /// At 30, a terminal that takes 28.5 frames a second, and once only 26.7, keeps 30: 20
+    /// would be less even. One that falls to 24 steps down to 20 within 3 s.
+    #[test]
+    fn auto_keeps_30_through_a_slow_second() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        burn(&mut pace, &mut clock, 2.0, jitter, |_, _| 20 * MS);
+        assert_eq!(pace.rate(), Rate::Thirty);
+        let on_time = |_| Duration::ZERO;
+        let mut shown = burn(&mut pace, &mut clock, 5.0, on_time, every(1e3 / 28.5));
+        shown.extend(burn(&mut pace, &mut clock, 1.0, on_time, every(1e3 / 26.7)));
+        shown.extend(burn(
+            &mut pace,
+            &mut clock,
+            20.0,
+            on_time,
+            every(1e3 / 28.5),
+        ));
+        assert!(shown.iter().all(|f| f.rate == Rate::Thirty));
+        let slow = clock;
+        let shown = burn(&mut pace, &mut clock, 5.0, on_time, every(1e3 / 24.0));
+        let at = left(&shown, Rate::Thirty, slow).expect("steps down");
+        assert!(at < 3.2, "left 30 after {at} s");
+        assert_eq!(pace.rate(), Rate::Twenty);
+    }
+
     #[test]
     fn auto_keeps_its_rate_through_one_slow_frame() {
         let t = Instant::now();
@@ -386,7 +454,7 @@ mod tests {
         let t = Instant::now();
         let mut clock = t;
         let mut pace = Pace::new(None, t);
-        burn(&mut pace, &mut clock, 3.0, jitter, |_, _| 40 * MS);
+        burn(&mut pace, &mut clock, 5.0, jitter, |_, _| 40 * MS);
         assert_eq!(pace.rate(), Rate::Twenty);
         let shown = burn(&mut pace, &mut clock, 2.5, jitter, |_, _| 6 * MS);
         assert!(shown.iter().all(|f| f.rate == Rate::Twenty), "not yet");

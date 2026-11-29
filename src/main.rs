@@ -2,10 +2,11 @@ use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ttfp::fire::Fire;
-use ttfp::frame::Frame;
+use ttfp::frame::{Frame, Glyphs};
+use ttfp::params::Params;
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
@@ -102,13 +103,16 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
             continue;
         };
 
-        fire.steps(steps, &controls.settings.params);
-        let stepped = Instant::now();
-        let (columns, rows) = terminal.size()?;
-        let was = (frame.cells(), frame.glyphs());
-        frame.resize(columns, rows, controls.settings.glyphs.unwrap_or(drawn));
-        let resized = (frame.cells(), frame.glyphs()) != was;
-        fire.render(&mut frame);
+        let glyphs = controls.settings.glyphs.unwrap_or(drawn);
+        let params = &controls.settings.params;
+        let (resized, step) = burn(
+            &mut fire,
+            &mut frame,
+            terminal.size()?,
+            glyphs,
+            steps,
+            params,
+        );
         meter.draw(controls.settings.meter, now, &mut frame);
         bytes.clear();
         let note = meter.note();
@@ -121,8 +125,29 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
         if options.frames == Some(frames) {
             return Ok(());
         }
-        pace.sent(stepped - now, Instant::now(), !resized);
+        pace.sent(step, Instant::now(), !resized);
     }
+}
+
+/// Steps the fire by `steps` and draws it into `frame`, at `cells` in `glyphs`. The fire
+/// takes the frame's size before it steps, so a fresh fire and a new size burn the same at
+/// any frame rate. Returns whether the size or the glyphs changed, and the steps' time.
+fn burn(
+    fire: &mut Fire,
+    frame: &mut Frame,
+    (columns, rows): (usize, usize),
+    glyphs: Glyphs,
+    steps: u32,
+    params: &Params,
+) -> (bool, Duration) {
+    let was = (frame.cells(), frame.glyphs());
+    frame.resize(columns, rows, glyphs);
+    fire.lay_out(frame);
+    let start = Instant::now();
+    fire.steps(steps, params);
+    let step = start.elapsed();
+    fire.render(frame);
+    (was != (frame.cells(), frame.glyphs()), step)
 }
 
 /// Runs the benchmark and prints its report once the terminal is given back.
@@ -225,6 +250,53 @@ mod tests {
             fresh < 0.5 * open,
             "the fire burns {fresh} m from the middle after r, {open} m before"
         );
+    }
+
+    /// The same seed and controls give the same frames at 60, 30 and 20 a second, as the
+    /// run draws them: from a fresh fire in an 80x24 window of sextants, through a change
+    /// of spread and of chimney, an `r` and a new window size.
+    #[test]
+    fn every_frame_rate_shows_the_same_fire() {
+        let shown = |rate: Rate| {
+            let mut fire = Fire::new(1);
+            let mut frame = Frame::new(0, 0);
+            let mut params = Params::default();
+            let mut cells = (80, 24);
+            let mut frames = Vec::new();
+            for n in (0..360).step_by(rate.steps() as usize) {
+                match n {
+                    60 => params.spread = 0.4,
+                    120 => params.chimney = 0.2,
+                    180 => fire = Fire::new(2),
+                    240 => cells = (100, 30),
+                    _ => {}
+                }
+                burn(
+                    &mut fire,
+                    &mut frame,
+                    cells,
+                    Glyphs::Sextant,
+                    rate.steps(),
+                    &params,
+                );
+                if (n + rate.steps() as usize) % 6 == 0 {
+                    frames.push(frame.clone());
+                }
+            }
+            frames
+        };
+        let sixty = shown(Rate::Sixty);
+        for rate in [Rate::Thirty, Rate::Twenty] {
+            let frames = shown(rate);
+            assert_eq!(frames.len(), sixty.len());
+            for (k, (a, b)) in sixty.iter().zip(&frames).enumerate() {
+                assert!(
+                    a == b,
+                    "{rate:?}: the frame at step {} differs",
+                    6 * (k + 1)
+                );
+            }
+        }
     }
 
     /// The settings a run starts from with `flags` and the settings file `file`.

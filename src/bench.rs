@@ -248,6 +248,7 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
         let was = (frame.cells(), frame.glyphs());
         frame.resize(columns, rows, glyphs(screen));
         resized |= n >= WARM_FRAMES && (frame.cells(), frame.glyphs()) != was;
+        fire.lay_out(&frame);
         let start = Instant::now();
         fire.steps(STEPS, params);
         let stepped = Instant::now();

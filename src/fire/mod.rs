@@ -351,9 +351,8 @@ impl Fire {
         if w == 0 || h == 0 {
             return;
         }
+        self.lay_out(frame);
         let (_, per_cell) = frame.glyphs().cell();
-        self.rows = h * MAX_ROWS_PER_CELL / per_cell;
-        self.fit((w, h, frame.aspect()));
         let t = self.steps as f64 * f64::from(DT);
         let reach = self.reach();
         self.scene
@@ -368,6 +367,19 @@ impl Fire {
         let fine = per_cell > MAX_ROWS_PER_CELL;
         self.renderer
             .render(&self.sim, hearth, &self.embers, &self.sparks, frame, fine);
+    }
+
+    /// Lays the fire out for `frame`, its size and its pixels, as `render` does. Steps
+    /// taken after either burn at that size, so a caller that steps a fresh fire, or one
+    /// in a new frame, lays it out first.
+    pub fn lay_out(&mut self, frame: &Frame) {
+        let (w, h) = (frame.width(), frame.height());
+        if w == 0 || h == 0 {
+            return;
+        }
+        let (_, per_cell) = frame.glyphs().cell();
+        self.rows = h * MAX_ROWS_PER_CELL / per_cell;
+        self.fit((w, h, frame.aspect()));
     }
 
     /// How far from the middle the fire burns now, meters: as far as it has spread,
