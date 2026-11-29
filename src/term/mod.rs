@@ -13,7 +13,6 @@ mod unix;
 #[cfg(windows)]
 mod windows;
 
-pub use detect::glyphs;
 pub use encode::{Encoder, Text};
 pub use keys::Key;
 #[cfg(unix)]
@@ -21,12 +20,18 @@ pub use unix::{Terminal, interrupted, restore};
 #[cfg(windows)]
 pub use windows::{Terminal, interrupted, restore};
 
+/// The finest glyphs the terminal draws itself, as far as its environment tells.
+pub fn glyphs() -> crate::frame::Glyphs {
+    #[cfg(windows)]
+    let host = windows::host_terminal;
+    #[cfg(unix)]
+    let host = || None;
+    detect::glyphs(|name| std::env::var(name).ok(), host)
+}
+
 /// Asks the terminal for the size of its window in pixels. A terminal that knows the
 /// query replies, and the reply comes in as [`Key::WindowPixels`].
 pub const ASK_PIXELS: &[u8] = b"[14t";
-/// Asks the terminal for its name and version, `XTVERSION`. A terminal that knows the
-/// query replies, and the reply comes in as [`Key::Version`].
-pub const ASK_VERSION: &[u8] = b"\x1b[>0q";
 /// Alternate screen, hidden cursor.
 const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l";
 /// Undoes `ENTER`, and ends a synchronized update and resets colors in case a frame was cut off.

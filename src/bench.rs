@@ -81,11 +81,7 @@ pub struct Options {
 pub fn run(options: &Options) -> io::Result<Option<String>> {
     let terminal = match options.headless {
         true => None,
-        false => {
-            let mut terminal = Terminal::enter()?;
-            terminal.write(term::ASK_VERSION)?;
-            Some(terminal)
-        }
+        false => Some(Terminal::enter()?),
     };
     // No window has size zero, so the first size read in a terminal asks for the pixels.
     let cells = match options.headless {
@@ -97,7 +93,7 @@ pub fn run(options: &Options) -> io::Result<Option<String>> {
         cells,
         pixels: None,
         asked: None,
-        drawn: crate::drawn_glyphs(),
+        drawn: term::glyphs(),
     };
     let mut runs = Vec::new();
     for cap in [Some(CAP), None] {
@@ -119,8 +115,7 @@ struct Screen {
     pixels: Option<(usize, usize)>,
     /// When the pixel size was asked for, until the reply comes.
     asked: Option<Instant>,
-    /// The glyphs the terminal draws itself, from its environment, then from its reply
-    /// to the version query once that comes.
+    /// The glyphs the terminal draws itself, as far as its environment tells.
     drawn: Glyphs,
 }
 
@@ -149,7 +144,6 @@ impl Screen {
         };
         loop {
             terminal.wait(deadline, keys)?;
-            self.drawn = crate::replied(keys).unwrap_or(self.drawn);
             for key in keys.drain(..) {
                 match key {
                     Key::WindowPixels(width, height) => {

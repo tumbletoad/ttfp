@@ -1,13 +1,17 @@
 //! Which glyphs the terminal draws itself. No escape sequence tells, so the terminal is
-//! known by name: from its reply to `XTVERSION`, else from the environment. A glyph
-//! that a terminal takes from a font leaves seams between cells, so a terminal not
-//! named here gets the half block, which every terminal draws.
+//! known by its name and version in the environment. A glyph that a terminal takes from
+//! a font leaves seams between cells, so a terminal not named here, or of a version not
+//! known to draw them, gets the half block, which every terminal draws.
 
 use crate::frame::Glyphs;
 
 /// The glyphs the terminal that the environment names draws itself. `var` reads an
-/// environment variable.
-pub fn glyphs(var: impl Fn(&str) -> Option<String>) -> Glyphs {
+/// environment variable, and `host` gives the program file of the Windows Terminal this
+/// program runs in, which only Windows Terminal is asked for.
+pub fn glyphs(
+    var: impl Fn(&str) -> Option<String>,
+    host: impl FnOnce() -> Option<String>,
+) -> Glyphs {
     let term = var("TERM").unwrap_or_default();
     // A multiplexer draws nothing itself, and the terminal outside it is unknown.
     if var("TMUX").is_some() || term.starts_with("screen") || term.starts_with("tmux") {
@@ -22,10 +26,9 @@ pub fn glyphs(var: impl Fn(&str) -> Option<String>) -> Glyphs {
         Some("ghostty") => Some(ghostty(&version())),
         _ => None,
     };
+    // Every kitty, foot and Ghostty that sets these draws sextants.
     let named = named.or(match term.as_str() {
-        "xterm-kitty" | "xterm-ghostty" | "foot" | "foot-extra" | "alacritty" => {
-            Some(Glyphs::Sextant)
-        }
+        "xterm-kitty" | "xterm-ghostty" | "foot" | "foot-extra" => Some(Glyphs::Sextant),
         _ => None,
     });
     let number = |name| var(name).and_then(|v| v.trim().parse::<u32>().ok());
@@ -37,25 +40,23 @@ pub fn glyphs(var: impl Fn(&str) -> Option<String>) -> Glyphs {
             6000.. => Glyphs::Sextant,
             _ => Glyphs::Half,
         }))
-        .or(var("WT_SESSION").map(|_| Glyphs::Sextant));
+        .or(var("WT_SESSION").map(|_| windows_terminal(host().as_deref())));
     named.unwrap_or(Glyphs::Half)
 }
 
-/// The glyphs the terminal that answered `XTVERSION` with `reply` draws itself, such as
-/// `kitty(0.40.1)` or `tmux 3.5a`, or `None` for a terminal not known here.
-pub fn from_version(reply: &str) -> Option<Glyphs> {
-    let (name, version) = reply
-        .split_once(['(', ' '])
-        .map_or((reply, ""), |(n, v)| (n, v.trim_end_matches(')')));
-    Some(match name {
-        "kitty" => pick(since(version, &[0, 40]), Glyphs::Octant, Glyphs::Sextant),
-        "foot" => pick(since(version, &[1, 20]), Glyphs::Octant, Glyphs::Sextant),
-        "ghostty" => ghostty(version),
-        "WezTerm" => wezterm(version),
-        "iTerm2" => Glyphs::Sextant,
-        "XTerm" | "tmux" | "xterm.js" => Glyphs::Half,
-        _ => return None,
-    })
+/// Windows Terminal draws sextants from 1.25.2733. It names no version, but its program
+/// file, `path`, lies in the folder of its package, which carries the version, such as
+/// `Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe`.
+fn windows_terminal(path: Option<&str>) -> Glyphs {
+    let version = path.and_then(|path| {
+        let folder = path.rsplit(['\\', '/']).nth(1)?;
+        let (package, rest) = folder.split_once('_')?;
+        package
+            .starts_with("Microsoft.WindowsTerminal")
+            .then(|| rest.split('_').next())?
+    });
+    let drawn = version.is_some_and(|v| since(v, &[1, 25, 2733]));
+    pick(drawn, Glyphs::Sextant, Glyphs::Half)
 }
 
 /// Ghostty draws sextants from 1.0 and octants from 1.2.
@@ -88,11 +89,17 @@ fn since(version: &str, least: &[u32]) -> bool {
 mod tests {
     use super::*;
 
-    fn from_env(pairs: &[(&str, &str)]) -> Glyphs {
-        glyphs(|name| {
+    /// The glyphs for an environment of `pairs`, in a Windows Terminal at `host`.
+    fn detect(pairs: &[(&str, &str)], host: Option<&str>) -> Glyphs {
+        let var = |name: &str| {
             let pair = pairs.iter().find(|(n, _)| *n == name);
             pair.map(|(_, v)| v.to_string())
-        })
+        };
+        glyphs(var, || host.map(str::to_string))
+    }
+
+    fn from_env(pairs: &[(&str, &str)]) -> Glyphs {
+        detect(pairs, None)
     }
 
     /// Each terminal in the research tables, by what its environment says of it.
@@ -100,9 +107,7 @@ mod tests {
     fn the_environment_names_the_terminal() {
         use Glyphs::*;
         for (env, want) in [
-            (&[("WT_SESSION", "f00d")][..], Sextant),
-            (&[("TERM_PROGRAM", "vscode"), ("WT_SESSION", "f00d")], Half),
-            (&[("TERM_PROGRAM", "iTerm.app")], Sextant),
+            (&[("TERM_PROGRAM", "iTerm.app")][..], Sextant),
             (&[("TERM_PROGRAM", "Apple_Terminal")], Half),
             (
                 &[
@@ -134,7 +139,7 @@ mod tests {
             ),
             (&[("TERM", "xterm-kitty")], Sextant),
             (&[("TERM", "foot")], Sextant),
-            (&[("TERM", "alacritty")], Sextant),
+            (&[("TERM", "xterm-ghostty")], Sextant),
             (&[("VTE_VERSION", "7800")], Octant),
             (&[("VTE_VERSION", "6003")], Sextant),
             (&[("VTE_VERSION", "5202")], Half),
@@ -149,6 +154,41 @@ mod tests {
         ] {
             assert_eq!(from_env(env), want, "{env:?}");
         }
+    }
+
+    /// Alacritty draws sextants only from 0.13.2, and names no version.
+    #[test]
+    fn alacritty_gets_the_half_block() {
+        assert_eq!(from_env(&[("TERM", "alacritty")]), Glyphs::Half);
+    }
+
+    /// Windows Terminal draws sextants from 1.25.2733, and only its program file tells
+    /// its version. Where that cannot be read, it gets the half block.
+    #[test]
+    fn windows_terminal_by_its_version() {
+        use Glyphs::*;
+        let session = [("WT_SESSION", "f00d")];
+        let host = |package: &str| {
+            format!(r"C:\Program Files\WindowsApps\{package}__8wekyb3d8bbwe\WindowsTerminal.exe")
+        };
+        for (package, want) in [
+            ("Microsoft.WindowsTerminal_1.25.3131.0_x64", Sextant),
+            ("Microsoft.WindowsTerminal_1.25.2733.0_x64", Sextant),
+            (
+                "Microsoft.WindowsTerminalPreview_1.26.3133.0_arm64",
+                Sextant,
+            ),
+            ("Microsoft.WindowsTerminalPreview_1.25.1912.0_x64", Half),
+            ("Microsoft.WindowsTerminal_1.24.12741.0_x64", Half),
+        ] {
+            assert_eq!(detect(&session, Some(&host(package))), want, "{package}");
+        }
+        let unpacked = r"C:	ools	erminal-1.25.3131.0\WindowsTerminal.exe";
+        assert_eq!(detect(&session, Some(unpacked)), Half, "no package");
+        assert_eq!(detect(&session, None), Half, "no host found");
+        let in_vscode = [("TERM_PROGRAM", "vscode"), ("WT_SESSION", "f00d")];
+        let current = host("Microsoft.WindowsTerminal_1.25.3131.0_x64");
+        assert_eq!(detect(&in_vscode, Some(&current)), Half);
     }
 
     /// Inside tmux or screen the outer terminal is unknown, whatever it left behind.
@@ -171,28 +211,6 @@ mod tests {
             ],
         ] {
             assert_eq!(from_env(env), Glyphs::Half, "{env:?}");
-        }
-    }
-
-    #[test]
-    fn the_version_reply_names_the_terminal() {
-        use Glyphs::*;
-        for (reply, want) in [
-            ("kitty(0.40.1)", Some(Octant)),
-            ("kitty(0.39.1)", Some(Sextant)),
-            ("foot(1.20.2)", Some(Octant)),
-            ("foot(1.16.0)", Some(Sextant)),
-            ("ghostty 1.2.0", Some(Octant)),
-            ("ghostty 1.1.3", Some(Sextant)),
-            ("WezTerm 20240203-110809-5046fc22", Some(Sextant)),
-            ("iTerm2 3.5.10", Some(Sextant)),
-            ("XTerm(398)", Some(Half)),
-            ("tmux 3.5a", Some(Half)),
-            ("xterm.js(5.5.0)", Some(Half)),
-            ("Contour 0.5.1", None),
-            ("", None),
-        ] {
-            assert_eq!(from_version(reply), want, "{reply:?}");
         }
     }
 }
