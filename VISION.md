@@ -55,4 +55,4 @@ The motion is calm. This is a fire in a hearth, not an explosion and not a candl
 - It is not a screensaver collection. There is one scene, the hearth.
 - It has no sound, because a terminal has none.
 - It has no decorations by default. The fire suits Christmas without a tree or stockings. Anything playful is opt-in and never changes the default fire.
-- It is not a dashboard. By default it shows no clock, no system load, and no messages. A meter in red segment digits is opt-in: the power the machine draws, which is the real heat the fireplace gives off, or that with the frame rate and load.
+- It is not a dashboard. By default it shows no clock, no system load, and no messages. A small meter in red segment digits is opt-in: one line in a top corner with the power the machine draws, which is the real heat the fireplace gives off, and if you ask for it a second line in the other corner with the frame rate and TTFP's own load.
