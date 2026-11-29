@@ -9,6 +9,7 @@ struct Blur { sigma: f32, horizontal: u32, w: u32, h: u32 }
 @group(0) @binding(1) var src: texture_2d<f32>;
 @group(0) @binding(2) var dst: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(3) var embers: texture_2d<f32>;
+@group(0) @binding(4) var<storage, read_write> ADAPT: array<f32>;
 
 const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 
@@ -52,4 +53,32 @@ fn blur(@builtin(global_invocation_id) id: vec3u) {
     }
   }
   textureStore(dst, id.xy, sum / total);
+}
+
+// The eye adapts to a dark scene, slowly and only partly: when the whole picture is
+// much dimmer than a burning fire, as with embers alone, the exposure climbs up to
+// `MOST_ADAPT` times. The mean comes from the smallest level of the glow's pyramid,
+// and `B.sigma` is how far the exposure moves toward its aim in one frame.
+const BRIGHT: f32 = 0.08;
+const MOST_ADAPT: f32 = 3.0;
+var<workgroup> sums: array<f32, 256>;
+
+@compute @workgroup_size(256)
+fn adapt(@builtin(local_invocation_id) lid: vec3u) {
+  var s = 0.0;
+  for (var k = lid.x; k < B.w * B.h; k += 256u) {
+    s += dot(textureLoad(src, vec2u(k % B.w, k / B.w), 0).rgb, LUMA);
+  }
+  sums[lid.x] = s;
+  workgroupBarrier();
+  for (var o = 128u; o > 0u; o >>= 1u) {
+    if (lid.x < o) { sums[lid.x] += sums[lid.x + o]; }
+    workgroupBarrier();
+  }
+  if (lid.x == 0u) {
+    let mean = sums[0] / f32(B.w * B.h);
+    let aim = clamp(pow(BRIGHT / max(mean, 1e-5), 0.4), 1.0, MOST_ADAPT);
+    let now = select(ADAPT[0], 1.0, ADAPT[0] < 1.0);
+    ADAPT[0] = now + (aim - now) * B.sigma;
+  }
 }

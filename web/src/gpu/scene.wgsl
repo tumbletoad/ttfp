@@ -339,8 +339,8 @@ fn end_grain(n: u32, l: Log, x: f32, y: f32, dx: f32, dy: f32) -> Surface {
   let len = sqrt(1.0 + dome * dome * (dx * dx + dy * dy));
   return Surface(
     tone * (END_GRAIN + (CHAR - END_GRAIN) * max(bark, 0.5)), vec3f(dome * dx / len, dome * dy / len, 1.0 / len),
-    1.0, LOG_FAR_LIGHT, 0.3,
-    EMISSIVITY * max(max(check * hot, bark * hot * (0.6 + 0.4 * grain)), 0.12 * hot * hot),
+    1.0, LOG_FAR_LIGHT, 0.5,
+    EMISSIVITY * max(max(check * hot, 0.35 * bark * hot * (0.6 + 0.4 * grain)), 0.12 * hot * hot),
     PIECE_HEAT * key - CHAR_COOL * (1.0 - hot), 0.0, 1.0,
   );
 }
@@ -417,14 +417,14 @@ fn wood(n: u32, l: Log, x: f32, y: f32, along: f32, across: f32) -> Surface {
     normal = normalize(vec3f(normal.xy - bump, normal.z));
   }
   let rim = 1.0 - smooth01(rel.x * 3.0);
-  let blocks = below * hot * (0.35 + 0.45 * rim + 0.2 * grain);
+  let blocks = 0.7 * below * hot * (0.5 + 0.2 * rim + 0.3 * grain);
   let ash = ASHEN * smooth01(2.0 * normal.y) * smooth01(2.0 * cl.z + 1.4 * grain + 0.2) * (1.0 - hot);
   let tone = (0.7 + 0.15 * cl.z + 0.3 * grain) * (1.0 - 0.6 * max(crack, 0.6 * check));
   let char_albedo = tone * (CHAR * 0.85 + (ASH - CHAR * 0.85) * ash);
   var raw = bark(l, along, around);
   if (l.kind == SPLIT) { raw = split_face(l, along, around); }
   return Surface(
-    mix(raw, char_albedo, charred), normal, 1.0, LOG_FAR_LIGHT, 0.2,
+    mix(raw, char_albedo, charred), normal, 1.0, LOG_FAR_LIGHT, 0.6,
     EMISSIVITY * charred * max(max(crack * deep * hot, 0.5 * check * hot * hot), blocks),
     PIECE_HEAT * cl.z + 40.0 * grain - CHAR_COOL * (1.0 - sqrt(hot)), 0.0, 1.0,
   );
