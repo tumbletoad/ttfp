@@ -146,12 +146,7 @@ pub const CAPS: [Option<u32>; 4] = [Some(30), Some(60), Some(120), None];
 
 /// The choices of glyphs the panel steps through. `None` is the finest the terminal draws
 /// itself.
-pub const GLYPHS: [Option<Glyphs>; 4] = [
-    None,
-    Some(Glyphs::Half),
-    Some(Glyphs::Sextant),
-    Some(Glyphs::Octant),
-];
+pub const GLYPHS: [Option<Glyphs>; 3] = [None, Some(Glyphs::Half), Some(Glyphs::Sextant)];
 
 /// The name of a choice of glyphs.
 pub fn glyphs_name(glyphs: Option<Glyphs>) -> &'static str {
@@ -207,7 +202,7 @@ impl Setting {
             }
             Setting::Glyphs => {
                 let choice = GLYPHS.into_iter().find(|&g| glyphs_name(g) == text);
-                settings.glyphs = choice.ok_or("auto, half, sextant or octant")?;
+                settings.glyphs = choice.ok_or("auto, half or sextant")?;
             }
             Setting::Meter => settings.meter = Mode::named(text).ok_or("off, power or full")?,
             Setting::Gas(corner) => match text.parse() {
@@ -528,7 +523,7 @@ mod tests {
             "meter = on\nmeter = Full\nmeter = 1\n",
             "gas-compact-0 = 11\ngas-compact-1 = 301\ngas-wide-0 = -1\ngas-wide-1 = lots\n",
             "gas = 2\ngas-wide = 2\n",
-            "glyphs = Octant\nglyphs = quadrant\nglyphs = none\n",
+            "glyphs = octant\nglyphs = Half\nglyphs = none\n",
         ] {
             assert_eq!(load(&scratch.write(text)), Settings::default(), "{text:?}");
         }

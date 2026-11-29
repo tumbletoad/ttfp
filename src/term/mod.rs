@@ -20,13 +20,13 @@ pub use unix::{Terminal, interrupted, restore};
 #[cfg(windows)]
 pub use windows::{Terminal, interrupted, restore};
 
-/// The finest glyphs the terminal draws itself, as far as its environment tells.
+/// The glyphs for the terminal: sextants, unless it is known not to draw them itself.
 pub fn glyphs() -> crate::frame::Glyphs {
     #[cfg(windows)]
-    let host = windows::host_terminal;
+    let (host, console) = (windows::host_terminal, windows::legacy_console());
     #[cfg(unix)]
-    let host = || None;
-    detect::glyphs(|name| std::env::var(name).ok(), host)
+    let (host, console) = (|| None, false);
+    detect::glyphs(|name| std::env::var(name).ok(), host, console)
 }
 
 /// Asks the terminal for the size of its window in pixels. A terminal that knows the

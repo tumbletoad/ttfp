@@ -9,7 +9,7 @@ use crate::frame::{Glyphs, Rgb};
 pub const UPPER_HALF: char = '▀';
 
 /// The most pixels a cell holds.
-pub const MOST: usize = 8;
+pub const MOST: usize = 6;
 
 /// Which pixels of a cell show its foreground. The others show its background.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,15 +54,14 @@ pub fn fit(glyphs: Glyphs, pixels: &[Rgb], shown: Option<Split>) -> (Split, Rgb,
     if (0..3).all(|i| fg[i].abs_diff(bg[i]) <= TOLERANCE) {
         return half.colors();
     }
-    canonical(glyphs, pixels.len(), split, fg, bg)
+    canonical(pixels.len(), split, fg, bg)
 }
 
-/// The glyph that draws `split` with `glyphs`.
-pub fn glyph(glyphs: Glyphs, split: Split) -> char {
-    match (glyphs, split) {
-        (_, Split::Half) => UPPER_HALF,
-        (Glyphs::Octant, Split::Mask(m)) => OCTANTS[m as usize],
-        (_, Split::Mask(m)) => sextant(m),
+/// The glyph that draws `split`.
+pub fn glyph(split: Split) -> char {
+    match split {
+        Split::Half => UPPER_HALF,
+        Split::Mask(m) => sextant(m),
     }
 }
 
@@ -181,23 +180,20 @@ fn threshold(pixels: &[Rgb]) -> Part {
     }
 }
 
-/// One way to write each picture: `split` or its complement with the colors swapped,
-/// whichever lights more pixels, or for half the pixels lights the top left one. That
-/// way the half block is `▀`, and no glyph is one that only newer fonts know.
-fn canonical(glyphs: Glyphs, n: usize, split: Split, fg: Rgb, bg: Rgb) -> (Split, Rgb, Rgb) {
+/// One way to write each picture: `split` of `n` pixels or its complement with the
+/// colors swapped, whichever lights more pixels, or for half the pixels lights the top
+/// left one. So a picture has one glyph and one pair of colors, and a cell that shows
+/// the same picture as before is not sent again.
+fn canonical(n: usize, split: Split, fg: Rgb, bg: Rgb) -> (Split, Rgb, Rgb) {
     let Split::Mask(m) = split else {
         return (split, fg, bg);
     };
     let lit = 2 * m.count_ones() as usize;
-    let (m, fg, bg) = if lit < n || (lit == n && m & 1 == 0) {
-        (!m & ((1u16 << n) - 1) as u8, bg, fg)
+    if lit < n || (lit == n && m & 1 == 0) {
+        (Split::Mask(!m & ((1u16 << n) - 1) as u8), bg, fg)
     } else {
-        (m, fg, bg)
-    };
-    if glyphs == Glyphs::Octant && m == 0b0000_1111 {
-        return (Split::Half, fg, bg);
+        (Split::Mask(m), fg, bg)
     }
-    (Split::Mask(m), fg, bg)
 }
 
 /// The glyph of a sextant pattern, bit `i` for sextant `i + 1`. Unicode leaves out the
@@ -217,62 +213,6 @@ fn sextant(m: u8) -> char {
     }
 }
 
-/// The glyph of each octant pattern, bit `i` for octant `i + 1`, counted row by row.
-/// U+1CD00 to U+1CDE5 hold the patterns in order, without the 26 that other block
-/// elements already draw.
-const OCTANTS: [char; 256] = {
-    let mut table = [' '; 256];
-    let mut next = 0x1CD00;
-    let mut m = 0;
-    while m < 256 {
-        table[m] = match drawn_before(m as u8) {
-            Some(c) => c,
-            None => {
-                next += 1;
-                match char::from_u32(next - 1) {
-                    Some(c) => c,
-                    None => panic!("not a code point"),
-                }
-            }
-        };
-        m += 1;
-    }
-    table
-};
-
-/// The block element that already draws octant pattern `m`, if one does.
-const fn drawn_before(m: u8) -> Option<char> {
-    Some(match m {
-        0b0000_0000 => ' ',
-        0b0000_0001 => '\u{1CEA8}',
-        0b0000_0010 => '\u{1CEAB}',
-        0b0000_0011 => '\u{1FB82}',
-        0b0000_0101 => '▘',
-        0b0000_1010 => '▝',
-        0b0000_1111 => '▀',
-        0b0001_0100 => '\u{1FBE6}',
-        0b0010_1000 => '\u{1FBE7}',
-        0b0011_1111 => '\u{1FB85}',
-        0b0100_0000 => '\u{1CEA3}',
-        0b0101_0000 => '▖',
-        0b0101_0101 => '▌',
-        0b0101_1010 => '▞',
-        0b0101_1111 => '▛',
-        0b1000_0000 => '\u{1CEA0}',
-        0b1010_0000 => '▗',
-        0b1010_0101 => '▚',
-        0b1010_1010 => '▐',
-        0b1010_1111 => '▜',
-        0b1100_0000 => '▂',
-        0b1111_0000 => '▄',
-        0b1111_0101 => '▙',
-        0b1111_1010 => '▟',
-        0b1111_1100 => '▆',
-        0b1111_1111 => '█',
-        _ => return None,
-    })
-}
-
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -286,43 +226,14 @@ pub mod tests {
         let (x, y) = glyphs.cell();
         (1..(1u16 << (x * y)) - 1)
             .map(|m| Split::Mask(m as u8))
-            .find(|&s| glyphs != Glyphs::Half && super::glyph(glyphs, s) == glyph)
+            .find(|&s| glyphs != Glyphs::Half && super::glyph(s) == glyph)
     }
 
-    /// Code points from the names in Unicode's character database, `BLOCK OCTANT-3` and
-    /// the like, and the block elements by their shapes.
+    /// Code points from the names in Unicode's character database, `BLOCK SEXTANT-235`
+    /// and the like, and the half blocks by their shapes.
     #[test]
-    fn glyphs_draw_their_unicode_patterns() {
-        let octants = |digits: &str| digits.bytes().fold(0u8, |m, d| m | 1 << (d - b'1'));
-        for (code, name) in [
-            (0x1CD00, "3"),
-            (0x1CD01, "23"),
-            (0x1CD02, "123"),
-            (0x1CD03, "4"),
-            (0x1CD1F, "1236"),
-            (0x1CD80, "58"),
-            (0x1CDE4, "1345678"),
-            (0x1CDE5, "2345678"),
-        ] {
-            let c = char::from_u32(code).unwrap();
-            assert_eq!(OCTANTS[octants(name) as usize], c, "OCTANT-{name}");
-        }
-        for (c, name) in [
-            ('▀', "1234"),
-            ('▄', "5678"),
-            ('▌', "1357"),
-            ('▐', "2468"),
-            ('▚', "1368"),
-            ('▙', "135678"),
-            ('▆', "345678"),
-            ('\u{1FB85}', "123456"),
-            ('\u{1FBE6}', "35"),
-            ('\u{1CEA8}', "1"),
-        ] {
-            assert_eq!(OCTANTS[octants(name) as usize], c, "{c} is {name}");
-        }
-        let distinct: std::collections::HashSet<char> = OCTANTS.into_iter().collect();
-        assert_eq!(distinct.len(), 256);
+    fn sextants_draw_their_unicode_patterns() {
+        let sextants = |digits: &str| digits.bytes().fold(0u8, |m, d| m | 1 << (d - b'1'));
         for (code, name) in [
             (0x1FB00, "1"),
             (0x1FB01, "2"),
@@ -334,26 +245,20 @@ pub mod tests {
             (0x1FB3B, "23456"),
         ] {
             let c = char::from_u32(code).unwrap();
-            assert_eq!(sextant(octants(name)), c, "SEXTANT-{name}");
+            assert_eq!(sextant(sextants(name)), c, "SEXTANT-{name}");
         }
-        assert_eq!(sextant(octants("135")), '▌');
-        assert_eq!(sextant(octants("246")), '▐');
+        assert_eq!(sextant(sextants("135")), '▌');
+        assert_eq!(sextant(sextants("246")), '▐');
     }
 
-    /// Every split the fit gives draws with a glyph that is not in the newer
-    /// supplement block, and draws back as that split.
+    /// Every split the fit gives draws with a glyph that draws back as that split.
     #[test]
     fn every_fitted_glyph_reads_back() {
-        for glyphs in [Glyphs::Sextant, Glyphs::Octant] {
-            let (x, y) = glyphs.cell();
-            for m in 1..(1u16 << (x * y)) - 1 {
-                let split = Split::Mask(m as u8);
-                let (s, _, _) = canonical(glyphs, x * y, split, [200; 3], [10; 3]);
-                let c = super::glyph(glyphs, s);
-                let supplement = ('\u{1CC00}'..='\u{1CEBF}').contains(&c) && c > '\u{1CDE5}';
-                assert!(!supplement, "{c:?} for {m:#b}");
-                assert_eq!(split_of(glyphs, c), Some(s), "{m:#b} in {glyphs:?}");
-            }
+        let (x, y) = Glyphs::Sextant.cell();
+        for m in 1..(1u16 << (x * y)) - 1 {
+            let (s, _, _) = canonical(x * y, Split::Mask(m as u8), [200; 3], [10; 3]);
+            let c = super::glyph(s);
+            assert_eq!(split_of(Glyphs::Sextant, c), Some(s), "{m:#b}");
         }
     }
 }
