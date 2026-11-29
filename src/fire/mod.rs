@@ -267,7 +267,7 @@ impl Fire {
             let air = &self.sim.air;
             blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
             self.life
-                .fill_sources(&mut self.sim, &self.fuel, t, weather.release, reach);
+                .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.life.fill_pinches(&mut self.sim, t);
@@ -365,6 +365,20 @@ impl Fire {
     /// How many sparks are in the air. For measuring the fire.
     pub fn sparks(&self) -> usize {
         self.sparks.count()
+    }
+
+    /// Fuel gas the flames within the frame burn now, cubic meters per second over the
+    /// fire's depth. The heat the fire releases follows it. For measuring the fire.
+    pub fn fuel_burnt(&self) -> f32 {
+        let (w, h) = self.scene.size();
+        let (nx, cell) = (self.sim.nx, self.sim.h);
+        let half = 0.5 * w as f32 * VIEW_HEIGHT / h as f32;
+        let seen = |k: &usize| ((k % nx) as f32 + 0.5 - 0.5 * nx as f32).abs() * cell < half;
+        let burnt: f32 = (0..self.sim.burn.len())
+            .filter(seen)
+            .map(|k| self.sim.burn[k])
+            .sum();
+        burnt * cell * cell * sim::DEPTH
     }
 
     /// The gas `x` meters from the middle and `y` meters above the floor of the
@@ -598,6 +612,119 @@ mod tests {
                 assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
             }
         }
+    }
+
+    /// A fresh fire of `seed` burns in a frame of `size` pixels, a frame every
+    /// thirtieth of a second, through its opening and on for `warmup` seconds in all.
+    /// Then, ten times a second for `seconds`, whether a flame shows anywhere above the
+    /// bed: whether at least two points of a grid 2 cm apart glow a dim red or brighter.
+    fn flame_in_sight(
+        seed: u64,
+        size: (usize, usize),
+        params: &Params,
+        warmup: usize,
+        seconds: usize,
+    ) -> Vec<bool> {
+        let (width, height) = size;
+        let mut fire = Fire::new(seed);
+        fire.render(&mut Frame::new(width, height));
+        let half = 0.5 * width as f32 * VIEW_HEIGHT / height as f32;
+        let bed = fire.extent().1.end;
+        let rows = ((VIEW_HEIGHT - bed) / 0.02) as usize;
+        let points: Vec<(f32, f32)> = (0..(2.0 * half / 0.02) as usize)
+            .flat_map(|i| (0..rows).map(move |j| (i as f32, j as f32)))
+            .map(|(i, j)| (0.02 * i + 0.01 - half, 0.02 * j + 0.01 + bed))
+            .collect();
+        for _ in 0..30 * warmup {
+            fire.step(1.0 / 30.0, params);
+        }
+        (0..10 * seconds)
+            .map(|_| {
+                fire.step(0.1, params);
+                let glowing = points
+                    .iter()
+                    .filter(|&&(x, y)| fire.gas(x, y).light >= 0.05);
+                glowing.count() >= 2
+            })
+            .collect()
+    }
+
+    /// Beds at intensity 0, each watched for some seconds from a second after its
+    /// opening: the seed, the frame in pixels, the spread, and the seconds. The first
+    /// has a narrow crack in a log, where gas can gather and hold a flame. On the second
+    /// a flame rises soon after the opening. The last is a compact bed.
+    const SMOULDERING: [(u64, (usize, usize), f32, usize); 4] = [
+        (4, (160, 90), 1.0, 10),
+        (15, (160, 90), 1.0, 10),
+        (6, (96, 64), 1.0, 20),
+        (6, (96, 64), 0.0, 20),
+    ];
+
+    /// At intensity 0 the wood smoulders: each bed is mostly dark, and somewhere a
+    /// flame rises now and then.
+    #[test]
+    fn smouldering_wood_flames_only_now_and_then() {
+        let windows: Vec<Vec<bool>> = std::thread::scope(|s| {
+            let watch = |&(seed, size, spread, seconds)| {
+                s.spawn(move || {
+                    let params = Params {
+                        intensity: 0.0,
+                        spread,
+                        ..Params::default()
+                    };
+                    flame_in_sight(seed, size, &params, OPENING as usize + 1, seconds)
+                })
+            };
+            let burning: Vec<_> = SMOULDERING.iter().map(watch).collect();
+            burning.into_iter().map(|b| b.join().unwrap()).collect()
+        });
+        for (lit, bed) in windows.iter().zip(&SMOULDERING) {
+            let shown = lit.iter().filter(|&&l| l).count() as f32 / lit.len() as f32;
+            assert!(shown < 0.25, "a flame shows {shown} of the time in {bed:?}");
+            let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
+            assert!(dark >= 30, "never 3 s without a flame in {bed:?}");
+        }
+        assert!(windows.iter().flatten().any(|&l| l), "no flame ever rose");
+    }
+
+    /// From a tenth up the wood flames, and a flame always shows.
+    #[test]
+    fn a_tenth_flames_all_the_time() {
+        let params = Params {
+            intensity: 0.1,
+            ..Params::default()
+        };
+        let lit = flame_in_sight(6, (96, 64), &params, OPENING as usize + 1, 15);
+        assert!(lit.iter().all(|&l| l), "the flames go out at 0.1");
+    }
+
+    /// At intensity 0 the embers glow about as brightly as under a fire at the
+    /// default intensity, which lights them too.
+    #[test]
+    fn smouldering_embers_glow() {
+        let bed = |intensity| {
+            let params = Params {
+                intensity,
+                ..Params::default()
+            };
+            let (w, h) = (80, 48);
+            let mut fire = Fire::new(4);
+            let mut frame = Frame::new(w, h);
+            fire.render(&mut frame);
+            for _ in 0..180 {
+                fire.step(1.0 / 30.0, &params);
+            }
+            fire.render(&mut frame);
+            let row = |height: f32| ((VIEW_HEIGHT - height) / VIEW_HEIGHT * h as f32) as usize;
+            let bed = fire.extent().1;
+            let pixels = (row(bed.end)..row(bed.start)).flat_map(|y| frame.row(y));
+            pixels.flatten().map(|&c| f32::from(c)).sum::<f32>()
+        };
+        let (smouldering, burning) = (bed(0.0), bed(Params::default().intensity));
+        assert!(
+            smouldering > 0.5 * burning,
+            "the bed shows {smouldering} at intensity 0 and {burning} at the default"
+        );
     }
 
     /// Wood that a narrower bed drops stays in the flow while the picture still shows

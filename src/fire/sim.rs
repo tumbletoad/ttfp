@@ -705,6 +705,15 @@ impl Sim {
         self.sample(x, y).1
     }
 
+    /// Speed of the chimney's draft through cell `k`, m/s.
+    pub(crate) fn draft_speed(&self, k: usize) -> f32 {
+        let (nx, [du, dv]) = (self.nx, &self.draft);
+        let (i, j) = (k % nx, k / nx);
+        let u = 0.5 * (du[j * (nx + 1) + i] + du[j * (nx + 1) + i + 1]);
+        let v = 0.5 * (dv[j * nx + i] + dv[(j + 1) * nx + i]);
+        (u * u + v * v).sqrt()
+    }
+
     /// Sets the whole flow blowing sideways at `u` m/s.
     #[cfg(test)]
     pub(crate) fn set_wind(&mut self, u: f32) {
@@ -885,6 +894,7 @@ mod tests {
             release: 0.0,
             wind: [0.0; 2],
             unrest: 0.0,
+            flaming: 1.0,
         };
         let points = [(-0.3, 0.1), (0.3, 0.3), (-0.2, 0.5), (0.25, 0.78)];
         let flow = |sim: &Sim| points.map(|(x, y)| sim.velocity(x, y));
@@ -930,6 +940,7 @@ mod tests {
             release: 0.0,
             wind: [0.0; 2],
             unrest: 0.0,
+            flaming: 1.0,
         };
         let mut sim = Sim::new(nx, ny, 0.8 / ny as f32, 1.0);
         sim.set_chimney(1.0, true);
