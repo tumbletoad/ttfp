@@ -156,6 +156,9 @@ pub(crate) struct Sim {
     scratch_u: Vec<f32>,
     scratch_v: Vec<f32>,
     scratch: [Vec<f32>; 4],
+    /// Where the air of each cell was one step ago, as an offset from the cell's
+    /// middle, in cells.
+    departed: Vec<(f32, f32)>,
 }
 
 impl Sim {
@@ -208,6 +211,7 @@ impl Sim {
             scratch_u: vec![0.0; (nx + 1) * ny],
             scratch_v: vec![0.0; nx * (ny + 1)],
             scratch: std::array::from_fn(|_| vec![0.0; cells]),
+            departed: vec![(0.0, 0.0); cells],
         }
     }
 
@@ -490,7 +494,9 @@ impl Sim {
         }
     }
 
-    /// Semi-Lagrangian transport of the velocity and of every cell field.
+    /// Semi-Lagrangian transport of the velocity and of every cell field. Each cell is
+    /// traced back once, and each face departs from the mean of its two cells'
+    /// departures.
     fn advect(&mut self) {
         for field in [
             &mut self.heat,
@@ -514,42 +520,8 @@ impl Sim {
         let [u, v] = &self.moving;
         let (u, v): (&[f32], &[f32]) = (u, v);
         let (own_u, own_v): (&[f32], &[f32]) = (&self.u, &self.v);
-        // Each trace starts from the velocity where the sample lives: exact on its
-        // own faces, the mean of the nearest faces of the other kind.
-        let mut row = vec![(0.0, 0.0); nx + 1];
-        for (j, out) in self.scratch_u.chunks_exact_mut(nx + 1).enumerate() {
-            let (below, above) = (&v[j * nx..(j + 1) * nx], &v[(j + 1) * nx..(j + 2) * nx]);
-            let own = &u[j * (nx + 1)..(j + 1) * (nx + 1)];
-            for (i, p) in row.iter_mut().enumerate() {
-                let (l, r) = (i.saturating_sub(1), i.min(nx - 1));
-                *p = (own[i], 0.25 * (below[l] + below[r] + above[l] + above[r]));
-            }
-            let y = j as u32 as f32 + 0.5;
-            d.trace(c, u, v, (0.0, y), &mut row);
-            for (out, &(x, y)) in out.iter_mut().zip(&row) {
-                *out = d.u(own_u, x, y);
-            }
-        }
-        let row = &mut row[..nx];
-        for (j, out) in self.scratch_v.chunks_exact_mut(nx).enumerate().skip(1) {
-            let (low, high) = (j - 1, j.min(ny - 1));
-            let below = &u[low * (nx + 1)..(low + 1) * (nx + 1)];
-            let above = &u[high * (nx + 1)..(high + 1) * (nx + 1)];
-            let own = &v[j * nx..(j + 1) * nx];
-            for (i, p) in row.iter_mut().enumerate() {
-                *p = (
-                    0.25 * (below[i] + below[i + 1] + above[i] + above[i + 1]),
-                    own[i],
-                );
-            }
-            d.trace(c, u, v, (0.5, j as u32 as f32), row);
-            for (out, &(x, y)) in out.iter_mut().zip(&*row) {
-                *out = d.v(own_v, x, y);
-            }
-        }
-        let fields: [&[f32]; 4] = [&self.heat, &self.fuel, &self.soot, &self.thinned];
-        let [heat, fuel, soot, thinned] = &mut self.scratch;
-        for j in 0..ny {
+        let mut speed = vec![(0.0, 0.0); nx];
+        for (j, row) in self.departed.chunks_exact_mut(nx).enumerate() {
             let across = &u[j * (nx + 1)..(j + 1) * (nx + 1)];
             let (below, above) = (&v[j * nx..(j + 1) * nx], &v[(j + 1) * nx..(j + 2) * nx]);
             for (i, p) in row.iter_mut().enumerate() {
@@ -558,9 +530,36 @@ impl Sim {
                     0.5 * (below[i] + above[i]),
                 );
             }
-            d.trace(c, u, v, (0.5, j as u32 as f32 + 0.5), row);
-            for (i, &(x, y)) in row.iter().enumerate() {
-                let taps = d.cell(x, y);
+            d.trace(c, u, v, (0.5, j as u32 as f32 + 0.5), row, &mut speed);
+            for (i, p) in row.iter_mut().enumerate() {
+                *p = (p.0 - (i as u32 as f32 + 0.5), p.1 - (j as u32 as f32 + 0.5));
+            }
+        }
+        let departed = &self.departed;
+        for (j, out) in self.scratch_u.chunks_exact_mut(nx + 1).enumerate() {
+            let row = &departed[j * nx..(j + 1) * nx];
+            let y = j as u32 as f32 + 0.5;
+            for (i, out) in out.iter_mut().enumerate() {
+                let (l, r) = (row[i.saturating_sub(1)], row[i.min(nx - 1)]);
+                let x = i as u32 as f32;
+                *out = d.u(own_u, x + 0.5 * (l.0 + r.0), y + 0.5 * (l.1 + r.1));
+            }
+        }
+        for (j, out) in self.scratch_v.chunks_exact_mut(nx).enumerate().skip(1) {
+            let below = &departed[(j - 1) * nx..j * nx];
+            let above = &departed[j.min(ny - 1) * nx..(j.min(ny - 1) + 1) * nx];
+            let y = j as u32 as f32;
+            for (i, (out, (b, a))) in out.iter_mut().zip(below.iter().zip(above)).enumerate() {
+                let x = i as u32 as f32 + 0.5;
+                *out = d.v(own_v, x + 0.5 * (b.0 + a.0), y + 0.5 * (b.1 + a.1));
+            }
+        }
+        let fields: [&[f32]; 4] = [&self.heat, &self.fuel, &self.soot, &self.thinned];
+        let [heat, fuel, soot, thinned] = &mut self.scratch;
+        for (j, row) in departed.chunks_exact(nx).enumerate() {
+            let y = j as u32 as f32 + 0.5;
+            for (i, &(dx, dy)) in row.iter().enumerate() {
+                let taps = d.cell(i as u32 as f32 + 0.5 + dx, y + dy);
                 let k = j * nx + i;
                 heat[k] = taps.of(fields[0]);
                 fuel[k] = taps.of(fields[1]);
@@ -917,21 +916,45 @@ impl Dims {
         Taps::new(x - 0.5, y - 0.5, self.nx, self.ny)
     }
 
-    /// Where the air at points of a row was one step ago: a second-order trace back
-    /// along the flow, by half a step at the velocity at the point, then a whole step
-    /// at the velocity found there. The points lie one cell apart from `(x, y)`, and
-    /// `row` holds the velocity at each on entry and where it traces back to on
-    /// return. `c` converts a velocity to cells per step. Each half runs over the
-    /// whole row before the next, so the points need not wait on each other.
-    fn trace(self, c: f32, u: &[f32], v: &[f32], (x, y): (f32, f32), row: &mut [(f32, f32)]) {
+    /// Where the air at points of a row was one step ago: two half steps back along the
+    /// flow, each by the midpoint rule, the second starting from the velocity the first
+    /// found at its midpoint. The points lie one cell apart from `(x, y)`, and `row`
+    /// holds the velocity at each on entry and where it traces back to on return.
+    /// `c` converts a velocity to cells per step, and `speed` holds a row's velocities
+    /// between the halves. Each stage runs over the whole row before the next, so the
+    /// points need not wait on each other.
+    ///
+    /// In the flames the gas moves several cells a step, and its speed changes across a
+    /// few. One midpoint step over the whole step then lands off the path, and the
+    /// velocity carried along the edges of the flames picks up errors cell by cell, which
+    /// roll up into chains of small eddies about a step's travel apart: beads up the
+    /// flames.
+    fn trace(
+        self,
+        c: f32,
+        u: &[f32],
+        v: &[f32],
+        (x, y): (f32, f32),
+        row: &mut [(f32, f32)],
+        speed: &mut [(f32, f32)],
+    ) {
         // Small counts convert to floats in one instruction through u32.
         let at = |i: usize| x + i as u32 as f32;
+        let (half, quarter) = (0.5 * c, 0.25 * c);
         for (i, p) in row.iter_mut().enumerate() {
-            *p = (at(i) - 0.5 * c * p.0, y - 0.5 * c * p.1);
+            *p = (at(i) - quarter * p.0, y - quarter * p.1);
         }
-        for (i, p) in row.iter_mut().enumerate() {
+        for (i, (p, s)) in row.iter_mut().zip(speed.iter_mut()).enumerate() {
             let (mx, my) = *p;
-            *p = (at(i) - c * self.u(u, mx, my), y - c * self.v(v, mx, my));
+            *s = (self.u(u, mx, my), self.v(v, mx, my));
+            *p = (at(i) - half * s.0, y - half * s.1);
+        }
+        for (p, s) in row.iter_mut().zip(speed.iter()) {
+            let (mx, my) = (p.0 - quarter * s.0, p.1 - quarter * s.1);
+            *p = (
+                p.0 - half * self.u(u, mx, my),
+                p.1 - half * self.v(v, mx, my),
+            );
         }
     }
 }
