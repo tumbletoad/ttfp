@@ -10,6 +10,7 @@ mod noise;
 mod pressure;
 mod render;
 mod scene;
+mod side;
 mod sim;
 mod sparks;
 mod spectrum;
@@ -22,6 +23,7 @@ use life::Life;
 use noise::Rng;
 use render::Renderer;
 use scene::{Scene, Source, Surface};
+use side::Sides;
 use sim::{DT, Sim};
 use sparks::Sparks;
 
@@ -83,6 +85,8 @@ pub struct Fire {
     handover: f32,
     fuel: Vec<Source>,
     sim: Sim,
+    /// The fire seen from the side, stretch by stretch, which puffs it.
+    sides: Sides,
     sparks: Sparks,
     renderer: Renderer,
     /// How restless the air was at the last step, which the embers breathe with.
@@ -132,6 +136,7 @@ impl Fire {
             handover: 1.0,
             fuel: Vec::new(),
             sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32, chimney),
+            sides: Sides::new(),
             sparks: Sparks::new(rng.next_u64()),
             renderer: Renderer::new(),
             unrest: 0.0,
@@ -277,7 +282,9 @@ impl Fire {
                 .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
-            self.life.fill_pinches(&mut self.sim, t);
+            let (w, h) = self.scene.size();
+            let seen = 0.5 * w as f32 * VIEW_HEIGHT / h as f32;
+            self.sides.step(&mut self.sim, &self.fuel, seen);
             self.sim.step(&weather);
             self.sparks.step(&self.sim, &self.fuel, params.sparks);
             if !self.fading.is_empty() {
