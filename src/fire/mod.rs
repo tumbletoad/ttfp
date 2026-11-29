@@ -767,6 +767,58 @@ mod tests {
         assert!(windows.iter().flatten().any(|&l| l), "no flame ever rose");
     }
 
+    /// Fuel the flames of a fresh fire of `seed` burn per meter of the bed in sight,
+    /// m³/s, in a frame of `size` pixels, on average over `seconds` after it has
+    /// opened.
+    fn burnt_per_meter(seed: u64, size: (usize, usize), params: &Params, seconds: usize) -> f32 {
+        let (width, height) = size;
+        let mut fire = Fire::new(seed);
+        fire.render(&mut Frame::new(width, height));
+        for _ in 0..30 * (OPENING as usize + 1) {
+            fire.step(1.0 / 30.0, params);
+        }
+        let mut burnt = 0.0;
+        for _ in 0..10 * seconds {
+            fire.step(0.1, params);
+            burnt += fire.fuel_burnt();
+        }
+        let half = 0.5 * width as f32 * VIEW_HEIGHT / height as f32;
+        let reach = fire.reach();
+        let bed = scene::burning_length(reach) - scene::burning_length(reach - half);
+        burnt / (10 * seconds) as f32 / bed
+    }
+
+    /// A meter of bed burns alike at every spread: a compact bed and a bed across the
+    /// whole frame burn about the same fuel per meter, so they release about the same
+    /// heat. A compact bed draws in more air at its ends, so it may burn a little less.
+    #[test]
+    fn a_meter_of_bed_burns_alike_at_every_spread() {
+        let at = |spread| Params {
+            spread,
+            ..Params::default()
+        };
+        let beds: Vec<(f32, f32)> = std::thread::scope(|s| {
+            let burning: Vec<_> = [1, 2, 3]
+                .map(|seed| {
+                    s.spawn(move || {
+                        let compact = burnt_per_meter(seed, (96, 64), &at(0.0), 6);
+                        let full = burnt_per_meter(seed, (96, 64), &at(1.0), 6);
+                        (compact, full)
+                    })
+                })
+                .into_iter()
+                .collect();
+            burning.into_iter().map(|b| b.join().unwrap()).collect()
+        });
+        let compact = beds.iter().map(|b| b.0).sum::<f32>();
+        let full = beds.iter().map(|b| b.1).sum::<f32>();
+        let ratio = compact / full;
+        assert!(
+            (0.75..=1.25).contains(&ratio),
+            "a compact bed burns {ratio} of the fuel per meter of a full one: {beds:?}"
+        );
+    }
+
     /// From a tenth up the wood flames, and a flame always shows.
     #[test]
     fn a_tenth_flames_all_the_time() {
