@@ -23,7 +23,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2l. Settings | done | #20 |
 | 2m. Meter | not started | |
 | 3a. Look review | done | #9 |
-| 3b. Performance | not started | |
+| 3b. Performance | in progress | #21 |
 | 3c. Terminal coverage | not started | |
 | 3d. Benchmark | done | #18 |
 | 3e. Puffing from the flow | not started | |
