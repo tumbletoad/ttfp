@@ -250,7 +250,8 @@ export class Renderer {
     // Each light's Gaussian runs where it spans at least two and a half texels.
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / (h * 2.5))), 1), levels);
     const wanted = [NEAR, ...FAR].map(levelFor);
-    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], nx, ny, Math.max(...wanted), this.pipes.luminance);
+    // The first level's groups come from `pyramidFirst`, one for each of the last two steps.
+    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], nx, ny, Math.max(...wanted), this.pipes.halve);
     this.pyramid = pyramid;
     this.pyramidGroups = groups;
     this.pyramidFirst = this.flames.map((f) =>

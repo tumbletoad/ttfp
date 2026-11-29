@@ -5,6 +5,7 @@
 import { Fire } from './fire';
 import { Kernels } from './grid';
 import { type Params, defaults } from './life';
+import { Meter } from './meter';
 import { Renderer, type PassDescriptors } from './render';
 import { type Key, seedOf } from './rng';
 import { sootTable } from './spectrum';
@@ -31,10 +32,19 @@ const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const hint = document.getElementById('hint') as HTMLDivElement;
 const panel = document.getElementById('panel') as HTMLFormElement;
 
+type Fps = '60' | 'uncapped';
+type Quality = 'auto' | 'high' | 'medium' | 'low';
+
 interface Stored {
   params?: Partial<Params>;
   level?: number;
+  fps?: Fps;
+  quality?: Quality;
+  meter?: boolean;
 }
+
+/** The level each fixed quality keeps. Auto lets the governor choose. */
+const QUALITY_LEVEL: Record<Exclude<Quality, 'auto'>, number> = { high: 0, medium: 2, low: 4 };
 
 function load(): Stored {
   try {
@@ -79,7 +89,7 @@ async function start(): Promise<void> {
     fail('WebGPU found no graphics adapter.');
     return;
   }
-  const timed = adapter.features.has('timestamp-query') && (query.has('timing') || __DEV__);
+  const timed = adapter.features.has('timestamp-query');
   const device = await adapter.requestDevice({
     requiredFeatures: timed ? ['timestamp-query'] : [],
     requiredLimits: {
@@ -94,9 +104,12 @@ async function start(): Promise<void> {
     if (q !== null && Number.isFinite(Number(q))) params[k] = clamp01(Number(q));
   }
   let level = Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1);
+  let fps: Fps = stored.fps ?? '60';
+  let quality: Quality = stored.quality ?? 'auto';
+  if (quality !== 'auto') level = QUALITY_LEVEL[quality];
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
-  const governed = pinnedRows === undefined && pinnedScale === undefined && !query.has('still');
+  const governed = (): boolean => pinnedRows === undefined && pinnedScale === undefined && !query.has('still') && quality === 'auto';
   // A cap on the GPU's milliseconds per frame, below what the display's rate allows,
   // to keep a laptop cool: the quality steps down until the fire fits it.
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
@@ -108,6 +121,13 @@ async function start(): Promise<void> {
   context.configure({ device, format, alphaMode: 'opaque' });
   const kernels = new Kernels(device);
   const timing = timed ? new Timing(device) : undefined;
+  const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
+  const timeAlways = query.has('timing') || __DEV__;
+  const showMeter = (on: boolean): void => {
+    meter.show(on);
+    if (timing) timing.enabled = on || timeAlways;
+  };
+  showMeter(stored.meter ?? false);
 
   // Pass descriptors made once, so a frame allocates nothing for them.
   const compute = new Map<Label, GPUComputePassDescriptor>();
@@ -206,17 +226,34 @@ async function start(): Promise<void> {
   panel.addEventListener('transitionend', () => {
     if (!panel.classList.contains('on')) panel.hidden = true;
   });
+  const field = <T extends HTMLElement>(name: string): T => panel.elements.namedItem(name) as T;
   const syncPanel = (): void => {
-    for (const k of KNOBS) {
-      const input = panel.elements.namedItem(k) as HTMLInputElement | null;
-      if (input) input.value = String(params[k]);
-    }
+    for (const k of KNOBS) field<HTMLInputElement>(k).value = String(params[k]);
+    field<HTMLSelectElement>('fps').value = fps;
+    field<HTMLSelectElement>('quality').value = quality;
+    field<HTMLInputElement>('meter').checked = meter.shown;
   };
   panel.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
     if ((KNOBS as readonly string[]).includes(t.name)) {
       params[t.name as Knob] = clamp01(Number(t.value));
       remember();
+    }
+  });
+  panel.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement & HTMLSelectElement;
+    if (t.name === 'fps') {
+      fps = t.value as Fps;
+      save({ ...load(), fps });
+    } else if (t.name === 'quality') {
+      quality = t.value as Quality;
+      if (quality !== 'auto') level = QUALITY_LEVEL[quality];
+      save({ ...load(), quality, level });
+      const [nw, nh] = size();
+      apply(nw, nh, rowsNow());
+    } else if (t.name === 'meter') {
+      showMeter(t.checked);
+      save({ ...load(), meter: t.checked });
     }
   });
   panel.addEventListener('submit', (e) => {
@@ -244,6 +281,10 @@ async function start(): Promise<void> {
       change(k[0], k[1]);
     } else if (e.key === 'r' || e.key === 'R') {
       relight();
+    } else if (e.key === 'm' || e.key === 'M') {
+      showMeter(!meter.shown);
+      save({ ...load(), meter: meter.shown });
+      syncPanel();
     } else if (e.key === '?' || e.key === 'h' || e.key === 'H') {
       togglePanel();
     } else if (e.key === 'Escape') {
@@ -296,7 +337,7 @@ async function start(): Promise<void> {
     frames = 0;
     shortest = Infinity;
     window0 = now;
-    if (!governed || fire.age < 1) return;
+    if (!governed() || fire.age < 1) return;
     const gpu = timing?.recent();
     const allowed = budget ?? 0.85 * (1000 / display);
     const behind = rate < 0.9 * display || (gpu !== undefined && gpu > allowed);
@@ -316,9 +357,32 @@ async function start(): Promise<void> {
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
+  // The display's own rate, from the shortest of the last vsyncs, and the frames it
+  // skips to hold 60 at an even cadence: every second one at 120 Hz.
+  const vsyncs = new Float32Array(30);
+  let vsync = 0;
+  let previous = performance.now();
+  let tick = 0;
+  // What the meter shows: frames a second, and this side's milliseconds per frame.
+  let meterAt = performance.now() + 250;
+  let meterFrames = 0;
+  let meterStart = performance.now();
+  let cpu = 0;
 
   const frame = (now: number): void => {
     if (lost) return;
+    vsyncs[vsync++ % vsyncs.length] = now - previous;
+    previous = now;
+    if (fps === '60' && running) {
+      let shortest = Infinity;
+      for (const v of vsyncs) if (v > 0) shortest = Math.min(shortest, v);
+      const every = Math.max(1, Math.round(1000 / shortest / 60));
+      if (tick++ % every !== 0) {
+        requestAnimationFrame(frame);
+        return;
+      }
+    }
+    const t0 = performance.now();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
     if (pendingSize && now >= resizeAt) {
@@ -328,6 +392,16 @@ async function start(): Promise<void> {
     }
     if (running) fire.advance(dt, params, stepPasses, MOST_STEPS);
     draw();
+    cpu += 0.1 * (performance.now() - t0 - cpu);
+    meterFrames++;
+    if (meter.shown && now > meterAt) {
+      meter.draw((meterFrames * 1000) / (now - meterStart), cpu, timing?.recent());
+      meterAt = now + 250;
+      if (now - meterStart > 1000) {
+        meterStart = now;
+        meterFrames = 0;
+      }
+    }
     if (timing && now > reportAt) {
       reportAt = now + 1000;
       timing.report();

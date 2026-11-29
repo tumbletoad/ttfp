@@ -16,6 +16,10 @@ body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
 #panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(20rem, 86vw); padding: 1.2rem 1.4rem 1rem; box-sizing: border-box; background: rgba(14, 7, 4, .82); border: .55rem solid #4a2416; border-radius: .3rem; box-shadow: inset 0 0 0 1px #7a3c22, 0 0 2rem #000; opacity: 0; transition: opacity .6s; }
 #panel.on { opacity: 1; transition: opacity .2s; }
 #panel label { display: grid; grid-template-columns: 5.5rem 1fr; align-items: center; margin: .35rem 0; }
+#panel select { background: #1e0e08; border: 1px solid #7a3c22; border-radius: .2rem; padding: .15rem; }
+#panel input[type=checkbox] { justify-self: start; accent-color: #d9762b; }
+#panel hr { border: 0; border-top: 1px solid #4a2416; margin: .7rem 0; }
+#meter { position: fixed; left: 0; top: 0; pointer-events: none; }
 #panel input[type=range] { width: 100%; accent-color: #d9762b; }
 #panel button { margin-top: .8rem; width: 100%; padding: .45rem; background: #3a1c10; border: 1px solid #7a3c22; border-radius: .2rem; cursor: pointer; }
 #panel p { margin: .7rem 0 0; font-size: 12px; opacity: .6; }
@@ -26,6 +30,7 @@ body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
 </head>
 <body>
 <canvas></canvas>
+<canvas id="meter" hidden></canvas>
 <div id="hint"></div>
 <form id="panel" hidden>
 <label>Intensity <input type="range" name="intensity" min="0" max="1" step="0.05"></label>
@@ -34,7 +39,11 @@ body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
 <label>Chimney <input type="range" name="chimney" min="0" max="1" step="0.05"></label>
 <label>Sparks <input type="range" name="sparks" min="0" max="1" step="0.05"></label>
 <button>Light a fresh fire</button>
-<p>Keys: arrows, w W, c C, s S, r for a fresh fire, ? for this panel.</p>
+<hr>
+<label>Frame rate <select name="fps"><option value="60">60</option><option value="uncapped">As the display</option></select></label>
+<label>Quality <select name="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+<label>Meter <input type="checkbox" name="meter"></label>
+<p>Keys: arrows, w W, c C, s S, r for a fresh fire, m for the meter, ? for this panel.</p>
 </form>
 <div id="message" hidden>
 <h1>This fireplace needs WebGPU</h1>

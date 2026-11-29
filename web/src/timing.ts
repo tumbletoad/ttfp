@@ -46,9 +46,12 @@ export class Timing {
     }
   }
 
+  /** Whether passes are timed now: for the meter, or when asked for. */
+  enabled = true;
+
   /** The timestamp writes for the next pass, or none once the frame's slots are used. */
   pass(label: Label): GPUComputePassTimestampWrites | undefined {
-    if (this.used >= SLOTS / 2) return undefined;
+    if (!this.enabled || this.used >= SLOTS / 2) return undefined;
     this.current.push(label);
     return this.writes[this.used++];
   }
