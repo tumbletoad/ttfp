@@ -14,25 +14,13 @@ const RELEASE: f32 = 36.0;
 /// given per meter of bed, so the flames stand as tall over any layout of the wood and
 /// at any width, and the wood only decides where the gas comes off.
 const VENTS: f32 = 0.01;
-/// Share of that gas the wood still gives off at intensity 0, where it smoulders.
+/// Share of that gas flaming wood still gives off at intensity 0.
 const IDLE_RELEASE: f32 = 0.12;
-/// Gas that comes off too slowly holds no flame: it leaves unburnt with the smoke.
-/// A flame holds on the stretch of wood that gives off the most gas, and on the
-/// stretches that give off nearly as much: at least e to the minus how strongly the
-/// fire flames, as a share of the most. The fire's heat sets that. It is this much at
-/// intensity 0 and climbs by this much for each unit of intensity, so from about 0.5
-/// on the fire flames on all but a trace of its gas. Where the fire smoulders, its
-/// flaming rises now and then, for the whole fire at once, to this many times how far
-/// a slow noise passes this level. The noise changes over about this many seconds.
-/// So smouldering wood flames now and then, for a moment and mostly in one place,
-/// however wide the bed. Over this much flaming a stretch's flame grows from nothing
-/// to its full gas.
-const FLAMING: f32 = -0.6;
-const FLAMING_RISE: f32 = 12.0;
-const FLARE_SWING: f32 = 3.0;
-const FLARE_FROM: f32 = 0.3;
-const FLARE_LIFE: f64 = 2.0;
-const FLAME_RAMP: f32 = 1.0;
+/// Flames heat the wood they rise from, so wood that only smoulders gives off far less
+/// gas than wood that flames: at intensity 0 this share. Its gas grows by a steady
+/// factor per step of intensity up to all of it at this intensity, where it flames.
+const SMOULDERING: f32 = 0.1;
+const FLAMING_FROM: f32 = 0.1;
 /// How fast the embers bring the gas above them to their temperature, per second.
 const EMBER_RATE: f32 = 12.0;
 /// A vent opens as the wood's noise plus this bias climbs from 0 to the ramp. A higher
@@ -101,15 +89,12 @@ pub(crate) struct Life {
     shear: Noise,
     eddies: Noise,
     pinches: Noise,
-    flares: Noise,
 }
 
 /// What the slow processes ask of the simulation for one step.
 pub(crate) struct Weather {
     /// Gas a fully open vent releases now.
     pub(crate) release: f32,
-    /// How strongly the fire flames now, see `FLAMING`.
-    pub(crate) flaming: f32,
     /// Sideways speed of the room's air at the floor and at the top, m/s.
     pub(crate) wind: [f32; 2],
     /// How restless the air is now, around 1 at full draft.
@@ -140,7 +125,6 @@ impl Life {
             shear,
             eddies,
             pinches: eddies.derived(1),
-            flares: supply.derived(1),
         }
     }
 
@@ -148,13 +132,13 @@ impl Life {
         let intensity = params.intensity.clamp(0.0, 1.0);
         let draft = params.draft.clamp(0.0, 1.0);
         let supply = (SUPPLY_SPREAD * self.supply.fbm(t / SUPPLY_LIFE, 3)).exp();
+        let flaming = IDLE_RELEASE + (1.0 - IDLE_RELEASE) * intensity;
+        let smouldering = SMOULDERING.powf((1.0 - intensity / FLAMING_FROM).max(0.0));
         let unrest = STILL_AIR + draft * (1.0 + 0.5 * self.unrest.fbm(t / UNREST_LIFE, 2));
         let gust = self.gust.fbm(t / GUST_LIFE, 3);
         let shear = self.shear.fbm(t / (1.7 * GUST_LIFE), 2);
-        let flare = self.flares.fbm(t / FLARE_LIFE, 2);
         Weather {
-            release: RELEASE * (IDLE_RELEASE + (1.0 - IDLE_RELEASE) * intensity) * supply,
-            flaming: (FLAMING + FLAMING_RISE * intensity).max(FLARE_SWING * (flare - FLARE_FROM)),
+            release: RELEASE * flaming * smouldering * supply,
             wind: [
                 unrest * WIND * (gust - 0.3 * shear),
                 unrest * WIND * (gust + shear),
@@ -215,18 +199,17 @@ impl Life {
     /// `sources` names, and the embers' heat, as far as `reach` from the middle.
     /// The whole fire heats the wood, so the gas of all the sources together follows
     /// `release` and the length of bed that burns, and only its share among them
-    /// wanders. Of that gas, only what comes off fast enough to hold a flame as the
-    /// fire flames now, `flaming`, enters the flow.
+    /// wanders.
     pub(crate) fn fill_sources(
         &self,
         sim: &mut Sim,
         sources: &[Source],
         t: f64,
-        weather: &Weather,
+        release: f32,
         reach: f32,
     ) {
         let drift = 1.5 * f64::from(self.drift.fbm(t / (4.0 * VENT_LIFE), 2));
-        let (mut shares, mut whole, mut most) = (0.0, 0.0, 0.0f32);
+        let (mut shares, mut whole) = (0.0, 0.0);
         for s in sources {
             let lit = burning(s.x, reach);
             let x = f64::from(s.x + VENT_SLANT * s.y);
@@ -239,21 +222,14 @@ impl Life {
             sim.embers[s.cell] = lit * EMBER_RATE * s.heat;
             shares += share;
             whole += lit * s.gas;
-            most = most.max(share);
         }
         // The fire may burn on past the grid, where it feeds no source.
         let half = 0.5 * sim.nx as f32 * sim.h;
         let length = burning_length(reach) - burning_length(reach - half);
         let vents = VENTS * length / (sim.h * sim.h);
-        let scale = weather.release * vents / shares.max(whole / MOST_GATHERED).max(1e-9);
+        let scale = release * vents / shares.max(whole / MOST_GATHERED).max(1e-9);
         for s in sources {
-            let share = sim.release[s.cell];
-            let flames = if share > 0.0 {
-                smooth_edge(((share / most).ln() + weather.flaming) / FLAME_RAMP)
-            } else {
-                0.0
-            };
-            sim.release[s.cell] = share * scale * flames;
+            sim.release[s.cell] *= scale;
         }
     }
 }

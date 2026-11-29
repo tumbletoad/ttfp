@@ -44,9 +44,10 @@ Files are named after the settings, for example
 render, without file writing, goes to stdout, and so do measurements of the fire
 over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far
-the flames lean toward the middle, how often a flame shows and how long the
-fire goes without one, the fuel the flames burn and their light, the speed and
-temperature of the gas on the centreline, and how many sparks are in the air.
+the flames lean toward the middle, how often a flame shows anywhere in the frame
+and how long the frame goes without one, the fuel the flames in the frame burn
+and their light, the speed and temperature of the gas on the centreline, and how
+many sparks are in the air.
 Measure over 20 s or more, for example --frames 2 --every 20.
 ";
 
@@ -113,7 +114,8 @@ fn run(o: &Options) -> io::Result<()> {
     let mut ending = Fire::new(o.seed);
     ending.render(&mut Frame::new(o.width, o.height));
     ending.step(OPENING, &params);
-    let mut meter = Meter::new(reach.max(ending.extent().0), bed);
+    let half = 0.5 * o.width as f32 * VIEW_HEIGHT / o.height as f32;
+    let mut meter = Meter::new(reach.max(ending.extent().0), bed, half);
     for n in 0..steps {
         let start = Instant::now();
         fire.step(FRAME_SECONDS, &params);
@@ -167,8 +169,11 @@ fn report(times: &[Duration], width: usize, height: usize) {
 
 /// Spacing of the points where the meter samples the gas, meters.
 const PROBE: f32 = 0.01;
-/// Flame shows where its light is at least this: a dim red on the screen.
+/// Flame shows where its light is at least this: a dim red on the screen. A flame is
+/// in sight where at least this many points show flame: a lick 1 cm wide and 3 cm
+/// tall, not a speck of glowing soot.
 const LUMINOUS: f32 = 0.05;
+const FLAME_AREA: usize = 3;
 /// The fire is cut into this many bands to find which part burns tallest, and into
 /// bands about this wide, meters, to follow single tongues.
 const LEAD_BANDS: usize = 16;
@@ -219,10 +224,15 @@ struct Meter {
     sparks: Vec<usize>,
     /// The fuel the flames in the frame burn, each frame, m³/s.
     burnt: Vec<f32>,
+    /// Half the frame's width, meters, and for each frame whether a flame shows
+    /// anywhere in it above the bed, and the light of all those flames.
+    half: f32,
+    seen: Vec<bool>,
+    glow: Vec<f32>,
 }
 
 impl Meter {
-    fn new(reach: f32, bed: Range<f32>) -> Self {
+    fn new(reach: f32, bed: Range<f32>, half: f32) -> Self {
         let cols = ((2.0 * reach / PROBE) as usize).max(1);
         let rows = (((VIEW_HEIGHT - bed.end) / PROBE) as usize).max(1);
         Self {
@@ -243,6 +253,9 @@ impl Meter {
             lean: [[0.0; 2]; 2],
             sparks: Vec::new(),
             burnt: Vec::new(),
+            half,
+            seen: Vec::new(),
+            glow: Vec::new(),
         }
     }
 
@@ -296,6 +309,20 @@ impl Meter {
             light += shine;
         }
         self.light.push(light);
+
+        // Flames lean and drift past the bed, so whether one shows is looked for
+        // across the whole frame.
+        let (mut seen, mut glow) = (0, 0.0);
+        for i in 0..(2.0 * self.half / PROBE) as usize {
+            let x = -self.half + (i as f32 + 0.5) * PROBE;
+            for j in 0..self.rows {
+                let light = fire.gas(x, self.bed.end + (j as f32 + 0.5) * PROBE).light;
+                seen += usize::from(light >= LUMINOUS);
+                glow += light;
+            }
+        }
+        self.seen.push(seen >= FLAME_AREA);
+        self.glow.push(glow);
         self.sparks.push(fire.sparks());
         self.burnt.push(fire.fuel_burnt());
         self.frames += 1;
@@ -518,13 +545,10 @@ impl Meter {
             self.sparks.iter().max().unwrap_or(&0),
         );
 
-        // Whether a flame shows anywhere, frame by frame: how often, how many flames
-        // rise into a frame without one, and how long the stretches without one last.
-        let lit: Vec<bool> = self
-            .areas
-            .chunks_exact(cols)
-            .map(|row| row.iter().any(|&a| a > 0))
-            .collect();
+        // Whether a flame shows anywhere in the frame, frame by frame: how often, how
+        // many flames rise into a frame without one, and how long the stretches
+        // without one last.
+        let lit = &self.seen;
         let shown = lit.iter().filter(|&&l| l).count();
         let rises = lit.windows(2).filter(|p| !p[0] && p[1]).count();
         let mut clear: Vec<f32> = lit
@@ -542,16 +566,18 @@ impl Meter {
             clear.get(clear.len() / 2).unwrap_or(&0.0),
             clear.last().unwrap_or(&0.0),
         );
-        // The fuel the flames burn, which the heat they release follows, and their
-        // light, as the area of display white that gives as much.
-        let (burnt, width) = (mean(&self.burnt), -2.0 * self.left);
-        let light = mean(&self.light) * PROBE * PROBE;
+        // The fuel the flames in the frame burn, which the heat they release follows,
+        // and their light, as the area of display white that gives as much, also per
+        // meter of the bed in sight.
+        let (frame, bed) = (2.0 * self.half, -2.0 * self.left);
+        let burnt = mean(&self.burnt);
+        let light = mean(&self.glow) * PROBE * PROBE;
         println!(
-            "  fuel burnt in the frame: {:.2} l/s, {:.2} l/s per meter of the {width:.2} m where the fire burns; flames' light {:.4} m² of display white, {:.4} m² per meter",
+            "  over the frame's {frame:.2} m: fuel burnt {:.2} l/s, flames' light {:.4} m² of display white; per meter of the {bed:.2} m of bed in sight: {:.2} l/s, {:.4} m²",
             1e3 * burnt,
-            1e3 * burnt / width,
             light,
-            light / width,
+            1e3 * burnt / bed,
+            light / bed,
         );
 
         println!("  centreline, the hottest column of the mean flow:");

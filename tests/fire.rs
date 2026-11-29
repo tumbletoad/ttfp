@@ -120,7 +120,7 @@ fn a_fresh_fire_opens_into_its_settings() {
     }
     for (k, pair) in light[..opened].windows(2).enumerate() {
         assert!(
-            pair[1] - pair[0] < 0.1 * steady,
+            pair[1] - pair[0] < 0.08 * steady,
             "frame {k}: a flash from {} to {}, steady {steady}",
             pair[0],
             pair[1]
