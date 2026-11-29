@@ -79,9 +79,10 @@ fn frames(seed: u64, count: usize) -> Vec<Frame> {
         .collect()
 }
 
-/// A fresh fire opens: it starts narrow and dim, catches from the middle of its bed
-/// outward and grows into its intensity, with no frame much brighter than the one
-/// before, and from the end of the opening on it burns as wide as its spread. As its
+/// A fresh fire opens: it starts narrow and dark and catches from the middle of its bed
+/// outward. The flames reach across most of the bed within two seconds, while the
+/// heat lags well behind, and across all of it by four. The heat builds to its setting
+/// by the end of the opening, with no frame much brighter than the one before. As its
 /// flames puff, a small fire's light swings by a few percent from frame to frame.
 #[test]
 fn a_fresh_fire_opens_into_its_settings() {
@@ -99,17 +100,23 @@ fn a_fresh_fire_opens_into_its_settings() {
         reach.push(fire.extent().0);
         light.push(brightness(&frame));
     }
-    let opened = (OPENING / FRAME).round() as usize;
+    let at = |seconds: f32| (seconds / FRAME).round() as usize;
     let mean = |l: &[f64]| l.iter().sum::<f64>() / l.len() as f64;
-    let (full, steady) = (reach[reach.len() - 1], mean(&light[opened..]));
-    let first = mean(&light[..30]);
+    let (full, steady) = (reach[reach.len() - 1], mean(&light[at(OPENING)..]));
     assert!(
         reach[0] < 0.5 * full,
         "starts {} m wide of {full}",
         reach[0]
     );
+    let first = mean(&light[..at(1.0)]);
     assert!(first < 0.2 * steady, "first second {first}, then {steady}");
-    for (k, pair) in reach[..=opened].windows(2).enumerate() {
+    let early = mean(&light[at(1.5)..at(2.5)]);
+    assert!(
+        reach[at(2.0)] > 0.8 * full && early < 0.3 * steady,
+        "at 2 s the fire burns {} m wide of {full} and shines {early} of {steady}",
+        reach[at(2.0)]
+    );
+    for (k, pair) in reach[..at(4.0)].windows(2).enumerate() {
         let grown = pair[1] - pair[0];
         assert!(
             (0.0..0.02 * full).contains(&grown),
@@ -118,7 +125,18 @@ fn a_fresh_fire_opens_into_its_settings() {
             pair[1]
         );
     }
-    for (k, pair) in light[..opened].windows(2).enumerate() {
+    assert!(
+        reach[at(4.0)..]
+            .iter()
+            .all(|r| (r - full).abs() < 1e-3 * full),
+        "the reach moves after four seconds"
+    );
+    let last = mean(&light[at(OPENING - 1.0)..at(OPENING)]);
+    assert!(
+        last > 0.6 * steady,
+        "the last second of the opening shines {last}, then {steady}"
+    );
+    for (k, pair) in light[..at(OPENING)].windows(2).enumerate() {
         assert!(
             pair[1] - pair[0] < 0.08 * steady,
             "frame {k}: a flash from {} to {}, steady {steady}",
@@ -126,12 +144,6 @@ fn a_fresh_fire_opens_into_its_settings() {
             pair[1]
         );
     }
-    assert!(
-        reach[opened..]
-            .iter()
-            .all(|r| (r - full).abs() < 1e-3 * full),
-        "the reach moves after the opening"
-    );
 }
 
 #[test]

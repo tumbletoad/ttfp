@@ -90,7 +90,7 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
         let now = Instant::now();
         match act(keys.drain(..), &mut controls, &mut fire, now, file) {
             Some(Press::Quit) => return Ok(()),
-            // A fresh fire's clock starts at the key, so it opens over the five seconds
+            // A fresh fire's clock starts at the key, so it opens over the seconds
             // that follow.
             Some(Press::Relight) => last = now,
             _ => {}
