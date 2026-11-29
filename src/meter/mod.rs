@@ -558,7 +558,9 @@ mod tests {
     /// still come about a tick apart.
     #[test]
     fn a_slow_read_skips_the_ticks_it_missed() {
-        let tick = Duration::from_millis(20);
+        // A tick well above the 15.6 ms timer step on Windows: a wake that comes late
+        // by a step shortens the next gap by as much, which must not read as a burst.
+        let tick = Duration::from_millis(100);
         let starts = Arc::new(Mutex::new(Vec::new()));
         let finished = Arc::new(Mutex::new(None));
         let (theirs, slow) = (starts.clone(), finished.clone());
@@ -567,7 +569,7 @@ mod tests {
                 let mut starts = theirs.lock().unwrap();
                 starts.push(Instant::now());
                 if starts.len() == 1 {
-                    std::thread::sleep(10 * tick);
+                    std::thread::sleep(5 * tick);
                     *slow.lock().unwrap() = Some(Instant::now());
                 }
                 Sample::WAITING
