@@ -34,14 +34,13 @@ fn font_drawn(
         return true;
     }
     let term = var("TERM").unwrap_or_default();
-    // A multiplexer draws nothing itself, and the terminal outside it is unknown.
-    if var("TMUX").is_some() || term.starts_with("screen") || term.starts_with("tmux") {
-        return true;
-    }
     // TERM is the innermost terminal's own, where the others may be left by a terminal
-    // it was started from, so a terminal that TERM names wins.
+    // it was started from, so a terminal that TERM names wins. A multiplexer passes
+    // sextants through, so inside tmux or screen the terminal outside it decides, as far
+    // as the variables it left behind tell.
     match term.as_str() {
-        "linux" => return true,
+        "linux" | "st" | "rxvt-unicode" => return true,
+        t if t.starts_with("st-") || t.starts_with("rxvt") => return true,
         "xterm-kitty" | "foot" | "foot-extra" | "xterm-ghostty" | "alacritty" => return false,
         _ => {}
     }
@@ -165,6 +164,8 @@ mod tests {
             (&[("TERM", "xterm-ghostty")], Sextant),
             (&[("TERM", "alacritty")], Sextant),
             (&[("TERM", "linux")], Half),
+            (&[("TERM", "st-256color")], Half),
+            (&[("TERM", "rxvt-unicode-256color")], Half),
             (&[("VTE_VERSION", "7800")], Sextant),
             (&[("VTE_VERSION", "6003")], Sextant),
             (&[("VTE_VERSION", "5202")], Half),
@@ -290,26 +291,41 @@ mod tests {
         }
     }
 
-    /// Inside tmux or screen the outer terminal is unknown, whatever it left behind.
+    /// A multiplexer passes sextants through, so inside tmux or screen the terminal
+    /// outside it decides, by the variables it left behind, and a terminal started inside
+    /// one names itself.
     #[test]
-    fn a_multiplexer_gets_the_half_block() {
-        for env in [
-            &[
-                ("TMUX", "/tmp/tmux-1000/default,1,0"),
-                ("WT_SESSION", "f00d"),
-            ][..],
-            &[
-                ("TERM_PROGRAM", "tmux"),
-                ("TERM", "tmux-256color"),
-                ("VTE_VERSION", "7800"),
-            ],
-            &[
-                ("TERM", "screen-256color"),
-                ("TERM_PROGRAM", "ghostty"),
-                ("TERM_PROGRAM_VERSION", "1.2.0"),
-            ],
+    fn a_multiplexer_leaves_it_to_the_terminal_outside() {
+        for (env, expected) in [
+            (
+                &[
+                    ("TMUX", "/tmp/tmux-1000/default,1,0"),
+                    ("TERM", "tmux-256color"),
+                ][..],
+                Sextant,
+            ),
+            (
+                &[
+                    ("TERM_PROGRAM", "tmux"),
+                    ("TERM", "tmux-256color"),
+                    ("VTE_VERSION", "5202"),
+                ],
+                Half,
+            ),
+            (
+                &[("TERM", "screen-256color"), ("KONSOLE_VERSION", "220400")],
+                Sextant,
+            ),
+            (
+                &[
+                    ("TMUX", "/tmp/tmux-1000/default,1,0"),
+                    ("TERM", "xterm-kitty"),
+                    ("VTE_VERSION", "5202"),
+                ],
+                Sextant,
+            ),
         ] {
-            assert_eq!(from_env(env), Half, "{env:?}");
+            assert_eq!(from_env(env), expected, "{env:?}");
         }
     }
 }
