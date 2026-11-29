@@ -30,7 +30,7 @@ TTFP draws the fire in sextants, block characters that split each cell into 2 by
 - iTerm2 3.6.7 or later
 - Alacritty 0.13.2 or later
 
-The fallback is the half block, 2 pixels to a cell, which every terminal draws. TTFP takes it by itself in VS Code, Apple Terminal, st, urxvt, the legacy Windows console and the Linux console, and in the terminals above when they are older than those versions. Inside tmux or screen the terminal outside decides, as far as TTFP can tell it. If the fire looks garbled in another terminal, run it with `--glyphs half` (`cargo run --release -- --glyphs half` from source), or set glyphs to half in the settings, which `?` opens. The settings are kept for the next run.
+The fallback is the half block, 2 pixels to a cell, which every terminal draws. TTFP takes it by itself in VS Code, Apple Terminal, st, urxvt, the legacy Windows console and the Linux console, and in the terminals above when they are older than those versions, except Alacritty, which names no version, so an Alacritty older than 0.13.2 needs `--glyphs half`. Inside tmux or screen the terminal outside decides, as far as TTFP can tell it. If the fire looks garbled in another terminal, run it with `--glyphs half` (`cargo run --release -- --glyphs half` from source), or set glyphs to half in the settings, which `?` opens. The settings are kept for the next run.
 
 ## License
 
