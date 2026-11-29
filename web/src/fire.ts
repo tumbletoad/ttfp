@@ -19,7 +19,13 @@ const CAUGHT = 4;
 const KINDLING = 3;
 const KINDLED = 8;
 const NARROWEST = 0.1;
-const DRAW = 0.5;
+/**
+ * Mean speed at which the chimney draws the gas up out of the picture, m/s: the
+ * terminal's 0.5 through a throat as wide as the hearth, and harder through a narrow
+ * one, which then gathers the flames toward the middle.
+ */
+const DRAW_WIDE = 0.5;
+const DRAW_NARROW = 1.0;
 const DRAFT_EASE = 60;
 const EDDY_REACH = 0.5;
 const STRETCH = DEPTH;
@@ -225,7 +231,9 @@ export class Fire {
   private lay(mode: number, chimney = this.chimney): void {
     const f = this.front;
     const sealFrom = Math.min(Math.ceil(this.scene.highest / f.h) + 2, f.ny);
-    f.writeLay(throat(f.nx, chimney), sealFrom, mode, (DRAW * f.nx) / (throat(f.nx, chimney)[1] - throat(f.nx, chimney)[0]));
+    const draw = DRAW_WIDE + (DRAW_NARROW - DRAW_WIDE) * (1 - chimney);
+    const [first, last] = throat(f.nx, chimney);
+    f.writeLay([first, last], sealFrom, mode, (draw * f.nx) / (last - first), draw);
   }
 
   /** Lays `scene` into the grid: its solid cells with mode 1, the sources of its wood with mode 2. */

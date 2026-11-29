@@ -17,7 +17,7 @@ fn emission(k: u32) -> vec4f {
 
 const RIM: i32 = 3;
 /** Share of a glowing surface's light the hearth sees from a cell of embers or char. */
-const EMBER_SHARE: f32 = 0.4;
+const EMBER_SHARE: f32 = 0.8;
 
 @group(0) @binding(4) var aux: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(5) var<storage, read_write> THERM: array<f32>;

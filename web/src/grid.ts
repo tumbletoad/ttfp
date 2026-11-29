@@ -325,12 +325,13 @@ export class Grid {
     this.k.device.queue.writeBuffer(this.stepUniform, 0, this.step);
   }
 
-  writeLay(throat: [number, number], sealFrom: number, mode: number, drawTop: number): void {
+  writeLay(throat: [number, number], sealFrom: number, mode: number, drawTop: number, draw: number): void {
     this.lay[0] = throat[0];
     this.lay[1] = throat[1];
     this.lay[2] = sealFrom;
     this.lay[3] = mode;
     this.layFloat[4] = drawTop;
+    this.layFloat[7] = draw;
     this.k.device.queue.writeBuffer(this.layUniform, 0, this.lay);
   }
 

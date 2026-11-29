@@ -4,7 +4,7 @@
 
 struct Lay {
   throat0: u32, throat1: u32, seal_from: u32, mode: u32,
-  draw_top: f32, slices: u32, first: i32, _p: u32,
+  draw_top: f32, slices: u32, first: i32, draw: f32,
 }
 
 @group(1) @binding(0) var<uniform> Y: Lay;
@@ -24,7 +24,6 @@ const SMOULDERING_AIR: f32 = 1.0;
 const EMBER_RATE: f32 = 12.0;
 const MOST_GATHERED: f32 = 20.0;
 const DEPTH: f32 = 0.25;
-const DRAW: f32 = 0.5;
 
 // The side views, as side.rs.
 const CELL: f32 = 0.0125;
@@ -507,7 +506,7 @@ fn draft_setup(@builtin(global_invocation_id) id: vec3u) {
   if (i > nx || j > ny) { return; }
   if (i < nx && j < ny) {
     let k = j * nx + i;
-    let scale = DRAW * f32(nx) / (G.h * F[G.scalars + INFLOW]);
+    let scale = Y.draw * f32(nx) / (G.h * F[G.scalars + INFLOW]);
     F[G.s0 + k] = F[G.air + k] * (1.0 - (f32(j) + 0.5) / f32(ny)) * scale;
   }
   if (j < ny) { F[G.du1 + j * (nx + 1u) + i] = 0.0; }

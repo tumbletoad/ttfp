@@ -36,6 +36,8 @@ const FLICKER: vec2f = vec2f(0.3, 0.8);
 const TURBULENCE: f32 = 0.3;
 const EDDY: f32 = 0.05;
 const PARTS: u32 = 2u;
+/** How hard the air pushes a tumbling flake sideways, per second, for each m/s of its speed. */
+const FLUTTER: f32 = 9.0;
 const TAU_S: f32 = 6.2831853;
 
 // Totals and running sums written by `totals` in fire.wgsl.
@@ -177,6 +179,13 @@ fn fly(s: u32) -> bool {
     let carried = relax * (1.0 - k2);
     at += goal * dt + (vel - goal) * carried;
     vel = goal + (vel - goal) * k2;
+    // A flake tumbles, and the air pushes it sideways one way and then the other as it
+    // turns: it flutters and its path curves. Larger flakes flutter more.
+    let speed = length(vel);
+    if (speed > 1e-3) {
+      let side = vec2f(-vel.y, vel.x) / speed;
+      vel += side * FLUTTER * speed * sin(2.0 * angle) * min(size / SIZE, 2.0) * dt;
+    }
 
     let oxygen = clamp(1.0 - heat / BURNT, 0.0, 1.0);
     let burning = burn_heat * char * oxygen;
