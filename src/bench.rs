@@ -11,7 +11,7 @@ use ttfp::frame::Frame;
 use ttfp::params::Params;
 use ttfp::term::{self, Encoder, Key, Terminal};
 
-use crate::controls::{self, Action};
+use crate::controls;
 
 pub const NAMES: [&str; 3] = ["quick", "standard", "heavy"];
 
@@ -143,7 +143,7 @@ impl Screen {
                         self.asked = None;
                     }
                     Key::Esc if self.asked.is_some_and(|at| at.elapsed() < REPLY_WAIT) => {}
-                    key if controls::action(key) == Some(Action::Quit) => return Ok(false),
+                    key if controls::quits(key) => return Ok(false),
                     _ => {}
                 }
             }
