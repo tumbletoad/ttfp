@@ -12,6 +12,7 @@ use ttfp::params::Params;
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use crate::controls;
+use crate::meter::{Meter, Mode};
 
 pub const NAMES: [&str; 3] = ["quick", "standard", "heavy"];
 
@@ -69,6 +70,8 @@ pub struct Options {
     /// No terminal: every frame is encoded and none is sent.
     pub headless: bool,
     pub report: Option<PathBuf>,
+    /// The meter drawn in every frame, and its readings taken, as in a normal run.
+    pub meter: Mode,
 }
 
 /// Runs the profile at the cap and then uncapped, gives the terminal back, and returns
@@ -91,7 +94,7 @@ pub fn run(options: &Options) -> io::Result<Option<String>> {
     };
     let mut runs = Vec::new();
     for cap in [Some(CAP), None] {
-        match measure(&mut screen, &options.profile, cap)? {
+        match measure(&mut screen, options, cap)? {
             Some(run) => runs.push(run),
             None => return Ok(None),
         }
@@ -198,8 +201,10 @@ impl Sample {
 }
 
 /// Burns a fresh fire through its opening, sends the warm-up frames, then measures the
-/// profile's frames. The stages and the pacing are those of a normal run.
-fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Result<Option<Run>> {
+/// profile's frames. The stages and the pacing are those of a normal run. The meter's
+/// drawing counts in the render.
+fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Result<Option<Run>> {
+    let profile = &options.profile;
     let params = &profile.params;
     let (columns, rows) = screen.size()?;
     let mut frame = Frame::new(columns, 2 * rows);
@@ -209,6 +214,7 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
         fire.step(FRAME_SECONDS, params);
     }
     let mut encoder = Encoder::new();
+    let mut meter = Meter::new(Instant::now());
     let mut bytes = Vec::new();
     let mut keys = Vec::new();
     let period = cap.map_or(Duration::ZERO, |fps| Duration::from_secs(1) / fps);
@@ -236,11 +242,13 @@ fn measure(screen: &mut Screen, profile: &Profile, cap: Option<u32>) -> io::Resu
         fire.step(FRAME_SECONDS, params);
         let stepped = Instant::now();
         fire.render(&mut frame);
+        meter.draw(options.meter, stepped, &mut frame);
         let rendered = Instant::now();
         bytes.clear();
         encoder.encode(&frame, None, &mut bytes);
         let encoded = Instant::now();
         let sent = screen.write(&bytes)?;
+        meter.sent(start, sent.unwrap_or(encoded));
         if n < WARM_FRAMES {
             before = sent;
         } else {
@@ -441,6 +449,7 @@ fn report(options: &Options, runs: &[Run]) -> String {
             "fire      seed {SEED}, intensity {}, spread {}, draft {}, chimney {}, sparks {}",
             p.intensity, p.spread, p.draft, p.chimney, p.sparks
         ),
+        format!("meter     {}", options.meter.name()),
         format!(
             "          {} frames a run, 1/30 s of fire each, after the {OPENING} s opening and {WARM_FRAMES} unmeasured frames",
             profile.frames
@@ -584,6 +593,7 @@ fn json(options: &Options, setup: &Setup, run: &Run, s: &Stats) -> String {
     field("wt_session", setup.wt_session.to_string());
     field("term", text(&setup.term));
     field("headless", options.headless.to_string());
+    field("meter", text(options.meter.name()));
     field("columns", run.cells.0.to_string());
     field("rows", run.cells.1.to_string());
     field("pixels_x", pixel(|p| p.0));
@@ -627,25 +637,25 @@ fn json(options: &Options, setup: &Setup, run: &Run, s: &Stats) -> String {
 
 /// The program's own processor time.
 #[derive(Clone, Copy)]
-struct Cpu {
+pub struct Cpu {
     user: Duration,
     system: Duration,
 }
 
 impl Cpu {
-    fn since(self, earlier: Cpu) -> Cpu {
+    pub fn since(self, earlier: Cpu) -> Cpu {
         Cpu {
             user: self.user.saturating_sub(earlier.user),
             system: self.system.saturating_sub(earlier.system),
         }
     }
 
-    fn total(self) -> Duration {
+    pub fn total(self) -> Duration {
         self.user + self.system
     }
 
     #[cfg(windows)]
-    fn now() -> Cpu {
+    pub fn now() -> Cpu {
         use windows_sys::Win32::Foundation::FILETIME;
         use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
         let zero = FILETIME {
@@ -674,7 +684,7 @@ impl Cpu {
     }
 
     #[cfg(unix)]
-    fn now() -> Cpu {
+    pub fn now() -> Cpu {
         let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
         unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) };
         let time = |t: libc::timeval| Duration::new(t.tv_sec as u64, t.tv_usec as u32 * 1000);
@@ -857,6 +867,7 @@ mod tests {
             },
             headless: true,
             report: None,
+            meter: Mode::Off,
         };
         let report = run(&options).unwrap().unwrap();
         let lines: Vec<&str> = report.lines().filter(|l| l.starts_with('{')).collect();

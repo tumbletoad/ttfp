@@ -9,11 +9,13 @@ use ttfp::frame::Frame;
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
+use meter::Meter;
 use settings::Settings;
 
 mod args;
 mod bench;
 mod controls;
+mod meter;
 mod panel;
 mod settings;
 
@@ -84,6 +86,7 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let mut frames = 0;
     let mut last = Instant::now();
     let mut next = last;
+    let mut meter = Meter::new(last);
 
     loop {
         terminal.wait(next, &mut keys)?;
@@ -112,10 +115,13 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
             frame.resize(columns, 2 * rows);
         }
         fire.render(&mut frame);
+        let mode = controls.settings.meter;
+        meter.draw(mode, now, &mut frame);
         bytes.clear();
-        let text = controls.overlay(now, &mut frame);
+        let text = controls.overlay(now, &mut frame, meter.why(mode).as_deref());
         encoder.encode(&frame, text.as_ref(), &mut bytes);
         terminal.write(&bytes)?;
+        meter.sent(now, Instant::now());
 
         frames += 1;
         if options.frames == Some(frames) {
@@ -263,7 +269,7 @@ mod tests {
                 now,
                 Some(file),
             );
-            controls.overlay(now, &mut frame);
+            controls.overlay(now, &mut frame, None);
         }
     }
 

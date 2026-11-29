@@ -1,5 +1,6 @@
-//! The settings a person keeps: the fire's five knobs and the frame rate cap, as flags
-//! give them, as the panel shows them, and as a file keeps them for the next run.
+//! The settings a person keeps: the fire's five knobs, the frame rate cap and the meter,
+//! as flags give them, as the panel shows them, and as a file keeps them for the next
+//! run.
 
 use std::ffi::OsString;
 use std::fs;
@@ -8,12 +9,15 @@ use std::path::{Path, PathBuf};
 
 use ttfp::params::Params;
 
+use crate::meter::Mode;
+
 /// Everything the panel changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub params: Params,
     /// The most frames per second, or `None` for no cap.
     pub fps: Option<u32>,
+    pub meter: Mode,
 }
 
 impl Default for Settings {
@@ -21,6 +25,7 @@ impl Default for Settings {
         Self {
             params: Params::default(),
             fps: Some(30),
+            meter: Mode::Off,
         }
     }
 }
@@ -62,16 +67,18 @@ impl Knob {
 pub enum Setting {
     Knob(Knob),
     Fps,
+    Meter,
 }
 
 /// Every setting, in the order of the panel's rows.
-pub const ALL: [Setting; 6] = [
+pub const ALL: [Setting; 7] = [
     Setting::Knob(Knob::Intensity),
     Setting::Knob(Knob::Spread),
     Setting::Knob(Knob::Draft),
     Setting::Knob(Knob::Chimney),
     Setting::Knob(Knob::Sparks),
     Setting::Fps,
+    Setting::Meter,
 ];
 
 /// The frame rate caps the panel steps through, from low to high. `None` is no cap.
@@ -92,6 +99,7 @@ impl Setting {
             Setting::Knob(Knob::Chimney) => "chimney",
             Setting::Knob(Knob::Sparks) => "sparks",
             Setting::Fps => "fps",
+            Setting::Meter => "meter",
         }
     }
 
@@ -116,6 +124,7 @@ impl Setting {
                     },
                 }
             }
+            Setting::Meter => settings.meter = Mode::named(text).ok_or("off, power or full")?,
         }
         Ok(())
     }
@@ -125,12 +134,13 @@ impl Setting {
         match self {
             Setting::Knob(knob) => tenths(knob.value(&settings.params)),
             Setting::Fps => settings.fps.map_or("none".into(), |n| n.to_string()),
+            Setting::Meter => settings.meter.name().into(),
         }
     }
 
     /// Moves this setting one step up or down: a knob onto the next tenth within 0 and
-    /// 1, the frame rate onto the next cap in `CAPS`. Returns whether the value moved,
-    /// which it does not at the end of its range.
+    /// 1, the frame rate onto the next cap in `CAPS`, the meter onto the next of its
+    /// modes. Returns whether the value moved, which it does not at the end of its range.
     pub fn step(self, settings: &mut Settings, up: bool) -> bool {
         match self {
             Setting::Knob(knob) => {
@@ -152,6 +162,21 @@ impl Setting {
                 match next {
                     Some(cap) => {
                         settings.fps = cap;
+                        true
+                    }
+                    None => false,
+                }
+            }
+            Setting::Meter => {
+                let at = Mode::ALL.iter().position(|&m| m == settings.meter);
+                let next = if up {
+                    at.map(|i| i + 1)
+                } else {
+                    at.and_then(|i| i.checked_sub(1))
+                };
+                match next.and_then(|i| Mode::ALL.get(i)) {
+                    Some(&mode) => {
+                        settings.meter = mode;
                         true
                     }
                     None => false,
@@ -383,6 +408,7 @@ mod tests {
             "fps = 30.5\n",
             "fps\n",
             "Intensity = 0.1\n",
+            "meter = on\nmeter = Full\nmeter = 1\n",
         ] {
             assert_eq!(load(&scratch.write(text)), Settings::default(), "{text:?}");
         }
@@ -412,6 +438,7 @@ mod tests {
                 ..Params::default()
             },
             fps: None,
+            meter: Mode::Full,
         };
         assert_eq!(load(&file), want);
     }

@@ -6,6 +6,7 @@ use std::ops::Range;
 use ttfp::frame::{Frame, Rgb};
 use ttfp::term::Text;
 
+use crate::meter::Mode;
 use crate::settings::{ALL, CAPS, Setting, Settings, rate, tenths};
 
 /// A line of text, one colored character per cell.
@@ -49,7 +50,7 @@ const LAYOUTS: [Layout; 6] = [
     },
     Layout {
         brick: (3, 6),
-        pad: (4, 2),
+        pad: (4, 1),
         gap: 1,
         keys: true,
     },
@@ -80,13 +81,20 @@ const LAYOUTS: [Layout; 6] = [
 ];
 
 /// Draws the panel for `settings` with the `chosen` one marked, at `alpha`: lays its
-/// bricks into `frame` and returns its text. The panel takes the roomiest layout that
-/// leaves a third of the window's rows to the fire. A window too small for any shows
-/// the chosen setting alone, or nothing.
-pub fn panel(frame: &mut Frame, settings: &Settings, chosen: Setting, alpha: f32) -> Option<Text> {
+/// bricks into `frame` and returns its text. `why` says, after the meter, why some of its
+/// readings show dashes. The panel takes the roomiest layout that leaves a third of the
+/// window's rows to the fire. A window too small for any shows the chosen setting alone,
+/// or nothing.
+pub fn panel(
+    frame: &mut Frame,
+    settings: &Settings,
+    chosen: Setting,
+    alpha: f32,
+    why: Option<&str>,
+) -> Option<Text> {
     let (columns, rows) = (frame.width(), frame.height() / 2);
     for layout in &LAYOUTS {
-        let lines = layout.lines(settings, chosen);
+        let lines = layout.lines(settings, chosen, why);
         let inside = (lines[0].len(), lines.len());
         let (bx, by) = (layout.brick.1, layout.brick.0);
         let outside = (inside.0 + 2 * bx, inside.1 + 2 * by);
@@ -112,7 +120,7 @@ pub fn panel(frame: &mut Frame, settings: &Settings, chosen: Setting, alpha: f32
 
 impl Layout {
     /// The lines inside the opening, padded to one width.
-    fn lines(&self, settings: &Settings, chosen: Setting) -> Vec<Line> {
+    fn lines(&self, settings: &Settings, chosen: Setting, why: Option<&str>) -> Vec<Line> {
         let mut body = Vec::new();
         for (i, setting) in ALL.into_iter().enumerate() {
             if i > 0 {
@@ -125,6 +133,9 @@ impl Layout {
             } else {
                 push(&mut line, "  ", MARK);
                 line.extend(row(setting, settings, SOFT));
+            }
+            if let Some(why) = why.filter(|_| setting == Setting::Meter) {
+                push(&mut line, &format!("   {why}"), DIM);
             }
             body.push(line);
         }
@@ -157,7 +168,8 @@ impl Layout {
 }
 
 /// A setting's name and value: for a knob a bar of ten tenths and the number, for the
-/// frame rate the caps with the one in use lit. The name is in `label`.
+/// frame rate the caps and for the meter its modes, with the one in use lit. The name is
+/// in `label`.
 pub fn row(setting: Setting, settings: &Settings, label: Rgb) -> Line {
     let mut line = Line::new();
     push(&mut line, &format!("{:<9}  ", setting.name()), label);
@@ -188,6 +200,13 @@ pub fn row(setting: Setting, settings: &Settings, label: Rgb) -> Line {
                     &cap.map_or("none".into(), |n| n.to_string()),
                     ink,
                 );
+            }
+        }
+        Setting::Meter => {
+            for (i, mode) in Mode::ALL.into_iter().enumerate() {
+                push(&mut line, if i > 0 { "  " } else { "" }, DIM);
+                let ink = if mode == settings.meter { INK } else { DIM };
+                push(&mut line, mode.name(), ink);
             }
         }
     }
@@ -402,7 +421,7 @@ mod tests {
     fn draw(columns: usize, rows: usize) -> Option<(Text, Vec<(usize, usize)>)> {
         let before = picture(columns, rows);
         let mut frame = before.clone();
-        let text = panel(&mut frame, &Settings::default(), ALL[0], 1.0);
+        let text = panel(&mut frame, &Settings::default(), ALL[0], 1.0, None);
         let changed: Vec<_> = (0..frame.pixels().len())
             .filter(|&i| frame.pixels()[i] != before.pixels()[i])
             .map(|i| (i % columns, i / columns / 2))
@@ -497,6 +516,7 @@ mod tests {
                 "chimney",
                 "sparks",
                 "fps",
+                "meter",
                 "close",
             ] {
                 assert!(shown.contains(word), "{word} in {columns}x{rows}:\n{shown}");

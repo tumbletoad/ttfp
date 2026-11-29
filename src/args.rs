@@ -4,6 +4,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::str::FromStr;
 
+use crate::meter::Mode;
 use crate::settings::{Setting, Settings};
 
 use crate::bench;
@@ -20,6 +21,9 @@ Options:
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.4)
   --fps N        the most frames per second, 1 to 240, or none (default 30)
+  --meter M      off, power, or full (default off): a red segment meter of the
+                 machine's power draw, or that with the frame rate and time
+                 and the processor and graphics load
   --seed N       repeat the fire of an earlier run (default: a new fire each run)
   --frames N     stop after N frames
   --bench P      time a fixed fire and print a report: a run at 30 frames per
@@ -76,6 +80,8 @@ pub fn parse(
         frames: None,
     };
     let (mut profile, mut headless, mut report) = (None, false, None);
+    // The meter as a flag sets it, which a benchmark takes too: not from the file.
+    let mut meter = Mode::Off;
     // The first flag that sets the fire or the run, which a benchmark fixes.
     let mut setting = None;
     let mut args = args.into_iter();
@@ -117,6 +123,9 @@ pub fn parse(
                 setting
                     .parse(&value, &mut options.settings)
                     .map_err(|range| format!("{arg} must be {range}, not '{value}'"))?;
+                if setting == Setting::Meter {
+                    meter = options.settings.meter;
+                }
             }
         }
     }
@@ -126,12 +135,13 @@ pub fn parse(
         }
         (None, _) => Ok(Command::Run(options)),
         (Some(_), Some(flag)) => Err(format!(
-            "--bench burns a fixed fire, so it takes only --headless and --report, not {flag}"
+            "--bench burns a fixed fire, so it takes only --headless, --report and --meter, not {flag}"
         )),
         (Some(profile), None) => Ok(Command::Bench(bench::Options {
             profile,
             headless,
             report,
+            meter,
         })),
     }
 }
@@ -178,6 +188,7 @@ mod tests {
                 ..Params::default()
             },
             fps: None,
+            meter: Mode::Power,
         };
         let args = ["--draft", "0.1", "--fps", "60"].map(OsString::from);
         let Ok(Command::Run(options)) = parse(args, kept) else {
@@ -189,8 +200,24 @@ mod tests {
                 ..kept.params
             },
             fps: Some(60),
+            meter: Mode::Power,
         };
         assert_eq!(options.settings, want);
+    }
+
+    #[test]
+    fn the_meter_flag_takes_its_three_modes() {
+        let meter = |args: &[&str]| match parse_str(args) {
+            Ok(Command::Run(options)) => options.settings.meter,
+            other => panic!("{args:?} gave {other:?}"),
+        };
+        assert_eq!(meter(&[]), Mode::Off, "off by default");
+        assert_eq!(meter(&["--meter", "off"]), Mode::Off);
+        assert_eq!(meter(&["--meter", "power"]), Mode::Power);
+        assert_eq!(meter(&["--meter", "full"]), Mode::Full);
+        for args in [&["--meter"][..], &["--meter", "on"], &["--meter", "Full"]] {
+            assert!(parse_str(args).is_err(), "{args:?} should be rejected");
+        }
     }
 
     #[test]
@@ -250,8 +277,26 @@ mod tests {
             profile: bench::profile("heavy").unwrap(),
             headless: true,
             report: Some(PathBuf::from("out.txt")),
+            meter: Mode::Off,
         };
         assert_eq!(got, Ok(Command::Bench(want)));
+        let kept = Settings {
+            meter: Mode::Power,
+            ..Settings::default()
+        };
+        let metered = parse(
+            ["--bench", "quick", "--meter", "full"].map(OsString::from),
+            kept,
+        );
+        assert!(
+            matches!(&metered, Ok(Command::Bench(o)) if o.meter == Mode::Full),
+            "{metered:?}"
+        );
+        let kept = parse(["--bench", "quick"].map(OsString::from), kept);
+        assert!(
+            matches!(&kept, Ok(Command::Bench(o)) if o.meter == Mode::Off),
+            "the file's meter stays out of a benchmark: {kept:?}"
+        );
         for args in [
             &["--bench"][..],
             &["--bench", "fast"],
@@ -285,6 +330,7 @@ mod tests {
             "--chimney",
             "--sparks",
             "--fps",
+            "--meter",
             "--seed",
             "--frames",
             "--bench",
