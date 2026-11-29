@@ -32,9 +32,13 @@ const MEMORY: f32 = 2.0;
 const SHARE: f32 = 0.3;
 /// Low over the bed the flame burns steadily: the puffing shows from half a depth above
 /// the bed and fully from one depth. Over the top quarter of a slice it fades, as the
-/// vortices break up there.
+/// vortices break up there, and it is gone at the slice's top, 1.8 depths up.
 const STEADY: f32 = 0.5 * DEPTH;
 const FULL: f32 = DEPTH;
+/// A slice whose stretch gives off no gas burns out. Once no part of it is this many
+/// kelvin above the room it is cold and goes, so a stretch lit again starts from
+/// still air.
+const COLD: f32 = 1.0;
 
 /// The slices burn in still air. The eddies of the hearth's restless air stir the
 /// picture, and in a slice they would swamp the puffing at any draft.
@@ -47,9 +51,16 @@ const STILL: Weather = Weather {
 
 pub(crate) struct Sides {
     /// The slices from left to right, and the place of the first one's stretch,
-    /// counted in stretches from the one around the middle of the bed.
-    slices: Vec<Slice>,
+    /// counted in stretches from the one around the middle of the bed. A stretch has
+    /// a slice from when its wood first gives off gas until it is cold again.
+    slices: Vec<Option<Slice>>,
     first: i32,
+    /// The gas, the embers' heat and the cells hot with embers of each stretch.
+    fed: Vec<(f32, f32, u32)>,
+    /// For each column of the picture, the slice to the left of it and how far the
+    /// column lies toward the next one, for a picture of `laid` columns of that size.
+    along: Vec<(usize, f32)>,
+    laid: (usize, f32),
     /// The swing of each slice at one height.
     swings: Vec<f32>,
 }
@@ -76,12 +87,11 @@ impl Slice {
     }
 
     /// Burns one step on `gas`, the volume of gas the stretch's wood gives off per
-    /// second, with embers that heat the gas at `embers` per second.
+    /// second, with embers that heat the gas at `embers` per second. Without gas the
+    /// embers have gone out too.
     fn burn(&mut self, gas: f32, embers: f32) {
         self.burning = gas > 0.0;
-        if !self.burning {
-            return;
-        }
+        let embers = if self.burning { embers } else { 0.0 };
         let (front, back) = faces();
         let release = gas / ((VENTS * (back - front)) as f32 * CELL * CELL * STRETCH);
         for row in self.sim.release.chunks_exact_mut(ACROSS).take(VENTS) {
@@ -98,6 +108,10 @@ impl Slice {
             self.drawn[j] = drawn;
             self.mean[j] += keep * (drawn - self.mean[j]);
         }
+    }
+
+    fn cold(&self) -> bool {
+        !self.burning && self.sim.heat.iter().all(|&t| t < COLD)
     }
 
     /// How far the air drawn in at the height of row `r`, between rows, is above its
@@ -131,6 +145,9 @@ impl Sides {
         Self {
             slices: Vec::new(),
             first: 0,
+            fed: Vec::new(),
+            along: Vec::new(),
+            laid: (0, 0.0),
             swings: Vec::new(),
         }
     }
@@ -141,10 +158,12 @@ impl Sides {
     pub(crate) fn step(&mut self, main: &mut Sim, sources: &[Source], seen: f32) {
         let (nx, h) = (main.nx, main.h);
         self.fit(seen);
-        let mut fed = vec![(0.0, 0.0, 0); self.slices.len()];
+        self.fed.clear();
+        self.fed.resize(self.slices.len(), (0.0, 0.0, 0));
         for s in sources {
             let n = (s.x / STRETCH).round() as i32 - self.first;
-            if let Some((gas, heat, hot)) = usize::try_from(n).ok().and_then(|n| fed.get_mut(n)) {
+            let fed = usize::try_from(n).ok().and_then(|n| self.fed.get_mut(n));
+            if let Some((gas, heat, hot)) = fed {
                 *gas += main.release[s.cell];
                 if main.embers[s.cell] > 0.0 {
                     *heat += main.embers[s.cell];
@@ -154,19 +173,30 @@ impl Sides {
         }
         // The wood's gas, volume per second: each cell of the picture is h by h and
         // the fire's depth deep.
-        for (slice, &(gas, heat, hot)) in self.slices.iter_mut().zip(&fed) {
-            slice.burn(gas * h * h * DEPTH, heat / hot.max(1) as f32);
+        for (place, &(gas, heat, hot)) in self.slices.iter_mut().zip(&self.fed) {
+            if place.is_none() && gas > 0.0 {
+                *place = Some(Slice::new());
+            }
+            if let Some(slice) = place {
+                slice.burn(gas * h * h * DEPTH, heat / hot.max(1) as f32);
+                if slice.cold() {
+                    *place = None;
+                }
+            }
         }
 
-        let last = (self.slices.len() - 1) as f32;
-        let along: Vec<(usize, f32)> = (0..nx)
-            .map(|i| {
-                let x = (i as f32 + 0.5 - 0.5 * nx as f32) * h;
-                let at = (x / STRETCH - self.first as f32).clamp(0.0, last);
-                let left = (at as usize).min(self.slices.len() - 2);
-                (left, at - left as f32)
-            })
-            .collect();
+        if self.laid != (nx, h) || self.along.len() != nx {
+            self.laid = (nx, h);
+            let last = (self.slices.len() - 1) as f32;
+            self.along = (0..nx)
+                .map(|i| {
+                    let x = (i as f32 + 0.5 - 0.5 * nx as f32) * h;
+                    let at = (x / STRETCH - self.first as f32).clamp(0.0, last);
+                    let left = (at as usize).min(self.slices.len() - 2);
+                    (left, at - left as f32)
+                })
+                .collect();
+        }
         for (j, row) in main.puffing.chunks_exact_mut(nx).enumerate() {
             let above = (j as f32 + 0.5) * h - BED_TOP;
             let share = SHARE * shown(above);
@@ -176,27 +206,25 @@ impl Sides {
             }
             let r = (above / CELL - 0.5).clamp(0.0, (UP - 1) as f32);
             self.swings.clear();
-            self.swings.extend(self.slices.iter().map(|s| s.swing(r)));
+            let swing = |s: &Option<Slice>| s.as_ref().map_or(0.0, |s| s.swing(r));
+            self.swings.extend(self.slices.iter().map(swing));
             let swings = &self.swings;
-            for (p, &(left, f)) in row.iter_mut().zip(&along) {
+            for (p, &(left, f)) in row.iter_mut().zip(&self.along) {
                 *p = share * (swings[left] + f * (swings[left + 1] - swings[left]));
             }
         }
     }
 
-    /// Lays a slice under each stretch of bed whose middle lies within `seen` meters
-    /// of the middle, and at least three, keeping the slices of stretches that were
-    /// already there. Past the outermost ones, at the edges of the picture and beyond,
-    /// the fire puffs with them.
+    /// Makes room for a slice under each stretch of bed that reaches into the `seen`
+    /// meters to either side of the middle, and at least three, keeping the slices of
+    /// stretches that were already there. Past the middle of the outermost ones, at
+    /// the edges of the picture and beyond, the fire puffs with them.
     fn fit(&mut self, seen: f32) {
-        let reach = ((seen / STRETCH) as i32).max(1);
+        let reach = ((seen / STRETCH + 0.5).ceil() as i32 - 1).max(1);
         if self.first == -reach && self.slices.len() == (2 * reach + 1) as usize {
             return;
         }
-        let mut old: Vec<Option<Slice>> = std::mem::take(&mut self.slices)
-            .into_iter()
-            .map(Some)
-            .collect();
+        let mut old = std::mem::take(&mut self.slices);
         let was = self.first;
         self.slices = (-reach..=reach)
             .map(|s| {
@@ -204,10 +232,10 @@ impl Sides {
                     .ok()
                     .and_then(|n| old.get_mut(n))
                     .and_then(Option::take)
-                    .unwrap_or_else(Slice::new)
             })
             .collect();
         self.first = -reach;
+        self.along.clear();
     }
 }
 
@@ -260,6 +288,88 @@ mod tests {
         assert!(
             swing > 0.3,
             "the air drawn in swings by {swing} of its mean"
+        );
+    }
+
+    /// A picture 2 m wide and 0.8 m tall, in cells of 2 cm, with no wood burning.
+    fn picture() -> Sim {
+        Sim::new(100, 40, 0.02, 0.8)
+    }
+
+    /// Lights wood `x` meters from the middle of `main`'s bed that gives off about
+    /// the gas of a stretch of the default fire.
+    fn light(main: &mut Sim, x: f32) -> Source {
+        let i = (x / main.h + 0.5 * main.nx as f32) as usize;
+        let cell = (BED_TOP / main.h) as usize * main.nx + i;
+        main.release[cell] = 0.015 / (main.h * main.h * DEPTH);
+        main.embers[cell] = 3.5;
+        Source {
+            cell,
+            x,
+            y: BED_TOP,
+            gas: 1.0,
+            heat: 1.0,
+        }
+    }
+
+    /// The most air the puffing adds anywhere over the column `x` meters from the
+    /// middle of `main`.
+    fn puffing_over(main: &Sim, x: f32) -> f32 {
+        let i = (x / main.h + 0.5 * main.nx as f32) as usize;
+        let column = main.puffing.iter().skip(i).step_by(main.nx);
+        column.fold(0.0, |most, p| p.abs().max(most))
+    }
+
+    /// Flames at the very edge of the picture puff on their own wood, before and
+    /// after the picture is made wider.
+    #[test]
+    fn flames_at_the_edge_of_the_picture_puff() {
+        let mut sides = Sides::new();
+        let mut main = picture();
+        for seen in [0.4, 0.72] {
+            main.release.fill(0.0);
+            main.embers.fill(0.0);
+            let x = seen - 0.02;
+            let wood = [light(&mut main, x)];
+            for _ in 0..(2.0 / DT) as usize {
+                sides.step(&mut main, &wood, seen);
+            }
+            let puffing = puffing_over(&main, x);
+            assert!(
+                puffing > 0.0,
+                "{seen} m to either side, the flames {x} m out do not puff"
+            );
+        }
+    }
+
+    /// A stretch whose wood goes out and lights again a minute later puffs as if it
+    /// had been lit for the first time, not with the vortices it had when it went out.
+    #[test]
+    fn a_stretch_lit_again_starts_afresh() {
+        let seen = 0.5;
+        let mut main = picture();
+        let wood = [light(&mut main, 0.0)];
+        let mut relit = Sides::new();
+        for _ in 0..(3.0 / DT) as usize {
+            relit.step(&mut main, &wood, seen);
+        }
+        for _ in 0..(60.0 / DT) as usize {
+            relit.step(&mut main, &[], seen);
+        }
+        let mut fresh = Sides::new();
+        let mut first = picture();
+        light(&mut first, 0.0);
+        for _ in 0..(1.0 / DT) as usize {
+            relit.step(&mut main, &wood, seen);
+            fresh.step(&mut first, &wood, seen);
+        }
+        assert!(
+            puffing_over(&first, 0.0) > 0.0,
+            "the stretch does not puff at all"
+        );
+        assert!(
+            main.puffing == first.puffing,
+            "the stretch lit again puffs with the vortices it had"
         );
     }
 }
