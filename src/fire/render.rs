@@ -364,6 +364,8 @@ fn box_radius(sigma: f32) -> usize {
 }
 
 /// A Gaussian blur from three box blurs along each axis. Light beyond the edge is dark.
+/// The blurs along the rows run down the columns of the field turned on its side: a
+/// running sum along a row waits on itself, and the sums of many rows run side by side.
 fn gaussian(
     src: &[f32],
     out: &mut [f32],
@@ -373,25 +375,26 @@ fn gaussian(
     h: usize,
     r: usize,
 ) {
-    box_rows(src, a, w, r);
-    box_rows(a, b, w, r);
-    box_rows(b, a, w, r);
+    transpose(src, a, w, h);
+    box_cols(a, b, h, w, r);
+    box_cols(b, a, h, w, r);
+    box_cols(a, b, h, w, r);
+    transpose(b, a, h, w);
     box_cols(a, b, w, h, r);
     box_cols(b, a, w, h, r);
     box_cols(a, out, w, h, r);
 }
 
-fn box_rows(src: &[f32], dst: &mut [f32], w: usize, r: usize) {
-    let inv = 1.0 / (2 * r + 1) as f32;
-    for (s, d) in src.chunks_exact(w).zip(dst.chunks_exact_mut(w)) {
-        let mut sum: f32 = s[..(r + 1).min(w)].iter().sum();
-        for i in 0..w {
-            d[i] = sum * inv;
-            if i + r + 1 < w {
-                sum += s[i + r + 1];
-            }
-            if i >= r {
-                sum -= s[i - r];
+/// Writes `src`, `w` wide and `h` tall, into `dst` with its rows as columns. It goes in
+/// tiles, so both sides stay in the cache.
+fn transpose(src: &[f32], dst: &mut [f32], w: usize, h: usize) {
+    const TILE: usize = 16;
+    for y0 in (0..h).step_by(TILE) {
+        for x0 in (0..w).step_by(TILE) {
+            for y in y0..(y0 + TILE).min(h) {
+                for x in x0..(x0 + TILE).min(w) {
+                    dst[x * h + y] = src[y * w + x];
+                }
             }
         }
     }
