@@ -13,6 +13,7 @@ use ttfp::frame::Frame;
 use ttfp::params::Params;
 
 mod png;
+mod repeat;
 
 const HELP: &str = "\
 Burns the fire without a terminal and writes frames as PNG files.
@@ -50,8 +51,9 @@ over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far
 the flames lean toward the middle, how often a flame shows anywhere in the frame,
 how often one flares up, and how long the frame goes without one, the fuel the flames in the frame burn
-and their light, the speed and temperature of the gas on the centreline, and how
-many sparks are in the air.
+and their light, the speed and temperature of the gas on the centreline, how
+many sparks are in the air, and how far the fire repeats itself: beads up the
+flames, a rhythm at a point, and the picture seconds later.
 Measure over 20 s or more, for example --frames 2 --every 20.
 ";
 
@@ -119,13 +121,16 @@ fn run(o: &Options) -> io::Result<()> {
     ending.render(&mut Frame::new(o.width, o.height));
     ending.step(OPENING, &params);
     let half = 0.5 * o.width as f32 * VIEW_HEIGHT / o.height as f32;
-    let mut meter = Meter::new(reach.max(ending.extent().0), bed, half);
+    let reach = reach.max(ending.extent().0);
+    let mut repeat = repeat::Repeat::new(reach, bed.end);
+    let mut meter = Meter::new(reach, bed, half);
     for n in 0..steps {
         let start = Instant::now();
         fire.step(FRAME_SECONDS, &params);
         fire.render(&mut frame);
         times.push(start.elapsed());
         meter.record(&fire, &frame);
+        repeat.record(&fire);
         if n % every == 0 {
             shots.push(frame.clone());
         }
@@ -155,6 +160,22 @@ fn run(o: &Options) -> io::Result<()> {
     }
     report(&times, o.width, o.height);
     meter.report();
+    if meter.frames >= 60 {
+        let m = repeat.measures();
+        let lags = repeat::LAGS.map(|l| format!("{l:.0}")).join(", ");
+        println!(
+            "  repetition: the moving light up the flames holds {:.3} as much power at 1.2 to 3.2 cm, where beads show, as at 4 to 16 cm; a point's strongest rhythm holds {:.0}% of its fast swing, which keeps {:.3} of itself 1 to 10 s later; the picture correlates {:.3}, {:.3}, {:.3} with itself {lags} s later, its fast swing {:.3}, {:.3}, {:.3}",
+            m.fine,
+            100.0 * m.rhythm,
+            m.memory,
+            m.same[0],
+            m.same[1],
+            m.same[2],
+            m.swing_same[0],
+            m.swing_same[1],
+            m.swing_same[2],
+        );
+    }
     Ok(())
 }
 
