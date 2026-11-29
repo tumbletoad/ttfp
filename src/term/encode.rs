@@ -1,9 +1,19 @@
-//! Frames to terminal bytes: half-block cells and text, only the cells that changed.
+//! Frames to terminal bytes: half-block cells and text, only the cells that visibly changed.
 
 use crate::frame::{Frame, Rgb};
 
 const BEGIN_SYNC: &[u8] = b"[?2026h";
 const END_SYNC: &[u8] = b"[?2026l";
+
+/// How far, in sRGB code values, any channel of a cell of the picture the terminal shows
+/// may be from the frame before the cell is sent again. Cells under text are exact. One step is what the renderer's dither already
+/// moves a pixel by, so it does not show. The fire light moves much of the hearth by one
+/// step from one frame to the next, and those cells need not go out.
+const TOLERANCE: u8 = 1;
+
+/// The glyph of every cell of the picture: the top pixel is its foreground, the bottom
+/// one its background.
+const UPPER_HALF: char = '▀';
 
 /// Lines of text over the picture, from cell `column`, `row` rightwards and down, one
 /// character per cell, each in its own color. Behind the text the picture keeps `shade`
@@ -20,8 +30,9 @@ pub struct Text {
     pub alpha: f32,
 }
 
-/// One character cell as the terminal shows it. A space shows only its background, so
-/// its foreground is kept equal to it, and two spaces of one background compare equal.
+/// One character cell as the terminal shows it. A space is kept as the half block of
+/// two pixels of its background, so it compares with the picture by its color, and a
+/// half block of one color goes out as a space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cell {
     glyph: char,
@@ -30,19 +41,31 @@ struct Cell {
 }
 
 impl Cell {
-    /// Two pixels: the top one is the foreground of `▀`, the bottom one its background.
     fn pixels(top: Rgb, bottom: Rgb) -> Cell {
-        Cell::glyph(if top == bottom { ' ' } else { '▀' }, top, bottom)
+        Cell {
+            glyph: UPPER_HALF,
+            fg: top,
+            bg: bottom,
+        }
     }
 
     fn glyph(glyph: char, fg: Rgb, bg: Rgb) -> Cell {
-        let fg = if glyph == ' ' { bg } else { fg };
-        Cell { glyph, fg, bg }
+        match glyph {
+            ' ' => Cell::pixels(bg, bg),
+            _ => Cell { glyph, fg, bg },
+        }
+    }
+
+    /// Whether a terminal that shows `self` shows `other` as well as the eye can tell.
+    fn looks_like(&self, other: &Cell) -> bool {
+        let near = |a: Rgb, b: Rgb| (0..3).all(|i| a[i].abs_diff(b[i]) <= TOLERANCE);
+        self.glyph == other.glyph && near(self.fg, other.fg) && near(self.bg, other.bg)
     }
 }
 
 /// Turns frames into terminal bytes. It remembers what the screen shows, so it sends only
-/// the cells that changed.
+/// the cells that changed visibly. The comparison is always with what the screen shows,
+/// so small changes cannot add up to a visible one that is never sent.
 pub struct Encoder {
     /// Columns and rows of `shown`.
     size: (usize, usize),
@@ -83,7 +106,8 @@ impl Encoder {
     /// Appends the bytes that turn the screen from the previous frame into `frame` with
     /// `text` over it, wrapped in one synchronized update. A frame of a new size redraws
     /// every cell, because the terminal may have moved or dropped what it showed. Appends
-    /// nothing if no cell changed.
+    /// nothing if no cell changed visibly. The bytes must reach the terminal, because the
+    /// next frame is encoded against what they show.
     pub fn encode(&mut self, frame: &Frame, text: Option<&Text>, out: &mut Vec<u8>) {
         let size = (frame.width(), frame.height() / 2);
         self.next.clear();
@@ -103,12 +127,22 @@ impl Encoder {
         let start = out.len();
         out.extend_from_slice(BEGIN_SYNC);
         let body = out.len();
-        for (i, &cell) in self.next.iter().enumerate() {
-            if !full && self.shown[i] == cell {
+        for (i, cell) in self.next.iter_mut().enumerate() {
+            let (x, y) = (i % size.0, i / size.0);
+            // Text has no dither to hide a step, and a one-step error on a flat label
+            // would stay for as long as the label.
+            let unchanged = !full
+                && if text.is_some_and(|t| t.covers(x, y)) {
+                    self.shown[i] == *cell
+                } else {
+                    self.shown[i].looks_like(cell)
+                };
+            if unchanged {
+                *cell = self.shown[i];
                 continue;
             }
-            self.pen.move_to(out, i % size.0, i / size.0);
-            self.pen.put(out, cell, size.0);
+            self.pen.move_to(out, x, y);
+            self.pen.put(out, *cell, size.0);
         }
         std::mem::swap(&mut self.shown, &mut self.next);
         self.size = size;
@@ -121,6 +155,14 @@ impl Encoder {
 }
 
 impl Text {
+    /// Whether the text is drawn over cell `x`, `y`, spaces included.
+    fn covers(&self, x: usize, y: usize) -> bool {
+        let (Some(dx), Some(dy)) = (x.checked_sub(self.column), y.checked_sub(self.row)) else {
+            return false;
+        };
+        self.alpha > 0.0 && self.lines.get(dy).is_some_and(|line| dx < line.len())
+    }
+
     /// Draws the text over the picture in `cells`, a grid of `columns` by `rows`.
     fn draw(&self, cells: &mut [Cell], (columns, rows): (usize, usize)) {
         if self.alpha <= 0.0 {
@@ -144,14 +186,16 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 }
 
 impl Pen {
-    /// Writes one cell at the cursor. A space needs only its background color.
+    /// Writes one cell at the cursor. A cell of one color goes out as a space, which needs
+    /// only its background color.
     fn put(&mut self, out: &mut Vec<u8>, cell: Cell, columns: usize) {
-        if cell.glyph == ' ' {
+        if cell.glyph == UPPER_HALF && cell.fg == cell.bg {
             self.set_colors(out, None, Some(cell.bg));
+            out.push(b' ');
         } else {
             self.set_colors(out, Some(cell.fg), Some(cell.bg));
+            out.extend_from_slice(cell.glyph.encode_utf8(&mut [0; 4]).as_bytes());
         }
-        out.extend_from_slice(cell.glyph.encode_utf8(&mut [0; 4]).as_bytes());
         self.cursor = match self.cursor {
             Some((x, y)) if x + 1 < columns => Some((x + 1, y)),
             _ => None,
@@ -302,7 +346,7 @@ mod tests {
 
     /// A terminal that understands exactly the sequences a correct encoder may send. It
     /// panics on anything else, on a redundant color, and on any reliance on where the
-    /// cursor is after a write to the last column.
+    /// cursor is after a write to the last column. It keeps each cell as it was written.
     struct Screen {
         columns: usize,
         cells: Vec<Option<Cell>>,
@@ -447,10 +491,23 @@ mod tests {
             self.cells[y * self.columns + x].expect("cell never written")
         }
 
+        /// The top and bottom pixel a cell of the picture shows.
+        fn pixels(&self, x: usize, y: usize) -> (Rgb, Rgb) {
+            let cell = self.cell(x, y);
+            match cell.glyph {
+                ' ' => (cell.bg, cell.bg),
+                '▀' => (cell.fg, cell.bg),
+                glyph => panic!("{glyph:?} at {x},{y} is not a cell of the picture"),
+            }
+        }
+
+        /// Checks that every cell shows the pixels of `frame` within the tolerance.
         fn assert_shows(&self, frame: &Frame) {
             for y in 0..self.rows() {
                 for x in 0..self.columns {
-                    assert_eq!(self.cell(x, y), fire(frame, x, y), "cell {x},{y}");
+                    let (top, bottom) = self.pixels(x, y);
+                    let want = fire(frame, x, y);
+                    assert!(near(top, want.0) && near(bottom, want.1), "cell {x},{y}");
                 }
             }
         }
@@ -468,16 +525,18 @@ mod tests {
         (!glyph.is_control()).then_some(glyph)
     }
 
-    /// The cell that shows the pixels of `frame` at cell `x`, `y`.
-    fn fire(frame: &Frame, x: usize, y: usize) -> Cell {
-        let (top, bottom) = (frame.row(2 * y)[x], frame.row(2 * y + 1)[x]);
-        let glyph = if top == bottom { ' ' } else { '▀' };
-        let fg = if top == bottom { bottom } else { top };
-        Cell {
-            glyph,
-            fg,
-            bg: bottom,
-        }
+    /// The top and bottom pixel of `frame` at cell `x`, `y`.
+    fn fire(frame: &Frame, x: usize, y: usize) -> (Rgb, Rgb) {
+        (frame.row(2 * y)[x], frame.row(2 * y + 1)[x])
+    }
+
+    /// The most a channel of the picture may show off the frame, in sRGB code values.
+    /// This is the viewer's limit, so it stays one step whatever the encoder allows.
+    const VISIBLE: u8 = 1;
+
+    /// Whether two colors differ by no more than the eye can tell.
+    fn near(a: Rgb, b: Rgb) -> bool {
+        (0..3).all(|i| a[i].abs_diff(b[i]) <= VISIBLE)
     }
 
     /// A small deterministic generator, so a failure repeats.
@@ -560,6 +619,74 @@ mod tests {
         screen.assert_shows(&frame);
     }
 
+    /// `frame` with every channel of pixel `i` moved by `step(i)`, one step up or down.
+    /// A channel at the end of its range moves the other way.
+    fn nudged(frame: &Frame, mut step: impl FnMut(usize) -> i16) -> Frame {
+        let mut nudged = frame.clone();
+        for (i, pixel) in nudged.pixels_mut().iter_mut().enumerate() {
+            for c in pixel.iter_mut() {
+                let step = step(i);
+                let moved = *c as i16 + step;
+                *c = if (0..=255).contains(&moved) {
+                    moved
+                } else {
+                    *c as i16 - step
+                } as u8;
+            }
+        }
+        nudged
+    }
+
+    #[test]
+    fn a_change_too_small_to_see_is_not_sent() {
+        let frame = random_frame(&mut Lcg(9), 30, 10);
+        let mut encoder = Encoder::new();
+        encode(&mut encoder, &frame);
+        let mut rng = Lcg(10);
+        let moved = nudged(&frame, |_| if rng.next() % 2 == 0 { 1 } else { -1 });
+        assert!(encode(&mut encoder, &moved).is_empty());
+    }
+
+    #[test]
+    fn a_change_of_two_steps_sends_the_exact_color() {
+        let (columns, rows) = (6, 3);
+        let mut frame = random_frame(&mut Lcg(14), columns, rows);
+        frame.pixels_mut()[columns + 2] = [100, 100, 100];
+        let mut encoder = Encoder::new();
+        let mut screen = Screen::new(columns, rows);
+        screen.feed(&encode(&mut encoder, &frame));
+        frame.pixels_mut()[columns + 2] = [100, 102, 100];
+        screen.feed(&encode(&mut encoder, &frame));
+        assert_eq!(screen.cells_written, 1);
+        assert_eq!(screen.pixels(2, 0).1, [100, 102, 100]);
+    }
+
+    /// Light that creeps a step per frame, or flickers by one, never leaves the screen
+    /// behind: a cell is sent once it would show two steps off.
+    #[test]
+    fn small_changes_add_up() {
+        let (columns, rows) = (17, 6);
+        let mut frame = random_frame(&mut Lcg(11), columns, rows);
+        let mut encoder = Encoder::new();
+        let mut screen = Screen::new(columns, rows);
+        screen.feed(&encode(&mut encoder, &frame));
+        let mut rng = Lcg(12);
+        for n in 0..120 {
+            // The left half brightens steadily, the right half flickers.
+            frame = nudged(&frame, |i| match (i % columns < columns / 2, n % 2) {
+                (true, _) => 1,
+                (false, 0) => 1,
+                (false, _) => -1,
+            });
+            if rng.next() % 10 == 0 {
+                let i = rng.next() % frame.pixels().len();
+                frame.pixels_mut()[i] = rng.color();
+            }
+            screen.feed(&encode(&mut encoder, &frame));
+            screen.assert_shows(&frame);
+        }
+    }
+
     #[test]
     fn resize_redraws_every_cell() {
         let mut rng = Lcg(3);
@@ -633,22 +760,54 @@ mod tests {
                     (Some(dx), Some(dy)) => text.lines.get(dy).and_then(|l| l.get(dx)),
                     _ => None,
                 };
-                let (cell, under) = (screen.cell(x, y), fire(frame, x, y));
+                let (top, bottom) = fire(frame, x, y);
                 let Some(&(glyph, ink)) = glyph else {
-                    assert_eq!(cell, under, "picture at {x},{y}");
+                    let shown = screen.pixels(x, y);
+                    assert!(
+                        near(shown.0, top) && near(shown.1, bottom),
+                        "picture at {x},{y}"
+                    );
                     continue;
                 };
+                let cell = screen.cell(x, y);
                 assert_eq!(cell.glyph, glyph, "text at {x},{y}");
                 if glyph != ' ' && text.alpha >= 1.0 {
                     assert_eq!(cell.fg, ink, "color at {x},{y}");
                 }
-                let under = brightness(under.fg) + brightness(under.bg);
+                let under = brightness(top) + brightness(bottom);
                 assert!(2 * brightness(cell.bg) <= under, "shaded at {x},{y}");
                 if glyph != ' ' {
                     assert!(
                         brightness(cell.fg) >= brightness(cell.bg) + 300,
                         "readable at {x},{y}"
                     );
+                }
+            }
+        }
+    }
+
+    /// Under text that stays put, the fire that creeps or flickers by a step a frame
+    /// leaves every cell of the text, its spaces included, exactly as a full redraw
+    /// shows it: half faded, where the fire shows through the letters, and opaque.
+    #[test]
+    fn still_text_over_changing_fire_stays_exact() {
+        let (columns, rows) = (20, 6);
+        for alpha in [0.5, 1.0] {
+            let text = text(3, 2, &[" quit  q ", " more sparks  + "], alpha);
+            let mut frame = random_frame(&mut Lcg(13), columns, rows);
+            let mut encoder = Encoder::new();
+            let mut screen = Screen::new(columns, rows);
+            for n in 0..60 {
+                frame = nudged(&frame, |i| if n < 30 || i % 2 == 0 { 1 } else { -1 });
+                screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
+                let mut redrawn = Screen::new(columns, rows);
+                redrawn.feed(&encode_with(&mut Encoder::new(), &frame, Some(&text)));
+                for (dy, line) in text.lines.iter().enumerate() {
+                    for dx in 0..line.len() {
+                        let (x, y) = (text.column + dx, text.row + dy);
+                        let (shown, want) = (screen.cell(x, y), redrawn.cell(x, y));
+                        assert_eq!(shown, want, "alpha {alpha}, frame {n}, cell {x},{y}");
+                    }
                 }
             }
         }

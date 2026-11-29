@@ -158,8 +158,8 @@ impl Controls {
     }
 
     /// The text to lay over the window at `now`, if any. The panel also lays its bricks
-    /// into `frame`, the picture under it.
-    pub fn overlay(&mut self, now: Instant, frame: &mut Frame) -> Option<Text> {
+    /// into `frame`, the picture under it, and shows `note`, if given, after the meter.
+    pub fn overlay(&mut self, now: Instant, frame: &mut Frame, note: Option<&str>) -> Option<Text> {
         let (columns, rows) = (frame.width(), frame.height() / 2);
         let text = match &self.showing {
             Showing::Nothing => None,
@@ -176,7 +176,7 @@ impl Controls {
             Showing::Panel { open, .. } => {
                 let alpha = self.panel_alpha(now);
                 (*open || alpha > 0.0)
-                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha))
+                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha, note))
                     .flatten()
             }
         };
@@ -226,6 +226,7 @@ fn fade(since: Instant, now: Instant, total: Duration, fade: Duration) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::meter::Mode;
     use ttfp::params::Params;
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -245,7 +246,7 @@ mod tests {
         rows: usize,
     ) -> Option<(String, f32)> {
         let mut frame = Frame::new(columns, 2 * rows);
-        let text = controls.overlay(now, &mut frame)?;
+        let text = controls.overlay(now, &mut frame, None)?;
         let lines: Vec<String> = text
             .lines
             .iter()
@@ -323,6 +324,7 @@ mod tests {
                 ..Params::default()
             },
             fps: Some(60),
+            ..Settings::default()
         };
         let mut controls = Controls::new(start, 1);
         let mut seeds = vec![1];
@@ -458,11 +460,26 @@ mod tests {
         assert!(line(&panel, "draft").contains("0.4"), "{panel}");
 
         press(&mut controls, &[Key::Up, Key::Up, Key::Up], t);
-        assert_eq!(chosen(&mut controls), "fps", "up from the top goes round");
+        assert_eq!(chosen(&mut controls), "meter", "up from the top goes round");
+        let pressed = press(&mut controls, &[Key::Right, Key::Right, Key::Right], t);
+        assert_eq!(
+            pressed,
+            [Press::Changed(Setting::Meter); 2],
+            "full is the end"
+        );
+        assert_eq!(controls.settings.meter, Mode::Full);
+        let (panel, _) = shown(&mut controls, t, 80, 24).unwrap();
+        assert!(
+            line(&panel, "meter").contains("off  power  full"),
+            "{panel}"
+        );
+
+        press(&mut controls, &[Key::Up], t);
+        assert_eq!(chosen(&mut controls), "fps");
         let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
         assert_eq!(pressed, [Press::Changed(Setting::Fps); 2]);
         assert_eq!(controls.settings.fps, Some(120));
-        press(&mut controls, &[Key::Down], t);
+        press(&mut controls, &[Key::Down, Key::Down], t);
         assert_eq!(
             chosen(&mut controls),
             "intensity",
@@ -547,7 +564,7 @@ mod tests {
             [Press::Changed(spread)]
         );
 
-        press(&mut controls, &[Key::Char('?'), Key::Up], t);
+        press(&mut controls, &[Key::Char('?'), Key::Up, Key::Up], t);
         text(&mut controls, t).expect("the panel shows");
         assert_eq!(
             press(&mut controls, &[Key::Right], t),
