@@ -20,7 +20,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2i. Spark range | done | #16 |
 | 2j. Smouldering low end | in progress | |
 | 2k. Opening curves | not started | |
-| 2l. Settings | not started | |
+| 2l. Settings | done | #20 |
 | 2m. Meter | not started | |
 | 3a. Look review | done | #9 |
 | 3b. Performance | not started | |
