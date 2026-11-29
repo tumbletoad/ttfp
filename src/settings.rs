@@ -1,6 +1,6 @@
-//! The settings a person keeps: the fire's five knobs, the frame rate cap and the meter,
-//! as flags give them, as the panel shows them, and as a file keeps them for the next
-//! run.
+//! The settings a person keeps: the fire's five knobs, the frame rate cap, the meter and
+//! the wood's gas, as flags give them, as the panel shows them, and as a file keeps them
+//! for the next run.
 
 use std::ffi::OsString;
 use std::fs;
@@ -62,16 +62,65 @@ impl Knob {
     }
 }
 
+/// One end of the wood's gas, litres a second per meter of bed: that of a compact bed or
+/// a wide one, at intensity 0 or 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Corner {
+    pub wide: bool,
+    pub roaring: bool,
+}
+
+/// The four ends of the gas, compact before wide and intensity 0 before 1.
+pub const CORNERS: [Corner; 4] = [
+    Corner {
+        wide: false,
+        roaring: false,
+    },
+    Corner {
+        wide: false,
+        roaring: true,
+    },
+    Corner {
+        wide: true,
+        roaring: false,
+    },
+    Corner {
+        wide: true,
+        roaring: true,
+    },
+];
+
+impl Corner {
+    pub fn value(self, params: &Params) -> f32 {
+        params.gas[usize::from(self.wide)][usize::from(self.roaring)]
+    }
+
+    fn value_mut(self, params: &mut Params) -> &mut f32 {
+        &mut params.gas[usize::from(self.wide)][usize::from(self.roaring)]
+    }
+
+    /// Steps a key takes per litre a second, and the most it may be. Smouldering wood
+    /// gives off about a litre a second per meter, and a roaring fire a hundred.
+    fn steps(self) -> (f32, f32) {
+        if self.roaring {
+            (0.2, 300.0)
+        } else {
+            (10.0, 10.0)
+        }
+    }
+}
+
 /// One setting: a row of the panel, a key of the file and a flag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     Knob(Knob),
     Fps,
     Meter,
+    Gas(Corner),
 }
 
-/// Every setting, in the order of the panel's rows.
-pub const ALL: [Setting; 7] = [
+/// Every setting, as the file and the flags name them.
+pub const ALL: [Setting; 11] = [
     Setting::Knob(Knob::Intensity),
     Setting::Knob(Knob::Spread),
     Setting::Knob(Knob::Draft),
@@ -79,6 +128,10 @@ pub const ALL: [Setting; 7] = [
     Setting::Knob(Knob::Sparks),
     Setting::Fps,
     Setting::Meter,
+    Setting::Gas(CORNERS[0]),
+    Setting::Gas(CORNERS[1]),
+    Setting::Gas(CORNERS[2]),
+    Setting::Gas(CORNERS[3]),
 ];
 
 /// The frame rate caps the panel steps through, from low to high. `None` is no cap.
@@ -100,6 +153,12 @@ impl Setting {
             Setting::Knob(Knob::Sparks) => "sparks",
             Setting::Fps => "fps",
             Setting::Meter => "meter",
+            Setting::Gas(Corner { wide, roaring }) => match (wide, roaring) {
+                (false, false) => "gas-compact-0",
+                (false, true) => "gas-compact-1",
+                (true, false) => "gas-wide-0",
+                (true, true) => "gas-wide-1",
+            },
         }
     }
 
@@ -125,6 +184,13 @@ impl Setting {
                 }
             }
             Setting::Meter => settings.meter = Mode::named(text).ok_or("off, power or full")?,
+            Setting::Gas(corner) => match text.parse() {
+                Ok(x) if (0.0..=corner.steps().1).contains(&x) => {
+                    *corner.value_mut(&mut settings.params) = x;
+                }
+                _ if corner.roaring => return Err("a number from 0 to 300"),
+                _ => return Err("a number from 0 to 10"),
+            },
         }
         Ok(())
     }
@@ -135,22 +201,20 @@ impl Setting {
             Setting::Knob(knob) => tenths(knob.value(&settings.params)),
             Setting::Fps => settings.fps.map_or("none".into(), |n| n.to_string()),
             Setting::Meter => settings.meter.name().into(),
+            Setting::Gas(corner) => litres(corner, corner.value(&settings.params)),
         }
     }
 
     /// Moves this setting one step up or down: a knob onto the next tenth within 0 and
     /// 1, the frame rate onto the next cap in `CAPS`, the meter onto the next of its
-    /// modes. Returns whether the value moved, which it does not at the end of its range.
+    /// modes, the gas onto the next of its steps. Returns whether the value moved, which
+    /// it does not at the end of its range.
     pub fn step(self, settings: &mut Settings, up: bool) -> bool {
         match self {
-            Setting::Knob(knob) => {
-                let value = knob.value_mut(&mut settings.params);
-                let before = *value;
-                let direction = if up { 1.0 } else { -1.0 };
-                let tenths = *value * 10.0 + direction * 1e-3;
-                let tenths = if up { tenths.floor() } else { tenths.ceil() };
-                *value = ((tenths + direction) / 10.0).clamp(0.0, 1.0);
-                *value != before
+            Setting::Knob(knob) => step(knob.value_mut(&mut settings.params), 10.0, 1.0, up),
+            Setting::Gas(corner) => {
+                let (per, most) = corner.steps();
+                step(corner.value_mut(&mut settings.params), per, most, up)
             }
             Setting::Fps => {
                 let now = rate(settings.fps);
@@ -186,11 +250,32 @@ impl Setting {
     }
 }
 
+/// Moves `value` onto the next of `per` steps a unit up or down, within 0 and `most`, and
+/// says whether it moved.
+fn step(value: &mut f32, per: f32, most: f32, up: bool) -> bool {
+    let before = *value;
+    let direction = if up { 1.0 } else { -1.0 };
+    let steps = *value * per + direction * 1e-3;
+    let steps = if up { steps.floor() } else { steps.ceil() };
+    *value = ((steps + direction) / per).clamp(0.0, most);
+    *value != before
+}
+
 /// `value` in tenths, such as `0.6`. Written without float formatting, which costs about
 /// 20 KB of binary.
 pub fn tenths(value: f32) -> String {
     let tenths = (value * 10.0).round() as u32;
     format!("{}.{}", tenths / 10, tenths % 10)
+}
+
+/// The gas `value` of `corner` in litres a second: in tenths at intensity 0, where the
+/// wood gives off little, and in whole litres at 1.
+pub fn litres(corner: Corner, value: f32) -> String {
+    if corner.roaring {
+        (value.round() as u32).to_string()
+    } else {
+        tenths(value)
+    }
 }
 
 /// The first lines of a new settings file.
@@ -409,6 +494,8 @@ mod tests {
             "fps\n",
             "Intensity = 0.1\n",
             "meter = on\nmeter = Full\nmeter = 1\n",
+            "gas-compact-0 = 11\ngas-compact-1 = 301\ngas-wide-0 = -1\ngas-wide-1 = lots\n",
+            "gas = 2\ngas-wide = 2\n",
         ] {
             assert_eq!(load(&scratch.write(text)), Settings::default(), "{text:?}");
         }
@@ -537,6 +624,54 @@ mod tests {
         assert!(store(&file, &[(Setting::Fps, "60".into())]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
         assert_eq!(load(&file).params.sparks, 0.9);
+    }
+
+    /// The four ends of the wood's gas are kept like the other settings, each on a line
+    /// of its own in litres a second, and a run starts from them.
+    #[test]
+    fn the_gas_is_stored_and_loaded() {
+        let scratch = Scratch::new("gas");
+        let file = scratch.file();
+        let mut settings = load(&file);
+        let corners = CORNERS.map(Setting::Gas);
+        for (n, corner) in corners.into_iter().enumerate() {
+            for _ in 0..=n {
+                assert!(corner.step(&mut settings, n % 2 == 0));
+            }
+        }
+        store(&file, &changes(&settings, &corners)).unwrap();
+        assert_eq!(load(&file), settings);
+        let text = fs::read_to_string(&file).unwrap();
+        let p = Params::default().gas;
+        for line in [
+            format!("gas-compact-0 = {}", tenths(p[0][0] + 0.1)),
+            format!("gas-compact-1 = {}", p[0][1] as u32 - 10),
+            format!("gas-wide-0 = {}", tenths(p[1][0] + 0.3)),
+            format!("gas-wide-1 = {}", p[1][1] as u32 - 20),
+        ] {
+            assert!(text.contains(&line), "{line} in\n{text}");
+        }
+    }
+
+    /// The gas steps by a tenth of a litre a second where the wood smoulders and by five
+    /// where it roars, and stops at 0 and at the most it may be.
+    #[test]
+    fn the_gas_steps_within_its_range() {
+        let mut settings = Settings::default();
+        let idle = Setting::Gas(CORNERS[0]);
+        let roaring = Setting::Gas(CORNERS[3]);
+        settings.params.gas = [[0.25, 0.0], [0.0, 297.0]];
+        idle.step(&mut settings, false);
+        assert_eq!(settings.params.gas[0][0], 0.2);
+        roaring.step(&mut settings, true);
+        assert_eq!(settings.params.gas[1][1], 300.0);
+        assert!(!roaring.step(&mut settings, true), "300 is the most");
+        let moved = (0..5).filter(|_| idle.step(&mut settings, false)).count();
+        assert_eq!(
+            (moved, settings.params.gas[0][0]),
+            (2, 0.0),
+            "it stops at 0"
+        );
     }
 
     #[test]

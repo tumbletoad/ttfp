@@ -268,12 +268,14 @@ impl Fire {
         while self.pending >= DT {
             self.pending -= DT;
             let t = self.steps as f64 * f64::from(DT);
+            self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
+            // The wood gives off gas for the bed as it has spread so far.
             let opening = Params {
                 intensity: params.intensity * kindled(self.age),
+                spread: self.spread,
                 ..*params
             };
             let weather = self.life.weather(t, &opening);
-            self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
             let reach = self.reach();
             self.handover = (self.handover + DT / LAYING).min(1.0);
             let air = &self.sim.air;
@@ -728,24 +730,29 @@ mod tests {
             .collect()
     }
 
-    /// Beds at intensity 0, each watched for some seconds from two seconds after the
-    /// flames have caught across it: the seed, the frame in pixels, the spread, and
-    /// the seconds. At intensity 0 the rest of the opening changes nothing. The first
-    /// has a narrow crack in a log, where gas can gather and hold a flame. On the second
-    /// a flame rises soon after. The last is a compact bed.
-    const SMOULDERING: [(u64, (usize, usize), f32, usize); 4] = [
-        (4, (160, 90), 1.0, 10),
-        (15, (160, 90), 1.0, 10),
-        (6, (96, 64), 1.0, 20),
-        (6, (96, 64), 0.0, 20),
+    /// A bed at intensity 0, watched for some seconds from two seconds after the flames
+    /// have caught across it: the seed, the frame in pixels, the spread, the seconds, and
+    /// whether a flame rises in that time. At intensity 0 the rest of the opening changes
+    /// nothing.
+    #[derive(Debug)]
+    struct Watch(u64, (usize, usize), f32, usize, bool);
+
+    /// The first has a narrow crack in a log, where gas can gather and hold a flame. On
+    /// the second a flame rises soon after, lingers and dies. The last is a compact bed,
+    /// and a flame rises from it soon after too.
+    const SMOULDERING: [Watch; 4] = [
+        Watch(4, (160, 90), 1.0, 10, false),
+        Watch(15, (160, 90), 1.0, 30, true),
+        Watch(6, (96, 64), 1.0, 20, false),
+        Watch(2, (96, 64), 0.0, 10, true),
     ];
 
-    /// At intensity 0 the wood smoulders: each bed is mostly dark, and somewhere a
-    /// flame rises now and then.
+    /// At intensity 0 the wood smoulders: each bed, compact or wide, is mostly dark, and
+    /// now and then a flame rises from it.
     #[test]
     fn smouldering_wood_flames_only_now_and_then() {
         let windows: Vec<Vec<bool>> = std::thread::scope(|s| {
-            let watch = |&(seed, size, spread, seconds)| {
+            let watch = |&Watch(seed, size, spread, seconds, _): &Watch| {
                 s.spawn(move || {
                     let params = Params {
                         intensity: 0.0,
@@ -763,8 +770,8 @@ mod tests {
             assert!(shown < 0.25, "a flame shows {shown} of the time in {bed:?}");
             let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
             assert!(dark >= 30, "never 3 s without a flame in {bed:?}");
+            assert!(!bed.4 || shown > 0.0, "no flame rose in {bed:?}");
         }
-        assert!(windows.iter().flatten().any(|&l| l), "no flame ever rose");
     }
 
     /// Fuel the flames of a fresh fire of `seed` burn per meter of the bed in sight,
@@ -788,13 +795,16 @@ mod tests {
         burnt / (10 * seconds) as f32 / bed
     }
 
-    /// A meter of bed burns alike at every spread: a compact bed and a bed across the
-    /// whole frame burn about the same fuel per meter, so they release about the same
-    /// heat. A compact bed draws in more air at its ends, so it may burn a little less.
+    /// A meter of bed that gives off the same gas burns alike at every spread: a compact
+    /// bed and a bed across the whole frame burn about the same fuel per meter, so they
+    /// release about the same heat. A compact bed draws in more air at its ends, so it
+    /// may burn a little less.
     #[test]
     fn a_meter_of_bed_burns_alike_at_every_spread() {
+        let wide = Params::default().gas[1];
         let at = |spread| Params {
             spread,
+            gas: [wide; 2],
             ..Params::default()
         };
         let beds: Vec<(f32, f32)> = std::thread::scope(|s| {

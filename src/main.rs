@@ -10,7 +10,7 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
 use meter::Meter;
-use settings::Settings;
+use settings::{Setting, Settings};
 
 mod args;
 mod bench;
@@ -193,6 +193,11 @@ fn act(
             Some(Press::Changed(setting)) => {
                 changes.push((setting, setting.text(&controls.settings)));
             }
+            Some(Press::Reset) => {
+                for setting in settings::CORNERS.map(Setting::Gas) {
+                    changes.push((setting, setting.text(&controls.settings)));
+                }
+            }
             None => {}
         }
     }
@@ -322,13 +327,34 @@ mod tests {
         }
     }
 
+    /// The wood's gas changed on the advanced page is kept for the next run, and so is
+    /// its return to the defaults.
+    #[test]
+    fn the_gas_and_its_defaults_are_kept() {
+        let scratch = settings::Scratch::new("gas");
+        let file = scratch.file();
+        let advanced: [&[Key]; 3] = [&[Key::Char('?')], &[Key::Up], &[Key::Right]];
+        run_keys(&file, &[], &[&advanced[..], &[&[Key::Right]]].concat());
+        let gas = start(&file, &[]).params.gas;
+        assert!(
+            (gas[0][0] - ttfp::params::GAS[0][0] - 0.1).abs() < 1e-5,
+            "{gas:?}"
+        );
+        run_keys(
+            &file,
+            &[],
+            &[&advanced[..], &[&[Key::Up], &[Key::Right]]].concat(),
+        );
+        assert_eq!(start(&file, &[]), Settings::default());
+    }
+
     /// A key at the end of a setting's range saves nothing, so the value a flag gave
     /// does not get into the file.
     #[test]
     fn a_key_that_moves_nothing_saves_nothing() {
         let scratch = settings::Scratch::new("limit");
         let file = scratch.write("spread = 0.3\n");
-        let panel = [Key::Char('?'), Key::Up, Key::Right];
+        let panel = [Key::Char('?'), Key::Up, Key::Up, Key::Up, Key::Right];
         run_keys(
             &file,
             &["--spread", "1", "--fps", "none"],

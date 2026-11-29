@@ -14,7 +14,14 @@ pub struct Params {
     pub chimney: f32,
     /// How many sparks fly: 0 is none, 1 is many.
     pub sparks: f32,
+    /// Gas the wood gives off, litres a second per meter of burning bed, at the ends of
+    /// the spread and the intensity: `gas[spread][intensity]`. Between them the fire
+    /// follows its intensity's curve and a curve that tapers off toward wide beds.
+    pub gas: [[f32; 2]; 2],
 }
+
+/// The gas of `Params::default`.
+pub const GAS: [[f32; 2]; 2] = [[2.5, 150.0], [0.9, 200.0]];
 
 impl Default for Params {
     fn default() -> Self {
@@ -24,6 +31,7 @@ impl Default for Params {
             draft: 0.3,
             chimney: 0.8,
             sparks: 0.4,
+            gas: GAS,
         }
     }
 }

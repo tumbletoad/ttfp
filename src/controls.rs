@@ -6,10 +6,11 @@ use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 use ttfp::frame::Frame;
+use ttfp::params::GAS;
 use ttfp::term::{Key, Text};
 
-use crate::panel;
-use crate::settings::{ALL, Knob, Setting, Settings};
+use crate::panel::{self, Page, Row};
+use crate::settings::{Knob, Setting, Settings};
 
 const HINT: Duration = Duration::from_secs(2);
 const HINT_FADE: Duration = Duration::from_millis(500);
@@ -35,6 +36,8 @@ pub enum Press {
     Relight,
     /// A setting moved by hand, to keep for the next run.
     Changed(Setting),
+    /// The wood's gas set back to its defaults by hand, to keep for the next run.
+    Reset,
 }
 
 /// What shows on screen. One thing at a time: the panel shows the values itself.
@@ -56,8 +59,9 @@ enum Showing {
 pub struct Controls {
     pub seed: u64,
     pub settings: Settings,
-    /// The setting the arrows change while the panel is open.
-    chosen: Setting,
+    /// The page of the panel that shows, and its row the arrows change while it is open.
+    page: Page,
+    chosen: Row,
     showing: Showing,
     /// Whether a frame has shown the chosen row of the open panel since it opened or the
     /// choice moved. Left and right change nothing that does not show.
@@ -69,15 +73,17 @@ impl Controls {
         Self {
             seed,
             settings,
-            chosen: ALL[0],
+            page: Page::Main,
+            chosen: Page::Main.rows()[0],
             showing: Showing::Nothing,
             room: true,
         }
     }
 
     /// Acts on `key`, pressed at `now`. While the panel is open the arrows choose and
-    /// change a setting in it, and Esc closes it. A key at the end of its setting's range
-    /// changes nothing and reports no change.
+    /// change a setting in it, and Esc closes it. On the advanced page Esc and the panel's
+    /// key lead back to the settings. A key at the end of its setting's range changes
+    /// nothing and reports no change.
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Press> {
         let open = matches!(self.showing, Showing::Panel { open: true, .. });
         let toggle = Showing::Panel {
@@ -85,7 +91,12 @@ impl Controls {
             since: now,
             from: self.panel_alpha(now),
         };
+        let advanced = open && self.page == Page::Advanced;
         match key {
+            Key::Esc | Key::Char('?' | 'h' | 'H') if advanced => {
+                self.turn(Page::Main, Row::Advanced);
+                None
+            }
             Key::Esc if open => {
                 self.showing = toggle;
                 None
@@ -103,16 +114,29 @@ impl Controls {
             }
             Key::Left | Key::Right if open && !self.room => None,
             Key::Up | Key::Down if open => {
-                let at = ALL.iter().position(|&s| s == self.chosen).unwrap_or(0);
-                let step = if key == Key::Down { 1 } else { ALL.len() - 1 };
-                self.chosen = ALL[(at + step) % ALL.len()];
+                let rows = self.page.rows();
+                let at = rows.iter().position(|&r| r == self.chosen).unwrap_or(0);
+                let step = if key == Key::Down { 1 } else { rows.len() - 1 };
+                self.chosen = rows[(at + step) % rows.len()];
                 self.room = false;
                 None
             }
-            Key::Left | Key::Right if open => {
-                let moved = self.chosen.step(&mut self.settings, key == Key::Right);
-                moved.then_some(Press::Changed(self.chosen))
-            }
+            Key::Left | Key::Right if open => match self.chosen {
+                Row::Setting(setting) => {
+                    let moved = setting.step(&mut self.settings, key == Key::Right);
+                    moved.then_some(Press::Changed(setting))
+                }
+                Row::Advanced if key == Key::Right => {
+                    self.turn(Page::Advanced, Page::Advanced.rows()[0]);
+                    None
+                }
+                Row::Advanced => None,
+                Row::Defaults => {
+                    let reset = self.settings.params.gas != GAS;
+                    self.settings.params.gas = GAS;
+                    reset.then_some(Press::Reset)
+                }
+            },
             _ => {
                 let (knob, up) = quick(key)?;
                 let setting = Setting::Knob(knob);
@@ -121,6 +145,13 @@ impl Controls {
                 moved.then_some(Press::Changed(setting))
             }
         }
+    }
+
+    /// Shows `page` of the panel with `row` chosen.
+    fn turn(&mut self, page: Page, row: Row) {
+        self.page = page;
+        self.chosen = row;
+        self.room = false;
     }
 
     /// Draws a new seed and new values for the knobs in `FRESH`.
@@ -176,7 +207,9 @@ impl Controls {
             Showing::Panel { open, .. } => {
                 let alpha = self.panel_alpha(now);
                 (*open || alpha > 0.0)
-                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha, note))
+                    .then(|| {
+                        panel::panel(frame, &self.settings, self.page, self.chosen, alpha, note)
+                    })
                     .flatten()
             }
         };
@@ -290,6 +323,7 @@ mod tests {
                 draft: 0.5,
                 chimney: 0.5,
                 sparks: 0.5,
+                ..Params::default()
             },
             ..Settings::default()
         };
@@ -460,7 +494,13 @@ mod tests {
         assert!(line(&panel, "draft").contains("0.4"), "{panel}");
 
         press(&mut controls, &[Key::Up, Key::Up, Key::Up], t);
-        assert_eq!(chosen(&mut controls), "meter", "up from the top goes round");
+        assert_eq!(
+            chosen(&mut controls),
+            "advanced",
+            "up from the top goes round"
+        );
+        press(&mut controls, &[Key::Up], t);
+        assert_eq!(chosen(&mut controls), "meter");
         let pressed = press(&mut controls, &[Key::Right, Key::Right, Key::Right], t);
         assert_eq!(
             pressed,
@@ -479,12 +519,67 @@ mod tests {
         let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
         assert_eq!(pressed, [Press::Changed(Setting::Fps); 2]);
         assert_eq!(controls.settings.fps, Some(120));
-        press(&mut controls, &[Key::Down, Key::Down], t);
+        press(&mut controls, &[Key::Down, Key::Down, Key::Down], t);
         assert_eq!(
             chosen(&mut controls),
             "intensity",
             "down from the bottom goes round"
         );
+    }
+
+    /// Right on the advanced row opens the page of the wood's gas. There the arrows change
+    /// the gas, which the fire takes at once, and the defaults row brings back all four.
+    /// Esc and the panel's key lead back to the settings, open as they were.
+    #[test]
+    fn the_advanced_page_opens_changes_the_gas_and_leads_back() {
+        let t = Instant::now();
+        let mut controls = Controls::new(Settings::default(), 1);
+        let panel = |controls: &mut Controls| shown(controls, t, 80, 24).expect("shows").0;
+        let marked = |text: &str, row| line(text, row).trim_start().starts_with('›');
+        press(&mut controls, &[Key::Char('?'), Key::Up], t);
+        assert!(marked(&panel(&mut controls), "advanced"));
+        assert_eq!(press(&mut controls, &[Key::Left], t), []);
+        assert!(
+            panel(&mut controls).contains("fps"),
+            "left does not open it"
+        );
+
+        assert_eq!(press(&mut controls, &[Key::Right], t), []);
+        let page = panel(&mut controls);
+        assert!(page.contains("wide 1") && !page.contains("fps"), "{page}");
+        press(&mut controls, &[Key::Up, Key::Up], t);
+        panel(&mut controls);
+        let wide = Setting::Gas(crate::settings::CORNERS[3]);
+        let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
+        assert_eq!(pressed, [Press::Changed(wide); 2]);
+        let gas = controls.settings.params.gas;
+        assert_eq!(gas[1][1], GAS[1][1] + 10.0);
+        let shows = format!("{} l/s", gas[1][1]);
+        assert!(line(&panel(&mut controls), "wide 1").contains(&shows));
+
+        press(&mut controls, &[Key::Down], t);
+        panel(&mut controls);
+        assert_eq!(press(&mut controls, &[Key::Left], t), [Press::Reset]);
+        assert_eq!(controls.settings, Settings::default());
+        assert_eq!(
+            press(&mut controls, &[Key::Right], t),
+            [],
+            "nothing to reset"
+        );
+
+        for back in [Key::Esc, Key::Char('?')] {
+            assert!(panel(&mut controls).contains("wide 1"));
+            assert_eq!(press(&mut controls, &[back], t), [], "{back:?}");
+            let (main, alpha) = shown(&mut controls, t + SECOND, 80, 24).expect("still open");
+            assert_eq!(alpha, 1.0, "{back:?}");
+            assert!(marked(&main, "advanced"), "{main}");
+            press(&mut controls, &[Key::Right], t);
+        }
+        press(&mut controls, &[Key::Esc], t);
+        panel(&mut controls);
+        press(&mut controls, &[Key::Esc], t + SECOND);
+        let (_, closing) = shown(&mut controls, t + SECOND + CLOSE / 2, 80, 24).unwrap();
+        assert!(closing < 1.0, "Esc on the settings closes them");
     }
 
     #[test]
@@ -564,7 +659,11 @@ mod tests {
             [Press::Changed(spread)]
         );
 
-        press(&mut controls, &[Key::Char('?'), Key::Up, Key::Up], t);
+        press(
+            &mut controls,
+            &[Key::Char('?'), Key::Up, Key::Up, Key::Up],
+            t,
+        );
         text(&mut controls, t).expect("the panel shows");
         assert_eq!(
             press(&mut controls, &[Key::Right], t),
@@ -610,14 +709,15 @@ mod tests {
         let mut controls = Controls::new(Settings::default(), 1);
         press(&mut controls, &[Key::Char('?')], t);
         assert!(shown(&mut controls, t, 26, 3).is_some(), "intensity fits");
-        press(&mut controls, &[Key::Up], t);
+        press(&mut controls, &[Key::Up, Key::Up, Key::Up], t);
         assert!(shown(&mut controls, t, 26, 3).is_none(), "fps does not");
-        press(&mut controls, &[Key::Down], t);
+        press(&mut controls, &[Key::Down, Key::Down, Key::Down], t);
         let (back, _) = shown(&mut controls, t, 26, 3).expect("intensity again");
         assert!(back.contains("intensity"), "{back}");
 
         // Chosen and changed before a frame shows that the row does not fit.
-        assert_eq!(press(&mut controls, &[Key::Up, Key::Right], t), []);
+        let keys = [Key::Up, Key::Up, Key::Up, Key::Right];
+        assert_eq!(press(&mut controls, &keys, t), []);
         assert_eq!(controls.settings, Settings::default());
     }
 

@@ -33,6 +33,8 @@ Options:
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
+  --gas A,B,C,D    wood gas, litres a second per meter of bed, of a compact
+                   bed at intensity 0 and 1, then of a wide one
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
                    top to bottom, instead of one file per frame
@@ -712,6 +714,17 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--draft" => o.params.draft = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
             "--chimney" => o.params.chimney = fraction(&flag, &value()?)?,
+            "--gas" => {
+                let v = value()?;
+                let corners: Vec<f32> = v
+                    .split(',')
+                    .map(|x| number(&flag, x))
+                    .collect::<Result<_, _>>()?;
+                let [a, b, c, d] = corners[..] else {
+                    return Err(format!("--gas {v}: expected four numbers"));
+                };
+                o.params.gas = [[a, b], [c, d]];
+            }
             "--out" => o.out = PathBuf::from(value()?),
             "--zoom" => o.zoom = number(&flag, &value()?)?,
             _ => return Err(format!("unknown option {flag}")),

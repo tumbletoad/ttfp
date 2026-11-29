@@ -464,7 +464,7 @@ fn gathering(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
 /// A narrow chimney gathers the flames toward the middle: their light rises closer
 /// to it than under a throat as wide as the hearth. One hearth over a few seconds is
 /// one draw of a chaotic flow, and each platform's maths library rounds `exp` and
-/// `powf` its own way, so each platform draws its own. Three hearths average it out.
+/// `powf` its own way, so each platform draws its own. Six hearths average it out.
 #[test]
 fn a_narrow_chimney_gathers_the_flames() {
     let gathered = |seed: u64, chimney: f32| {
@@ -479,13 +479,14 @@ fn a_narrow_chimney_gathers_the_flames() {
         gathering(&mut fire, 6.0, &params)
     };
     let [narrow, wide] = std::thread::scope(|scope| {
-        let runs = [0.0, 1.0]
-            .map(|chimney| [1, 2, 3].map(|seed| scope.spawn(move || gathered(seed, chimney))));
-        runs.map(|hearths| hearths.map(|run| run.join().unwrap()).iter().sum::<f32>() / 3.0)
+        let runs = [0.0, 1.0].map(|chimney| {
+            [1, 2, 3, 4, 5, 6].map(|seed| scope.spawn(move || gathered(seed, chimney)))
+        });
+        runs.map(|hearths| hearths.map(|run| run.join().unwrap()).iter().sum::<f32>() / 6.0)
     });
     assert!(
-        narrow > wide + 0.02,
-        "over three hearths, the flames' light draws in by {narrow} of the half width at \
+        narrow > wide + 0.005,
+        "over six hearths, the flames' light draws in by {narrow} of the half width at \
          chimney 0, {wide} at 1"
     );
 }

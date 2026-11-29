@@ -27,9 +27,9 @@ const STRETCH: f32 = DEPTH;
 const MEMORY: f32 = 2.0;
 /// Share of that swing the picture takes. A slice holds its vortices straight along
 /// its whole stretch, as on a bed of endless length, and in two dimensions nothing
-/// breaks them up. Along a real bed they bend and come apart. With all of the swing,
-/// the whole picture pulses with the puffs.
-const SHARE: f32 = 0.3;
+/// breaks them up. Along a real bed they bend and come apart. With much more of the
+/// swing, the whole picture pulses with the puffs.
+const SHARE: f32 = 0.2;
 /// Low over the bed the flame burns steadily: the puffing shows from half a depth above
 /// the bed and fully from one depth. Over the top quarter of a slice it fades, as the
 /// vortices break up there, and it is gone at the slice's top, 1.8 depths up.
