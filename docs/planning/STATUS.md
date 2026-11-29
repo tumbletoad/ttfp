@@ -23,7 +23,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2l. Settings | done | #20 |
 | 2m. Meter | done | #22 |
 | 2n. Even beds | done | #27 |
-| 2o. Intensity in percent | done | |
+| 2o. Intensity in percent | done | #33 |
 | 3a. Look review | done | #9 |
 | 3b. Performance | in progress | #21 |
 | 3c. Terminal coverage | in progress | #25 |
