@@ -1,0 +1,411 @@
+//! When frames come and how far each one steps the fire. A frame comes every 1, 2 or 3
+//! of the fire's steps, 60, 30 or 20 times a second, and steps the fire by exactly that
+//! many, so the fire moves the same between any two frames. On auto the rate is the
+//! fastest the machine keeps up.
+
+use std::time::{Duration, Instant};
+
+use ttfp::fire::STEPS_PER_SECOND;
+
+/// A frame rate: a frame every so many of the fire's steps.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rate {
+    Sixty = 1,
+    Thirty = 2,
+    Twenty = 3,
+}
+
+impl Rate {
+    /// From the fastest to the slowest.
+    pub const ALL: [Rate; 3] = [Rate::Sixty, Rate::Thirty, Rate::Twenty];
+
+    /// The fire's steps in each frame.
+    pub const fn steps(self) -> u32 {
+        self as u32
+    }
+
+    pub fn fps(self) -> u32 {
+        STEPS_PER_SECOND / self.steps()
+    }
+
+    pub fn period(self) -> Duration {
+        Duration::from_secs(1) * self.steps() / STEPS_PER_SECOND
+    }
+
+    fn faster(self) -> Option<Rate> {
+        Rate::ALL
+            .into_iter()
+            .rev()
+            .find(|r| r.steps() < self.steps())
+    }
+
+    fn slower(self) -> Option<Rate> {
+        Rate::ALL.into_iter().find(|r| r.steps() > self.steps())
+    }
+}
+
+/// Auto judges the frames of each second on their own.
+const VERDICT: Duration = Duration::from_secs(1);
+/// It steps down after a second in which more than this share of the frames were late.
+const LATE: f32 = 0.25;
+/// It steps up after `HOLD` seconds in a row in which at most `TIGHT` of the frames would
+/// have taken more than `ROOM` of a frame at the faster rate.
+const ROOM: f32 = 0.75;
+const TIGHT: f32 = 0.05;
+const HOLD: u32 = 3;
+/// A step up that does not last its hold doubles the hold, up to this, so a machine that
+/// keeps the faster rate only for a moment does not swing between the two.
+const MOST_HOLD: u32 = 192;
+
+/// The clock of the frame loop: when the next frame is due, and at what rate.
+pub struct Pace {
+    rate: Rate,
+    due: Instant,
+    /// On auto, what the frames say about the rate. `None` at a fixed rate.
+    auto: Option<Auto>,
+}
+
+impl Pace {
+    /// Frames at `fps`, or on auto from 60 frames a second, the first due at `now`.
+    pub fn new(fps: Option<Rate>, now: Instant) -> Pace {
+        Pace {
+            rate: fps.unwrap_or(Rate::Sixty),
+            due: now,
+            auto: fps.is_none().then(|| Auto::new(now)),
+        }
+    }
+
+    /// Goes on at `fps`, or on auto, if the settings changed it. The next frame stays due
+    /// when it was.
+    pub fn set(&mut self, fps: Option<Rate>, now: Instant) {
+        let asked = match self.auto {
+            Some(_) => None,
+            None => Some(self.rate),
+        };
+        if fps != asked {
+            *self = Pace {
+                due: self.due,
+                ..Pace::new(fps, now)
+            };
+        }
+    }
+
+    pub fn due(&self) -> Instant {
+        self.due
+    }
+
+    /// The rate frames come at now.
+    pub fn rate(&self) -> Rate {
+        self.rate
+    }
+
+    /// The fire's steps in a frame at `now`, or `None` before the next frame is due.
+    pub fn frame(&self, now: Instant) -> Option<u32> {
+        (now >= self.due).then_some(self.rate.steps())
+    }
+
+    /// Schedules the frame after the one that was due, which spent `step` in the fire and
+    /// was written at `done`. The next is due one period after it. A frame written past
+    /// that is late: the next comes at once and the schedule starts again from there, so
+    /// frames never bunch up to make up for it, and the fire falls behind by that much.
+    /// On auto, the frames with `counted` set tell the rate: not those that drew a new
+    /// window size, which cost more than the frames that follow.
+    pub fn sent(&mut self, step: Duration, done: Instant, counted: bool) {
+        let next = self.due + self.rate.period();
+        let used = done.saturating_duration_since(self.due);
+        self.due = next.max(done);
+        if let Some(auto) = &mut self.auto {
+            let frame = Timing {
+                used,
+                step,
+                late: done > next,
+            };
+            self.rate = match counted {
+                true => auto.count(self.rate, frame, done),
+                false => {
+                    auto.restart(done);
+                    self.rate
+                }
+            };
+        }
+    }
+}
+
+/// One frame, as auto counts it.
+struct Timing {
+    /// The time from when it was due to the end of its write.
+    used: Duration,
+    /// The time its steps of the fire took.
+    step: Duration,
+    late: bool,
+}
+
+/// What auto keeps: the tally of this second's frames, and how the seconds before went.
+struct Auto {
+    tally: Tally,
+    /// Seconds in a row with room for the faster rate.
+    roomy: u32,
+    /// Seconds with room it takes to step up.
+    hold: u32,
+    /// When it last stepped up.
+    raised: Option<Instant>,
+}
+
+/// The frames since `since`.
+struct Tally {
+    since: Instant,
+    frames: u32,
+    late: u32,
+    /// Frames that would have taken more than `ROOM` of a frame at the faster rate.
+    tight: u32,
+}
+
+impl Tally {
+    fn new(since: Instant) -> Tally {
+        Tally {
+            since,
+            frames: 0,
+            late: 0,
+            tight: 0,
+        }
+    }
+}
+
+impl Auto {
+    fn new(now: Instant) -> Auto {
+        Auto {
+            tally: Tally::new(now),
+            roomy: 0,
+            hold: HOLD,
+            raised: None,
+        }
+    }
+
+    /// Starts over, as after a new window size, where the seconds before tell nothing.
+    fn restart(&mut self, now: Instant) {
+        self.tally = Tally::new(now);
+        self.roomy = 0;
+    }
+
+    /// Counts a frame at `rate` written at `done`, and returns the rate to go on at.
+    fn count(&mut self, rate: Rate, frame: Timing, done: Instant) -> Rate {
+        let tally = &mut self.tally;
+        tally.frames += 1;
+        tally.late += u32::from(frame.late);
+        if let Some(faster) = rate.faster() {
+            // At the faster rate a frame takes fewer of the fire's steps and the same rest.
+            let saved = frame.step * (rate.steps() - faster.steps()) / rate.steps();
+            let would = frame.used.saturating_sub(saved);
+            tally.tight += u32::from(would > faster.period().mul_f32(ROOM));
+        }
+        if done.saturating_duration_since(tally.since) < VERDICT {
+            return rate;
+        }
+        let share = |n: u32| n as f32 / tally.frames as f32;
+        let (late, tight) = (share(tally.late), share(tally.tight));
+        self.tally = Tally::new(done);
+        if late > LATE {
+            self.roomy = 0;
+            let Some(slower) = rate.slower() else {
+                return rate;
+            };
+            let held = Duration::from_secs(self.hold.into());
+            if self
+                .raised
+                .is_some_and(|at| done.saturating_duration_since(at) < held)
+            {
+                self.hold = (2 * self.hold).min(MOST_HOLD);
+            }
+            return slower;
+        }
+        let Some(faster) = rate.faster().filter(|_| tight <= TIGHT) else {
+            self.roomy = 0;
+            return rate;
+        };
+        self.roomy += 1;
+        if self.roomy < self.hold {
+            return rate;
+        }
+        self.roomy = 0;
+        self.raised = Some(done);
+        faster
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MS: Duration = Duration::from_millis(1);
+
+    /// A frame of a simulated run: when it began, its steps and its rate.
+    struct Shown {
+        start: Instant,
+        steps: u32,
+        rate: Rate,
+    }
+
+    /// Runs `pace` from `clock` for `seconds`. Each frame wakes `wake(n)` after it is due
+    /// and takes `work(rate, n)` to write, a millisecond of it for each step of the fire.
+    fn burn(
+        pace: &mut Pace,
+        clock: &mut Instant,
+        seconds: f32,
+        wake: impl Fn(usize) -> Duration,
+        work: impl Fn(Rate, usize) -> Duration,
+    ) -> Vec<Shown> {
+        let end = *clock + Duration::from_secs_f32(seconds);
+        let mut shown = Vec::new();
+        while *clock < end {
+            let n = shown.len();
+            let start = pace.due().max(*clock) + wake(n);
+            let rate = pace.rate();
+            let steps = pace.frame(start).expect("due");
+            let step = MS * steps;
+            let done = start + work(rate, n).max(step);
+            pace.sent(step, done, true);
+            shown.push(Shown { start, steps, rate });
+            *clock = done;
+        }
+        shown
+    }
+
+    /// Up to 3 ms, in no pattern, as an operating system wakes a thread.
+    fn jitter(n: usize) -> Duration {
+        Duration::from_micros((n as u64 * 2_654_435_761) % 3_000)
+    }
+
+    #[test]
+    fn every_frame_steps_the_same_and_keeps_its_time() {
+        for rate in Rate::ALL {
+            let t = Instant::now();
+            let mut clock = t;
+            let mut pace = Pace::new(Some(rate), t);
+            let work = |_, n| MS * (2 + (n % 5) as u32);
+            let shown = burn(&mut pace, &mut clock, 20.0, jitter, work);
+            assert!(shown.iter().all(|f| f.steps == rate.steps()), "{rate:?}");
+            for (n, frame) in shown.iter().enumerate() {
+                let due = t + rate.period() * n as u32;
+                let wait = frame.start - due;
+                assert!(wait < 3 * MS, "{rate:?}: frame {n} began {wait:?} late");
+            }
+            let frames = 20 * rate.fps() as usize;
+            assert!(shown.len().abs_diff(frames) <= 1, "{rate:?}");
+        }
+    }
+
+    /// A frame written after the next was due is not made up with a burst: the next comes
+    /// at once, still a frame's steps, and the frames after it come a period apart.
+    #[test]
+    fn a_late_frame_is_not_made_up() {
+        let t = Instant::now();
+        let mut pace = Pace::new(Some(Rate::Thirty), t);
+        let period = Rate::Thirty.period();
+        pace.sent(MS, t + 3 * period + MS, true);
+        let late = t + 3 * period + MS;
+        assert_eq!(pace.due(), late, "the next comes at once");
+        assert_eq!(pace.frame(late), Some(2));
+        pace.sent(MS, late + 5 * MS, true);
+        assert_eq!(pace.due(), late + period);
+        pace.sent(MS, late + period + 5 * MS, true);
+        assert_eq!(pace.due(), late + 2 * period);
+    }
+
+    #[test]
+    fn auto_steps_down_while_frames_are_late() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        let shown = burn(&mut pace, &mut clock, 3.0, jitter, |_, _| 20 * MS);
+        assert_eq!(shown[0].rate, Rate::Sixty);
+        assert_eq!(pace.rate(), Rate::Thirty, "20 ms frames fit 30 a second");
+        let shown = burn(&mut pace, &mut clock, 3.0, jitter, |_, _| 40 * MS);
+        assert_eq!(shown.last().unwrap().rate, Rate::Twenty);
+        let steps: Vec<u32> = shown.iter().map(|f| f.steps).collect();
+        assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+    }
+
+    #[test]
+    fn auto_keeps_its_rate_through_one_slow_frame() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        let work = |_, n| if n == 100 { 300 * MS } else { 5 * MS };
+        let shown = burn(&mut pace, &mut clock, 10.0, jitter, work);
+        assert!(shown.iter().all(|f| f.rate == Rate::Sixty));
+    }
+
+    #[test]
+    fn auto_steps_up_once_there_is_room_for_seconds() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        burn(&mut pace, &mut clock, 3.0, jitter, |_, _| 40 * MS);
+        assert_eq!(pace.rate(), Rate::Twenty);
+        let shown = burn(&mut pace, &mut clock, 2.5, jitter, |_, _| 6 * MS);
+        assert!(shown.iter().all(|f| f.rate == Rate::Twenty), "not yet");
+        burn(&mut pace, &mut clock, 2.0, jitter, |_, _| 6 * MS);
+        assert_eq!(pace.rate(), Rate::Thirty);
+        burn(&mut pace, &mut clock, 4.0, jitter, |_, _| 6 * MS);
+        assert_eq!(pace.rate(), Rate::Sixty);
+    }
+
+    /// Frames that fit at 60 with little room to spare keep auto at 60 while it is there,
+    /// and at 30 once it is there.
+    #[test]
+    fn auto_holds_its_rate_in_between() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        let changes = |shown: &[Shown]| shown.windows(2).filter(|w| w[0].rate != w[1].rate).count();
+        let between = |rate: Rate, _| MS * (12 + rate.steps());
+        let shown = burn(&mut pace, &mut clock, 60.0, jitter, between);
+        assert_eq!((changes(&shown), pace.rate()), (0, Rate::Sixty));
+        burn(&mut pace, &mut clock, 2.0, jitter, |_, _| 20 * MS);
+        assert_eq!(pace.rate(), Rate::Thirty);
+        let shown = burn(&mut pace, &mut clock, 60.0, jitter, between);
+        assert_eq!((changes(&shown), pace.rate()), (0, Rate::Thirty));
+    }
+
+    /// A machine that only seems to have room, such as one whose terminal keeps up at 30
+    /// frames a second and falls behind at 60, tries 60 ever more rarely.
+    #[test]
+    fn auto_does_not_swing_between_two_rates() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        let work = |rate, _| match rate {
+            Rate::Sixty => 20 * MS,
+            _ => 5 * MS,
+        };
+        let shown = burn(&mut pace, &mut clock, 600.0, jitter, work);
+        let ups: Vec<f32> = shown
+            .windows(2)
+            .filter(|w| w[1].rate == Rate::Sixty && w[0].rate != Rate::Sixty)
+            .map(|w| (w[1].start - t).as_secs_f32())
+            .collect();
+        assert!(ups.len() <= 8, "{ups:?}");
+        assert!(ups.iter().filter(|&&s| s > 300.0).count() <= 2, "{ups:?}");
+        let at_sixty = shown.iter().filter(|f| f.rate == Rate::Sixty).count();
+        let seconds = at_sixty as f32 / 50.0;
+        assert!(seconds < 15.0, "{seconds} s at 60 frames a second");
+    }
+
+    #[test]
+    fn a_new_setting_takes_over_at_the_next_frame() {
+        let t = Instant::now();
+        let mut pace = Pace::new(None, t);
+        pace.sent(MS, t + MS, true);
+        let due = pace.due();
+        assert_eq!(
+            pace.frame(due - Duration::from_nanos(1)),
+            None,
+            "not before it is due"
+        );
+        pace.set(Some(Rate::Twenty), t + 2 * MS);
+        assert_eq!((pace.rate(), pace.due()), (Rate::Twenty, due));
+        assert_eq!(pace.frame(due), Some(3));
+        pace.set(None, t + 3 * MS);
+        assert_eq!(pace.rate(), Rate::Sixty, "auto starts at 60");
+    }
+}

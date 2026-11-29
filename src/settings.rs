@@ -1,4 +1,4 @@
-//! The settings a person keeps: the fire's five knobs, the frame rate cap, the glyphs,
+//! The settings a person keeps: the fire's five knobs, the frame rate, the glyphs,
 //! the meter and the wood's gas, as flags give them, as the panel shows them, and as a
 //! file keeps them for the next run.
 
@@ -11,13 +11,14 @@ use ttfp::frame::Glyphs;
 use ttfp::params::Params;
 
 use crate::meter::Mode;
+use crate::pace::Rate;
 
 /// Everything the panel changes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub params: Params,
-    /// The most frames per second, or `None` for no cap.
-    pub fps: Option<u32>,
+    /// The frame rate, or `None` for auto: the fastest the machine keeps up.
+    pub fps: Option<Rate>,
     /// The glyphs the picture is drawn with, or `None` for the finest the terminal draws
     /// itself.
     pub glyphs: Option<Glyphs>,
@@ -28,7 +29,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             params: Params::default(),
-            fps: Some(30),
+            fps: None,
             glyphs: None,
             meter: Mode::Off,
         }
@@ -141,8 +142,13 @@ pub const ALL: [Setting; 12] = [
     Setting::Gas(CORNERS[3]),
 ];
 
-/// The frame rate caps the panel steps through, from low to high. `None` is no cap.
-pub const CAPS: [Option<u32>; 4] = [Some(30), Some(60), Some(120), None];
+/// The frame rates the panel steps through. `None` is auto.
+pub const FPS: [Option<Rate>; 4] = [
+    None,
+    Some(Rate::Sixty),
+    Some(Rate::Thirty),
+    Some(Rate::Twenty),
+];
 
 /// The choices of glyphs the panel steps through. `None` is the finest the terminal draws
 /// itself.
@@ -158,9 +164,14 @@ pub fn glyphs_name(glyphs: Option<Glyphs>) -> &'static str {
     glyphs.map_or("auto", Glyphs::name)
 }
 
-/// How fast a frame rate cap lets frames come, to put caps in order.
-pub fn rate(cap: Option<u32>) -> u32 {
-    cap.unwrap_or(u32::MAX)
+/// The name of a frame rate.
+pub fn fps_name(fps: Option<Rate>) -> &'static str {
+    match fps {
+        None => "auto",
+        Some(Rate::Sixty) => "60",
+        Some(Rate::Thirty) => "30",
+        Some(Rate::Twenty) => "20",
+    }
 }
 
 impl Setting {
@@ -196,13 +207,15 @@ impl Setting {
                 Ok(x) if (0.0..=1.0).contains(&x) => *knob.value_mut(&mut settings.params) = x,
                 _ => return Err("a number from 0 to 1"),
             },
+            // Earlier versions took no cap, which auto now gives, and 120.
             Setting::Fps => {
                 settings.fps = match text {
                     "none" => None,
-                    _ => match text.parse() {
-                        Ok(n @ 1..=240) => Some(n),
-                        _ => return Err("a whole number from 1 to 240, or none"),
-                    },
+                    "120" => Some(Rate::Sixty),
+                    _ => {
+                        let choice = FPS.into_iter().find(|&f| fps_name(f) == text);
+                        choice.ok_or("auto, 60, 30 or 20")?
+                    }
                 }
             }
             Setting::Glyphs => {
@@ -225,7 +238,7 @@ impl Setting {
     pub fn text(self, settings: &Settings) -> String {
         match self {
             Setting::Knob(knob) => tenths(knob.value(&settings.params)),
-            Setting::Fps => settings.fps.map_or("none".into(), |n| n.to_string()),
+            Setting::Fps => fps_name(settings.fps).into(),
             Setting::Glyphs => glyphs_name(settings.glyphs).into(),
             Setting::Meter => settings.meter.name().into(),
             Setting::Gas(corner) => litres(corner, corner.value(&settings.params)),
@@ -233,7 +246,7 @@ impl Setting {
     }
 
     /// Moves this setting one step up or down: a knob onto the next tenth within 0 and
-    /// 1, the frame rate onto the next cap in `CAPS`, the glyphs onto the next choice in
+    /// 1, the frame rate onto the next choice in `FPS`, the glyphs onto the next in
     /// `GLYPHS`, the meter onto the next of its modes, the gas onto the next of its steps.
     /// Returns whether the value moved, which it does not at the end of its range.
     pub fn step(self, settings: &mut Settings, up: bool) -> bool {
@@ -243,21 +256,7 @@ impl Setting {
                 let (per, most) = corner.steps();
                 step_number(corner.value_mut(&mut settings.params), per, most, up)
             }
-            Setting::Fps => {
-                let now = rate(settings.fps);
-                let next = if up {
-                    CAPS.into_iter().find(|&c| rate(c) > now)
-                } else {
-                    CAPS.into_iter().rev().find(|&c| rate(c) < now)
-                };
-                match next {
-                    Some(cap) => {
-                        settings.fps = cap;
-                        true
-                    }
-                    None => false,
-                }
-            }
+            Setting::Fps => step(&FPS, &mut settings.fps, up),
             Setting::Glyphs => step(&GLYPHS, &mut settings.glyphs, up),
             Setting::Meter => step(&Mode::ALL, &mut settings.meter, up),
         }
@@ -492,7 +491,7 @@ mod tests {
         Setting::Fps.step(&mut settings, true);
         store(&file, &changes(&settings, &[Setting::Fps])).unwrap();
         let loaded = load(&file);
-        assert_eq!(loaded.fps, None, "no cap is kept");
+        assert_eq!(loaded.fps, Some(Rate::Twenty));
         assert_eq!(loaded, settings);
     }
 
@@ -523,6 +522,8 @@ mod tests {
             "fps = 0\n",
             "fps = 241\n",
             "fps = 30.5\n",
+            "fps = 45\n",
+            "fps = Auto\n",
             "fps\n",
             "Intensity = 0.1\n",
             "meter = on\nmeter = Full\nmeter = 1\n",
@@ -550,7 +551,7 @@ mod tests {
              draft = windy\n\
              \x20 sparks=1  \r\n\
              glyphs = sextant\n\
-             fps = none\n",
+             fps = 20\n",
         );
         let want = Settings {
             params: Params {
@@ -558,7 +559,7 @@ mod tests {
                 sparks: 1.0,
                 ..Params::default()
             },
-            fps: None,
+            fps: Some(Rate::Twenty),
             glyphs: Some(Glyphs::Sextant),
             meter: Mode::Full,
         };
@@ -728,7 +729,7 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_rate_steps_through_the_caps() {
+    fn the_frame_rate_steps_through_its_choices() {
         let mut settings = Settings::default();
         let mut seen = vec![settings.fps];
         let mut moved = Vec::new();
@@ -736,23 +737,33 @@ mod tests {
             moved.push(Setting::Fps.step(&mut settings, true));
             seen.push(settings.fps);
         }
-        assert_eq!(seen, [Some(30), Some(60), Some(120), None, None]);
-        assert_eq!(moved, [true, true, true, false], "no cap is the end");
+        let (sixty, thirty, twenty) = (Rate::Sixty, Rate::Thirty, Rate::Twenty);
+        let want = [None, Some(sixty), Some(thirty), Some(twenty), Some(twenty)];
+        assert_eq!(seen, want);
+        assert_eq!(moved, [true, true, true, false], "20 is the end");
         for _ in 0..4 {
             Setting::Fps.step(&mut settings, false);
         }
-        assert_eq!(settings.fps, Some(30));
+        assert_eq!(settings.fps, None);
+    }
 
-        settings.fps = Some(45);
-        Setting::Fps.step(&mut settings, true);
-        assert_eq!(
-            settings.fps,
-            Some(60),
-            "a cap from a flag steps to the next"
-        );
-        settings.fps = Some(10);
-        assert!(!Setting::Fps.step(&mut settings, false));
-        assert_eq!(settings.fps, Some(10), "nothing below it");
+    /// The frame rates of earlier versions load as the nearest of today's: no cap as
+    /// auto, which gives the most frames the machine keeps up, and 120 as 60. Other
+    /// numbers give the default.
+    #[test]
+    fn earlier_frame_rates_load() {
+        let scratch = Scratch::new("old-fps");
+        for (text, want) in [
+            ("none", None),
+            ("120", Some(Rate::Sixty)),
+            ("60", Some(Rate::Sixty)),
+            ("30", Some(Rate::Thirty)),
+            ("45", None),
+            ("240", None),
+        ] {
+            let file = scratch.write(&format!("fps = {text}\n"));
+            assert_eq!(load(&file).fps, want, "{text}");
+        }
     }
 
     #[test]

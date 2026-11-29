@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use ttfp::fire::Fire;
 use ttfp::frame::Frame;
@@ -10,18 +10,16 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
 use meter::Meter;
+use pace::Pace;
 use settings::{Setting, Settings};
 
 mod args;
 mod bench;
 mod controls;
 mod meter;
+mod pace;
 mod panel;
 mod settings;
-
-/// The longest step the fire takes at once, so it does not jump after the program was
-/// suspended. It is the frame period at the lowest `--fps`, so the fire keeps real time.
-const MAX_STEP: f32 = 1.0;
 
 fn main() -> ExitCode {
     let file = settings::path();
@@ -72,8 +70,10 @@ fn main() -> ExitCode {
     }
 }
 
-/// Runs the fire until a key, a signal or `--frames` ends it. Frames come at the pace of
-/// the frame rate cap. A setting changed by hand is kept in `file`.
+/// Runs the fire until a key, a signal or `--frames` ends it. A frame comes only when
+/// the fire takes its steps, at the pace of the frame rate, and between frames the loop
+/// sleeps until the next or a key. A key shows at the next frame. A setting changed by
+/// hand is kept in `file`.
 fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let seed = options.seed.unwrap_or_else(controls::random);
     let mut controls = Controls::new(options.settings, seed);
@@ -85,38 +85,34 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let mut bytes = Vec::new();
     let mut keys = Vec::new();
     let mut frames = 0;
-    let mut last = Instant::now();
-    let mut next = last;
     let mut meter = Meter::default();
+    let mut pace = Pace::new(controls.settings.fps, Instant::now());
 
     loop {
-        terminal.wait(next, &mut keys)?;
+        terminal.wait(pace.due(), &mut keys)?;
         let now = Instant::now();
-        match act(keys.drain(..), &mut controls, &mut fire, now, file) {
-            Some(Press::Quit) => return Ok(()),
-            // A fresh fire's clock starts at the key, so it opens over the seconds
-            // that follow.
-            Some(Press::Relight) => last = now,
-            _ => {}
+        if act(keys.drain(..), &mut controls, &mut fire, now, file) == Some(Press::Quit) {
+            return Ok(());
         }
         if term::interrupted().is_some() {
             return Ok(());
         }
-        if now < next {
+        pace.set(controls.settings.fps, now);
+        let Some(steps) = pace.frame(now) else {
             continue;
-        }
+        };
 
-        fire.step(
-            (now - last).as_secs_f32().min(MAX_STEP),
-            &controls.settings.params,
-        );
-        last = now;
+        fire.steps(steps, &controls.settings.params);
+        let stepped = Instant::now();
         let (columns, rows) = terminal.size()?;
+        let was = (frame.cells(), frame.glyphs());
         frame.resize(columns, rows, controls.settings.glyphs.unwrap_or(drawn));
+        let resized = (frame.cells(), frame.glyphs()) != was;
         fire.render(&mut frame);
         meter.draw(controls.settings.meter, now, &mut frame);
         bytes.clear();
-        let text = controls.overlay(now, &mut frame, meter.note().as_deref());
+        let note = meter.note();
+        let text = controls.overlay(now, &mut frame, note.as_deref(), pace.rate());
         encoder.encode(&frame, text.as_ref(), &mut bytes);
         terminal.write(&bytes)?;
         meter.sent(now);
@@ -125,15 +121,8 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
         if options.frames == Some(frames) {
             return Ok(());
         }
-        next = next_frame(next, Instant::now(), controls.settings.fps);
+        pace.sent(stepped - now, Instant::now(), !resized);
     }
-}
-
-/// When the frame after the one due at `due` is due, at a cap of `fps` frames per
-/// second. A late frame is not made up, so a slow terminal gets fewer frames. With no
-/// cap the next frame is due at once.
-fn next_frame(due: Instant, now: Instant, fps: Option<u32>) -> Instant {
-    fps.map_or(now, |fps| (due + Duration::from_secs(1) / fps).max(now))
 }
 
 /// Runs the benchmark and prints its report once the terminal is given back.
@@ -213,6 +202,7 @@ fn act(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pace::Rate;
     use ttfp::fire::OPENING;
 
     /// `r` puts out the burning fire and lights a fresh one from a new seed, which
@@ -235,21 +225,6 @@ mod tests {
             fresh < 0.5 * open,
             "the fire burns {fresh} m from the middle after r, {open} m before"
         );
-    }
-
-    #[test]
-    fn frames_come_at_the_cap() {
-        let t = Instant::now();
-        let ms = Duration::from_millis;
-        let second = Duration::from_secs(1);
-        assert_eq!(next_frame(t, t, Some(60)), t + second / 60);
-        assert_eq!(next_frame(t, t + ms(10), Some(30)), t + second / 30);
-        assert_eq!(
-            next_frame(t, t + ms(50), Some(30)),
-            t + ms(50),
-            "late, not made up"
-        );
-        assert_eq!(next_frame(t, t + ms(1), None), t + ms(1), "no cap, no wait");
     }
 
     /// The settings a run starts from with `flags` and the settings file `file`.
@@ -276,7 +251,7 @@ mod tests {
                 now,
                 Some(file),
             );
-            controls.overlay(now, &mut frame, None);
+            controls.overlay(now, &mut frame, None, Rate::Sixty);
         }
     }
 
@@ -286,10 +261,13 @@ mod tests {
     fn a_change_is_kept_for_the_next_run_but_a_flag_is_not() {
         let scratch = settings::Scratch::new("run");
         let file = scratch.file();
-        let first = start(&file, &["--intensity", "0.9", "--fps", "120"]);
-        assert_eq!((first.params.intensity, first.fps), (0.9, Some(120)));
+        let first = start(&file, &["--intensity", "0.9", "--fps", "20"]);
+        assert_eq!(
+            (first.params.intensity, first.fps),
+            (0.9, Some(Rate::Twenty))
+        );
 
-        let flags = ["--intensity", "0.9", "--fps", "120"];
+        let flags = ["--intensity", "0.9", "--fps", "20"];
         run_keys(
             &file,
             &flags,

@@ -27,6 +27,8 @@ use side::Sides;
 use sim::{DT, Sim};
 use sparks::Sparks;
 
+/// Steps the fire takes in a second of its own time, at any frame rate.
+pub const STEPS_PER_SECOND: u32 = 60;
 /// Height of the hearth the frame shows, meters.
 pub const VIEW_HEIGHT: f32 = 0.8;
 /// Frame the fire starts with, before the first call to `render`: width and height
@@ -249,8 +251,25 @@ impl Fire {
         self.sources = sources;
     }
 
-    /// Advances the fire by `dt` seconds.
+    /// Advances the fire by `dt` seconds, in its fixed steps. Time short of a step waits for
+    /// the next call, and a call catches up on `MAX_CATCH_UP` at most.
     pub fn step(&mut self, dt: f32, params: &Params) {
+        self.pending = (self.pending + dt.max(0.0)).min(MAX_CATCH_UP);
+        let mut steps = 0;
+        while self.pending >= DT {
+            self.pending -= DT;
+            steps += 1;
+        }
+        self.advance(dt.max(0.0), steps, params);
+    }
+
+    /// Advances the fire by exactly `steps` of its fixed steps, `1 / STEPS_PER_SECOND` s each.
+    pub fn steps(&mut self, steps: u32, params: &Params) {
+        self.advance(steps as f32 * DT, steps, params);
+    }
+
+    /// Takes `steps` steps, which the caller counts as `seconds` of the opening's clock.
+    fn advance(&mut self, seconds: f32, steps: u32, params: &Params) {
         let aim = if params.spread.is_finite() {
             params.spread.clamp(0.0, 1.0)
         } else {
@@ -266,10 +285,8 @@ impl Fire {
             let chimney = params.chimney.clamp(0.0, 1.0);
             self.sim.set_chimney(chimney, self.steps == 0);
         }
-        self.age += dt.max(0.0);
-        self.pending = (self.pending + dt.max(0.0)).min(MAX_CATCH_UP);
-        while self.pending >= DT {
-            self.pending -= DT;
+        self.age += seconds;
+        for _ in 0..steps {
             let t = self.steps as f64 * f64::from(DT);
             self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
             // The wood gives off gas for the bed as it has spread so far.
