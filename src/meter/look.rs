@@ -1,10 +1,10 @@
 //! What the meter looks like: one line of red seven-segment digits with their units in
 //! small letters beside them, on a dimmed patch of the picture. The power sits in the top
 //! right corner, the profiling line in the top left. All of it is drawn into the
-//! picture's pixels, a meter pixel to a column across and half a row down, or as near to
-//! that as the frame's pixels come.
+//! picture's pixels, a meter pixel to a column across and half a row down, so it takes
+//! the same cells with any glyphs.
 
-use ttfp::frame::{Frame, Glyphs, Rgb};
+use ttfp::frame::{Frame, Rgb};
 
 /// How many pixels tall a line is: the digits' height. Letters are five pixels tall and
 /// stand on the digits' baseline.
@@ -165,31 +165,34 @@ impl Patch {
         self.pixels.len() / self.width
     }
 
-    /// Draws the patch into `frame`, each of its pixels as `sx` by `sy` of the frame's.
-    fn draw(&self, frame: &mut Frame, (sx, sy): (usize, usize)) {
-        let stride = frame.width();
+    /// Draws the patch into `frame`. Each of its pixels takes the frame's pixels of a
+    /// column and half a row. A row of the frame's pixels that lies across two of its
+    /// rows, the middle row of a sextant, takes half of each.
+    fn draw(&self, frame: &mut Frame) {
+        let (across, down) = frame.glyphs().cell();
+        let (stride, height) = (frame.width(), self.height());
+        let row = |i: usize| {
+            let i = i.checked_sub(self.y).filter(|&i| i < height)?;
+            Some(&self.pixels[i * self.width..(i + 1) * self.width])
+        };
         let pixels = frame.pixels_mut();
-        for (i, row) in self.pixels.chunks(self.width).enumerate() {
-            for y in (self.y + i) * sy..(self.y + i + 1) * sy {
-                let start = y * stride + self.x * sx;
-                let unders = pixels[start..start + row.len() * sx].chunks_mut(sx);
-                for (under, &(light, keep)) in unders.zip(row) {
-                    for under in under {
-                        *under = std::array::from_fn(|c| {
-                            let kept = under[c] as u32 * keep as u32 / 255;
-                            (kept + light[c] as u32).min(255) as u8
-                        });
-                    }
+        for y in self.y * down / 2..((self.y + height) * down).div_ceil(2) {
+            let (a, b) = (row(2 * y / down), row((2 * y + 1) / down));
+            let start = y * stride + self.x * across;
+            let unders = pixels[start..start + self.width * across].chunks_mut(across);
+            for (x, under) in unders.enumerate() {
+                let none = ([0; 3], 255);
+                let ((la, ka), (lb, kb)) = (a.map_or(none, |r| r[x]), b.map_or(none, |r| r[x]));
+                let keep = (u32::from(ka) + u32::from(kb)) / 2;
+                for under in under {
+                    *under = std::array::from_fn(|c| {
+                        let light = (u32::from(la[c]) + u32::from(lb[c])) / 2;
+                        (u32::from(under[c]) * keep / 255 + light).min(255) as u8
+                    });
                 }
             }
         }
     }
-}
-
-/// How many pixels of a frame in `glyphs` draw one pixel of the meter, across and down.
-fn scale(glyphs: Glyphs) -> (usize, usize) {
-    let (x, y) = glyphs.cell();
-    (x, y.div_ceil(2))
 }
 
 /// The meter drawn for some lines in a window of some size, kept until either changes.
@@ -197,9 +200,8 @@ fn scale(glyphs: Glyphs) -> (usize, usize) {
 pub struct Look {
     left: Option<String>,
     right: String,
-    /// The window in pixels of the meter, and how many of the frame's each one takes.
+    /// The window in pixels of the meter.
     window: (usize, usize),
-    scale: (usize, usize),
     patches: Vec<Patch>,
     fits: bool,
 }
@@ -210,17 +212,16 @@ impl Look {
     /// the width and a third of the height. The left line shows where it leaves room
     /// before the right one.
     pub fn draw(&mut self, left: Option<&str>, right: &str, frame: &mut Frame) -> bool {
-        let scale = scale(frame.glyphs());
-        let window = (frame.width() / scale.0, frame.height() / scale.1);
-        let moved = (self.window, self.scale) != (window, scale);
-        if moved || self.left.as_deref() != left || self.right != right {
+        let (columns, rows) = frame.cells();
+        let window = (columns, 2 * rows);
+        if self.window != window || self.left.as_deref() != left || self.right != right {
             (self.patches, self.fits) = place(left, right, window);
             self.left = left.map(str::to_owned);
             self.right = right.to_owned();
-            (self.window, self.scale) = (window, scale);
+            self.window = window;
         }
         for patch in &self.patches {
-            patch.draw(frame, scale);
+            patch.draw(frame);
         }
         self.fits
     }
@@ -248,6 +249,7 @@ fn place(left: Option<&str>, right: &str, (width, height): (usize, usize)) -> (V
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ttfp::frame::Glyphs;
 
     const POWER: &str = "191 W";
     const PROFILE: &str = "30 FPS   _4 ms   13% CPU";
@@ -319,7 +321,8 @@ mod tests {
         );
     }
 
-    /// In any glyphs the meter takes the same columns, and about as many rows.
+    /// In any glyphs the meter takes the same cells, so it keeps its place beside the
+    /// settings.
     #[test]
     fn the_meter_keeps_its_size_in_any_glyphs() {
         let cells = |glyphs: Glyphs| {
@@ -332,19 +335,14 @@ mod tests {
                 .filter(|&i| frame.pixels()[i] != [77; 3])
                 .map(|i| (i % width / w, i / width / h))
                 .collect();
-            let mut columns: Vec<usize> = changed.iter().map(|c| c.0).collect();
-            columns.sort_unstable();
-            columns.dedup();
-            (columns, changed.iter().map(|c| c.1).max().unwrap() + 1)
+            let mut cells = changed;
+            cells.sort_unstable();
+            cells.dedup();
+            cells
         };
-        let (columns, rows) = cells(Glyphs::Half);
+        let half = cells(Glyphs::Half);
         for glyphs in [Glyphs::Sextant, Glyphs::Octant] {
-            let (c, r) = cells(glyphs);
-            assert_eq!(c, columns, "{glyphs:?}");
-            assert!(
-                r.abs_diff(rows) <= 2,
-                "{r} rows against {rows} in {glyphs:?}"
-            );
+            assert!(cells(glyphs) == half, "{glyphs:?}");
         }
     }
 
