@@ -227,8 +227,12 @@ impl Life {
             let vent = self.vents.at(x / VENT_SPACING + drift, t / VENT_LIFE);
             let puff = self.puffs.at(x / PUFF_SPACING, t / PUFF_LIFE);
             let open = smooth_edge((vent + 0.3 * puff + VENT_BIAS) / VENT_RAMP);
-            let air = sim.draft_speed(s.cell);
-            let fed = flaming + (1.0 - flaming) * air / (air + SMOULDERING_AIR);
+            let fed = if flaming < 1.0 {
+                let air = sim.draft_speed(s.cell);
+                flaming + (1.0 - flaming) * air / (air + SMOULDERING_AIR)
+            } else {
+                1.0
+            };
             let share = lit * open * (PATCH_SWING * patch).exp() * s.gas * fed;
             sim.release[s.cell] = share;
             sim.embers[s.cell] = lit * EMBER_RATE * s.heat;

@@ -681,6 +681,8 @@ mod tests {
         for (lit, bed) in windows.iter().zip(&SMOULDERING) {
             let shown = lit.iter().filter(|&&l| l).count() as f32 / lit.len() as f32;
             assert!(shown < 0.25, "a flame shows {shown} of the time in {bed:?}");
+            let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
+            assert!(dark >= 30, "never 3 s without a flame in {bed:?}");
         }
         assert!(windows.iter().flatten().any(|&l| l), "no flame ever rose");
     }
