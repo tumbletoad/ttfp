@@ -331,6 +331,11 @@ impl Pressure {
         }
     }
 
+    /// Whether the slice has a depth for air to come in through, in front and behind.
+    pub(crate) fn screens(&self) -> bool {
+        self.levels[0].leak > 0.0
+    }
+
     /// Largest divergence the last projection left, m/s.
     #[cfg(test)]
     pub(crate) fn max_residual(&mut self) -> f32 {

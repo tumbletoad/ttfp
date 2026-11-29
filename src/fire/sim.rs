@@ -459,7 +459,9 @@ impl Sim {
             &self.open_v,
             pressure::CYCLES,
         );
-        self.neck();
+        if self.pressure.screens() {
+            self.neck();
+        }
     }
 
     /// The gas narrows across the depth of the fire where the pressure in the slice

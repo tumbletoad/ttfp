@@ -180,6 +180,7 @@ fn act(
     let mut asked = None;
     let mut changes = Vec::new();
     for key in keys {
+        let before = controls.settings.params;
         match controls.press(key, now) {
             Some(Press::Quit) => {
                 asked = Some(Press::Quit);
@@ -193,8 +194,11 @@ fn act(
                 changes.push((setting, setting.text(&controls.settings)));
             }
             Some(Press::Reset) => {
-                for setting in settings::CORNERS.map(Setting::Gas) {
-                    changes.push((setting, setting.text(&controls.settings)));
+                for corner in settings::CORNERS {
+                    if corner.value(&before) != corner.value(&controls.settings.params) {
+                        let setting = Setting::Gas(corner);
+                        changes.push((setting, setting.text(&controls.settings)));
+                    }
                 }
             }
             None => {}
@@ -327,10 +331,10 @@ mod tests {
     }
 
     /// The wood's gas changed on the advanced page is kept for the next run, and so is
-    /// its return to the defaults.
+    /// its return to the defaults, which writes only the end that was changed.
     #[test]
     fn the_gas_and_its_defaults_are_kept() {
-        let scratch = settings::Scratch::new("gas");
+        let scratch = settings::Scratch::new("gas-keys");
         let file = scratch.file();
         let advanced: [&[Key]; 3] = [&[Key::Char('?')], &[Key::Up], &[Key::Right]];
         run_keys(&file, &[], &[&advanced[..], &[&[Key::Right]]].concat());
@@ -345,6 +349,13 @@ mod tests {
             &[&advanced[..], &[&[Key::Up], &[Key::Right]]].concat(),
         );
         assert_eq!(start(&file, &[]), Settings::default());
+        let text = std::fs::read_to_string(&file).unwrap();
+        let keys: Vec<_> = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split(" = ").next())
+            .collect();
+        assert_eq!(keys, ["gas-compact-0"], "{text}");
     }
 
     /// A key at the end of a setting's range saves nothing, so the value a flag gave

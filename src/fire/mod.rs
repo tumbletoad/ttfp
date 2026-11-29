@@ -768,13 +768,16 @@ mod tests {
     struct Watch(u64, (usize, usize), f32, usize, bool);
 
     /// The first has a narrow crack in a log, where gas can gather and hold a flame. On
-    /// the second a flame rises soon after, lingers and dies. The last is a compact bed,
-    /// and a flame rises from it soon after too.
-    const SMOULDERING: [Watch; 4] = [
+    /// the second a flame rises soon after, lingers and dies. The last four are compact
+    /// beds, which flame so rarely that only together do they show one in a minute.
+    const SMOULDERING: [Watch; 7] = [
         Watch(4, (160, 90), 1.0, 10, false),
         Watch(15, (160, 90), 1.0, 30, true),
         Watch(6, (96, 64), 1.0, 20, false),
-        Watch(2, (96, 64), 0.0, 10, true),
+        Watch(1, (96, 64), 0.0, 60, false),
+        Watch(2, (96, 64), 0.0, 60, false),
+        Watch(3, (96, 64), 0.0, 60, false),
+        Watch(4, (96, 64), 0.0, 60, false),
     ];
 
     /// At intensity 0 the wood smoulders: each bed, compact or wide, is mostly dark, and
@@ -802,6 +805,14 @@ mod tests {
             assert!(dark >= 30, "never 3 s without a flame in {bed:?}");
             assert!(!bed.4 || shown > 0.0, "no flame rose in {bed:?}");
         }
+        let compact = windows
+            .iter()
+            .zip(&SMOULDERING)
+            .filter(|(_, bed)| bed.2 == 0.0);
+        assert!(
+            compact.flat_map(|(lit, _)| lit).any(|&l| l),
+            "no flame rose from a compact bed"
+        );
     }
 
     /// Fuel the flames of a fresh fire of `seed` burn per meter of the bed in sight,
