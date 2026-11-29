@@ -140,51 +140,47 @@ impl Level {
         }
     }
 
+    /// The span of the padded arrays from the first cell to the last. The ghosts at
+    /// the sides of the rows in between have no faces and no right-hand side, so
+    /// they stay 0 when a pass runs over them, and the rows run as one loop.
+    fn cells(&self) -> std::ops::Range<usize> {
+        let s = self.stride();
+        s + 1..self.ny * s + self.nx + 1
+    }
+
     fn smooth(&mut self, sweeps: usize) {
-        let (nx, s) = (self.nx, self.stride());
+        let (s, span) = (self.stride(), self.cells());
+        let (lo, hi) = (span.start, span.end);
+        let (w, e) = (&self.west[span.clone()], &self.east[span.clone()]);
+        let (so, n) = (&self.south[span.clone()], &self.north[span.clone()]);
+        let (inv, b) = (&self.inv_diag[span.clone()], &self.b[span]);
         for _ in 0..sweeps {
-            for j in 1..=self.ny {
-                let row = j * s + 1;
-                let span = row..row + nx;
-                let (w, e) = (&self.west[span.clone()], &self.east[span.clone()]);
-                let (so, n) = (&self.south[span.clone()], &self.north[span.clone()]);
-                let (inv, b) = (&self.inv_diag[span.clone()], &self.b[span.clone()]);
-                let qc = &self.q[span.clone()];
-                let qw = &self.q[row - 1..row - 1 + nx];
-                let qe = &self.q[row + 1..row + 1 + nx];
-                let qs = &self.q[row - s..row - s + nx];
-                let qn = &self.q[row + s..row + s + nx];
-                let out = &mut self.scratch[span];
-                for i in 0..nx {
-                    let jacobi = (w[i] * qw[i] + e[i] * qe[i] + so[i] * qs[i] + n[i] * qn[i]
-                        - b[i])
-                        * inv[i];
-                    out[i] = qc[i] + OMEGA * (jacobi - qc[i]);
-                }
+            let q = &self.q;
+            let (qc, qw, qe) = (&q[lo..hi], &q[lo - 1..hi - 1], &q[lo + 1..hi + 1]);
+            let (qs, qn) = (&q[lo - s..hi - s], &q[lo + s..hi + s]);
+            let out = &mut self.scratch[lo..hi];
+            for i in 0..out.len() {
+                let jacobi =
+                    (w[i] * qw[i] + e[i] * qe[i] + so[i] * qs[i] + n[i] * qn[i] - b[i]) * inv[i];
+                out[i] = qc[i] + OMEGA * (jacobi - qc[i]);
             }
             std::mem::swap(&mut self.q, &mut self.scratch);
         }
     }
 
     fn residual(&mut self) {
-        let (nx, s) = (self.nx, self.stride());
-        for j in 1..=self.ny {
-            let row = j * s + 1;
-            let span = row..row + nx;
-            let (w, e) = (&self.west[span.clone()], &self.east[span.clone()]);
-            let (so, n) = (&self.south[span.clone()], &self.north[span.clone()]);
-            let (diag, b) = (&self.diag[span.clone()], &self.b[span.clone()]);
-            let qc = &self.q[span.clone()];
-            let qw = &self.q[row - 1..row - 1 + nx];
-            let qe = &self.q[row + 1..row + 1 + nx];
-            let qs = &self.q[row - s..row - s + nx];
-            let qn = &self.q[row + s..row + s + nx];
-            let out = &mut self.r[span];
-            for i in 0..nx {
-                let lap =
-                    w[i] * qw[i] + e[i] * qe[i] + so[i] * qs[i] + n[i] * qn[i] - diag[i] * qc[i];
-                out[i] = b[i] - lap;
-            }
+        let (s, span) = (self.stride(), self.cells());
+        let (lo, hi) = (span.start, span.end);
+        let (w, e) = (&self.west[span.clone()], &self.east[span.clone()]);
+        let (so, n) = (&self.south[span.clone()], &self.north[span.clone()]);
+        let (diag, b) = (&self.diag[span.clone()], &self.b[span]);
+        let q = &self.q;
+        let (qc, qw, qe) = (&q[lo..hi], &q[lo - 1..hi - 1], &q[lo + 1..hi + 1]);
+        let (qs, qn) = (&q[lo - s..hi - s], &q[lo + s..hi + s]);
+        let out = &mut self.r[lo..hi];
+        for i in 0..out.len() {
+            let lap = w[i] * qw[i] + e[i] * qe[i] + so[i] * qs[i] + n[i] * qn[i] - diag[i] * qc[i];
+            out[i] = b[i] - lap;
         }
     }
 }
@@ -199,32 +195,38 @@ fn vcycle(levels: &mut [Level]) {
     fine.residual();
     // The coarse operator spans cells twice as wide, so it is four times the fine
     // one: the coarse right-hand side is the sum of the fine residuals, not the mean.
+    // A level has a coarser one only if its sides are even, so each coarse cell
+    // covers four fine ones.
+    let (fs, cs) = (fine.stride(), coarse.stride());
     for jc in 0..coarse.ny {
-        for ic in 0..coarse.nx {
+        let low = &fine.r[(2 * jc + 1) * fs + 1..][..fine.nx];
+        let high = &fine.r[(2 * jc + 2) * fs + 1..][..fine.nx];
+        let k = (jc + 1) * cs + 1;
+        let b = &mut coarse.b[k..k + coarse.nx];
+        for (ic, b) in b.iter_mut().enumerate() {
             let mut sum = 0.0;
-            for j in 2 * jc..(2 * jc + 2).min(fine.ny) {
-                for i in 2 * ic..(2 * ic + 2).min(fine.nx) {
-                    sum += fine.r[fine.at(i, j)];
-                }
-            }
-            let k = coarse.at(ic, jc);
-            coarse.b[k] = sum;
-            coarse.q[k] = 0.0;
+            sum += low[2 * ic];
+            sum += low[2 * ic + 1];
+            sum += high[2 * ic];
+            sum += high[2 * ic + 1];
+            *b = sum;
         }
+        coarse.q[k..k + coarse.nx].fill(0.0);
     }
     vcycle(rest);
     let coarse = &mut rest[0];
     coarse.fill_ghosts();
-    let s = coarse.stride() as isize;
+    // Each fine cell takes the error of the coarse cell it lies in and of the three
+    // nearest beside it.
     for j in 0..fine.ny {
-        let dj = if j % 2 == 0 { -s } else { s };
-        for i in 0..fine.nx {
-            let di = if i % 2 == 0 { -1 } else { 1 };
-            let c = coarse.at(i / 2, j / 2) as isize;
-            let at = |k: isize| coarse.q[k as usize];
-            let e = 0.5625 * at(c) + 0.1875 * (at(c + di) + at(c + dj)) + 0.0625 * at(c + di + dj);
-            let k = fine.at(i, j);
-            fine.q[k] += e;
+        let row = (j / 2 + 1) * cs;
+        let beside = if j % 2 == 0 { row - cs } else { row + cs };
+        let (near, far) = (&coarse.q[row..row + cs], &coarse.q[beside..beside + cs]);
+        let out = &mut fine.q[(j + 1) * fs + 1..][..fine.nx];
+        for (ic, pair) in out.chunks_exact_mut(2).enumerate() {
+            let c = ic + 1;
+            pair[0] += 0.5625 * near[c] + 0.1875 * (near[c - 1] + far[c]) + 0.0625 * far[c - 1];
+            pair[1] += 0.5625 * near[c] + 0.1875 * (near[c + 1] + far[c]) + 0.0625 * far[c + 1];
         }
     }
     coarse.clear_ghosts();
@@ -281,12 +283,15 @@ impl Pressure {
     ) {
         let fine = &mut self.levels[0];
         let (nx, ny) = (fine.nx, fine.ny);
+        let s = fine.stride();
         for j in 0..ny {
-            for i in 0..nx {
-                let outflow = u[j * (nx + 1) + i + 1] - u[j * (nx + 1) + i] + v[(j + 1) * nx + i]
-                    - v[j * nx + i];
-                let k = fine.at(i, j);
-                fine.b[k] = outflow - swell[j * nx + i] * h;
+            let across = &u[j * (nx + 1)..(j + 1) * (nx + 1)];
+            let (below, above) = (&v[j * nx..(j + 1) * nx], &v[(j + 1) * nx..(j + 2) * nx]);
+            let swell = &swell[j * nx..(j + 1) * nx];
+            let b = &mut fine.b[(j + 1) * s + 1..][..nx];
+            for (i, b) in b.iter_mut().enumerate() {
+                let outflow = across[i + 1] - across[i] + above[i] - below[i];
+                *b = outflow - swell[i] * h;
             }
         }
         for _ in 0..cycles {
@@ -294,7 +299,6 @@ impl Pressure {
         }
         let fine = &mut self.levels[0];
         fine.fill_ghosts();
-        let s = fine.stride();
         for j in 0..ny {
             let q = &fine.q[(j + 1) * s..(j + 2) * s];
             let row = j * (nx + 1);

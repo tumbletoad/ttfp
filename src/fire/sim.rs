@@ -512,41 +512,60 @@ impl Sim {
         }
         // The gas moves with the draft, but only its own flow is carried along.
         let [u, v] = &self.moving;
-        let (own_u, own_v) = (&self.u, &self.v);
+        let (u, v): (&[f32], &[f32]) = (u, v);
+        let (own_u, own_v): (&[f32], &[f32]) = (&self.u, &self.v);
         // Each trace starts from the velocity where the sample lives: exact on its
         // own faces, the mean of the nearest faces of the other kind.
-        for j in 0..ny {
+        let mut row = vec![(0.0, 0.0); nx + 1];
+        for (j, out) in self.scratch_u.chunks_exact_mut(nx + 1).enumerate() {
             let (below, above) = (&v[j * nx..(j + 1) * nx], &v[(j + 1) * nx..(j + 2) * nx]);
-            for i in 0..=nx {
+            let own = &u[j * (nx + 1)..(j + 1) * (nx + 1)];
+            for (i, p) in row.iter_mut().enumerate() {
                 let (l, r) = (i.saturating_sub(1), i.min(nx - 1));
-                let v0 = 0.25 * (below[l] + below[r] + above[l] + above[r]);
-                let k = j * (nx + 1) + i;
-                let (x, y) = d.trace(c, u, v, (i as f32, j as f32 + 0.5), (u[k], v0));
-                self.scratch_u[k] = d.u(own_u, x, y);
+                *p = (own[i], 0.25 * (below[l] + below[r] + above[l] + above[r]));
+            }
+            let y = j as u32 as f32 + 0.5;
+            d.trace(c, u, v, (0.0, y), &mut row);
+            for (out, &(x, y)) in out.iter_mut().zip(&row) {
+                *out = d.u(own_u, x, y);
             }
         }
-        for j in 1..=ny {
+        let row = &mut row[..nx];
+        for (j, out) in self.scratch_v.chunks_exact_mut(nx).enumerate().skip(1) {
             let (low, high) = (j - 1, j.min(ny - 1));
-            let (below, above) = (&u[low * (nx + 1)..], &u[high * (nx + 1)..]);
-            for i in 0..nx {
-                let u0 = 0.25 * (below[i] + below[i + 1] + above[i] + above[i + 1]);
-                let k = j * nx + i;
-                let (x, y) = d.trace(c, u, v, (i as f32 + 0.5, j as f32), (u0, v[k]));
-                self.scratch_v[k] = d.v(own_v, x, y);
+            let below = &u[low * (nx + 1)..(low + 1) * (nx + 1)];
+            let above = &u[high * (nx + 1)..(high + 1) * (nx + 1)];
+            let own = &v[j * nx..(j + 1) * nx];
+            for (i, p) in row.iter_mut().enumerate() {
+                *p = (
+                    0.25 * (below[i] + below[i + 1] + above[i] + above[i + 1]),
+                    own[i],
+                );
+            }
+            d.trace(c, u, v, (0.5, j as u32 as f32), row);
+            for (out, &(x, y)) in out.iter_mut().zip(&*row) {
+                *out = d.v(own_v, x, y);
             }
         }
+        let fields: [&[f32]; 4] = [&self.heat, &self.fuel, &self.soot, &self.thinned];
         let [heat, fuel, soot, thinned] = &mut self.scratch;
         for j in 0..ny {
-            for i in 0..nx {
-                let u0 = 0.5 * (u[j * (nx + 1) + i] + u[j * (nx + 1) + i + 1]);
-                let v0 = 0.5 * (v[j * nx + i] + v[(j + 1) * nx + i]);
-                let (x, y) = d.trace(c, u, v, (i as f32 + 0.5, j as f32 + 0.5), (u0, v0));
+            let across = &u[j * (nx + 1)..(j + 1) * (nx + 1)];
+            let (below, above) = (&v[j * nx..(j + 1) * nx], &v[(j + 1) * nx..(j + 2) * nx]);
+            for (i, p) in row.iter_mut().enumerate() {
+                *p = (
+                    0.5 * (across[i] + across[i + 1]),
+                    0.5 * (below[i] + above[i]),
+                );
+            }
+            d.trace(c, u, v, (0.5, j as u32 as f32 + 0.5), row);
+            for (i, &(x, y)) in row.iter().enumerate() {
                 let taps = d.cell(x, y);
                 let k = j * nx + i;
-                heat[k] = taps.of(&self.heat);
-                fuel[k] = taps.of(&self.fuel);
-                soot[k] = taps.of(&self.soot);
-                thinned[k] = taps.of(&self.thinned);
+                heat[k] = taps.of(fields[0]);
+                fuel[k] = taps.of(fields[1]);
+                soot[k] = taps.of(fields[2]);
+                thinned[k] = taps.of(fields[3]);
             }
         }
         std::mem::swap(&mut self.u, &mut self.scratch_u);
@@ -563,30 +582,55 @@ impl Sim {
         // Explicit diffusion is stable below a quarter per step. Grids that fine see
         // the gas move further than a cell per step anyway.
         let rate = (DIFFUSIVITY * DT / (self.h * self.h)).min(0.2);
-        let air = &self.air;
+        let air: &[f32] = &self.air;
         for (field, out) in [&mut self.heat, &mut self.fuel, &mut self.soot]
             .into_iter()
             .zip(&mut self.scratch)
         {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let k = j * nx + i;
-                    let at = |n: usize| air[n] * (field[n] - field[k]);
+            let f: &[f32] = field;
+            // Inside the grid each cell has all four neighbors, so its rows run without
+            // a test per cell.
+            let m = nx - 2;
+            fn run(a: &[f32], from: usize, m: usize) -> &[f32] {
+                &a[from..from + m]
+            }
+            for j in 1..ny - 1 {
+                let k = j * nx + 1;
+                let at = |a, from| run(a, from, m);
+                let (c, w, e) = (at(f, k), at(f, k - 1), at(f, k + 1));
+                let (s, n) = (at(f, k - nx), at(f, k + nx));
+                let (ac, aw, ae) = (at(air, k), at(air, k - 1), at(air, k + 1));
+                let (a_s, an) = (at(air, k - nx), at(air, k + nx));
+                for (i, o) in out[k..k + m].iter_mut().enumerate() {
                     let mut flow = 0.0;
-                    if i > 0 {
-                        flow += at(k - 1);
-                    }
-                    if i + 1 < nx {
-                        flow += at(k + 1);
-                    }
-                    if j > 0 {
-                        flow += at(k - nx);
-                    }
-                    if j + 1 < ny {
-                        flow += at(k + nx);
-                    }
-                    out[k] = field[k] + rate * air[k] * flow;
+                    flow += aw[i] * (w[i] - c[i]);
+                    flow += ae[i] * (e[i] - c[i]);
+                    flow += a_s[i] * (s[i] - c[i]);
+                    flow += an[i] * (n[i] - c[i]);
+                    *o = c[i] + rate * ac[i] * flow;
                 }
+            }
+            // The cells along the walls, the floor and the top, with the neighbors
+            // they have.
+            let rows = (0..nx).flat_map(|i| [(i, 0), (i, ny - 1)]);
+            let columns = (1..ny - 1).flat_map(|j| [(0, j), (nx - 1, j)]);
+            for (i, j) in rows.chain(columns) {
+                let k = j * nx + i;
+                let at = |n: usize| air[n] * (f[n] - f[k]);
+                let mut flow = 0.0;
+                if i > 0 {
+                    flow += at(k - 1);
+                }
+                if i + 1 < nx {
+                    flow += at(k + 1);
+                }
+                if j > 0 {
+                    flow += at(k - nx);
+                }
+                if j + 1 < ny {
+                    flow += at(k + nx);
+                }
+                out[k] = f[k] + rate * air[k] * flow;
             }
             std::mem::swap(field, out);
         }
@@ -603,58 +647,20 @@ impl Sim {
                 speed[j * nx + i] = (u * u + v * v).sqrt();
             }
         }
-        let n = self.heat.len();
-        let (heat, fuel, soot) = (
-            &mut self.heat[..n],
-            &mut self.fuel[..n],
-            &mut self.soot[..n],
+        burn_cells(
+            &mut self.heat,
+            &mut self.fuel,
+            &mut self.soot,
+            &mut self.thinned,
+            &mut self.burn,
+            &mut self.swell,
+            &self.release,
+            &self.embers,
+            &self.air,
+            &self.scratch[0],
+            &self.puffing,
+            (self.entrainment, self.expansion),
         );
-        let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
-        let (release, embers, air) = (&self.release[..n], &self.embers[..n], &self.air[..n]);
-        let thinned = &mut self.thinned[..n];
-        let (speed, puffing) = (&self.scratch[0][..n], &self.puffing[..n]);
-        let (entrainment, expansion) = (self.entrainment, self.expansion);
-        for k in 0..n {
-            let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
-            let mut d = 1.0 - thinned[k];
-
-            // Gas from the wood, and the embers' heat. Neither cools a flame that
-            // already burns: seen from the front, the burning sheath hides the
-            // fresh gas inside it. A cell full of fresh gas takes no more.
-            let fresh = release[k] * DT / (1.0 + release[k] * DT);
-            f += fresh * (1.0 - f);
-            s -= fresh * s;
-            d += fresh * (1.0 - d);
-            th += fresh * (GAS_HEAT - th).max(0.0);
-            th += (embers[k] * DT).min(1.0) * (GAS_HEAT - th).max(0.0);
-
-            let rate = BURN_RATE * DT * smoothstep(IGNITION, AMBIENT + th);
-            let burned = f * rate / (1.0 + rate);
-            f -= burned;
-            let near = (th / FLAME_HEAT).min(1.0);
-            let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
-            th += heated;
-            let plume = th / (th + PLUME_HEAT);
-            let entrained = (entrainment * speed[k] + puffing[k]).max(0.0);
-            swell[k] = air[k]
-                * (release[k] + d * expansion * heated / (DT * (AMBIENT + th)) + entrained * plume);
-
-            let t = AMBIENT + th;
-            let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
-            f -= formed;
-            s += d * formed;
-            s -= s * (SOOT_BURN_RATE * DT * (1.0 - f) * smoothstep(SOOT_BURNING, t)).min(1.0);
-
-            let glow = (t * 1e-3) * (t * 1e-3);
-            th -= RADIATION * DT * s / d * (glow * glow - 0.0081);
-
-            let keep = (1.0 - (entrained * DT).min(0.5)) * air[k];
-            heat[k] = (th * keep).clamp(0.0, MAX_HEAT);
-            fuel[k] = (f * keep).clamp(0.0, 1.0);
-            soot[k] = (s * keep).clamp(0.0, 1.0);
-            thinned[k] = 1.0 - d;
-            burn[k] = air[k] * d * burned / DT;
-        }
     }
 
     /// Hot gas is lighter than the air around it and rises. The lift on a volume is
@@ -825,6 +831,71 @@ impl Sim {
     }
 }
 
+/// The cells' part of `Sim::react`. Each field comes in on its own, so the compiler
+/// knows that none overlaps another and burns several cells at once.
+#[allow(clippy::too_many_arguments)]
+fn burn_cells(
+    heat: &mut [f32],
+    fuel: &mut [f32],
+    soot: &mut [f32],
+    thinned: &mut [f32],
+    burn: &mut [f32],
+    swell: &mut [f32],
+    release: &[f32],
+    embers: &[f32],
+    air: &[f32],
+    speed: &[f32],
+    puffing: &[f32],
+    (entrainment, expansion): (f32, f32),
+) {
+    let n = heat.len();
+    let (fuel, soot, thinned) = (&mut fuel[..n], &mut soot[..n], &mut thinned[..n]);
+    let (burn, swell) = (&mut burn[..n], &mut swell[..n]);
+    let (release, embers, air) = (&release[..n], &embers[..n], &air[..n]);
+    let (speed, puffing) = (&speed[..n], &puffing[..n]);
+    for k in 0..n {
+        let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
+        let mut d = 1.0 - thinned[k];
+
+        // Gas from the wood, and the embers' heat. Neither cools a flame that
+        // already burns: seen from the front, the burning sheath hides the
+        // fresh gas inside it. A cell full of fresh gas takes no more.
+        let fresh = release[k] * DT / (1.0 + release[k] * DT);
+        f += fresh * (1.0 - f);
+        s -= fresh * s;
+        d += fresh * (1.0 - d);
+        th += fresh * (GAS_HEAT - th).max(0.0);
+        th += (embers[k] * DT).min(1.0) * (GAS_HEAT - th).max(0.0);
+
+        let rate = BURN_RATE * DT * smoothstep(IGNITION, AMBIENT + th);
+        let burned = f * rate / (1.0 + rate);
+        f -= burned;
+        let near = (th / FLAME_HEAT).min(1.0);
+        let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
+        th += heated;
+        let plume = th / (th + PLUME_HEAT);
+        let entrained = (entrainment * speed[k] + puffing[k]).max(0.0);
+        swell[k] = air[k]
+            * (release[k] + d * expansion * heated / (DT * (AMBIENT + th)) + entrained * plume);
+
+        let t = AMBIENT + th;
+        let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
+        f -= formed;
+        s += d * formed;
+        s -= s * (SOOT_BURN_RATE * DT * (1.0 - f) * smoothstep(SOOT_BURNING, t)).min(1.0);
+
+        let glow = (t * 1e-3) * (t * 1e-3);
+        th -= RADIATION * DT * s / d * (glow * glow - 0.0081);
+
+        let keep = (1.0 - (entrained * DT).min(0.5)) * air[k];
+        heat[k] = (th * keep).clamp(0.0, MAX_HEAT);
+        fuel[k] = (f * keep).clamp(0.0, 1.0);
+        soot[k] = (s * keep).clamp(0.0, 1.0);
+        thinned[k] = 1.0 - d;
+        burn[k] = air[k] * d * burned / DT;
+    }
+}
+
 /// Grid size, for sampling the fields at points given in cell units, with the origin
 /// at the bottom left corner of the grid.
 #[derive(Clone, Copy)]
@@ -846,20 +917,22 @@ impl Dims {
         Taps::new(x - 0.5, y - 0.5, self.nx, self.ny)
     }
 
-    /// Where the air at a point was one step ago: a second-order trace back along
-    /// the flow from velocity `(u0, v0)` at the point. `c` converts a velocity to
-    /// cells per step.
-    fn trace(
-        self,
-        c: f32,
-        u: &[f32],
-        v: &[f32],
-        (x, y): (f32, f32),
-        (u0, v0): (f32, f32),
-    ) -> (f32, f32) {
-        let (mx, my) = (x - 0.5 * c * u0, y - 0.5 * c * v0);
-        let (u1, v1) = (self.u(u, mx, my), self.v(v, mx, my));
-        (x - c * u1, y - c * v1)
+    /// Where the air at points of a row was one step ago: a second-order trace back
+    /// along the flow, by half a step at the velocity at the point, then a whole step
+    /// at the velocity found there. The points lie one cell apart from `(x, y)`, and
+    /// `row` holds the velocity at each on entry and where it traces back to on
+    /// return. `c` converts a velocity to cells per step. Each half runs over the
+    /// whole row before the next, so the points need not wait on each other.
+    fn trace(self, c: f32, u: &[f32], v: &[f32], (x, y): (f32, f32), row: &mut [(f32, f32)]) {
+        // Small counts convert to floats in one instruction through u32.
+        let at = |i: usize| x + i as u32 as f32;
+        for (i, p) in row.iter_mut().enumerate() {
+            *p = (at(i) - 0.5 * c * p.0, y - 0.5 * c * p.1);
+        }
+        for (i, p) in row.iter_mut().enumerate() {
+            let (mx, my) = *p;
+            *p = (at(i) - c * self.u(u, mx, my), y - c * self.v(v, mx, my));
+        }
     }
 }
 
@@ -891,9 +964,11 @@ impl Taps {
     /// `gx` and `gy` count grid points from the first one, of `w` by `h`.
     fn new(gx: f32, gy: f32, w: usize, h: usize) -> Self {
         if gx >= 0.0 && gy >= 0.0 && gx < (w - 1) as f32 && gy < (h - 1) as f32 {
-            let (i0, j0) = (gx as usize, gy as usize);
+            // SAFETY: both are finite, at least 0 and below the grid's size, so they
+            // fit an i32. A checked cast costs a fifth of the transport.
+            let (i0, j0): (i32, i32) = unsafe { (gx.to_int_unchecked(), gy.to_int_unchecked()) };
             let (fx, fy) = (gx - i0 as f32, gy - j0 as f32);
-            let k = j0 * w + i0;
+            let k = j0 as usize * w + i0 as usize;
             return Self {
                 k: [k, k + 1, k + w, k + w + 1],
                 w: [
