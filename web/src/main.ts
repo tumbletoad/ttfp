@@ -4,7 +4,7 @@
 
 import { Fire } from './fire';
 import { Kernels } from './grid';
-import { type Params, defaults } from './life';
+import { type Params, defaults, intensityLabel } from './life';
 import { Meter } from './meter';
 import { Renderer, type PassDescriptors } from './render';
 import { type Key, seedOf } from './rng';
@@ -35,28 +35,31 @@ const panel = document.getElementById('panel') as HTMLFormElement;
 type Fps = '60' | 'uncapped';
 type Quality = 'auto' | 'high' | 'medium' | 'low';
 
+/** What a visit leaves for the next: how the page runs and shows. The fire starts from its defaults every time. */
 interface Stored {
-  params?: Partial<Params>;
   level?: number;
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
 }
+const STORED = ['level', 'fps', 'quality', 'meter'] as const;
 
 /** The level each fixed quality keeps. Auto lets the governor choose. */
 const QUALITY_LEVEL: Record<Exclude<Quality, 'auto'>, number> = { high: 0, medium: 2, low: 4 };
 
 function load(): Stored {
   try {
-    return JSON.parse(localStorage.getItem(STORE) ?? '{}') as Stored;
+    const all = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Record<string, unknown>;
+    return Object.fromEntries(STORED.filter((k) => k in all).map((k) => [k, all[k]])) as Stored;
   } catch {
     return {};
   }
 }
 
-function save(s: Stored): void {
+/** Saves `change` over what is stored, and drops what an older version stored beside it. */
+function save(change: Stored): void {
   try {
-    localStorage.setItem(STORE, JSON.stringify(s));
+    localStorage.setItem(STORE, JSON.stringify({ ...load(), ...change }));
   } catch {
     // Private windows may refuse storage. The fire burns the same.
   }
@@ -72,6 +75,18 @@ function fail(why: string): void {
 
 const clamp01 = (x: number): number => Math.min(Math.max(x, 0), 1);
 const tenth = (x: number): number => Math.round(x * 10) / 10;
+
+/**
+ * A start value from the address. The intensity is in percent, as `60` or `60%`, and a
+ * fraction below 1, as `0.6`, reads as before. The other knobs run from 0 to 1.
+ */
+function fromQuery(k: Knob, q: string): number | undefined {
+  const n = Number(q.replace(/%$/, ''));
+  if (q === '' || !Number.isFinite(n)) return undefined;
+  if (k !== 'intensity') return clamp01(n);
+  const fraction = !q.endsWith('%') && !Number.isInteger(n) && n < 1;
+  return clamp01(Math.round(fraction ? n * 100 : n) / 100);
+}
 
 function randomSeed(): Key {
   const a = new Uint32Array(2);
@@ -98,10 +113,11 @@ async function start(): Promise<void> {
     },
   });
   const stored = load();
-  const params: Params = { ...defaults(), ...stored.params };
+  const params: Params = defaults();
   for (const k of KNOBS) {
     const q = query.get(k);
-    if (q !== null && Number.isFinite(Number(q))) params[k] = clamp01(Number(q));
+    const v = q === null ? undefined : fromQuery(k, q);
+    if (v !== undefined) params[k] = v;
   }
   let level = Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1);
   let fps: Fps = stored.fps ?? '60';
@@ -184,7 +200,7 @@ async function start(): Promise<void> {
     console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
     if (info.reason === 'destroyed' || query.has('still')) return;
     // Start again one level lower, so a device that could not keep up gets a lighter load.
-    save({ ...load(), level: Math.min(level + 1, LEVELS.length - 1) });
+    save({ level: Math.min(level + 1, LEVELS.length - 1) });
     location.reload();
   });
 
@@ -196,17 +212,27 @@ async function start(): Promise<void> {
     clearTimeout(hintTimer);
     hintTimer = window.setTimeout(() => hint.classList.remove('on'), 2000);
   };
-  const remember = (): void => save({ ...load(), params: { intensity: params.intensity, spread: params.spread, draft: params.draft, chimney: params.chimney, sparks: params.sparks } });
-  const change = (k: Knob, up: boolean): void => {
-    params[k] = clamp01(tenth(params[k] + (up ? 0.1 : -0.1)));
-    remember();
+  const showKnob = (k: Knob): void => {
     syncPanel();
-    show(`${k} ${params[k].toFixed(1)}`);
+    show(`${k} ${k === 'intensity' ? intensityLabel(params[k]) : params[k].toFixed(1)}`);
+  };
+  // The intensity steps a percent, the others a tenth.
+  const change = (k: Knob, up: boolean): void => {
+    const sign = up ? 1 : -1;
+    params[k] = k === 'intensity' ? clamp01(Math.round(params[k] * 100 + sign) / 100) : clamp01(tenth(params[k] + 0.1 * sign));
+    showKnob(k);
+  };
+  // The wheel moves the intensity onto the next multiple of 5% up or down.
+  const wheelIntensity = (up: boolean): void => {
+    const percent = Math.round(params.intensity * 100);
+    const next = up ? Math.floor(percent / 5) * 5 + 5 : Math.ceil(percent / 5) * 5 - 5;
+    params.intensity = clamp01(next / 100);
+    showKnob('intensity');
   };
   const relight = (): void => {
     seed = randomSeed();
     const draw = (lo: number): number => tenth(lo + Math.floor(Math.random() * (11 - lo * 10)) / 10);
-    params.intensity = draw(0.2);
+    params.intensity = (20 + Math.floor(Math.random() * 61)) / 100;
     params.draft = draw(0);
     params.chimney = draw(0);
     params.sparks = draw(0);
@@ -229,6 +255,7 @@ async function start(): Promise<void> {
   const field = <T extends HTMLElement>(name: string): T => panel.elements.namedItem(name) as T;
   const syncPanel = (): void => {
     for (const k of KNOBS) field<HTMLInputElement>(k).value = String(params[k]);
+    field<HTMLOutputElement>('intensityShown').value = intensityLabel(params.intensity);
     field<HTMLSelectElement>('fps').value = fps;
     field<HTMLSelectElement>('quality').value = quality;
     field<HTMLInputElement>('meter').checked = meter.shown;
@@ -237,23 +264,23 @@ async function start(): Promise<void> {
     const t = e.target as HTMLInputElement;
     if ((KNOBS as readonly string[]).includes(t.name)) {
       params[t.name as Knob] = clamp01(Number(t.value));
-      remember();
+      field<HTMLOutputElement>('intensityShown').value = intensityLabel(params.intensity);
     }
   });
   panel.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement & HTMLSelectElement;
     if (t.name === 'fps') {
       fps = t.value as Fps;
-      save({ ...load(), fps });
+      save({ fps });
     } else if (t.name === 'quality') {
       quality = t.value as Quality;
       if (quality !== 'auto') level = QUALITY_LEVEL[quality];
-      save({ ...load(), quality, level });
+      save({ quality, level });
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
     } else if (t.name === 'meter') {
       showMeter(t.checked);
-      save({ ...load(), meter: t.checked });
+      save({ meter: t.checked });
     }
   });
   panel.addEventListener('submit', (e) => {
@@ -283,7 +310,7 @@ async function start(): Promise<void> {
       relight();
     } else if (e.key === 'm' || e.key === 'M') {
       showMeter(!meter.shown);
-      save({ ...load(), meter: meter.shown });
+      save({ meter: meter.shown });
       syncPanel();
     } else if (e.key === '?' || e.key === 'h' || e.key === 'H') {
       togglePanel();
@@ -295,6 +322,20 @@ async function start(): Promise<void> {
     if (e.pointerType !== 'mouse') togglePanel();
   });
   canvas.addEventListener('dblclick', () => togglePanel());
+  // A mouse's notch moves the intensity one step. A trackpad's small moves add up to one first.
+  let wheel = 0;
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      if (e.ctrlKey) return;
+      const px = e.deltaMode === 1 ? 40 * e.deltaY : e.deltaMode === 2 ? 800 * e.deltaY : e.deltaY;
+      wheel = Math.sign(wheel) === Math.sign(px) ? wheel + px : px;
+      if (Math.abs(wheel) < 40) return;
+      wheelIntensity(wheel < 0);
+      wheel = 0;
+    },
+    { passive: true },
+  );
 
   // ---- Pacing ----
   let last = performance.now();
@@ -350,7 +391,7 @@ async function start(): Promise<void> {
     } else {
       return;
     }
-    save({ ...load(), level });
+    save({ level });
     const [nw, nh] = size();
     apply(nw, nh, rowsNow());
   };

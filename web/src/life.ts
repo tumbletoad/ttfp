@@ -11,22 +11,26 @@ export interface Params {
   draft: number;
   chimney: number;
   sparks: number;
-  /** Litres a second per meter of burning bed, at the ends of the spread and the intensity. */
-  gas: [[number, number], [number, number]];
 }
 
-export const GAS: Params['gas'] = [
-  [2.5, 150],
-  [0.9, 200],
-];
+export const defaults = (): Params => ({ intensity: 0.6, spread: 1, draft: 0.3, chimney: 0.8, sparks: 0.4 });
 
-export const defaults = (): Params => ({ intensity: 0.6, spread: 1, draft: 0.3, chimney: 0.8, sparks: 0.4, gas: [[...GAS[0]], [...GAS[1]]] });
-
-export const VENTS = 0.01;
-const IDLE_RELEASE = 0.12;
-const SMOULDERING = 0.1;
+/**
+ * Gas the wood gives off, litres a second per meter of burning bed, at 0%, 50% and 100%
+ * of the intensity. Between them it grows as 1 + A (e^(k p) - 1) with `p` in percent,
+ * nearly by the same factor with each percent above the low end, so a percent changes
+ * the flames about as much near smouldering as near roaring. A meter of bed gives off
+ * the same gas at every spread.
+ */
+const GAS_AT_0 = 1;
+const GAS_AT_50 = 50;
+const GAS_AT_100 = 500;
+/** e^(50 k), and A, from the three anchors. */
+const HALF_RISE = (GAS_AT_100 - GAS_AT_0) / (GAS_AT_50 - GAS_AT_0) - 1;
+const GAS_SCALE = (GAS_AT_50 - GAS_AT_0) / (HALF_RISE - 1);
+/** Up to this intensity the wood passes smoothly from smouldering to flaming. */
 const FLAMING_FROM = 0.1;
-const TAPER = 3;
+export const VENTS = 0.01;
 export const VENT_LIFE = 20;
 export const PATCH_LIFE = 6;
 export const PUFF_LIFE = 1.2;
@@ -45,18 +49,17 @@ const smoothEdge = (x: number): number => {
   return t * t * (3 - 2 * t);
 };
 
-/** Gas the wood gives off, litres a second per meter of burning bed. */
-export function gasPerMeter(gas: Params['gas'], spread: number, intensity: number): number {
-  const wood = (i: number): number => {
-    const flaming = smoothEdge(i / FLAMING_FROM);
-    return (IDLE_RELEASE + (1 - IDLE_RELEASE) * i) * SMOULDERING ** (1 - flaming);
-  };
-  const rise = (wood(Math.min(Math.max(intensity, 0), 1)) - wood(0)) / (wood(1) - wood(0));
-  const s = Math.min(Math.max(spread, 0), 1);
-  const wide = (1 - Math.exp(-TAPER * s)) / (1 - Math.exp(-TAPER));
-  const at = ([idle, roaring]: [number, number]): number => idle + (roaring - idle) * rise;
-  const compact = at(gas[0]);
-  return Math.max(compact + (at(gas[1]) - compact) * wide, 0);
+/** Gas the wood gives off at `intensity`, from 0 to 1, in litres a second per meter of burning bed. */
+export function gasPerMeter(intensity: number): number {
+  const i = Number.isNaN(intensity) ? 0 : Math.min(Math.max(intensity, 0), 1);
+  return GAS_AT_0 + GAS_SCALE * (HALF_RISE ** (2 * i) - 1);
+}
+
+/** The intensity as the controls show it: `60% (81 l/s)`, the gas in tenths below 10 l/s. */
+export function intensityLabel(intensity: number): string {
+  const gas = gasPerMeter(intensity);
+  const shown = Math.round(gas * 10) / 10 < 10 ? gas.toFixed(1) : String(Math.round(gas));
+  return `${Math.round(intensity * 100)}% (${shown} l/s)`;
 }
 
 /** What the slow processes ask of the simulation for one step. */
@@ -97,7 +100,7 @@ export class Life {
     const draft = Math.min(Math.max(p.draft, 0), 1);
     const supply = Math.exp(SUPPLY_SPREAD * fbm(this.supply, t / SUPPLY_LIFE, 3));
     const perVent = 1e-3 / (VENTS * DEPTH);
-    const wood = gasPerMeter(p.gas, p.spread, intensity) * perVent;
+    const wood = gasPerMeter(intensity) * perVent;
     const unrest = STILL_AIR + draft * (1 + 0.5 * fbm(this.unrestKey, t / UNREST_LIFE, 2));
     const gust = fbm(this.gust, t / GUST_LIFE, 3);
     const shear = fbm(this.shear, t / (1.7 * GUST_LIFE), 2);

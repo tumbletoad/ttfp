@@ -1,7 +1,7 @@
 // Runs dist/index.html in headless Chrome with WebGPU, writes frames to PNG and prints
 // GPU and CPU timings. Never opens a window.
 //
-//   node tools/capture.mjs --size 2560x1440 --spread 1 --intensity 0.6 --seconds 12 \
+//   node tools/capture.mjs --size 2560x1440 --spread 1 --intensity 60 --seconds 12 \
 //     --frames 6 --every 2 --out local-frames/default
 //   node tools/capture.mjs --size 2560x1440 --bench 60
 //

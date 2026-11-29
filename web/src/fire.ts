@@ -148,7 +148,7 @@ export class Fire {
     this.wanderKey = [(this.life.patches[0] ^ 0x27d4eb2f) >>> 0, (this.life.patches[1] ^ 0x165667b1) >>> 0];
     this.spread = this.aim = this.fed = Math.min(Math.max(params.spread, 0), 1);
     this.chimney = this.opened = Math.min(Math.max(params.chimney, 0), 1);
-    this.opening = { ...params, gas: params.gas };
+    this.opening = { ...params };
     this.scene = new Scene(this.hearth, w, h, this.spread);
     this.fuelScene = this.scene;
     const [nx, ny] = gridFor(w, h, rows);
@@ -467,7 +467,6 @@ export class Fire {
     o.draft = params.draft;
     o.chimney = params.chimney;
     o.sparks = params.sparks;
-    o.gas = params.gas;
     this.life.weather(t, o, this.weather);
     this.unrest = this.weather.unrest;
     this.handover = Math.min(this.handover + DT / LAYING, 1);
