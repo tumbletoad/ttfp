@@ -36,9 +36,6 @@ const FAR_FALLOFF: [(f32, f32); 3] = [(0.14, 0.38), (0.35, 0.33), (0.8, 0.18)];
 const LIGHT_SPAN: f32 = 0.05;
 /// Temperature of the flame whose color the fire light takes, kelvin.
 const LIGHT_TEMP: f32 = 1450.0;
-/// Flames that lick a glowing surface heat it by up to this much, kelvin, as their
-/// near light reaches the light of a dense flame at the hottest soot temperature.
-const LICK: f32 = 260.0;
 /// Linear light is multiplied by this before the tone curve.
 const EXPOSURE: f32 = 4.0;
 /// Share by which each channel moves toward the luminance before the curve, so the
@@ -339,9 +336,8 @@ impl Renderer {
                     ember = self.soot[t as usize].map(|c| c * s.ember_light);
                 }
                 if s.glow > 0.0 {
-                    let licked = LICK * i_near.min(1.0);
-                    let t = ((embers[x] + s.heat + licked).max(0.0) * scale)
-                        .min((SOOT_TABLE_LEN - 1) as f32);
+                    let t =
+                        ((embers[x] + s.heat).max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
                     glow = self.soot[t as usize].map(|c| c * s.glow);
                 }
                 let clear = 1.0 - cover[p].clamp(0.0, 1.0);

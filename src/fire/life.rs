@@ -2,7 +2,7 @@
 //! air of the room moves. Each is smooth noise over time, keyed from the fire's seed.
 
 use super::noise::{Noise, Rng};
-use super::scene::{Source, burning, burning_length};
+use super::scene::{Source, burning, burning_length, layer};
 use super::sim::{DEPTH, Sim};
 use crate::params::Params;
 
@@ -41,9 +41,20 @@ const VENT_LIFE: f64 = 20.0;
 const PATCH_SPACING: f64 = 0.12;
 const PATCH_LIFE: f64 = 6.0;
 const PATCH_SWING: f32 = 1.5;
+/// The stretches that burn well creep back and forth along the wood, by up to this far,
+/// meters, over stretches of this size, meters, in this many seconds: a log's glowing
+/// char flares where air reaches it, and moves on as it burns through.
+const WANDER: f64 = 0.1;
+const WANDER_SIZE: f64 = 0.4;
+const WANDER_LIFE: f64 = 8.0;
 /// Where the wood burns poorly all over, the stretches that burn best give off at
 /// most this many times their usual gas.
 const MOST_GATHERED: f32 = 20.0;
+/// A face of wood gives off its gas only so fast: no faster than it leaves across the
+/// layer of air it comes off into at this speed, m/s. Where the fire asks for more,
+/// more of the wood flames, as the flaming zone of a real fire grows with its burning
+/// rate, instead of a few cells filling with gas too rich to burn.
+pub(crate) const EXIT: f32 = 2.0;
 /// Size and time scale of the puffs within a vent.
 const PUFF_SPACING: f64 = 0.04;
 const PUFF_LIFE: f64 = 1.2;
@@ -60,6 +71,15 @@ const STIR: f32 = 2.0;
 const EDDY_SIZE: f64 = 0.05;
 const EDDY_RISE: f64 = 0.3;
 const EDDY_REACH: f32 = 0.5;
+/// Room air comes in through the open front of the hearth in gusts: the stream the
+/// chimney draws through the opening is turbulent even in a still room, and the room's
+/// own air moves. Along the bed the inflow swings about its mean by up to this share in
+/// a still room, and this much more per unit of unrest, in eddies of these sizes,
+/// meters, and lives, seconds, weighted so. The largest are about as large as the
+/// opening is tall.
+const GUST_STILL: f32 = 0.15;
+const GUST_SWING: f32 = 0.25;
+const GUSTS: [(f64, f64, f32); 3] = [(0.4, 2.5, 1.0), (0.2, 1.0, 0.7), (0.1, 0.4, 0.45)];
 /// Restlessness of the air in a still room, and over how many seconds it wanders.
 const STILL_AIR: f32 = 0.15;
 const UNREST_LIFE: f64 = 40.0;
@@ -74,6 +94,8 @@ pub(crate) struct Life {
     gust: Noise,
     shear: Noise,
     eddies: Noise,
+    gusts: Noise,
+    wander: Noise,
 }
 
 /// What the slow processes ask of the simulation for one step.
@@ -101,6 +123,10 @@ impl Life {
             shear,
             eddies,
         ] = std::array::from_fn(|_| Noise::new(rng));
+        // Keyed from another noise, so the draws of the fire's generator, and the hearth
+        // a seed lays, stay as they were.
+        let gusts = gust.derived(1);
+        let wander = patches.derived(1);
         Self {
             supply,
             patches,
@@ -111,6 +137,8 @@ impl Life {
             gust,
             shear,
             eddies,
+            gusts,
+            wander,
         }
     }
 
@@ -136,8 +164,30 @@ impl Life {
         }
     }
 
+    /// Writes how strongly room air comes in through the front of the hearth before each
+    /// column of `sim`, as a share of the mean, as the gusts at the opening have it now.
+    pub(crate) fn fill_gusts(&self, sim: &mut Sim, t: f64, unrest: f32) {
+        let (nx, h) = (sim.nx, sim.h);
+        let swing = GUST_STILL + GUST_SWING * unrest;
+        let total = GUSTS.iter().map(|g| g.2 * g.2).sum::<f32>().sqrt();
+        let mut octave = vec![0.0; nx];
+        sim.inflow.fill(0.0);
+        for (n, &(size, life, weight)) in GUSTS.iter().enumerate() {
+            let left = f64::from((0.5 - 0.5 * nx as f32) * h) / size;
+            let y = t / life + 100.0 * n as f64;
+            self.gusts.row(left, f64::from(h) / size, y, &mut octave);
+            for (f, g) in sim.inflow.iter_mut().zip(&octave) {
+                *f += weight * g;
+            }
+        }
+        for f in &mut sim.inflow {
+            *f = (1.0 + swing * *f / total).max(0.1);
+        }
+    }
+
     /// Writes the stream function of the eddies near the bed, which rise and turn
-    /// over. It is 0 at the floor, so no air passes through it.
+    /// over. It is 0 at the floor, so no air passes through it. Air that comes in
+    /// harder brings livelier eddies.
     pub(crate) fn fill_eddies(&self, sim: &mut Sim, t: f64, unrest: f32) {
         let (nx, ny, h) = (sim.nx, sim.ny, sim.h);
         let reach = EDDY_REACH * ny as f32;
@@ -145,14 +195,19 @@ impl Life {
         let amp = STIR * unrest * EDDY_SIZE as f32;
         let left = f64::from(-0.5 * nx as f32 * h) / EDDY_SIZE;
         let step = f64::from(h) / EDDY_SIZE;
+        // The inflow at each corner of the cells, between the columns.
+        let inflow = &sim.inflow;
+        let corners: Vec<f32> = (0..=nx)
+            .map(|i| 0.5 * (inflow[i.saturating_sub(1)] + inflow[i.min(nx - 1)]))
+            .collect();
         for j in 0..top {
             let up = j as f32 / reach;
             let gain = amp * (1.0 - up) * (8.0 * up).min(1.0);
             let y = f64::from(j as f32) * step - t * EDDY_RISE / EDDY_SIZE;
             let row = &mut sim.eddies[j * (nx + 1)..(j + 1) * (nx + 1)];
             self.eddies.row(left, step, y, row);
-            for psi in row {
-                *psi *= gain;
+            for (psi, inflow) in row.iter_mut().zip(&corners) {
+                *psi *= gain * inflow;
             }
         }
     }
@@ -174,12 +229,21 @@ impl Life {
         let drift = 1.5 * f64::from(self.drift.fbm(t / (4.0 * VENT_LIFE), 2));
         let flaming = weather.flaming;
         let (mut shares, mut whole) = (0.0, 0.0);
+        // How far the stretches of wood that burn well have crept along the bed, for each
+        // column of the grid.
+        let nx = sim.nx;
+        let mut wander = vec![0.0; nx];
+        let left = f64::from((0.5 - 0.5 * nx as f32) * sim.h) / WANDER_SIZE;
+        let step = f64::from(sim.h) / WANDER_SIZE;
+        self.wander.row(left, step, t / WANDER_LIFE, &mut wander);
         for s in sources {
             let lit = burning(s.x, reach);
             let x = f64::from(s.x + VENT_SLANT * s.y);
-            let patch = self.patches.at(x / PATCH_SPACING, t / PATCH_LIFE);
+            let column = (s.x / sim.h + 0.5 * nx as f32) as usize;
+            let w = WANDER * f64::from(wander[column.min(nx - 1)]);
+            let patch = self.patches.at((x + w) / PATCH_SPACING, t / PATCH_LIFE);
             let vent = self.vents.at(x / VENT_SPACING + drift, t / VENT_LIFE);
-            let puff = self.puffs.at(x / PUFF_SPACING, t / PUFF_LIFE);
+            let puff = self.puffs.at((x + w) / PUFF_SPACING, t / PUFF_LIFE);
             let open = smooth_edge((vent + 0.3 * puff + VENT_BIAS) / VENT_RAMP);
             let fed = if flaming < 1.0 {
                 let air = sim.draft_speed(s.cell);
@@ -201,6 +265,8 @@ impl Life {
         for s in sources {
             sim.release[s.cell] *= scale;
         }
+        let room = |s: &Source| burning(s.x, reach) * s.gas;
+        spread_out(sources, &mut sim.release, EXIT / layer(sim.h), room);
         length
     }
 }
@@ -222,6 +288,75 @@ fn fraction(x: f32) -> f32 {
     if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
 }
 
+/// Keeps the gas of each of the `sources` in `release` at or below `most`, and gives
+/// what that holds back to the others, so the wood gives off as much in all: first to
+/// the sources that give off gas now, in proportion to it, then to the wood that could,
+/// in proportion to its `room`, and only where all of that is full alike to every
+/// source that can give off gas at all.
+fn spread_out(sources: &[Source], release: &mut [f32], most: f32, room: impl Fn(&Source) -> f32) {
+    let (mut total, mut most_given) = (0.0f64, 0.0f32);
+    for s in sources {
+        total += f64::from(release[s.cell]);
+        most_given = most_given.max(release[s.cell]);
+    }
+    if most_given <= most {
+        return;
+    }
+    let weights: Vec<f32> = sources.iter().map(|s| release[s.cell]).collect();
+    let mut left = 0.0f64;
+    for s in sources {
+        let r = &mut release[s.cell];
+        left += f64::from((*r - most).max(0.0));
+        *r = r.min(most);
+    }
+    left = fill(sources, release, &weights, most, left);
+    let rooms: Vec<f32> = sources.iter().map(&room).collect();
+    left = fill(sources, release, &rooms, most, left);
+    if left > 0.0 {
+        let able = rooms.iter().filter(|&&r| r > 0.0).count().max(1);
+        let each = (left / able as f64) as f32;
+        for (s, &r) in sources.iter().zip(&rooms) {
+            if r > 0.0 {
+                release[s.cell] += each;
+            }
+        }
+    }
+    debug_assert!({
+        let now: f64 = sources.iter().map(|s| f64::from(release[s.cell])).sum();
+        (now - total).abs() <= 1e-3 * total.max(1.0)
+    });
+}
+
+/// Gives `left` of gas to the `sources` in proportion to their `weights`, none past
+/// `most`, and returns what did not fit. Each round fills at least one source to
+/// `most` or gives out the rest.
+fn fill(sources: &[Source], release: &mut [f32], weights: &[f32], most: f32, mut left: f64) -> f64 {
+    while left > 1e-9 {
+        let weight: f64 = (sources.iter().zip(weights))
+            .filter(|&(s, &w)| w > 0.0 && release[s.cell] < most)
+            .map(|(_, &w)| f64::from(w))
+            .sum();
+        if weight <= 0.0 {
+            break;
+        }
+        let per = left / weight;
+        let mut given = 0.0;
+        for (s, &w) in sources.iter().zip(weights) {
+            let r = &mut release[s.cell];
+            if w > 0.0 && *r < most {
+                let more = (per * f64::from(w)).min(f64::from(most - *r));
+                *r += more as f32;
+                given += more;
+            }
+        }
+        left -= given;
+        if given <= 1e-12 {
+            break;
+        }
+    }
+    left.max(0.0)
+}
+
 /// 0 below 0, 1 above 1, smooth between.
 fn smooth_edge(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
@@ -231,6 +366,104 @@ fn smooth_edge(x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `count` sources of wood that can each give off gas, one cell each.
+    fn wood(count: usize) -> Vec<Source> {
+        (0..count)
+            .map(|cell| Source {
+                cell,
+                x: 0.0,
+                y: 0.0,
+                gas: 1.0,
+                heat: 1.0,
+            })
+            .collect()
+    }
+
+    /// Spreads `release` out over `sources` under a limit of 1, and returns the gas
+    /// asked for, the gas given off, and the most any source gives off.
+    fn spread(sources: &[Source], mut release: Vec<f32>) -> (f32, f32, f32) {
+        let asked: f32 = release.iter().sum();
+        spread_out(sources, &mut release, 1.0, |s| s.gas);
+        let most = release.iter().fold(0.0f32, |m, &r| m.max(r));
+        (asked, release.iter().sum(), most)
+    }
+
+    /// No face of wood gives off more than the limit while the wood around it has room,
+    /// also wood that gives off nothing now, and the wood gives off all the gas it is
+    /// asked for: when only some of it has room, and when none has.
+    #[test]
+    fn the_gas_spreads_over_the_wood_and_none_is_lost() {
+        let sources = wood(96);
+        // 15 hot spots ask for 0.8 of what all 96 can give.
+        let hot: Vec<f32> = (0..96)
+            .map(|k| if k % 6 == 0 { 0.8 * 96.0 / 16.0 } else { 0.0 })
+            .collect();
+        // A long tail: each source asks a little more than the last.
+        let tail: Vec<f32> = (0..96).map(|k| 0.01 * 1.06f32.powi(k)).collect();
+        for (case, release) in [("hot spots", hot), ("a long tail", tail)] {
+            let (asked, given, most) = spread(&sources, release);
+            assert!(asked < 96.0, "{case}: the wood has no room");
+            assert!(most <= 1.0 + 1e-5, "{case}: a face gives off {most}");
+            assert!(
+                (given - asked).abs() <= 1e-4 * asked,
+                "{case}: {asked} asked, {given} given"
+            );
+        }
+        // More than all the wood can give: it all comes off, alike over the wood.
+        let full: Vec<f32> = (0..96).map(|k| if k < 10 { 20.0 } else { 0.0 }).collect();
+        let (asked, given, most) = spread(&sources, full);
+        assert!(
+            (given - asked).abs() <= 1e-4 * asked,
+            "{asked} asked, {given} given"
+        );
+        assert!(
+            (most - asked / 96.0).abs() <= 1e-4 * most,
+            "the wood gives off unevenly: {most}"
+        );
+    }
+
+    /// The gusts at the opening that a fire of `seed` has at `t` seconds, column by
+    /// column of a grid 1.6 m wide.
+    fn gusts(seed: u64, t: f64) -> Vec<f32> {
+        let life = Life::new(&mut Rng::new(seed));
+        let mut sim = Sim::new(160, 80, 0.01, 0.8);
+        life.fill_gusts(&mut sim, t, 0.5);
+        sim.inflow
+    }
+
+    /// Room air comes in through the opening in gusts that the fire's seed repeats.
+    /// Along the bed and from one second to the next they differ, and over minutes the
+    /// air comes in as hard as on average.
+    #[test]
+    fn gusts_repeat_with_their_seed_and_vary() {
+        assert!(gusts(1, 30.0) == gusts(1, 30.0), "a seed gave two gusts");
+        assert!(gusts(1, 30.0) != gusts(2, 30.0), "two seeds gave one gust");
+        let now = gusts(1, 30.0);
+        let range = |v: &[f32]| {
+            v.iter().fold(f32::MIN, |a, &b| a.max(b)) - v.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        assert!(
+            range(&now) > 0.1,
+            "along the bed the gusts differ by {}",
+            range(&now)
+        );
+        let later = gusts(1, 31.0);
+        let change = now
+            .iter()
+            .zip(&later)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0, f32::max);
+        assert!(change > 0.05, "in a second the gusts change by {change}");
+        let minutes: Vec<f32> = (0..600)
+            .map(|n| gusts(3, f64::from(n)).iter().sum::<f32>() / 160.0)
+            .collect();
+        let mean = minutes.iter().sum::<f32>() / minutes.len() as f32;
+        assert!(
+            (mean - 1.0).abs() < 0.03,
+            "the air comes in at {mean} of its mean"
+        );
+    }
 
     /// The gas runs through 1 litre a second per meter at intensity 0, 50 at a half and
     /// 500 at 1, rises with every percent, and by more with each percent than with the
