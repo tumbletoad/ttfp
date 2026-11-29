@@ -11,11 +11,12 @@ const LIGHT_HEIGHT: f32 = 0.2;
 const BED_DEPTH: f32 = 0.035;
 const BED_TOP: f32 = FLOOR + BED_DEPTH;
 const BED_FRONT: f32 = 0.07;
-const FRONT_JAG: f32 = 0.025;
+const FRONT_JAG: f32 = 0.045;
+/** How far apart the bed's lumps and hollows lie, meters. */
+const LUMP: f32 = 0.11;
 const BED_BACK: f32 = 0.13;
 const FRONT_RAMP: f32 = 0.04;
 const BACK_RAMP: f32 = 0.05;
-const CHUNK: f32 = 0.03;
 const INSET: f32 = 0.005;
 const BLOCK: vec2f = vec2f(0.022, 0.017);
 const CRACK: f32 = 0.0025;
@@ -32,7 +33,7 @@ const EMISSIVITY: f32 = 0.8;
 const CHAR: vec3f = vec3f(0.05, 0.042, 0.036);
 const END_GRAIN: vec3f = vec3f(0.075, 0.055, 0.04);
 const ASHEN: f32 = 0.35;
-const ASH: vec3f = vec3f(0.16, 0.15, 0.14);
+const ASH: vec3f = vec3f(0.11, 0.1, 0.095);
 const STONE: vec3f = vec3f(0.18, 0.15, 0.12);
 const BRICK: vec3f = vec3f(0.2, 0.11, 0.07);
 const MORTAR: vec3f = vec3f(0.14, 0.12, 0.1);
@@ -90,8 +91,9 @@ struct BedRow { lumps: f32, edge: f32, front: f32, back: f32, outer: f32 }
 
 fn bed_row(x: f32) -> BedRow {
   return BedRow(
-    0.75 + 0.25 * noise(lumps_key(), x / (1.5 * CHUNK), 0.5), bed_edge(x),
-    BED_FRONT + FRONT_JAG * noise(lumps_key(), x / 0.07, 2.5), -BED_BACK + 0.02 * noise(lumps_key(), x / 0.09, 4.5),
+    0.7 + 0.3 * noise(lumps_key(), x / LUMP, 0.5), bed_edge(x),
+    BED_FRONT + FRONT_JAG * (0.7 * noise(lumps_key(), x / 0.09, 2.5) + 0.3 * noise(lumps_key(), x / 0.03, 3.5)),
+    -BED_BACK + 0.02 * noise(lumps_key(), x / 0.09, 4.5),
     smooth01((bed_half() + END_SPILL - abs(x)) / END_SPILL),
   );
 }
@@ -526,12 +528,12 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   // The crust covers more of a cooler coal, and each coal has shed its own share of it:
   // some lie dark, some cracked, a few bare. The glow shows through where it has broken.
   let own = 1.3 * (fract(3.7 * id) - 0.5);
-  let crust = smooth01((0.6 * flakes + own + 0.9 - 1.1 * (1.0 - cool)) / 0.2);
-  let vein = smooth01(1.0 - abs(crack) / 0.07) * crust * (1.0 - 0.7 * loose);
+  let crust = smooth01((0.6 * flakes + own + 0.78 - 1.1 * (1.0 - cool)) / 0.2);
+  let vein = smooth01(1.0 - abs(crack) / 0.11) * crust * (1.0 - 0.7 * loose);
   let ash = max(smooth01(2.0 * (cool - 0.45) + 0.8 * normal.y * crest + 0.5 * speck) * crust, bare * (0.6 + 0.3 * flakes));
   let gap = max(smooth01(crest * 3.0), bare);
   let albedo = mix(CHAR * (0.6 + 0.6 * speck), ASH * (0.75 + 0.5 * flakes), ash) * (0.4 + 0.6 * gap);
-  let glows = ((1.0 - crust) * (0.55 + 0.25 * speck) + 0.9 * vein) * (0.3 + 0.7 * gap) * (1.0 - 0.8 * ash);
+  let glows = ((1.0 - crust) * (0.55 + 0.25 * speck) + 0.1 * crust + vein) * (0.3 + 0.7 * gap) * (1.0 - 0.8 * ash);
   let heat = -FRONT_COOL * front - 0.6 * FRONT_COOL * loose - BACK_COOL * smooth01((-0.06 - z) / 0.05)
     + 120.0 * (fract(9.1 * id) - 0.5) - 90.0 * crust + 60.0 * vein - select(0.0, 40.0, small) - 60.0 * (1.0 - gap);
   // Where along the bed the coal reads the bed's heat: a few centimeters either way.
@@ -558,12 +560,14 @@ fn end_grain(n: u32, l: Log, p: vec3f, r: f32, dx: f32, dy: f32, normal: vec3f) 
   let bark = smooth01((out - 0.8) / 0.12);
   let hot = exposure(p, n);
   let grain = fbm2(blocks_key(), vec2f(dx, dy) / 0.004 + f32(lane), 3);
-  let tone = (0.75 + 0.25 * ring + 0.2 * grain) * (1.0 - 0.6 * check);
+  let tone = (0.85 + 0.1 * ring + 0.15 * grain) * (1.0 - 0.6 * check);
   // The end is charred too, more toward its rim and where the fire is near.
-  let charred = clamp(0.55 + 0.3 * out + 0.3 * hot + 0.2 * grain, 0.0, 1.0);
+  let charred = clamp(0.78 + 0.25 * out + 0.3 * hot + 0.2 * grain, 0.0, 1.0);
   return Surface(
+    // A cut end turned to the viewer looks away from the flames behind it: little of
+    // their light falls on it from the front.
     tone * (END_GRAIN + (CHAR - END_GRAIN) * max(bark, charred)), normal,
-    1.0, LOG_FAR_LIGHT, 0.5,
+    1.0, LOG_FAR_LIGHT, 0.15,
     EMISSIVITY * max(check * hot, 0.35 * bark * hot * (0.6 + 0.4 * grain)),
     -CHAR_COOL * (1.0 - hot) - 120.0 * (1.0 - bark), 0.0, 1.0,
   );
@@ -572,7 +576,7 @@ fn end_grain(n: u32, l: Log, p: vec3f, r: f32, dx: f32, dy: f32, normal: vec3f) 
 const BARK: vec3f = vec3f(0.085, 0.066, 0.052);
 const SPLIT_WOOD: vec3f = vec3f(0.13, 0.085, 0.05);
 /** How much cooler than the bed char is where nothing else is near it, K. */
-const CHAR_COOL: f32 = 520.0;
+const CHAR_COOL: f32 = 280.0;
 /** Fissures in the char glow this much cooler than the faces around them are hot, K. */
 const FISSURE_COOL: f32 = 60.0;
 
@@ -580,9 +584,9 @@ const FISSURE_COOL: f32 = 60.0;
 // lighter on their crests.
 fn bark(l: Log, along: f32, around: f32) -> vec3f {
   let lane = f32(l.grain) * 37.0;
-  let c = cells(blocks_key(), along / 0.05 + lane, around / 0.008);
-  let ridge = smooth01((c.y - c.x) * 2.5);
-  let tone = (0.75 + 0.35 * c.z) * (0.45 + 0.55 * ridge);
+  let wander = 0.6 * noise(blocks_key(), along / 0.08 + lane, around / 0.02);
+  let ridge = smooth01(2.5 * abs(fract(around / 0.007 + wander) - 0.5) - 0.2);
+  let tone = (0.8 + 0.3 * noise(blocks_key(), along / 0.03 + lane, around / 0.01 + 7.0)) * (0.45 + 0.55 * ridge);
   return BARK * tone;
 }
 
@@ -624,7 +628,6 @@ fn wood(n: u32, l: Log, p: vec3f, normal_in: vec3f) -> Surface {
   let lane = f32(l.grain) * 37.0;
   let q = vec2f(along / BLOCK.x + lane, around / BLOCK.y);
   let cl = cells(blocks_key(), q.x, q.y);
-  let rel = relief(blocks_key(), q);
   let apart = 0.5 * (cl.y - cl.x) * BLOCK.y;
   // A fissure opens along part of a block's edge and closes along the rest.
   let open = smooth01(2.2 * noise(blocks_key(), q.x * 2.3 + 40.0, q.y * 2.3) - 0.35);
@@ -634,24 +637,31 @@ fn wood(n: u32, l: Log, p: vec3f, normal_in: vec3f) -> Surface {
   let hot = exposure(p, n);
   let grain = fbm2(blocks_key(), vec2f(along / 0.012, around / 0.003) + lane, 3);
   let below = smooth01(0.5 - 2.0 * normal.y);
-  // Char where the fire reaches: low on the log, near hot faces, ragged at its edge.
-  let charred = smooth01(2.2 * hot + 0.8 * below - 0.55 + 0.5 * grain);
-  if (charred > 0.0) {
-    let slope = select(vec2f(0.0), vec2f(rel.y / BLOCK.x, rel.z / BLOCK.y), rel.x < 0.3) * 0.0015 * charred;
-    normal = normalize(normal - (axis * slope.x + e2 * slope.y) * max(normal.z, 0.0));
-  }
+  // A log in the fire is charred nearly all over. Bark is left in ragged patches only
+  // on its top, away from the embers and the other logs.
+  let top_side = smooth01(2.0 * normal.y - 0.4);
+  let charred = smooth01(1.4 + 2.0 * hot + below - 1.6 * top_side + 0.9 * grain);
   let ash = ASHEN * smooth01(2.0 * normal.y) * smooth01(2.0 * cl.z + 1.4 * grain + 0.2) * (1.0 - hot);
-  let tone = (0.7 + 0.15 * cl.z + 0.3 * grain) * (1.0 - 0.7 * crack);
+  let tone = (0.82 + 0.1 * cl.z + 0.1 * grain) * (1.0 - 0.8 * crack);
   let char_albedo = tone * (CHAR * 0.85 + (ASH - CHAR * 0.85) * ash);
   var raw = bark(l, along, around);
   if (l.kind == SPLIT) { raw = split_face(l, along, around); }
   // The faces themselves glow faintly where they face the embers, the fissures more.
-  let faces = 0.45 * below * hot * (0.6 + 0.4 * grain);
-  return Surface(
-    mix(raw, char_albedo, charred), normal, 1.0, LOG_FAR_LIGHT, 0.6,
+  // Where a log lies in the coals its underside is as hot as they are, and reads the
+  // bed's heat, as the coals do.
+  let faces = 0.5 * below * hot * (0.6 + 0.4 * grain);
+  let in_bed = below * (1.0 - smooth01((p.y - bed_base(bed_row(p.x), p.z)) / 0.035));
+  var s = Surface(
+    mix(raw, char_albedo, charred), normal, 1.0, LOG_FAR_LIGHT, 0.4,
     EMISSIVITY * charred * max(crack, faces),
     -CHAR_COOL * (1.0 - hot) + 50.0 * (cl.z + grain) - FISSURE_COOL * (1.0 - crack), 0.0, 1.0,
   );
+  if (in_bed > 0.25) {
+    s.glow = EMISSIVITY * charred * max(max(crack, 0.6 * in_bed), faces);
+    s.heat = -120.0 - 260.0 * (1.0 - in_bed) - FISSURE_COOL * (1.0 - crack);
+    s.ember_light = -1.5;
+  }
+  return s;
 }
 
 // What the ray at the picture's point (x, y) meets first: 0 the wall, 1 the floor, 2 the

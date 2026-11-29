@@ -20,10 +20,10 @@ const COMPACT_BED = 0.45;
 const LAST_STEP = 0.1;
 const BED_SLOPE = 0.1;
 const FIRE_EDGE = 0.08;
-const CHUNK = 0.03;
 /** The bed's front edge, meters toward the viewer, how far it wanders, and its back; how far each falls off. */
 const BED_FRONT = 0.07;
-const FRONT_JAG = 0.025;
+const FRONT_JAG = 0.045;
+const LUMP = 0.11;
 const BED_BACK = 0.13;
 const FRONT_RAMP = 0.04;
 const BACK_RAMP = 0.05;
@@ -151,9 +151,9 @@ export class Scene {
 
   /** The top of the bed of embers at `x`, `z`, before its coals: as `bed_base` in scene.wgsl. */
   private bedBase(x: number, z: number): number {
-    const lumps = 0.75 + 0.25 * noise(this.keys[0], x / (1.5 * CHUNK), 0.5);
+    const lumps = 0.7 + 0.3 * noise(this.keys[0], x / LUMP, 0.5);
     const edge = smooth((this.bedHalf - Math.abs(x)) / Math.max(this.bedSlope, 1e-6));
-    const front = BED_FRONT + FRONT_JAG * noise(this.keys[0], x / 0.07, 2.5);
+    const front = BED_FRONT + FRONT_JAG * (0.7 * noise(this.keys[0], x / 0.09, 2.5) + 0.3 * noise(this.keys[0], x / 0.03, 3.5));
     const back = -BED_BACK + 0.02 * noise(this.keys[0], x / 0.09, 4.5);
     return FLOOR + BED_DEPTH * lumps * edge * smooth((front - z) / FRONT_RAMP) * smooth((z - back) / BACK_RAMP);
   }
@@ -287,13 +287,15 @@ export class Scene {
       return side * Math.max(side * l.a[0] + l.ra * across, side * l.b[0] + l.rb * across);
     };
     const middle = laid.slice().sort((p, q) => Math.min(p.a[0], p.b[0]) - Math.min(q.a[0], q.b[0]));
-    const gaps: { at: number; width: number; j: number; side: number }[] = [];
+    const gaps: { at: number; width: number; j: number; side: number; ends: [V3, V3] }[] = [];
     for (let i = 0; i + 1 < middle.length; i++) {
       const left = reach(middle[i], 1);
       const right = reach(middle[i + 1], -1);
       const at = 0.5 * (left + right);
       const side = at < 0 ? -1 : 1;
-      gaps.push({ at, width: right - left, j: Math.floor(Math.abs(at) / LOG_SLOT), side });
+      const [l, r] = [middle[i], middle[i + 1]];
+      const ends: [V3, V3] = [l.a[0] > l.b[0] ? l.a : l.b, r.a[0] < r.b[0] ? r.a : r.b];
+      gaps.push({ at, width: right - left, j: Math.floor(Math.abs(at) / LOG_SLOT), side, ends });
     }
     gaps.sort((p, q) => Math.abs(p.at) - Math.abs(q.at));
     for (const g of gaps) {
@@ -308,12 +310,11 @@ export class Scene {
           continue;
         }
       }
-      const radius = rng.uniform(LOG_RADIUS[0], LOG_RADIUS[1]);
-      const length = LOG_SLOT * rng.uniform(0.49, 0.61) - radius;
-      const mid = g.at + rng.uniform(-0.04, 0.04) * LOG_SLOT;
-      const z = rng.uniform(-0.02, 0.02);
-      const yaw = rng.uniform(-0.03, 0.03);
-      laid.push(this.drop([mid - 0.5 * length, z - yaw], [mid + 0.5 * length, z + yaw], radius, radius * rng.uniform(0.8, 1), laid, shape(rng, 0.3, grain, true)));
+      // Across the gap, over the ends of the logs either side, so it rests on both.
+      const radius = rng.uniform(0.85 * LOG_RADIUS[0], 1.1 * LOG_RADIUS[1]);
+      const over = rng.uniform(0.05, 0.09);
+      const [el, er] = g.ends;
+      laid.push(this.drop([el[0] - over, el[2]], [er[0] + over, er[2]], radius, radius * rng.uniform(0.8, 1), laid, shape(rng, 0.3, grain, true)));
     }
     if (half === 0) {
       const [rng, grain] = this.place(0, 1);
@@ -334,8 +335,8 @@ export class Scene {
     for (let m = -half; m <= half + 1; m++) {
       const [rng, grain] = this.place(m, 5);
       if (rng.uniform(0, 1) > BACK_SHARE) continue;
-      const radius = 0.9 * rng.uniform(LOG_RADIUS[0], LOG_RADIUS[1]);
-      const length = LOG_SLOT * rng.uniform(0.7, 0.95);
+      const radius = rng.uniform(0.85 * LOG_RADIUS[0], 1.15 * LOG_RADIUS[1]);
+      const length = LOG_SLOT * rng.uniform(0.8, 1.25);
       const mid = (m - 0.5 + rng.uniform(-0.12, 0.12)) * LOG_SLOT;
       if (Math.abs(mid) > this.bedHalf) continue;
       const z = BACK_ROW + rng.uniform(-0.01, 0.01);
@@ -348,7 +349,7 @@ export class Scene {
       const [rng, grain] = this.place(m, 6);
       if (rng.uniform(0, 1) > FRONT_SHARE) continue;
       const radius = rng.uniform(LOG_RADIUS[0], 0.9 * LOG_RADIUS[1]);
-      const length = LOG_SLOT * rng.uniform(0.55, 0.8);
+      const length = LOG_SLOT * rng.uniform(0.7, 1.05);
       const down = rng.uniform(-1, 1) < 0 ? -1 : 1;
       // Its high end rests on a log of the middle row, a little off its middle.
       const on = middle[Math.min(Math.max(m + half + (down > 0 ? 1 : 0), 0), middle.length - 1)];

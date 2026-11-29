@@ -150,7 +150,7 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
       bed += w * soot_color(&SOOT, therm_at(vec2f(g.x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
     }
-    ember += BED_EMISSIVITY * 1.75 * bed * seen * facing;
+    ember += BED_EMISSIVITY * 2.5 * bed * seen * facing;
   }
   rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + glow);
   return vec4f(rgb, 1.0);
@@ -161,10 +161,10 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 const MARKS: u32 = 7u;
 const SLOT: u32 = 48u;
 const HEAD: u32 = 16u;
-const TRAIL: f32 = 2.0;
+const TRAIL: f32 = 1.2;
 const PART: f32 = 1.0 / 120.0;
 const AFTERGLOW: f32 = 0.006;
-const SPARK_GLOW: f32 = 0.3;
+const SPARK_GLOW: f32 = 0.08;
 const SPARK_SIZE: f32 = 0.5e-3;
 
 struct Streak {
