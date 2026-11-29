@@ -178,43 +178,44 @@ fn rhythm_and_memory(swings: &[Vec<f32>], lit: &[bool]) -> (Option<f32>, Option<
     let bin = |f: f32| (f * FRAME * SEGMENT as f32).round() as usize;
     let (lo, hi) = (bin(RHYTHM.0), bin(RHYTHM.1));
     let lags = (MEMORY.0 / FRAME).round() as usize..=(MEMORY.1 / FRAME).round() as usize;
-    let long = SEGMENT.max(*lags.end() + 1);
     let (mut peaks, mut bands, mut memories, mut weights) = (0.0, 0.0, 0.0, 0.0);
-    for (swing, _) in swings
-        .iter()
-        .zip(lit)
-        .filter(|&(s, &lit)| lit && s.len() > long)
-    {
-        let mut power = vec![0.0f64; SEGMENT / 2 + 1];
-        for start in (0..=swing.len() - SEGMENT).step_by(SEGMENT / 2) {
-            let (mut re, mut im) = (vec![0.0; SEGMENT], vec![0.0; SEGMENT]);
-            for (n, r) in re.iter_mut().enumerate() {
-                *r = swing[start + n] * window[n];
-            }
-            fft(&mut re, &mut im);
-            for (k, p) in power.iter_mut().enumerate() {
-                *p += f64::from(re[k] * re[k] + im[k] * im[k]);
-            }
-        }
-        let band: f64 = power[lo..=hi].iter().sum();
-        let var = swing.iter().map(|&x| f64::from(x * x)).sum::<f64>() / swing.len() as f64;
-        if band <= 0.0 || var <= 0.0 {
+    for (swing, _) in swings.iter().zip(lit).filter(|&(_, &lit)| lit) {
+        let var = swing.iter().map(|&x| f64::from(x * x)).sum::<f64>() / swing.len().max(1) as f64;
+        if var <= 0.0 {
             continue;
         }
-        let top = (lo..=hi).max_by(|&a, &b| power[a].total_cmp(&power[b]));
-        let top = top.unwrap_or(lo);
-        let near = top.saturating_sub(PEAK_BINS).max(lo)..=(top + PEAK_BINS).min(hi);
-        peaks += power[near].iter().sum::<f64>();
-        bands += band;
-        let squares: f64 = (lags.clone())
-            .map(|lag| {
-                let pairs = swing.iter().zip(&swing[lag..]);
-                let c = pairs.map(|(&a, &b)| f64::from(a * b)).sum::<f64>();
-                (c / (swing.len() - lag) as f64 / var).powi(2)
-            })
-            .sum();
-        memories += var * (squares / lags.clone().count() as f64).sqrt();
-        weights += var;
+        if swing.len() >= SEGMENT {
+            let mut power = vec![0.0f64; SEGMENT / 2 + 1];
+            for start in (0..=swing.len() - SEGMENT).step_by(SEGMENT / 2) {
+                let (mut re, mut im) = (vec![0.0; SEGMENT], vec![0.0; SEGMENT]);
+                for (n, r) in re.iter_mut().enumerate() {
+                    *r = swing[start + n] * window[n];
+                }
+                fft(&mut re, &mut im);
+                for (k, p) in power.iter_mut().enumerate() {
+                    *p += f64::from(re[k] * re[k] + im[k] * im[k]);
+                }
+            }
+            let band: f64 = power[lo..=hi].iter().sum();
+            if band > 0.0 {
+                let top = (lo..=hi).max_by(|&a, &b| power[a].total_cmp(&power[b]));
+                let top = top.unwrap_or(lo);
+                let near = top.saturating_sub(PEAK_BINS).max(lo)..=(top + PEAK_BINS).min(hi);
+                peaks += power[near].iter().sum::<f64>();
+                bands += band;
+            }
+        }
+        if swing.len() > *lags.end() {
+            let squares: f64 = (lags.clone())
+                .map(|lag| {
+                    let pairs = swing.iter().zip(&swing[lag..]);
+                    let c = pairs.map(|(&a, &b)| f64::from(a * b)).sum::<f64>();
+                    (c / (swing.len() - lag) as f64 / var).powi(2)
+                })
+                .sum();
+            memories += var * (squares / lags.clone().count() as f64).sqrt();
+            weights += var;
+        }
     }
     let share = |a: f64, b: f64| (b > 0.0).then(|| (a / b) as f32);
     (share(peaks, bands), share(memories, weights))
