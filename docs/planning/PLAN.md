@@ -112,7 +112,7 @@ Steps run in parallel unless a step names one it comes after.
 - **2k. Opening curves.** The spread and intensity curves above. After 2j.
 - **2l. Settings.** The settings panel with its brick border, the config file, and the frame rate cap. After 2h.
 - **2m. Meter.** The meter in its two forms, after 1d and 2l.
-- **2n. Even beds.** A wider bed now burns taller and brighter per metre than merging flames explain: a compact bed burns less of its gas in sight, and gas from past the window's sides drifts in at full width. Make the fire per metre of bed match across spreads where physics says it should, so a compact bed at intensity 0 flares now and then too. After 3e.
+- **2n. Even beds.** A wider bed now burns taller and brighter per metre than merging flames explain. Make the fire per metre of bed match across spreads where physics says it should, so a compact bed at intensity 0 flares now and then too. After 3e. `research/even-beds.md` measured the cause: the air the screened pressure draws in from in front and behind becomes hot gas, and far more of it under a wide bed. Neither of the first two suspects holds. Letting that air narrow the gas across the depth levels the beds, but it changes the default fire, so the owner chooses between the options there before the step goes on.
 
 ### Group 3: fidelity and efficiency
 
