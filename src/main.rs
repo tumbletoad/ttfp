@@ -10,7 +10,7 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
 use meter::Meter;
-use settings::Settings;
+use settings::{Setting, Settings};
 
 mod args;
 mod bench;
@@ -180,6 +180,7 @@ fn act(
     let mut asked = None;
     let mut changes = Vec::new();
     for key in keys {
+        let before = controls.settings.params;
         match controls.press(key, now) {
             Some(Press::Quit) => {
                 asked = Some(Press::Quit);
@@ -191,6 +192,14 @@ fn act(
             }
             Some(Press::Changed(setting)) => {
                 changes.push((setting, setting.text(&controls.settings)));
+            }
+            Some(Press::Reset) => {
+                for corner in settings::CORNERS {
+                    if corner.value(&before) != corner.value(&controls.settings.params) {
+                        let setting = Setting::Gas(corner);
+                        changes.push((setting, setting.text(&controls.settings)));
+                    }
+                }
             }
             None => {}
         }
@@ -321,13 +330,41 @@ mod tests {
         }
     }
 
+    /// The wood's gas changed on the advanced page is kept for the next run, and so is
+    /// its return to the defaults, which writes only the end that was changed.
+    #[test]
+    fn the_gas_and_its_defaults_are_kept() {
+        let scratch = settings::Scratch::new("gas-keys");
+        let file = scratch.file();
+        let advanced: [&[Key]; 3] = [&[Key::Char('?')], &[Key::Up], &[Key::Right]];
+        run_keys(&file, &[], &[&advanced[..], &[&[Key::Right]]].concat());
+        let gas = start(&file, &[]).params.gas;
+        assert!(
+            (gas[0][0] - ttfp::params::GAS[0][0] - 0.1).abs() < 1e-5,
+            "{gas:?}"
+        );
+        run_keys(
+            &file,
+            &[],
+            &[&advanced[..], &[&[Key::Up], &[Key::Right]]].concat(),
+        );
+        assert_eq!(start(&file, &[]), Settings::default());
+        let text = std::fs::read_to_string(&file).unwrap();
+        let keys: Vec<_> = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split(" = ").next())
+            .collect();
+        assert_eq!(keys, ["gas-compact-0"], "{text}");
+    }
+
     /// A key at the end of a setting's range saves nothing, so the value a flag gave
     /// does not get into the file.
     #[test]
     fn a_key_that_moves_nothing_saves_nothing() {
         let scratch = settings::Scratch::new("limit");
         let file = scratch.write("spread = 0.3\n");
-        let panel = [Key::Char('?'), Key::Up, Key::Right];
+        let panel = [Key::Char('?'), Key::Up, Key::Up, Key::Up, Key::Right];
         run_keys(
             &file,
             &["--spread", "1", "--fps", "none"],

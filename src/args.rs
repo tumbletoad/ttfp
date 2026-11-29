@@ -20,6 +20,10 @@ Options:
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.4)
+  --gas-compact-0 L, --gas-compact-1 L, --gas-wide-0 L, --gas-wide-1 L
+                 advanced: the wood's gas, litres a second per meter of bed,
+                 of a compact or a wide bed at intensity 0 or 1 (defaults 2.5,
+                 150, 0.9 and 200)
   --fps N        the most frames per second, 1 to 240, or none (default 30)
   --glyphs G     auto, half, sextant or octant (default auto): what each cell
                  of the window draws, from 2 pixels with half blocks to 8 with
@@ -97,8 +101,9 @@ pub fn parse(
                 .map(|v| v.to_string_lossy().into_owned())
                 .ok_or(format!("{arg} needs a value"))
         };
-        if let "--intensity" | "--spread" | "--draft" | "--chimney" | "--sparks" | "--fps"
-        | "--seed" | "--frames" = arg.as_str()
+        let named = arg.strip_prefix("--").and_then(Setting::named);
+        if matches!(arg.as_str(), "--seed" | "--frames")
+            || named.is_some_and(|s| !matches!(s, Setting::Meter | Setting::Glyphs))
         {
             setting.get_or_insert_with(|| arg.clone());
         }
@@ -284,6 +289,7 @@ mod tests {
             draft: 0.0,
             chimney: 0.4,
             sparks: 1.0,
+            gas: [[0.5, 120.0], [2.5, 250.0]],
         };
         let args = [
             "--intensity",
@@ -296,6 +302,14 @@ mod tests {
             "0.4",
             "--sparks",
             "1",
+            "--gas-compact-0",
+            "0.5",
+            "--gas-compact-1",
+            "120",
+            "--gas-wide-0",
+            "2.5",
+            "--gas-wide-1",
+            "250",
         ];
         assert_eq!(params(&args), want);
         assert_eq!(params(&["--draft", ".25"]).draft, 0.25);
@@ -342,6 +356,7 @@ mod tests {
             &["--bench", "heavy", "--intensity", "0.6"],
             &["--bench", "quick", "--fps", "30"],
             &["--bench", "quick", "--fps", "60"],
+            &["--bench", "quick", "--gas-wide-1", "100"],
             &["--headless"],
             &["--report", "out.txt"],
         ] {
@@ -367,6 +382,10 @@ mod tests {
             "--draft",
             "--chimney",
             "--sparks",
+            "--gas-compact-0",
+            "--gas-compact-1",
+            "--gas-wide-0",
+            "--gas-wide-1",
             "--fps",
             "--glyphs",
             "--meter",
@@ -395,6 +414,10 @@ mod tests {
                 .unwrap();
             assert!(line.contains(&format!("(default {value})")), "{line}");
         }
+        let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
+        let [[a, b], [c, d]] = p.gas;
+        let gas = format!("(defaults {a}, {b}, {c} and {d})");
+        assert!(words.contains(&gas), "{gas}");
     }
 
     #[test]
@@ -417,6 +440,9 @@ mod tests {
             &["--sparks", "many"],
             &["--chimney", "1.5"],
             &["--chimney"],
+            &["--gas-compact-0", "11"],
+            &["--gas-wide-1", "301"],
+            &["--gas-wide-0", "-1"],
             &["--bogus"],
             &["fire"],
             &["--fps=30"],

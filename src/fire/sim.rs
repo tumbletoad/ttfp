@@ -7,7 +7,9 @@
 //! The grid is the fire seen from the front, so each cell stands for the whole depth
 //! of flame behind it. Air reaches the burning gas from the front and back as well
 //! as from the sides, so fuel burns throughout a tongue of flame at the rate air
-//! mixes in, not only along its edges.
+//! mixes in, not only along its edges. The gas need not fill that depth: where the
+//! air drawn in from in front and behind narrows it, it keeps its own heat and fuel,
+//! and lifts and shows only as much as it fills.
 
 use super::life::Weather;
 use super::pressure::{self, Pressure};
@@ -20,6 +22,8 @@ pub(crate) const DT: f32 = 1.0 / 60.0;
 pub(crate) const AMBIENT: f32 = 300.0;
 /// Temperature rise the fields may reach, so the light table covers every value.
 const MAX_HEAT: f32 = MAX_TEMP - AMBIENT - 1.0;
+/// The thinnest share of the depth gas fills, so the soot of its own stays a number.
+const THINNEST: f32 = 1e-3;
 
 const GRAVITY: f32 = 9.81;
 /// Strength of vorticity confinement, per second. It returns the small eddies that
@@ -107,8 +111,12 @@ pub(crate) struct Sim {
     pub(crate) heat: Vec<f32>,
     /// Share of the gas that is unburnt fuel.
     pub(crate) fuel: Vec<f32>,
-    /// Soot carried by the gas, as a share of it.
+    /// Soot carried by the gas, as a share of the depth of the fire: what the light
+    /// passes through.
     pub(crate) soot: Vec<f32>,
+    /// Share of the depth of the fire the gas has given up to room air drawn in from
+    /// in front and behind, see `neck`. Room air, also past the edges, gives up none.
+    thinned: Vec<f32>,
     /// Fuel burnt per second in the last step.
     pub(crate) burn: Vec<f32>,
     /// The fuel source map: volume of gas released per volume per second.
@@ -147,7 +155,7 @@ pub(crate) struct Sim {
     moving: [Vec<f32>; 2],
     scratch_u: Vec<f32>,
     scratch_v: Vec<f32>,
-    scratch: [Vec<f32>; 3],
+    scratch: [Vec<f32>; 4],
 }
 
 impl Sim {
@@ -181,6 +189,7 @@ impl Sim {
             heat: vec![0.0; cells],
             fuel: vec![0.0; cells],
             soot: vec![0.0; cells],
+            thinned: vec![0.0; cells],
             burn: vec![0.0; cells],
             release: vec![0.0; cells],
             embers: vec![0.0; cells],
@@ -253,6 +262,7 @@ impl Sim {
                 next.heat[k] = taps.of(&self.heat);
                 next.fuel[k] = taps.of(&self.fuel);
                 next.soot[k] = taps.of(&self.soot);
+                next.thinned[k] = taps.of(&self.thinned);
                 next.burn[k] = taps.of(&self.burn);
             }
         }
@@ -449,6 +459,28 @@ impl Sim {
             &self.open_v,
             pressure::CYCLES,
         );
+        if self.pressure.screens() {
+            self.neck();
+        }
+    }
+
+    /// The gas narrows across the depth of the fire where the pressure in the slice
+    /// draws room air in from in front and behind, as a flame necks where it speeds
+    /// up. It widens again, up to the whole depth, where the pressure pushes gas out
+    /// there. Either way it keeps its own heat and fuel, and the soot the light passes
+    /// through narrows and widens with it. The room air drawn in stays room air.
+    fn neck(&mut self) {
+        let drawn = &mut self.scratch[0];
+        self.pressure.drawn_in(self.h, drawn);
+        for (k, &drawn) in drawn.iter().enumerate() {
+            let th = self.heat[k];
+            let x = th / (th + PLUME_HEAT) * drawn * DT;
+            let d = 1.0 - self.thinned[k];
+            let r = if x > 0.0 { 1.0 / (1.0 + x) } else { 1.0 - x };
+            let r = r.min(1.0 / d);
+            self.thinned[k] = 1.0 - (d * r).max(THINNEST);
+            self.soot[k] *= r;
+        }
     }
 
     fn dims(&self) -> Dims {
@@ -460,7 +492,12 @@ impl Sim {
 
     /// Semi-Lagrangian transport of the velocity and of every cell field.
     fn advect(&mut self) {
-        for field in [&mut self.heat, &mut self.fuel, &mut self.soot] {
+        for field in [
+            &mut self.heat,
+            &mut self.fuel,
+            &mut self.soot,
+            &mut self.thinned,
+        ] {
             for (k, air) in &self.rim {
                 field[*k] = air.iter().map(|&n| field[n]).sum::<f32>() / air.len() as f32;
             }
@@ -498,7 +535,7 @@ impl Sim {
                 self.scratch_v[k] = d.v(own_v, x, y);
             }
         }
-        let [heat, fuel, soot] = &mut self.scratch;
+        let [heat, fuel, soot, thinned] = &mut self.scratch;
         for j in 0..ny {
             for i in 0..nx {
                 let u0 = 0.5 * (u[j * (nx + 1) + i] + u[j * (nx + 1) + i + 1]);
@@ -509,6 +546,7 @@ impl Sim {
                 heat[k] = taps.of(&self.heat);
                 fuel[k] = taps.of(&self.fuel);
                 soot[k] = taps.of(&self.soot);
+                thinned[k] = taps.of(&self.thinned);
             }
         }
         std::mem::swap(&mut self.u, &mut self.scratch_u);
@@ -516,6 +554,7 @@ impl Sim {
         std::mem::swap(&mut self.heat, &mut self.scratch[0]);
         std::mem::swap(&mut self.fuel, &mut self.scratch[1]);
         std::mem::swap(&mut self.soot, &mut self.scratch[2]);
+        std::mem::swap(&mut self.thinned, &mut self.scratch[3]);
     }
 
     /// Heat, fuel, and soot spread to the neighboring cells of air.
@@ -572,10 +611,12 @@ impl Sim {
         );
         let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
         let (release, embers, air) = (&self.release[..n], &self.embers[..n], &self.air[..n]);
+        let thinned = &mut self.thinned[..n];
         let (speed, puffing) = (&self.scratch[0][..n], &self.puffing[..n]);
         let (entrainment, expansion) = (self.entrainment, self.expansion);
         for k in 0..n {
             let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
+            let mut d = 1.0 - thinned[k];
 
             // Gas from the wood, and the embers' heat. Neither cools a flame that
             // already burns: seen from the front, the burning sheath hides the
@@ -583,6 +624,7 @@ impl Sim {
             let fresh = release[k] * DT / (1.0 + release[k] * DT);
             f += fresh * (1.0 - f);
             s -= fresh * s;
+            d += fresh * (1.0 - d);
             th += fresh * (GAS_HEAT - th).max(0.0);
             th += (embers[k] * DT).min(1.0) * (GAS_HEAT - th).max(0.0);
 
@@ -595,40 +637,41 @@ impl Sim {
             let plume = th / (th + PLUME_HEAT);
             let entrained = (entrainment * speed[k] + puffing[k]).max(0.0);
             swell[k] = air[k]
-                * (release[k] + expansion * heated / (DT * (AMBIENT + th)) + entrained * plume);
+                * (release[k] + d * expansion * heated / (DT * (AMBIENT + th)) + entrained * plume);
 
             let t = AMBIENT + th;
             let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
             f -= formed;
-            s += formed;
+            s += d * formed;
             s -= s * (SOOT_BURN_RATE * DT * (1.0 - f) * smoothstep(SOOT_BURNING, t)).min(1.0);
 
             let glow = (t * 1e-3) * (t * 1e-3);
-            th -= RADIATION * DT * s * (glow * glow - 0.0081);
+            th -= RADIATION * DT * s / d * (glow * glow - 0.0081);
 
             let keep = (1.0 - (entrained * DT).min(0.5)) * air[k];
             heat[k] = (th * keep).clamp(0.0, MAX_HEAT);
             fuel[k] = (f * keep).clamp(0.0, 1.0);
             soot[k] = (s * keep).clamp(0.0, 1.0);
-            burn[k] = air[k] * burned / DT;
+            thinned[k] = 1.0 - d;
+            burn[k] = air[k] * d * burned / DT;
         }
     }
 
     /// Hot gas is lighter than the air around it and rises. The lift on a volume is
     /// gravity times the density it lacks, and the hot gas it lifts weighs T_room / T
     /// of room air, so it accelerates at gravity times (T - T_room) / T_room. Flames
-    /// then rise and puff at the speeds and rates measured on real fires.
+    /// then rise and puff at the speeds and rates measured on real fires. Gas that
+    /// fills only part of the depth lifts the slice only that much.
     fn lift(&mut self) {
         let (nx, ny) = (self.nx, self.ny);
         let accel = DT * GRAVITY;
         for j in 1..=ny {
-            let above = j.min(ny - 1);
-            let below = &self.heat[(j - 1) * nx..j * nx];
-            let above = &self.heat[above * nx..(above + 1) * nx];
-            let v = &mut self.v[j * nx..(j + 1) * nx];
-            for i in 0..nx {
-                let th = 0.5 * (below[i] + above[i]);
-                v[i] += accel * th / AMBIENT;
+            let (low, high) = ((j - 1) * nx, j.min(ny - 1) * nx);
+            let (heat, thinned) = (&self.heat, &self.thinned);
+            let lifted = |k: usize| heat[k] * (1.0 - thinned[k]);
+            for (i, v) in self.v[j * nx..(j + 1) * nx].iter_mut().enumerate() {
+                let th = 0.5 * (lifted(low + i) + lifted(high + i));
+                *v += accel * th / AMBIENT;
             }
         }
     }
@@ -637,7 +680,7 @@ impl Sim {
     /// numerical damping.
     fn confine(&mut self, strength: f32) {
         let (nx, ny, h) = (self.nx, self.ny, self.h);
-        let [cu, cv, curl] = &mut self.scratch;
+        let [cu, cv, curl, _] = &mut self.scratch;
         for j in 0..ny {
             for i in 0..nx {
                 let k = j * nx + i;

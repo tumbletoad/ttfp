@@ -29,6 +29,7 @@ Options:
   --warmup S       seconds the fire burns before the first frame  [default: 10]
   --seed N         seed of the fire  [default: 1]
   --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
+  --spread X       how wide the fire is, 0 to 1  [default: 1]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --out DIR        folder for the PNG files  [default: local/frames]
   -h, --help       show this help
@@ -362,6 +363,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--warmup" => o.warmup = number(&flag, &value()?)?,
             "--seed" => o.seed = number(&flag, &value()?)?,
             "--intensity" => o.params.intensity = number(&flag, &value()?)?,
+            "--spread" => o.params.spread = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
             "--out" => o.out = PathBuf::from(value()?),
             _ => return Err(format!("unknown option {flag}")),

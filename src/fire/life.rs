@@ -3,24 +3,28 @@
 
 use super::noise::{Noise, Rng};
 use super::scene::{Source, burning, burning_length};
-use super::sim::Sim;
+use super::sim::{DEPTH, Sim};
 use crate::params::Params;
 
-/// Gas the wood releases at full intensity, volume per volume of a fully open vent
-/// per second, on average over the vents.
-const RELEASE: f32 = 36.0;
 /// Cross-section of fully open vent the wood offers per meter of burning bed, square
 /// meters per meter: about what a row of logs with a gap every 0.3 m offers. Fuel is
 /// given per meter of bed, so the flames stand as tall over any layout of the wood and
 /// at any width, and the wood only decides where the gas comes off.
 const VENTS: f32 = 0.01;
-/// Share of that gas flaming wood still gives off at intensity 0.
+/// The shape of the gas's rise with intensity, between what the wood gives off at 0 and
+/// at 1. Wood that flames gives off gas in step with the intensity, from this share of
+/// its most at 0. Flames heat the wood they rise from, so wood that only smoulders gives
+/// off far less: this share of that. Up to `FLAMING_FROM` the wood passes smoothly from
+/// smouldering to flaming.
 const IDLE_RELEASE: f32 = 0.12;
-/// Flames heat the wood they rise from, so wood that only smoulders gives off far less
-/// gas than wood that flames: at intensity 0 this share. Up to this intensity the wood
-/// passes smoothly from smouldering to flaming.
 const SMOULDERING: f32 = 0.1;
 const FLAMING_FROM: f32 = 0.1;
+/// How fast the gas per meter of bed passes from a compact bed's toward a wide bed's as
+/// the spread grows. A wider fire's flames radiate more heat back onto the wood until
+/// they grow thick enough to hide one another, so the burning rate of a fire grows with
+/// its size as 1 - e^(-kD) and levels off, as on pool fires (Babrauskas). The gas tapers
+/// off toward a wide bed's the same way: by half the spread it has gone most of the way.
+const TAPER: f32 = 3.0;
 /// Smouldering char glows only as fast as air reaches it: the room air the chimney
 /// draws past. In a stream slower than this, m/s, the wood gives off gas about in step
 /// with its speed, and at this speed half of what a fast stream would draw. A crack or
@@ -122,13 +126,14 @@ impl Life {
         let draft = params.draft.clamp(0.0, 1.0);
         let supply = (SUPPLY_SPREAD * self.supply.fbm(t / SUPPLY_LIFE, 3)).exp();
         let flaming = smooth_edge(intensity / FLAMING_FROM);
-        let wood =
-            (IDLE_RELEASE + (1.0 - IDLE_RELEASE) * intensity) * SMOULDERING.powf(1.0 - flaming);
+        // Litres a second per meter of bed, as volume per volume of open vent.
+        let per_vent = 1e-3 / (VENTS * DEPTH);
+        let wood = gas_per_meter(&params.gas, params.spread, intensity) * per_vent;
         let unrest = STILL_AIR + draft * (1.0 + 0.5 * self.unrest.fbm(t / UNREST_LIFE, 2));
         let gust = self.gust.fbm(t / GUST_LIFE, 3);
         let shear = self.shear.fbm(t / (1.7 * GUST_LIFE), 2);
         Weather {
-            release: RELEASE * wood * supply,
+            release: wood * supply,
             flaming,
             wind: [
                 unrest * WIND * (gust - 0.3 * shear),
@@ -205,8 +210,70 @@ impl Life {
     }
 }
 
+/// Gas the wood gives off, litres a second per meter of burning bed, at `spread` and
+/// `intensity`, from what `gas` gives at the ends of each: `gas[spread][intensity]`.
+pub(crate) fn gas_per_meter(gas: &[[f32; 2]; 2], spread: f32, intensity: f32) -> f32 {
+    let wood = |i: f32| {
+        let flaming = smooth_edge(i / FLAMING_FROM);
+        (IDLE_RELEASE + (1.0 - IDLE_RELEASE) * i) * SMOULDERING.powf(1.0 - flaming)
+    };
+    let rise = (wood(intensity.clamp(0.0, 1.0)) - wood(0.0)) / (wood(1.0) - wood(0.0));
+    let s = spread.clamp(0.0, 1.0);
+    let wide = (1.0 - (-TAPER * s).exp()) / (1.0 - (-TAPER).exp());
+    let at = |[idle, roaring]: [f32; 2]| idle + (roaring - idle) * rise;
+    let (compact, full) = (at(gas[0]), at(gas[1]));
+    (compact + (full - compact) * wide).max(0.0)
+}
+
 /// 0 below 0, 1 above 1, smooth between.
 fn smooth_edge(x: f32) -> f32 {
     let t = x.clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The gas of each end of the spread and the intensity is what the person set there.
+    /// Between a compact bed and a wide one it tapers off toward the wide bed, and along
+    /// the intensity it rises as the wood passes from smouldering to flaming, the same
+    /// curve at every spread.
+    #[test]
+    fn the_gas_meets_its_four_ends_and_tapers_between() {
+        let gas = [[2.0, 150.0], [0.8, 200.0]];
+        for (spread, intensity, want) in [
+            (0.0, 0.0, 2.0),
+            (0.0, 1.0, 150.0),
+            (1.0, 0.0, 0.8),
+            (1.0, 1.0, 200.0),
+        ] {
+            let got = gas_per_meter(&gas, spread, intensity);
+            assert!((got - want).abs() < 1e-3, "{spread} {intensity}: {got}");
+        }
+        let half = gas_per_meter(&gas, 0.5, 1.0);
+        let share = (half - 150.0) / (200.0 - 150.0);
+        assert!(
+            (0.7..0.9).contains(&share),
+            "half the spread goes {share} of the way to a wide bed"
+        );
+        let rise = |spread| {
+            let at = |i| gas_per_meter(&gas, spread, i);
+            (at(0.05) - at(0.0)) / (at(1.0) - at(0.0))
+        };
+        assert!((rise(0.0) - rise(1.0)).abs() < 1e-4);
+        assert!(gas_per_meter(&gas, 2.0, -1.0) == gas_per_meter(&gas, 1.0, 0.0));
+    }
+
+    /// Between intensity 0 and 1 the gas follows the curve the wood had before its ends
+    /// could be set, which with 1.08 and 90 litres a second gave these: in step with the
+    /// intensity from 0.1 up, and a smooth passage from smouldering below.
+    #[test]
+    fn the_intensity_keeps_its_curve() {
+        let gas = [[1.08, 90.0]; 2];
+        for (intensity, want) in [(0.0, 1.08), (0.05, 4.668), (0.1, 18.72), (0.6, 58.32)] {
+            let got = gas_per_meter(&gas, 0.5, intensity);
+            assert!((got - want).abs() < 0.01, "{intensity}: {got}, not {want}");
+        }
+    }
 }

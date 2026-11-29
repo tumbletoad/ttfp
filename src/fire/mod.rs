@@ -271,12 +271,14 @@ impl Fire {
         while self.pending >= DT {
             self.pending -= DT;
             let t = self.steps as f64 * f64::from(DT);
+            self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
+            // The wood gives off gas for the bed as it has spread so far.
             let opening = Params {
                 intensity: params.intensity * kindled(self.age),
+                spread: self.spread,
                 ..*params
             };
             let weather = self.life.weather(t, &opening);
-            self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
             let reach = self.reach();
             self.handover = (self.handover + DT / LAYING).min(1.0);
             let air = &self.sim.air;
@@ -758,24 +760,32 @@ mod tests {
             .collect()
     }
 
-    /// Beds at intensity 0, each watched for some seconds from two seconds after the
-    /// flames have caught across it: the seed, the frame in pixels, the spread, and
-    /// the seconds. At intensity 0 the rest of the opening changes nothing. The first
-    /// has a narrow crack in a log, where gas can gather and hold a flame. On the second
-    /// a flame rises soon after. The last is a compact bed.
-    const SMOULDERING: [(u64, (usize, usize), f32, usize); 4] = [
-        (4, (160, 90), 1.0, 10),
-        (15, (160, 90), 1.0, 10),
-        (6, (96, 64), 1.0, 20),
-        (6, (96, 64), 0.0, 20),
+    /// A bed at intensity 0, watched for some seconds from two seconds after the flames
+    /// have caught across it: the seed, the frame in pixels, the spread, the seconds, and
+    /// whether a flame rises in that time. At intensity 0 the rest of the opening changes
+    /// nothing.
+    #[derive(Debug)]
+    struct Watch(u64, (usize, usize), f32, usize, bool);
+
+    /// The first has a narrow crack in a log, where gas can gather and hold a flame. On
+    /// the second a flame rises soon after, lingers and dies. The last four are compact
+    /// beds, which flame so rarely that only together do they show one in a minute.
+    const SMOULDERING: [Watch; 7] = [
+        Watch(4, (160, 90), 1.0, 10, false),
+        Watch(15, (160, 90), 1.0, 30, true),
+        Watch(6, (96, 64), 1.0, 20, false),
+        Watch(1, (96, 64), 0.0, 60, false),
+        Watch(2, (96, 64), 0.0, 60, false),
+        Watch(3, (96, 64), 0.0, 60, false),
+        Watch(4, (96, 64), 0.0, 60, false),
     ];
 
-    /// At intensity 0 the wood smoulders: each bed is mostly dark, and somewhere a
-    /// flame rises now and then.
+    /// At intensity 0 the wood smoulders: each bed, compact or wide, is mostly dark, and
+    /// now and then a flame rises from it.
     #[test]
     fn smouldering_wood_flames_only_now_and_then() {
         let windows: Vec<Vec<bool>> = std::thread::scope(|s| {
-            let watch = |&(seed, size, spread, seconds)| {
+            let watch = |&Watch(seed, size, spread, seconds, _): &Watch| {
                 s.spawn(move || {
                     let params = Params {
                         intensity: 0.0,
@@ -793,8 +803,71 @@ mod tests {
             assert!(shown < 0.25, "a flame shows {shown} of the time in {bed:?}");
             let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
             assert!(dark >= 30, "never 3 s without a flame in {bed:?}");
+            assert!(!bed.4 || shown > 0.0, "no flame rose in {bed:?}");
         }
-        assert!(windows.iter().flatten().any(|&l| l), "no flame ever rose");
+        let compact = windows
+            .iter()
+            .zip(&SMOULDERING)
+            .filter(|(_, bed)| bed.2 == 0.0);
+        assert!(
+            compact.flat_map(|(lit, _)| lit).any(|&l| l),
+            "no flame rose from a compact bed"
+        );
+    }
+
+    /// Fuel the flames of a fresh fire of `seed` burn per meter of the bed in sight,
+    /// m³/s, in a frame of `size` pixels, on average over `seconds` after it has
+    /// opened.
+    fn burnt_per_meter(seed: u64, size: (usize, usize), params: &Params, seconds: usize) -> f32 {
+        let (width, height) = size;
+        let mut fire = Fire::new(seed);
+        fire.render(&mut Frame::new(width, height));
+        for _ in 0..30 * (OPENING as usize + 1) {
+            fire.step(1.0 / 30.0, params);
+        }
+        let mut burnt = 0.0;
+        for _ in 0..10 * seconds {
+            fire.step(0.1, params);
+            burnt += fire.fuel_burnt();
+        }
+        let half = 0.5 * width as f32 * VIEW_HEIGHT / height as f32;
+        let reach = fire.reach();
+        let bed = scene::burning_length(reach) - scene::burning_length(reach - half);
+        burnt / (10 * seconds) as f32 / bed
+    }
+
+    /// A meter of bed that gives off the same gas burns alike at every spread: a compact
+    /// bed and a bed across the whole frame burn about the same fuel per meter, so they
+    /// release about the same heat. A compact bed draws in more air at its ends, so it
+    /// may burn a little less.
+    #[test]
+    fn a_meter_of_bed_burns_alike_at_every_spread() {
+        let wide = Params::default().gas[1];
+        let at = |spread| Params {
+            spread,
+            gas: [wide; 2],
+            ..Params::default()
+        };
+        let beds: Vec<(f32, f32)> = std::thread::scope(|s| {
+            let burning: Vec<_> = [1, 2, 3]
+                .map(|seed| {
+                    s.spawn(move || {
+                        let compact = burnt_per_meter(seed, (96, 64), &at(0.0), 6);
+                        let full = burnt_per_meter(seed, (96, 64), &at(1.0), 6);
+                        (compact, full)
+                    })
+                })
+                .into_iter()
+                .collect();
+            burning.into_iter().map(|b| b.join().unwrap()).collect()
+        });
+        let compact = beds.iter().map(|b| b.0).sum::<f32>();
+        let full = beds.iter().map(|b| b.1).sum::<f32>();
+        let ratio = compact / full;
+        assert!(
+            (0.75..=1.25).contains(&ratio),
+            "a compact bed burns {ratio} of the fuel per meter of a full one: {beds:?}"
+        );
     }
 
     /// From a tenth up the wood flames, and a flame always shows.
