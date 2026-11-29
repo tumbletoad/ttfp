@@ -51,14 +51,22 @@ const MAX_CATCH_UP: f32 = 0.25;
 /// in one frame, and wood a narrower bed drops stays in the flow.
 const LAYING: f32 = 1.0;
 const LAYING_QUENCH: f32 = 12.0;
-/// A fresh fire opens: over its first this many seconds it catches from the middle of
-/// its bed outward and grows into its intensity, then holds both. The wood lies at the
-/// full width from the start, as in a hearth laid before it was lit.
-pub const OPENING: f32 = 5.0;
-/// How far from the middle a fresh fire burns at first, meters, and the share of its
-/// intensity it starts with.
+/// A fresh fire opens over its first this many seconds, then holds its settings. The
+/// wood lies at the full width from the start, as in a hearth laid before it was lit,
+/// and the flames catch across it from the middle outward, see `caught`, while the
+/// heat builds from smouldering embers, see `kindled`.
+pub const OPENING: f32 = KINDLED;
+/// How far from the middle a fresh fire burns at first, meters.
 const FIRST_REACH: f32 = 0.15;
-const FIRST_INTENSITY: f32 = 0.5;
+/// The flames have caught across this share of the bed by `KNEE` seconds, and across
+/// all of it by `CAUGHT`.
+const KNEE_SHARE: f32 = 0.7;
+const KNEE: f32 = 1.5;
+const CAUGHT: f32 = 4.0;
+/// The intensity eases in over this many seconds and out over as many, and reaches
+/// its setting at `KINDLED`.
+const KINDLING: f32 = 3.0;
+const KINDLED: f32 = 8.0;
 
 /// A burning fire. The same seed, sizes, parameters, and calls give the same frames.
 /// A new one opens, see `OPENING`.
@@ -255,9 +263,8 @@ impl Fire {
         while self.pending >= DT {
             self.pending -= DT;
             let t = self.steps as f64 * f64::from(DT);
-            let opened = self.opened();
             let opening = Params {
-                intensity: params.intensity * (FIRST_INTENSITY + (1.0 - FIRST_INTENSITY) * opened),
+                intensity: params.intensity * kindled(self.age),
                 ..*params
             };
             let weather = self.life.weather(t, &opening);
@@ -320,18 +327,12 @@ impl Fire {
             .render(&self.sim, hearth, &self.embers, &self.sparks, frame);
     }
 
-    /// How far the opening has come: 0 at the first step, 1 from its end on. It eases
-    /// in and out, so the fire neither starts nor stops growing with a jolt.
-    fn opened(&self) -> f32 {
-        scene::smooth(self.age / OPENING)
-    }
-
     /// How far from the middle the fire burns now, meters: as far as it has spread,
     /// once it has caught across its bed.
     fn reach(&self) -> f32 {
         let full = self.scene.reach(self.spread);
         let first = FIRST_REACH.min(full);
-        first + (full - first) * self.opened()
+        first + (full - first) * caught(self.age)
     }
 
     /// Blends the hearth the picture fades from into the current layout, if it is
@@ -405,6 +406,37 @@ pub struct Gas {
     /// Luminance of the flame's own light after exposure, before the glow and the
     /// tone curve: 1 shows as display white.
     pub light: f32,
+}
+
+/// How far the flames have caught across the bed `age` seconds into the opening, 0 to
+/// 1: a short ease-in, a quick climb to `KNEE_SHARE` at `KNEE`, and a long ease-out to
+/// all of it at `CAUGHT`. The two pieces meet at the same slope, so the flames never
+/// speed up or slow down with a jolt.
+fn caught(age: f32) -> f32 {
+    let slope = 2.0 * (1.0 - KNEE_SHARE) / (CAUGHT - KNEE);
+    if age < KNEE {
+        // From rest to the knee's height and slope, as a cubic Hermite curve.
+        let s = age.max(0.0) / KNEE;
+        KNEE_SHARE * s * s * (3.0 - 2.0 * s) + slope * KNEE * s * s * (s - 1.0)
+    } else {
+        let left = 1.0 - ((age - KNEE) / (CAUGHT - KNEE)).min(1.0);
+        1.0 - (1.0 - KNEE_SHARE) * left * left
+    }
+}
+
+/// The share of its intensity the fire burns at `age` seconds into the opening, from 0
+/// to 1. It gathers speed evenly for `KINDLING` seconds, climbs steadily, and slows as
+/// evenly to its setting at `KINDLED`.
+fn kindled(age: f32) -> f32 {
+    let top = 1.0 / (KINDLED - KINDLING);
+    let t = age.clamp(0.0, KINDLED);
+    if t < KINDLING {
+        0.5 * top * t * t / KINDLING
+    } else if t < KINDLED - KINDLING {
+        top * (t - 0.5 * KINDLING)
+    } else {
+        1.0 - 0.5 * top * (KINDLED - t).powi(2) / KINDLING
+    }
 }
 
 /// The sources `f` of the way from `was` to `now`, cell by cell, in the cells of air.
@@ -556,7 +588,7 @@ mod tests {
     }
 
     /// The opening runs on the caller's clock: a fire stepped once a second has
-    /// opened after five seconds, though the solver caught up on less of them.
+    /// opened after eight seconds, though the solver caught up on less of them.
     #[test]
     fn a_slow_frame_rate_opens_on_time() {
         let params = Params {
@@ -568,8 +600,48 @@ mod tests {
         for _ in 0..OPENING as usize {
             fire.step(1.0, &params);
         }
-        assert_eq!(fire.opened(), 1.0);
+        assert_eq!(kindled(fire.age), 1.0);
         assert_eq!(fire.reach(), fire.scene.reach(fire.spread));
+    }
+
+    /// The flames catch across about 70% of the bed by 1.5 s, while the heat has barely
+    /// begun to build. Both climb from rest, never fall back, come to rest at their
+    /// setting and hold it, and their slope never jumps.
+    #[test]
+    fn the_opening_climbs_smoothly_and_the_heat_lags() {
+        assert!((caught(1.5) - 0.7).abs() < 0.05, "{}", caught(1.5));
+        assert!(kindled(1.5) < 0.1, "{}", kindled(1.5));
+        assert!((caught(4.0) - 1.0).abs() < 1e-6, "{}", caught(4.0));
+        assert!((kindled(4.0) - 0.5).abs() < 0.05, "{}", kindled(4.0));
+        assert!(kindled(7.0) < 1.0, "the heat settles before 8 s");
+        let ms = 1e-3;
+        for (name, curve) in [("caught", caught as fn(f32) -> f32), ("kindled", kindled)] {
+            let slopes: Vec<f32> = (0..(OPENING + 2.0) as usize * 1000)
+                .map(|k| (curve((k + 1) as f32 * ms) - curve(k as f32 * ms)) / ms)
+                .collect();
+            assert_eq!(curve(0.0), 0.0, "{name} starts above 0");
+            assert_eq!(curve(OPENING), 1.0, "{name} ends short of 1");
+            assert!(slopes.iter().all(|&s| s >= 0.0), "{name} falls back");
+            assert!(slopes[0] < 0.01, "{name} starts with a jolt");
+            assert!(
+                slopes[(OPENING * 1000.0) as usize - 1] < 0.01,
+                "{name} stops with a jolt"
+            );
+            for (k, pair) in slopes.windows(2).enumerate() {
+                assert!(
+                    (pair[1] - pair[0]).abs() < 0.01,
+                    "{name}: a kink at {k} ms, from {} to {} a second",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            assert!(
+                slopes[(OPENING * 1000.0) as usize..]
+                    .iter()
+                    .all(|&s| s == 0.0),
+                "{name} moves after the opening"
+            );
+        }
     }
 
     /// Over a long burn at the corners of the controls, every field stays a real
@@ -649,10 +721,11 @@ mod tests {
             .collect()
     }
 
-    /// Beds at intensity 0, each watched for some seconds from a second after its
-    /// opening: the seed, the frame in pixels, the spread, and the seconds. The first
+    /// Beds at intensity 0, each watched for some seconds from two seconds after the
+    /// flames have caught across it: the seed, the frame in pixels, the spread, and
+    /// the seconds. At intensity 0 the rest of the opening changes nothing. The first
     /// has a narrow crack in a log, where gas can gather and hold a flame. On the second
-    /// a flame rises soon after the opening. The last is a compact bed.
+    /// a flame rises soon after. The last is a compact bed.
     const SMOULDERING: [(u64, (usize, usize), f32, usize); 4] = [
         (4, (160, 90), 1.0, 10),
         (15, (160, 90), 1.0, 10),
@@ -672,7 +745,7 @@ mod tests {
                         spread,
                         ..Params::default()
                     };
-                    flame_in_sight(seed, size, &params, OPENING as usize + 1, seconds)
+                    flame_in_sight(seed, size, &params, CAUGHT as usize + 2, seconds)
                 })
             };
             let burning: Vec<_> = SMOULDERING.iter().map(watch).collect();

@@ -19,12 +19,12 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2h. Wood only | done | #15 |
 | 2i. Spark range | done | #16 |
 | 2j. Smouldering low end | done | #19 |
-| 2k. Opening curves | in progress | |
+| 2k. Opening curves | done | #23 |
 | 2l. Settings | done | #20 |
 | 2m. Meter | done | #22 |
 | 2n. Even beds | not started | |
 | 3a. Look review | done | #9 |
-| 3b. Performance | not started | |
+| 3b. Performance | in progress | #21 |
 | 3c. Terminal coverage | not started | |
 | 3d. Benchmark | done | #18 |
 | 3e. Puffing from the flow | in progress | |
