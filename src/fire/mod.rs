@@ -267,7 +267,7 @@ impl Fire {
             let air = &self.sim.air;
             blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
             self.life
-                .fill_sources(&mut self.sim, &self.fuel, t, weather.release, reach);
+                .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
             self.unrest = weather.unrest;
             self.life.fill_eddies(&mut self.sim, t, weather.unrest);
             self.life.fill_pinches(&mut self.sim, t);
@@ -614,17 +614,19 @@ mod tests {
         }
     }
 
-    /// Ten times a second for `seconds` after the opening, whether a flame shows
-    /// anywhere above the bed in a frame 96 by 64 pixels: whether at least two points
-    /// of a grid 2 cm apart glow a dim red or brighter.
-    fn flame_in_sight(intensity: f32, spread: f32, seconds: usize) -> Vec<bool> {
-        let params = Params {
-            intensity,
-            spread,
-            ..Params::default()
-        };
-        let (width, height) = (96, 64);
-        let mut fire = Fire::new(6);
+    /// A fresh fire of `seed` burns in a frame of `size` pixels, a frame every
+    /// thirtieth of a second, through its opening and on for `warmup` seconds in all.
+    /// Then, ten times a second for `seconds`, whether a flame shows anywhere above the
+    /// bed: whether at least two points of a grid 2 cm apart glow a dim red or brighter.
+    fn flame_in_sight(
+        seed: u64,
+        size: (usize, usize),
+        params: &Params,
+        warmup: usize,
+        seconds: usize,
+    ) -> Vec<bool> {
+        let (width, height) = size;
+        let mut fire = Fire::new(seed);
         fire.render(&mut Frame::new(width, height));
         let half = 0.5 * width as f32 * VIEW_HEIGHT / height as f32;
         let bed = fire.extent().1.end;
@@ -633,10 +635,12 @@ mod tests {
             .flat_map(|i| (0..rows).map(move |j| (i as f32, j as f32)))
             .map(|(i, j)| (0.02 * i + 0.01 - half, 0.02 * j + 0.01 + bed))
             .collect();
-        fire.step(OPENING, &params);
+        for _ in 0..30 * warmup {
+            fire.step(1.0 / 30.0, params);
+        }
         (0..10 * seconds)
             .map(|_| {
-                fire.step(0.1, &params);
+                fire.step(0.1, params);
                 let glowing = points
                     .iter()
                     .filter(|&&(x, y)| fire.gas(x, y).light >= 0.05);
@@ -645,44 +649,50 @@ mod tests {
             .collect()
     }
 
-    /// The share of the time a flame shows, and the share spent in stretches of 3 s or
-    /// more with none.
-    fn flaming(lit: &[bool]) -> (f32, f32) {
-        let shown = lit.iter().filter(|&&l| l).count();
-        let clear: usize = lit
-            .split(|&l| l)
-            .map(<[bool]>::len)
-            .filter(|&n| n >= 30)
-            .sum();
-        let all = lit.len() as f32;
-        (shown as f32 / all, clear as f32 / all)
-    }
+    /// Beds at intensity 0, each watched for some seconds from a second after its
+    /// opening: the seed, the frame in pixels, the spread, and the seconds. The first
+    /// has a narrow crack in a log, where gas can gather and hold a flame. On the second
+    /// a flame rises soon after the opening. The last is a compact bed.
+    const SMOULDERING: [(u64, (usize, usize), f32, usize); 4] = [
+        (4, (160, 90), 1.0, 10),
+        (15, (160, 90), 1.0, 10),
+        (6, (96, 64), 1.0, 20),
+        (6, (96, 64), 0.0, 20),
+    ];
 
-    /// At intensity 0 a compact bed smoulders: for stretches of seconds no flame shows
-    /// anywhere in sight.
+    /// At intensity 0 the wood smoulders: each bed is mostly dark, and somewhere a
+    /// flame rises now and then.
     #[test]
-    fn a_compact_bed_smoulders() {
-        let (shown, clear) = flaming(&flame_in_sight(0.0, 0.0, 60));
-        assert!(shown < 0.5, "a flame shows {shown} of the time");
-        assert!(clear > 0.4, "{clear} of the time in clear stretches of 3 s");
-    }
-
-    /// At intensity 0 a bed across the frame smoulders: a flame shows now and then, and
-    /// for stretches of seconds none shows anywhere in sight.
-    #[test]
-    fn a_full_bed_smoulders_with_a_flame_now_and_then() {
-        let (shown, clear) = flaming(&flame_in_sight(0.0, 1.0, 90));
-        assert!(
-            (0.01..0.6).contains(&shown),
-            "a flame shows {shown} of the time"
-        );
-        assert!(clear > 0.3, "{clear} of the time in clear stretches of 3 s");
+    fn smouldering_wood_flames_only_now_and_then() {
+        let windows: Vec<Vec<bool>> = std::thread::scope(|s| {
+            let watch = |&(seed, size, spread, seconds)| {
+                s.spawn(move || {
+                    let params = Params {
+                        intensity: 0.0,
+                        spread,
+                        ..Params::default()
+                    };
+                    flame_in_sight(seed, size, &params, OPENING as usize + 1, seconds)
+                })
+            };
+            let burning: Vec<_> = SMOULDERING.iter().map(watch).collect();
+            burning.into_iter().map(|b| b.join().unwrap()).collect()
+        });
+        for (lit, bed) in windows.iter().zip(&SMOULDERING) {
+            let shown = lit.iter().filter(|&&l| l).count() as f32 / lit.len() as f32;
+            assert!(shown < 0.25, "a flame shows {shown} of the time in {bed:?}");
+        }
+        assert!(windows.iter().flatten().any(|&l| l), "no flame ever rose");
     }
 
     /// From a tenth up the wood flames, and a flame always shows.
     #[test]
     fn a_tenth_flames_all_the_time() {
-        let lit = flame_in_sight(0.1, 1.0, 15);
+        let params = Params {
+            intensity: 0.1,
+            ..Params::default()
+        };
+        let lit = flame_in_sight(6, (96, 64), &params, OPENING as usize + 1, 15);
         assert!(lit.iter().all(|&l| l), "the flames go out at 0.1");
     }
 

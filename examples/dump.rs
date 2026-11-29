@@ -44,8 +44,8 @@ Files are named after the settings, for example
 render, without file writing, goes to stdout, and so do measurements of the fire
 over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far
-the flames lean toward the middle, how often a flame shows anywhere in the frame
-and how long the frame goes without one, the fuel the flames in the frame burn
+the flames lean toward the middle, how often a flame shows anywhere in the frame,
+how often one flares up, and how long the frame goes without one, the fuel the flames in the frame burn
 and their light, the speed and temperature of the gas on the centreline, and how
 many sparks are in the air.
 Measure over 20 s or more, for example --frames 2 --every 20.
@@ -546,22 +546,28 @@ impl Meter {
         );
 
         // Whether a flame shows anywhere in the frame, frame by frame: how often, how
-        // many flames rise into a frame without one, and how long the stretches
-        // without one last.
+        // many flares rise into a frame without one, and how long the stretches
+        // without one last. A flame flickers, so a gap of less than a second belongs
+        // to its flare.
         let lit = &self.seen;
         let shown = lit.iter().filter(|&&l| l).count();
-        let rises = lit.windows(2).filter(|p| !p[0] && p[1]).count();
+        let flicker = (1.0 / FRAME_SECONDS).round() as usize;
+        let (mut flares, mut dark) = (0, flicker);
+        for &l in lit {
+            flares += usize::from(l && dark >= flicker);
+            dark = if l { 0 } else { dark + 1 };
+        }
         let mut clear: Vec<f32> = lit
             .split(|&l| l)
-            .filter(|run| !run.is_empty())
+            .filter(|run| run.len() >= flicker)
             .map(|run| run.len() as f32 * FRAME_SECONDS)
             .collect();
         clear.sort_by(f32::total_cmp);
         let seconds = frames as f32 * FRAME_SECONDS;
         println!(
-            "  flame in sight in {:.0}% of frames; {:.1} flames rise into an empty frame a minute; stretches with none: {}, median {:.1} s, longest {:.1} s",
+            "  flame in sight in {:.1}% of frames; {:.1} flares a minute; stretches of a second or more with none: {}, median {:.1} s, longest {:.1} s",
             100.0 * shown as f32 / frames as f32,
-            60.0 * rises as f32 / seconds,
+            60.0 * flares as f32 / seconds,
             clear.len(),
             clear.get(clear.len() / 2).unwrap_or(&0.0),
             clear.last().unwrap_or(&0.0),

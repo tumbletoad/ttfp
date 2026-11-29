@@ -17,10 +17,15 @@ const VENTS: f32 = 0.01;
 /// Share of that gas flaming wood still gives off at intensity 0.
 const IDLE_RELEASE: f32 = 0.12;
 /// Flames heat the wood they rise from, so wood that only smoulders gives off far less
-/// gas than wood that flames: at intensity 0 this share. Its gas grows by a steady
-/// factor per step of intensity up to all of it at this intensity, where it flames.
+/// gas than wood that flames: at intensity 0 this share. Up to this intensity the wood
+/// passes smoothly from smouldering to flaming.
 const SMOULDERING: f32 = 0.1;
 const FLAMING_FROM: f32 = 0.1;
+/// Smouldering char glows only as fast as air reaches it: the room air the chimney
+/// draws past. In a stream slower than this, m/s, the wood gives off gas about in step
+/// with its speed, and at this speed half of what a fast stream would draw. A crack or
+/// a corner the stream misses gives off little, so no gas gathers there to hold a flame.
+const SMOULDERING_AIR: f32 = 1.0;
 /// How fast the embers bring the gas above them to their temperature, per second.
 const EMBER_RATE: f32 = 12.0;
 /// A vent opens as the wood's noise plus this bias climbs from 0 to the ramp. A higher
@@ -95,6 +100,8 @@ pub(crate) struct Life {
 pub(crate) struct Weather {
     /// Gas a fully open vent releases now.
     pub(crate) release: f32,
+    /// How far the wood flames rather than smoulders, 0 to 1.
+    pub(crate) flaming: f32,
     /// Sideways speed of the room's air at the floor and at the top, m/s.
     pub(crate) wind: [f32; 2],
     /// How restless the air is now, around 1 at full draft.
@@ -132,13 +139,15 @@ impl Life {
         let intensity = params.intensity.clamp(0.0, 1.0);
         let draft = params.draft.clamp(0.0, 1.0);
         let supply = (SUPPLY_SPREAD * self.supply.fbm(t / SUPPLY_LIFE, 3)).exp();
-        let flaming = IDLE_RELEASE + (1.0 - IDLE_RELEASE) * intensity;
-        let smouldering = SMOULDERING.powf((1.0 - intensity / FLAMING_FROM).max(0.0));
+        let flaming = smooth_edge(intensity / FLAMING_FROM);
+        let wood =
+            (IDLE_RELEASE + (1.0 - IDLE_RELEASE) * intensity) * SMOULDERING.powf(1.0 - flaming);
         let unrest = STILL_AIR + draft * (1.0 + 0.5 * self.unrest.fbm(t / UNREST_LIFE, 2));
         let gust = self.gust.fbm(t / GUST_LIFE, 3);
         let shear = self.shear.fbm(t / (1.7 * GUST_LIFE), 2);
         Weather {
-            release: RELEASE * flaming * smouldering * supply,
+            release: RELEASE * wood * supply,
+            flaming,
             wind: [
                 unrest * WIND * (gust - 0.3 * shear),
                 unrest * WIND * (gust + shear),
@@ -198,17 +207,18 @@ impl Life {
     /// Writes the gas that the hot wood and embers give off into the cells that
     /// `sources` names, and the embers' heat, as far as `reach` from the middle.
     /// The whole fire heats the wood, so the gas of all the sources together follows
-    /// `release` and the length of bed that burns, and only its share among them
-    /// wanders.
+    /// `weather.release` and the length of bed that burns, and only its share among
+    /// them wanders. Wood that smoulders gives off its share where air reaches it.
     pub(crate) fn fill_sources(
         &self,
         sim: &mut Sim,
         sources: &[Source],
         t: f64,
-        release: f32,
+        weather: &Weather,
         reach: f32,
     ) {
         let drift = 1.5 * f64::from(self.drift.fbm(t / (4.0 * VENT_LIFE), 2));
+        let flaming = weather.flaming;
         let (mut shares, mut whole) = (0.0, 0.0);
         for s in sources {
             let lit = burning(s.x, reach);
@@ -217,7 +227,9 @@ impl Life {
             let vent = self.vents.at(x / VENT_SPACING + drift, t / VENT_LIFE);
             let puff = self.puffs.at(x / PUFF_SPACING, t / PUFF_LIFE);
             let open = smooth_edge((vent + 0.3 * puff + VENT_BIAS) / VENT_RAMP);
-            let share = lit * open * (PATCH_SWING * patch).exp() * s.gas;
+            let air = sim.draft_speed(s.cell);
+            let fed = flaming + (1.0 - flaming) * air / (air + SMOULDERING_AIR);
+            let share = lit * open * (PATCH_SWING * patch).exp() * s.gas * fed;
             sim.release[s.cell] = share;
             sim.embers[s.cell] = lit * EMBER_RATE * s.heat;
             shares += share;
@@ -227,7 +239,7 @@ impl Life {
         let half = 0.5 * sim.nx as f32 * sim.h;
         let length = burning_length(reach) - burning_length(reach - half);
         let vents = VENTS * length / (sim.h * sim.h);
-        let scale = release * vents / shares.max(whole / MOST_GATHERED).max(1e-9);
+        let scale = weather.release * vents / shares.max(whole / MOST_GATHERED).max(1e-9);
         for s in sources {
             sim.release[s.cell] *= scale;
         }
