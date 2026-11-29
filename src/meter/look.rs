@@ -330,7 +330,7 @@ fn place(
     (width, height): (usize, usize),
 ) -> (Vec<Patch>, bool) {
     let mut power = Patch::new(right, grid, true);
-    if 2 * power.room > width || 3 * power.height() > height {
+    if 2 * power.room > width || power.width > width || 3 * power.height() > height {
         return (Vec::new(), false);
     }
     power.x = width - power.width;
