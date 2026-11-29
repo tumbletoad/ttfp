@@ -780,10 +780,7 @@ mod tests {
 
     /// Over a long burn at the corners of the controls, every field stays a real
     /// number in its physical range, and the flow neither gains nor loses volume
-    /// beyond what the fire releases. The pressure solve leaves a little, which grows
-    /// with the gas: below the top of the scale under 0.05 m/s, and at 500 litres a
-    /// second up to about 0.08 m/s on some platforms, under 2% of the speed of the
-    /// flames.
+    /// beyond what the fire releases, but for the little the pressure solve leaves.
     #[test]
     fn fields_stay_finite_and_bounded() {
         for (intensity, draft, chimney) in [
@@ -818,8 +815,7 @@ mod tests {
                     sim.velocities().all(|v| v.abs() < 30.0),
                     "{intensity} {draft} {chimney}"
                 );
-                let left = if intensity < 1.0 { 0.05 } else { 0.1 };
-                assert!(sim.max_divergence() < left, "{}", sim.max_divergence());
+                assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
             }
         }
     }
@@ -937,6 +933,59 @@ mod tests {
         let reach = fire.reach();
         let bed = scene::burning_length(reach) - scene::burning_length(reach - half);
         burnt / (10 * seconds) as f32 / bed
+    }
+
+    /// The light of the flames of a fresh fire of `seed`, opened, in a frame 160 by 90
+    /// pixels, on average over `seconds`: summed over points 1 cm apart over the bed.
+    fn flame_light(seed: u64, params: &Params, seconds: usize) -> f32 {
+        let mut fire = Fire::new(seed);
+        fire.render(&mut Frame::new(160, 90));
+        for _ in 0..30 * (OPENING as usize + 1) {
+            fire.step(1.0 / 30.0, params);
+        }
+        let half = 0.5 * 160.0 * VIEW_HEIGHT / 90.0;
+        let bed = fire.extent().1.end;
+        let mut light = 0.0;
+        for _ in 0..10 * seconds {
+            fire.step(0.1, params);
+            for i in 0..(2.0 * half / 0.01) as usize {
+                for j in 0..((VIEW_HEIGHT - bed) / 0.01) as usize {
+                    let (x, y) = (0.01 * i as f32 - half, bed + 0.01 * j as f32);
+                    light += fire.gas(x, y).light;
+                }
+            }
+        }
+        light / (10 * seconds) as f32
+    }
+
+    /// The top of the scale roars: from 80% to 100% the wood gives off 2.5 times the
+    /// gas, and the flames shine far brighter for it, on a wide bed and a compact one.
+    #[test]
+    fn the_top_of_the_scale_roars() {
+        let at = |intensity, spread| Params {
+            intensity,
+            spread,
+            ..Params::default()
+        };
+        let light: Vec<(f32, f32)> = std::thread::scope(|s| {
+            let burning: Vec<_> = [0.0, 1.0]
+                .map(|spread| {
+                    s.spawn(move || {
+                        let strong = flame_light(1, &at(0.8, spread), 6);
+                        let top = flame_light(1, &at(1.0, spread), 6);
+                        (strong, top)
+                    })
+                })
+                .into_iter()
+                .collect();
+            burning.into_iter().map(|b| b.join().unwrap()).collect()
+        });
+        for (strong, top) in light {
+            assert!(
+                top > 1.4 * strong,
+                "the flames shine {strong} at 80% and {top} at 100%"
+            );
+        }
     }
 
     /// A meter of bed gives off the same gas at every spread, and burns alike: a compact

@@ -145,8 +145,33 @@ Six seeds, 40 s after 10 s of fire, intensity 0.6 unless named, draft 0.3, chimn
 - At intensity 0 the whole bed's brightness swings a little less from second to second, because its stretches now breathe apart.
 - By eye, the change shows where the measures do not. On `da065eb`, seed 2, a beaded column stood over one end-on log for 7.5 s of frames half a second apart. The flame over that gap on this change sways and changes its shape from frame to frame.
 
+## The top of the scale
+
+After #33 the wood gives off 500 litres a second per metre at 100%. At that rate the gas left its vents, the cells within 3 cm of the hot faces, at about 6 m/s: the release per volume there was about 200 per second, across a 3 cm layer. A few cells filled with fuel too rich to burn, the fast jets entrained room air and cooled before they burnt, and the flames turned dark and speckled. [derived]
+
+Wood gives off more gas by flaming over more of its surface, not by blowing harder. So the gas of each source cell is held at or below what leaves its layer at 2 m/s, `EXIT` over the layer's thickness, which is 3 cm or a cell and a half. What that holds back goes to the cells still below it in proportion to their gas, so the wood gives off as much in all: first the gaps fill out, then the open faces flame. If every cell is full, all give off alike. The limit follows the cell size through the layer.
+
+Three seeds at 320x180, 20 s after 10 s. Flame top in metres; fuel the flames burn and their light, per metre of bed in sight. [measured]
+
+| Bed, intensity | `9386a5b` | Bead fix, no limit | Limit at 2 m/s |
+|---|---|---|---|
+| Full, 60 % | 0.28 m, 34 l/s, 0.093 m² | 0.30 m, 35 l/s, 0.117 m² | 0.31 m, 35 l/s, 0.116 m² |
+| Full, 80 % | 0.31 m, 62 l/s, 0.127 m² | 0.37 m, 79 l/s, 0.231 m² | 0.40 m, 83 l/s, 0.284 m² |
+| Full, 90 % | 0.31 m, 72 l/s, 0.120 m² | 0.41 m, 111 l/s, 0.267 m² | 0.46 m, 121 l/s, 0.411 m² |
+| Full, 100 % | 0.25 m, 70 l/s, 0.084 m² | 0.39 m, 143 l/s, 0.259 m² | 0.49 m, 168 l/s, 0.540 m² |
+| Compact, 60 % | 0.23 m, 27 l/s, 0.053 m² | 0.23 m, 27 l/s, 0.053 m² | 0.23 m, 27 l/s, 0.053 m² |
+| Compact, 80 % | 0.28 m, 56 l/s, 0.088 m² | 0.32 m, 62 l/s, 0.137 m² | 0.34 m, 64 l/s, 0.149 m² |
+| Compact, 90 % | 0.23 m, 60 l/s, 0.065 m² | 0.34 m, 89 l/s, 0.166 m² | 0.38 m, 99 l/s, 0.247 m² |
+| Compact, 100 % | 0.17 m, 57 l/s, 0.031 m² | 0.35 m, 126 l/s, 0.174 m² | 0.41 m, 152 l/s, 0.360 m² |
+
+- The limit does not touch 60 %: the hot spots there give off less than it allows.
+- With the limit the beads stay away at the top of the scale: the moving light's fine power is 0.03 to 0.05 at 100 %, against 0.09 to 0.13 without it.
+- Limits of 0.5 and 1 m/s held every cell at the limit from 80 % or 90 % up and lost gas, before the cells still below it were counted. A limit of 2 m/s grows the fire evenly to 100 %.
+- The pressure solve's largest residual over a 25 s burn at 100 %, in `fields_stay_finite_and_bounded`, fell from 0.049 to 0.026 m/s, so that test is back to a single bound of 0.05.
+
 ## What was not done
 
 - **Gusts in the side views.** A crossflow from the front in each side view is where room air from the opening physically goes, but up to 0.5 m/s of it changed nothing measurable, so it was left out.
 - **A temperature per surface element in two dimensions.** The bed and the wood above it share their column's temperature. The picture cannot show the depth, and along the bed is where the variety shows.
+- **Burning limited by mixing.** In the model rich gas burns at a fixed rate and air only cools it. Burning that keeps pace with the air the gas entrains would also let rich flames stay hot longer. The limit on the release was enough for the top of the scale, so the combustion was left as it is.
 - **The chimney's pull following the fire's heat.** A hotter fire draws harder through the flue, which would breathe the whole bed with the flames. It would be a few lines, but the gusts and the flames already move the glow.

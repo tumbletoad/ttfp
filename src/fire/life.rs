@@ -2,7 +2,7 @@
 //! air of the room moves. Each is smooth noise over time, keyed from the fire's seed.
 
 use super::noise::{Noise, Rng};
-use super::scene::{Source, burning, burning_length};
+use super::scene::{Source, burning, burning_length, layer};
 use super::sim::{DEPTH, Sim};
 use crate::params::Params;
 
@@ -50,6 +50,11 @@ const WANDER_LIFE: f64 = 8.0;
 /// Where the wood burns poorly all over, the stretches that burn best give off at
 /// most this many times their usual gas.
 const MOST_GATHERED: f32 = 20.0;
+/// A face of wood gives off its gas only so fast: no faster than it leaves across the
+/// layer of air it comes off into at this speed, m/s. Where the fire asks for more,
+/// more of the wood flames, as the flaming zone of a real fire grows with its burning
+/// rate, instead of a few cells filling with gas too rich to burn.
+const EXIT: f32 = 2.0;
 /// Size and time scale of the puffs within a vent.
 const PUFF_SPACING: f64 = 0.04;
 const PUFF_LIFE: f64 = 1.2;
@@ -256,6 +261,7 @@ impl Life {
         for s in sources {
             sim.release[s.cell] *= scale;
         }
+        spread_out(sources, &mut sim.release, EXIT / layer(sim.h));
         length
     }
 }
@@ -275,6 +281,44 @@ pub fn gas_per_meter(intensity: f32) -> f32 {
 /// `x` within 0 and 1, and 0 for a NaN.
 fn fraction(x: f32) -> f32 {
     if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
+}
+
+/// Keeps the gas of each of the `sources` in `release` at or below `most`, and gives
+/// what that holds back to the sources still below it, in proportion to their gas, so
+/// the wood gives off as much in all. Where every source is full, all give off alike.
+fn spread_out(sources: &[Source], release: &mut [f32], most: f32) {
+    let total: f32 = sources.iter().map(|s| release[s.cell]).sum();
+    let giving = sources.iter().filter(|s| release[s.cell] > 0.0).count();
+    if giving == 0 {
+        return;
+    }
+    let most = most.max(total / giving as f32);
+    // The factor on the sources below `most` grows until the total fits: it only
+    // fills more sources up as it grows, so it settles in a few rounds.
+    let mut factor = 1.0f32;
+    for _ in 0..8 {
+        let (mut full, mut rest) = (0.0, 0.0);
+        for s in sources {
+            let r = release[s.cell];
+            if factor * r >= most {
+                full += most;
+            } else {
+                rest += r;
+            }
+        }
+        if rest <= 0.0 {
+            break;
+        }
+        let next = ((total - full) / rest).max(factor);
+        let settled = next - factor <= 1e-4 * factor;
+        factor = next;
+        if settled {
+            break;
+        }
+    }
+    for s in sources {
+        release[s.cell] = (factor * release[s.cell]).min(most);
+    }
 }
 
 /// 0 below 0, 1 above 1, smooth between.

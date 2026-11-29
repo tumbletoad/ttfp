@@ -380,7 +380,7 @@ impl Scene {
     /// on the frame: which cells are solid, and the cells of air that wood and
     /// embers feed.
     pub(crate) fn ground(&self, nx: usize, ny: usize, h: f32) -> (Vec<bool>, Vec<Source>) {
-        let layer = LAYER.max(1.5 * h);
+        let layer = layer(h);
         let reach = EMBER_REACH.max(1.5 * h);
         let inset = INSET.max(h);
         let mut solid = vec![false; nx * ny];
@@ -816,6 +816,12 @@ impl Scene {
             gas: 1.0,
         }
     }
+}
+
+/// Thickness of the layer of air on a grid of cells `h` meters wide that hot wood and
+/// embers give off gas into, meters: `LAYER`, and at least a cell and a half.
+pub(crate) fn layer(h: f32) -> f32 {
+    LAYER.max(1.5 * h)
 }
 
 /// Half the width of the bed at `spread`, in a frame `width` meters wide.
