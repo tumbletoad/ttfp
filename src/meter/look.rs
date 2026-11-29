@@ -340,10 +340,7 @@ mod tests {
             cells.dedup();
             cells
         };
-        let half = cells(Glyphs::Half);
-        for glyphs in [Glyphs::Sextant, Glyphs::Octant] {
-            assert!(cells(glyphs) == half, "{glyphs:?}");
-        }
+        assert!(cells(Glyphs::Sextant) == cells(Glyphs::Half));
     }
 
     /// Each digit has a shape of its own.

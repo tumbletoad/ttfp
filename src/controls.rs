@@ -530,12 +530,16 @@ mod tests {
 
         press(&mut controls, &[Key::Up], t);
         assert_eq!(chosen(&mut controls), "glyphs");
-        let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
-        assert_eq!(pressed, [Press::Changed(Setting::Glyphs); 2]);
+        let pressed = press(&mut controls, &[Key::Right, Key::Right, Key::Right], t);
+        assert_eq!(
+            pressed,
+            [Press::Changed(Setting::Glyphs); 2],
+            "sextant is the end"
+        );
         assert_eq!(controls.settings.glyphs, Some(Glyphs::Sextant));
         let (panel, _) = shown(&mut controls, t, 80, 24).unwrap();
         assert!(
-            line(&panel, "glyphs").contains("auto  half  sextant  octant"),
+            line(&panel, "glyphs").contains("auto  half  sextant   garbled? use half"),
             "{panel}"
         );
 
