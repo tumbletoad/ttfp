@@ -43,12 +43,12 @@ struct Cell {
 
 impl Cell {
     fn pixels(top: Rgb, bottom: Rgb) -> Cell {
-        Cell::split(Glyphs::Half, Split::Half, top, bottom)
+        Cell::split(Split::Half, top, bottom)
     }
 
-    fn split(glyphs: Glyphs, split: Split, fg: Rgb, bg: Rgb) -> Cell {
+    fn split(split: Split, fg: Rgb, bg: Rgb) -> Cell {
         Cell {
-            glyph: fit::glyph(glyphs, split),
+            glyph: fit::glyph(split),
             fg,
             bg,
             split: Some(split),
@@ -195,7 +195,7 @@ impl Encoder {
                     false => self.shown[row * columns + column].split,
                 };
                 let (split, fg, bg) = fit::fit(glyphs, &pixels[..x * y], shown);
-                self.next.push(Cell::split(glyphs, split, fg, bg));
+                self.next.push(Cell::split(split, fg, bg));
             }
         }
     }
@@ -744,21 +744,16 @@ mod tests {
     fn a_cell_is_never_worse_than_its_half_block() {
         const TOP: [Rgb; 2] = [[255, 0, 0], [255, 255, 0]];
         const BOTTOM: [Rgb; 2] = [[0, 0, 255], [0, 255, 255]];
-        for glyphs in [Glyphs::Sextant, Glyphs::Octant] {
-            let (w, h) = glyphs.cell();
-            let mut frame = Frame::new(0, 0);
-            frame.resize(1, 1, glyphs);
-            for (i, pixel) in frame.pixels_mut().iter_mut().enumerate() {
-                let side = if 2 * (i / w) < h { TOP } else { BOTTOM };
-                *pixel = side[i % 2];
-            }
-            let mut screen = Screen::new(1, 1);
-            screen.feed(&encode(&mut Encoder::new(), &frame));
-            screen.assert_shows(&frame);
-            if glyphs == Glyphs::Octant {
-                assert_eq!(screen.cell(0, 0).glyph, '▀');
-            }
+        let (w, h) = Glyphs::Sextant.cell();
+        let mut frame = Frame::new(0, 0);
+        frame.resize(1, 1, Glyphs::Sextant);
+        for (i, pixel) in frame.pixels_mut().iter_mut().enumerate() {
+            let side = if 2 * (i / w) < h { TOP } else { BOTTOM };
+            *pixel = side[i % 2];
         }
+        let mut screen = Screen::new(1, 1);
+        screen.feed(&encode(&mut Encoder::new(), &frame));
+        screen.assert_shows(&frame);
     }
 
     #[test]
@@ -889,7 +884,7 @@ mod tests {
     fn new_glyphs_redraw_every_cell() {
         let mut encoder = Encoder::new();
         let mut screen = Screen::new(20, 6);
-        for glyphs in [Glyphs::Half, Glyphs::Octant, Glyphs::Sextant, Glyphs::Half] {
+        for glyphs in [Glyphs::Sextant, Glyphs::Half, Glyphs::Sextant] {
             let mut frame = Frame::new(0, 0);
             frame.resize(20, 6, glyphs);
             screen.feed(&encode(&mut encoder, &frame));
@@ -903,7 +898,7 @@ mod tests {
         let mut rng = Lcg(4);
         let mut encoder = Encoder::new();
         let mut screen = Screen::new(3, 1);
-        let frame = random_frame(&mut rng, 3, 1, Glyphs::Half);
+        let frame = random_frame(&mut rng, 3, 1, Glyphs::Sextant);
         screen.feed(&encode(&mut encoder, &frame));
 
         // A window of no cells drops what the terminal showed.
@@ -979,7 +974,7 @@ mod tests {
     #[test]
     fn text_that_changes_nothing_sends_nothing() {
         let mut frame = Frame::new(0, 0);
-        frame.resize(4, 2, Glyphs::Half);
+        frame.resize(4, 2, Glyphs::Sextant);
         frame.pixels_mut().fill([90, 40, 10]);
         let mut spaces = text(1, 0, &["  "], 1.0);
         spaces.shade = [1.0; 3];

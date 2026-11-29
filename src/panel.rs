@@ -159,8 +159,10 @@ pub fn panel(
         places.into_iter().flatten().map(move |note| (layout, note))
     });
     let tries = with.chain(LAYOUTS.iter().map(|layout| (layout, Note::Out)));
-    for (layout, note) in tries {
-        let lines = layout.lines(settings, page, chosen, note, drawn);
+    // The way back to the half block gives way before anything else does.
+    let tries = tries.flat_map(|(layout, note)| [true, false].map(|back| (layout, note, back)));
+    for (layout, note, back) in tries {
+        let lines = layout.lines(settings, page, chosen, note, back, drawn);
         let inside = (lines[0].len(), lines.len());
         let (bx, by) = (layout.brick.1, layout.brick.0);
         let outside = (inside.0 + 2 * bx, inside.1 + 2 * by);
@@ -204,13 +206,15 @@ const VALUES: usize = 13;
 
 impl Layout {
     /// The lines inside the opening, padded to one width. The picture is drawn in
-    /// `drawn`.
+    /// `drawn`. With `back` the glyphs say to take the half block where sextants come out
+    /// garbled, as they may in a terminal that auto does not know.
     fn lines(
         &self,
         settings: &Settings,
         page: Page,
         chosen: Row,
         note: Note,
+        back: bool,
         drawn: Glyphs,
     ) -> Vec<Line> {
         let mut body = Vec::new();
@@ -241,6 +245,9 @@ impl Layout {
                     }
                     Note::Out => {}
                 }
+            }
+            if back && row == Row::Setting(Setting::Glyphs) {
+                push(&mut line, "   garbled? use half", DIM);
             }
             body.push(line);
         }
@@ -580,7 +587,7 @@ mod tests {
     /// The panel's text over a window of `columns` by `rows`, and the cells of the
     /// picture that its bricks changed.
     fn draw(columns: usize, rows: usize) -> Option<(Text, Vec<(usize, usize)>)> {
-        draw_with(columns, rows, Page::Main, None, Glyphs::Half)
+        draw_with(columns, rows, Page::Main, None, Glyphs::Sextant)
     }
 
     /// As `draw`, of `page`, with `note` after the meter, in `glyphs`.
@@ -698,7 +705,6 @@ mod tests {
         let auto = Settings::default();
         assert_eq!(ink(&auto, "auto"), INK);
         assert_eq!(ink(&auto, "sextant"), SOFT);
-        assert_eq!(ink(&auto, "octant"), DIM);
         let half = Settings {
             glyphs: Some(Glyphs::Half),
             ..Settings::default()
@@ -707,6 +713,8 @@ mod tests {
         assert_eq!(ink(&half, "sextant"), DIM);
     }
 
+    /// Common windows show every setting, the keys, and the way back to the half block
+    /// for a terminal that shows sextants garbled.
     #[test]
     fn common_windows_get_every_setting_and_the_keys_in_brick() {
         for (columns, rows) in [(80, 24), (120, 40), (200, 60), (400, 90)] {
@@ -720,6 +728,7 @@ mod tests {
                 "sparks",
                 "fps",
                 "glyphs",
+                "garbled? use half",
                 "meter",
                 "advanced",
                 "close",
@@ -769,7 +778,7 @@ mod tests {
     fn a_long_note_never_costs_a_setting() {
         let note = "power: CPU+GPU, needs a larger window";
         for (columns, rows) in [(60, 24), (68, 24), (80, 24), (120, 40)] {
-            let (text, bricks) = draw_with(columns, rows, Page::Main, Some(note), Glyphs::Half)
+            let (text, bricks) = draw_with(columns, rows, Page::Main, Some(note), Glyphs::Sextant)
                 .expect("the panel shows");
             let shown = plain(&text);
             for row in Page::Main.rows() {
@@ -791,7 +800,7 @@ mod tests {
             );
         }
         let (text, bricks) =
-            draw_with(48, 24, Page::Main, Some(note), Glyphs::Half).expect("the panel shows");
+            draw_with(48, 24, Page::Main, Some(note), Glyphs::Sextant).expect("the panel shows");
         let shown = plain(&text);
         assert!(!shown.contains(note) && shown.contains("meter"), "{shown}");
         assert!(!bricks.is_empty(), "the note gives way, not the bricks");

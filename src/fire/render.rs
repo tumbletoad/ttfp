@@ -640,7 +640,7 @@ mod tests {
     use super::*;
     use crate::frame::Glyphs;
 
-    /// Octant pixels are finer than the simulation's cells. A block of wood stands in an
+    /// Sextant pixels are finer than the simulation's cells. A block of wood stands in an
     /// even flame: the flame runs up to its edge at full strength, and no flame shows
     /// over it, only the glow.
     #[test]
@@ -656,9 +656,9 @@ mod tests {
             sim.soot[k] = 0.05;
         }
         let mut frame = Frame::new(0, 0);
-        frame.resize(n, n / 2, Glyphs::Octant);
+        frame.resize(n, n / 2, Glyphs::Sextant);
         let (w, h) = (frame.width(), frame.height());
-        // Two pixels to a cell: the wood fills the pixels over the solid cells.
+        // Two pixels to a cell across: the wood fills the pixels over the solid cells.
         let wood = |p: usize| block.contains(&(p % w / 2)) && p / w >= h / 2;
         let hearth: Vec<Surface> = (0..w * h)
             .map(|p| Surface {
@@ -708,7 +708,7 @@ mod tests {
     fn flames_meet_the_logs_of_the_hearth() {
         let mut fire = crate::fire::Fire::new(1);
         let mut frame = Frame::new(0, 0);
-        frame.resize(120, 40, Glyphs::Octant);
+        frame.resize(120, 40, Glyphs::Sextant);
         fire.render(&mut frame);
         let (w, h) = (frame.width(), frame.height());
         assert_eq!(fire.scene.shape(), (w, h, frame.aspect()));
