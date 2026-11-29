@@ -54,7 +54,7 @@ const MOST_GATHERED: f32 = 20.0;
 /// layer of air it comes off into at this speed, m/s. Where the fire asks for more,
 /// more of the wood flames, as the flaming zone of a real fire grows with its burning
 /// rate, instead of a few cells filling with gas too rich to burn.
-const EXIT: f32 = 2.0;
+pub(crate) const EXIT: f32 = 2.0;
 /// Size and time scale of the puffs within a vent.
 const PUFF_SPACING: f64 = 0.04;
 const PUFF_LIFE: f64 = 1.2;
@@ -265,7 +265,8 @@ impl Life {
         for s in sources {
             sim.release[s.cell] *= scale;
         }
-        spread_out(sources, &mut sim.release, EXIT / layer(sim.h));
+        let room = |s: &Source| burning(s.x, reach) * s.gas;
+        spread_out(sources, &mut sim.release, EXIT / layer(sim.h), room);
         length
     }
 }
@@ -288,46 +289,72 @@ fn fraction(x: f32) -> f32 {
 }
 
 /// Keeps the gas of each of the `sources` in `release` at or below `most`, and gives
-/// what that holds back to the sources still below it, in proportion to their gas, so
-/// the wood gives off as much in all. Where every source is full, all give off alike.
-fn spread_out(sources: &[Source], release: &mut [f32], most: f32) {
-    let (mut total, mut giving, mut most_given) = (0.0, 0, 0.0f32);
+/// what that holds back to the others, so the wood gives off as much in all: first to
+/// the sources that give off gas now, in proportion to it, then to the wood that could,
+/// in proportion to its `room`, and only where all of that is full alike to every
+/// source that can give off gas at all.
+fn spread_out(sources: &[Source], release: &mut [f32], most: f32, room: impl Fn(&Source) -> f32) {
+    let (mut total, mut most_given) = (0.0f64, 0.0f32);
     for s in sources {
-        let r = release[s.cell];
-        total += r;
-        giving += usize::from(r > 0.0);
-        most_given = most_given.max(r);
+        total += f64::from(release[s.cell]);
+        most_given = most_given.max(release[s.cell]);
     }
     if most_given <= most {
         return;
     }
-    let most = most.max(total / giving as f32);
-    // The factor on the sources below `most` grows until the total fits: it only
-    // fills more sources up as it grows, so it settles in a few rounds.
-    let mut factor = 1.0f32;
-    for _ in 0..8 {
-        let (mut full, mut rest) = (0.0, 0.0);
-        for s in sources {
-            let r = release[s.cell];
-            if factor * r >= most {
-                full += most;
-            } else {
-                rest += r;
+    let weights: Vec<f32> = sources.iter().map(|s| release[s.cell]).collect();
+    let mut left = 0.0f64;
+    for s in sources {
+        let r = &mut release[s.cell];
+        left += f64::from((*r - most).max(0.0));
+        *r = r.min(most);
+    }
+    left = fill(sources, release, &weights, most, left);
+    let rooms: Vec<f32> = sources.iter().map(&room).collect();
+    left = fill(sources, release, &rooms, most, left);
+    if left > 0.0 {
+        let able = rooms.iter().filter(|&&r| r > 0.0).count().max(1);
+        let each = (left / able as f64) as f32;
+        for (s, &r) in sources.iter().zip(&rooms) {
+            if r > 0.0 {
+                release[s.cell] += each;
             }
         }
-        if rest <= 0.0 {
+    }
+    debug_assert!({
+        let now: f64 = sources.iter().map(|s| f64::from(release[s.cell])).sum();
+        (now - total).abs() <= 1e-3 * total.max(1.0)
+    });
+}
+
+/// Gives `left` of gas to the `sources` in proportion to their `weights`, none past
+/// `most`, and returns what did not fit. Each round fills at least one source to
+/// `most` or gives out the rest.
+fn fill(sources: &[Source], release: &mut [f32], weights: &[f32], most: f32, mut left: f64) -> f64 {
+    while left > 1e-9 {
+        let weight: f64 = (sources.iter().zip(weights))
+            .filter(|&(s, &w)| w > 0.0 && release[s.cell] < most)
+            .map(|(_, &w)| f64::from(w))
+            .sum();
+        if weight <= 0.0 {
             break;
         }
-        let next = ((total - full) / rest).max(factor);
-        let settled = next - factor <= 1e-4 * factor;
-        factor = next;
-        if settled {
+        let per = left / weight;
+        let mut given = 0.0;
+        for (s, &w) in sources.iter().zip(weights) {
+            let r = &mut release[s.cell];
+            if w > 0.0 && *r < most {
+                let more = (per * f64::from(w)).min(f64::from(most - *r));
+                *r += more as f32;
+                given += more;
+            }
+        }
+        left -= given;
+        if given <= 1e-12 {
             break;
         }
     }
-    for s in sources {
-        release[s.cell] = (factor * release[s.cell]).min(most);
-    }
+    left.max(0.0)
 }
 
 /// 0 below 0, 1 above 1, smooth between.
@@ -339,6 +366,62 @@ fn smooth_edge(x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `count` sources of wood that can each give off gas, one cell each.
+    fn wood(count: usize) -> Vec<Source> {
+        (0..count)
+            .map(|cell| Source {
+                cell,
+                x: 0.0,
+                y: 0.0,
+                gas: 1.0,
+                heat: 1.0,
+            })
+            .collect()
+    }
+
+    /// Spreads `release` out over `sources` under a limit of 1, and returns the gas
+    /// asked for, the gas given off, and the most any source gives off.
+    fn spread(sources: &[Source], mut release: Vec<f32>) -> (f32, f32, f32) {
+        let asked: f32 = release.iter().sum();
+        spread_out(sources, &mut release, 1.0, |s| s.gas);
+        let most = release.iter().fold(0.0f32, |m, &r| m.max(r));
+        (asked, release.iter().sum(), most)
+    }
+
+    /// No face of wood gives off more than the limit while the wood around it has room,
+    /// also wood that gives off nothing now, and the wood gives off all the gas it is
+    /// asked for: when only some of it has room, and when none has.
+    #[test]
+    fn the_gas_spreads_over_the_wood_and_none_is_lost() {
+        let sources = wood(96);
+        // 15 hot spots ask for 0.8 of what all 96 can give.
+        let hot: Vec<f32> = (0..96)
+            .map(|k| if k % 6 == 0 { 0.8 * 96.0 / 16.0 } else { 0.0 })
+            .collect();
+        // A long tail: each source asks a little more than the last.
+        let tail: Vec<f32> = (0..96).map(|k| 0.01 * 1.06f32.powi(k)).collect();
+        for (case, release) in [("hot spots", hot), ("a long tail", tail)] {
+            let (asked, given, most) = spread(&sources, release);
+            assert!(asked < 96.0, "{case}: the wood has no room");
+            assert!(most <= 1.0 + 1e-5, "{case}: a face gives off {most}");
+            assert!(
+                (given - asked).abs() <= 1e-4 * asked,
+                "{case}: {asked} asked, {given} given"
+            );
+        }
+        // More than all the wood can give: it all comes off, alike over the wood.
+        let full: Vec<f32> = (0..96).map(|k| if k < 10 { 20.0 } else { 0.0 }).collect();
+        let (asked, given, most) = spread(&sources, full);
+        assert!(
+            (given - asked).abs() <= 1e-4 * asked,
+            "{asked} asked, {given} given"
+        );
+        assert!(
+            (most - asked / 96.0).abs() <= 1e-4 * most,
+            "the wood gives off unevenly: {most}"
+        );
+    }
 
     /// The gusts at the opening that a fire of `seed` has at `t` seconds, column by
     /// column of a grid 1.6 m wide.

@@ -53,13 +53,15 @@ pub struct Measures {
     /// Power of the moving light up the flames at the beads' wavelengths, for each unit
     /// at the flames' coarser shapes.
     pub fine: f32,
-    /// Share of a point's fast swing within its strongest rhythm.
-    pub rhythm: f32,
-    /// How far a point's fast swing still correlates with itself 1 to 10 s later, rms.
-    pub memory: f32,
-    /// How far the picture correlates with itself `LAGS` later, and its fast swing.
-    pub same: [f32; 3],
-    pub swing_same: [f32; 3],
+    /// Share of a point's fast swing within its strongest rhythm, and how far that
+    /// swing still correlates with itself 1 to 10 s later, rms, where the run is long
+    /// enough to tell and a point shows flame.
+    pub rhythm: Option<f32>,
+    pub memory: Option<f32>,
+    /// How far the picture correlates with itself `LAGS` later, and its fast swing,
+    /// where the run is long enough to tell.
+    pub same: [Option<f32>; 3],
+    pub swing_same: [Option<f32>; 3],
 }
 
 impl Repeat {
@@ -139,15 +141,19 @@ impl Repeat {
     }
 
     /// How far the picture of `series`, point by point, correlates with itself `lag`
-    /// seconds later, on average over every half second.
-    fn same(&self, series: &[Vec<f32>], lag: f32) -> f32 {
+    /// seconds later, on average over every half second. None when the run is too
+    /// short for a pair of pictures that far apart.
+    fn same(&self, series: &[Vec<f32>], lag: f32) -> Option<f32> {
         let lag = (lag / FRAME).round() as usize;
         let starts: Vec<usize> = (0..self.frames.saturating_sub(lag)).step_by(15).collect();
+        if starts.is_empty() {
+            return None;
+        }
         let picture = |t: usize| -> Vec<f32> { series.iter().map(|s| s[t]).collect() };
         let sum: f32 = (starts.iter())
             .map(|&t| correlation(&picture(t), &picture(t + lag)))
             .sum();
-        sum / starts.len().max(1) as f32
+        Some(sum / starts.len() as f32)
     }
 }
 
@@ -161,7 +167,7 @@ fn fast(s: &[f32]) -> Vec<f32> {
 
 /// The share of each lit point's fast swing in its strongest rhythm, and the rms memory
 /// of that swing over `MEMORY`, both weighted by the point's swing.
-fn rhythm_and_memory(swings: &[Vec<f32>], lit: &[bool]) -> (f32, f32) {
+fn rhythm_and_memory(swings: &[Vec<f32>], lit: &[bool]) -> (Option<f32>, Option<f32>) {
     let window: Vec<f32> = (0..SEGMENT)
         .map(|n| {
             (std::f32::consts::PI * n as f32 / SEGMENT as f32)
@@ -210,7 +216,7 @@ fn rhythm_and_memory(swings: &[Vec<f32>], lit: &[bool]) -> (f32, f32) {
         memories += var * (squares / lags.clone().count() as f64).sqrt();
         weights += var;
     }
-    let share = |a: f64, b: f64| if b > 0.0 { (a / b) as f32 } else { 0.0 };
+    let share = |a: f64, b: f64| (b > 0.0).then(|| (a / b) as f32);
     (share(peaks, bands), share(memories, weights))
 }
 

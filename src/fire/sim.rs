@@ -517,6 +517,7 @@ impl Sim {
         let c = DT / self.h;
         // The gusts at the opening strengthen and weaken the draft column by column.
         let inflow = &self.inflow;
+        let across = |i: usize| between(inflow, i);
         let [moving_u, moving_v] = &mut self.moving;
         let [draft_u, draft_v] = &self.draft;
         let rows = moving_u
@@ -524,8 +525,7 @@ impl Sim {
             .zip(self.u.chunks_exact(nx + 1));
         for ((moving, own), draft) in rows.zip(draft_u.chunks_exact(nx + 1)) {
             for (i, ((x, &a), &b)) in moving.iter_mut().zip(own).zip(draft).enumerate() {
-                let (l, r) = (inflow[i.saturating_sub(1)], inflow[i.min(nx - 1)]);
-                *x = a + 0.5 * (l + r) * b;
+                *x = a + across(i) * b;
             }
         }
         let rows = moving_v.chunks_exact_mut(nx).zip(self.v.chunks_exact(nx));
@@ -791,11 +791,14 @@ impl Sim {
         let d = self.dims();
         let (x, y) = (x / self.h + 0.5 * self.nx as f32, y / self.h);
         let taps = d.cell(x, y);
+        // The draft with the gusts, face by face, as it moves the gas.
+        let (nx, inflow) = (self.nx, &self.inflow);
         let [du, dv] = &self.draft;
-        let flow = [
-            d.u(&self.u, x, y) + d.u(du, x, y),
-            d.v(&self.v, x, y) + d.v(dv, x, y),
+        let draft = [
+            d.u_taps(x, y).of_by(du, |k| between(inflow, k % (nx + 1))),
+            d.v_taps(x, y).of_by(dv, |k| inflow[k % nx]),
         ];
+        let flow = [d.u(&self.u, x, y) + draft[0], d.v(&self.v, x, y) + draft[1]];
         (taps.of(&self.heat), flow, taps.of(&self.soot))
     }
 
@@ -929,11 +932,19 @@ struct Dims {
 
 impl Dims {
     fn u(self, u: &[f32], x: f32, y: f32) -> f32 {
-        Taps::new(x, y - 0.5, self.nx + 1, self.ny).of(u)
+        self.u_taps(x, y).of(u)
     }
 
     fn v(self, v: &[f32], x: f32, y: f32) -> f32 {
-        Taps::new(x - 0.5, y, self.nx, self.ny + 1).of(v)
+        self.v_taps(x, y).of(v)
+    }
+
+    fn u_taps(self, x: f32, y: f32) -> Taps {
+        Taps::new(x, y - 0.5, self.nx + 1, self.ny)
+    }
+
+    fn v_taps(self, x: f32, y: f32) -> Taps {
+        Taps::new(x - 0.5, y, self.nx, self.ny + 1)
     }
 
     fn cell(self, x: f32, y: f32) -> Taps {
@@ -981,6 +992,11 @@ impl Dims {
             );
         }
     }
+}
+
+/// The gusts at the vertical faces of column `i`, between the columns of `inflow`.
+fn between(inflow: &[f32], i: usize) -> f32 {
+    0.5 * (inflow[i.saturating_sub(1)] + inflow[i.min(inflow.len() - 1)])
 }
 
 /// The columns of the throat of a chimney as wide as `chimney` asks, 0 to 1, over
@@ -1045,6 +1061,13 @@ impl Taps {
             k: [r0 + c0, r0 + c1, r1 + c0, r1 + c1],
             w: [wx0 * wy0, wx1 * wy0, wx0 * wy1, wx1 * wy1],
         }
+    }
+
+    /// The field `f` with each sample scaled by `by` of its index.
+    fn of_by(&self, f: &[f32], by: impl Fn(usize) -> f32) -> f32 {
+        (0..4)
+            .map(|n| self.w[n] * f[self.k[n]] * by(self.k[n]))
+            .sum()
     }
 
     fn of(&self, f: &[f32]) -> f32 {

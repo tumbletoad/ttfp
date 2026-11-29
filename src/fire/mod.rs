@@ -935,6 +935,28 @@ mod tests {
         burnt / (10 * seconds) as f32 / bed
     }
 
+    /// At the top of the scale on a compact bed, no face of wood gives off gas faster
+    /// than its limit, though only some of the wood gives off gas at any moment.
+    #[test]
+    fn a_compact_bed_at_the_top_keeps_its_gas_within_the_limit() {
+        let params = Params {
+            intensity: 1.0,
+            spread: 0.0,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(5);
+        fire.render(&mut Frame::new(32, 60));
+        for _ in 0..44 * 30 {
+            fire.step(1.0 / 30.0, &params);
+        }
+        let limit = life::EXIT / scene::layer(fire.sim.h);
+        let most = fire.sim.release.iter().fold(0.0f32, |m, &r| m.max(r));
+        assert!(
+            most <= limit * (1.0 + 1e-5),
+            "a face gives off {most} against {limit}"
+        );
+    }
+
     /// The light of the flames of a fresh fire of `seed`, opened, in a frame 160 by 90
     /// pixels, on average over `seconds`: summed over points 1 cm apart over the bed.
     fn flame_light(seed: u64, params: &Params, seconds: usize) -> f32 {

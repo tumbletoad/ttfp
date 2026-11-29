@@ -92,6 +92,7 @@ It acts where the draft acts, column by column of the grid:
 - **Entrainment.** The air the gas draws in from in front and behind, which grows with its speed, is multiplied by f.
 - **Restless air.** The eddies near the bed are multiplied by f, so a gust brings livelier eddies.
 - **Smouldering char**, which gives off gas as fast as air reaches it, sees the draft's speed times f.
+- **Sparks** ride on the same draft with its gusts, face by face, and so does the probe of the gas that the dump measures with.
 - **The glow**, below.
 
 Scaling the draft by a factor that changes along the bed is not divergence-free. The error is about the draft's speed across the bed times the gradient of f, 0.1 to 0.3 m/s times 0.3 over 0.2 m, which compresses the gas by a few percent while it passes. [derived]
@@ -149,24 +150,24 @@ Six seeds, 40 s after 10 s of fire, intensity 0.6 unless named, draft 0.3, chimn
 
 After #33 the wood gives off 500 litres a second per metre at 100%. At that rate the gas left its vents, the cells within 3 cm of the hot faces, at about 6 m/s: the release per volume there was about 200 per second, across a 3 cm layer. A few cells filled with fuel too rich to burn, the fast jets entrained room air and cooled before they burnt, and the flames turned dark and speckled. [derived]
 
-Wood gives off more gas by flaming over more of its surface, not by blowing harder. So the gas of each source cell is held at or below what leaves its layer at 2 m/s, `EXIT` over the layer's thickness, which is 3 cm or a cell and a half. What that holds back goes to the cells still below it in proportion to their gas, so the wood gives off as much in all: first the gaps fill out, then the open faces flame. If every cell is full, all give off alike. The limit follows the cell size through the layer.
+Wood gives off more gas by flaming over more of its surface, not by blowing harder. So the gas of each source cell is held at or below what leaves its layer at 2 m/s, `EXIT` over the layer's thickness, which is 3 cm or a cell and a half. What that holds back goes, in this order, to the cells that give off gas now, in proportion to their gas, and then to every cell of burning wood that could, the ones the vents have closed included, in proportion to the gas their face gives off at most. So the wood gives off as much in all: first the gaps fill out, then the rest of the wood flames. Only where every cell of burning wood is full do they all give off more, alike. The limit follows the cell size through the layer.
 
 Three seeds at 320x180, 20 s after 10 s. Flame top in metres; fuel the flames burn and their light, per metre of bed in sight. [measured]
 
-| Bed, intensity | `9386a5b` | Bead fix, no limit | Limit at 2 m/s |
+| Bed, intensity | `9386a5b` | Bead fix, no limit | Limit at 2 m/s, as merged |
 |---|---|---|---|
-| Full, 60 % | 0.28 m, 34 l/s, 0.093 m² | 0.30 m, 35 l/s, 0.117 m² | 0.31 m, 35 l/s, 0.116 m² |
-| Full, 80 % | 0.31 m, 62 l/s, 0.127 m² | 0.37 m, 79 l/s, 0.231 m² | 0.40 m, 83 l/s, 0.284 m² |
+| Full, 60 % | 0.28 m, 34 l/s, 0.093 m² | 0.30 m, 35 l/s, 0.117 m² | 0.31 m, 35 l/s, 0.118 m² |
+| Full, 80 % | 0.31 m, 62 l/s, 0.127 m² | 0.37 m, 79 l/s, 0.231 m² | 0.41 m, 83 l/s, 0.284 m² |
 | Full, 90 % | 0.31 m, 72 l/s, 0.120 m² | 0.41 m, 111 l/s, 0.267 m² | 0.46 m, 121 l/s, 0.411 m² |
-| Full, 100 % | 0.25 m, 70 l/s, 0.084 m² | 0.39 m, 143 l/s, 0.259 m² | 0.49 m, 168 l/s, 0.540 m² |
+| Full, 100 % | 0.25 m, 70 l/s, 0.084 m² | 0.39 m, 143 l/s, 0.259 m² | 0.49 m, 171 l/s, 0.559 m² |
 | Compact, 60 % | 0.23 m, 27 l/s, 0.053 m² | 0.23 m, 27 l/s, 0.053 m² | 0.23 m, 27 l/s, 0.053 m² |
 | Compact, 80 % | 0.28 m, 56 l/s, 0.088 m² | 0.32 m, 62 l/s, 0.137 m² | 0.34 m, 64 l/s, 0.149 m² |
 | Compact, 90 % | 0.23 m, 60 l/s, 0.065 m² | 0.34 m, 89 l/s, 0.166 m² | 0.38 m, 99 l/s, 0.247 m² |
-| Compact, 100 % | 0.17 m, 57 l/s, 0.031 m² | 0.35 m, 126 l/s, 0.174 m² | 0.41 m, 152 l/s, 0.360 m² |
+| Compact, 100 % | 0.17 m, 57 l/s, 0.031 m² | 0.35 m, 126 l/s, 0.174 m² | 0.41 m, 152 l/s, 0.362 m² |
 
 - The limit does not touch 60 %: the hot spots there give off less than it allows.
 - With the limit the beads stay away at the top of the scale: the moving light's fine power is 0.03 to 0.05 at 100 %, against 0.09 to 0.13 without it.
-- Limits of 0.5 and 1 m/s held every cell at the limit from 80 % or 90 % up and lost gas, before the cells still below it were counted. A limit of 2 m/s grows the fire evenly to 100 %.
+- Limits of 0.5 and 1 m/s, in a first version that spread the gas over the cells giving off gas now only, held every such cell at the limit from 80 % or 90 % up and lost gas. A limit of 2 m/s grows the fire evenly to 100 %. In review that first version still let a compact bed's few open cells reach 9.5 m/s while the closed ones had room, and lost up to 2 % of the gas after its last round. The version merged fills the closed wood too and loses none, and its flame tops and fuel burnt match the first version's within their spread over seeds.
 - The pressure solve's largest residual over a 25 s burn at 100 %, in `fields_stay_finite_and_bounded`, fell from 0.049 to 0.026 m/s, so that test is back to a single bound of 0.05.
 
 ## Cost

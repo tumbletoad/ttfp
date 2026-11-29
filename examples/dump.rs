@@ -170,17 +170,19 @@ fn run(o: &Options) -> io::Result<()> {
     if meter.frames >= 60 {
         let m = repeat.measures();
         let lags = repeat::LAGS.map(|l| format!("{l:.0}")).join(", ");
+        let shown = |v: Option<f32>, scale: f32, digits: usize, unit: &str| {
+            v.map_or("n/a".to_string(), |v| {
+                format!("{:.digits$}{unit}", scale * v)
+            })
+        };
+        let each = |values: [Option<f32>; 3]| values.map(|v| shown(v, 1.0, 3, "")).join(", ");
         println!(
-            "  repetition: the moving light up the flames holds {:.3} as much power at 1.2 to 3.2 cm, where beads show, as at 4 to 16 cm; a point's strongest rhythm holds {:.0}% of its fast swing, which keeps {:.3} of itself 1 to 10 s later; the picture correlates {:.3}, {:.3}, {:.3} with itself {lags} s later, its fast swing {:.3}, {:.3}, {:.3}",
+            "  repetition: the moving light up the flames holds {:.3} as much power at 1.2 to 3.2 cm, where beads show, as at 4 to 16 cm; a point's strongest rhythm holds {} of its fast swing, which keeps {} of itself 1 to 10 s later; the picture correlates {} with itself {lags} s later, its fast swing {}",
             m.fine,
-            100.0 * m.rhythm,
-            m.memory,
-            m.same[0],
-            m.same[1],
-            m.same[2],
-            m.swing_same[0],
-            m.swing_same[1],
-            m.swing_same[2],
+            shown(m.rhythm, 100.0, 0, "%"),
+            shown(m.memory, 1.0, 3, ""),
+            each(m.same),
+            each(m.swing_same),
         );
     }
     Ok(())
