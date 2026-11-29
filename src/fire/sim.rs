@@ -59,7 +59,8 @@ const RADIATION: f32 = 1500.0;
 /// for each m/s of its speed: a plume entrains through its faces at about a tenth of
 /// its speed, over a bed about 0.2 m deep. The air dilutes the gas and adds its
 /// volume. Without the volume every plume would draw all its air from the sides, and
-/// the sides would pull neighboring flames into one.
+/// the sides would pull neighboring flames into one. This is the mean: the fire's
+/// puffing adds its swing, see `side`.
 const ENTRAINMENT: f32 = 1.5;
 /// Gas this much hotter than the room is half hot gas and half room air, kelvin.
 const PLUME_HEAT: f32 = 100.0;
@@ -117,9 +118,17 @@ pub(crate) struct Sim {
     /// Stream function of the stirring of restless air, at the cell corners,
     /// (nx + 1) by (ny + 1), in m²/s². Its curl is the force, so it adds no divergence.
     pub(crate) eddies: Vec<f32>,
-    /// How much of its usual air from in front and behind each cell of gas mixes in
-    /// now, as the fire puffs across its depth.
-    pub(crate) pinch: Vec<f32>,
+    /// Air from in front and behind that mixes into the gas per volume and second for
+    /// each m/s of its speed, and the share of the expansion of burning gas that shows
+    /// in the plane of the grid. A slice from the front takes `ENTRAINMENT` and
+    /// `EXPANSION`. A slice from the side takes no air across its plane and holds all
+    /// of the expansion.
+    entrainment: f32,
+    expansion: f32,
+    /// Air from in front and behind that the puffing of the fire draws into each cell
+    /// of gas on top of its usual air, per volume and second, or holds back where it
+    /// is negative.
+    pub(crate) puffing: Vec<f32>,
     /// Volume the gas gains per volume per second: released by the bed, and
     /// expanded by the heat of burning.
     swell: Vec<f32>,
@@ -176,7 +185,9 @@ impl Sim {
             release: vec![0.0; cells],
             embers: vec![0.0; cells],
             eddies: vec![0.0; (nx + 1) * (ny + 1)],
-            pinch: vec![1.0; cells],
+            entrainment: ENTRAINMENT,
+            expansion: EXPANSION,
+            puffing: vec![0.0; cells],
             swell: vec![0.0; cells],
             pressure,
             draft: faces(),
@@ -189,6 +200,28 @@ impl Sim {
             scratch_v: vec![0.0; nx * (ny + 1)],
             scratch: std::array::from_fn(|_| vec![0.0; cells]),
         }
+    }
+
+    /// The fire over a stretch of bed seen from the side: `nz` cells of `h` meters
+    /// from the front of the hearth to the back, and `ny` up from the bed. Room air
+    /// comes in from in front, from behind and from above. The bed burns on beside the
+    /// stretch, so no air comes across the slice, nothing screens its pressure, and
+    /// burning gas expands within it.
+    pub(crate) fn side(nz: usize, ny: usize, h: f32) -> Self {
+        let mut sim = Sim::new(nz, ny, h, 1.0);
+        sim.open_u.fill(1.0);
+        sim.open_v[ny * nz..].fill(1.0);
+        sim.pressure = Pressure::new(nz, ny, &sim.open_u, &sim.open_v, h, f32::INFINITY);
+        sim.entrainment = 0.0;
+        sim.expansion = 1.0;
+        sim
+    }
+
+    /// Air that comes in through the faces of column `front` and goes out through
+    /// those of column `back` in row `j`, m/s: what the gas between them draws in.
+    pub(crate) fn drawn_in(&self, j: usize, front: usize, back: usize) -> f32 {
+        let row = &self.u[j * (self.nx + 1)..(j + 1) * (self.nx + 1)];
+        row[front] - row[back]
     }
 
     /// The same fire on a grid of another size: every field is sampled at the same
@@ -539,7 +572,8 @@ impl Sim {
         );
         let (burn, swell) = (&mut self.burn[..n], &mut self.swell[..n]);
         let (release, embers, air) = (&self.release[..n], &self.embers[..n], &self.air[..n]);
-        let (speed, pinch) = (&self.scratch[0][..n], &self.pinch[..n]);
+        let (speed, puffing) = (&self.scratch[0][..n], &self.puffing[..n]);
+        let (entrainment, expansion) = (self.entrainment, self.expansion);
         for k in 0..n {
             let (mut th, mut f, mut s) = (heat[k], fuel[k], soot[k]);
 
@@ -559,9 +593,9 @@ impl Sim {
             let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
             th += heated;
             let plume = th / (th + PLUME_HEAT);
-            let entrained = ENTRAINMENT * speed[k] * pinch[k];
+            let entrained = (entrainment * speed[k] + puffing[k]).max(0.0);
             swell[k] = air[k]
-                * (release[k] + EXPANSION * heated / (DT * (AMBIENT + th)) + entrained * plume);
+                * (release[k] + expansion * heated / (DT * (AMBIENT + th)) + entrained * plume);
 
             let t = AMBIENT + th;
             let formed = f * (SOOT_RATE * DT * smoothstep(SOOTING, t)).min(1.0);
