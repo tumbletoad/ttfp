@@ -69,6 +69,11 @@ impl Cell {
         }
     }
 
+    /// Whether a terminal shows `self` and `other` alike, whatever split each came from.
+    fn shows_as(&self, other: &Cell) -> bool {
+        (self.glyph, self.fg, self.bg) == (other.glyph, other.fg, other.bg)
+    }
+
     /// Whether a terminal that shows `self` shows `other` as well as the eye can tell.
     fn looks_like(&self, other: &Cell) -> bool {
         let near = |a: Rgb, b: Rgb| (0..3).all(|i| a[i].abs_diff(b[i]) <= TOLERANCE);
@@ -144,7 +149,7 @@ impl Encoder {
             // would stay for as long as the label.
             let unchanged = !full
                 && if text.is_some_and(|t| t.covers(x, y)) {
-                    self.shown[i] == *cell
+                    self.shown[i].shows_as(cell)
                 } else {
                     self.shown[i].looks_like(cell)
                 };
@@ -967,6 +972,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A space of text that keeps the light of a flat cell under it changes nothing on
+    /// the screen, so nothing goes out.
+    #[test]
+    fn text_that_changes_nothing_sends_nothing() {
+        let mut frame = Frame::new(0, 0);
+        frame.resize(4, 2, Glyphs::Half);
+        frame.pixels_mut().fill([90, 40, 10]);
+        let mut spaces = text(1, 0, &["  "], 1.0);
+        spaces.shade = [1.0; 3];
+        let mut encoder = Encoder::new();
+        encode(&mut encoder, &frame);
+        assert!(encode_with(&mut encoder, &frame, Some(&spaces)).is_empty());
     }
 
     /// Under text that stays put, the fire that creeps or flickers by a step a frame
