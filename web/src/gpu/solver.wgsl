@@ -30,14 +30,31 @@ fn cell_at(off: u32, z: u32, k: u32) -> u32 { return off + z * G.cells + k; }
 fn uface(off: u32, z: u32, k: u32) -> u32 { return off + z * G.uf + k; }
 fn vface(off: u32, z: u32, k: u32) -> u32 { return off + z * G.vf + k; }
 
-// Where the air at `p` was one step ago: half a step back at the velocity `vel` at
-// the point, then a whole step at the velocity found there.
+// Where the air at `p` was one step ago, along the flow. Each part of the path goes
+// half its time back at the velocity where it starts, then its whole time at the
+// velocity found there, and covers at most `TRACE_CELLS` cells, the last one what time
+// is left. In one long step the path of fast air cut through a log and took up the
+// stillness inside the wood: over every log a layer as thick as a step's rise stood
+// still each step and rose as a chain of beads. In parts the path bends around the
+// log as the flow does. Parts of equal time instead, as many as the speed asks, left a
+// seam wherever that count stepped up, and the seams stood in the flames as arcs.
+const TRACE_CELLS: f32 = 1.5;
+const MOST_PARTS: u32 = 16u;
+
 fn trace(z: u32, p: vec2f, vel: vec2f) -> vec2f {
-  let c = G.dt / G.h;
-  let mid = p - 0.5 * c * vel;
   let mu = G.mu + z * G.uf;
   let mv = G.mv + z * G.vf;
-  return p - c * vec2f(sample_u(mu, mid), sample_v(mv, mid));
+  var left = G.dt / G.h;
+  var q = p;
+  var v = vel;
+  for (var n = 0u; n < MOST_PARTS && left > 0.0; n++) {
+    let c = select(min(left, TRACE_CELLS / max(length(v), 1e-6)), left, n + 1u == MOST_PARTS);
+    let mid = q - 0.5 * c * v;
+    q -= c * vec2f(sample_u(mu, mid), sample_v(mv, mid));
+    left -= c;
+    if (left > 0.0) { v = vec2f(sample_u(mu, q), sample_v(mv, q)); }
+  }
+  return q;
 }
 
 // Gusts through the open front: the room air the chimney draws in low down comes in
