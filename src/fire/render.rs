@@ -79,6 +79,8 @@ pub(crate) struct Renderer {
 /// bits of the frame's pixel aspect, and whether its pixels are finer than the cells.
 struct Layout {
     key: (usize, usize, usize, usize, u32, bool),
+    /// Whether the frame's pixels are finer than the cells, see `render`.
+    fine: bool,
     /// From the simulation's cells to the frame's pixels, across and down: `sharp` for
     /// the flames, `soft` for the light they cast and their glow, which are smooth.
     sharp: [Filter; 2],
@@ -142,10 +144,7 @@ impl Renderer {
             self.fill_rim(sim);
         }
         self.resample(sim.nx, w, h);
-        if fine {
-            self.clear_solids(sim.nx, hearth, w, h);
-        }
-        self.light_hearth(hearth, embers, w, h);
+        self.light_hearth(sim.nx, hearth, embers, w, h);
         let pitch = self.layout.as_ref().expect("prepared").pitch;
         sparks.draw(&mut self.light, w, h, pitch, &self.soot);
         self.expose(frame);
@@ -174,6 +173,7 @@ impl Renderer {
         };
         self.layout = Some(Layout {
             key,
+            fine,
             sharp,
             soft,
             glow: GLOW.map(|(width, _)| box_radius(width / sim.h)),
@@ -251,28 +251,6 @@ impl Renderer {
         }
     }
 
-    /// Where the wood or the bed fills a pixel, the flames behind it do not show, and
-    /// only their glow lies over it.
-    fn clear_solids(&mut self, nx: usize, hearth: &[Surface], w: usize, h: usize) {
-        let layout = self.layout.as_ref().expect("prepared");
-        let [r, g, b, cover, ..] = &mut self.light;
-        for (p, s) in hearth.iter().enumerate().filter(|(_, s)| s.gas < 1.0) {
-            let (x, y) = (p % w, p / w);
-            let mut glow = [0.0f32; 3];
-            for &(j, wy) in layout.soft[1].taps(h - 1 - y) {
-                for &(i, wx) in layout.soft[0].taps(x) {
-                    for (sum, field) in glow.iter_mut().zip(&self.glow) {
-                        *sum += wy * wx * field[j * nx + i];
-                    }
-                }
-            }
-            for (light, glow) in [&mut *r, &mut *g, &mut *b].into_iter().zip(glow) {
-                light[p] = s.gas * light[p] + (1.0 - s.gas) * glow.max(0.0);
-            }
-            cover[p] *= s.gas;
-        }
-    }
-
     /// Bright flame scatters in the air and the eye: a soft glow around it. The glow
     /// is smooth, so the simulation grid carries it as well as the frame would. The
     /// fire light that reaches the hearth is the flames' brightness, spread wider.
@@ -313,15 +291,24 @@ impl Renderer {
 
     /// Puts the hearth behind the flames: each surface reflects the fire light and the
     /// embers' light that reach it and glows by its own heat, and the flames hide it
-    /// by their cover.
-    fn light_hearth(&mut self, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
+    /// by their cover. In finer pixels, the flames do not show where the wood or the
+    /// bed fills a pixel, and only their glow lies over it.
+    fn light_hearth(&mut self, nx: usize, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
         let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
-        let [across, down] = self.layout.as_ref().expect("prepared").pitch;
+        let layout = self.layout.as_ref().expect("prepared");
+        let [across, down] = layout.pitch;
         let [r, g, b, cover, near, far] = &mut self.light;
         // Row by row, so no pixel divides its index by the width.
         for (y, row) in hearth.chunks_exact(w).enumerate() {
             for (x, s) in row.iter().enumerate() {
                 let p = y * w + x;
+                if layout.fine && s.gas < 1.0 {
+                    let glow = layout.soft_at(&self.glow, nx, x, h - 1 - y);
+                    for (light, glow) in [&mut *r, &mut *g, &mut *b].into_iter().zip(glow) {
+                        light[p] = s.gas * light[p] + (1.0 - s.gas) * glow.max(0.0);
+                    }
+                    cover[p] *= s.gas;
+                }
                 let n = s.normal;
                 // The near light's gradient, per meter, points to where it comes from.
                 let at = |x: usize, y: usize| near[y * w + x];
@@ -374,6 +361,22 @@ impl Renderer {
                 *pixel = rgb.map(|c| (tone(c + INSET * (luma - c)) + dither).min(255.0) as u8);
             }
         }
+    }
+}
+
+impl Layout {
+    /// The three `fields` of the simulation at the frame's pixel in column `x` and row
+    /// `y` up from the floor, through the soft filters.
+    fn soft_at(&self, fields: &[Vec<f32>; 3], nx: usize, x: usize, y: usize) -> [f32; 3] {
+        let mut sum = [0.0; 3];
+        for &(j, wy) in self.soft[1].taps(y) {
+            for &(i, wx) in self.soft[0].taps(x) {
+                for (sum, field) in sum.iter_mut().zip(fields) {
+                    *sum += wy * wx * field[j * nx + i];
+                }
+            }
+        }
+        sum
     }
 }
 
