@@ -1,0 +1,526 @@
+// TTFP in the browser: a fireplace that fills the window, simulated and lit on the GPU.
+// This file starts the GPU, paces the fire to the display, takes the keys and touches,
+// and keeps the frame rate on slower hardware by easing the resolution down.
+
+import { Fire } from './fire';
+import { Kernels } from './grid';
+import { type Params, defaults } from './life';
+import { Renderer, type PassDescriptors } from './render';
+import { type Key, seedOf } from './rng';
+import { sootTable } from './spectrum';
+import { LABELS, type Label, Timing } from './timing';
+
+/** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
+const MOST_STEPS = 3;
+/** Render scales and grid rows the governor steps through, best first. */
+const LEVELS: { scale: number; rows: number }[] = [
+  { scale: 1, rows: 384 },
+  { scale: 0.85, rows: 384 },
+  { scale: 0.75, rows: 320 },
+  { scale: 0.75, rows: 256 },
+  { scale: 0.6, rows: 256 },
+  { scale: 0.6, rows: 192 },
+  { scale: 0.5, rows: 128 },
+];
+const STORE = 'ttfp-web';
+const KNOBS = ['intensity', 'spread', 'draft', 'chimney', 'sparks'] as const;
+type Knob = (typeof KNOBS)[number];
+
+const query = new URLSearchParams(location.search);
+const canvas = document.querySelector('canvas') as HTMLCanvasElement;
+const hint = document.getElementById('hint') as HTMLDivElement;
+const panel = document.getElementById('panel') as HTMLFormElement;
+
+interface Stored {
+  params?: Partial<Params>;
+  level?: number;
+}
+
+function load(): Stored {
+  try {
+    return JSON.parse(localStorage.getItem(STORE) ?? '{}') as Stored;
+  } catch {
+    return {};
+  }
+}
+
+function save(s: Stored): void {
+  try {
+    localStorage.setItem(STORE, JSON.stringify(s));
+  } catch {
+    // Private windows may refuse storage. The fire burns the same.
+  }
+}
+
+function fail(why: string): void {
+  const m = document.getElementById('message') as HTMLDivElement;
+  m.hidden = false;
+  const detail = m.querySelector('.why');
+  if (detail) detail.textContent = why;
+  canvas.hidden = true;
+}
+
+const clamp01 = (x: number): number => Math.min(Math.max(x, 0), 1);
+const tenth = (x: number): number => Math.round(x * 10) / 10;
+
+function randomSeed(): Key {
+  const a = new Uint32Array(2);
+  crypto.getRandomValues(a);
+  return [a[0], a[1]];
+}
+
+async function start(): Promise<void> {
+  if (!('gpu' in navigator)) {
+    fail('This browser has no WebGPU.');
+    return;
+  }
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) {
+    fail('WebGPU found no graphics adapter.');
+    return;
+  }
+  const timed = adapter.features.has('timestamp-query') && (query.has('timing') || __DEV__);
+  const device = await adapter.requestDevice({
+    requiredFeatures: timed ? ['timestamp-query'] : [],
+    requiredLimits: {
+      maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
+      maxBufferSize: adapter.limits.maxBufferSize,
+    },
+  });
+  const stored = load();
+  const params: Params = { ...defaults(), ...stored.params };
+  for (const k of KNOBS) {
+    const q = query.get(k);
+    if (q !== null && Number.isFinite(Number(q))) params[k] = clamp01(Number(q));
+  }
+  let level = Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1);
+  const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
+  const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
+  const governed = pinnedRows === undefined && pinnedScale === undefined && !query.has('still');
+  // A cap on the GPU's milliseconds per frame, below what the display's rate allows,
+  // to keep a laptop cool: the quality steps down until the fire fits it.
+  const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
+  const rowsNow = (): number => pinnedRows ?? LEVELS[level].rows;
+  const scaleNow = (): number => pinnedScale ?? LEVELS[level].scale;
+
+  const format = navigator.gpu.getPreferredCanvasFormat();
+  const context = canvas.getContext('webgpu') as GPUCanvasContext;
+  context.configure({ device, format, alphaMode: 'opaque' });
+  const kernels = new Kernels(device);
+  const timing = timed ? new Timing(device) : undefined;
+
+  // Pass descriptors made once, so a frame allocates nothing for them.
+  const compute = new Map<Label, GPUComputePassDescriptor>();
+  const renders = new Map<Label, GPURenderPassDescriptor & { colorAttachments: GPURenderPassColorAttachment[] }>();
+  for (const l of LABELS) {
+    compute.set(l, { label: l });
+    renders.set(l, { label: l, colorAttachments: [{ view: undefined as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+  }
+  const passes: PassDescriptors = {
+    compute(label) {
+      const d = compute.get(label) as GPUComputePassDescriptor;
+      d.timestampWrites = timing?.pass(label);
+      return d;
+    },
+    render(label, view, loadOp) {
+      const d = renders.get(label) as GPURenderPassDescriptor & { colorAttachments: GPURenderPassColorAttachment[] };
+      d.colorAttachments[0].view = view;
+      d.colorAttachments[0].loadOp = loadOp;
+      d.timestampWrites = timing?.pass(label);
+      return d;
+    },
+  };
+  const stepPasses = (encoder: GPUCommandEncoder, label: Label): GPUComputePassEncoder => encoder.beginComputePass(passes.compute(label));
+
+  const size = (): [number, number] => {
+    const dpr = window.devicePixelRatio || 1;
+    const s = scaleNow();
+    const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
+    const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
+    return [Math.min(w, 7680), Math.min(h, 4320)];
+  };
+  let [w, h] = size();
+  canvas.width = w;
+  canvas.height = h;
+  const renderer = new Renderer(device, format, (s) => fire.sceneBuffer(s));
+  renderer.resize(w, h);
+  let seed: Key = query.has('seed') ? seedOf(Number(query.get('seed'))) : randomSeed();
+  let fire!: Fire;
+  const light = (): void => {
+    fire?.destroy();
+    fire = new Fire(kernels, seed, w, h, rowsNow(), params);
+    fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
+    fire.onGrid = (grid) => renderer.setGrid(grid);
+    fire.onStep = (encoder) => renderer.step(encoder, passes);
+    renderer.setGrid(fire.front);
+    renderer.setScene(fire.scene, false);
+    renderer.bindSparks(fire.sparkBuffer);
+  };
+  light();
+
+  let lost = false;
+  device.lost.then((info) => {
+    lost = true;
+    console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
+    if (info.reason === 'destroyed' || query.has('still')) return;
+    // Start again one level lower, so a device that could not keep up gets a lighter load.
+    save({ ...load(), level: Math.min(level + 1, LEVELS.length - 1) });
+    location.reload();
+  });
+
+  // ---- The keys of the terminal version, and a small panel for touch ----
+  let hintTimer = 0;
+  const show = (text: string): void => {
+    hint.textContent = text;
+    hint.classList.add('on');
+    clearTimeout(hintTimer);
+    hintTimer = window.setTimeout(() => hint.classList.remove('on'), 2000);
+  };
+  const remember = (): void => save({ ...load(), params: { intensity: params.intensity, spread: params.spread, draft: params.draft, chimney: params.chimney, sparks: params.sparks } });
+  const change = (k: Knob, up: boolean): void => {
+    params[k] = clamp01(tenth(params[k] + (up ? 0.1 : -0.1)));
+    remember();
+    syncPanel();
+    show(`${k} ${params[k].toFixed(1)}`);
+  };
+  const relight = (): void => {
+    seed = randomSeed();
+    const draw = (lo: number): number => tenth(lo + Math.floor(Math.random() * (11 - lo * 10)) / 10);
+    params.intensity = draw(0.2);
+    params.draft = draw(0);
+    params.chimney = draw(0);
+    params.sparks = draw(0);
+    syncPanel();
+    light();
+  };
+  const togglePanel = (open = panel.hidden || !panel.classList.contains('on')): void => {
+    if (open) {
+      panel.hidden = false;
+      // A layout first, so the panel fades in rather than appearing.
+      void panel.offsetWidth;
+      panel.classList.add('on');
+    } else {
+      panel.classList.remove('on');
+    }
+  };
+  panel.addEventListener('transitionend', () => {
+    if (!panel.classList.contains('on')) panel.hidden = true;
+  });
+  const syncPanel = (): void => {
+    for (const k of KNOBS) {
+      const input = panel.elements.namedItem(k) as HTMLInputElement | null;
+      if (input) input.value = String(params[k]);
+    }
+  };
+  panel.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    if ((KNOBS as readonly string[]).includes(t.name)) {
+      params[t.name as Knob] = clamp01(Number(t.value));
+      remember();
+    }
+  });
+  panel.addEventListener('submit', (e) => {
+    e.preventDefault();
+    relight();
+  });
+  syncPanel();
+  const keys: Record<string, [Knob, boolean]> = {
+    ArrowUp: ['intensity', true],
+    ArrowDown: ['intensity', false],
+    W: ['spread', true],
+    w: ['spread', false],
+    ArrowRight: ['draft', true],
+    ArrowLeft: ['draft', false],
+    C: ['chimney', true],
+    c: ['chimney', false],
+    S: ['sparks', true],
+    s: ['sparks', false],
+  };
+  window.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const k = keys[e.key];
+    if (k && !(e.target instanceof HTMLInputElement)) {
+      e.preventDefault();
+      change(k[0], k[1]);
+    } else if (e.key === 'r' || e.key === 'R') {
+      relight();
+    } else if (e.key === '?' || e.key === 'h' || e.key === 'H') {
+      togglePanel();
+    } else if (e.key === 'Escape') {
+      togglePanel(false);
+    }
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    if (e.pointerType !== 'mouse') togglePanel();
+  });
+  canvas.addEventListener('dblclick', () => togglePanel());
+
+  // ---- Pacing ----
+  let last = performance.now();
+  let pendingSize: [number, number] | undefined;
+  let resizeAt = 0;
+  const observer = new ResizeObserver(() => {
+    pendingSize = size();
+    resizeAt = performance.now() + 100;
+  });
+  observer.observe(canvas);
+  document.addEventListener('visibilitychange', () => {
+    last = performance.now();
+  });
+
+  const apply = (nw: number, nh: number, rows: number): void => {
+    if (nw !== w || nh !== h) {
+      w = nw;
+      h = nh;
+      canvas.width = w;
+      canvas.height = h;
+      renderer.resize(w, h);
+    }
+    fire.resize(w, h, rows);
+  };
+
+  // The governor: each second, the frame rate the display could give against what the
+  // fire gave. A level down when it falls short, a level up after it has kept up long.
+  let window0 = performance.now();
+  let frames = 0;
+  let shortest = Infinity;
+  let calm = 0;
+  let lastFrame = performance.now();
+  const govern = (now: number): void => {
+    frames++;
+    shortest = Math.min(shortest, now - lastFrame);
+    lastFrame = now;
+    if (now - window0 < 1000) return;
+    const rate = (frames * 1000) / (now - window0);
+    const display = 1000 / Math.max(shortest, 4);
+    frames = 0;
+    shortest = Infinity;
+    window0 = now;
+    if (!governed || fire.age < 1) return;
+    const gpu = timing?.recent();
+    const allowed = budget ?? 0.85 * (1000 / display);
+    const behind = rate < 0.9 * display || (gpu !== undefined && gpu > allowed);
+    if (behind && level < LEVELS.length - 1) {
+      level++;
+      calm = 0;
+    } else if (!behind && level > 0 && ++calm > 20 && (gpu === undefined || gpu < 0.5 * allowed)) {
+      level--;
+      calm = 0;
+    } else {
+      return;
+    }
+    save({ ...load(), level });
+    const [nw, nh] = size();
+    apply(nw, nh, rowsNow());
+  };
+
+  let reportAt = performance.now() + 1000;
+  let running = !query.has('still');
+
+  const frame = (now: number): void => {
+    if (lost) return;
+    const dt = Math.min((now - last) / 1000, 0.25);
+    last = now;
+    if (pendingSize && now >= resizeAt) {
+      const [nw, nh] = pendingSize;
+      pendingSize = undefined;
+      if (nw !== w || nh !== h) apply(nw, nh, rowsNow());
+    }
+    if (running) fire.advance(dt, params, stepPasses, MOST_STEPS);
+    draw();
+    if (timing && now > reportAt) {
+      reportAt = now + 1000;
+      timing.report();
+    }
+    govern(now);
+    if (running) requestAnimationFrame(frame);
+  };
+
+  const draw = (target?: GPUTextureView): void => {
+    // At a display as fast as the solver each frame shows its own step. Faster displays
+    // blend toward the next.
+    renderer.update(fire.alpha, fire.fading, fire.unrest, fire.reach(), fire.steps / 60);
+    if (fire.fading === undefined) renderer.faded();
+    const encoder = device.createCommandEncoder();
+    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
+    const read = timing?.finish(encoder);
+    device.queue.submit([encoder.finish()]);
+    read?.();
+  };
+
+  requestAnimationFrame(frame);
+
+  // ---- Hooks for the headless capture and benchmark in tools/ ----
+  const hooks = {
+    ready: true,
+    adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, description: adapter.info.description } : {},
+    get size() {
+      return { w, h, grid: [fire.front.nx, fire.front.ny], slices: fire.slices, level, diffuse: fire.front.diffusePasses, bytes: fire.front.bytes + fire.sides.bytes };
+    },
+    stop(): void {
+      running = false;
+    },
+    set(p: Partial<Params>): void {
+      Object.assign(params, p);
+    },
+    relight(n: number): void {
+      seed = seedOf(n);
+      light();
+    },
+    /** The front view's whole buffer and where each field lies, for measuring the fire. */
+    async readFront(): Promise<{ f: Float32Array; at: Record<string, number>; nx: number; ny: number; h: number }> {
+      const g = fire.front;
+      const buf = device.createBuffer({ size: g.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(g.buffer, 0, buf, 0, g.bytes);
+      device.queue.submit([encoder.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      const f = new Float32Array(buf.getMappedRange().slice(0));
+      buf.unmap();
+      buf.destroy();
+      return { f, at: g.at, nx: g.nx, ny: g.ny, h: g.h };
+    },
+    /**
+     * The flame's height above the bed over `seconds`, as the terminal's dump measures it:
+     * in each column the highest cell whose light after exposure reaches a dim red, on
+     * the quarter of the columns in sight where it stands tallest on average.
+     */
+    async flameTop(seconds: number, every = 0.1): Promise<{ mean: number; half: number; tenth: number }> {
+      const table = sootTable();
+      const lum = (t: number): number => {
+        const x = Math.min(Math.max((t * 2047) / 2600, 0), 2046);
+        const i = Math.floor(x);
+        const a = 0.2126 * table[4 * i] + 0.7152 * table[4 * i + 1] + 0.0722 * table[4 * i + 2];
+        const b = 0.2126 * table[4 * i + 4] + 0.7152 * table[4 * i + 5] + 0.0722 * table[4 * i + 6];
+        return a + (b - a) * (x - i);
+      };
+      const rows: number[][] = [];
+      for (let s = 0; s < seconds; s += every) {
+        await hooks.run(every);
+        const { f, at, nx, ny, h: cell } = await hooks.readFront();
+        const half = (0.5 * w * (0.8 / h)) / cell;
+        const tops: number[] = [];
+        for (let i = Math.ceil(0.5 * nx - half); i < Math.floor(0.5 * nx + half); i++) {
+          let top = 0;
+          for (let j = ny - 1; j >= 0; j--) {
+            const k = j * nx + i;
+            const light = 4 * (1 - Math.exp(-20 * f[at.soot + k])) * lum(300 + f[at.heat + k]);
+            if (light >= 0.05) {
+              top = Math.max((j + 0.5) * cell - 0.095, 0);
+              break;
+            }
+          }
+          tops.push(top);
+        }
+        rows.push(tops);
+      }
+      const cols = rows[0].length;
+      const meanTop = (i: number): number => rows.reduce((a, r) => a + r[i], 0);
+      const axes = Array.from({ length: cols }, (_, i) => i).sort((a, b) => meanTop(b) - meanTop(a)).slice(0, Math.ceil(cols / 4));
+      const tops = rows.flatMap((r) => axes.map((i) => r[i])).sort((a, b) => a - b);
+      const reached = (share: number): number => tops[Math.floor((1 - share) * (tops.length - 1))];
+      return { mean: tops.reduce((a, b) => a + b, 0) / tops.length, half: reached(0.5), tenth: reached(0.1) };
+    },
+    grid(rows: number): void {
+      fire.resize(w, h, rows);
+    },
+    /** Steps the fire `seconds` without the clock, waiting on the GPU now and then. */
+    async run(seconds: number): Promise<void> {
+      const n = Math.round(seconds * 60);
+      for (let i = 0; i < n; i++) {
+        fire.advance(1 / 60, params, stepPasses, 1);
+        if (i % 30 === 29) await device.queue.onSubmittedWorkDone();
+      }
+      await device.queue.onSubmittedWorkDone();
+    },
+    /** The current frame as RGBA bytes, rendered into a texture of its own. */
+    async capture(alpha = 1): Promise<Uint8Array> {
+      const texture = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
+      const bpr = Math.ceil((4 * w) / 256) * 256;
+      const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      renderer.update(alpha, fire.fading, fire.unrest, fire.reach(), fire.steps / 60);
+      const encoder = device.createCommandEncoder();
+      renderer.frame(encoder, texture.createView(), passes);
+      encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
+      device.queue.submit([encoder.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      const src = new Uint8Array(buf.getMappedRange());
+      const out = new Uint8Array(4 * w * h);
+      const bgra = format === 'bgra8unorm';
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const s = y * bpr + 4 * x;
+          const d = 4 * (y * w + x);
+          out[d] = src[s + (bgra ? 2 : 0)];
+          out[d + 1] = src[s + 1];
+          out[d + 2] = src[s + (bgra ? 0 : 2)];
+          out[d + 3] = 255;
+        }
+      }
+      buf.unmap();
+      buf.destroy();
+      texture.destroy();
+      return out;
+    },
+    /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
+    async bench(seconds: number): Promise<unknown> {
+      running = false;
+      await device.queue.onSubmittedWorkDone();
+      timing?.report();
+      const frameGpu: number[] = [];
+      const passesSum: Record<string, number> = {};
+      let windows = 0;
+      const cpu: number[] = [];
+      const intervals: number[] = [];
+      const t0 = performance.now();
+      let prev = t0;
+      let steps = 0;
+      const collect = (): void => {
+        const r = timing?.report();
+        if (!r) return;
+        windows++;
+        frameGpu.push(...r.all);
+        for (const [k, v] of Object.entries(r.passes)) passesSum[k] = (passesSum[k] ?? 0) + v;
+      };
+      await new Promise<void>((done) => {
+        const tick = (now: number): void => {
+          intervals.push(now - prev);
+          prev = now;
+          const c0 = performance.now();
+          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, stepPasses, MOST_STEPS);
+          last = now;
+          draw();
+          cpu.push(performance.now() - c0);
+          if (now > reportAt) {
+            reportAt = now + 1000;
+            collect();
+          }
+          if (now - t0 < seconds * 1000) requestAnimationFrame(tick);
+          else done();
+        };
+        last = performance.now();
+        requestAnimationFrame(tick);
+      });
+      await device.queue.onSubmittedWorkDone();
+      await new Promise((r) => setTimeout(r, 200));
+      collect();
+      const stats = (xs: number[]): { mean: number; p50: number; p99: number; max: number } | undefined => {
+        if (!xs.length) return undefined;
+        const s2 = xs.slice().sort((a, b) => a - b);
+        return { mean: s2.reduce((a, b) => a + b, 0) / s2.length, p50: s2[Math.floor(0.5 * s2.length)], p99: s2[Math.floor(0.99 * (s2.length - 1))], max: s2[s2.length - 1] };
+      };
+      intervals.shift();
+      const passMeans: Record<string, number> = {};
+      for (const [k, v] of Object.entries(passesSum)) passMeans[k] = v / Math.max(windows, 1);
+      return { seconds, frames: cpu.length, steps, gpuFramesTimed: frameGpu.length, cpuMs: stats(cpu), intervalMs: stats(intervals), gpuMs: stats(frameGpu), passes: passMeans };
+    },
+  };
+  (window as unknown as { ttfp: typeof hooks }).ttfp = hooks;
+}
+
+declare const __DEV__: boolean;
+
+start().catch((e: unknown) => {
+  console.error(e);
+  fail(e instanceof Error ? e.message : String(e));
+});

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#000000">
+<title>TTFP</title>
+<style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+[hidden] { display: none !important; }
+canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
+#hint { position: fixed; left: 0; right: 0; bottom: 6vh; text-align: center; opacity: 0; transition: opacity .5s; pointer-events: none; text-shadow: 0 0 6px #000; }
+#hint.on { opacity: .85; transition: opacity .15s; }
+#panel { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(20rem, 86vw); padding: 1.2rem 1.4rem 1rem; box-sizing: border-box; background: rgba(14, 7, 4, .82); border: .55rem solid #4a2416; border-radius: .3rem; box-shadow: inset 0 0 0 1px #7a3c22, 0 0 2rem #000; opacity: 0; transition: opacity .6s; }
+#panel.on { opacity: 1; transition: opacity .2s; }
+#panel label { display: grid; grid-template-columns: 5.5rem 1fr; align-items: center; margin: .35rem 0; }
+#panel input[type=range] { width: 100%; accent-color: #d9762b; }
+#panel button { margin-top: .8rem; width: 100%; padding: .45rem; background: #3a1c10; border: 1px solid #7a3c22; border-radius: .2rem; cursor: pointer; }
+#panel p { margin: .7rem 0 0; font-size: 12px; opacity: .6; }
+#message { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 2rem; }
+#message h1 { font-size: 1.3rem; font-weight: 500; margin: 0 0 .6rem; }
+#message p { margin: .2rem 0; opacity: .75; }
+</style>
+</head>
+<body>
+<canvas></canvas>
+<div id="hint"></div>
+<form id="panel" hidden>
+<label>Intensity <input type="range" name="intensity" min="0" max="1" step="0.05"></label>
+<label>Spread <input type="range" name="spread" min="0" max="1" step="0.05"></label>
+<label>Draft <input type="range" name="draft" min="0" max="1" step="0.05"></label>
+<label>Chimney <input type="range" name="chimney" min="0" max="1" step="0.05"></label>
+<label>Sparks <input type="range" name="sparks" min="0" max="1" step="0.05"></label>
+<button>Light a fresh fire</button>
+<p>Keys: arrows, w W, c C, s S, r for a fresh fire, ? for this panel.</p>
+</form>
+<div id="message" hidden>
+<h1>This fireplace needs WebGPU</h1>
+<p class="why"></p>
+<p>It burns in a current Chrome or Edge on Windows, macOS, ChromeOS and Android, and on Linux from Chrome 144, in Safari 26 or newer on macOS, iOS and iPadOS, and in Firefox 141 or newer on Windows.</p>
+</div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>

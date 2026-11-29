@@ -1,0 +1,487 @@
+// The light, as src/fire/render.rs, at the canvas's own pixels: the flames' light and
+// cover at the simulation's resolution after each step, the fire light that reaches
+// the hearth, and each frame the hearth, the flames, the sparks, the eye's glow and the
+// tone curve.
+
+import noiseWgsl from './gpu/noise.wgsl';
+import sceneWgsl from './gpu/scene.wgsl';
+import lightWgsl from './gpu/light.wgsl';
+import emitWgsl from './gpu/emit.wgsl';
+import pyramidWgsl from './gpu/pyramid.wgsl';
+import frameWgsl from './gpu/frame.wgsl';
+import compositeWgsl from './gpu/composite.wgsl';
+import surfacesWgsl from './gpu/surfaces.wgsl';
+import toneWgsl from './gpu/tone.wgsl';
+import { DT, type Grid } from './grid';
+import { noise } from './rng';
+import type { Scene } from './scene';
+import { flameFront, sootTable, tint } from './spectrum';
+import type { Label } from './timing';
+
+const NEAR = 0.03;
+const FAR = [0.14, 0.35, 0.8];
+const GLOW_NEAR = 0.01;
+const GLOW_WIDE = 0.045;
+/** Of the eye's glow around bright light: the shares of the near and the wide glow. */
+const GLOW_SHARE: [number, number] = [0.1, 0.03];
+const EXPOSURE = 2.5;
+const INSET = 0.08;
+const BREATH_LIFE = 6;
+const SPARK_LIGHT = 4;
+const SPARK_PITCH = 0.01;
+const AFTERGLOW = 0.006;
+const TRAIL = 2;
+const VIEW_FLOATS = 36;
+
+const HDR: GPUTextureFormat = 'rgba16float';
+const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
+
+/** The pass a stage of a frame runs in, so each can be timed. */
+export interface PassDescriptors {
+  compute(label: Label): GPUComputePassDescriptor;
+  render(label: Label, view: GPUTextureView, load: GPULoadOp): GPURenderPassDescriptor;
+}
+
+interface Blur {
+  level: number;
+  sigma: number;
+  out: GPUTexture;
+  groups: [GPUBindGroup, GPUBindGroup];
+  size: [number, number];
+}
+
+const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, usage: number): GPUTexture =>
+  device.createTexture({ size: [Math.max(w, 1), Math.max(h, 1)], format, usage });
+
+export class Renderer {
+  private readonly view = new Float32Array(VIEW_FLOATS);
+  private readonly viewU = new Uint32Array(this.view.buffer);
+  private readonly viewI = new Int32Array(this.view.buffer);
+  private readonly viewBuf: GPUBuffer;
+  private readonly toneBuf: GPUBuffer;
+  private readonly soot: GPUBuffer;
+  private readonly linear: GPUSampler;
+  private readonly pipes: {
+    emit: GPUComputePipeline;
+    luminance: GPUComputePipeline;
+    halve: GPUComputePipeline;
+    blur: GPUComputePipeline;
+    blend: GPUComputePipeline;
+    embers: GPUComputePipeline;
+    surfaces: GPURenderPipeline;
+    composite: GPURenderPipeline;
+    streak: GPURenderPipeline;
+    tone: GPURenderPipeline;
+  };
+  // At the simulation's resolution.
+  private grid!: Grid;
+  private flames: GPUTexture[] = [];
+  private flameMix!: GPUTexture;
+  private emitGroups: GPUBindGroup[] = [];
+  private blendGroups: GPUBindGroup[] = [];
+  private pyramid: GPUTexture[] = [];
+  private pyramidGroups: GPUBindGroup[] = [];
+  private lights: Blur[] = [];
+  private cur = 0;
+  // At the canvas's resolution.
+  w = 0;
+  h = 0;
+  private hdr!: GPUTexture;
+  private hdrView!: GPUTextureView;
+  private embers!: GPUBuffer;
+  private surfaces: GPUTexture[] = [];
+  private old: GPUTexture[] | undefined;
+  private bloom: GPUTexture[] = [];
+  private bloomGroups: GPUBindGroup[] = [];
+  private glows: Blur[] = [];
+  private compositeGroup!: GPUBindGroup;
+  private streakGroup!: GPUBindGroup;
+  private toneGroup!: GPUBindGroup;
+  private scene!: Scene;
+  private sceneBuf!: GPUBuffer;
+  private whole = 0;
+
+  constructor(private readonly device: GPUDevice, format: GPUTextureFormat, private readonly sceneBuffer: (s: Scene) => GPUBuffer) {
+    this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.toneBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.toneBuf, 0, new Float32Array([GLOW_SHARE[0], GLOW_SHARE[1], EXPOSURE, INSET]));
+    const table = sootTable();
+    this.soot = device.createBuffer({ size: table.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.soot, 0, table);
+    this.view.set([...flameFront(), 0], 24);
+    this.view.set([...tint(table), 0], 28);
+    this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+
+    const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
+    const light = module(noiseWgsl + lightWgsl + emitWgsl);
+    const pyramid = module(pyramidWgsl);
+    const frame = module(noiseWgsl + lightWgsl + frameWgsl);
+    const composite = module(lightWgsl + compositeWgsl);
+    const surfaces = module(noiseWgsl + sceneWgsl + surfacesWgsl);
+    const tone = module(toneWgsl);
+    const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipeline =>
+      device.createComputePipeline({ layout: 'auto', compute: { module: m, entryPoint } });
+    const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
+    this.pipes = {
+      emit: compute(light, 'emit'),
+      luminance: compute(pyramid, 'luminance'),
+      halve: compute(pyramid, 'halve'),
+      blur: compute(pyramid, 'blur'),
+      blend: compute(frame, 'blend'),
+      embers: compute(frame, 'embers'),
+      surfaces: device.createRenderPipeline({
+        layout: 'auto',
+        vertex: { module: surfaces, entryPoint: 'full' },
+        fragment: { module: surfaces, entryPoint: 'surfaces', targets: SURFACE_FORMATS.map((format) => ({ format })) },
+      }),
+      composite: device.createRenderPipeline({
+        layout: 'auto',
+        vertex: { module: composite, entryPoint: 'full' },
+        fragment: { module: composite, entryPoint: 'composite', targets: [{ format: HDR }] },
+      }),
+      streak: device.createRenderPipeline({
+        layout: 'auto',
+        vertex: { module: composite, entryPoint: 'streak_vs' },
+        fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: HDR, blend: add }] },
+        primitive: { topology: 'triangle-strip' },
+      }),
+      tone: device.createRenderPipeline({
+        layout: 'auto',
+        vertex: { module: tone, entryPoint: 'full' },
+        fragment: { module: tone, entryPoint: 'tone', targets: [{ format }] },
+      }),
+    };
+  }
+
+  private blur(src: GPUTexture, level: number, sigma: number, w: number, h: number): Blur {
+    const d = this.device;
+    const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
+    const tmp = tex(d, w, h, 'rgba16float', usage);
+    const out = tex(d, w, h, 'rgba16float', usage);
+    const uniform = (horizontal: number): GPUBuffer => {
+      const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const data = new ArrayBuffer(16);
+      new Float32Array(data)[0] = sigma;
+      new Uint32Array(data).set([horizontal, w, h], 1);
+      d.queue.writeBuffer(b, 0, data);
+      return b;
+    };
+    const group = (u: GPUBuffer, a: GPUTexture, b: GPUTexture): GPUBindGroup =>
+      d.createBindGroup({
+        layout: this.pipes.blur.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: u } },
+          { binding: 1, resource: a.createView() },
+          { binding: 2, resource: b.createView() },
+        ],
+      });
+    return { level, sigma, out, groups: [group(uniform(1), src, tmp), group(uniform(0), tmp, out)], size: [w, h] };
+  }
+
+  /** A pyramid of halvings from `base`: the first by `first`, the rest by `halve`. */
+  private halvings(base: GPUTexture, w: number, h: number, levels: number, first: GPUComputePipeline): [GPUTexture[], GPUBindGroup[], GPUBuffer[]] {
+    const d = this.device;
+    const textures: GPUTexture[] = [];
+    const groups: GPUBindGroup[] = [];
+    const uniforms: GPUBuffer[] = [];
+    let src = base;
+    for (let l = 1; l <= levels; l++) {
+      const lw = Math.max(Math.floor(w / 2 ** l), 1);
+      const lh = Math.max(Math.floor(h / 2 ** l), 1);
+      const t = tex(d, lw, lh, 'rgba16float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
+      const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      d.queue.writeBuffer(u, 0, new Uint32Array([0, 0, lw, lh]));
+      uniforms.push(u);
+      const pipe = l === 1 ? first : this.pipes.halve;
+      groups.push(
+        d.createBindGroup({
+          layout: pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: u } },
+            { binding: 1, resource: src.createView() },
+            { binding: 2, resource: t.createView() },
+          ],
+        }),
+      );
+      textures.push(t);
+      src = t;
+    }
+    return [textures, groups, uniforms];
+  }
+
+  /** The textures at the simulation's resolution, for a front view of this grid. */
+  setGrid(grid: Grid): void {
+    const d = this.device;
+    for (const t of [...this.flames, ...this.pyramid, ...this.lights.map((l) => l.out)]) t.destroy();
+    this.flameMix?.destroy();
+    this.grid = grid;
+    const { nx, ny, h } = grid;
+    const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
+    this.flames = [tex(d, nx, ny, 'rgba16float', usage), tex(d, nx, ny, 'rgba16float', usage)];
+    this.flameMix = tex(d, nx, ny, 'rgba16float', usage);
+    this.emitGroups = this.flames.map((t) =>
+      d.createBindGroup({
+        layout: this.pipes.emit.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.viewBuf } },
+          { binding: 1, resource: { buffer: grid.buffer } },
+          { binding: 2, resource: { buffer: this.soot } },
+          { binding: 3, resource: t.createView() },
+        ],
+      }),
+    );
+    let levels = 0;
+    while (levels < 6 && (nx >> (levels + 1)) << (levels + 1) === nx && (ny >> (levels + 1)) << (levels + 1) === ny) levels++;
+    // Each light's Gaussian runs where it spans at least two and a half texels.
+    const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / (h * 2.5))), 1), levels);
+    const wanted = [NEAR, ...FAR].map(levelFor);
+    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], nx, ny, Math.max(...wanted), this.pipes.luminance);
+    this.pyramid = pyramid;
+    this.pyramidGroups = groups;
+    this.pyramidFirst = this.flames.map((f) =>
+      d.createBindGroup({
+        layout: this.pipes.luminance.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uniforms[0] } },
+          { binding: 1, resource: f.createView() },
+          { binding: 2, resource: pyramid[0].createView() },
+        ],
+      }),
+    );
+    this.lights = [NEAR, ...FAR].map((sigma, i) => {
+      const l = wanted[i];
+      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), nx >> l, ny >> l);
+    });
+    this.cur = 0;
+    this.write();
+    this.bindFrame();
+  }
+
+  /** The textures at the canvas's resolution. */
+  resize(w: number, h: number): void {
+    const d = this.device;
+    this.hdr?.destroy();
+    for (const t of [...this.bloom, ...this.glows.map((g) => g.out)]) t.destroy();
+    this.embers?.destroy();
+    this.w = w;
+    this.h = h;
+    this.hdr = tex(d, w, h, HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
+    this.hdrView = this.hdr.createView();
+    this.embers = d.createBuffer({ size: 4 * w, usage: GPUBufferUsage.STORAGE });
+    const pitch = 0.8 / h;
+    const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
+    const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
+    const [bloom, groups] = this.halvings(this.hdr, w, h, Math.max(...wanted), this.pipes.halve);
+    this.bloom = bloom;
+    this.bloomGroups = groups;
+    this.glows = [GLOW_NEAR, GLOW_WIDE].map((sigma, i) => {
+      const l = wanted[i];
+      return this.blur(bloom[l - 1], l, sigma / pitch / 2 ** l, Math.max(Math.floor(w / 2 ** l), 1), Math.max(Math.floor(h / 2 ** l), 1));
+    });
+  }
+
+  /** Draws the hearth of `scene` once, fading in from the one shown if `fade`. */
+  setScene(scene: Scene, fade: boolean): void {
+    const d = this.device;
+    if (this.old) for (const t of this.old) t.destroy();
+    this.old = fade && this.surfaces.length ? this.surfaces : undefined;
+    if (!fade) for (const t of this.surfaces) t.destroy();
+    this.scene = scene;
+    this.sceneBuf = this.sceneBuffer(scene);
+    this.surfaces = SURFACE_FORMATS.map((f) => tex(d, this.w, this.h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING));
+    const encoder = d.createCommandEncoder();
+    const pass = encoder.beginRenderPass({
+      colorAttachments: this.surfaces.map((t) => ({ view: t.createView(), loadOp: 'clear' as const, storeOp: 'store' as const })),
+    });
+    pass.setPipeline(this.pipes.surfaces);
+    pass.setBindGroup(0, d.createBindGroup({ layout: this.pipes.surfaces.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.sceneBuf } }] }));
+    pass.draw(3);
+    pass.end();
+    d.queue.submit([encoder.finish()]);
+    this.bindFrame();
+  }
+
+  /** Lets go of the hearth the picture faded from. */
+  faded(): void {
+    if (!this.old) return;
+    for (const t of this.old) t.destroy();
+    this.old = undefined;
+    this.bindFrame();
+  }
+
+  private bindFrame(): void {
+    if (!this.grid || !this.hdr || !this.surfaces.length) return;
+    const d = this.device;
+    const old = this.old ?? this.surfaces;
+    const views = (ts: GPUTexture[]): GPUTextureView[] => ts.map((t) => t.createView());
+    const [a, b, c] = views(this.surfaces);
+    const [oa, ob, oc] = views(old);
+    this.blendGroups = [0, 1].map((cur) =>
+      d.createBindGroup({
+        layout: this.pipes.blend.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.viewBuf } },
+          { binding: 1, resource: this.flames[1 - cur].createView() },
+          { binding: 2, resource: this.flames[cur].createView() },
+          { binding: 3, resource: this.flameMix.createView() },
+        ],
+      }),
+    );
+    this.emberGroup = d.createBindGroup({
+      layout: this.pipes.embers.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 4, resource: { buffer: this.embers } },
+      ],
+    });
+    this.compositeGroup = d.createBindGroup({
+      layout: this.pipes.composite.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 1, resource: { buffer: this.soot } },
+        { binding: 2, resource: { buffer: this.embers } },
+        { binding: 3, resource: this.flameMix.createView() },
+        { binding: 4, resource: this.lights[0].out.createView() },
+        { binding: 5, resource: this.lights[1].out.createView() },
+        { binding: 6, resource: this.lights[2].out.createView() },
+        { binding: 7, resource: this.lights[3].out.createView() },
+        { binding: 8, resource: this.linear },
+        { binding: 9, resource: a },
+        { binding: 10, resource: b },
+        { binding: 11, resource: c },
+        { binding: 12, resource: oa },
+        { binding: 13, resource: ob },
+        { binding: 14, resource: oc },
+      ],
+    });
+    this.toneGroup = d.createBindGroup({
+      layout: this.pipes.tone.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.toneBuf } },
+        { binding: 1, resource: this.hdrView },
+        { binding: 2, resource: this.glows[0].out.createView() },
+        { binding: 3, resource: this.glows[1].out.createView() },
+        { binding: 4, resource: this.linear },
+      ],
+    });
+  }
+
+  private emberGroup!: GPUBindGroup;
+
+  bindSparks(sparks: GPUBuffer): void {
+    this.streakGroup = this.device.createBindGroup({
+      layout: this.pipes.streak.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 1, resource: { buffer: this.soot } },
+        { binding: 15, resource: { buffer: sparks } },
+      ],
+    });
+  }
+
+  /** Fills the view uniform for the state of the fire now. */
+  update(alpha: number, fading: number | undefined, unrest: number, reach: number, t: number): void {
+    const v = this.view;
+    const u = this.viewU;
+    const i = this.viewI;
+    const g = this.grid;
+    const pitch = 0.8 / this.h;
+    u[0] = this.w;
+    u[1] = this.h;
+    u[2] = g.nx;
+    u[3] = g.ny;
+    v[4] = pitch;
+    v[5] = g.h;
+    v[6] = alpha;
+    v[7] = fading ?? 1;
+    v[8] = unrest;
+    v[9] = reach;
+    this.whole = noise(this.scene.breathKey, -17, t / (1.5 * BREATH_LIFE));
+    v[10] = this.whole;
+    const bt = t / BREATH_LIFE;
+    i[11] = Math.floor(bt);
+    v[12] = bt - Math.floor(bt);
+    u[13] = g.at.heat;
+    u[14] = g.at.soot;
+    u[15] = g.at.rel;
+    u[16] = g.at.burn;
+    u[17] = g.at.air;
+    u[18] = g.at.scalars;
+    const near = this.lights[0];
+    v[19] = g.h * 2 ** near.level;
+    v[20] = 1 / near.size[0];
+    v[21] = 1 / near.size[1];
+    const part = DT / 2;
+    const exposure = TRAIL * part;
+    const meanFade = (AFTERGLOW / exposure) * (1 - Math.exp(-exposure / AFTERGLOW));
+    v[22] = (SPARK_LIGHT * SPARK_PITCH) / pitch / (TRAIL * meanFade);
+    v[23] = Math.max(0.01 / pitch, 0.7);
+    u[32] = this.scene.breathKey[0];
+    u[33] = this.scene.breathKey[1];
+    this.write();
+  }
+
+  private write(): void {
+    this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
+  }
+
+  /** After each step: the light the flames give off and the fire light on the hearth. */
+  step(encoder: GPUCommandEncoder, passes: PassDescriptors): void {
+    const g = this.grid;
+    this.cur = 1 - this.cur;
+    const pass = encoder.beginComputePass(passes.compute('light'));
+    pass.setPipeline(this.pipes.emit);
+    pass.setBindGroup(0, this.emitGroups[this.cur]);
+    pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    // The pyramid starts from the newest light.
+    this.pyramidGroups[0] = this.pyramidFirst[this.cur];
+    this.runPyramid(pass, this.pyramidGroups, this.pyramid, this.lights);
+    pass.end();
+  }
+
+  private pyramidFirst: GPUBindGroup[] = [];
+
+  private runPyramid(pass: GPUComputePassEncoder, groups: GPUBindGroup[], levels: GPUTexture[], blurs: Blur[]): void {
+    groups.forEach((group, l) => {
+      pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : this.pipes.halve);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(Math.ceil(levels[l].width / 8), Math.ceil(levels[l].height / 8));
+    });
+    pass.setPipeline(this.pipes.blur);
+    for (const b of blurs) {
+      for (const group of b.groups) {
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(Math.ceil(b.size[0] / 8), Math.ceil(b.size[1] / 8));
+      }
+    }
+  }
+
+  /** One displayed frame into `target`. */
+  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: PassDescriptors): void {
+    const g = this.grid;
+    let pass = encoder.beginComputePass(passes.compute('frame'));
+    pass.setPipeline(this.pipes.blend);
+    pass.setBindGroup(0, this.blendGroups[this.cur]);
+    pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    pass.setPipeline(this.pipes.embers);
+    pass.setBindGroup(0, this.emberGroup);
+    pass.dispatchWorkgroups(Math.ceil(this.w / 64));
+    pass.end();
+    const rp = encoder.beginRenderPass(passes.render('composite', this.hdrView, 'clear'));
+    rp.setPipeline(this.pipes.composite);
+    rp.setBindGroup(0, this.compositeGroup);
+    rp.draw(3);
+    rp.setPipeline(this.pipes.streak);
+    rp.setBindGroup(0, this.streakGroup);
+    rp.draw(4, 256 * TRAIL);
+    rp.end();
+    pass = encoder.beginComputePass(passes.compute('bloom'));
+    this.runPyramid(pass, this.bloomGroups, this.bloom, this.glows);
+    pass.end();
+    const tp = encoder.beginRenderPass(passes.render('tone', target, 'clear'));
+    tp.setPipeline(this.pipes.tone);
+    tp.setBindGroup(0, this.toneGroup);
+    tp.draw(3);
+    tp.end();
+  }
+}
