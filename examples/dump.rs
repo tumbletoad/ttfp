@@ -29,15 +29,15 @@ Options:
   --warmup S       seconds the fire burns before the first frame; a fire opens
                    over its first 8 s, so 0 shows the opening  [default: 10]
   --seed N         seed of the fire  [default: 1]
-  --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
+  --intensity P    how much fuel burns, a whole percent from 0 to 100, as ttfp
+                   takes it: 1 is 1%, and 1.0, as older versions took it, is
+                   100%  [default: 60]
   --spread X       how wide the fire is, 0 to 1  [default: 1]
   --then-spread X  change the spread to X after the warmup, to watch the fire
                    grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
-  --gas A,B,C,D    wood gas, litres a second per meter of bed, of a compact
-                   bed at intensity 0 and 1, then of a wide one
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
                    top to bottom, instead of one file per frame
@@ -45,7 +45,7 @@ Options:
   -h, --help       show this help
 
 Files are named after the settings, for example
-160x90-s1-i0.6-w1-d0.3-k0.4-c0.8-0000.png. The time per frame for step plus
+160x90-s1-i60-w1-d0.3-k0.4-c0.8-0000.png. The time per frame for step plus
 render, without file writing, goes to stdout, and so do measurements of the fire
 over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far
@@ -140,7 +140,14 @@ fn run(o: &Options) -> io::Result<()> {
     let p = &o.params;
     let mut name = format!(
         "{}x{}-s{}-i{}-w{}-d{}-k{}-c{}",
-        o.width, o.height, o.seed, p.intensity, p.spread, p.draft, p.sparks, p.chimney
+        o.width,
+        o.height,
+        o.seed,
+        (p.intensity * 100.0).round(),
+        p.spread,
+        p.draft,
+        p.sparks,
+        p.chimney
     );
     if let Some(spread) = o.then_spread {
         name += &format!("-to{spread}");
@@ -731,23 +738,17 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--every" => o.every = number(&flag, &value()?)?,
             "--warmup" => o.warmup = number(&flag, &value()?)?,
             "--seed" => o.seed = number(&flag, &value()?)?,
-            "--intensity" => o.params.intensity = number(&flag, &value()?)?,
+            "--intensity" => {
+                let v = value()?;
+                o.params.intensity = Params::intensity_from(&v).ok_or(format!(
+                    "{flag}: expected a whole percent from 0 to 100, got {v}"
+                ))?;
+            }
             "--spread" => o.params.spread = number(&flag, &value()?)?,
             "--then-spread" => o.then_spread = Some(number(&flag, &value()?)?),
             "--draft" => o.params.draft = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
             "--chimney" => o.params.chimney = fraction(&flag, &value()?)?,
-            "--gas" => {
-                let v = value()?;
-                let corners: Vec<f32> = v
-                    .split(',')
-                    .map(|x| number(&flag, x))
-                    .collect::<Result<_, _>>()?;
-                let [a, b, c, d] = corners[..] else {
-                    return Err(format!("--gas {v}: expected four numbers"));
-                };
-                o.params.gas = [[a, b], [c, d]];
-            }
             "--out" => o.out = PathBuf::from(value()?),
             "--zoom" => o.zoom = number(&flag, &value()?)?,
             _ => return Err(format!("unknown option {flag}")),

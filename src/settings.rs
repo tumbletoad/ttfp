@@ -1,6 +1,6 @@
-//! The settings a person keeps: the fire's five knobs, the frame rate, the glyphs,
-//! the meter and the wood's gas, as flags give them, as the panel shows them, and as a
-//! file keeps them for the next run.
+//! The settings: the fire's five knobs, the frame rate, the glyphs and the meter, as
+//! flags give them and as the panel shows them, and the file that keeps the frame rate,
+//! the glyphs and the meter for the next run.
 
 use std::ffi::OsString;
 use std::fs;
@@ -36,7 +36,8 @@ impl Default for Settings {
     }
 }
 
-/// A value of the fire from 0 to 1, which keys step in tenths.
+/// A value of the fire from 0 to 1. Keys step the intensity in whole percents and the
+/// others in tenths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Knob {
     Intensity,
@@ -66,53 +67,19 @@ impl Knob {
             Knob::Sparks => &mut params.sparks,
         }
     }
-}
 
-/// One end of the wood's gas, litres a second per meter of bed: that of a compact bed or
-/// a wide one, at intensity 0 or 1.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Corner {
-    pub wide: bool,
-    pub roaring: bool,
-}
-
-/// The four ends of the gas, compact before wide and intensity 0 before 1.
-pub const CORNERS: [Corner; 4] = [
-    Corner {
-        wide: false,
-        roaring: false,
-    },
-    Corner {
-        wide: false,
-        roaring: true,
-    },
-    Corner {
-        wide: true,
-        roaring: false,
-    },
-    Corner {
-        wide: true,
-        roaring: true,
-    },
-];
-
-impl Corner {
-    pub fn value(self, params: &Params) -> f32 {
-        params.gas[usize::from(self.wide)][usize::from(self.roaring)]
-    }
-
-    fn value_mut(self, params: &mut Params) -> &mut f32 {
-        &mut params.gas[usize::from(self.wide)][usize::from(self.roaring)]
-    }
-
-    /// Steps a key takes per litre a second, and the most it may be. Smouldering wood
-    /// gives off about a litre a second per meter, and a roaring fire a hundred.
-    fn steps(self) -> (f32, f32) {
-        if self.roaring {
-            (0.2, 300.0)
-        } else {
-            (10.0, 10.0)
+    /// The steps a key takes over the knob's range.
+    pub fn steps(self) -> f32 {
+        match self {
+            Knob::Intensity => 100.0,
+            _ => 10.0,
         }
+    }
+
+    /// Moves the knob onto the next of `per` steps over its range, up or down, and says
+    /// whether it moved, which it does not at the end of its range.
+    pub fn step(self, params: &mut Params, per: f32, up: bool) -> bool {
+        step_number(self.value_mut(params), per, 1.0, up)
     }
 }
 
@@ -123,11 +90,10 @@ pub enum Setting {
     Fps,
     Glyphs,
     Meter,
-    Gas(Corner),
 }
 
 /// Every setting, as the file and the flags name them.
-pub const ALL: [Setting; 12] = [
+pub const ALL: [Setting; 8] = [
     Setting::Knob(Knob::Intensity),
     Setting::Knob(Knob::Spread),
     Setting::Knob(Knob::Draft),
@@ -136,10 +102,6 @@ pub const ALL: [Setting; 12] = [
     Setting::Fps,
     Setting::Glyphs,
     Setting::Meter,
-    Setting::Gas(CORNERS[0]),
-    Setting::Gas(CORNERS[1]),
-    Setting::Gas(CORNERS[2]),
-    Setting::Gas(CORNERS[3]),
 ];
 
 /// The frame rates the panel steps through. `None` is auto.
@@ -181,12 +143,6 @@ impl Setting {
             Setting::Fps => "fps",
             Setting::Glyphs => "glyphs",
             Setting::Meter => "meter",
-            Setting::Gas(Corner { wide, roaring }) => match (wide, roaring) {
-                (false, false) => "gas-compact-0",
-                (false, true) => "gas-compact-1",
-                (true, false) => "gas-wide-0",
-                (true, true) => "gas-wide-1",
-            },
         }
     }
 
@@ -194,10 +150,21 @@ impl Setting {
         ALL.into_iter().find(|s| s.name() == name)
     }
 
+    /// Whether the settings file keeps this setting for the next run: the frame rate,
+    /// the glyphs and the meter, which suit the machine and the terminal. The fire's
+    /// knobs start from their defaults every run.
+    pub fn kept(self) -> bool {
+        !matches!(self, Setting::Knob(_))
+    }
+
     /// Sets this setting in `settings` from `text`, as a flag or the file gives it. A bad
     /// value changes nothing and returns what the value must be.
     pub fn parse(self, text: &str, settings: &mut Settings) -> Result<(), &'static str> {
         match self {
+            Setting::Knob(Knob::Intensity) => {
+                settings.params.intensity =
+                    Params::intensity_from(text).ok_or("a whole percent from 0 to 100")?;
+            }
             Setting::Knob(knob) => match text.parse() {
                 Ok(x) if (0.0..=1.0).contains(&x) => *knob.value_mut(&mut settings.params) = x,
                 _ => return Err("a number from 0 to 1"),
@@ -218,13 +185,6 @@ impl Setting {
                 settings.glyphs = choice.ok_or("auto, half or sextant")?;
             }
             Setting::Meter => settings.meter = Mode::named(text).ok_or("off, power or full")?,
-            Setting::Gas(corner) => match text.parse() {
-                Ok(x) if (0.0..=corner.steps().1).contains(&x) => {
-                    *corner.value_mut(&mut settings.params) = x;
-                }
-                _ if corner.roaring => return Err("a number from 0 to 300"),
-                _ => return Err("a number from 0 to 10"),
-            },
         }
         Ok(())
     }
@@ -232,25 +192,21 @@ impl Setting {
     /// The value of this setting in `settings`, as the file writes it.
     pub fn text(self, settings: &Settings) -> String {
         match self {
+            Setting::Knob(Knob::Intensity) => percents(settings.params.intensity).to_string(),
             Setting::Knob(knob) => tenths(knob.value(&settings.params)),
             Setting::Fps => fps_name(settings.fps).into(),
             Setting::Glyphs => glyphs_name(settings.glyphs).into(),
             Setting::Meter => settings.meter.name().into(),
-            Setting::Gas(corner) => litres(corner, corner.value(&settings.params)),
         }
     }
 
-    /// Moves this setting one step up or down: a knob onto the next tenth within 0 and
-    /// 1, the frame rate onto the next choice in `FPS`, the glyphs onto the next in
-    /// `GLYPHS`, the meter onto the next of its modes, the gas onto the next of its steps.
-    /// Returns whether the value moved, which it does not at the end of its range.
+    /// Moves this setting one step up or down: a knob onto its next step, see
+    /// [`Knob::steps`], the frame rate onto the next choice in `FPS`, the glyphs onto the
+    /// next in `GLYPHS`, the meter onto the next of its modes. Returns whether the value
+    /// moved, which it does not at the end of its range.
     pub fn step(self, settings: &mut Settings, up: bool) -> bool {
         match self {
-            Setting::Knob(knob) => step_number(knob.value_mut(&mut settings.params), 10.0, 1.0, up),
-            Setting::Gas(corner) => {
-                let (per, most) = corner.steps();
-                step_number(corner.value_mut(&mut settings.params), per, most, up)
-            }
+            Setting::Knob(knob) => knob.step(&mut settings.params, knob.steps(), up),
             Setting::Fps => step(&FPS, &mut settings.fps, up),
             Setting::Glyphs => step(&GLYPHS, &mut settings.glyphs, up),
             Setting::Meter => step(&Mode::ALL, &mut settings.meter, up),
@@ -294,20 +250,15 @@ pub fn tenths(value: f32) -> String {
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
-/// The gas `value` of `corner` in litres a second: in tenths at intensity 0, where the
-/// wood gives off little, and in whole litres at 1.
-pub fn litres(corner: Corner, value: f32) -> String {
-    if corner.roaring {
-        (value.round() as u32).to_string()
-    } else {
-        tenths(value)
-    }
+/// `value`, from 0 to 1, in whole percents.
+pub fn percents(value: f32) -> u32 {
+    (value * 100.0).round() as u32
 }
 
 /// The first lines of a new settings file.
 const HEADER: &str = "\
-# ttfp keeps here the settings you change while it burns, and starts from them.
-# Flags override them for one run.
+# ttfp keeps here the frame rate, the glyphs and the meter you set while it burns,
+# and starts from them. Flags override them for one run.
 ";
 
 /// Where this platform keeps the settings file, if the environment tells.
@@ -346,8 +297,8 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// The settings in the file at `path`, over the defaults. A missing, unreadable or too
-/// large file, a line that is not `key = value`, an unknown key and a bad value leave the
-/// defaults.
+/// large file, a line that is not `key = value`, a key the file does not keep, such as a
+/// knob an older run kept, and a bad value leave the defaults.
 pub fn load(path: &Path) -> Settings {
     let mut settings = Settings::default();
     for line in read(path).unwrap_or_default().split(|&b| b == b'\n') {
@@ -358,20 +309,28 @@ pub fn load(path: &Path) -> Settings {
     settings
 }
 
-/// Writes `changes`, each a setting and the value it was changed to, into the file at
-/// `path`. A setting changed twice takes its last value. The other lines keep their bytes
-/// and line endings. A file that exists but cannot be read is left alone. The file is
-/// replaced at once, so a reader never sees half of it. Two runs that save at the same
-/// moment can lose one's change: each writes what it read, and the later rename wins.
+/// Writes the `changes` the file keeps, each a setting and the value it was changed to,
+/// into the file at `path`, and nothing when it keeps none of them. A setting changed
+/// twice takes its last value. The other lines keep their bytes and line endings. A file
+/// that exists but cannot be read is left alone. The file is replaced at once, so a
+/// reader never sees half of it. Two runs that save at the same moment can lose one's
+/// change: each writes what it read, and the later rename wins.
 pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
+    let value = |setting: Setting| {
+        let last = changes.iter().rev().find(|(s, _)| *s == setting);
+        last.map(|(_, value)| value)
+    };
+    let mut left: Vec<Setting> = ALL
+        .into_iter()
+        .filter(|&s| s.kept() && value(s).is_some())
+        .collect();
+    if left.is_empty() {
+        return Ok(());
+    }
     let old = match read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => HEADER.into(),
         Err(error) => return Err(error),
-    };
-    let value = |setting: Setting| {
-        let last = changes.iter().rev().find(|(s, _)| *s == setting);
-        last.map(|(_, value)| value)
     };
     let newline: &[u8] = if old.windows(2).any(|w| w == b"\r\n") {
         b"\r\n"
@@ -379,7 +338,6 @@ pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
         b"\n"
     };
     let line = |setting: Setting, value: &str| format!("{} = {value}", setting.name());
-    let mut left: Vec<Setting> = ALL.into_iter().filter(|&s| value(s).is_some()).collect();
     let mut text = Vec::new();
     for old_line in old.split_inclusive(|&b| b == b'\n') {
         let setting = std::str::from_utf8(old_line).ok().and_then(entry);
@@ -421,11 +379,12 @@ pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
     })
 }
 
-/// The setting and value of a `key = value` line, if the key is a setting. A byte order
-/// mark, which some Windows editors write, does not count.
+/// The setting and value of a `key = value` line, if the key is a setting the file
+/// keeps. A byte order mark, which some Windows editors write, does not count.
 fn entry(line: &str) -> Option<(Setting, &str)> {
     let (key, value) = line.trim_start_matches('\u{feff}').split_once('=')?;
-    Some((Setting::named(key.trim())?, value.trim()))
+    let setting = Setting::named(key.trim()).filter(|s| s.kept())?;
+    Some((setting, value.trim()))
 }
 
 /// A settings file in a fresh folder of its own under the system's temporary folder,
@@ -476,9 +435,9 @@ mod tests {
         let mut settings = load(&file);
         assert_eq!(settings, Settings::default());
 
-        Setting::Knob(Knob::Sparks).step(&mut settings, true);
+        Setting::Glyphs.step(&mut settings, true);
         Setting::Fps.step(&mut settings, true);
-        let both = [Setting::Knob(Knob::Sparks), Setting::Fps];
+        let both = [Setting::Glyphs, Setting::Fps];
         store(&file, &changes(&settings, &both)).unwrap();
         assert_eq!(load(&file), settings);
 
@@ -490,19 +449,57 @@ mod tests {
         assert_eq!(loaded, settings);
     }
 
-    /// Only the changed settings are written, so a value that a flag or a fresh fire
-    /// set for one run stays out of the file.
+    /// Only the changed settings are written, so a value that a flag set for one run
+    /// stays out of the file.
     #[test]
     fn only_the_changed_settings_are_written() {
         let scratch = Scratch::new("changed");
-        let file = scratch.write("intensity = 0.2\n");
+        let file = scratch.write("meter = power\n");
         let mut settings = load(&file);
-        settings.params.intensity = 0.9;
-        settings.params.draft = 0.8;
-        store(&file, &changes(&settings, &[Setting::Knob(Knob::Draft)])).unwrap();
+        settings.meter = Mode::Full;
+        settings.glyphs = Some(Glyphs::Half);
+        store(&file, &changes(&settings, &[Setting::Glyphs])).unwrap();
         let loaded = load(&file);
-        assert_eq!(loaded.params.intensity, 0.2);
-        assert_eq!(loaded.params.draft, 0.8);
+        assert_eq!(loaded.meter, Mode::Power);
+        assert_eq!(loaded.glyphs, Some(Glyphs::Half));
+    }
+
+    /// The fire's knobs are not kept: a change to one writes nothing, and a line for one,
+    /// such as an older run wrote, loads nothing and stays as it was, beside the ends of
+    /// the wood's gas that older runs kept too.
+    #[test]
+    fn the_fire_knobs_are_not_kept() {
+        let scratch = Scratch::new("knobs");
+        let file = scratch.file();
+        let mut settings = Settings::default();
+        let knobs = [
+            Knob::Intensity,
+            Knob::Spread,
+            Knob::Draft,
+            Knob::Chimney,
+            Knob::Sparks,
+        ]
+        .map(Setting::Knob);
+        for knob in knobs {
+            assert!(knob.step(&mut settings, false));
+        }
+        store(&file, &changes(&settings, &knobs)).unwrap();
+        assert!(!file.exists(), "a change to a knob made a file");
+
+        let older = "intensity = 0.3\nspread = 0.5\ndraft = 0.9\nchimney = 0\nsparks = 1\n\
+                     gas-wide-1 = 210\nmeter = full\n";
+        let file = scratch.write(older);
+        let mut want = Settings {
+            meter: Mode::Full,
+            ..Settings::default()
+        };
+        assert_eq!(load(&file), want);
+        let glyphs = (Setting::Glyphs, "half".to_string());
+        store(&file, &[glyphs, (knobs[0], "40".into())]).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text, format!("{older}glyphs = half\n"));
+        want.glyphs = Some(Glyphs::Half);
+        assert_eq!(load(&file), want);
     }
 
     #[test]
@@ -513,7 +510,9 @@ mod tests {
             "",
             "garbage",
             "\u{feff}\0\u{1}\n=\n==\n = 1\n",
-            "intensity = 2\nspread = -1\ndraft = nan\nchimney = inf\nsparks = lots\n",
+            "intensity = 101\nintensity = 1.5\nintensity = 37.5\nintensity = -1\n",
+            "intensity = 0.5%\nintensity = %\nintensity = lots\n",
+            "spread = -1\ndraft = nan\nchimney = inf\nsparks = lots\n",
             "fps = 0\n",
             "fps = 241\n",
             "fps = 30.5\n",
@@ -522,8 +521,7 @@ mod tests {
             "fps\n",
             "Intensity = 0.1\n",
             "meter = on\nmeter = Full\nmeter = 1\n",
-            "gas-compact-0 = 11\ngas-compact-1 = 301\ngas-wide-0 = -1\ngas-wide-1 = lots\n",
-            "gas = 2\ngas-wide = 2\n",
+            "gas-compact-0 = 2.5\ngas-compact-1 = 150\ngas-wide-0 = 0.9\ngas-wide-1 = 200\n",
             "glyphs = octant\nglyphs = Half\nglyphs = none\n",
         ] {
             assert_eq!(load(&scratch.write(text)), Settings::default(), "{text:?}");
@@ -549,33 +547,28 @@ mod tests {
              fps = 20\n",
         );
         let want = Settings {
-            params: Params {
-                intensity: 0.9,
-                sparks: 1.0,
-                ..Params::default()
-            },
+            params: Params::default(),
             fps: Some(Rate::Twenty),
             glyphs: Some(Glyphs::Sextant),
             meter: Mode::Full,
         };
-        assert_eq!(load(&file), want);
+        assert_eq!(load(&file), want, "the knobs' lines count for nothing");
     }
 
     #[test]
     fn storing_keeps_other_lines_and_drops_repeats() {
         let scratch = Scratch::new("keep");
-        let file = scratch.write("# mine\nmeter = full\ndraft = 0.1\nspread = 0.5\ndraft = 0.9\n");
-        let draft = Setting::Knob(Knob::Draft);
+        let file = scratch.write("# mine\nmeter = full\nfps = 20\nspread = 0.5\nfps = 30\n");
         let changes = [
-            (draft, "0.2".into()),
             (Setting::Fps, "60".into()),
-            (draft, "0.4".into()),
+            (Setting::Glyphs, "half".into()),
+            (Setting::Fps, "auto".into()),
         ];
         store(&file, &changes).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(
             text,
-            "# mine\nmeter = full\ndraft = 0.4\nspread = 0.5\nfps = 60\n"
+            "# mine\nmeter = full\nfps = auto\nspread = 0.5\nglyphs = half\n"
         );
         let leftovers: Vec<_> = fs::read_dir(file.parent().unwrap())
             .unwrap()
@@ -605,15 +598,17 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(
             &file,
-            b"# mine\r\nintensity = 0.2\r\n\xff\xfe old\r\ndraft = 0.1",
+            b"# mine\r\nmeter = power\r\n\xff\xfe old\r\ndraft = 0.1",
         )
         .unwrap();
-        let sparks = Setting::Knob(Knob::Sparks);
-        let intensity = Setting::Knob(Knob::Intensity);
-        store(&file, &[(intensity, "0.5".into()), (sparks, "0.9".into())]).unwrap();
+        let changes = [
+            (Setting::Meter, "full".into()),
+            (Setting::Glyphs, "half".into()),
+        ];
+        store(&file, &changes).unwrap();
         assert_eq!(
             fs::read(&file).unwrap(),
-            b"# mine\r\nintensity = 0.5\r\n\xff\xfe old\r\ndraft = 0.1\r\nsparks = 0.9\r\n"
+            b"# mine\r\nmeter = full\r\n\xff\xfe old\r\ndraft = 0.1\r\nglyphs = half\r\n"
         );
     }
 
@@ -622,14 +617,13 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_is_left_alone() {
         let scratch = Scratch::new("large");
-        let mut text = String::from("sparks = 0.9\n");
+        let mut text = String::from("meter = full\n");
         while text.len() as u64 <= LIMIT {
             text += "# a comment that someone wrote at length\n";
         }
         let file = scratch.write(&text);
         assert_eq!(load(&file), Settings::default());
-        let sparks = Setting::Knob(Knob::Sparks);
-        assert!(store(&file, &[(sparks, "0.3".into())]).is_err());
+        assert!(store(&file, &[(Setting::Meter, "power".into())]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
 
@@ -639,7 +633,7 @@ mod tests {
     fn a_save_never_grows_the_file_past_what_loads() {
         let scratch = Scratch::new("full");
         let mut text = String::from(
-            "sparks = 0.9
+            "meter = full
 ",
         );
         let filler = "# a comment that someone wrote at length
@@ -651,76 +645,66 @@ mod tests {
         text += "
 ";
         let file = scratch.write(&text);
-        assert_eq!(load(&file).params.sparks, 0.9);
+        assert_eq!(load(&file).meter, Mode::Full);
         assert!(store(&file, &[(Setting::Fps, "60".into())]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        assert_eq!(load(&file).params.sparks, 0.9);
+        assert_eq!(load(&file).meter, Mode::Full);
     }
 
-    /// The four ends of the wood's gas are kept like the other settings, each on a line
-    /// of its own in litres a second, and a run starts from them.
+    /// The intensity is a whole percent, with or without `%`. A number of 1 or less with
+    /// a decimal point is the intensity itself, as older versions took it.
     #[test]
-    fn the_gas_is_stored_and_loaded() {
-        let scratch = Scratch::new("gas");
-        let file = scratch.file();
-        let mut settings = load(&file);
-        let corners = CORNERS.map(Setting::Gas);
-        for (n, corner) in corners.into_iter().enumerate() {
-            for _ in 0..=n {
-                assert!(corner.step(&mut settings, n % 2 == 0));
-            }
-        }
-        store(&file, &changes(&settings, &corners)).unwrap();
-        assert_eq!(load(&file), settings);
-        let text = fs::read_to_string(&file).unwrap();
-        let p = Params::default().gas;
-        for line in [
-            format!("gas-compact-0 = {}", tenths(p[0][0] + 0.1)),
-            format!("gas-compact-1 = {}", p[0][1] as u32 - 10),
-            format!("gas-wide-0 = {}", tenths(p[1][0] + 0.3)),
-            format!("gas-wide-1 = {}", p[1][1] as u32 - 20),
+    fn the_intensity_reads_as_a_percent_or_an_older_fraction() {
+        let intensity = Setting::Knob(Knob::Intensity);
+        for (text, want) in [
+            ("37", 0.37),
+            ("37%", 0.37),
+            ("0", 0.0),
+            ("1", 0.01),
+            ("100", 1.0),
+            ("0.6", 0.6),
+            (".25", 0.25),
+            ("1.0", 1.0),
+            ("0.0", 0.0),
         ] {
-            assert!(text.contains(&line), "{line} in\n{text}");
+            let mut settings = Settings::default();
+            intensity.parse(text, &mut settings).unwrap();
+            assert_eq!(settings.params.intensity, want, "{text}");
+            assert_eq!(intensity.text(&settings), percents(want).to_string());
         }
     }
 
-    /// The gas steps by a tenth of a litre a second where the wood smoulders and by five
-    /// where it roars, and stops at 0 and at the most it may be.
+    /// Keys step the intensity onto whole percents and the other knobs onto tenths,
+    /// within 0 and 1.
     #[test]
-    fn the_gas_steps_within_its_range() {
-        let mut settings = Settings::default();
-        let idle = Setting::Gas(CORNERS[0]);
-        let roaring = Setting::Gas(CORNERS[3]);
-        settings.params.gas = [[0.25, 0.0], [0.0, 297.0]];
-        idle.step(&mut settings, false);
-        assert_eq!(settings.params.gas[0][0], 0.2);
-        roaring.step(&mut settings, true);
-        assert_eq!(settings.params.gas[1][1], 300.0);
-        assert!(!roaring.step(&mut settings, true), "300 is the most");
-        let moved = (0..5).filter(|_| idle.step(&mut settings, false)).count();
-        assert_eq!(
-            (moved, settings.params.gas[0][0]),
-            (2, 0.0),
-            "it stops at 0"
-        );
-    }
-
-    #[test]
-    fn knobs_step_onto_tenths_within_0_and_1() {
+    fn knobs_step_onto_their_steps_within_0_and_1() {
         let mut settings = Settings::default();
         let intensity = Setting::Knob(Knob::Intensity);
-        settings.params.intensity = 0.35;
+        settings.params.intensity = 0.375;
         intensity.step(&mut settings, true);
-        assert_eq!(settings.params.intensity, 0.4);
+        assert_eq!(settings.params.intensity, 0.38);
         intensity.step(&mut settings, false);
         intensity.step(&mut settings, false);
-        assert_eq!(settings.params.intensity, 0.2);
+        assert_eq!(settings.params.intensity, 0.36);
         let moved =
-            |settings: &mut Settings, up| (0..15).filter(|_| intensity.step(settings, up)).count();
-        assert_eq!(moved(&mut settings, false), 2, "it stops at 0");
+            |settings: &mut Settings, up| (0..150).filter(|_| intensity.step(settings, up)).count();
+        assert_eq!(moved(&mut settings, false), 36, "it stops at 0");
         assert_eq!(settings.params.intensity, 0.0);
-        assert_eq!(moved(&mut settings, true), 10, "it stops at 1");
+        assert_eq!(moved(&mut settings, true), 100, "it stops at 1");
         assert_eq!(settings.params.intensity, 1.0);
+
+        let draft = Setting::Knob(Knob::Draft);
+        settings.params.draft = 0.35;
+        draft.step(&mut settings, true);
+        assert_eq!(settings.params.draft, 0.4);
+        draft.step(&mut settings, false);
+        draft.step(&mut settings, false);
+        assert_eq!(settings.params.draft, 0.2);
+        let moved =
+            |settings: &mut Settings, up| (0..15).filter(|_| draft.step(settings, up)).count();
+        assert_eq!(moved(&mut settings, false), 2, "it stops at 0");
+        assert_eq!(moved(&mut settings, true), 10, "it stops at 1");
+        assert_eq!(settings.params.draft, 1.0);
     }
 
     #[test]

@@ -18,6 +18,8 @@ mod spectrum;
 
 use std::ops::Range;
 
+pub use life::gas_per_meter;
+
 use crate::frame::Frame;
 use crate::params::Params;
 use glow::Glow;
@@ -313,7 +315,8 @@ impl Fire {
         let air = &self.sim.air;
         blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
         self.life.fill_gusts(&mut self.sim, t, weather.unrest);
-        self.life
+        let bed = self
+            .life
             .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
         self.life.fill_eddies(&mut self.sim, t, weather.unrest);
         let (w, h, aspect) = self.scene.shape();
@@ -321,7 +324,9 @@ impl Fire {
         self.sides.step(&mut self.sim, &self.fuel, seen);
         self.sim.step(&weather);
         self.glow.step(&self.sim);
-        self.sparks.step(&self.sim, &self.fuel, params.sparks);
+        let burning = opening.intensity * bed;
+        self.sparks
+            .step(&self.sim, &self.fuel, params.sparks, burning);
         if !self.fading.is_empty() {
             self.faded += DT / LAYING;
             if self.faded >= 1.0 {
@@ -775,7 +780,10 @@ mod tests {
 
     /// Over a long burn at the corners of the controls, every field stays a real
     /// number in its physical range, and the flow neither gains nor loses volume
-    /// beyond what the fire releases.
+    /// beyond what the fire releases. The pressure solve leaves a little, which grows
+    /// with the gas: below the top of the scale under 0.05 m/s, and at 500 litres a
+    /// second up to about 0.08 m/s on some platforms, under 2% of the speed of the
+    /// flames.
     #[test]
     fn fields_stay_finite_and_bounded() {
         for (intensity, draft, chimney) in [
@@ -810,7 +818,8 @@ mod tests {
                     sim.velocities().all(|v| v.abs() < 30.0),
                     "{intensity} {draft} {chimney}"
                 );
-                assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
+                let left = if intensity < 1.0 { 0.05 } else { 0.1 };
+                assert!(sim.max_divergence() < left, "{}", sim.max_divergence());
             }
         }
     }
@@ -850,58 +859,62 @@ mod tests {
             .collect()
     }
 
-    /// A bed at intensity 0, watched for some seconds from two seconds after the flames
-    /// have caught across it: the seed, the frame in pixels, the spread, the seconds, and
-    /// whether a flame rises in that time. At intensity 0 the rest of the opening changes
-    /// nothing.
-    #[derive(Debug)]
-    struct Watch(u64, (usize, usize), f32, usize, bool);
-
-    /// The first has a narrow crack in a log, where gas can gather and hold a flame. On
-    /// the second a flame rises soon after, lingers and dies. The last four are compact
-    /// beds, which flame so rarely that only together do they show one in a minute.
-    const SMOULDERING: [Watch; 7] = [
-        Watch(4, (160, 90), 1.0, 10, false),
-        Watch(15, (160, 90), 1.0, 30, true),
-        Watch(6, (96, 64), 1.0, 20, false),
-        Watch(1, (96, 64), 0.0, 60, false),
-        Watch(2, (96, 64), 0.0, 60, false),
-        Watch(3, (96, 64), 0.0, 60, false),
-        Watch(4, (96, 64), 0.0, 60, false),
-    ];
-
-    /// At intensity 0 the wood smoulders: each bed, compact or wide, is mostly dark, and
-    /// now and then a flame rises from it.
-    #[test]
-    fn smouldering_wood_flames_only_now_and_then() {
-        let windows: Vec<Vec<bool>> = std::thread::scope(|s| {
-            let watch = |&Watch(seed, size, spread, seconds, _): &Watch| {
-                s.spawn(move || {
-                    let params = Params {
-                        intensity: 0.0,
-                        spread,
-                        ..Params::default()
-                    };
-                    flame_in_sight(seed, size, &params, CAUGHT as usize + 2, seconds)
+    /// How often a flame shows over a bed of `spread` at `intensity`, watched in a frame
+    /// of 96 by 64 pixels for 20 seconds after it has opened, one window for each of
+    /// `seeds`, each watched on a thread of its own.
+    fn watch(intensity: f32, spread: f32, seeds: std::ops::Range<u64>) -> Vec<Vec<bool>> {
+        let params = Params {
+            intensity,
+            spread,
+            ..Params::default()
+        };
+        std::thread::scope(|s| {
+            let burning: Vec<_> = seeds
+                .map(|seed| {
+                    s.spawn(move || {
+                        flame_in_sight(seed, (96, 64), &params, OPENING as usize + 1, 20)
+                    })
                 })
-            };
-            let burning: Vec<_> = SMOULDERING.iter().map(watch).collect();
+                .collect();
             burning.into_iter().map(|b| b.join().unwrap()).collect()
-        });
-        for (lit, bed) in windows.iter().zip(&SMOULDERING) {
-            let shown = lit.iter().filter(|&&l| l).count() as f32 / lit.len() as f32;
-            assert!(shown < 0.25, "a flame shows {shown} of the time in {bed:?}");
-            let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
-            assert!(dark >= 30, "never 3 s without a flame in {bed:?}");
-            assert!(!bed.4 || shown > 0.0, "no flame rose in {bed:?}");
+        })
+    }
+
+    /// The share of `windows` in which a flame shows.
+    fn shown(windows: &[Vec<bool>]) -> f32 {
+        let lit = windows.iter().flatten().filter(|&&l| l).count();
+        lit as f32 / windows.iter().map(Vec::len).sum::<usize>() as f32
+    }
+
+    /// At 0% the wood smoulders: every bed, compact or full, is dark nearly all the
+    /// time, with stretches of seconds with no flame. Its gas comes off too lean to hold
+    /// a flame except where it gathers, now and then.
+    #[test]
+    fn smouldering_wood_is_dark_nearly_all_the_time() {
+        for spread in [0.0, 1.0] {
+            let windows = watch(0.0, spread, 1..4);
+            for lit in &windows {
+                let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
+                assert!(dark >= 30, "never 3 s without a flame at spread {spread}");
+            }
+            let shown = shown(&windows);
+            assert!(
+                shown < 0.1,
+                "a flame shows {shown} of the time at spread {spread}"
+            );
         }
-        let compact = windows
-            .iter()
-            .zip(&SMOULDERING)
-            .filter(|(_, bed)| bed.2 == 0.0);
+    }
+
+    /// Above smouldering the flames come in over the low end of the intensity, so its
+    /// first percents are a fine control: on a full bed, averaged over seeds, a flame
+    /// shows more of the time at 5% than at 0%, and at 20%, the least a fresh fire
+    /// draws, nearly all the time.
+    #[test]
+    fn the_flames_come_in_over_the_low_end() {
+        let [none, few, fifth] = [0.0, 0.05, 0.2].map(|i| shown(&watch(i, 1.0, 1..5)));
         assert!(
-            compact.flat_map(|(lit, _)| lit).any(|&l| l),
-            "no flame rose from a compact bed"
+            none < 0.05 && none < few && few < fifth && fifth > 0.8,
+            "a flame shows {none} of the time at 0%, {few} at 5% and {fifth} at 20%"
         );
     }
 
@@ -926,16 +939,14 @@ mod tests {
         burnt / (10 * seconds) as f32 / bed
     }
 
-    /// A meter of bed that gives off the same gas burns alike at every spread: a compact
+    /// A meter of bed gives off the same gas at every spread, and burns alike: a compact
     /// bed and a bed across the whole frame burn about the same fuel per meter, so they
     /// release about the same heat. A compact bed draws in more air at its ends, so it
     /// may burn a little less.
     #[test]
     fn a_meter_of_bed_burns_alike_at_every_spread() {
-        let wide = Params::default().gas[1];
         let at = |spread| Params {
             spread,
-            gas: [wide; 2],
             ..Params::default()
         };
         let beds: Vec<(f32, f32)> = std::thread::scope(|s| {
@@ -960,15 +971,11 @@ mod tests {
         );
     }
 
-    /// From a tenth up the wood flames, and a flame always shows.
+    /// At the default intensity a flame always shows.
     #[test]
-    fn a_tenth_flames_all_the_time() {
-        let params = Params {
-            intensity: 0.1,
-            ..Params::default()
-        };
-        let lit = flame_in_sight(6, (96, 64), &params, OPENING as usize + 1, 15);
-        assert!(lit.iter().all(|&l| l), "the flames go out at 0.1");
+    fn the_default_fire_flames_all_the_time() {
+        let lit = flame_in_sight(6, (96, 64), &Params::default(), OPENING as usize + 1, 15);
+        assert!(lit.iter().all(|&l| l), "the flames go out at the default");
     }
 
     /// A fresh fire of `seed` in a frame `width` pixels wide and 80 tall, opened and
