@@ -101,7 +101,7 @@ pub(crate) struct Sim {
     /// Solid cells next to air, with their neighbors of air. Before transport they
     /// take on the gas beside them, so gas that flows along a wall does not mix
     /// with the empty inside of the wall.
-    rim: Vec<(usize, Vec<usize>)>,
+    pub(crate) rim: Vec<(usize, Vec<usize>)>,
     /// Temperature above ambient.
     pub(crate) heat: Vec<f32>,
     /// Share of the gas that is unburnt fuel.

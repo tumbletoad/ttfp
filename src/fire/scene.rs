@@ -138,6 +138,10 @@ pub(crate) struct Surface {
     pub(crate) heat: f32,
     /// Share of the light of the embers in its column that reaches the surface.
     pub(crate) ember_light: f32,
+    /// Share of the pixel in front of the bed and the wood, or within `INSET` of the
+    /// wood's edge, where gas can burn: the flow's own solids, drawn as fine as the
+    /// picture.
+    pub(crate) gas: f32,
 }
 
 impl Surface {
@@ -154,6 +158,7 @@ impl Surface {
             glow: lerp(self.glow, other.glow),
             heat: lerp(self.heat, other.heat),
             ember_light: lerp(self.ember_light, other.ember_light),
+            gas: lerp(self.gas, other.gas),
         }
     }
 }
@@ -612,14 +617,16 @@ impl Scene {
         if bed > 0.0 && self.bed_depth(x) > 0.0 {
             s = s.mix(self.bed(x, y), bed);
         }
+        let mut gas = fill(y - self.bed_top(x));
         for (n, log) in self.logs.iter().enumerate() {
             let (along, across, outside) = log.local([x, y]);
             let cover = fill(-outside);
             if cover > 0.0 {
                 s = s.mix(self.wood(n, x, y, along, across), cover);
             }
+            gas *= fill(outside + INSET);
         }
-        s
+        Surface { gas, ..s }
     }
 
     /// Sooted firebrick in a running bond, darkest above the fire.
@@ -646,6 +653,7 @@ impl Scene {
             glow: 0.0,
             heat: 0.0,
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 
@@ -667,6 +675,7 @@ impl Scene {
             glow: 0.0,
             heat: 0.0,
             ember_light: EMISSIVITY * seen * self.bed_edge(x),
+            gas: 1.0,
         }
     }
 
@@ -694,6 +703,7 @@ impl Scene {
                 - CHAR_COOL * (1.0 - self.bed_edge(x))
                 - 0.4 * CHAR_COOL * (1.0 - near_logs + open),
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 
@@ -764,6 +774,7 @@ impl Scene {
             glow: EMISSIVITY * (crack * deep).max(blocks).max(0.15 * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.sqrt()),
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 
@@ -811,6 +822,7 @@ impl Scene {
                     .max(0.15 * hot * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot),
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 }

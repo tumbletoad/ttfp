@@ -35,9 +35,10 @@ const SPREAD_RATE: f32 = 0.15;
 /// Most simulation cells, whatever the frame size. Bounds the work per step, and
 /// still gives a cell to about every 1.4 frame pixels up to an ultrawide window.
 const MAX_CELLS: usize = 52_000;
-/// Most simulation cells per frame pixel along each axis: past this, small frames
-/// gain nothing visible.
-const MAX_CELLS_PER_PIXEL: f32 = 1.0;
+/// Most simulation rows per row of the frame's cells. The flow is solved as fine as
+/// two pixels to a cell show it. Finer pixels draw the hearth, the sparks and the edges
+/// of the flames sharper, and the step costs the same.
+const MAX_ROWS_PER_CELL: usize = 2;
 /// Fewest cells along each axis, so even a tiny frame holds a fire.
 const MIN_ROWS: usize = 32;
 const MIN_COLS: usize = 16;
@@ -86,6 +87,8 @@ pub struct Fire {
     sim: Sim,
     sparks: Sparks,
     renderer: Renderer,
+    /// The frame's height in pixels two to a cell, the most rows of the simulation grid.
+    rows: usize,
     /// How restless the air was at the last step, which the embers breathe with.
     unrest: f32,
     /// How far the fire has spread, and how far the controls ask it to.
@@ -119,7 +122,7 @@ impl Fire {
         let mut rng = Rng::new(seed);
         let life = Life::new(&mut rng);
         let hearth = rng.next_u64();
-        let (nx, ny) = grid_for(FIRST_FRAME);
+        let (nx, ny) = grid_for(FIRST_FRAME, FIRST_FRAME.1);
         let Params {
             spread, chimney, ..
         } = Params::default();
@@ -134,6 +137,7 @@ impl Fire {
             sim: Sim::new(nx, ny, VIEW_HEIGHT / ny as f32, chimney),
             sparks: Sparks::new(rng.next_u64()),
             renderer: Renderer::new(),
+            rows: FIRST_FRAME.1,
             unrest: 0.0,
             spread,
             aim: spread,
@@ -186,7 +190,7 @@ impl Fire {
             self.scene = Scene::new(self.hearth, shape, VIEW_HEIGHT, spread);
             moved = true;
         }
-        let (nx, ny) = grid_for(shape);
+        let (nx, ny) = grid_for(shape, self.rows);
         if (nx, ny) != (self.sim.nx, self.sim.ny) {
             self.sim = self.sim.resampled(nx, ny, VIEW_HEIGHT / ny as f32);
             moved = true;
@@ -312,6 +316,8 @@ impl Fire {
         if w == 0 || h == 0 {
             return;
         }
+        let (_, per_cell) = frame.glyphs().cell();
+        self.rows = h * MAX_ROWS_PER_CELL / per_cell;
         self.fit((w, h, frame.aspect()));
         let t = self.steps as f64 * f64::from(DT);
         let reach = self.reach();
@@ -322,8 +328,11 @@ impl Fire {
         } else {
             self.scene.surfaces()
         };
+        // Pixels finer than the flow is ever solved draw the light smoothly between its
+        // cells, and the flames' edges from the hearth.
+        let fine = per_cell > MAX_ROWS_PER_CELL;
         self.renderer
-            .render(&self.sim, hearth, &self.embers, &self.sparks, frame);
+            .render(&self.sim, hearth, &self.embers, &self.sparks, frame, fine);
     }
 
     /// How far from the middle the fire burns now, meters: as far as it has spread,
@@ -463,15 +472,16 @@ fn blend(was: &[Source], now: &[Source], f: f32, air: &[f32], out: &mut Vec<Sour
 }
 
 /// The simulation grid for a frame of `width` by `height` pixels, each `aspect` as wide
-/// as it is tall: square cells, as fine as the cell budget allows, over the frame's
-/// height and at least its width and the hearth past its sides.
-fn grid_for((width, height, aspect): (usize, usize, f32)) -> (usize, usize) {
+/// as it is tall: square cells, at most `rows` of them down and as fine as the cell
+/// budget allows, over the frame's height and at least its width and the hearth past
+/// its sides.
+fn grid_for((width, height, aspect): (usize, usize, f32), rows: usize) -> (usize, usize) {
     let span = width as f32 * aspect / height as f32 + 2.0 * scene::MARGIN / VIEW_HEIGHT;
     let cols = |ny: usize| {
         let n = (span * ny as f32 / GRID_STEP as f32).ceil() as usize * GRID_STEP;
         n.max(MIN_COLS)
     };
-    let finest = (height as f32 * MAX_CELLS_PER_PIXEL / GRID_STEP as f32).round() as usize;
+    let finest = (rows as f32 / GRID_STEP as f32).round() as usize;
     let ny = (MIN_ROWS / GRID_STEP..=finest)
         .rev()
         .map(|n| n * GRID_STEP)
@@ -483,6 +493,29 @@ fn grid_for((width, height, aspect): (usize, usize, f32)) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frame::Glyphs;
+
+    /// Finer glyphs draw more pixels, but the flow is solved on the same grid as with
+    /// half blocks, so every mode costs the same to step.
+    #[test]
+    fn every_glyph_mode_steps_the_same_grid() {
+        for (columns, rows) in [(80, 24), (120, 40), (205, 62), (320, 100)] {
+            let grids: Vec<_> = Glyphs::ALL
+                .iter()
+                .map(|&glyphs| {
+                    let mut fire = Fire::new(1);
+                    let mut frame = Frame::new(0, 0);
+                    frame.resize(columns, rows, glyphs);
+                    fire.render(&mut frame);
+                    fire.grid()
+                })
+                .collect();
+            assert!(
+                grids.iter().all(|&grid| grid == grids[0]),
+                "{columns}x{rows}: {grids:?}"
+            );
+        }
+    }
 
     /// The flame in the cells new wood will fill dies down before the wood enters
     /// the flow, so the wood does not cut it off. Fed by its neighbors, that flame
