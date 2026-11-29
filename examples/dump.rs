@@ -24,7 +24,7 @@ Options:
   --every S        seconds of fire between written frames; the fire runs at
                    30 frames per second  [default: 0.0333]
   --warmup S       seconds the fire burns before the first frame; a fire opens
-                   over its first 5 s, so 0 shows the opening  [default: 10]
+                   over its first 8 s, so 0 shows the opening  [default: 10]
   --seed N         seed of the fire  [default: 1]
   --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
   --spread X       how wide the fire is, 0 to 1  [default: 1]
