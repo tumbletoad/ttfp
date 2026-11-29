@@ -145,6 +145,6 @@ One traced run of `auto` at each size. [measured]
 
 ### The thresholds
 
-- **A quarter of a second's frames late.** At 60 frames per second in a quiet run, about 1 % of the write intervals pass 17.8 ms. A resize, a fresh fire or a stall of the machine makes one late frame. A quarter of a second's frames, 15 at 60, does not come from hiccups like these.
+- **A tenth of a second lost to late frames.** A frame loses the time from the end of its slot to the end of its write, up to one period. At 60 frames per second in a quiet run, about 1 % of the write intervals pass 17.8 ms, and those lose about a millisecond each. A resize, a fresh fire or a stall of the machine makes one late frame, which loses at most one period, 1.7 % of a second at 60. A tenth of the time is 6 frames' worth at 60: the rate has fallen below 54 frames a second. A count of late frames would step down for frames that each end a hair late, such as 16.68 ms against 16.67, where the rate holds at 59.95.
 - **3/4 of a frame, at most 1 in 20 over, 3 s in a row.** Headless, a frame's p99 is 1.2 times its median: 3.36 against 2.85 ms in the quick profile. At 3/4 of the period, the frame time can stray that far and still leave room for the write. Three seconds hold off a step up after a passing lull.
 - **A step up that fails doubles the wait, up to 192 s.** A unit test models a terminal that keeps up at 30 and not at 60. There, auto tries 60 eight times in ten minutes, not about 150.

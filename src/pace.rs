@@ -46,10 +46,13 @@ impl Rate {
 
 /// Auto judges the frames of each second on their own.
 const VERDICT: Duration = Duration::from_secs(1);
-/// It steps down after a second in which more than this share of the frames were late.
-const LATE: f32 = 0.25;
+/// It steps down after a second that lost more than this share of its time to late
+/// frames, as the time each ended past its slot. A frame late by more than a period
+/// loses one, a frame missed, so one stall does not count for more.
+const LOST: f32 = 0.1;
 /// It steps up after `HOLD` seconds in a row in which at most `TIGHT` of the frames would
-/// have taken more than `ROOM` of a frame at the faster rate.
+/// have taken more than `ROOM` of a frame at the faster rate. Those would lose at most
+/// `TIGHT` of the time there, well short of `LOST`, so a step up does not undo itself.
 const ROOM: f32 = 0.75;
 const TIGHT: f32 = 0.05;
 const HOLD: u32 = 3;
@@ -113,13 +116,10 @@ impl Pace {
     pub fn sent(&mut self, step: Duration, done: Instant, counted: bool) {
         let next = self.due + self.rate.period();
         let used = done.saturating_duration_since(self.due);
+        let late = done.saturating_duration_since(next).min(self.rate.period());
         self.due = next.max(done);
         if let Some(auto) = &mut self.auto {
-            let frame = Timing {
-                used,
-                step,
-                late: done > next,
-            };
+            let frame = Timing { used, step, late };
             self.rate = match counted {
                 true => auto.count(self.rate, frame, done),
                 false => {
@@ -137,7 +137,8 @@ struct Timing {
     used: Duration,
     /// The time its steps of the fire took.
     step: Duration,
-    late: bool,
+    /// How long after its slot it ended, up to a period.
+    late: Duration,
 }
 
 /// What auto keeps: the tally of this second's frames, and how the seconds before went.
@@ -155,7 +156,8 @@ struct Auto {
 struct Tally {
     since: Instant,
     frames: u32,
-    late: u32,
+    /// The time the frames lost by ending late.
+    late: Duration,
     /// Frames that would have taken more than `ROOM` of a frame at the faster rate.
     tight: u32,
 }
@@ -165,7 +167,7 @@ impl Tally {
         Tally {
             since,
             frames: 0,
-            late: 0,
+            late: Duration::ZERO,
             tight: 0,
         }
     }
@@ -191,20 +193,21 @@ impl Auto {
     fn count(&mut self, rate: Rate, frame: Timing, done: Instant) -> Rate {
         let tally = &mut self.tally;
         tally.frames += 1;
-        tally.late += u32::from(frame.late);
+        tally.late += frame.late;
         if let Some(faster) = rate.faster() {
             // At the faster rate a frame takes fewer of the fire's steps and the same rest.
             let saved = frame.step * (rate.steps() - faster.steps()) / rate.steps();
             let would = frame.used.saturating_sub(saved);
             tally.tight += u32::from(would > faster.period().mul_f32(ROOM));
         }
-        if done.saturating_duration_since(tally.since) < VERDICT {
+        let spent = done.saturating_duration_since(tally.since);
+        if spent < VERDICT {
             return rate;
         }
-        let share = |n: u32| n as f32 / tally.frames as f32;
-        let (late, tight) = (share(tally.late), share(tally.tight));
+        let lost = tally.late.as_secs_f32() / spent.as_secs_f32();
+        let tight = tally.tight as f32 / tally.frames as f32;
         self.tally = Tally::new(done);
-        if late > LATE {
+        if lost > LOST {
             self.roomy = 0;
             let Some(slower) = rate.slower() else {
                 return rate;
@@ -323,6 +326,49 @@ mod tests {
         assert_eq!(shown.last().unwrap().rate, Rate::Twenty);
         let steps: Vec<u32> = shown.iter().map(|f| f.steps).collect();
         assert!(steps.windows(2).all(|w| w[0] <= w[1]), "{steps:?}");
+    }
+
+    /// The first frame at a rate other than `from`, seconds after `t`.
+    fn left(shown: &[Shown], from: Rate, t: Instant) -> Option<f32> {
+        let frame = shown.iter().find(|f| f.rate != from)?;
+        Some((frame.start - t).as_secs_f32())
+    }
+
+    /// Frames that each end a hair past their slot keep 60 frames a second all but whole,
+    /// so auto stays there.
+    #[test]
+    fn auto_keeps_60_by_a_hair() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        let work = |_, _| Duration::from_micros(16_680);
+        let shown = burn(&mut pace, &mut clock, 30.0, |_| Duration::ZERO, work);
+        assert_eq!(left(&shown, Rate::Sixty, t), None);
+        let fps = shown.len() as f32 / 30.0;
+        assert!(fps > 59.9, "{fps} frames a second");
+    }
+
+    /// Frames that lose a sixth of the time, or a quarter of them twice as long as a
+    /// period, step auto down to 30 within about a second.
+    #[test]
+    fn auto_steps_down_within_a_second() {
+        let slow = |_: Rate, _: usize| 20 * MS;
+        let some = |_: Rate, n: usize| match n % 4 {
+            0 => 2 * Rate::Sixty.period(),
+            _ => 5 * MS,
+        };
+        for (name, work) in [
+            ("20 ms each", &slow as &dyn Fn(Rate, usize) -> Duration),
+            ("a quarter twice as long", &some),
+        ] {
+            let t = Instant::now();
+            let mut clock = t;
+            let mut pace = Pace::new(None, t);
+            let shown = burn(&mut pace, &mut clock, 3.0, jitter, work);
+            let at = left(&shown, Rate::Sixty, t).expect(name);
+            assert!(at < 1.1, "{name}: left 60 after {at} s");
+            assert_eq!(pace.rate(), Rate::Thirty, "{name}");
+        }
     }
 
     #[test]

@@ -117,9 +117,8 @@ pub struct Fire {
     blended: Vec<Surface>,
     steps: u64,
     pending: f32,
-    /// Seconds the caller has stepped the fire through since it was lit, all of them:
-    /// the opening runs on the viewer's clock, also when a slow frame rate leaves
-    /// the solver behind.
+    /// Seconds since the fire was lit: those of its steps, and those a long pause left
+    /// the solver short of, so the opening keeps the viewer's time.
     age: f32,
 }
 
@@ -254,22 +253,30 @@ impl Fire {
     /// Advances the fire by `dt` seconds, in its fixed steps. Time short of a step waits for
     /// the next call, and a call catches up on `MAX_CATCH_UP` at most.
     pub fn step(&mut self, dt: f32, params: &Params) {
-        self.pending = (self.pending + dt.max(0.0)).min(MAX_CATCH_UP);
+        let owed = self.pending + dt.max(0.0);
+        self.pending = owed.min(MAX_CATCH_UP);
         let mut steps = 0;
         while self.pending >= DT {
             self.pending -= DT;
             steps += 1;
         }
-        self.advance(dt.max(0.0), steps, params);
+        self.age += owed - owed.min(MAX_CATCH_UP);
+        self.steps(steps, params);
     }
 
-    /// Advances the fire by exactly `steps` of its fixed steps, `1 / STEPS_PER_SECOND` s each.
+    /// Advances the fire by exactly `steps` of its fixed steps, `1 / STEPS_PER_SECOND` s
+    /// each. Each step starts as a call of its own would, so the fire is the same however
+    /// a caller groups its steps.
     pub fn steps(&mut self, steps: u32, params: &Params) {
-        self.advance(steps as f32 * DT, steps, params);
+        self.heed(params);
+        for _ in 0..steps {
+            self.heed(params);
+            self.tick(params);
+        }
     }
 
-    /// Takes `steps` steps, which the caller counts as `seconds` of the opening's clock.
-    fn advance(&mut self, seconds: f32, steps: u32, params: &Params) {
+    /// Takes up the controls. Doing it again with the same ones changes nothing.
+    fn heed(&mut self, params: &Params) {
         let aim = if params.spread.is_finite() {
             params.spread.clamp(0.0, 1.0)
         } else {
@@ -285,54 +292,56 @@ impl Fire {
             let chimney = params.chimney.clamp(0.0, 1.0);
             self.sim.set_chimney(chimney, self.steps == 0);
         }
-        self.age += seconds;
-        for _ in 0..steps {
-            let t = self.steps as f64 * f64::from(DT);
-            self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
-            // The wood gives off gas for the bed as it has spread so far.
-            let opening = Params {
-                intensity: params.intensity * kindled(self.age),
-                spread: self.spread,
-                ..*params
-            };
-            let weather = self.life.weather(t, &opening);
-            let reach = self.reach();
-            self.handover = (self.handover + DT / LAYING).min(1.0);
-            let air = &self.sim.air;
-            blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
-            self.life
-                .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
-            self.unrest = weather.unrest;
-            self.life.fill_eddies(&mut self.sim, t, weather.unrest);
-            let (w, h, aspect) = self.scene.shape();
-            let seen = 0.5 * w as f32 * VIEW_HEIGHT / h as f32 * aspect;
-            self.sides.step(&mut self.sim, &self.fuel, seen);
-            self.sim.step(&weather);
-            self.sparks.step(&self.sim, &self.fuel, params.sparks);
-            if !self.fading.is_empty() {
-                self.faded += DT / LAYING;
-                if self.faded >= 1.0 {
-                    self.fading.clear();
-                }
+    }
+
+    /// One fixed step of the fire.
+    fn tick(&mut self, params: &Params) {
+        self.age += DT;
+        let t = self.steps as f64 * f64::from(DT);
+        self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
+        // The wood gives off gas for the bed as it has spread so far.
+        let opening = Params {
+            intensity: params.intensity * kindled(self.age),
+            spread: self.spread,
+            ..*params
+        };
+        let weather = self.life.weather(t, &opening);
+        let reach = self.reach();
+        self.handover = (self.handover + DT / LAYING).min(1.0);
+        let air = &self.sim.air;
+        blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
+        self.life
+            .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
+        self.unrest = weather.unrest;
+        self.life.fill_eddies(&mut self.sim, t, weather.unrest);
+        let (w, h, aspect) = self.scene.shape();
+        let seen = 0.5 * w as f32 * VIEW_HEIGHT / h as f32 * aspect;
+        self.sides.step(&mut self.sim, &self.fuel, seen);
+        self.sim.step(&weather);
+        self.sparks.step(&self.sim, &self.fuel, params.sparks);
+        if !self.fading.is_empty() {
+            self.faded += DT / LAYING;
+            if self.faded >= 1.0 {
+                self.fading.clear();
             }
-            if !self.laying.is_empty() {
-                self.laid_for += DT;
-                if self.laid_for >= LAYING {
-                    self.laying.clear();
-                } else {
-                    let rate = LAYING_QUENCH * self.laid_for / LAYING;
-                    self.sim.quench(&self.laying, (-rate * DT).exp());
-                }
-            }
-            // Only the wood changes then. The fuel goes on passing to the newest
-            // sources at its own pace.
-            if self.unlaid && self.fading.is_empty() && self.laying.is_empty() {
-                self.unlaid = false;
-                let sim = &mut self.sim;
-                sim.set_solid(&self.scene.ground(sim.nx, sim.ny, sim.h).0);
-            }
-            self.steps += 1;
         }
+        if !self.laying.is_empty() {
+            self.laid_for += DT;
+            if self.laid_for >= LAYING {
+                self.laying.clear();
+            } else {
+                let rate = LAYING_QUENCH * self.laid_for / LAYING;
+                self.sim.quench(&self.laying, (-rate * DT).exp());
+            }
+        }
+        // Only the wood changes then. The fuel goes on passing to the newest
+        // sources at its own pace.
+        if self.unlaid && self.fading.is_empty() && self.laying.is_empty() {
+            self.unlaid = false;
+            let sim = &mut self.sim;
+            sim.set_solid(&self.scene.ground(sim.nx, sim.ny, sim.h).0);
+        }
+        self.steps += 1;
     }
 
     /// Draws the fire into `frame`, at the frame's size and with its pixels' aspect.
@@ -641,6 +650,40 @@ mod tests {
         }
         assert!(!fire.unlaid, "the wider bed's wood did not enter the flow");
         assert!(fire.handover < 0.2, "the fuel handover jumped");
+    }
+
+    /// The same steps give the same fire however they are grouped, as frames at 60, 30
+    /// and 20 a second group them: through the opening, and through a narrower bed laid
+    /// out while the fire draws back.
+    #[test]
+    fn steps_burn_alike_in_any_group() {
+        let at = |spread| Params {
+            spread,
+            ..Params::default()
+        };
+        let burn = |group: u32| {
+            let mut fire = Fire::new(1);
+            let mut frame = Frame::new(120, 80);
+            fire.render(&mut frame);
+            let mut shown = Vec::new();
+            for n in (0..240).step_by(group as usize) {
+                let spread = if n < 60 { 0.6 } else { 0.5 };
+                fire.steps(group, &at(spread));
+                if (n + group) % 6 == 0 {
+                    fire.render(&mut frame);
+                    shown.push(frame.clone());
+                }
+            }
+            shown
+        };
+        let one = burn(1);
+        for group in [2, 3] {
+            let other = burn(group);
+            assert_eq!(one.len(), other.len());
+            for (k, (a, b)) in one.iter().zip(&other).enumerate() {
+                assert!(a == b, "in groups of {group}, step {} differs", 6 * (k + 1));
+            }
+        }
     }
 
     /// The opening runs on the caller's clock: a fire stepped once a second has
