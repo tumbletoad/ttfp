@@ -30,12 +30,10 @@ Options:
                    frames per second  [default: 0.0333]
   --warmup S       seconds the fire burns before the first frame  [default: 10]
   --seed N         seed of the fire  [default: 1]
-  --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
+  --intensity P    how much fuel burns, a percent from 0 to 100  [default: 60]
   --spread X       how wide the fire is, 0 to 1  [default: 1]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
-  --gas A,B,C,D    wood gas, litres a second per meter of bed, of a compact
-                   bed at intensity 0 and 1, then of a wide one
   --meter L|R      draw the meter's lines over the fire, the left one and the
                    right one parted by |, as \"60 FPS   _2 ms   _9% CPU|129 W\",
                    where _ is an unlit digit, or only the right one
@@ -396,21 +394,10 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--every" => o.every = number(&flag, &value()?)?,
             "--warmup" => o.warmup = number(&flag, &value()?)?,
             "--seed" => o.seed = number(&flag, &value()?)?,
-            "--intensity" => o.params.intensity = number(&flag, &value()?)?,
+            "--intensity" => o.params.intensity = percent(&flag, &value()?)?,
             "--spread" => o.params.spread = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
             "--chimney" => o.params.chimney = number(&flag, &value()?)?,
-            "--gas" => {
-                let v = value()?;
-                let corners: Vec<f32> = v
-                    .split(',')
-                    .map(|x| number(&flag, x))
-                    .collect::<Result<_, _>>()?;
-                let [a, b, c, d] = corners[..] else {
-                    return Err(format!("--gas {v}: expected four numbers"));
-                };
-                o.params.gas = [[a, b], [c, d]];
-            }
             "--meter" => {
                 let v = value()?;
                 o.meter = Some(match v.split_once('|') {
@@ -431,4 +418,16 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
 fn number<T: std::str::FromStr>(flag: &str, text: &str) -> Result<T, String> {
     text.parse()
         .map_err(|_| format!("{flag}: not a number: {text}"))
+}
+
+/// A percent from 0 to 100, as the intensity the fire takes from 0 to 1.
+fn percent(flag: &str, text: &str) -> Result<f32, String> {
+    let x: f32 = number(flag, text)?;
+    if (0.0..=100.0).contains(&x) {
+        Ok(x / 100.0)
+    } else {
+        Err(format!(
+            "{flag}: expected a percent from 0 to 100, got {text}"
+        ))
+    }
 }

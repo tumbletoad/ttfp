@@ -1,14 +1,16 @@
 //! What the settings look like: the panel framed in brick and lit by the fire, and the
 //! one-line hint for a quick change.
 
+use std::cmp::Ordering;
 use std::ops::Range;
 
+use ttfp::fire::gas_per_meter;
 use ttfp::frame::{Frame, Glyphs, Rgb};
 use ttfp::term::Text;
 
 use crate::meter::Mode;
 use crate::settings::{
-    CAPS, CORNERS, Corner, GLYPHS, Knob, Setting, Settings, glyphs_name, litres, rate, tenths,
+    self, CAPS, GLYPHS, Knob, Setting, Settings, glyphs_name, percents, rate, tenths,
 };
 
 /// A line of text, one colored character per cell.
@@ -24,61 +26,14 @@ const SHADE: [f32; 3] = [0.3, 0.2, 0.13];
 /// The bar of a knob glows from deep red at 0 to yellow at 1, like embers growing hotter.
 const EMBERS: [Rgb; 3] = [[190, 45, 20], [255, 135, 35], [255, 220, 130]];
 
-/// A page of the panel: the settings, or the advanced ones behind them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Page {
-    Main,
-    Advanced,
-}
+/// The rows of the panel, from the top: every setting.
+pub const ROWS: [Setting; 8] = settings::ALL;
 
-/// A row of the panel: a setting, the way to the advanced page, or the defaults of the
-/// advanced settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Row {
-    Setting(Setting),
-    Advanced,
-    Defaults,
-}
-
-const MAIN: [Row; 9] = [
-    Row::Setting(Setting::Knob(Knob::Intensity)),
-    Row::Setting(Setting::Knob(Knob::Spread)),
-    Row::Setting(Setting::Knob(Knob::Draft)),
-    Row::Setting(Setting::Knob(Knob::Chimney)),
-    Row::Setting(Setting::Knob(Knob::Sparks)),
-    Row::Setting(Setting::Fps),
-    Row::Setting(Setting::Glyphs),
-    Row::Setting(Setting::Meter),
-    Row::Advanced,
+/// The keys under the rows, each key and what it does.
+const KEYS: [&[(&str, &str)]; 2] = [
+    &[("↑↓", "choose"), ("←→", "change"), ("? Esc", "close")],
+    &[("r", "fresh fire"), ("q", "put out")],
 ];
-
-const ADVANCED: [Row; 5] = [
-    Row::Setting(Setting::Gas(CORNERS[0])),
-    Row::Setting(Setting::Gas(CORNERS[1])),
-    Row::Setting(Setting::Gas(CORNERS[2])),
-    Row::Setting(Setting::Gas(CORNERS[3])),
-    Row::Defaults,
-];
-
-impl Page {
-    /// The rows of the page, from the top.
-    pub fn rows(self) -> &'static [Row] {
-        match self {
-            Page::Main => &MAIN,
-            Page::Advanced => &ADVANCED,
-        }
-    }
-
-    /// The keys under the rows, each key and what it does. From the advanced page Esc and
-    /// the panel's key lead back to the settings.
-    fn keys(self) -> [&'static [(&'static str, &'static str)]; 2] {
-        let first: &[_] = match self {
-            Page::Main => &[("↑↓", "choose"), ("←→", "change"), ("? Esc", "close")],
-            Page::Advanced => &[("↑↓", "choose"), ("←→", "change"), ("? Esc", "back")],
-        };
-        [first, &[("r", "fresh fire"), ("q", "put out")]]
-    }
-}
 
 /// One way to lay the panel out.
 struct Layout {
@@ -138,8 +93,8 @@ const LAYOUTS: [Layout; 7] = [
     },
 ];
 
-/// Draws `page` of the panel for `settings` with the `chosen` row marked, at `alpha`: lays
-/// its bricks into `frame` and returns its text. `note` follows the meter: what its power
+/// Draws the panel for `settings` with the `chosen` row marked, at `alpha`: lays its
+/// bricks into `frame` and returns its text. `note` follows the meter: what its power
 /// covers, or why it shows dashes. The panel takes the roomiest layout that leaves a third
 /// of the window's rows to the fire, with the note beside the meter or under it if any
 /// layout has room for it. A window too small for any shows the chosen row alone, or
@@ -147,8 +102,7 @@ const LAYOUTS: [Layout; 7] = [
 pub fn panel(
     frame: &mut Frame,
     settings: &Settings,
-    page: Page,
-    chosen: Row,
+    chosen: Setting,
     alpha: f32,
     note: Option<&str>,
 ) -> Option<Text> {
@@ -162,7 +116,7 @@ pub fn panel(
     // The way back to the half block gives way before anything else does.
     let tries = tries.flat_map(|(layout, note)| [true, false].map(|back| (layout, note, back)));
     for (layout, note, back) in tries {
-        let lines = layout.lines(settings, page, chosen, note, back, drawn);
+        let lines = layout.lines(settings, chosen, note, back, drawn);
         let inside = (lines[0].len(), lines.len());
         let (bx, by) = (layout.brick.1, layout.brick.0);
         let outside = (inside.0 + 2 * bx, inside.1 + 2 * by);
@@ -184,7 +138,7 @@ pub fn panel(
         });
     }
     hint(
-        vec![row_text(chosen, settings, INK, drawn)],
+        vec![row(chosen, settings, INK, drawn)],
         columns,
         rows,
         alpha,
@@ -211,32 +165,25 @@ impl Layout {
     fn lines(
         &self,
         settings: &Settings,
-        page: Page,
-        chosen: Row,
+        chosen: Setting,
         note: Note,
         back: bool,
         drawn: Glyphs,
     ) -> Vec<Line> {
         let mut body = Vec::new();
-        if page == Page::Advanced {
-            let mut title = Line::new();
-            let text = "  wood gas per meter of bed, at intensity 0 and 1";
-            push(&mut title, text, DIM);
-            body.extend([title, Line::new()]);
-        }
-        for (i, &row) in page.rows().iter().enumerate() {
+        for (i, &setting) in ROWS.iter().enumerate() {
             if i > 0 {
                 body.extend(std::iter::repeat_n(Line::new(), self.gap));
             }
             let mut line = Line::new();
-            if row == chosen {
+            if setting == chosen {
                 push(&mut line, "› ", MARK);
-                line.extend(row_text(row, settings, INK, drawn));
+                line.extend(row(setting, settings, INK, drawn));
             } else {
                 push(&mut line, "  ", MARK);
-                line.extend(row_text(row, settings, SOFT, drawn));
+                line.extend(row(setting, settings, SOFT, drawn));
             }
-            if row == Row::Setting(Setting::Meter) {
+            if setting == Setting::Meter {
                 match note {
                     Note::Beside(note) => push(&mut line, &format!("   {note}"), DIM),
                     Note::Below(note) => {
@@ -246,14 +193,14 @@ impl Layout {
                     Note::Out => {}
                 }
             }
-            if back && row == Row::Setting(Setting::Glyphs) {
+            if back && setting == Setting::Glyphs {
                 push(&mut line, "   garbled? use half", DIM);
             }
             body.push(line);
         }
         if self.keys {
             body.push(Line::new());
-            for keys in page.keys() {
+            for keys in KEYS {
                 let mut line = Line::new();
                 push(&mut line, "  ", DIM);
                 for (i, (key, does)) in keys.iter().enumerate() {
@@ -279,53 +226,33 @@ impl Layout {
     }
 }
 
-/// A row's name and what it shows: a setting as `row` gives it, the way to the advanced
-/// page, or the way back to their defaults. The name is in `label`.
-fn row_text(row: Row, settings: &Settings, label: Rgb, drawn: Glyphs) -> Line {
-    let (name, does) = match row {
-        Row::Setting(setting) => return self::row(setting, settings, label, drawn),
-        Row::Advanced => ("advanced", "wood gas  →"),
-        Row::Defaults => ("defaults", "restore all four"),
-    };
-    let mut line = Line::new();
-    push(&mut line, &format!("{name:<9}  "), label);
-    push(&mut line, does, DIM);
-    line
-}
-
-/// A setting's name and value: for a knob a bar of ten tenths and the number, for the
+/// A setting's name and value: for a knob a bar of ten segments and the number, for the
+/// intensity in percent with the wood's gas in litres a second per meter of bed, for the
 /// frame rate the caps, for the glyphs the choices and for the meter its modes, with the
-/// one in use lit, and for the wood's gas the litres a second. With the glyphs on auto,
-/// the glyphs auto chose, which the picture is `drawn` in, are half lit. The name is in
-/// `label`.
+/// one in use lit. With the glyphs on auto, the glyphs auto chose, which the picture is
+/// `drawn` in, are half lit. The name is in `label`.
 pub fn row(setting: Setting, settings: &Settings, label: Rgb, drawn: Glyphs) -> Line {
     let mut line = Line::new();
-    let name = match setting {
-        Setting::Gas(Corner { wide, roaring }) => match (wide, roaring) {
-            (false, false) => "compact 0",
-            (false, true) => "compact 1",
-            (true, false) => "wide 0",
-            (true, true) => "wide 1",
-        },
-        _ => setting.name(),
-    };
-    push(&mut line, &format!("{name:<9}  "), label);
+    push(&mut line, &format!("{:<9}  ", setting.name()), label);
     match setting {
-        Setting::Gas(corner) => {
-            let value = litres(corner, corner.value(&settings.params));
-            push(&mut line, &format!("{value:>5} l/s"), INK);
-        }
         Setting::Knob(knob) => {
             let value = knob.value(&settings.params);
-            let lit = (value * 10.0).round() as usize;
-            line.extend((0..10).map(|i| {
-                if i < lit {
-                    ('━', ember(i))
-                } else {
-                    ('─', DIM)
-                }
+            // Lit to the nearest half segment, so the bar moves every 5%.
+            let halves = (value * 20.0).round() as usize;
+            line.extend((0..10).map(|i| match (2 * i + 1).cmp(&halves) {
+                Ordering::Less => ('━', ember(i)),
+                Ordering::Equal => ('╾', ember(i)),
+                Ordering::Greater => ('─', DIM),
             }));
-            push(&mut line, &format!("  {}", tenths(value)), INK);
+            let number = match knob {
+                // As wide as at 100%, so a hint does not shift as the value changes.
+                Knob::Intensity => {
+                    let gas = litres(gas_per_meter(value));
+                    format!("{:<14}", format!("{}% ({gas} l/s)", percents(value)))
+                }
+                _ => tenths(value),
+            };
+            push(&mut line, &format!("  {number}"), INK);
         }
         Setting::Fps => {
             let mut caps = CAPS.to_vec();
@@ -363,6 +290,16 @@ pub fn row(setting: Setting, settings: &Settings, label: Rgb, drawn: Glyphs) -> 
         }
     }
     line
+}
+
+/// Litres a second: in tenths below 10, where the wood smoulders or barely flames, and in
+/// whole litres from 10 up.
+fn litres(gas: f32) -> String {
+    if gas < 10.0 {
+        tenths(gas)
+    } else {
+        (gas.round() as u32).to_string()
+    }
 }
 
 fn push(line: &mut Line, text: &str, ink: Rgb) {
@@ -587,21 +524,19 @@ mod tests {
     /// The panel's text over a window of `columns` by `rows`, and the cells of the
     /// picture that its bricks changed.
     fn draw(columns: usize, rows: usize) -> Option<(Text, Vec<(usize, usize)>)> {
-        draw_with(columns, rows, Page::Main, None, Glyphs::Sextant)
+        draw_with(columns, rows, None, Glyphs::Sextant)
     }
 
-    /// As `draw`, of `page`, with `note` after the meter, in `glyphs`.
+    /// As `draw`, with `note` after the meter, in `glyphs`.
     fn draw_with(
         columns: usize,
         rows: usize,
-        page: Page,
         note: Option<&str>,
         glyphs: Glyphs,
     ) -> Option<(Text, Vec<(usize, usize)>)> {
         let before = picture(columns, rows, glyphs);
         let mut frame = before.clone();
-        let chosen = page.rows()[0];
-        let text = panel(&mut frame, &Settings::default(), page, chosen, 1.0, note);
+        let text = panel(&mut frame, &Settings::default(), ROWS[0], 1.0, note);
         let (w, h) = glyphs.cell();
         let width = frame.width().max(1);
         let changed: Vec<_> = (0..frame.pixels().len())
@@ -629,22 +564,19 @@ mod tests {
         lines.join("\n")
     }
 
-    /// In every window and in all glyphs each page's text and bricks lie inside it, the
-    /// bricks around the text and never under it, and the fire keeps a third of the rows.
+    /// In every window and in all glyphs the text and bricks lie inside it, the bricks
+    /// around the text and never under it, and the fire keeps a third of the rows.
     #[test]
     fn the_panel_fits_the_window_or_degrades() {
         let mut layouts = Vec::new();
         let windows = (0..140)
             .step_by(3)
             .flat_map(|c| (0..60).map(move |r| (c, r)));
-        let tries = [Page::Main, Page::Advanced].into_iter().flat_map(|page| {
-            let windows = windows.clone();
-            Glyphs::ALL
-                .iter()
-                .flat_map(move |&g| windows.clone().map(move |w| (w, g, page)))
-        });
-        for ((columns, rows), glyphs, page) in tries {
-            let Some((text, bricks)) = draw_with(columns, rows, page, None, glyphs) else {
+        let tries = Glyphs::ALL
+            .iter()
+            .flat_map(|&g| windows.clone().map(move |w| (w, g)));
+        for ((columns, rows), glyphs) in tries {
+            let Some((text, bricks)) = draw_with(columns, rows, None, glyphs) else {
                 continue;
             };
             let width = text.lines.iter().map(Vec::len).max().unwrap();
@@ -730,7 +662,7 @@ mod tests {
                 "glyphs",
                 "garbled? use half",
                 "meter",
-                "advanced",
+                "60% (27 l/s)",
                 "close",
             ] {
                 assert!(shown.contains(word), "{word} in {columns}x{rows}:\n{shown}");
@@ -739,37 +671,37 @@ mod tests {
         }
     }
 
-    /// The advanced page shows the four ends of the wood's gas in litres a second, the
-    /// way back to their defaults and the keys, in brick, in common windows and glyphs.
+    /// The intensity shows in percent with the wood's gas beside it: in tenths of a litre
+    /// a second below 10 and in whole litres from 10 up. Its bar lights to the nearest
+    /// half segment.
     #[test]
-    fn common_windows_get_the_advanced_page_in_brick() {
-        let sizes = [(80, 24), (120, 40), (200, 60), (400, 90)];
-        for ((columns, rows), glyphs) in sizes.into_iter().zip(Glyphs::ALL.into_iter().cycle()) {
-            let (text, bricks) =
-                draw_with(columns, rows, Page::Advanced, None, glyphs).expect("it shows");
-            let shown = plain(&text);
-            let gas = Settings::default().params.gas;
-            for (name, litres) in [
-                ("compact 0", gas[0][0]),
-                ("compact 1", gas[0][1]),
-                ("wide 0", gas[1][0]),
-                ("wide 1", gas[1][1]),
-            ] {
-                let line = shown.lines().find(|l| l.contains(name)).unwrap_or("");
-                let words: Vec<&str> = line.split_whitespace().collect();
-                let shows = match words[..] {
-                    [.., value, "l/s"] => {
-                        value.parse::<f32>().is_ok_and(|v| (v - litres).abs() < 0.5)
-                    }
-                    _ => false,
-                };
-                assert!(shows, "{name} in {columns}x{rows}:\n{shown}");
-            }
-            for word in ["defaults", "back"] {
-                assert!(shown.contains(word), "{word} in {columns}x{rows}:\n{shown}");
-            }
-            assert!(!bricks.is_empty(), "bricks in {columns}x{rows}");
+    fn the_intensity_shows_its_percent_and_its_gas() {
+        let shows = |intensity| {
+            let settings = Settings {
+                params: ttfp::params::Params {
+                    intensity,
+                    ..Settings::default().params
+                },
+                ..Settings::default()
+            };
+            let line = row(Setting::Knob(Knob::Intensity), &settings, INK, Glyphs::Half);
+            line.iter().map(|&(c, _)| c).collect::<String>()
+        };
+        for (intensity, bar, value) in [
+            (0.0, "──────────", "0% (1.0 l/s)"),
+            (0.37, "━━━╾──────", "37% (7.7 l/s)"),
+            (0.41, "━━━━──────", "41% (9.6 l/s)"),
+            (0.42, "━━━━──────", "42% (10 l/s)"),
+            (0.6, "━━━━━━────", "60% (27 l/s)"),
+            (1.0, "━━━━━━━━━━", "100% (250 l/s)"),
+        ] {
+            let line = shows(intensity);
+            assert!(
+                line.contains(&format!("{bar}  {value}")),
+                "{intensity}: {line}"
+            );
         }
+        assert_eq!(shows(0.0).chars().count(), shows(1.0).chars().count());
     }
 
     /// A long note after the meter moves under it, and gives way before the settings
@@ -778,14 +710,11 @@ mod tests {
     fn a_long_note_never_costs_a_setting() {
         let note = "power: CPU+GPU, needs a larger window";
         for (columns, rows) in [(60, 24), (68, 24), (80, 24), (120, 40)] {
-            let (text, bricks) = draw_with(columns, rows, Page::Main, Some(note), Glyphs::Sextant)
-                .expect("the panel shows");
+            let (text, bricks) =
+                draw_with(columns, rows, Some(note), Glyphs::Sextant).expect("the panel shows");
             let shown = plain(&text);
-            for row in Page::Main.rows() {
-                let name = match row {
-                    Row::Setting(setting) => setting.name(),
-                    _ => "advanced",
-                };
+            for setting in ROWS {
+                let name = setting.name();
                 assert!(
                     shown.contains(name),
                     "{name} in {columns}x{rows}:
@@ -800,7 +729,7 @@ mod tests {
             );
         }
         let (text, bricks) =
-            draw_with(48, 24, Page::Main, Some(note), Glyphs::Sextant).expect("the panel shows");
+            draw_with(48, 24, Some(note), Glyphs::Sextant).expect("the panel shows");
         let shown = plain(&text);
         assert!(!shown.contains(note) && shown.contains("meter"), "{shown}");
         assert!(!bricks.is_empty(), "the note gives way, not the bricks");

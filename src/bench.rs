@@ -456,8 +456,12 @@ fn report(options: &Options, runs: &[Run]) -> String {
     let mut lines = vec![
         format!("ttfp benchmark, profile {}", profile.name),
         format!(
-            "fire      seed {SEED}, intensity {}, spread {}, draft {}, chimney {}, sparks {}",
-            p.intensity, p.spread, p.draft, p.chimney, p.sparks
+            "fire      seed {SEED}, intensity {}%, spread {}, draft {}, chimney {}, sparks {}",
+            crate::settings::percents(p.intensity),
+            p.spread,
+            p.draft,
+            p.chimney,
+            p.sparks
         ),
         format!("meter     {}", options.meter.name()),
         format!(

@@ -10,7 +10,7 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
 use meter::Meter;
-use settings::{Setting, Settings};
+use settings::Settings;
 
 mod args;
 mod bench;
@@ -180,7 +180,6 @@ fn act(
     let mut asked = None;
     let mut changes = Vec::new();
     for key in keys {
-        let before = controls.settings.params;
         match controls.press(key, now) {
             Some(Press::Quit) => {
                 asked = Some(Press::Quit);
@@ -192,14 +191,6 @@ fn act(
             }
             Some(Press::Changed(setting)) => {
                 changes.push((setting, setting.text(&controls.settings)));
-            }
-            Some(Press::Reset) => {
-                for corner in settings::CORNERS {
-                    if corner.value(&before) != corner.value(&controls.settings.params) {
-                        let setting = Setting::Gas(corner);
-                        changes.push((setting, setting.text(&controls.settings)));
-                    }
-                }
             }
             None => {}
         }
@@ -286,10 +277,10 @@ mod tests {
     fn a_change_is_kept_for_the_next_run_but_a_flag_is_not() {
         let scratch = settings::Scratch::new("run");
         let file = scratch.file();
-        let first = start(&file, &["--intensity", "0.9", "--fps", "120"]);
+        let first = start(&file, &["--intensity", "90", "--fps", "120"]);
         assert_eq!((first.params.intensity, first.fps), (0.9, Some(120)));
 
-        let flags = ["--intensity", "0.9", "--fps", "120"];
+        let flags = ["--intensity", "90", "--fps", "120"];
         run_keys(
             &file,
             &flags,
@@ -297,7 +288,7 @@ mod tests {
                 &[Key::Char('?')],
                 &[Key::Down, Key::Down],
                 &[Key::Right],
-                &[Key::Esc, Key::Char('S')],
+                &[Key::Esc, Key::Char('S'), Key::WheelDown],
                 &[Key::Char('r')],
             ],
         );
@@ -306,10 +297,8 @@ mod tests {
         let defaults = Settings::default();
         assert_eq!(next.params.draft, 0.4, "changed in the panel");
         assert_eq!(next.params.sparks, 0.5, "changed with its key");
-        assert_eq!(
-            next.params.intensity, defaults.params.intensity,
-            "a flag, and r"
-        );
+        // r draws from 20% to 80%, so 85% is the wheel's, and r kept nothing.
+        assert_eq!(next.params.intensity, 0.85, "changed with the wheel, not r");
         assert_eq!(next.fps, defaults.fps, "a flag");
     }
 
@@ -328,34 +317,6 @@ mod tests {
             );
             assert_eq!(start(&file, &[]).params.sparks, 0.3);
         }
-    }
-
-    /// The wood's gas changed on the advanced page is kept for the next run, and so is
-    /// its return to the defaults, which writes only the end that was changed.
-    #[test]
-    fn the_gas_and_its_defaults_are_kept() {
-        let scratch = settings::Scratch::new("gas-keys");
-        let file = scratch.file();
-        let advanced: [&[Key]; 3] = [&[Key::Char('?')], &[Key::Up], &[Key::Right]];
-        run_keys(&file, &[], &[&advanced[..], &[&[Key::Right]]].concat());
-        let gas = start(&file, &[]).params.gas;
-        assert!(
-            (gas[0][0] - ttfp::params::GAS[0][0] - 0.1).abs() < 1e-5,
-            "{gas:?}"
-        );
-        run_keys(
-            &file,
-            &[],
-            &[&advanced[..], &[&[Key::Up], &[Key::Right]]].concat(),
-        );
-        assert_eq!(start(&file, &[]), Settings::default());
-        let text = std::fs::read_to_string(&file).unwrap();
-        let keys: Vec<_> = text
-            .lines()
-            .filter(|l| !l.starts_with('#'))
-            .filter_map(|l| l.split(" = ").next())
-            .collect();
-        assert_eq!(keys, ["gas-compact-0"], "{text}");
     }
 
     /// A key at the end of a setting's range saves nothing, so the value a flag gave

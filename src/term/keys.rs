@@ -1,4 +1,4 @@
-//! Keys a person presses, from either platform's input.
+//! Keys a person presses, and turns of the mouse wheel, from either platform's input.
 
 use std::time::{Duration, Instant};
 
@@ -12,6 +12,9 @@ pub enum Key {
     Down,
     Left,
     Right,
+    /// The mouse wheel turned away from the person, or toward them, one notch.
+    WheelUp,
+    WheelDown,
     /// Not a key: the terminal's reply to [`ASK_PIXELS`](super::ASK_PIXELS), the size of
     /// its window in pixels, width and height.
     WindowPixels(usize, usize),
@@ -60,7 +63,8 @@ impl Parser {
 
 /// Appends the keys of every complete key in `bytes` and returns how many bytes they took.
 /// The rest is the start of a sequence or character that is still arriving. Escape
-/// sequences other than the arrow keys, and Alt combinations, are dropped.
+/// sequences other than the arrow keys and the mouse wheel, and Alt combinations, are
+/// dropped.
 fn parse_complete(bytes: &[u8], keys: &mut Vec<Key>) -> usize {
     let mut i = 0;
     while i < bytes.len() {
@@ -109,18 +113,44 @@ fn escape(bytes: &[u8]) -> Option<(usize, Option<Key>)> {
     };
     match *bytes.get(1)? {
         0x1b => Some((1, Some(Key::Esc))),
+        // A mouse event in the oldest encoding, ESC [ M and three bytes: the button and
+        // the place, each plus 32. A terminal that cannot send the SGR encoding sends it.
+        b'[' if bytes.get(2) == Some(&b'M') => {
+            let button = bytes.get(5).and(bytes.get(3))?.wrapping_sub(32);
+            Some((6, wheel(button.into())))
+        }
         // CSI, with modifiers such as ESC [ 1 ; 5 A for Ctrl+Up.
         b'[' => {
             let end = 2 + bytes[2..].iter().position(|b| (0x40..=0x7e).contains(b))?;
-            let key = match bytes[end] {
-                b't' => window_pixels(&bytes[2..end]),
-                last => arrow(last),
+            let key = match (bytes[end], bytes[2]) {
+                (b't', _) => window_pixels(&bytes[2..end]),
+                // A mouse event in the SGR encoding: ESC [ < button ; column ; row, then
+                // M when a button goes down and m when it comes up.
+                (b'M', b'<') => sgr_button(&bytes[3..end]).and_then(wheel),
+                (last, _) => arrow(last),
             };
             Some((end + 1, key))
         }
         // SS3, which terminals send for arrows in application cursor mode.
         b'O' => Some((3, arrow(*bytes.get(2)?))),
         _ => Some((2, None)),
+    }
+}
+
+/// The button of an SGR mouse event `button;column;row`.
+fn sgr_button(params: &[u8]) -> Option<u32> {
+    let text = std::str::from_utf8(params).ok()?;
+    text.split(';').next()?.parse().ok()
+}
+
+/// The turn of the wheel that mouse button code `button` reports, if it is one: 64 and
+/// 65, plus 4, 8 and 16 for Shift, Alt and Ctrl. A drag adds 32, and the sideways wheel
+/// is 66 and 67.
+fn wheel(button: u32) -> Option<Key> {
+    match button & !(4 | 8 | 16) {
+        64 => Some(Key::WheelUp),
+        65 => Some(Key::WheelDown),
+        _ => None,
     }
 }
 
@@ -188,6 +218,60 @@ mod tests {
         assert_eq!(keys(b"\x1bOP"), [], "F1");
         assert_eq!(keys(b"\x1b[3~"), [], "Delete");
         assert_eq!(keys(b"\x1bq"), [], "Alt+q is not q");
+    }
+
+    /// The wheel comes in the SGR encoding, as one press per notch. Other mouse events,
+    /// clicks, releases and drags, are not keys, and the keys around them stay keys.
+    #[test]
+    fn mouse_wheel_in_the_sgr_encoding() {
+        assert_eq!(keys(b"\x1b[<64;10;5M"), [Key::WheelUp]);
+        assert_eq!(keys(b"\x1b[<65;1;1M"), [Key::WheelDown]);
+        assert_eq!(keys(b"\x1b[<68;200;60M"), [Key::WheelUp], "with Shift");
+        assert_eq!(keys(b"\x1b[<81;3;3M"), [Key::WheelDown], "with Ctrl");
+        assert_eq!(
+            keys(b"\x1b[<64;9;9M\x1b[<64;9;9Mq\x1b[<65;9;9M"),
+            [Key::WheelUp, Key::WheelUp, Key::Char('q'), Key::WheelDown]
+        );
+        for (bytes, what) in [
+            (&b"\x1b[<0;3;3M"[..], "left press"),
+            (b"\x1b[<0;3;3m", "left release"),
+            (b"\x1b[<2;3;3M", "right press"),
+            (b"\x1b[<32;4;3M", "drag"),
+            (b"\x1b[<35;4;3M", "move"),
+            (b"\x1b[<66;4;3M", "wheel left"),
+            (b"\x1b[<64;4;3m", "a wheel release"),
+            (b"\x1b[<;;M", "no numbers"),
+        ] {
+            assert_eq!(keys(bytes), [], "{what}");
+        }
+    }
+
+    /// A terminal that cannot send the SGR encoding sends the oldest one: the button and
+    /// the place in three raw bytes, which are never keys, though `q` is 81 + 32.
+    #[test]
+    fn mouse_wheel_in_the_oldest_encoding() {
+        assert_eq!(keys(b"\x1b[M`!!"), [Key::WheelUp]);
+        assert_eq!(keys(b"\x1b[Ma\xff\xff"), [Key::WheelDown], "far right");
+        assert_eq!(keys(b"\x1b[M qq"), [], "a click at q, q");
+        assert_eq!(keys(b"\x1b[M#qrq"), [Key::Char('q')], "a release at q, r");
+    }
+
+    #[test]
+    fn mouse_sequence_split_over_two_reads() {
+        let t = Instant::now();
+        let soon = t + ESC_WAIT / 2;
+        for (first, second) in [
+            (&b"\x1b[<6"[..], &b"4;10;5M"[..]),
+            (b"\x1b[M", b"`!!"),
+            (b"\x1b[M`!", b"!"),
+        ] {
+            let mut parser = Parser::default();
+            let mut keys = Vec::new();
+            parser.parse(first, t, &mut keys);
+            assert_eq!(keys, [], "{first:?} waits for the rest");
+            parser.parse(second, soon, &mut keys);
+            assert_eq!(keys, [Key::WheelUp], "{first:?} then {second:?}");
+        }
     }
 
     #[test]

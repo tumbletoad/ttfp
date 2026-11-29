@@ -9,11 +9,11 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Console::{
-    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
+    CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_MOUSE_INPUT, ENABLE_PROCESSED_OUTPUT,
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetConsoleOutputCP,
     GetConsoleScreenBufferInfo, GetConsoleWindow, GetNumberOfConsoleInputEvents, GetStdHandle,
-    INPUT_RECORD, KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
-    SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP,
+    INPUT_RECORD, KEY_EVENT, MOUSE_EVENT, MOUSE_WHEELED, ReadConsoleInputW, STD_INPUT_HANDLE,
+    STD_OUTPUT_HANDLE, SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -98,8 +98,11 @@ impl Terminal {
         };
 
         // No line input, echo or Ctrl+C signal, so Ctrl+C arrives as a key. No quick edit,
-        // so a click in the window does not freeze the output.
-        check(unsafe { SetConsoleMode(input, ENABLE_EXTENDED_FLAGS) })?;
+        // so a click in the window does not freeze the output. Mouse input, so the wheel
+        // comes as a mouse event: from the console's own window, and from a pseudo
+        // console, which asks its terminal for the mouse when a program takes it.
+        let mode = ENABLE_EXTENDED_FLAGS | ENABLE_MOUSE_INPUT;
+        check(unsafe { SetConsoleMode(input, mode) })?;
         check(unsafe { SetConsoleOutputCP(UTF8) })?;
         check(unsafe { SetConsoleCtrlHandler(Some(on_control), TRUE) })?;
         write_all(output, ENTER)?;
@@ -116,7 +119,8 @@ impl Terminal {
         Ok((columns, rows))
     }
 
-    /// Waits until `deadline`, or less if input arrives, and appends the keys read.
+    /// Waits until `deadline`, or less if input arrives, and appends the keys and turns of
+    /// the wheel read.
     pub fn wait(&mut self, deadline: Instant, keys: &mut Vec<Key>) -> io::Result<()> {
         let deadline = self.keys.deadline().map_or(deadline, |d| d.min(deadline));
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -146,10 +150,26 @@ impl Terminal {
             })?;
         }
         // Characters go through the parser, because some consoles send arrows as escape
-        // sequences. Others send them as key events with no character.
+        // sequences. Others send them as key events with no character. A pseudo console
+        // turns the terminal's mouse sequences into mouse events.
         let mut bytes = Vec::new();
         let now = Instant::now();
         for record in &records[..read as usize] {
+            if u32::from(record.EventType) == MOUSE_EVENT {
+                let event = unsafe { record.Event.MouseEvent };
+                if event.dwEventFlags & MOUSE_WHEELED != 0 {
+                    // The high word is the signed distance turned, away from the person.
+                    let turn = (event.dwButtonState >> 16) as i16;
+                    self.keys.parse(&bytes, now, keys);
+                    bytes.clear();
+                    keys.push(if turn > 0 {
+                        Key::WheelUp
+                    } else {
+                        Key::WheelDown
+                    });
+                }
+                continue;
+            }
             if u32::from(record.EventType) != KEY_EVENT {
                 continue;
             }
