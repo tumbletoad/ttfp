@@ -141,7 +141,7 @@ Measured at `5dee43d`, each a traced run of `auto` of 45 s, or 60 s for the thir
 | 320x100, sextant | 3 | 30 from 3.2 s at 19.9; 20 from 6.2 s at 19.9 |
 
 - In each case ttfp waits in its writes while ConPTY parses them. The fire grows in its opening, so auto steps down as the frames grow.
-- Every run burns the same frames, so the spread between runs at 320x100 is ConPTY's: at 30 it took 19.9 to 29.7 frames a second. Each step down to 20 came after 3 s that averaged below 25. Where 30 kept 27 or more, auto stayed there.
+- Every run burns the same frames, so the spread between runs at 320x100 is ConPTY's: at 30 it took 19.9 to 29.7 frames a second. Each step down to 20 came after 3 s that averaged below 25 frames a second, though one span at 30 averaged 27.1 over its 7 s. The two runs that stayed at 30 sent 28.6 and 29.7 frames a second there.
 - Auto stepped up once, from 20 to 30 after 30 s at 20, and held 30 at 30.0 frames a second to the end of the run.
 - At `a43b263`, twenty resizes in 2 s left it at 60.
 - Where even 20 frames per second is more than the terminal takes, every frame still steps the fire three times, so the fire runs slower than real time. At `a43b263`, at 430x90 in octants, it ran at 33 % to 95 % of real time over six runs, while the old loop kept real time with uneven steps. This is the one case where the old loop's fire kept time better.
