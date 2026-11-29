@@ -4,7 +4,9 @@
 //! from anywhere else, such as a panic hook. A quit signal or console close event does not
 //! end the process: [`interrupted`] reports it, and the frame loop ends and restores.
 
+mod detect;
 mod encode;
+mod fit;
 mod keys;
 #[cfg(unix)]
 mod unix;
@@ -17,6 +19,15 @@ pub use keys::Key;
 pub use unix::{Terminal, interrupted, restore};
 #[cfg(windows)]
 pub use windows::{Terminal, interrupted, restore};
+
+/// The finest glyphs the terminal draws itself, as far as its environment tells.
+pub fn glyphs() -> crate::frame::Glyphs {
+    #[cfg(windows)]
+    let host = windows::host_terminal;
+    #[cfg(unix)]
+    let host = || None;
+    detect::glyphs(|name| std::env::var(name).ok(), host)
+}
 
 /// Asks the terminal for the size of its window in pixels. A terminal that knows the
 /// query replies, and the reply comes in as [`Key::WindowPixels`].

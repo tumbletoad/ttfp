@@ -64,25 +64,35 @@ pub(crate) struct Renderer {
     /// how much of what is behind the flames they hide, then the near and far fire
     /// light that reaches the hearth.
     emitted: [Vec<f32>; 6],
+    /// The glow of the flames, on its own: in the first three of `emitted` only with
+    /// the frame's pixels as coarse as the cells, see `render`.
+    glow: [Vec<f32>; 3],
     /// The same filtered to the frame's columns, still on the simulation's rows.
     wide: Vec<f32>,
     /// The same at each pixel of the frame, row 0 at the top.
     light: [Vec<f32>; 6],
+    /// The glow at each pixel of the frame, with finer pixels than the cells.
+    halo: [Vec<f32>; 3],
     blur: [Vec<f32>; 4],
     /// The running sums of a box blur.
     sums: Vec<f32>,
 }
 
-/// The filters and sizes that depend only on the grid and frame sizes.
+/// The filters and sizes that depend only on the grid and the frame: the sizes, the
+/// bits of the frame's pixel aspect, and whether its pixels are finer than the cells.
 struct Layout {
-    key: (usize, usize, usize, usize),
-    cols: Filter,
-    rows: Filter,
+    key: (usize, usize, usize, usize, u32, bool),
+    /// Whether the frame's pixels are finer than the cells, see `render`.
+    fine: bool,
+    /// From the simulation's cells to the frame's pixels, across and down: `sharp` for
+    /// the flames, `soft` for the light they cast and their glow, which are smooth.
+    sharp: [Filter; 2],
+    soft: [Tent; 2],
     glow: [usize; 2],
     near: usize,
     far: [usize; 3],
-    /// Meters per pixel of the frame.
-    pitch: f32,
+    /// Meters per pixel of the frame, across and down.
+    pitch: [f32; 2],
 }
 
 impl Renderer {
@@ -98,8 +108,10 @@ impl Renderer {
             tone_first: tone_first(),
             layout: None,
             emitted: Default::default(),
+            glow: Default::default(),
             wide: Default::default(),
             light: Default::default(),
+            halo: Default::default(),
             blur: Default::default(),
             sums: Vec::new(),
         }
@@ -116,7 +128,10 @@ impl Renderer {
 
     /// Draws the fire in its hearth. `hearth` holds what each pixel of the frame shows
     /// behind the flames, and `embers` the embers' temperature below each column.
-    /// The sparks fly in front of it all.
+    /// The sparks fly in front of it all. With `fine`, the frame's pixels are finer than
+    /// the simulation's cells can be: the flames come up sharply between the cells and
+    /// their glow softly, and the edges where the flames meet the wood and the bed come
+    /// from the hearth.
     pub(crate) fn render(
         &mut self,
         sim: &Sim,
@@ -124,11 +139,15 @@ impl Renderer {
         embers: &[f32],
         sparks: &Sparks,
         frame: &mut Frame,
+        fine: bool,
     ) {
         let (w, h) = (frame.width(), frame.height());
-        self.prepare(sim, w, h);
+        self.prepare(sim, w, h, frame.aspect(), fine);
         self.emit(sim);
-        self.add_glow(sim.nx, sim.ny);
+        self.add_glow(sim.nx, sim.ny, fine);
+        if fine {
+            self.fill_rim(sim);
+        }
         self.resample(sim.nx, w, h);
         self.light_hearth(hearth, embers, w, h);
         let pitch = self.layout.as_ref().expect("prepared").pitch;
@@ -136,30 +155,46 @@ impl Renderer {
         self.expose(frame);
     }
 
-    fn prepare(&mut self, sim: &Sim, w: usize, h: usize) {
-        let key = (sim.nx, sim.ny, w, h);
+    fn prepare(&mut self, sim: &Sim, w: usize, h: usize, aspect: f32, fine: bool) {
+        let key = (sim.nx, sim.ny, w, h, aspect.to_bits(), fine);
         if self.layout.as_ref().is_some_and(|l| l.key == key) {
             return;
         }
         // The frame shows the full height of the simulation and is centered on it.
-        let pitch = sim.ny as f32 * sim.h / h as f32;
+        let down = sim.ny as f32 * sim.h / h as f32;
+        let across = down * aspect;
         let sim_left = -0.5 * sim.nx as f32 * sim.h;
-        let frame_left = -0.5 * w as f32 * pitch;
+        let frame_left = -0.5 * w as f32 * across;
+        let soft = [
+            Tent::new(sim.nx, sim.h, sim_left, w, across, frame_left),
+            Tent::new(sim.ny, sim.h, 0.0, h, down, 0.0),
+        ];
+        let sharp = match fine {
+            true => [
+                Filter::Cubic(Cubic::new(sim.nx, sim.h, sim_left, w, across, frame_left)),
+                Filter::Cubic(Cubic::new(sim.ny, sim.h, 0.0, h, down, 0.0)),
+            ],
+            false => soft.clone().map(Filter::Tent),
+        };
         self.layout = Some(Layout {
             key,
-            cols: Filter::tent(sim.nx, sim.h, sim_left, w, pitch, frame_left),
-            rows: Filter::tent(sim.ny, sim.h, 0.0, h, pitch, 0.0),
+            fine,
+            sharp,
+            soft,
             glow: GLOW.map(|(width, _)| box_radius(width / sim.h)),
             near: box_radius(NEAR_LIGHT.0 / sim.h),
             far: FAR_FALLOFF.map(|(width, _)| box_radius(width / sim.h)),
-            pitch,
+            pitch: [across, down],
         });
         for c in 0..6 {
             self.emitted[c].resize(sim.nx * sim.ny, 0.0);
             self.light[c].resize(w * h, 0.0);
         }
+        for halo in &mut self.halo {
+            halo.resize(if fine { w * h } else { 0 }, 0.0);
+        }
         self.wide.resize(sim.ny * w, 0.0);
-        for b in &mut self.blur {
+        for b in self.blur.iter_mut().chain(&mut self.glow) {
             b.resize(sim.nx * sim.ny, 0.0);
         }
     }
@@ -185,28 +220,45 @@ impl Renderer {
         }
     }
 
-    /// Filters every field from the simulation grid to the frame, columns first.
+    /// Filters every field from the simulation grid to the frame, columns first: the
+    /// flames and their cover sharp, the light they cast and, with finer pixels, the
+    /// glow soft.
     fn resample(&mut self, nx: usize, w: usize, h: usize) {
         let layout = self.layout.as_ref().expect("prepared");
         let wide = &mut self.wide;
-        for (src, light) in self.emitted.iter().zip(&mut self.light) {
+        let fields = self.emitted.iter().zip(&mut self.light).enumerate();
+        let glow = self
+            .glow
+            .iter()
+            .zip(&mut self.halo)
+            .filter(|(_, halo)| !halo.is_empty());
+        for (soft, (src, light)) in fields
+            .map(|(c, f)| (c >= 4, f))
+            .chain(glow.map(|f| (true, f)))
+        {
             for (src_row, wide_row) in src.chunks_exact(nx).zip(wide.chunks_exact_mut(w)) {
-                for (x, out) in wide_row.iter_mut().enumerate() {
-                    *out = layout
-                        .cols
-                        .taps(x)
-                        .iter()
-                        .map(|&(i, wt)| wt * src_row[i])
-                        .sum();
+                match soft {
+                    true => layout.soft[0].across(src_row, wide_row),
+                    false => layout.sharp[0].across(src_row, wide_row),
                 }
             }
             for (y, out) in light.chunks_exact_mut(w).enumerate() {
-                out.fill(0.0);
-                for &(j, wt) in layout.rows.taps(h - 1 - y) {
-                    for (o, s) in out.iter_mut().zip(&wide[j * w..(j + 1) * w]) {
-                        *o += wt * s;
-                    }
+                match soft {
+                    true => layout.soft[1].down(wide, w, h - 1 - y, out),
+                    false => layout.sharp[1].down(wide, w, h - 1 - y, out),
                 }
+            }
+        }
+    }
+
+    /// The solids of the simulation hold no gas, so the cells of air around them would
+    /// fade the flames toward them over a whole cell of the frame. The solids next to
+    /// the air take on the flames beside them, and the pixels that the wood and the
+    /// bed fill hide them again, as finely as the hearth is drawn.
+    fn fill_rim(&mut self, sim: &Sim) {
+        for field in &mut self.emitted[..4] {
+            for (k, air) in &sim.rim {
+                field[*k] = air.iter().map(|&n| field[n]).sum::<f32>() / air.len() as f32;
             }
         }
     }
@@ -214,7 +266,8 @@ impl Renderer {
     /// Bright flame scatters in the air and the eye: a soft glow around it. The glow
     /// is smooth, so the simulation grid carries it as well as the frame would. The
     /// fire light that reaches the hearth is the flames' brightness, spread wider.
-    fn add_glow(&mut self, w: usize, h: usize) {
+    /// With `fine`, the glow stays out of the flames, to be filtered on its own.
+    fn add_glow(&mut self, w: usize, h: usize, fine: bool) {
         let layout = self.layout.as_ref().expect("prepared");
         let radii = layout.glow;
         let [a, b, wide, narrow] = &mut self.blur;
@@ -239,49 +292,63 @@ impl Renderer {
                 *l += tint * cover * far;
             }
         }
-        for light in &mut self.emitted[..3] {
+        for (light, glow) in self.emitted[..3].iter_mut().zip(&mut self.glow) {
             gaussian(light, narrow, a, b, s, (w, h), radii[0]);
             gaussian(light, wide, a, b, s, (w, h), radii[1]);
-            for ((l, n), wd) in light.iter_mut().zip(narrow.iter()).zip(wide.iter()) {
-                *l += GLOW[0].1 * n + GLOW[1].1 * wd;
+            for (((l, g), n), wd) in light.iter_mut().zip(glow).zip(&*narrow).zip(&*wide) {
+                *g = GLOW[0].1 * n + GLOW[1].1 * wd;
+                if !fine {
+                    *l += *g;
+                }
             }
         }
     }
 
     /// Puts the hearth behind the flames: each surface reflects the fire light and the
     /// embers' light that reach it and glows by its own heat, and the flames hide it
-    /// by their cover.
+    /// by their cover. In finer pixels, the flames do not show where the wood or the
+    /// bed fills a pixel, and their glow lies over all.
     fn light_hearth(&mut self, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
         let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
-        let per_meter = 1.0 / self.layout.as_ref().expect("prepared").pitch;
+        let layout = self.layout.as_ref().expect("prepared");
+        let [across, down] = layout.pitch;
         let [r, g, b, cover, near, far] = &mut self.light;
-        for (p, s) in hearth.iter().enumerate() {
-            let (x, y) = (p % w, p / w);
-            let n = s.normal;
-            // The near light's gradient, per meter, points to where it comes from.
-            let at = |x: usize, y: usize| near[y * w + x];
-            let gx = 0.5 * (at((x + 1).min(w - 1), y) - at(x.saturating_sub(1), y)) * per_meter;
-            let gy = 0.5 * (at(x, y.saturating_sub(1)) - at(x, (y + 1).min(h - 1))) * per_meter;
-            let (i_near, i_far) = (near[p].max(0.0), far[p].max(0.0));
-            let span = (gx * gx + gy * gy).sqrt().max(i_near / LIGHT_SPAN) + 1e-9;
-            let toward = (n[0] * gx + n[1] * gy).max(0.0) / span;
-            let lit = s.near * NEAR_LIGHT.1 * i_near * (s.front * n[2] + toward)
-                + s.far * FAR_LIGHT * i_far * (s.front * n[2] + n[1].max(0.0));
-            let (mut ember, mut glow) = ([0.0; 3], [0.0; 3]);
-            if s.ember_light > 0.0 {
-                let t = (embers[x].max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
-                ember = self.soot[t as usize].map(|c| c * s.ember_light);
+        // Row by row, so no pixel divides its index by the width.
+        for (y, row) in hearth.chunks_exact(w).enumerate() {
+            for (x, s) in row.iter().enumerate() {
+                let p = y * w + x;
+                if layout.fine {
+                    for (light, halo) in [&mut *r, &mut *g, &mut *b].into_iter().zip(&self.halo) {
+                        light[p] = s.gas * light[p] + halo[p];
+                    }
+                    cover[p] *= s.gas;
+                }
+                let n = s.normal;
+                // The near light's gradient, per meter, points to where it comes from.
+                let at = |x: usize, y: usize| near[y * w + x];
+                let gx = 0.5 * (at((x + 1).min(w - 1), y) - at(x.saturating_sub(1), y)) / across;
+                let gy = 0.5 * (at(x, y.saturating_sub(1)) - at(x, (y + 1).min(h - 1))) / down;
+                let (i_near, i_far) = (near[p].max(0.0), far[p].max(0.0));
+                let span = (gx * gx + gy * gy).sqrt().max(i_near / LIGHT_SPAN) + 1e-9;
+                let toward = (n[0] * gx + n[1] * gy).max(0.0) / span;
+                let lit = s.near * NEAR_LIGHT.1 * i_near * (s.front * n[2] + toward)
+                    + s.far * FAR_LIGHT * i_far * (s.front * n[2] + n[1].max(0.0));
+                let (mut ember, mut glow) = ([0.0; 3], [0.0; 3]);
+                if s.ember_light > 0.0 {
+                    let t = (embers[x].max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
+                    ember = self.soot[t as usize].map(|c| c * s.ember_light);
+                }
+                if s.glow > 0.0 {
+                    let licked = LICK * i_near.min(1.0);
+                    let t = ((embers[x] + s.heat + licked).max(0.0) * scale)
+                        .min((SOOT_TABLE_LEN - 1) as f32);
+                    glow = self.soot[t as usize].map(|c| c * s.glow);
+                }
+                let clear = 1.0 - cover[p].clamp(0.0, 1.0);
+                r[p] += clear * (s.albedo[0] * (self.tint[0] * lit + ember[0]) + glow[0]);
+                g[p] += clear * (s.albedo[1] * (self.tint[1] * lit + ember[1]) + glow[1]);
+                b[p] += clear * (s.albedo[2] * (self.tint[2] * lit + ember[2]) + glow[2]);
             }
-            if s.glow > 0.0 {
-                let licked = LICK * i_near.min(1.0);
-                let t = ((embers[x] + s.heat + licked).max(0.0) * scale)
-                    .min((SOOT_TABLE_LEN - 1) as f32);
-                glow = self.soot[t as usize].map(|c| c * s.glow);
-            }
-            let clear = 1.0 - cover[p].clamp(0.0, 1.0);
-            r[p] += clear * (s.albedo[0] * (self.tint[0] * lit + ember[0]) + glow[0]);
-            g[p] += clear * (s.albedo[1] * (self.tint[1] * lit + ember[1]) + glow[1]);
-            b[p] += clear * (s.albedo[2] * (self.tint[2] * lit + ember[2]) + glow[2]);
         }
     }
 
@@ -311,18 +378,43 @@ impl Renderer {
     }
 }
 
+/// How the samples of one grid become those of another, along one axis.
+enum Filter {
+    Tent(Tent),
+    Cubic(Cubic),
+}
+
+impl Filter {
+    /// Filters a row of input samples into a row of output samples.
+    fn across(&self, src: &[f32], out: &mut [f32]) {
+        match self {
+            Filter::Tent(tent) => tent.across(src, out),
+            Filter::Cubic(cubic) => cubic.across(src, out),
+        }
+    }
+
+    /// Fills `out`, output row `o`, from the rows of `wide`, each `w` long.
+    fn down(&self, wide: &[f32], w: usize, o: usize, out: &mut [f32]) {
+        match self {
+            Filter::Tent(tent) => tent.down(wide, w, o, out),
+            Filter::Cubic(cubic) => cubic.down(wide, w, o, out),
+        }
+    }
+}
+
 /// For each output sample, the input samples it averages and their weights.
-struct Filter {
+#[derive(Clone)]
+struct Tent {
     spans: Vec<(usize, usize)>,
     taps: Vec<(usize, f32)>,
 }
 
-impl Filter {
+impl Tent {
     /// A tent as wide as the coarser of the two spacings: it interpolates when it
     /// enlarges and averages when it shrinks. Samples are `pitch` meters apart from
     /// `start`. The light goes on past the input as it is at its edge, so the edge of
     /// the output is as bright as the edge of the input.
-    fn tent(
+    fn new(
         n_in: usize,
         in_pitch: f32,
         in_start: f32,
@@ -360,6 +452,81 @@ impl Filter {
         let (a, b) = self.spans[out];
         &self.taps[a..b]
     }
+
+    fn across(&self, src: &[f32], out: &mut [f32]) {
+        for (x, out) in out.iter_mut().enumerate() {
+            *out = self.taps(x).iter().map(|&(i, wt)| wt * src[i]).sum();
+        }
+    }
+
+    fn down(&self, wide: &[f32], w: usize, o: usize, out: &mut [f32]) {
+        out.fill(0.0);
+        for &(j, wt) in self.taps(o) {
+            for (o, s) in out.iter_mut().zip(&wide[j * w..(j + 1) * w]) {
+                *o += wt * s;
+            }
+        }
+    }
+}
+
+/// A Catmull-Rom cubic that enlarges, sharper than the tent: for each output sample, the
+/// four nearest inputs and their weights. The output stays between the middle two, the
+/// nearest, so it neither rings nor overshoots.
+struct Cubic(Vec<([usize; 4], [f32; 4])>);
+
+impl Cubic {
+    /// Samples are `pitch` meters apart from `start`, and the input goes on past its
+    /// edges as it is there.
+    fn new(
+        n_in: usize,
+        in_pitch: f32,
+        in_start: f32,
+        n_out: usize,
+        pitch: f32,
+        start: f32,
+    ) -> Self {
+        let last = n_in as i64 - 1;
+        Self(
+            (0..n_out)
+                .map(|o| {
+                    let at = (start + (o as f32 + 0.5) * pitch - in_start) / in_pitch - 0.5;
+                    let i = at.floor() as i64;
+                    let t = at - i as f32;
+                    let (t2, t3) = (t * t, t * t * t);
+                    let weights = [
+                        0.5 * (-t3 + 2.0 * t2 - t),
+                        0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
+                        0.5 * (-3.0 * t3 + 4.0 * t2 + t),
+                        0.5 * (t3 - t2),
+                    ];
+                    let inputs = [-1, 0, 1, 2].map(|d| (i + d).clamp(0, last) as usize);
+                    (inputs, weights)
+                })
+                .collect(),
+        )
+    }
+
+    fn across(&self, src: &[f32], out: &mut [f32]) {
+        for (out, (i, wt)) in out.iter_mut().zip(&self.0) {
+            let v = wt[0] * src[i[0]] + wt[1] * src[i[1]] + wt[2] * src[i[2]] + wt[3] * src[i[3]];
+            *out = between(v, src[i[1]], src[i[2]]);
+        }
+    }
+
+    fn down(&self, wide: &[f32], w: usize, o: usize, out: &mut [f32]) {
+        let (i, wt) = &self.0[o];
+        let [a, b, c, d] = i.map(|j| &wide[j * w..(j + 1) * w]);
+        let rows = a.iter().zip(b).zip(c).zip(d);
+        for (out, (((a, b), c), d)) in out.iter_mut().zip(rows) {
+            let v = wt[0] * a + wt[1] * b + wt[2] * c + wt[3] * d;
+            *out = between(v, *b, *c);
+        }
+    }
+}
+
+/// `v` kept between `a` and `b`.
+fn between(v: f32, a: f32, b: f32) -> f32 {
+    v.max(a.min(b)).min(a.max(b))
 }
 
 /// Radius of the box that, applied three times, blurs like a Gaussian of `sigma` cells.
@@ -466,4 +633,165 @@ fn srgb(linear: f32) -> f32 {
 fn dither(x: usize, y: usize) -> f32 {
     let f = 0.067_110_56 * x as f32 + 0.005_837_15 * y as f32;
     (52.982_918 * f.fract()).fract()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Glyphs;
+
+    /// Octant pixels are finer than the simulation's cells. A block of wood stands in an
+    /// even flame: the flame runs up to its edge at full strength, and no flame shows
+    /// over it, only the glow.
+    #[test]
+    fn flames_meet_the_wood_at_its_edge() {
+        let (n, block) = (32, 12..20);
+        let mut sim = Sim::new(n, n, crate::fire::VIEW_HEIGHT / n as f32, 0.8);
+        let solid: Vec<bool> = (0..n * n)
+            .map(|k| block.contains(&(k % n)) && k / n < 16)
+            .collect();
+        sim.set_solid(&solid);
+        for k in (0..n * n).filter(|&k| !solid[k]) {
+            sim.heat[k] = 1000.0;
+            sim.soot[k] = 0.05;
+        }
+        let mut frame = Frame::new(0, 0);
+        frame.resize(n, n / 2, Glyphs::Octant);
+        let (w, h) = (frame.width(), frame.height());
+        // Two pixels to a cell: the wood fills the pixels over the solid cells.
+        let wood = |p: usize| block.contains(&(p % w / 2)) && p / w >= h / 2;
+        let hearth: Vec<Surface> = (0..w * h)
+            .map(|p| Surface {
+                albedo: [0.0; 3],
+                normal: [0.0, 0.0, 1.0],
+                near: 0.0,
+                far: 0.0,
+                front: 1.0,
+                glow: 0.0,
+                heat: 0.0,
+                ember_light: 0.0,
+                gas: if wood(p) { 0.0 } else { 1.0 },
+            })
+            .collect();
+        let mut renderer = Renderer::new();
+        let embers = vec![0.0; w];
+        renderer.render(&sim, &hearth, &embers, &Sparks::new(1), &mut frame, true);
+
+        let luma = |x: usize, y: usize| {
+            let [r, g, b] = frame.row(y)[x].map(f32::from);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        let y = 3 * h / 4;
+        let open = luma(4, y);
+        let (left, right) = (2 * block.start, 2 * block.end);
+        for x in [left - 1, right] {
+            let edge = luma(x, y);
+            assert!(
+                edge > 0.95 * open,
+                "the flame fades at the wood: {edge} of {open}"
+            );
+        }
+        for x in left..right {
+            let over = luma(x, y);
+            assert!(
+                over < 0.5 * open,
+                "flame over the wood at {x}: {over} of {open}"
+            );
+        }
+    }
+
+    /// A real hearth, an even flame in all its air: on each row of the wood the flow
+    /// takes for solid, the flames run up to the edge the hearth draws at full strength,
+    /// and do not show over the wood. So the hearth's share of gas and the flow's solids
+    /// agree.
+    #[test]
+    fn flames_meet_the_logs_of_the_hearth() {
+        let mut fire = crate::fire::Fire::new(1);
+        let mut frame = Frame::new(0, 0);
+        frame.resize(120, 40, Glyphs::Octant);
+        fire.render(&mut frame);
+        let (w, h) = (frame.width(), frame.height());
+        assert_eq!(fire.scene.shape(), (w, h, frame.aspect()));
+        let sim = &mut fire.sim;
+        let (nx, ny, cell) = (sim.nx, sim.ny, sim.h);
+        sim.set_solid(&fire.scene.ground(nx, ny, cell).0);
+        for k in 0..nx * ny {
+            let air = sim.air[k] > 0.0;
+            sim.heat[k] = if air { 1000.0 } else { 0.0 };
+            sim.soot[k] = if air { 0.05 } else { 0.0 };
+        }
+        // Only the hearth's share of gas: the light of the wood itself would hide it.
+        let hearth: Vec<Surface> = (fire.scene.surfaces().iter())
+            .map(|s| Surface {
+                gas: s.gas,
+                ..Surface::default()
+            })
+            .collect();
+        let embers = vec![0.0; w];
+        let sparks = Sparks::new(1);
+        let (renderer, sim) = (&mut fire.renderer, &fire.sim);
+        renderer.render(sim, &hearth, &embers, &sparks, &mut frame, true);
+
+        let luma = |x: usize, y: usize| {
+            let [r, g, b] = frame.row(y)[x].map(f32::from);
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        };
+        // The cell of the flow at the middle of each pixel, as the renderer lays it.
+        let down = ny as f32 * cell / h as f32;
+        let across = down * frame.aspect();
+        let left = 0.5 * nx as f32 * cell - 0.5 * w as f32 * across;
+        let column = |x: usize| ((left + (x as f32 + 0.5) * across) / cell) as usize;
+        let solid = |i: usize, j: usize| sim.air[j * nx + i] == 0.0;
+        let mut edges = 0;
+        for y in 0..h {
+            let j = ((h - y) as f32 - 0.5) * down / cell;
+            let j = j as usize;
+            if (j as f32) * cell < crate::fire::scene::BED_TOP + 2.0 * cell || j + 1 >= ny {
+                continue;
+            }
+            for flip in [false, true] {
+                let x_at = |x: usize| if flip { w - 1 - x } else { x };
+                let i_at = |x: usize| column(x_at(x));
+                let step = |i: usize, d: i64| {
+                    let i = if flip { i as i64 - d } else { i as i64 + d };
+                    usize::try_from(i).ok().filter(|&i| i < nx)
+                };
+                // Three cells of air, then two of wood, alike in the rows around.
+                let wood_from = |x: usize| {
+                    let i = i_at(x);
+                    let kinds = [(-3, false), (-2, false), (-1, false), (0, true), (1, true)];
+                    i_at(x - 1) != i
+                        && kinds.iter().all(|&(d, wood)| {
+                            step(i, d).is_some_and(|i| (j - 1..=j + 1).all(|j| solid(i, j) == wood))
+                        })
+                };
+                for x in (1..w).filter(|&x| wood_from(x)) {
+                    let i = i_at(x);
+                    let open_cell = step(i, -3).expect("checked");
+                    let open = (0..x)
+                        .filter(|&a| i_at(a) == open_cell)
+                        .map(|a| luma(x_at(a), y))
+                        .fold(0.0, f32::max);
+                    let gas = |a: usize| hearth[y * w + x_at(a)].gas;
+                    let edge = (0..x).rev().find(|&a| gas(a) >= 1.0);
+                    let edge = edge.filter(|&a| i_at(a) != open_cell);
+                    let edge = edge.map(|a| luma(x_at(a), y));
+                    let edge = edge.unwrap_or_else(|| panic!("no edge before {x},{y}"));
+                    assert!(
+                        edge > 0.95 * open,
+                        "the flame fades at the wood at {x},{y}: {edge} of {open}"
+                    );
+                    for a in (x..w).take_while(|&a| i_at(a) == i) {
+                        let over = luma(x_at(a), y);
+                        assert!(
+                            over < 0.5 * open,
+                            "flame over the wood at {a},{y}: {over} of {open}"
+                        );
+                    }
+                    edges += 1;
+                }
+            }
+        }
+        assert!(edges >= 8, "only {edges} edges of wood");
+    }
 }

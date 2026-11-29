@@ -3,11 +3,11 @@
 
 use std::ops::Range;
 
-use ttfp::frame::{Frame, Rgb};
+use ttfp::frame::{Frame, Glyphs, Rgb};
 use ttfp::term::Text;
 
 use crate::meter::Mode;
-use crate::settings::{ALL, CAPS, Setting, Settings, rate, tenths};
+use crate::settings::{ALL, CAPS, GLYPHS, Setting, Settings, glyphs_name, rate, tenths};
 
 /// A line of text, one colored character per cell.
 pub type Line = Vec<(char, Rgb)>;
@@ -41,7 +41,7 @@ struct Layout {
 }
 
 /// The layouts, from the roomiest to the most compact. A window gets the first that fits.
-const LAYOUTS: [Layout; 6] = [
+const LAYOUTS: [Layout; 7] = [
     Layout {
         brick: (4, 8),
         pad: (6, 2),
@@ -50,6 +50,12 @@ const LAYOUTS: [Layout; 6] = [
     },
     Layout {
         brick: (3, 6),
+        pad: (4, 1),
+        gap: 1,
+        keys: true,
+    },
+    Layout {
+        brick: (2, 6),
         pad: (4, 1),
         gap: 1,
         keys: true,
@@ -93,14 +99,15 @@ pub fn panel(
     alpha: f32,
     note: Option<&str>,
 ) -> Option<Text> {
-    let (columns, rows) = (frame.width(), frame.height() / 2);
+    let (columns, rows) = frame.cells();
+    let drawn = frame.glyphs();
     let with = LAYOUTS.iter().flat_map(|layout| {
         let places = note.map(|note| [Note::Beside(note), Note::Below(note)]);
         places.into_iter().flatten().map(move |note| (layout, note))
     });
     let tries = with.chain(LAYOUTS.iter().map(|layout| (layout, Note::Out)));
     for (layout, note) in tries {
-        let lines = layout.lines(settings, chosen, note);
+        let lines = layout.lines(settings, chosen, note, drawn);
         let inside = (lines[0].len(), lines.len());
         let (bx, by) = (layout.brick.1, layout.brick.0);
         let outside = (inside.0 + 2 * bx, inside.1 + 2 * by);
@@ -121,7 +128,12 @@ pub fn panel(
             alpha,
         });
     }
-    hint(vec![row(chosen, settings, INK)], columns, rows, alpha)
+    hint(
+        vec![row(chosen, settings, INK, drawn)],
+        columns,
+        rows,
+        alpha,
+    )
 }
 
 /// Where the meter's note goes.
@@ -138,8 +150,9 @@ enum Note<'a> {
 const VALUES: usize = 13;
 
 impl Layout {
-    /// The lines inside the opening, padded to one width.
-    fn lines(&self, settings: &Settings, chosen: Setting, note: Note) -> Vec<Line> {
+    /// The lines inside the opening, padded to one width. The picture is drawn in
+    /// `drawn`.
+    fn lines(&self, settings: &Settings, chosen: Setting, note: Note, drawn: Glyphs) -> Vec<Line> {
         let mut body = Vec::new();
         for (i, setting) in ALL.into_iter().enumerate() {
             if i > 0 {
@@ -148,10 +161,10 @@ impl Layout {
             let mut line = Line::new();
             if setting == chosen {
                 push(&mut line, "› ", MARK);
-                line.extend(row(setting, settings, INK));
+                line.extend(row(setting, settings, INK, drawn));
             } else {
                 push(&mut line, "  ", MARK);
-                line.extend(row(setting, settings, SOFT));
+                line.extend(row(setting, settings, SOFT, drawn));
             }
             if setting == Setting::Meter {
                 match note {
@@ -194,9 +207,10 @@ impl Layout {
 }
 
 /// A setting's name and value: for a knob a bar of ten tenths and the number, for the
-/// frame rate the caps and for the meter its modes, with the one in use lit. The name is
-/// in `label`.
-pub fn row(setting: Setting, settings: &Settings, label: Rgb) -> Line {
+/// frame rate the caps, for the glyphs the choices and for the meter its modes, with the
+/// one in use lit. With the glyphs on auto, the glyphs auto chose, which the picture is
+/// `drawn` in, are half lit. The name is in `label`.
+pub fn row(setting: Setting, settings: &Settings, label: Rgb, drawn: Glyphs) -> Line {
     let mut line = Line::new();
     push(&mut line, &format!("{:<9}  ", setting.name()), label);
     match setting {
@@ -226,6 +240,17 @@ pub fn row(setting: Setting, settings: &Settings, label: Rgb) -> Line {
                     &cap.map_or("none".into(), |n| n.to_string()),
                     ink,
                 );
+            }
+        }
+        Setting::Glyphs => {
+            for (i, choice) in GLYPHS.into_iter().enumerate() {
+                push(&mut line, if i > 0 { "  " } else { "" }, DIM);
+                let ink = match (choice == settings.glyphs, settings.glyphs) {
+                    (true, _) => INK,
+                    (false, None) if choice == Some(drawn) => SOFT,
+                    _ => DIM,
+                };
+                push(&mut line, glyphs_name(choice), ink);
             }
         }
         Setting::Meter => {
@@ -288,10 +313,13 @@ pub fn hint(lines: Vec<Line>, columns: usize, rows: usize, alpha: f32) -> Option
     })
 }
 
-/// Length of a brick and height of a course of bricks, in pixels, each with its joint.
-const BRICK: isize = 8;
-const COURSE: isize = 3;
-/// How far around a pixel of brick the light that falls on it is gathered, in pixels.
+/// Length of a brick and height of a course of bricks, in half-block pixels: a column
+/// across and half a row down. A brick takes its joint, one pixel of the frame, so finer
+/// glyphs draw finer joints on bricks of the same size.
+const BRICK: usize = 8;
+const COURSE: usize = 3;
+/// How far around a pixel of brick the light that falls on it is gathered, in half-block
+/// pixels.
 const REACH: usize = 10;
 /// The light every brick gets, so it shows also where the fire's light does not reach.
 const AMBIENT: [f32; 3] = [0.16, 0.11, 0.09];
@@ -317,33 +345,36 @@ fn lay_bricks(
     opening: (Range<usize>, Range<usize>),
     alpha: f32,
 ) {
-    let pixels = |(x, y): (Range<usize>, Range<usize>)| (x, 2 * y.start..2 * y.end);
+    let (w, h) = frame.glyphs().cell();
+    let pixels =
+        |(x, y): (Range<usize>, Range<usize>)| (x.start * w..x.end * w, y.start * h..y.end * h);
     let (outer, opening) = (pixels(outer), pixels(opening));
-    let light = Light::gather(frame, &outer, REACH);
+    let light = Light::gather(frame, &outer, (REACH * w, REACH * h / 2));
+    let (long, tall) = ((BRICK * w) as isize, (COURSE * h).div_ceil(2) as isize);
     let middle = (outer.0.start + outer.0.end) as isize / 2;
     let width = frame.width();
     for y in outer.1.clone() {
         // Courses count up from the top of the opening, so that whole bricks sit on it.
         let v = y as isize - opening.1.start as isize;
-        let course = v.div_euclid(COURSE);
-        let height = v.rem_euclid(COURSE);
-        let shift = course.rem_euclid(2) * BRICK / 2;
+        let course = v.div_euclid(tall);
+        let height = v.rem_euclid(tall);
+        let shift = course.rem_euclid(2) * long / 2;
         for x in outer.0.clone() {
             if opening.0.contains(&x) && opening.1.contains(&y) {
                 continue;
             }
             // Bricks are laid from the middle, so the wall is the same on both sides.
-            let u = x as isize - middle + (BRICK - 1) / 2 + shift;
-            let joint = height == 0 || u.rem_euclid(BRICK) == BRICK - 1;
+            let u = x as isize - middle + (long - 1) / 2 + shift;
+            let joint = height == 0 || u.rem_euclid(long) == long - 1;
             let face = if joint {
                 JOINT
             } else {
-                let tone = hash(course, u.div_euclid(BRICK));
+                let tone = hash(course, u.div_euclid(long));
                 let shade = 0.88 + 0.24 * (tone >> 8 & 0xff) as f32 / 255.0;
                 FACES[tone as usize % FACES.len()].map(|c| c * shade)
             };
             // The fire is below, so the lower row of a brick catches a little more light.
-            let relief = if height == COURSE - 1 { 1.06 } else { 0.95 };
+            let relief = if height == tall - 1 { 1.06 } else { 0.95 };
             let grain = 0.94 + 0.12 * (hash(v, x as isize - middle) & 0xff) as f32 / 255.0;
             // Smoke from the opening has blackened the bricks over it, most near the middle.
             let soot = if opening.0.contains(&x) && v < 0 {
@@ -372,16 +403,21 @@ struct Light {
     /// The area the table covers, in pixels.
     x: Range<usize>,
     y: Range<usize>,
-    reach: usize,
+    /// How far the box reaches across and down, in pixels.
+    reach: (usize, usize),
     /// Sums of the picture from the area's top left corner, one row and column of zeros
     /// in front.
     sums: Vec<[u32; 3]>,
 }
 
 impl Light {
-    fn gather(frame: &Frame, (x, y): &(Range<usize>, Range<usize>), reach: usize) -> Light {
-        let x = x.start.saturating_sub(reach)..(x.end + reach).min(frame.width());
-        let y = y.start.saturating_sub(reach)..(y.end + reach).min(frame.height());
+    fn gather(
+        frame: &Frame,
+        (x, y): &(Range<usize>, Range<usize>),
+        reach: (usize, usize),
+    ) -> Light {
+        let x = x.start.saturating_sub(reach.0)..(x.end + reach.0).min(frame.width());
+        let y = y.start.saturating_sub(reach.1)..(y.end + reach.1).min(frame.height());
         let stride = x.len() + 1;
         let mut sums = vec![[0; 3]; stride * (y.len() + 1)];
         for (j, row) in y.clone().enumerate() {
@@ -398,11 +434,14 @@ impl Light {
 
     /// The mean of the picture within `reach` of the pixel `x`, `y`, from 0 to 1.
     fn at(&self, x: usize, y: usize) -> [f32; 3] {
-        let span = |at: usize, r: &Range<usize>| {
-            (at.saturating_sub(self.reach).max(r.start) - r.start)
-                ..((at + self.reach + 1).min(r.end) - r.start)
+        let span = |at: usize, r: &Range<usize>, reach: usize| {
+            (at.saturating_sub(reach).max(r.start) - r.start)
+                ..((at + reach + 1).min(r.end) - r.start)
         };
-        let (xs, ys) = (span(x, &self.x), span(y, &self.y));
+        let (xs, ys) = (
+            span(x, &self.x, self.reach.0),
+            span(y, &self.y, self.reach.1),
+        );
         let stride = self.x.len() + 1;
         let sum = |i: usize, j: usize| self.sums[j * stride + i];
         let count = (xs.len() * ys.len()).max(1) as f32 * 255.0;
@@ -431,12 +470,14 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 mod tests {
     use super::*;
 
-    /// A window's picture with light that grows toward the bottom, like a fire's.
-    fn picture(columns: usize, rows: usize) -> Frame {
-        let mut frame = Frame::new(columns, 2 * rows);
-        let height = frame.height();
+    /// A window's picture in `glyphs` with light that grows toward the bottom, like a
+    /// fire's.
+    fn picture(columns: usize, rows: usize, glyphs: Glyphs) -> Frame {
+        let mut frame = Frame::new(0, 0);
+        frame.resize(columns, rows, glyphs);
+        let (width, height) = (frame.width(), frame.height());
         for (i, pixel) in frame.pixels_mut().iter_mut().enumerate() {
-            let y = (i / columns.max(1)) as f32 / height as f32;
+            let y = (i / width.max(1)) as f32 / height as f32;
             *pixel = [(250.0 * y) as u8, (120.0 * y) as u8, (40.0 * y) as u8];
         }
         frame
@@ -445,21 +486,24 @@ mod tests {
     /// The panel's text over a window of `columns` by `rows`, and the cells of the
     /// picture that its bricks changed.
     fn draw(columns: usize, rows: usize) -> Option<(Text, Vec<(usize, usize)>)> {
-        draw_with(columns, rows, None)
+        draw_with(columns, rows, None, Glyphs::Half)
     }
 
-    /// As `draw`, with `note` after the meter.
+    /// As `draw`, with `note` after the meter, in `glyphs`.
     fn draw_with(
         columns: usize,
         rows: usize,
         note: Option<&str>,
+        glyphs: Glyphs,
     ) -> Option<(Text, Vec<(usize, usize)>)> {
-        let before = picture(columns, rows);
+        let before = picture(columns, rows, glyphs);
         let mut frame = before.clone();
         let text = panel(&mut frame, &Settings::default(), ALL[0], 1.0, note);
+        let (w, h) = glyphs.cell();
+        let width = frame.width().max(1);
         let changed: Vec<_> = (0..frame.pixels().len())
             .filter(|&i| frame.pixels()[i] != before.pixels()[i])
-            .map(|i| (i % columns, i / columns / 2))
+            .map(|i| (i % width / w, i / width / h))
             .collect();
         match text {
             Some(text) => Some((text, changed)),
@@ -482,42 +526,46 @@ mod tests {
         lines.join("\n")
     }
 
-    /// In every window the panel's text and bricks lie inside it, the bricks around the
-    /// text and never under it, and the fire keeps a third of the rows.
+    /// In every window and in all glyphs the panel's text and bricks lie inside it, the
+    /// bricks around the text and never under it, and the fire keeps a third of the rows.
     #[test]
     fn the_panel_fits_the_window_or_degrades() {
         let mut layouts = Vec::new();
-        for columns in (0..140).step_by(3) {
-            for rows in 0..60 {
-                let Some((text, bricks)) = draw(columns, rows) else {
-                    continue;
-                };
-                let width = text.lines.iter().map(Vec::len).max().unwrap();
-                let (x, y) = (text.column, text.row);
-                let (right, bottom) = (x + width, y + text.lines.len());
-                assert!(right <= columns && bottom <= rows, "{columns}x{rows}");
-                for &(bx, by) in &bricks {
-                    let under = (x..right).contains(&bx) && (y..bottom).contains(&by);
-                    assert!(
-                        !under,
-                        "a brick under the text at {bx},{by} in {columns}x{rows}"
-                    );
-                }
-                if bricks.is_empty() {
-                    layouts.push((false, text.lines.len()));
-                    continue;
-                }
-                let top = bricks.iter().map(|b| b.1).min().unwrap();
-                let low = bricks.iter().map(|b| b.1).max().unwrap();
-                assert!(3 * (low + 1 - top) <= 2 * rows, "{columns}x{rows}");
-                for side in [(x - 1, y), (right, y), (x, y - 1), (x, bottom)] {
-                    assert!(
-                        bricks.contains(&side),
-                        "framed at {side:?} in {columns}x{rows}"
-                    );
-                }
-                layouts.push((true, text.lines.len()));
+        let windows = (0..140)
+            .step_by(3)
+            .flat_map(|c| (0..60).map(move |r| (c, r)));
+        let tries = Glyphs::ALL
+            .iter()
+            .flat_map(|&g| windows.clone().map(move |w| (w, g)));
+        for ((columns, rows), glyphs) in tries {
+            let Some((text, bricks)) = draw_with(columns, rows, None, glyphs) else {
+                continue;
+            };
+            let width = text.lines.iter().map(Vec::len).max().unwrap();
+            let (x, y) = (text.column, text.row);
+            let (right, bottom) = (x + width, y + text.lines.len());
+            assert!(right <= columns && bottom <= rows, "{columns}x{rows}");
+            for &(bx, by) in &bricks {
+                let under = (x..right).contains(&bx) && (y..bottom).contains(&by);
+                assert!(
+                    !under,
+                    "a brick under the text at {bx},{by} in {columns}x{rows}"
+                );
             }
+            if bricks.is_empty() {
+                layouts.push((false, text.lines.len()));
+                continue;
+            }
+            let top = bricks.iter().map(|b| b.1).min().unwrap();
+            let low = bricks.iter().map(|b| b.1).max().unwrap();
+            assert!(3 * (low + 1 - top) <= 2 * rows, "{columns}x{rows}");
+            for side in [(x - 1, y), (right, y), (x, y - 1), (x, bottom)] {
+                assert!(
+                    bricks.contains(&side),
+                    "framed at {side:?} in {columns}x{rows}"
+                );
+            }
+            layouts.push((true, text.lines.len()));
         }
         assert!(layouts.contains(&(false, 1)), "the chosen setting alone");
         assert!(
@@ -532,11 +580,32 @@ mod tests {
             fps: Some(45),
             ..Settings::default()
         };
-        let line: String = row(Setting::Fps, &settings, INK)
+        let line: String = row(Setting::Fps, &settings, INK, Glyphs::Half)
             .iter()
             .map(|&(c, _)| c)
             .collect();
         assert!(line.ends_with("30  45  60  120  none"), "{line}");
+    }
+
+    /// The glyphs row lights the choice, and on auto also, more softly, the glyphs auto
+    /// chose.
+    #[test]
+    fn the_glyphs_row_shows_what_auto_chose() {
+        let ink = |settings: &Settings, word: &str| {
+            let line = row(Setting::Glyphs, settings, INK, Glyphs::Sextant);
+            let text: String = line.iter().map(|&(c, _)| c).collect();
+            line[text.find(word).unwrap()].1
+        };
+        let auto = Settings::default();
+        assert_eq!(ink(&auto, "auto"), INK);
+        assert_eq!(ink(&auto, "sextant"), SOFT);
+        assert_eq!(ink(&auto, "octant"), DIM);
+        let half = Settings {
+            glyphs: Some(Glyphs::Half),
+            ..Settings::default()
+        };
+        assert_eq!(ink(&half, "half"), INK);
+        assert_eq!(ink(&half, "sextant"), DIM);
     }
 
     #[test]
@@ -551,6 +620,7 @@ mod tests {
                 "chimney",
                 "sparks",
                 "fps",
+                "glyphs",
                 "meter",
                 "close",
             ] {
@@ -566,7 +636,8 @@ mod tests {
     fn a_long_note_never_costs_a_setting() {
         let note = "power: CPU+GPU, needs a larger window";
         for (columns, rows) in [(60, 24), (68, 24), (80, 24), (120, 40)] {
-            let (text, bricks) = draw_with(columns, rows, Some(note)).expect("the panel shows");
+            let (text, bricks) =
+                draw_with(columns, rows, Some(note), Glyphs::Half).expect("the panel shows");
             let shown = plain(&text);
             for setting in ALL {
                 let name = setting.name();
@@ -583,7 +654,7 @@ mod tests {
 {shown}"
             );
         }
-        let (text, bricks) = draw_with(48, 24, Some(note)).expect("the panel shows");
+        let (text, bricks) = draw_with(48, 24, Some(note), Glyphs::Half).expect("the panel shows");
         let shown = plain(&text);
         assert!(!shown.contains(note) && shown.contains("meter"), "{shown}");
         assert!(!bricks.is_empty(), "the note gives way, not the bricks");
