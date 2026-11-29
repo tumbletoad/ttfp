@@ -195,16 +195,19 @@ impl Life {
         let amp = STIR * unrest * EDDY_SIZE as f32;
         let left = f64::from(-0.5 * nx as f32 * h) / EDDY_SIZE;
         let step = f64::from(h) / EDDY_SIZE;
+        // The inflow at each corner of the cells, between the columns.
         let inflow = &sim.inflow;
+        let corners: Vec<f32> = (0..=nx)
+            .map(|i| 0.5 * (inflow[i.saturating_sub(1)] + inflow[i.min(nx - 1)]))
+            .collect();
         for j in 0..top {
             let up = j as f32 / reach;
             let gain = amp * (1.0 - up) * (8.0 * up).min(1.0);
             let y = f64::from(j as f32) * step - t * EDDY_RISE / EDDY_SIZE;
             let row = &mut sim.eddies[j * (nx + 1)..(j + 1) * (nx + 1)];
             self.eddies.row(left, step, y, row);
-            for (i, psi) in row.iter_mut().enumerate() {
-                let (l, r) = (inflow[i.saturating_sub(1)], inflow[i.min(nx - 1)]);
-                *psi *= gain * 0.5 * (l + r);
+            for (psi, inflow) in row.iter_mut().zip(&corners) {
+                *psi *= gain * inflow;
             }
         }
     }
@@ -236,7 +239,8 @@ impl Life {
         for s in sources {
             let lit = burning(s.x, reach);
             let x = f64::from(s.x + VENT_SLANT * s.y);
-            let w = WANDER * f64::from(wander[s.cell % nx]);
+            let column = (s.x / sim.h + 0.5 * nx as f32) as usize;
+            let w = WANDER * f64::from(wander[column.min(nx - 1)]);
             let patch = self.patches.at((x + w) / PATCH_SPACING, t / PATCH_LIFE);
             let vent = self.vents.at(x / VENT_SPACING + drift, t / VENT_LIFE);
             let puff = self.puffs.at((x + w) / PUFF_SPACING, t / PUFF_LIFE);
@@ -287,9 +291,14 @@ fn fraction(x: f32) -> f32 {
 /// what that holds back to the sources still below it, in proportion to their gas, so
 /// the wood gives off as much in all. Where every source is full, all give off alike.
 fn spread_out(sources: &[Source], release: &mut [f32], most: f32) {
-    let total: f32 = sources.iter().map(|s| release[s.cell]).sum();
-    let giving = sources.iter().filter(|s| release[s.cell] > 0.0).count();
-    if giving == 0 {
+    let (mut total, mut giving, mut most_given) = (0.0, 0, 0.0f32);
+    for s in sources {
+        let r = release[s.cell];
+        total += r;
+        giving += usize::from(r > 0.0);
+        most_given = most_given.max(r);
+    }
+    if most_given <= most {
         return;
     }
     let most = most.max(total / giving as f32);

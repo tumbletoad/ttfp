@@ -57,10 +57,22 @@ impl Glow {
         // The cells right by the wood hold fresh gas, too rich to burn, so the flame
         // that heats the wood is the one that stands over it.
         let rows = (((BED_TOP + OVER) / h) as usize).min(sim.ny);
-        for k in 0..rows * nx {
-            let air = sim.air[k];
-            self.flame[k % nx] += air * sim.flaming(k);
-            self.cells[k % nx] += air;
+        let rows = sim
+            .heat
+            .chunks_exact(nx)
+            .zip(sim.air.chunks_exact(nx))
+            .take(rows);
+        for (heat, air) in rows {
+            let columns = self
+                .flame
+                .iter_mut()
+                .zip(&mut self.cells)
+                .zip(heat)
+                .zip(air);
+            for (((flame, cells), &heat), &air) in columns {
+                *flame += air * Sim::flaming(heat);
+                *cells += air;
+            }
         }
         let r = (REACH / h).round() as usize;
         let near = |v: &[f32], i: usize| {

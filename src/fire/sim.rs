@@ -805,10 +805,10 @@ impl Sim {
         self.sample(x, y).1
     }
 
-    /// How far the gas in cell `k` burns above the heat the embers give it, from 0 to 1
-    /// for a flame at its full heat.
-    pub(crate) fn flaming(&self, k: usize) -> f32 {
-        ((self.heat[k] - GAS_HEAT) / (FLAME_HEAT - GAS_HEAT)).clamp(0.0, 1.0)
+    /// How far gas `heat` kelvin over the room burns above the heat the embers give it,
+    /// from 0 to 1 for a flame at its full heat.
+    pub(crate) fn flaming(heat: f32) -> f32 {
+        ((heat - GAS_HEAT) * (1.0 / (FLAME_HEAT - GAS_HEAT))).clamp(0.0, 1.0)
     }
 
     /// Speed of the chimney's draft through cell `k`, with the gusts, m/s.

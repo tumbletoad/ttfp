@@ -169,6 +169,20 @@ Three seeds at 320x180, 20 s after 10 s. Flame top in metres; fuel the flames bu
 - Limits of 0.5 and 1 m/s held every cell at the limit from 80 % or 90 % up and lost gas, before the cells still below it were counted. A limit of 2 m/s grows the fire evenly to 100 %.
 - The pressure solve's largest residual over a 25 s burn at 100 %, in `fields_stay_finite_and_bounded`, fell from 0.049 to 0.026 m/s, so that test is back to a single bound of 0.05.
 
+## Cost
+
+Timers on each part of a step, counted only in the bench's measured window after the 8 s opening, `ttfp --bench standard --headless`: 320x100 cells, a grid of 320x160 and 7 side views, on a Ryzen 9 7950X that other work loaded on and off. The two builds ran in alternating pairs. Because the machine's speed drifted between runs, each part is given as a share of the front grid's solver step in the same run. [measured]
+
+| Part | `9386a5b` | This change |
+|---|---|---|
+| Side views | 25.5 to 26.1 % | 25.6 to 25.8 % |
+| The wood's gas, with creeping and the limit | 4.9 to 5.1 % | 6.1 to 6.5 % |
+| Eddies of restless air | 2.4 to 2.5 % | 2.4 to 2.5 % |
+| Gusts | none | 0.13 to 0.14 % |
+| Glow | none | 0.15 to 0.19 % |
+
+So the parts this change adds cost about 1.5 % of the front grid's step. The transport costs what it did: timed per pass over whole runs of `--bench quick --headless`, the front grid's transport took 665 to 691 µs a step against 699 to 714 µs on main, and the side views 384 to 402 µs against 406 to 414 µs. The whole step of that bench was 12 to 16 % slower in one set of 7 interleaved pairs and between 2 % slower and 2 % faster in a set of 9, as the load around them changed. The render, whose code did not change, moved by up to 80 % between those sets.
+
 ## What was not done
 
 - **Gusts in the side views.** A crossflow from the front in each side view is where room air from the opening physically goes, but up to 0.5 m/s of it changed nothing measurable, so it was left out.
