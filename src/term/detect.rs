@@ -17,31 +17,41 @@ pub fn glyphs(
     if var("TMUX").is_some() || term.starts_with("screen") || term.starts_with("tmux") {
         return Glyphs::Half;
     }
+    let program = var("TERM_PROGRAM");
     let version = || var("TERM_PROGRAM_VERSION").unwrap_or_default();
-    let named = match var("TERM_PROGRAM").as_deref() {
+    // TERM is the innermost terminal's own, where the others may be left by a terminal
+    // it was started from, so a terminal that TERM names wins.
+    match term.as_str() {
+        "alacritty" => return Glyphs::Half,
+        "xterm-kitty" | "foot" | "foot-extra" => return Glyphs::Sextant,
+        // Every Ghostty draws sextants; its version tells of octants.
+        "xterm-ghostty" if program.as_deref() != Some("ghostty") => return Glyphs::Sextant,
+        _ => {}
+    }
+    let named = match program.as_deref() {
         Some("vscode") => Some(Glyphs::Half),
         Some("Apple_Terminal") => Some(Glyphs::Half),
-        Some("iTerm.app") => Some(Glyphs::Sextant),
+        Some("iTerm.app") => Some(iterm(&version())),
         Some("WezTerm") => Some(wezterm(&version())),
         Some("ghostty") => Some(ghostty(&version())),
         _ => None,
     };
-    // Every kitty, foot and Ghostty that sets these draws sextants.
-    let named = named.or(match term.as_str() {
-        "xterm-kitty" | "xterm-ghostty" | "foot" | "foot-extra" => Some(Glyphs::Sextant),
-        _ => None,
-    });
     let number = |name| var(name).and_then(|v| v.trim().parse::<u32>().ok());
-    // Konsole draws octants badly, so it goes first where both are set.
-    let named = named
-        .or(number("KONSOLE_VERSION").map(|v| pick(v >= 220400, Glyphs::Sextant, Glyphs::Half)))
-        .or(number("VTE_VERSION").map(|v| match v {
-            7800.. => Glyphs::Octant,
-            6000.. => Glyphs::Sextant,
-            _ => Glyphs::Half,
-        }))
-        .or(var("WT_SESSION").map(|_| windows_terminal(host().as_deref())));
-    named.unwrap_or(Glyphs::Half)
+    // Konsole draws octants badly, so it goes first where both are set. Windows Terminal
+    // goes last, as finding its program file takes a snapshot of the processes.
+    named
+        .or_else(|| {
+            number("KONSOLE_VERSION").map(|v| pick(v >= 220400, Glyphs::Sextant, Glyphs::Half))
+        })
+        .or_else(|| {
+            number("VTE_VERSION").map(|v| match v {
+                7800.. => Glyphs::Octant,
+                6000.. => Glyphs::Sextant,
+                _ => Glyphs::Half,
+            })
+        })
+        .or_else(|| var("WT_SESSION").map(|_| windows_terminal(host().as_deref())))
+        .unwrap_or(Glyphs::Half)
 }
 
 /// Windows Terminal draws sextants from 1.25.2733. It names no version, but its program
@@ -63,6 +73,11 @@ fn windows_terminal(path: Option<&str>) -> Glyphs {
 fn ghostty(version: &str) -> Glyphs {
     let sextant = pick(since(version, &[1]), Glyphs::Sextant, Glyphs::Half);
     pick(since(version, &[1, 2]), Glyphs::Octant, sextant)
+}
+
+/// iTerm2 draws sextants from 3.6.7, and no octants.
+fn iterm(version: &str) -> Glyphs {
+    pick(since(version, &[3, 6, 7]), Glyphs::Sextant, Glyphs::Half)
 }
 
 /// WezTerm draws sextants from 20210814. Its octants are only in nightly builds.
@@ -107,7 +122,28 @@ mod tests {
     fn the_environment_names_the_terminal() {
         use Glyphs::*;
         for (env, want) in [
-            (&[("TERM_PROGRAM", "iTerm.app")][..], Sextant),
+            (&[("TERM_PROGRAM", "iTerm.app")][..], Half),
+            (
+                &[
+                    ("TERM_PROGRAM", "iTerm.app"),
+                    ("TERM_PROGRAM_VERSION", "3.6.6"),
+                ],
+                Half,
+            ),
+            (
+                &[
+                    ("TERM_PROGRAM", "iTerm.app"),
+                    ("TERM_PROGRAM_VERSION", "3.6.7"),
+                ],
+                Sextant,
+            ),
+            (
+                &[
+                    ("TERM_PROGRAM", "iTerm.app"),
+                    ("TERM_PROGRAM_VERSION", "3.7.0beta1"),
+                ],
+                Sextant,
+            ),
             (&[("TERM_PROGRAM", "Apple_Terminal")], Half),
             (
                 &[
@@ -162,6 +198,72 @@ mod tests {
         assert_eq!(from_env(&[("TERM", "alacritty")]), Glyphs::Half);
     }
 
+    /// A terminal started from another inherits that one's variables, but sets its own
+    /// TERM, so the terminal TERM names wins.
+    #[test]
+    fn the_innermost_terminal_wins() {
+        use Glyphs::*;
+        let wt = Some(
+            r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal_1.25.3131.0_x64__8wekyb3d8bbwe\WindowsTerminal.exe",
+        );
+        for (env, want) in [
+            (&[("TERM", "alacritty"), ("VTE_VERSION", "7800")][..], Half),
+            (
+                &[("TERM", "alacritty"), ("KONSOLE_VERSION", "250800")],
+                Half,
+            ),
+            (&[("TERM", "alacritty"), ("WT_SESSION", "f00d")], Half),
+            (
+                &[
+                    ("TERM", "alacritty"),
+                    ("TERM_PROGRAM", "ghostty"),
+                    ("TERM_PROGRAM_VERSION", "1.2.3"),
+                ],
+                Half,
+            ),
+            (
+                &[("TERM", "xterm-kitty"), ("TERM_PROGRAM", "vscode")],
+                Sextant,
+            ),
+            (&[("TERM", "foot"), ("VTE_VERSION", "7800")], Sextant),
+            (
+                &[
+                    ("TERM", "xterm-ghostty"),
+                    ("TERM_PROGRAM", "Apple_Terminal"),
+                ],
+                Sextant,
+            ),
+            (
+                &[
+                    ("TERM", "xterm-ghostty"),
+                    ("TERM_PROGRAM", "ghostty"),
+                    ("TERM_PROGRAM_VERSION", "1.2.3"),
+                ],
+                Octant,
+            ),
+        ] {
+            assert_eq!(detect(env, wt), want, "{env:?}");
+        }
+    }
+
+    /// Finding Windows Terminal's program file takes a snapshot of every process, so it
+    /// is only looked for when nothing else names the terminal.
+    #[test]
+    fn the_host_is_looked_for_only_for_windows_terminal() {
+        for env in [
+            &[("TERM_PROGRAM", "vscode"), ("WT_SESSION", "f00d")][..],
+            &[("TERM", "alacritty"), ("WT_SESSION", "f00d")],
+            &[("VTE_VERSION", "7800"), ("WT_SESSION", "f00d")],
+            &[("TERM", "xterm-256color")],
+        ] {
+            let var = |name: &str| {
+                let pair = env.iter().find(|(n, _)| *n == name);
+                pair.map(|(_, v)| v.to_string())
+            };
+            glyphs(var, || panic!("looked for the host in {env:?}"));
+        }
+    }
+
     /// Windows Terminal draws sextants from 1.25.2733, and only its program file tells
     /// its version. Where that cannot be read, it gets the half block.
     #[test]
@@ -183,7 +285,7 @@ mod tests {
         ] {
             assert_eq!(detect(&session, Some(&host(package))), want, "{package}");
         }
-        let unpacked = r"C:	ools	erminal-1.25.3131.0\WindowsTerminal.exe";
+        let unpacked = r"C:\tools\terminal-1.25.3131.0\WindowsTerminal.exe";
         assert_eq!(detect(&session, Some(unpacked)), Half, "no package");
         assert_eq!(detect(&session, None), Half, "no host found");
         let in_vscode = [("TERM_PROGRAM", "vscode"), ("WT_SESSION", "f00d")];
