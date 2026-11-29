@@ -313,6 +313,24 @@ impl Pressure {
         fine.clear_ghosts();
     }
 
+    /// Air the last projection drew into each cell from in front and behind, volume per
+    /// volume per second, where the pressure in the slice dropped. It is negative where
+    /// the pressure rose and pushed gas out there. `h` is the cell size in meters.
+    pub(crate) fn drawn_in(&self, h: f32, out: &mut [f32]) {
+        let fine = &self.levels[0];
+        for j in 0..fine.ny {
+            for i in 0..fine.nx {
+                let k = fine.at(i, j);
+                let open = fine.diag[k] > 0.0;
+                out[j * fine.nx + i] = if open {
+                    -fine.leak * fine.q[k] / h
+                } else {
+                    0.0
+                };
+            }
+        }
+    }
+
     /// Largest divergence the last projection left, m/s.
     #[cfg(test)]
     pub(crate) fn max_residual(&mut self) -> f32 {
