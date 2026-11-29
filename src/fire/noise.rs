@@ -34,6 +34,11 @@ impl Noise {
         Self(rng.next_u64())
     }
 
+    /// Another noise, independent of this one, keyed from it by `n`.
+    pub(crate) fn derived(self, n: u64) -> Self {
+        Self(mix(self.0 ^ mix(n)))
+    }
+
     /// A value in [-1, 1] for each point of the integer lattice, without smoothing.
     pub(crate) fn lattice(self, x: i64, y: i64) -> f32 {
         let h = mix(self.0 ^ mix(x as u64 ^ mix(y as u64)));

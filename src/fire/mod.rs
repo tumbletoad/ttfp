@@ -5,6 +5,7 @@
 //! hearth that light falls on. Sizes and times are physical: the frame always shows
 //! the same height of hearth, and a wider frame shows a wider fire on more logs.
 
+mod glow;
 mod life;
 mod noise;
 mod pressure;
@@ -19,6 +20,7 @@ use std::ops::Range;
 
 use crate::frame::Frame;
 use crate::params::Params;
+use glow::Glow;
 use life::Life;
 use noise::Rng;
 use render::Renderer;
@@ -95,8 +97,8 @@ pub struct Fire {
     renderer: Renderer,
     /// The frame's height in pixels two to a cell, the most rows of the simulation grid.
     rows: usize,
-    /// How restless the air was at the last step, which the embers breathe with.
-    unrest: f32,
+    /// How hot the glowing char and embers are.
+    glow: Glow,
     /// How far the fire has spread, and how far the controls ask it to.
     spread: f32,
     aim: f32,
@@ -144,7 +146,7 @@ impl Fire {
             sparks: Sparks::new(rng.next_u64()),
             renderer: Renderer::new(),
             rows: FIRST_FRAME.1,
-            unrest: 0.0,
+            glow: Glow::new(),
             spread,
             aim: spread,
             fed: spread,
@@ -310,14 +312,15 @@ impl Fire {
         self.handover = (self.handover + DT / LAYING).min(1.0);
         let air = &self.sim.air;
         blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
+        self.life.fill_gusts(&mut self.sim, t, weather.unrest);
         self.life
             .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
-        self.unrest = weather.unrest;
         self.life.fill_eddies(&mut self.sim, t, weather.unrest);
         let (w, h, aspect) = self.scene.shape();
         let seen = 0.5 * w as f32 * VIEW_HEIGHT / h as f32 * aspect;
         self.sides.step(&mut self.sim, &self.fuel, seen);
         self.sim.step(&weather);
+        self.glow.step(&self.sim);
         self.sparks.step(&self.sim, &self.fuel, params.sparks);
         if !self.fading.is_empty() {
             self.faded += DT / LAYING;
@@ -353,10 +356,10 @@ impl Fire {
         }
         self.lay_out(frame);
         let (_, per_cell) = frame.glyphs().cell();
-        let t = self.steps as f64 * f64::from(DT);
         let reach = self.reach();
+        let glow = &self.glow;
         self.scene
-            .ember_temps(t, self.unrest, reach, &mut self.embers);
+            .ember_temps(reach, |x| glow.at(x), &mut self.embers);
         let hearth = if self.blend_hearth() {
             &self.blended
         } else {
@@ -566,7 +569,8 @@ mod tests {
 
     /// The flame in the cells new wood will fill dies down before the wood enters
     /// the flow, so the wood does not cut it off. Fed by its neighbors, that flame
-    /// holds or grows over the second without the quench.
+    /// holds or grows over the second without the quench. Neighbors that burn hard can
+    /// feed it back in one fire or another, so the fires of four seeds count together.
     #[test]
     fn new_wood_puts_out_the_flame_where_it_will_lie() {
         let held = Params {
@@ -577,23 +581,37 @@ mod tests {
             spread: 0.7,
             ..held
         };
-        let mut fire = Fire::new(3);
-        fire.render(&mut Frame::new(120, 80));
-        for _ in 0..180 {
-            fire.step(1.0 / 30.0, &held);
-        }
-        fire.step(1.0 / 30.0, &wider);
-        let cells = fire.laying.clone();
-        let heat = |fire: &Fire| cells.iter().map(|&k| fire.sim.heat[k]).sum::<f32>();
-        let at_laying = heat(&fire);
-        while fire.laid_for < LAYING - 2.0 * DT {
-            fire.step(1.0 / 30.0, &wider);
-        }
-        let at_entry = heat(&fire);
-        assert!(at_laying > 0.0, "no flame where the new wood lies");
+        let kept: Vec<(f32, f32)> = std::thread::scope(|s| {
+            let burning: Vec<_> = (1..=4)
+                .map(|seed| {
+                    s.spawn(move || {
+                        let mut fire = Fire::new(seed);
+                        fire.render(&mut Frame::new(120, 80));
+                        for _ in 0..180 {
+                            fire.step(1.0 / 30.0, &held);
+                        }
+                        fire.step(1.0 / 30.0, &wider);
+                        let cells = fire.laying.clone();
+                        let heat =
+                            |fire: &Fire| cells.iter().map(|&k| fire.sim.heat[k]).sum::<f32>();
+                        let at_laying = heat(&fire);
+                        while fire.laid_for < LAYING - 2.0 * DT {
+                            fire.step(1.0 / 30.0, &wider);
+                        }
+                        (at_laying, heat(&fire))
+                    })
+                })
+                .collect();
+            burning.into_iter().map(|b| b.join().unwrap()).collect()
+        });
         assert!(
-            at_entry < 0.5 * at_laying,
-            "the flame where the wood enters the flow went from {at_laying} to {at_entry}"
+            kept.iter().all(|&(at_laying, _)| at_laying > 0.0),
+            "no flame where the new wood lies: {kept:?}"
+        );
+        let share = kept.iter().map(|&(laid, entry)| entry / laid).sum::<f32>() / kept.len() as f32;
+        assert!(
+            share < 0.5,
+            "the flame where the wood enters the flow keeps {share} of its heat: {kept:?}"
         );
     }
 
@@ -951,6 +969,97 @@ mod tests {
         };
         let lit = flame_in_sight(6, (96, 64), &params, OPENING as usize + 1, 15);
         assert!(lit.iter().all(|&l| l), "the flames go out at 0.1");
+    }
+
+    /// A fresh fire of `seed` in a frame `width` pixels wide and 80 tall, opened and
+    /// then burning for `seconds`: for each column of the frame, ten times a second,
+    /// how hot the embers below it glow and the light of the flames just over the bed.
+    fn embers_and_flames(
+        seed: u64,
+        params: &Params,
+        width: usize,
+        seconds: usize,
+    ) -> Vec<(f32, f32)> {
+        let mut fire = Fire::new(seed);
+        let mut frame = Frame::new(width, 80);
+        fire.render(&mut frame);
+        for _ in 0..30 * (OPENING as usize + 2) {
+            fire.step(1.0 / 30.0, params);
+        }
+        let half = 0.5 * width as f32 * VIEW_HEIGHT / 80.0;
+        let bed = fire.extent().1.end;
+        let mut seen = Vec::new();
+        for _ in 0..10 * seconds {
+            fire.step(0.1, params);
+            fire.render(&mut frame);
+            for (i, &ember) in fire.embers.iter().enumerate() {
+                let x = (i as f32 + 0.5) / width as f32 * 2.0 * half - half;
+                let flame: f32 = (1..=4)
+                    .map(|k| fire.gas(x, bed + 0.01 * k as f32).light)
+                    .sum();
+                seen.push((ember, flame));
+            }
+        }
+        seen
+    }
+
+    /// Embers under a flame glow hotter, on average, than embers far from any flame:
+    /// the flames heat the wood they burn against.
+    #[test]
+    fn the_embers_glow_hotter_under_the_flames() {
+        let width = 120;
+        let seen = embers_and_flames(5, &Params::default(), width, 6);
+        let mean = |column: usize, part: fn(&(f32, f32)) -> f32| {
+            let samples = seen.iter().skip(column).step_by(width);
+            samples.map(part).sum::<f32>() / (seen.len() / width) as f32
+        };
+        let mut columns: Vec<usize> = (0..width).collect();
+        columns.sort_by(|&a, &b| mean(a, |s| s.1).total_cmp(&mean(b, |s| s.1)));
+        let quarter = width / 4;
+        let glow = |columns: &[usize]| {
+            columns.iter().map(|&i| mean(i, |s| s.0)).sum::<f32>() / columns.len() as f32
+        };
+        let (dark, lit) = (glow(&columns[..quarter]), glow(&columns[width - quarter..]));
+        assert!(
+            lit > dark + 3.0,
+            "embers under the flames glow at {lit} K, far from them at {dark} K"
+        );
+    }
+
+    /// At intensity 0 no flame heats the embers, and they breathe with the air: each
+    /// stretch of the bed warms and cools on its own, by some kelvin, not all at once.
+    #[test]
+    fn smouldering_embers_breathe_stretch_by_stretch() {
+        let width = 120;
+        let params = Params {
+            intensity: 0.0,
+            ..Params::default()
+        };
+        let seen = embers_and_flames(2, &params, width, 20);
+        let column =
+            |i: usize| -> Vec<f32> { seen.iter().skip(i).step_by(width).map(|s| s.0).collect() };
+        let frames = seen.len() / width;
+        let bed: Vec<f32> = (0..frames)
+            .map(|n| {
+                seen[n * width..(n + 1) * width]
+                    .iter()
+                    .map(|s| s.0)
+                    .sum::<f32>()
+                    / width as f32
+            })
+            .collect();
+        let spread = |v: &[f32]| {
+            let m = v.iter().sum::<f32>() / v.len() as f32;
+            (v.iter().map(|x| (x - m) * (x - m)).sum::<f32>() / v.len() as f32).sqrt()
+        };
+        let swings: Vec<f32> = (0..width).map(|i| spread(&column(i))).collect();
+        let swing = swings.iter().sum::<f32>() / width as f32;
+        assert!(swing > 3.0, "the embers swing by {swing} K");
+        let together = spread(&bed) / swing;
+        assert!(
+            together < 0.7,
+            "the whole bed swings by {together} of a stretch: it breathes as one"
+        );
     }
 
     /// At intensity 0 the embers glow about as brightly as under a fire at the

@@ -123,6 +123,10 @@ pub(crate) struct Sim {
     pub(crate) release: Vec<f32>,
     /// How fast embers below bring the gas to their temperature, per second.
     pub(crate) embers: Vec<f32>,
+    /// How strongly room air comes in through the front of the hearth before each
+    /// column, as a share of its mean: the gusts at the opening. The draft, the air the
+    /// gas entrains and the air that reaches the wood follow it.
+    pub(crate) inflow: Vec<f32>,
     /// Stream function of the stirring of restless air, at the cell corners,
     /// (nx + 1) by (ny + 1), in m²/s². Its curl is the force, so it adds no divergence.
     pub(crate) eddies: Vec<f32>,
@@ -196,6 +200,7 @@ impl Sim {
             burn: vec![0.0; cells],
             release: vec![0.0; cells],
             embers: vec![0.0; cells],
+            inflow: vec![1.0; nx],
             eddies: vec![0.0; (nx + 1) * (ny + 1)],
             entrainment: ENTRAINMENT,
             expansion: EXPANSION,
@@ -510,10 +515,23 @@ impl Sim {
         }
         let (d, nx, ny) = (self.dims(), self.nx, self.ny);
         let c = DT / self.h;
-        let own = [&self.u, &self.v];
-        for ((moving, own), draft) in self.moving.iter_mut().zip(own).zip(&self.draft) {
-            for ((x, &a), &b) in moving.iter_mut().zip(own).zip(draft) {
-                *x = a + b;
+        // The gusts at the opening strengthen and weaken the draft column by column.
+        let inflow = &self.inflow;
+        let [moving_u, moving_v] = &mut self.moving;
+        let [draft_u, draft_v] = &self.draft;
+        let rows = moving_u
+            .chunks_exact_mut(nx + 1)
+            .zip(self.u.chunks_exact(nx + 1));
+        for ((moving, own), draft) in rows.zip(draft_u.chunks_exact(nx + 1)) {
+            for (i, ((x, &a), &b)) in moving.iter_mut().zip(own).zip(draft).enumerate() {
+                let (l, r) = (inflow[i.saturating_sub(1)], inflow[i.min(nx - 1)]);
+                *x = a + 0.5 * (l + r) * b;
+            }
+        }
+        let rows = moving_v.chunks_exact_mut(nx).zip(self.v.chunks_exact(nx));
+        for ((moving, own), draft) in rows.zip(draft_v.chunks_exact(nx)) {
+            for (((x, &a), &b), &f) in moving.iter_mut().zip(own).zip(draft).zip(inflow) {
+                *x = a + f * b;
             }
         }
         // The gas moves with the draft, but only its own flow is carried along.
@@ -643,7 +661,7 @@ impl Sim {
             for i in 0..nx {
                 let u = 0.5 * (self.u[j * (nx + 1) + i] + self.u[j * (nx + 1) + i + 1]);
                 let v = 0.5 * (self.v[j * nx + i] + self.v[(j + 1) * nx + i]);
-                speed[j * nx + i] = (u * u + v * v).sqrt();
+                speed[j * nx + i] = (u * u + v * v).sqrt() * self.inflow[i];
             }
         }
         burn_cells(
@@ -787,13 +805,19 @@ impl Sim {
         self.sample(x, y).1
     }
 
-    /// Speed of the chimney's draft through cell `k`, m/s.
+    /// How far the gas in cell `k` burns above the heat the embers give it, from 0 to 1
+    /// for a flame at its full heat.
+    pub(crate) fn flaming(&self, k: usize) -> f32 {
+        ((self.heat[k] - GAS_HEAT) / (FLAME_HEAT - GAS_HEAT)).clamp(0.0, 1.0)
+    }
+
+    /// Speed of the chimney's draft through cell `k`, with the gusts, m/s.
     pub(crate) fn draft_speed(&self, k: usize) -> f32 {
         let (nx, [du, dv]) = (self.nx, &self.draft);
         let (i, j) = (k % nx, k / nx);
         let u = 0.5 * (du[j * (nx + 1) + i] + du[j * (nx + 1) + i + 1]);
         let v = 0.5 * (dv[j * nx + i] + dv[(j + 1) * nx + i]);
-        (u * u + v * v).sqrt()
+        (u * u + v * v).sqrt() * self.inflow[i]
     }
 
     /// Sets the whole flow blowing sideways at `u` m/s.
