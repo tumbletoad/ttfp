@@ -560,13 +560,15 @@ mod tests {
     fn a_slow_read_skips_the_ticks_it_missed() {
         let tick = Duration::from_millis(20);
         let starts = Arc::new(Mutex::new(Vec::new()));
-        let theirs = starts.clone();
+        let finished = Arc::new(Mutex::new(None));
+        let (theirs, slow) = (starts.clone(), finished.clone());
         let worker = Worker::start(tick, move || {
             move || {
                 let mut starts = theirs.lock().unwrap();
                 starts.push(Instant::now());
                 if starts.len() == 1 {
                     std::thread::sleep(10 * tick);
+                    *slow.lock().unwrap() = Some(Instant::now());
                 }
                 Sample::WAITING
             }
@@ -581,6 +583,8 @@ mod tests {
         }
         drop(worker);
         let starts = starts.lock().unwrap();
+        let after = starts[1] - finished.lock().unwrap().expect("the slow read ended");
+        assert!(after >= tick / 2, "read again {after:?} after the slow one");
         for pair in starts.windows(2) {
             let gap = pair[1] - pair[0];
             assert!(gap >= tick / 2, "readings {gap:?} apart: {starts:?}");
