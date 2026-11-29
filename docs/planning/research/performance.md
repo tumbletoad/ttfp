@@ -97,3 +97,58 @@ The next steps that would pay all change the fire's numbers, so they need the sa
 - One pressure cycle in the front view.
 - An exact solve on the side views' coarsest grid in place of 100 sweeps, about 0.07 ms at 120x40.
 - Multiplication by reciprocals in the combustion.
+
+## Frame pacing
+
+Measured in late November 2026 on a Ryzen 9 7950X under Windows 11. The two builds are `944a678` and `a43b263`, the first version of the change that paces frames by the fire's steps, unless a section names another. Unless a section says otherwise, the window is 120x40 cells in half blocks, with seed 1 and the default fire.
+
+### How it was measured
+
+- A scratch harness ran each build in a pseudo console of its own (ConPTY), with no window, and sent keys and resizes through it. The CPU is ttfp's processor time from the operating system, from 10 s to 20 s after the start, so the opening is not in it.
+- The frames per second, write intervals and steps per frame came from scratch builds of both commits. Each logged every frame's write time and the fire's step count. That log is not in the repository.
+- ConPTY repaints its own picture at most 60 times a second, so counts taken on its output are not ttfp's frames.
+
+### Before and after
+
+The CPU is the median of four interleaved rounds, with the range. The other columns come from one traced run each. [measured]
+
+| Run | Frames per second | Steps per frame | Write interval, ms, p1–p99 | CPU, % of one core |
+|---|---|---|---|---|
+| before, `none` | 1248 | none in 95 %, one in 5 % | 0.54–3.93 | 75 (68–77) |
+| before, 30 | 30.0 | two | 31.6–35.5 | 16.5 (15.5–16.6) |
+| `auto` | 60.0 | one | 15.5–17.8 | 20 (15–20) |
+| 60 | 60.0 | one | 15.1–18.4 | 21 (13–21) |
+| 30 | 30.0 | two | 32.7–34.3 | 16 (11–17) |
+| 20 | 20.0 | three | 47.6–53.1 | 13.5 (11–15) |
+
+- Uncapped, 19 of 20 frames redrew a fire that had not moved.
+- The old loop stepped the time since the last frame. At 120x40 and 30 frames per second its writes kept two steps a frame. At 430x90 in octants, a mode since removed, where ConPTY took about 15 frames a second, it took 3 to 7 steps a frame, at 30 and uncapped alike, and up to 15 after a stall.
+- `--bench quick --headless` does the same work on both builds. Over five interleaved pairs its CPU at 30 frames per second is 15.0 % (9.1–15.9) before and 13.7 % (9.7–15.0) after, which is no measurable difference. Its bytes per frame match to the byte, so the frames are the same.
+
+### Where auto settles
+
+Measured at `5dee43d`, each a traced run of `auto` of 45 s, or 60 s for the third runs. A span is the rate auto chose from that time on, with the frames per second ttfp sent at it. [measured]
+
+| Window | Run | Rate from the time, at frames per second |
+|---|---|---|
+| 120x40, half | 1 | 60 throughout, at 60.0 |
+| 120x40, sextant | 1 | 60 throughout, at 60.0 |
+| 320x100, half | 1 | 30 from 3.1 s, at 29.7 |
+| 320x100, half | 2 | 30 from 3.1 s at 27.1; 20 from 10.2 s at 20.0; 30 from 40.0 s at 30.0 |
+| 320x100, half | 3 | 30 from 3.1 s at 24.1; 20 from 6.1 s at 19.8 |
+| 320x100, sextant | 1 | 30 from 3.1 s, at 28.6 |
+| 320x100, sextant | 2 | 30 from 3.2 s at 20.9; 20 from 6.2 s at 19.0 |
+| 320x100, sextant | 3 | 30 from 3.2 s at 19.9; 20 from 6.2 s at 19.9 |
+
+- In each case ttfp waits in its writes while ConPTY parses them. The fire grows in its opening, so auto steps down as the frames grow.
+- Every run burns the same frames, so the spread between runs at 320x100 is ConPTY's: at 30 it took 19.9 to 29.7 frames a second. Each step down to 20 came after 3 s that averaged below 25 frames a second, though one span at 30 averaged 27.1 over its 7 s. The two runs that stayed at 30 sent 28.6 and 29.7 frames a second there.
+- Auto stepped up once, from 20 to 30 after 30 s at 20, and held 30 at 30.0 frames a second to the end of the run.
+- At `a43b263`, twenty resizes in 2 s left it at 60.
+- Where even 20 frames per second is more than the terminal takes, every frame still steps the fire three times, so the fire runs slower than real time. At `a43b263`, at 430x90 in octants, it ran at 33 % to 95 % of real time over six runs, while the old loop kept real time with uneven steps. This is the one case where the old loop's fire kept time better.
+
+### The thresholds
+
+- **From 60, a tenth of a second lost to late frames.** A frame loses the time from the end of its slot to the end of its write, up to one period. At 60 frames per second in a quiet run, about 1 % of the write intervals pass 17.8 ms, and those lose about a millisecond each. A resize, a fresh fire or a stall of the machine makes one late frame, which loses at most one period, 1.7 % of a second at 60. A tenth of the time is 6 frames' worth at 60: the rate has fallen below 54 frames a second. A count of late frames would step down for frames that each end a hair late, such as 16.68 ms against 16.67, where the rate holds at 59.95.
+- **From 30, 3 s that average below 25 frames a second.** On a replay of a run at 320x100 that gave 27.3 frames a second at 30, one second at 30 lost 6.45 % of its time and the next 11.83 %, which stepped down to 20 on one second's evidence. Fixed at 30, the same window gave 26.5 frames a second steadily. Thirty with a frame in ten dropped moves more evenly than 20, so auto leaves 30 only once the loss lasts: more than a sixth of 3 s, all told. [measured in review]
+- **3/4 of a frame, at most 1 in 20 over, 3 s in a row.** Headless, a frame's p99 is 1.2 times its median: 3.36 against 2.85 ms in the quick profile. At 3/4 of the period, the frame time can stray that far and still leave room for the write. Three seconds hold off a step up after a passing lull.
+- **A step up that fails doubles the wait, up to 192 s.** A unit test models a terminal that keeps up at 30 and not at 60. There, auto tries 60 eight times in ten minutes, not about 150. This bounds the swing a step up causes. It does not rule out a swing: a load that changes more slowly than the hold can still move auto with it.
