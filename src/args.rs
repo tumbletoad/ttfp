@@ -24,10 +24,12 @@ Options:
                  advanced: the wood's gas, litres a second per meter of bed,
                  of a compact or a wide bed at intensity 0 or 1 (defaults 2.5,
                  150, 0.9 and 200)
-  --fps N        the most frames per second, 1 to 240, or none (default 30)
-  --glyphs G     auto, half, sextant or octant (default auto): what each cell
-                 of the window draws, from 2 pixels with half blocks to 8 with
-                 octants; auto takes the finest the terminal draws itself
+  --fps F        auto, 60, 30 or 20 (default auto): frames per second; auto
+                 takes 60, and 30 or 20 while the machine cannot keep up
+  --glyphs G     auto, half or sextant (default auto): what each cell of the
+                 window draws, 6 pixels with sextants or 2 with half blocks;
+                 auto takes sextants unless the terminal is known not to draw
+                 them. If the fire looks garbled, use half
   --meter M      off, power, or full (default off): red segment digits with
                  the machine's power draw, or that with the frame rate, the
                  frame time and ttfp's own share of a processor core
@@ -168,6 +170,7 @@ fn number<T: FromStr>(arg: &str, value: &str) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pace::Rate;
     use ttfp::frame::Glyphs;
     use ttfp::params::Params;
 
@@ -202,7 +205,7 @@ mod tests {
                 ..Params::default()
             },
             fps: None,
-            glyphs: Some(Glyphs::Octant),
+            glyphs: Some(Glyphs::Half),
             meter: Mode::Power,
         };
         let args = ["--draft", "0.1", "--fps", "60"].map(OsString::from);
@@ -214,15 +217,15 @@ mod tests {
                 draft: 0.1,
                 ..kept.params
             },
-            fps: Some(60),
-            glyphs: Some(Glyphs::Octant),
+            fps: Some(Rate::Sixty),
+            glyphs: Some(Glyphs::Half),
             meter: Mode::Power,
         };
         assert_eq!(options.settings, want);
     }
 
     #[test]
-    fn the_glyphs_flag_takes_auto_and_the_three_glyphs() {
+    fn the_glyphs_flag_takes_auto_and_the_two_glyphs() {
         let glyphs = |args: &[&str]| match parse_str(args) {
             Ok(Command::Run(options)) => options.settings.glyphs,
             other => panic!("{args:?} gave {other:?}"),
@@ -231,10 +234,9 @@ mod tests {
         assert_eq!(glyphs(&["--glyphs", "auto"]), None);
         assert_eq!(glyphs(&["--glyphs", "half"]), Some(Glyphs::Half));
         assert_eq!(glyphs(&["--glyphs", "sextant"]), Some(Glyphs::Sextant));
-        assert_eq!(glyphs(&["--glyphs", "octant"]), Some(Glyphs::Octant));
         for args in [
             &["--glyphs"][..],
-            &["--glyphs", "quadrant"],
+            &["--glyphs", "octant"],
             &["--glyphs", "Half"],
         ] {
             assert!(parse_str(args).is_err(), "{args:?} should be rejected");
@@ -260,7 +262,7 @@ mod tests {
     fn accepts_flags() {
         let want = Options {
             settings: Settings {
-                fps: Some(60),
+                fps: Some(Rate::Sixty),
                 ..Settings::default()
             },
             seed: Some(18446744073709551615),
@@ -275,10 +277,23 @@ mod tests {
             "5",
         ]);
         assert_eq!(got, Ok(Command::Run(want)));
-        assert_eq!(parse_str(&["--fps", "1"]).map(|_| ()), Ok(()));
-        assert_eq!(parse_str(&["--fps", "240"]).map(|_| ()), Ok(()));
-        let uncapped = parse_str(&["--fps", "none"]);
-        assert!(matches!(uncapped, Ok(Command::Run(o)) if o.settings.fps.is_none()));
+    }
+
+    /// The frame rate takes auto and its three rates, and the flags of earlier versions
+    /// for no cap and for 120 frames a second.
+    #[test]
+    fn the_fps_flag_takes_auto_and_the_three_rates() {
+        let fps = |args: &[&str]| match parse_str(args) {
+            Ok(Command::Run(options)) => options.settings.fps,
+            other => panic!("{args:?} gave {other:?}"),
+        };
+        assert_eq!(fps(&[]), None, "auto by default");
+        assert_eq!(fps(&["--fps", "auto"]), None);
+        assert_eq!(fps(&["--fps", "60"]), Some(Rate::Sixty));
+        assert_eq!(fps(&["--fps", "30"]), Some(Rate::Thirty));
+        assert_eq!(fps(&["--fps", "20"]), Some(Rate::Twenty));
+        assert_eq!(fps(&["--fps", "none"]), None);
+        assert_eq!(fps(&["--fps", "120"]), Some(Rate::Sixty));
     }
 
     #[test]
@@ -326,10 +341,10 @@ mod tests {
             glyphs: None,
         };
         assert_eq!(got, Ok(Command::Bench(want)));
-        let octants = parse_str(&["--bench", "quick", "--headless", "--glyphs", "octant"]);
+        let sextants = parse_str(&["--bench", "quick", "--headless", "--glyphs", "sextant"]);
         assert!(
-            matches!(&octants, Ok(Command::Bench(o)) if o.glyphs == Some(Glyphs::Octant)),
-            "{octants:?}"
+            matches!(&sextants, Ok(Command::Bench(o)) if o.glyphs == Some(Glyphs::Sextant)),
+            "{sextants:?}"
         );
         let kept = Settings {
             meter: Mode::Power,
@@ -425,9 +440,11 @@ mod tests {
         for args in [
             &["--fps"][..],
             &["--fps", "0"],
+            &["--fps", "45"],
             &["--fps", "241"],
             &["--fps", "fast"],
             &["--fps", "None"],
+            &["--fps", "Auto"],
             &["--seed", "-1"],
             &["--frames", "1.5"],
             &["--frames", "0"],
