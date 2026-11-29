@@ -86,12 +86,13 @@ fn bed_edge(x: f32) -> f32 {
 
 // What the bed is at `x`: how thick its lumps make it, how far the bed reaches there
 // across the hearth, and where its front and back edges lie. As `bedBase` in scene.ts.
-struct BedRow { lumps: f32, edge: f32, front: f32, back: f32 }
+struct BedRow { lumps: f32, edge: f32, front: f32, back: f32, outer: f32 }
 
 fn bed_row(x: f32) -> BedRow {
   return BedRow(
     0.75 + 0.25 * noise(lumps_key(), x / (1.5 * CHUNK), 0.5), bed_edge(x),
     BED_FRONT + FRONT_JAG * noise(lumps_key(), x / 0.07, 2.5), -BED_BACK + 0.02 * noise(lumps_key(), x / 0.09, 4.5),
+    smooth01((bed_half() + END_SPILL - abs(x)) / END_SPILL),
   );
 }
 
@@ -303,8 +304,9 @@ fn chunks(seed: u32, p: vec2f) -> Chunk {
 const BIG_COAL: f32 = 0.019;
 const SMALL_COAL: f32 = 0.009;
 const COAL_HIGH: f32 = 0.007;
-/** How far beyond the bed's front edge loose coals lie on the floor, meters. */
+/** How far beyond the bed's front edge and its ends loose coals lie on the floor, meters. */
 const SPILL: f32 = 0.05;
+const END_SPILL: f32 = 0.06;
 /** The march's step through the layer the coals stand in, meters. */
 const FINE_STEP: f32 = 0.001;
 
@@ -312,7 +314,8 @@ const FINE_STEP: f32 = 0.001;
 fn coal_cover(b: BedRow, z: f32) -> f32 {
   let inside = smooth01((b.front + 0.01 - z) / 0.02) * smooth01((z - b.back) / BACK_RAMP);
   let loose = 0.35 * smooth01((b.front + SPILL - z) / SPILL) * smooth01((z - b.front + 0.02) / 0.02);
-  return b.edge * max(inside, loose);
+  // Past the bed's ends, too, a few loose coals lie on the floor.
+  return max(b.edge * max(inside, loose), 0.3 * b.outer * (1.0 - b.edge) * inside);
 }
 
 // One size of coal at a plan point, in cells of that size: how high the coal stands as a
@@ -362,7 +365,7 @@ fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
   for (var n = 0; n < 400 && z > stop; n++) {
     let ry = y + SLANT * z;
     let base = bed_base(b, z);
-    let coals = COAL_HIGH * select(0.0, 1.0, b.edge > 0.0 && z < b.front + SPILL + BIG_COAL);
+    let coals = COAL_HIGH * select(0.0, 1.0, b.outer > 0.0 && z < b.front + SPILL + BIG_COAL);
     var next = step;
     if (ry <= base + coals) {
       let c = coal_at(x, z, b);
@@ -516,14 +519,17 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   let speck = coal_fbm(seed, q / 0.0025, 2);
   let flakes = coal_fbm(seed + 7u, q / 0.006, 3);
   let crack = coal_fbm(seed + 13u, q / 0.0045, 3);
+  // Where coals lie thin, at the bed's ends and edges, the bed between them is ash; the
+  // dark of a crevice is only among coals.
+  let bare = 1.0 - smooth01(coal_cover(b, z) * 1.5);
   let cool = clamp(0.55 * front + 0.5 * loose + 0.25, 0.0, 1.0);
   // The crust covers more of a cooler coal, and each coal has shed its own share of it:
   // some lie dark, some cracked, a few bare. The glow shows through where it has broken.
   let own = 1.3 * (fract(3.7 * id) - 0.5);
-  let crust = smooth01((0.6 * flakes + own + 0.75 - 1.1 * (1.0 - cool)) / 0.2);
+  let crust = smooth01((0.6 * flakes + own + 0.9 - 1.1 * (1.0 - cool)) / 0.2);
   let vein = smooth01(1.0 - abs(crack) / 0.07) * crust * (1.0 - 0.7 * loose);
-  let ash = smooth01(2.0 * (cool - 0.45) + 0.8 * normal.y * crest + 0.5 * speck) * crust;
-  let gap = smooth01(crest * 3.0);
+  let ash = max(smooth01(2.0 * (cool - 0.45) + 0.8 * normal.y * crest + 0.5 * speck) * crust, bare * (0.6 + 0.3 * flakes));
+  let gap = max(smooth01(crest * 3.0), bare);
   let albedo = mix(CHAR * (0.6 + 0.6 * speck), ASH * (0.75 + 0.5 * flakes), ash) * (0.4 + 0.6 * gap);
   let glows = ((1.0 - crust) * (0.55 + 0.25 * speck) + 0.9 * vein) * (0.3 + 0.7 * gap) * (1.0 - 0.8 * ash);
   let heat = -FRONT_COOL * front - 0.6 * FRONT_COOL * loose - BACK_COOL * smooth01((-0.06 - z) / 0.05)
@@ -662,7 +668,7 @@ fn first_hit(x: f32, y: f32, b: BedRow) -> Hit {
     hit = Hit(1u, vec3f(x, FLOOR, floor_z), vec3f(0.0, 1.0, 0.0), vec3f(0.0));
   }
   best = (RAY_START - hit.p.z) * length(vec3f(0.0, SLANT, 1.0));
-  if (b.edge > 0.0) {
+  if (b.outer > 0.0) {
     let bh = bed_hit(x, y, b);
     if (bh.hit) {
       let p = vec3f(x, y + SLANT * bh.z, bh.z);
@@ -688,6 +694,15 @@ fn shade(h: Hit, b: BedRow) -> Surface {
     s = floor_surface(h.p.x, h.p.z);
   } else if (h.what == 2u) {
     s = bed_surface(h.p.x, h.p.y, h.p.z, h.coal, h.normal, b);
+    // Where the bed thins out to nothing it goes over into the floor it lies on.
+    let thin = smooth01((h.p.y - FLOOR) / 0.004);
+    if (thin < 1.0) {
+      let f = floor_surface(h.p.x, h.p.z);
+      let mark = select(s.ember_light, f.ember_light, thin < 0.5);
+      s = surface_add(surface_add(Surface(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), s, thin), f, 1.0 - thin);
+      s.normal = normalize(s.normal);
+      s.ember_light = mark;
+    }
   } else {
     let n = h.what - 3u;
     s = wood(n, log_at(n), h.p, h.normal);

@@ -4,12 +4,15 @@
 //   wiggle around a running mean is autocorrelated over vertical lags; the score is the
 //   height of the strongest repeat beyond the first dip, 0 for none and 1 for a perfect
 //   chain. Averaged over columns and frames.
-// - replay: at fixed points 0.15, 0.25 and 0.35 m up, the light's autocorrelation at
-//   lags of 1.5 to 25 s, after a 4 s running mean is taken off: how far a spot replays
-//   what it did before. The median over points, and the 90th percentile.
-// - peaks: spectral peakiness at those points, the strongest frequency from 0.3 to 7 Hz
-//   against the median, as the median over points and the 90th percentile. A clock-like
-//   rhythm scores high.
+// - replay: at fixed points 0.15, 0.25 and 0.35 m up, every sixth column in sight, the
+//   light's autocorrelation at lags of 1.5 to 25 s, after a 4 s running mean is taken
+//   off: how far a spot replays what it did before. Each point counts by how much its
+//   light moves, so points the flames rarely reach count little.
+// - peaks: the same points' power spectra from 0.3 to 7 Hz, summed, and each frequency
+//   against the frequencies around it, within a quarter of it either side: the most any
+//   one stands out. A rhythm shared by the fire scores high; the slow rise of power
+//   toward low frequencies and one quiet point cannot. Noise scores about 1.5. The
+//   points are the same whatever the fire does, so runs compare.
 //
 //   node tools/repetition.mjs --seed 1 --size 1280x720 [--seconds 60] [--extra "&grid=256"]
 
@@ -43,12 +46,6 @@ const rows = async (tab, j0, j1) => {
   return { ...r, light: new Float32Array(Buffer.from(r.b64, 'base64').buffer.slice(0)) };
 };
 
-const quantile = (xs, q) => {
-  if (!xs.length) return 0;
-  const s = xs.slice().sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor(q * s.length))];
-};
-const median = (xs) => quantile(xs, 0.5);
 
 function acf(x, maxLag) {
   const n = x.length;
@@ -126,12 +123,14 @@ try {
     series.push(rowsNow);
   }
   const cols = series[0][0].cols;
-  const replays = [];
-  const peaks = [];
+  let replaySum = 0;
+  let weightSum = 0;
+  let pooled;
+  let moving = 0;
+  const variances = [];
   for (let hIdx = 0; hIdx < heights.length; hIdx++) {
     for (let c = 0; c < cols; c += 6) {
       const raw = series.map((s) => s[hIdx].light[c]);
-      if (Math.max(...raw) < 0.2) continue;
       // Only the fire's own motion counts: the slow swell of the whole fire is taken off.
       const half = 30;
       const x = raw.map((v, i) => {
@@ -159,9 +158,31 @@ try {
         }
         power.push(re * re + im * im);
       }
-      const sorted = power.slice().sort((a, b) => a - b);
-      replays.push(replay);
-      peaks.push(sorted[sorted.length - 1] / Math.max(sorted[Math.floor(sorted.length / 2)], 1e-12));
+      const variance = x.reduce((a, v) => a + (v - m) * (v - m), 0) / n;
+      variances.push(variance);
+      replaySum += variance * replay;
+      weightSum += variance;
+      pooled ??= new Float64Array(power.length);
+      power.forEach((v, k) => (pooled[k] += v));
+    }
+  }
+  const loudest = Math.max(...variances);
+  for (const v of variances) if (v > 0.01 * loudest) moving++;
+  const n = series.length;
+  const first = Math.ceil((0.3 * n) / 15);
+  let peak = 0;
+  let top = 0;
+  for (let k = 0; k < pooled.length; k++) {
+    const reach = Math.max(3, Math.round(0.25 * (first + k)));
+    const around = [];
+    for (let q = Math.max(0, k - reach); q <= Math.min(pooled.length - 1, k + reach); q++) {
+      if (Math.abs(q - k) > 1) around.push(pooled[q]);
+    }
+    around.sort((a, b) => a - b);
+    const r = pooled[k] / Math.max(around[around.length >> 1], 1e-12);
+    if (r > peak) {
+      peak = r;
+      top = k;
     }
   }
   lags.sort((a, b) => a - b);
@@ -172,11 +193,11 @@ try {
       beadColumns: beadN,
       strongBeadShare: +(lags.length / Math.max(beadN, 1)).toFixed(3),
       beadSpacingMedianCm: lags.length ? +(100 * lags[Math.floor(lags.length / 2)]).toFixed(1) : null,
-      replay: +median(replays).toFixed(3),
-      replayTop: +quantile(replays, 0.9).toFixed(3),
-      peaks: +median(peaks).toFixed(1),
-      peaksTop: +quantile(peaks, 0.9).toFixed(1),
-      points: replays.length,
+      replay: +(replaySum / Math.max(weightSum, 1e-12)).toFixed(3),
+      peaks: +peak.toFixed(2),
+      peakHz: +(((first + top) * 15) / n).toFixed(2),
+      points: variances.length,
+      moving,
       seconds,
     }),
   );

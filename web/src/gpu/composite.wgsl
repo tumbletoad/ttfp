@@ -32,7 +32,7 @@ const BED_TOP: f32 = 0.095;
 const BED_SPAN: f32 = 0.2;
 const BED_EMISSIVITY: f32 = 0.5;
 /** Where along the bed the light on a surface is gathered from, meters apart. */
-const ROOM_STEP: f32 = 0.1;
+const ROOM_STEP: f32 = 0.05;
 
 struct Full { @builtin(position) pos: vec4f }
 
@@ -146,10 +146,11 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
   if (facing > 0.0 && s.ember_light >= 0.0) {
     var bed = vec3f(0.0);
-    for (var k = -2; k <= 2; k++) {
-      bed += soot_color(&SOOT, therm_at(vec2f(g.x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
+    for (var k = -4; k <= 4; k++) {
+      let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
+      bed += w * soot_color(&SOOT, therm_at(vec2f(g.x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
     }
-    ember += BED_EMISSIVITY * 0.35 * bed * seen * facing;
+    ember += BED_EMISSIVITY * 1.75 * bed * seen * facing;
   }
   rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + glow);
   return vec4f(rgb, 1.0);
