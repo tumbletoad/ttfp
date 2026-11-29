@@ -149,11 +149,12 @@ fn escape(bytes: &[u8]) -> Option<(usize, Option<Key>)> {
 /// if it is one: three numbers, and M, as the wheel comes only as a press.
 fn sgr_wheel(params: &[u8], last: u8) -> Option<Key> {
     let text = std::str::from_utf8(params).ok()?;
+    // `parse` takes a leading `+`, which no terminal sends.
+    let digits = |field: &str| !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit());
     let numbers: Vec<u32> = text
         .split(';')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
+        .map(|field| field.parse().ok().filter(|_| digits(field)))
+        .collect::<Option<_>>()?;
     match (numbers.as_slice(), last) {
         (&[button, _, _], b'M') => wheel(button),
         _ => None,
@@ -262,6 +263,7 @@ mod tests {
             (b"\x1b[<64;9M", "half a place"),
             (b"\x1b[<64;9;9;9M", "a number too many"),
             (b"\x1b[<64;9:1;9M", "not a number"),
+            (b"\x1b[<+64;1;1M", "a sign"),
             (b"\x1b[<0;3;3A", "an arrow's end"),
             (b"\x1b[<64;9;9t", "a size reply's end"),
         ] {
