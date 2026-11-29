@@ -25,7 +25,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2n. Even beds | done | #27 |
 | 3a. Look review | done | #9 |
 | 3b. Performance | in progress | #21 |
-| 3c. Terminal coverage | not started | |
+| 3c. Terminal coverage | in progress | #25 |
 | 3d. Benchmark | done | #18 |
 | 3e. Puffing from the flow | done | |
 | 4a. Release pipeline | not started | |

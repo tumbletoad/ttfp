@@ -138,6 +138,10 @@ pub(crate) struct Surface {
     pub(crate) heat: f32,
     /// Share of the light of the embers in its column that reaches the surface.
     pub(crate) ember_light: f32,
+    /// Share of the pixel in front of the bed and the wood, or within `INSET` of the
+    /// wood's edge, where gas can burn: the flow's own solids, drawn as fine as the
+    /// picture.
+    pub(crate) gas: f32,
 }
 
 impl Surface {
@@ -154,6 +158,7 @@ impl Surface {
             glow: lerp(self.glow, other.glow),
             heat: lerp(self.heat, other.heat),
             ember_light: lerp(self.ember_light, other.ember_light),
+            gas: lerp(self.gas, other.gas),
         }
     }
 }
@@ -276,8 +281,11 @@ pub(crate) struct Scene {
     key: u64,
     width: usize,
     height: usize,
-    /// Meters per pixel.
+    /// How wide a pixel is for its height.
+    aspect: f32,
+    /// Meters per pixel down, and across.
     pitch: f32,
+    across: f32,
     spread: f32,
     bed_half: f32,
     bed_slope: f32,
@@ -292,24 +300,26 @@ pub(crate) struct Scene {
 }
 
 impl Scene {
-    /// The hearth for a frame of `width` by `height` pixels that shows `view_height`
-    /// meters, with a bed as wide as `spread` asks. The same key, size and spread give
-    /// the same hearth.
+    /// The hearth for a frame of `width` by `height` pixels, each `aspect` as wide as it
+    /// is tall, that shows `view_height` meters, with a bed as wide as `spread` asks. The
+    /// same key, shape and spread give the same hearth.
     pub(crate) fn new(
         key: u64,
-        width: usize,
-        height: usize,
+        (width, height, aspect): (usize, usize, f32),
         view_height: f32,
         spread: f32,
     ) -> Self {
         let mut rng = Rng::new(key);
         let pitch = view_height / height.max(1) as f32;
-        let bed_half = bed_half(width as f32 * pitch, spread);
+        let across = pitch * aspect;
+        let bed_half = bed_half(width as f32 * across, spread);
         let mut scene = Self {
             key,
             width,
             height,
+            aspect,
             pitch,
+            across,
             spread,
             bed_half,
             bed_slope: BED_SLOPE.min(0.5 * bed_half),
@@ -322,10 +332,10 @@ impl Scene {
             surfaces: Vec::new(),
         };
         scene.logs = scene.stack();
-        let left = -0.5 * width as f32 * pitch;
+        let left = -0.5 * width as f32 * across;
         scene.surfaces = (0..width * height)
             .map(|k| {
-                let x = left + ((k % width) as f32 + 0.5) * pitch;
+                let x = left + ((k % width) as f32 + 0.5) * across;
                 let y = (height - k / width) as f32 * pitch - 0.5 * pitch;
                 scene.surface(x, y)
             })
@@ -333,8 +343,15 @@ impl Scene {
         scene
     }
 
-    pub(crate) fn size(&self) -> (usize, usize) {
-        (self.width, self.height)
+    /// The frame the hearth is laid out for: its width and height in pixels, and how
+    /// wide a pixel is for its height.
+    pub(crate) fn shape(&self) -> (usize, usize, f32) {
+        (self.width, self.height, self.aspect)
+    }
+
+    /// Half the width of the frame, meters.
+    pub(crate) fn half_width(&self) -> f32 {
+        0.5 * self.width as f32 * self.across
     }
 
     pub(crate) fn spread(&self) -> f32 {
@@ -345,7 +362,7 @@ impl Scene {
     /// meters. The bed and the logs may reach farther, cold, while the fire grows
     /// into them or draws back from them.
     pub(crate) fn reach(&self, spread: f32) -> f32 {
-        bed_half(self.width as f32 * self.pitch, spread)
+        bed_half(2.0 * self.half_width(), spread)
     }
 
     pub(crate) fn surfaces(&self) -> &[Surface] {
@@ -357,11 +374,11 @@ impl Scene {
     /// the room's air is.
     /// Embers past `reach` have gone cold.
     pub(crate) fn ember_temps(&self, t: f64, unrest: f32, reach: f32, out: &mut Vec<f32>) {
-        let left = -0.5 * self.width as f32 * self.pitch;
+        let left = -self.half_width();
         let whole = self.breath.at(-17.0, t / (1.5 * BREATH_LIFE));
         out.clear();
         out.extend((0..self.width).map(|i| {
-            let x = left + (i as f32 + 0.5) * self.pitch;
+            let x = left + (i as f32 + 0.5) * self.across;
             let local = self.breath.at(f64::from(x) / BREATH_SIZE, t / BREATH_LIFE);
             EMBER_TEMP + BREATH * unrest * (0.6 * local + 0.4 * whole)
                 - CHAR_COOL * (1.0 - burning(x, reach))
@@ -600,14 +617,16 @@ impl Scene {
         if bed > 0.0 && self.bed_depth(x) > 0.0 {
             s = s.mix(self.bed(x, y), bed);
         }
+        let mut gas = fill(y - self.bed_top(x));
         for (n, log) in self.logs.iter().enumerate() {
             let (along, across, outside) = log.local([x, y]);
             let cover = fill(-outside);
             if cover > 0.0 {
                 s = s.mix(self.wood(n, x, y, along, across), cover);
             }
+            gas *= fill(outside + INSET);
         }
-        s
+        Surface { gas, ..s }
     }
 
     /// Sooted firebrick in a running bond, darkest above the fire.
@@ -634,6 +653,7 @@ impl Scene {
             glow: 0.0,
             heat: 0.0,
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 
@@ -655,6 +675,7 @@ impl Scene {
             glow: 0.0,
             heat: 0.0,
             ember_light: EMISSIVITY * seen * self.bed_edge(x),
+            gas: 1.0,
         }
     }
 
@@ -682,6 +703,7 @@ impl Scene {
                 - CHAR_COOL * (1.0 - self.bed_edge(x))
                 - 0.4 * CHAR_COOL * (1.0 - near_logs + open),
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 
@@ -752,6 +774,7 @@ impl Scene {
             glow: EMISSIVITY * (crack * deep).max(blocks).max(0.15 * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.sqrt()),
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 
@@ -799,6 +822,7 @@ impl Scene {
                     .max(0.15 * hot * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot),
             ember_light: 0.0,
+            gas: 1.0,
         }
     }
 }
@@ -856,7 +880,7 @@ mod tests {
         for spread in [0.0, 0.7, 1.0] {
             let mut last = 0;
             for width in [4, 40, 80, 120, 240, 480, 960] {
-                let scene = Scene::new(5, width, 80, VIEW, spread);
+                let scene = Scene::new(5, (width, 80, 1.0), VIEW, spread);
                 let half = 0.5 * width as f32 * VIEW / 80.0;
                 assert!(scene.logs.len() >= last, "{width}: {}", scene.logs.len());
                 last = scene.logs.len();
@@ -876,7 +900,7 @@ mod tests {
             assert!(few.contains(&last), "spread {spread}, widest: {last} logs");
         }
         for width in [10, 20] {
-            let narrow = Scene::new(5, width, 80, VIEW, 0.5);
+            let narrow = Scene::new(5, (width, 80, 1.0), VIEW, 0.5);
             assert_eq!(
                 narrow.logs.len(),
                 1,
@@ -891,14 +915,14 @@ mod tests {
     fn a_full_spread_runs_past_the_sides() {
         for (width, height) in [(40, 80), (120, 80), (320, 200), (430, 180), (600, 160)] {
             let half = 0.5 * width as f32 * VIEW / height as f32;
-            let full = Scene::new(5, width, height, VIEW, 1.0);
+            let full = Scene::new(5, (width, height, 1.0), VIEW, 1.0);
             for x in [-half - MARGIN, -half, half, half + MARGIN] {
                 let (bed, fire) = (full.bed_edge(x), burning(x, full.reach(1.0)));
                 assert!(bed > 0.999, "{width}x{height}: the bed thins at {x}");
                 assert!(fire > 0.999, "{width}x{height}: the fire dies down at {x}");
             }
             let below = 1.0 - LAST_STEP;
-            let step = Scene::new(5, width, height, VIEW, below);
+            let step = Scene::new(5, (width, height, 1.0), VIEW, below);
             let edge = burning(half, step.reach(below));
             assert!(
                 edge < 0.5,
@@ -912,9 +936,9 @@ mod tests {
     #[test]
     fn spreading_keeps_the_logs_in_place() {
         for (key, width, height) in [(1, 120, 80), (9, 320, 200), (9, 480, 200)] {
-            let mut last = Scene::new(key, width, height, VIEW, 0.0).logs;
+            let mut last = Scene::new(key, (width, height, 1.0), VIEW, 0.0).logs;
             for tenths in 1..=10 {
-                let logs = Scene::new(key, width, height, VIEW, tenths as f32 / 10.0).logs;
+                let logs = Scene::new(key, (width, height, 1.0), VIEW, tenths as f32 / 10.0).logs;
                 for log in &last {
                     assert!(logs.contains(log), "{width}: {log:?} stays at {tenths}/10");
                 }
@@ -928,7 +952,7 @@ mod tests {
     /// gas comes mostly from the wood.
     #[test]
     fn wood_feeds_the_fire() {
-        let scene = Scene::new(3, 120, 80, VIEW, 0.7);
+        let scene = Scene::new(3, (120, 80, 1.0), VIEW, 0.7);
         for ny in [32, 80, 160] {
             let h = VIEW / ny as f32;
             let nx = ny * 3 / 2;

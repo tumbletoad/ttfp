@@ -78,6 +78,7 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let seed = options.seed.unwrap_or_else(controls::random);
     let mut controls = Controls::new(options.settings, seed);
     let mut terminal = Terminal::enter()?;
+    let drawn = term::glyphs();
     let mut fire = Fire::new(seed);
     let mut frame = Frame::new(0, 0);
     let mut encoder = Encoder::new();
@@ -111,9 +112,7 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
         );
         last = now;
         let (columns, rows) = terminal.size()?;
-        if (frame.width(), frame.height()) != (columns, 2 * rows) {
-            frame.resize(columns, 2 * rows);
-        }
+        frame.resize(columns, rows, controls.settings.glyphs.unwrap_or(drawn));
         fire.render(&mut frame);
         meter.draw(controls.settings.meter, now, &mut frame);
         bytes.clear();

@@ -4,7 +4,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::time::Instant;
 
-use windows_sys::Win32::Foundation::{CloseHandle, FALSE, HANDLE, TRUE, WAIT_FAILED};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, FALSE, HANDLE, INVALID_HANDLE_VALUE, TRUE, WAIT_FAILED,
+};
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
@@ -13,9 +15,13 @@ use windows_sys::Win32::System::Console::{
     KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
     SetConsoleMode, SetConsoleOutputCP,
 };
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE, SetWaitableTimer,
-    Sleep, TIMER_ALL_ACCESS, WaitForMultipleObjects,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcessId, INFINITE,
+    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    SetWaitableTimer, Sleep, TIMER_ALL_ACCESS, WaitForMultipleObjects,
 };
 use windows_sys::core::BOOL;
 
@@ -217,6 +223,61 @@ unsafe extern "system" fn on_control(_event: u32) -> BOOL {
         unsafe { Sleep(10) };
     }
     TRUE
+}
+
+/// The program file of the Windows Terminal this program runs in: the nearest process
+/// above it named `WindowsTerminal.exe`, a few levels up at most. `None` where there is
+/// none, or where it cannot be read.
+pub fn host_terminal() -> Option<String> {
+    // Each process: its id, its parent's, and whether it is a Windows Terminal.
+    let mut processes = Vec::new();
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut more = Process32FirstW(snapshot, &mut entry) != 0;
+        while more {
+            let name = &entry.szExeFile;
+            let len = name.iter().position(|&c| c == 0).unwrap_or(name.len());
+            let name = String::from_utf16_lossy(&name[..len]);
+            let terminal = name.eq_ignore_ascii_case("WindowsTerminal.exe");
+            processes.push((entry.th32ProcessID, entry.th32ParentProcessID, terminal));
+            more = Process32NextW(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+    }
+    let mut id = unsafe { GetCurrentProcessId() };
+    for _ in 0..8 {
+        let &(_, parent, _) = processes.iter().find(|p| p.0 == id)?;
+        let &(_, _, terminal) = processes.iter().find(|p| p.0 == parent)?;
+        if terminal {
+            return image_path(parent);
+        }
+        id = parent;
+    }
+    None
+}
+
+/// The full path of the program file of process `id`.
+fn image_path(id: u32) -> Option<String> {
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    let read = unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+        if process.is_null() {
+            return None;
+        }
+        let read =
+            QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, path.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        read
+    };
+    (read != 0).then(|| String::from_utf16_lossy(&path[..len as usize]))
 }
 
 fn saved() -> std::sync::MutexGuard<'static, Option<Saved>> {

@@ -199,6 +199,18 @@ mod tests {
         assert_eq!(keys(b"[8;30;120t"), [], "a reply in cells");
     }
 
+    /// Alt+Shift+P sends the bytes that start a device control string. The keys after
+    /// it are keys, at once.
+    #[test]
+    fn alt_shift_p_does_not_hold_back_the_keys_after_it() {
+        let t = Instant::now();
+        let mut parser = Parser::default();
+        let mut keys = Vec::new();
+        parser.parse(b"\x1bP", t, &mut keys);
+        parser.parse(b"q\x03", t + Duration::from_millis(40), &mut keys);
+        assert_eq!(keys, [Key::Char('q'), Key::Ctrl('c')]);
+    }
+
     #[test]
     fn two_escapes_are_two_presses() {
         assert_eq!(keys(b"\x1b\x1b"), [Key::Esc, Key::Esc]);

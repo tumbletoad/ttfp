@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ttfp::fire::{Fire, OPENING};
-use ttfp::frame::Frame;
+use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
 use ttfp::term::{self, Encoder, Key, Terminal};
 
@@ -72,6 +72,8 @@ pub struct Options {
     pub report: Option<PathBuf>,
     /// The meter drawn in every frame, and its readings taken, as in a normal run.
     pub meter: Mode,
+    /// The glyphs of every frame, or `None` for those a normal run would choose.
+    pub glyphs: Option<Glyphs>,
 }
 
 /// Runs the profile at the cap and then uncapped, gives the terminal back, and returns
@@ -91,6 +93,7 @@ pub fn run(options: &Options) -> io::Result<Option<String>> {
         cells,
         pixels: None,
         asked: None,
+        drawn: term::glyphs(),
     };
     let mut runs = Vec::new();
     for cap in [Some(CAP), None] {
@@ -112,6 +115,8 @@ struct Screen {
     pixels: Option<(usize, usize)>,
     /// When the pixel size was asked for, until the reply comes.
     asked: Option<Instant>,
+    /// The glyphs the terminal draws itself, as far as its environment tells.
+    drawn: Glyphs,
 }
 
 impl Screen {
@@ -179,6 +184,7 @@ struct Run {
     cpu: Cpu,
     wall: Duration,
     cells: (usize, usize),
+    glyphs: Glyphs,
     pixels: Option<(usize, usize)>,
     grid: (usize, usize),
     resized: bool,
@@ -207,7 +213,9 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
     let profile = &options.profile;
     let params = &profile.params;
     let (columns, rows) = screen.size()?;
-    let mut frame = Frame::new(columns, 2 * rows);
+    let glyphs = |screen: &Screen| options.glyphs.unwrap_or(screen.drawn);
+    let mut frame = Frame::new(0, 0);
+    frame.resize(columns, rows, glyphs(screen));
     let mut fire = Fire::new(SEED);
     fire.render(&mut frame);
     for _ in 0..(OPENING / FRAME_SECONDS).ceil() as usize {
@@ -234,10 +242,9 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
         // The size is read before the timed stages: a console call that measures the
         // console, not the fire.
         let (columns, rows) = screen.size()?;
-        if (frame.width(), frame.height()) != (columns, 2 * rows) {
-            frame.resize(columns, 2 * rows);
-            resized |= n >= WARM_FRAMES;
-        }
+        let was = (frame.cells(), frame.glyphs());
+        frame.resize(columns, rows, glyphs(screen));
+        resized |= n >= WARM_FRAMES && (frame.cells(), frame.glyphs()) != was;
         let start = Instant::now();
         fire.step(FRAME_SECONDS, params);
         let stepped = Instant::now();
@@ -267,7 +274,8 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
         frames,
         cpu: Cpu::now().since(began.1),
         wall: began.0.elapsed(),
-        cells: (frame.width(), frame.height() / 2),
+        cells: frame.cells(),
+        glyphs: frame.glyphs(),
         pixels: screen.pixels,
         grid: fire.grid(),
         resized,
@@ -436,6 +444,8 @@ fn report(options: &Options, runs: &[Run]) -> String {
     let setup = Setup::now();
     let stats: Vec<Stats> = runs.iter().map(stats).collect();
     let (columns, rows) = runs[0].cells;
+    let glyphs = runs[0].glyphs;
+    let (frame_x, frame_y) = (columns * glyphs.cell().0, rows * glyphs.cell().1);
     let (grid_x, grid_y) = runs[0].grid;
     let shown = |s: &str| if s.is_empty() { "-" } else { s }.to_string();
     let window = match (options.headless, runs[0].pixels) {
@@ -450,6 +460,15 @@ fn report(options: &Options, runs: &[Run]) -> String {
             p.intensity, p.spread, p.draft, p.chimney, p.sparks
         ),
         format!("meter     {}", options.meter.name()),
+        format!(
+            "glyphs    {}{}",
+            glyphs.name(),
+            if options.glyphs.is_none() {
+                ", auto"
+            } else {
+                ""
+            }
+        ),
         format!(
             "          {} frames a run, 1/30 s of fire each, after the {OPENING} s opening and {WARM_FRAMES} unmeasured frames",
             profile.frames
@@ -466,14 +485,12 @@ fn report(options: &Options, runs: &[Run]) -> String {
             shown(&setup.term)
         ),
         format!(
-            "window    {columns}x{rows} cells, {window}, frame {columns}x{} px, simulation grid {grid_x}x{grid_y}",
-            2 * rows
+            "window    {columns}x{rows} cells, {window}, frame {frame_x}x{frame_y} px, simulation grid {grid_x}x{grid_y}"
         ),
     ];
-    if runs
-        .iter()
-        .any(|r| r.resized || (r.cells, r.pixels) != (runs[0].cells, runs[0].pixels))
-    {
+    if runs.iter().any(|r| {
+        r.resized || (r.cells, r.glyphs, r.pixels) != (runs[0].cells, glyphs, runs[0].pixels)
+    }) {
         lines.push("warning   the window changed size during the benchmark".into());
     }
 
@@ -594,6 +611,7 @@ fn json(options: &Options, setup: &Setup, run: &Run, s: &Stats) -> String {
     field("term", text(&setup.term));
     field("headless", options.headless.to_string());
     field("meter", text(options.meter.name()));
+    field("glyphs", text(run.glyphs.name()));
     field("columns", run.cells.0.to_string());
     field("rows", run.cells.1.to_string());
     field("pixels_x", pixel(|p| p.0));
@@ -797,6 +815,7 @@ mod tests {
             },
             wall: Duration::from_secs(1),
             cells: (1, 1),
+            glyphs: Glyphs::Half,
             pixels: None,
             grid: (1, 1),
             resized: false,
@@ -868,8 +887,11 @@ mod tests {
             headless: true,
             report: None,
             meter: Mode::Off,
+            glyphs: Some(Glyphs::Octant),
         };
         let report = run(&options).unwrap().unwrap();
+        assert!(report.contains("glyphs    octant\n"), "{report}");
+        assert!(report.contains("frame 80x48 px"), "{report}");
         let lines: Vec<&str> = report.lines().filter(|l| l.starts_with('{')).collect();
         assert_eq!(lines.len(), 2, "{report}");
         assert!(lines[0].contains("\"run\":\"cap30\""), "{}", lines[0]);

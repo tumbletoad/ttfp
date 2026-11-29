@@ -1,12 +1,13 @@
-//! The settings a person keeps: the fire's five knobs, the frame rate cap, the meter and
-//! the wood's gas, as flags give them, as the panel shows them, and as a file keeps them
-//! for the next run.
+//! The settings a person keeps: the fire's five knobs, the frame rate cap, the glyphs,
+//! the meter and the wood's gas, as flags give them, as the panel shows them, and as a
+//! file keeps them for the next run.
 
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use ttfp::frame::Glyphs;
 use ttfp::params::Params;
 
 use crate::meter::Mode;
@@ -17,6 +18,9 @@ pub struct Settings {
     pub params: Params,
     /// The most frames per second, or `None` for no cap.
     pub fps: Option<u32>,
+    /// The glyphs the picture is drawn with, or `None` for the finest the terminal draws
+    /// itself.
+    pub glyphs: Option<Glyphs>,
     pub meter: Mode,
 }
 
@@ -25,6 +29,7 @@ impl Default for Settings {
         Self {
             params: Params::default(),
             fps: Some(30),
+            glyphs: None,
             meter: Mode::Off,
         }
     }
@@ -115,18 +120,20 @@ impl Corner {
 pub enum Setting {
     Knob(Knob),
     Fps,
+    Glyphs,
     Meter,
     Gas(Corner),
 }
 
 /// Every setting, as the file and the flags name them.
-pub const ALL: [Setting; 11] = [
+pub const ALL: [Setting; 12] = [
     Setting::Knob(Knob::Intensity),
     Setting::Knob(Knob::Spread),
     Setting::Knob(Knob::Draft),
     Setting::Knob(Knob::Chimney),
     Setting::Knob(Knob::Sparks),
     Setting::Fps,
+    Setting::Glyphs,
     Setting::Meter,
     Setting::Gas(CORNERS[0]),
     Setting::Gas(CORNERS[1]),
@@ -136,6 +143,20 @@ pub const ALL: [Setting; 11] = [
 
 /// The frame rate caps the panel steps through, from low to high. `None` is no cap.
 pub const CAPS: [Option<u32>; 4] = [Some(30), Some(60), Some(120), None];
+
+/// The choices of glyphs the panel steps through. `None` is the finest the terminal draws
+/// itself.
+pub const GLYPHS: [Option<Glyphs>; 4] = [
+    None,
+    Some(Glyphs::Half),
+    Some(Glyphs::Sextant),
+    Some(Glyphs::Octant),
+];
+
+/// The name of a choice of glyphs.
+pub fn glyphs_name(glyphs: Option<Glyphs>) -> &'static str {
+    glyphs.map_or("auto", Glyphs::name)
+}
 
 /// How fast a frame rate cap lets frames come, to put caps in order.
 pub fn rate(cap: Option<u32>) -> u32 {
@@ -152,6 +173,7 @@ impl Setting {
             Setting::Knob(Knob::Chimney) => "chimney",
             Setting::Knob(Knob::Sparks) => "sparks",
             Setting::Fps => "fps",
+            Setting::Glyphs => "glyphs",
             Setting::Meter => "meter",
             Setting::Gas(Corner { wide, roaring }) => match (wide, roaring) {
                 (false, false) => "gas-compact-0",
@@ -183,6 +205,10 @@ impl Setting {
                     },
                 }
             }
+            Setting::Glyphs => {
+                let choice = GLYPHS.into_iter().find(|&g| glyphs_name(g) == text);
+                settings.glyphs = choice.ok_or("auto, half, sextant or octant")?;
+            }
             Setting::Meter => settings.meter = Mode::named(text).ok_or("off, power or full")?,
             Setting::Gas(corner) => match text.parse() {
                 Ok(x) if (0.0..=corner.steps().1).contains(&x) => {
@@ -200,21 +226,22 @@ impl Setting {
         match self {
             Setting::Knob(knob) => tenths(knob.value(&settings.params)),
             Setting::Fps => settings.fps.map_or("none".into(), |n| n.to_string()),
+            Setting::Glyphs => glyphs_name(settings.glyphs).into(),
             Setting::Meter => settings.meter.name().into(),
             Setting::Gas(corner) => litres(corner, corner.value(&settings.params)),
         }
     }
 
     /// Moves this setting one step up or down: a knob onto the next tenth within 0 and
-    /// 1, the frame rate onto the next cap in `CAPS`, the meter onto the next of its
-    /// modes, the gas onto the next of its steps. Returns whether the value moved, which
-    /// it does not at the end of its range.
+    /// 1, the frame rate onto the next cap in `CAPS`, the glyphs onto the next choice in
+    /// `GLYPHS`, the meter onto the next of its modes, the gas onto the next of its steps.
+    /// Returns whether the value moved, which it does not at the end of its range.
     pub fn step(self, settings: &mut Settings, up: bool) -> bool {
         match self {
-            Setting::Knob(knob) => step(knob.value_mut(&mut settings.params), 10.0, 1.0, up),
+            Setting::Knob(knob) => step_number(knob.value_mut(&mut settings.params), 10.0, 1.0, up),
             Setting::Gas(corner) => {
                 let (per, most) = corner.steps();
-                step(corner.value_mut(&mut settings.params), per, most, up)
+                step_number(corner.value_mut(&mut settings.params), per, most, up)
             }
             Setting::Fps => {
                 let now = rate(settings.fps);
@@ -231,34 +258,39 @@ impl Setting {
                     None => false,
                 }
             }
-            Setting::Meter => {
-                let at = Mode::ALL.iter().position(|&m| m == settings.meter);
-                let next = if up {
-                    at.map(|i| i + 1)
-                } else {
-                    at.and_then(|i| i.checked_sub(1))
-                };
-                match next.and_then(|i| Mode::ALL.get(i)) {
-                    Some(&mode) => {
-                        settings.meter = mode;
-                        true
-                    }
-                    None => false,
-                }
-            }
+            Setting::Glyphs => step(&GLYPHS, &mut settings.glyphs, up),
+            Setting::Meter => step(&Mode::ALL, &mut settings.meter, up),
         }
     }
 }
 
 /// Moves `value` onto the next of `per` steps a unit up or down, within 0 and `most`, and
 /// says whether it moved.
-fn step(value: &mut f32, per: f32, most: f32, up: bool) -> bool {
+fn step_number(value: &mut f32, per: f32, most: f32, up: bool) -> bool {
     let before = *value;
     let direction = if up { 1.0 } else { -1.0 };
     let steps = *value * per + direction * 1e-3;
     let steps = if up { steps.floor() } else { steps.ceil() };
     *value = ((steps + direction) / per).clamp(0.0, most);
     *value != before
+}
+
+/// Moves `value` onto the choice after it in `choices`, or before it, and returns whether
+/// it moved.
+fn step<T: Copy + PartialEq>(choices: &[T], value: &mut T, up: bool) -> bool {
+    let at = choices.iter().position(|c| c == value);
+    let next = if up {
+        at.map(|i| i + 1)
+    } else {
+        at.and_then(|i| i.checked_sub(1))
+    };
+    match next.and_then(|i| choices.get(i)) {
+        Some(&choice) => {
+            *value = choice;
+            true
+        }
+        None => false,
+    }
 }
 
 /// `value` in tenths, such as `0.6`. Written without float formatting, which costs about
@@ -496,6 +528,7 @@ mod tests {
             "meter = on\nmeter = Full\nmeter = 1\n",
             "gas-compact-0 = 11\ngas-compact-1 = 301\ngas-wide-0 = -1\ngas-wide-1 = lots\n",
             "gas = 2\ngas-wide = 2\n",
+            "glyphs = Octant\nglyphs = quadrant\nglyphs = none\n",
         ] {
             assert_eq!(load(&scratch.write(text)), Settings::default(), "{text:?}");
         }
@@ -516,6 +549,7 @@ mod tests {
              meter = full\n\
              draft = windy\n\
              \x20 sparks=1  \r\n\
+             glyphs = sextant\n\
              fps = none\n",
         );
         let want = Settings {
@@ -525,6 +559,7 @@ mod tests {
                 ..Params::default()
             },
             fps: None,
+            glyphs: Some(Glyphs::Sextant),
             meter: Mode::Full,
         };
         assert_eq!(load(&file), want);

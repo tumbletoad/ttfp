@@ -191,14 +191,14 @@ impl Controls {
     /// The text to lay over the window at `now`, if any. The panel also lays its bricks
     /// into `frame`, the picture under it, and shows `note`, if given, after the meter.
     pub fn overlay(&mut self, now: Instant, frame: &mut Frame, note: Option<&str>) -> Option<Text> {
-        let (columns, rows) = (frame.width(), frame.height() / 2);
+        let (columns, rows) = frame.cells();
         let text = match &self.showing {
             Showing::Nothing => None,
             Showing::Hint { since, settings } => {
                 let alpha = fade(*since, now, HINT, HINT_FADE);
                 let lines = settings
                     .iter()
-                    .map(|&s| panel::row(s, &self.settings, panel::INK))
+                    .map(|&s| panel::row(s, &self.settings, panel::INK, frame.glyphs()))
                     .collect();
                 (alpha > 0.0)
                     .then(|| panel::hint(lines, columns, rows, alpha))
@@ -260,6 +260,7 @@ fn fade(since: Instant, now: Instant, total: Duration, fade: Duration) -> f32 {
 mod tests {
     use super::*;
     use crate::meter::Mode;
+    use ttfp::frame::Glyphs;
     use ttfp::params::Params;
 
     const SECOND: Duration = Duration::from_secs(1);
@@ -515,11 +516,26 @@ mod tests {
         );
 
         press(&mut controls, &[Key::Up], t);
+        assert_eq!(chosen(&mut controls), "glyphs");
+        let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
+        assert_eq!(pressed, [Press::Changed(Setting::Glyphs); 2]);
+        assert_eq!(controls.settings.glyphs, Some(Glyphs::Sextant));
+        let (panel, _) = shown(&mut controls, t, 80, 24).unwrap();
+        assert!(
+            line(&panel, "glyphs").contains("auto  half  sextant  octant"),
+            "{panel}"
+        );
+
+        press(&mut controls, &[Key::Up], t);
         assert_eq!(chosen(&mut controls), "fps");
         let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
         assert_eq!(pressed, [Press::Changed(Setting::Fps); 2]);
         assert_eq!(controls.settings.fps, Some(120));
-        press(&mut controls, &[Key::Down, Key::Down, Key::Down], t);
+        press(
+            &mut controls,
+            &[Key::Down, Key::Down, Key::Down, Key::Down],
+            t,
+        );
         assert_eq!(
             chosen(&mut controls),
             "intensity",
@@ -661,7 +677,7 @@ mod tests {
 
         press(
             &mut controls,
-            &[Key::Char('?'), Key::Up, Key::Up, Key::Up],
+            &[Key::Char('?'), Key::Up, Key::Up, Key::Up, Key::Up],
             t,
         );
         text(&mut controls, t).expect("the panel shows");
@@ -710,7 +726,7 @@ mod tests {
         press(&mut controls, &[Key::Char('?')], t);
         assert!(shown(&mut controls, t, 26, 3).is_some(), "intensity fits");
         press(&mut controls, &[Key::Up, Key::Up, Key::Up], t);
-        assert!(shown(&mut controls, t, 26, 3).is_none(), "fps does not");
+        assert!(shown(&mut controls, t, 26, 3).is_none(), "glyphs does not");
         press(&mut controls, &[Key::Down, Key::Down, Key::Down], t);
         let (back, _) = shown(&mut controls, t, 26, 3).expect("intensity again");
         assert!(back.contains("intensity"), "{back}");
