@@ -1,33 +1,33 @@
-//! The meter: red segment digits on a dark face in a corner of the picture. It shows the
-//! power the machine draws, which is the real heat the fireplace gives off, and in full
-//! also the frame rate, the frame time, and the processor and graphics load.
+//! The meter: red segment digits in the top corners of the picture. On the right, the
+//! power the machine draws, which is the real heat the fireplace gives off. In full, on
+//! the left, also the frames sent per second, the frame time, and TTFP's own share of
+//! one processor core.
 //!
-//! The readings come from the operating system once a second, on a thread of their own,
-//! so the frame loop never waits for them. A reading the machine cannot give shows
-//! dashes, never an estimate, and [`Meter::why`] says why for the settings.
+//! The power comes from the operating system once a second, on a thread of its own, so
+//! the frame loop never waits for it. A power the machine cannot give shows dashes, never
+//! an estimate. [`Meter::note`] tells the settings what the power covers, or why it has
+//! dashes.
 
 #[cfg(target_os = "linux")]
 mod linux;
 mod look;
-#[cfg(target_os = "macos")]
-mod macos;
 #[cfg(windows)]
 mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as os;
-#[cfg(target_os = "macos")]
-use macos as os;
 #[cfg(windows)]
 use windows as os;
 
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 use ttfp::frame::Frame;
 
 use crate::bench::Cpu;
-use look::{Cell, Look};
+use look::Look;
 
 /// How often the readings and the digits change.
 const TICK: Duration = Duration::from_secs(1);
@@ -39,7 +39,8 @@ pub enum Mode {
     Off,
     /// The power the machine draws.
     Power,
-    /// The power, the frames sent per second, the frame time, and the load.
+    /// The power, and the frames sent per second, the frame time and TTFP's share of a
+    /// core.
     Full,
 }
 
@@ -66,6 +67,7 @@ pub enum Missing {
     /// The first readings have not come in yet.
     Waiting,
     /// The machine has no counter for it, or the counter gave nothing valid.
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     NoCounter,
     /// The counter is there, but only root may read it.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -97,7 +99,7 @@ const NOT_READ: &str = "not read here";
 /// A value, or why there is none.
 pub type Reading = Result<f32, Missing>;
 
-/// What the machine gave over the last second: power in watts, load from 0 to 1.
+/// The power the machine gave over the last second, in watts, from each source.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
     /// The whole machine, while a source of that scope is valid.
@@ -107,12 +109,6 @@ pub struct Sample {
     /// The discrete graphics cards, together. Never a graphics unit inside the package,
     /// which would count it twice.
     pub cards: Reading,
-    /// How busy the processors are, all of them.
-    pub cpu: Reading,
-    /// How busy the busiest engine of any graphics adapter is.
-    pub gpu: Reading,
-    /// TTFP's own processor time, in cores: 0.05 is 5% of one core.
-    pub process: Reading,
 }
 
 impl Sample {
@@ -120,16 +116,12 @@ impl Sample {
         system: Err(Missing::Waiting),
         package: Err(Missing::Waiting),
         cards: Err(Missing::Waiting),
-        cpu: Err(Missing::Waiting),
-        gpu: Err(Missing::Waiting),
-        process: Err(Missing::Waiting),
     };
 }
 
 /// What a power reading covers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
-    /// The whole machine.
     System,
     /// The processor package and the discrete graphics cards.
     CpuGpu,
@@ -138,26 +130,24 @@ pub enum Scope {
 }
 
 impl Scope {
-    pub fn label(self) -> &'static str {
+    fn name(self) -> &'static str {
         match self {
-            Scope::System => "SYS W",
-            Scope::CpuGpu => "CPU+GPU W",
-            Scope::Cpu => "CPU W",
-            Scope::Gpu => "GPU W",
+            Scope::System => "whole machine",
+            Scope::CpuGpu => "CPU+GPU",
+            Scope::Cpu => "CPU",
+            Scope::Gpu => "GPU",
         }
     }
 }
 
 /// The power to show and what it covers: the whole machine where that reading is
 /// valid, else the sum of the parts that are. Where no part is, the package's reason
-/// stands for them. A part still waiting for its first reading holds the sum back, so
-/// that the label does not change a second after the meter turns on.
+/// stands for them.
 pub fn power(sample: &Sample) -> Result<(f32, Scope), Missing> {
     if let Ok(watts) = sample.system {
         return Ok((watts, Scope::System));
     }
     match (sample.package, sample.cards) {
-        (Err(Missing::Waiting), _) | (_, Err(Missing::Waiting)) => Err(Missing::Waiting),
         (Ok(cpu), Ok(gpu)) => Ok((cpu + gpu, Scope::CpuGpu)),
         (Ok(cpu), Err(_)) => Ok((cpu, Scope::Cpu)),
         (Err(_), Ok(gpu)) => Ok((gpu, Scope::Gpu)),
@@ -165,210 +155,218 @@ pub fn power(sample: &Sample) -> Result<(f32, Scope), Missing> {
     }
 }
 
-/// The frames sent over the last second.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Frames {
+/// How TTFP itself ran over the last second.
+struct Profile {
     /// Frames sent per second.
-    pub rate: Reading,
+    rate: Reading,
     /// The mean time from the start of a frame's step to the end of its write, in
     /// milliseconds.
-    pub time: Reading,
+    time: Reading,
+    /// TTFP's processor time over the time that passed: 0.05 is 5% of one core.
+    cpu: Reading,
 }
 
-impl Frames {
-    pub const WAITING: Frames = Frames {
+impl Profile {
+    const WAITING: Profile = Profile {
         rate: Err(Missing::Waiting),
         time: Err(Missing::Waiting),
+        cpu: Err(Missing::Waiting),
     };
 }
 
-/// The bands of readings the meter shows in `mode`, top to bottom, each a row of cells.
-fn cells(mode: Mode, sample: &Sample, frames: &Frames) -> Vec<Vec<Cell>> {
-    let watts = match power(sample) {
-        Ok((watts, scope)) => Cell::new(digits(Ok(watts), true), scope.label()),
-        Err(why) => Cell::new(digits(Err(why), true), "W"),
-    };
-    let percent = |load: Reading| digits(load.map(|l| 100.0 * l), true);
-    match mode {
-        Mode::Off => Vec::new(),
-        Mode::Power => vec![vec![watts]],
-        Mode::Full => vec![
-            vec![
-                watts,
-                Cell::new(percent(sample.cpu), "CPU"),
-                Cell::new(percent(sample.gpu), "GPU"),
-            ],
-            vec![
-                Cell::new(digits(frames.rate, false), "FPS"),
-                Cell::new(digits(frames.time, true), "MS"),
-                Cell::new(percent(sample.process), "TTFP"),
-            ],
-        ],
-    }
+/// The lines the meter shows in `mode`: the profiling line for the left, if any, and
+/// the power for the right. A number keeps the same places for its digits as it
+/// changes, so the line keeps its width, and a gap of three spaces parts the readings.
+fn lines(mode: Mode, power: Reading, profile: &Profile) -> (Option<String>, String) {
+    let left = (mode == Mode::Full).then(|| {
+        let whole = |reading: Reading| digits(reading, 2, false);
+        let (rate, time) = (whole(profile.rate), whole(profile.time));
+        let percent = whole(profile.cpu.map(|share| 100.0 * share));
+        format!("{rate} FPS   {time} ms   {percent}% CPU")
+    });
+    (left, format!("{} W", digits(power, 3, true)))
 }
 
-/// A reading as the digits show it: whole numbers, with one decimal below 10 where
-/// `tenths`, and dashes where there is none.
-fn digits(reading: Reading, tenths: bool) -> String {
-    match reading {
+/// A reading as the digits show it, right-aligned in at least `places` digits, `_`
+/// for an unlit one: whole numbers, with one decimal below 10 where `tenths`, and
+/// dashes where there is none.
+fn digits(reading: Reading, places: usize, tenths: bool) -> String {
+    let shown = match reading {
         Ok(value) if tenths && value < 9.95 => {
             let tenths = (value.max(0.0) * 10.0).round() as u32;
             format!("{}.{}", tenths / 10, tenths % 10)
         }
         Ok(value) => (value.max(0.0).round() as u32).to_string(),
-        Err(_) => "---".into(),
+        Err(_) => "-".repeat(places),
+    };
+    let used = shown.chars().filter(|&c| c != '.').count();
+    "_".repeat(places.saturating_sub(used)) + &shown
+}
+
+/// What the settings say after the meter: what the power covers or why it has dashes,
+/// and whether a line does not fit the window.
+fn note(power: Result<(f32, Scope), Missing>, fits: bool) -> Option<String> {
+    let power = match power {
+        Ok((_, scope)) => Some(scope.name()),
+        Err(why) => why.why(),
+    };
+    let window = (!fits).then_some("needs a larger window");
+    match (power, window) {
+        (Some(power), Some(window)) => Some(format!("power: {power}, {window}")),
+        (Some(power), None) => Some(format!("power: {power}")),
+        (None, window) => window.map(str::to_owned),
     }
 }
 
-/// Why readings that `mode` shows have dashes, such as "power: root only", or `None`
-/// when none has.
-pub fn why(mode: Mode, sample: &Sample) -> Option<String> {
-    let power = ("power", power(sample).map(|(watts, _)| watts));
-    let readings = match mode {
-        Mode::Off => vec![],
-        Mode::Power => vec![power],
-        Mode::Full => vec![power, ("CPU", sample.cpu), ("GPU", sample.gpu)],
-    };
-    let reasons: Vec<String> = readings
-        .into_iter()
-        .filter_map(|(name, reading)| Some(format!("{name}: {}", reading.err()?.why()?)))
-        .collect();
-    (!reasons.is_empty()).then(|| reasons.join(", "))
+/// The power readings, taken on a thread of their own once a tick until this is
+/// dropped. The thread owns the source, so the source's cleanup runs there.
+struct Worker {
+    shared: Arc<Shared>,
+    thread: Option<Thread>,
 }
 
-/// The readings of the machine and this process, taken together once a tick.
-struct Source {
-    os: os::Source,
-    /// TTFP's processor time at the last sample, and when it was taken.
-    process: Option<(Instant, Cpu)>,
+/// What the frame loop and the meter's thread share: the latest sample, and whether
+/// the thread should stop.
+struct Shared {
+    sample: Mutex<Sample>,
+    stop: AtomicBool,
 }
 
-impl Source {
-    fn new() -> Source {
-        Source {
-            os: os::Source::new(),
-            process: None,
+impl Worker {
+    /// Starts a thread that makes its source with `source` and then calls it every
+    /// `tick`. Without the thread the power keeps its dashes, and the fire burns on.
+    fn start<F>(tick: Duration, source: impl FnOnce() -> F + Send + 'static) -> Worker
+    where
+        F: FnMut() -> Sample,
+    {
+        let shared = Arc::new(Shared {
+            sample: Mutex::new(Sample::WAITING),
+            stop: AtomicBool::new(false),
+        });
+        let theirs = shared.clone();
+        let spawned = std::thread::Builder::new()
+            .name("meter".into())
+            .spawn(move || {
+                let mut sample = source();
+                let mut next = Instant::now();
+                let running = || !theirs.stop.load(Ordering::Relaxed);
+                while running() {
+                    let latest = sample();
+                    *theirs.sample.lock().unwrap_or_else(PoisonError::into_inner) = latest;
+                    next += tick;
+                    while running() && Instant::now() < next {
+                        std::thread::park_timeout(next.saturating_duration_since(Instant::now()));
+                    }
+                }
+            });
+        Worker {
+            shared,
+            thread: spawned.ok().map(|thread| thread.thread().clone()),
         }
     }
 
-    /// The readings since the last call. The first call starts the counters, so the
-    /// readings that are rates wait for the second.
-    fn sample(&mut self) -> Sample {
-        let mut sample = self.os.sample();
-        let now = (Instant::now(), Cpu::now());
-        sample.process = match self.process.replace(now) {
-            Some((at, cpu)) => {
-                Ok(now.1.since(cpu).total().as_secs_f32() / (now.0 - at).as_secs_f32().max(1e-3))
-            }
-            None => Err(Missing::Waiting),
-        };
-        sample
+    fn sample(&self) -> Sample {
+        let sample = self.shared.sample.lock();
+        *sample.unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-/// Takes a sample of a fresh [`Source`] every tick on a thread of its own, until the
-/// receiver is dropped.
-fn sample_on_a_thread() -> Receiver<Sample> {
-    let (send, receive) = mpsc::channel();
-    let spawned = std::thread::Builder::new()
-        .name("meter".into())
-        .spawn(move || {
-            let mut source = Source::new();
-            let mut next = Instant::now();
-            while send.send(source.sample()).is_ok() {
-                next += TICK;
-                std::thread::sleep(next.saturating_duration_since(Instant::now()));
-            }
-        });
-    // Without the thread the readings keep their dashes, and the fire burns on.
-    drop(spawned);
-    receive
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = &self.thread {
+            thread.unpark();
+        }
+    }
 }
 
-/// The meter as the frame loop keeps it: the readings coming in, the frames counted, and
-/// the look drawn for them.
-pub struct Meter {
-    /// The readings while the meter is on.
-    readings: Option<Receiver<Sample>>,
+/// The meter while it is on.
+struct On {
+    worker: Worker,
     sample: Sample,
-    frames: Frames,
-    /// Frames sent and their total time since `since`, the last tick.
+    profile: Profile,
+    /// Frames sent and their total time since `since`, the last tick, and TTFP's
+    /// processor time then.
     sent: u32,
     busy: Duration,
     since: Instant,
+    cpu: Cpu,
     look: Look,
-    /// Whether the last frame had room for the meter.
-    shown: bool,
+    /// Whether every line fit the last frame.
+    fits: bool,
 }
 
-impl Meter {
-    pub fn new(now: Instant) -> Meter {
-        Meter {
-            readings: None,
+impl On {
+    fn new(now: Instant) -> On {
+        On {
+            worker: Worker::start(TICK, || {
+                let mut source = os::Source::new();
+                move || source.sample()
+            }),
             sample: Sample::WAITING,
-            frames: Frames::WAITING,
+            profile: Profile::WAITING,
             sent: 0,
             busy: Duration::ZERO,
             since: now,
+            cpu: Cpu::now(),
             look: Look::default(),
-            shown: false,
-        }
-    }
-
-    /// Draws the meter for `mode` into the top right corner of `frame`, with the latest
-    /// readings. A meter that does not fit the window is not drawn. Off, it takes no
-    /// readings.
-    pub fn draw(&mut self, mode: Mode, now: Instant, frame: &mut Frame) {
-        if mode == Mode::Off {
-            *self = Meter::new(now);
-            return;
-        }
-        let readings = self.readings.get_or_insert_with(sample_on_a_thread);
-        loop {
-            match readings.try_recv() {
-                Ok(sample) => self.sample = sample,
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    self.sample = Sample::WAITING;
-                    break;
-                }
-            }
-        }
-        let elapsed = now.saturating_duration_since(self.since);
-        if elapsed >= TICK {
-            self.frames = Frames {
-                rate: Ok(self.sent as f32 / elapsed.as_secs_f32()),
-                time: match self.sent {
-                    0 => Err(Missing::Waiting),
-                    n => Ok(self.busy.as_secs_f32() * 1e3 / n as f32),
-                },
-            };
-            (self.sent, self.busy, self.since) = (0, Duration::ZERO, now);
-        }
-        self.shown = self
-            .look
-            .draw(&cells(mode, &self.sample, &self.frames), frame);
-    }
-
-    /// Counts a frame sent, which took from `start`, the start of its step, to `sent`,
-    /// the end of its write.
-    pub fn sent(&mut self, start: Instant, sent: Instant) {
-        self.sent += 1;
-        self.busy += sent.saturating_duration_since(start);
-    }
-
-    /// Why the meter `mode` shows has dashes, or does not show at all, for the
-    /// settings.
-    pub fn why(&self, mode: Mode) -> Option<String> {
-        match mode != Mode::Off && !self.shown {
-            true => Some("too large for this window".into()),
-            false => why(mode, &self.sample),
+            fits: true,
         }
     }
 }
 
-/// Elsewhere TTFP reads only its own processor time.
-#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+/// The meter as the frame loop keeps it. Off, it holds nothing and does nothing.
+#[derive(Default)]
+pub struct Meter {
+    on: Option<On>,
+}
+
+impl Meter {
+    /// Draws the meter for `mode` into `frame`, with the latest readings. A line that
+    /// does not fit the window is not drawn.
+    pub fn draw(&mut self, mode: Mode, now: Instant, frame: &mut Frame) {
+        if mode == Mode::Off {
+            self.on = None;
+            return;
+        }
+        let on = self.on.get_or_insert_with(|| On::new(now));
+        on.sample = on.worker.sample();
+        let elapsed = now.saturating_duration_since(on.since);
+        if elapsed >= TICK {
+            let cpu = Cpu::now();
+            let seconds = elapsed.as_secs_f32();
+            on.profile = Profile {
+                rate: Ok(on.sent as f32 / seconds),
+                time: match on.sent {
+                    0 => Err(Missing::Waiting),
+                    n => Ok(on.busy.as_secs_f32() * 1e3 / n as f32),
+                },
+                cpu: Ok(cpu.since(on.cpu).total().as_secs_f32() / seconds),
+            };
+            (on.sent, on.busy, on.since, on.cpu) = (0, Duration::ZERO, now, cpu);
+        }
+        let watts = power(&on.sample).map(|(watts, _)| watts);
+        let (left, right) = lines(mode, watts, &on.profile);
+        on.fits = on.look.draw(left.as_deref(), &right, frame);
+    }
+
+    /// Counts a frame whose step began at `start` and whose write has just ended.
+    pub fn sent(&mut self, start: Instant) {
+        if let Some(on) = &mut self.on {
+            on.sent += 1;
+            on.busy += start.elapsed();
+        }
+    }
+
+    /// What the settings say after the meter, if anything.
+    pub fn note(&self) -> Option<String> {
+        let on = self.on.as_ref()?;
+        note(power(&on.sample), on.fits)
+    }
+}
+
+/// Elsewhere TTFP reads no power.
+#[cfg(not(any(windows, target_os = "linux")))]
 mod os {
     use super::{Missing, Sample};
 
@@ -385,9 +383,6 @@ mod os {
                 system: none,
                 package: none,
                 cards: none,
-                cpu: none,
-                gpu: none,
-                process: Err(Missing::Waiting),
             }
         }
     }
@@ -396,159 +391,161 @@ mod os {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A sample with every reading missing for `why`.
-    fn missing(why: Missing) -> Sample {
-        Sample {
-            system: Err(why),
-            package: Err(why),
-            cards: Err(why),
-            cpu: Err(why),
-            gpu: Err(why),
-            process: Err(why),
-        }
-    }
-
-    const READY: Frames = Frames {
-        rate: Ok(30.0),
-        time: Ok(4.25),
+    const NONE: Sample = Sample {
+        system: Err(Missing::NoCounter),
+        package: Err(Missing::NoCounter),
+        cards: Err(Missing::NoCounter),
     };
-
-    /// The digits and legend of each cell, band by band.
-    fn shown(mode: Mode, sample: &Sample) -> Vec<Vec<(String, &'static str)>> {
-        cells(mode, sample, &READY)
-            .into_iter()
-            .map(|band| band.into_iter().map(Cell::parts).collect())
-            .collect()
-    }
 
     /// The whole machine wins over its parts, and a sum of parts is named for what it
     /// holds.
     #[test]
-    fn power_is_labelled_by_its_scope() {
+    fn power_is_named_by_its_scope() {
         let parts = Sample {
             package: Ok(90.0),
             cards: Ok(45.0),
-            ..missing(Missing::NoCounter)
+            ..NONE
         };
-        let label = |sample: &Sample| power(sample).map(|(w, scope)| (w, scope.label()));
-        assert_eq!(label(&parts), Ok((135.0, "CPU+GPU W")));
+        assert_eq!(power(&parts), Ok((135.0, Scope::CpuGpu)));
         let laptop = Sample {
             system: Ok(18.0),
             ..parts
         };
-        assert_eq!(label(&laptop), Ok((18.0, "SYS W")));
+        assert_eq!(power(&laptop), Ok((18.0, Scope::System)));
         let cpu = Sample {
             cards: Err(Missing::NoCounter),
             ..parts
         };
-        assert_eq!(label(&cpu), Ok((90.0, "CPU W")));
+        assert_eq!(power(&cpu), Ok((90.0, Scope::Cpu)));
         let gpu = Sample {
             package: Err(Missing::RootOnly),
             ..parts
         };
-        assert_eq!(label(&gpu), Ok((45.0, "GPU W")));
+        assert_eq!(power(&gpu), Ok((45.0, Scope::Gpu)));
+        assert_eq!(note(power(&parts), true).as_deref(), Some("power: CPU+GPU"));
+        assert_eq!(
+            note(power(&laptop), true).as_deref(),
+            Some("power: whole machine")
+        );
     }
 
-    /// With no part readable the package's reason stands for the power, and a part that
-    /// has not come in yet holds the sum back rather than show a smaller scope.
+    /// A card's power shows at once, while the package's counter waits for its second
+    /// reading.
     #[test]
-    fn power_without_a_valid_part_is_missing() {
-        let none = Sample {
-            package: Err(Missing::RootOnly),
-            cards: Err(Missing::NotRead),
-            ..missing(Missing::NoCounter)
-        };
-        assert_eq!(power(&none), Err(Missing::RootOnly));
+    fn a_ready_part_does_not_wait_for_another() {
         let starting = Sample {
             package: Err(Missing::Waiting),
             cards: Ok(45.0),
-            ..missing(Missing::NoCounter)
+            ..NONE
         };
-        assert_eq!(power(&starting), Err(Missing::Waiting));
+        assert_eq!(power(&starting), Ok((45.0, Scope::Gpu)));
+        let (_, right) = lines(Mode::Power, Ok(45.0), &Profile::WAITING);
+        assert_eq!(right, "_45 W");
     }
 
+    /// With no part readable the package's reason stands for the power: the power shows
+    /// dashes and the settings say why.
     #[test]
-    fn each_mode_shows_its_readings() {
-        let sample = Sample {
-            system: Err(Missing::NoCounter),
-            package: Ok(97.3),
-            cards: Ok(46.1),
-            cpu: Ok(0.14),
-            gpu: Ok(0.123),
-            process: Ok(0.043),
-        };
-        assert!(shown(Mode::Off, &sample).is_empty());
-        assert_eq!(
-            shown(Mode::Power, &sample),
-            [[("143".to_string(), "CPU+GPU W")]]
-        );
-        let full = shown(Mode::Full, &sample);
-        let flat: Vec<(&str, &str)> = full
-            .iter()
-            .flatten()
-            .map(|(d, l)| (d.as_str(), *l))
-            .collect();
-        assert_eq!(
-            flat,
-            [
-                ("143", "CPU+GPU W"),
-                ("14", "CPU"),
-                ("12", "GPU"),
-                ("30", "FPS"),
-                ("4.3", "MS"),
-                ("4.3", "TTFP"),
-            ]
-        );
-    }
-
-    /// A reading the machine cannot give shows dashes, never a number, and the settings
-    /// name each missing reading of the mode with its reason.
-    #[test]
-    fn a_missing_reading_shows_dashes_and_why() {
-        let sample = Sample {
+    fn a_missing_power_shows_dashes_and_why() {
+        let none = Sample {
             package: Err(Missing::RootOnly),
-            cards: Err(Missing::NoCounter),
-            cpu: Ok(0.2),
-            gpu: Err(Missing::NotRead),
-            process: Ok(0.05),
-            ..missing(Missing::NoCounter)
+            cards: Err(Missing::NotRead),
+            ..NONE
         };
-        assert_eq!(shown(Mode::Power, &sample), [[("---".to_string(), "W")]]);
-        let full = shown(Mode::Full, &sample);
-        assert_eq!(full[0][2], ("---".to_string(), "GPU"));
+        assert_eq!(power(&none), Err(Missing::RootOnly));
+        let (_, right) = lines(Mode::Power, Err(Missing::RootOnly), &Profile::WAITING);
+        assert_eq!(right, "--- W");
         assert_eq!(
-            why(Mode::Power, &sample).as_deref(),
+            note(power(&none), true).as_deref(),
             Some("power: root only")
         );
         assert_eq!(
-            why(Mode::Full, &sample),
-            Some(format!("power: root only, GPU: {NOT_READ}"))
+            note(power(&none), false).as_deref(),
+            Some("power: root only, needs a larger window")
         );
-        assert_eq!(why(Mode::Off, &sample), None, "off reads nothing");
-    }
-
-    /// Readings that have not come in yet show dashes for a moment, with nothing to
-    /// explain.
-    #[test]
-    fn waiting_shows_dashes_without_a_reason() {
-        let readings = shown(Mode::Full, &Sample::WAITING);
-        let machine = readings
-            .iter()
-            .flatten()
-            .filter(|(_, l)| *l != "FPS" && *l != "MS");
-        assert!(machine.clone().count() == 4 && machine.into_iter().all(|(d, _)| d == "---"));
-        assert_eq!(why(Mode::Full, &Sample::WAITING), None);
+        assert_eq!(note(power(&Sample::WAITING), true), None, "a second's wait");
     }
 
     #[test]
-    fn small_values_keep_a_decimal_and_frames_are_whole() {
-        assert_eq!(digits(Ok(8.46), true), "8.5");
-        assert_eq!(digits(Ok(9.96), true), "10");
-        assert_eq!(digits(Ok(143.4), true), "143");
-        assert_eq!(digits(Ok(1234.0), true), "1234");
-        assert_eq!(digits(Ok(7.6), false), "8");
-        assert_eq!(digits(Err(Missing::NoCounter), true), "---");
+    fn each_mode_shows_its_lines() {
+        let profile = Profile {
+            rate: Ok(30.0),
+            time: Ok(4.25),
+            cpu: Ok(0.134),
+        };
+        assert_eq!(
+            lines(Mode::Power, Ok(143.4), &profile),
+            (None, "143 W".into())
+        );
+        let (left, right) = lines(Mode::Full, Ok(143.4), &profile);
+        assert_eq!(left.as_deref(), Some("30 FPS   _4 ms   13% CPU"));
+        assert_eq!(right, "143 W");
+        let (left, _) = lines(Mode::Full, Ok(143.4), &Profile::WAITING);
+        assert_eq!(left.as_deref(), Some("-- FPS   -- ms   --% CPU"));
+    }
+
+    /// Off, the meter draws nothing, says nothing and keeps no worker.
+    #[test]
+    fn off_does_nothing() {
+        let mut meter = Meter::default();
+        let mut frame = Frame::new(120, 80);
+        let blank = frame.clone();
+        let now = Instant::now();
+        meter.draw(Mode::Off, now, &mut frame);
+        meter.sent(now);
+        assert_eq!(frame, blank);
+        assert_eq!(meter.note(), None);
+        meter.draw(Mode::Power, now, &mut frame);
+        assert_ne!(frame, blank);
+        meter.draw(Mode::Off, now, &mut frame);
+        assert!(meter.on.is_none());
+    }
+
+    /// Small values keep a decimal where asked, and a number fills its places from the
+    /// right.
+    #[test]
+    fn numbers_keep_their_places() {
+        assert_eq!(digits(Ok(8.46), 3, true), "_8.5");
+        assert_eq!(digits(Ok(9.96), 3, true), "_10");
+        assert_eq!(digits(Ok(143.4), 3, true), "143");
+        assert_eq!(digits(Ok(1234.0), 3, true), "1234");
+        assert_eq!(digits(Ok(7.6), 2, false), "_8");
+        assert_eq!(digits(Err(Missing::NoCounter), 3, true), "---");
+    }
+
+    /// A stopped worker takes no further sample, and its source is dropped on its own
+    /// thread.
+    #[test]
+    fn a_stopped_worker_samples_no_more_and_cleans_up() {
+        struct Source(Arc<AtomicUsize>, Arc<AtomicUsize>);
+        impl Drop for Source {
+            fn drop(&mut self) {
+                self.1.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let (samples, dropped) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (s, d) = (samples.clone(), dropped.clone());
+        let worker = Worker::start(Duration::from_secs(60), move || {
+            let source = Source(s, d);
+            move || {
+                source.0.fetch_add(1, Ordering::SeqCst);
+                Sample::WAITING
+            }
+        });
+        let start = Instant::now();
+        while samples.load(Ordering::SeqCst) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10), "no sample");
+            std::thread::yield_now();
+        }
+        drop(worker);
+        while dropped.load(Ordering::SeqCst) == 0 {
+            assert!(start.elapsed() < Duration::from_secs(10), "still waiting");
+            std::thread::yield_now();
+        }
+        assert_eq!(samples.load(Ordering::SeqCst), 1);
     }
 
     #[test]

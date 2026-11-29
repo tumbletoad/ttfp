@@ -81,20 +81,20 @@ const LAYOUTS: [Layout; 6] = [
 ];
 
 /// Draws the panel for `settings` with the `chosen` one marked, at `alpha`: lays its
-/// bricks into `frame` and returns its text. `why` says, after the meter, why some of its
-/// readings show dashes. The panel takes the roomiest layout that leaves a third of the
-/// window's rows to the fire. A window too small for any shows the chosen setting alone,
-/// or nothing.
+/// bricks into `frame` and returns its text. `note` follows the meter: what its power
+/// covers, or why it shows dashes. The panel takes the roomiest layout that leaves a third
+/// of the window's rows to the fire. A window too small for any shows the chosen setting
+/// alone, or nothing.
 pub fn panel(
     frame: &mut Frame,
     settings: &Settings,
     chosen: Setting,
     alpha: f32,
-    why: Option<&str>,
+    note: Option<&str>,
 ) -> Option<Text> {
     let (columns, rows) = (frame.width(), frame.height() / 2);
     for layout in &LAYOUTS {
-        let lines = layout.lines(settings, chosen, why);
+        let lines = layout.lines(settings, chosen, note);
         let inside = (lines[0].len(), lines.len());
         let (bx, by) = (layout.brick.1, layout.brick.0);
         let outside = (inside.0 + 2 * bx, inside.1 + 2 * by);
@@ -120,7 +120,7 @@ pub fn panel(
 
 impl Layout {
     /// The lines inside the opening, padded to one width.
-    fn lines(&self, settings: &Settings, chosen: Setting, why: Option<&str>) -> Vec<Line> {
+    fn lines(&self, settings: &Settings, chosen: Setting, note: Option<&str>) -> Vec<Line> {
         let mut body = Vec::new();
         for (i, setting) in ALL.into_iter().enumerate() {
             if i > 0 {
@@ -134,8 +134,8 @@ impl Layout {
                 push(&mut line, "  ", MARK);
                 line.extend(row(setting, settings, SOFT));
             }
-            if let Some(why) = why.filter(|_| setting == Setting::Meter) {
-                push(&mut line, &format!("   {why}"), DIM);
+            if let Some(note) = note.filter(|_| setting == Setting::Meter) {
+                push(&mut line, &format!("   {note}"), DIM);
             }
             body.push(line);
         }

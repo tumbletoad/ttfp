@@ -214,7 +214,7 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
         fire.step(FRAME_SECONDS, params);
     }
     let mut encoder = Encoder::new();
-    let mut meter = Meter::new(Instant::now());
+    let mut meter = Meter::default();
     let mut bytes = Vec::new();
     let mut keys = Vec::new();
     let period = cap.map_or(Duration::ZERO, |fps| Duration::from_secs(1) / fps);
@@ -248,7 +248,7 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
         encoder.encode(&frame, None, &mut bytes);
         let encoded = Instant::now();
         let sent = screen.write(&bytes)?;
-        meter.sent(start, sent.unwrap_or(encoded));
+        meter.sent(start);
         if n < WARM_FRAMES {
             before = sent;
         } else {

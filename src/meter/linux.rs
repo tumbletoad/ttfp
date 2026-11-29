@@ -1,9 +1,9 @@
-//! Readings on Linux, from files any user may read: the battery while no external supply
-//! is online, AMD graphics from amdgpu's hwmon, and the processor load from
-//! `/proc/stat`. The processor package comes from powercap, which only root may read
-//! unless the owner has granted more. NVIDIA cards would need NVML, which TTFP does not
-//! load on Linux.
+//! Power on Linux, from files any user may read: the battery while no external supply is
+//! online, and discrete AMD cards from amdgpu's hwmon. The processor package comes from
+//! powercap, which only root may read unless the owner has granted more. NVIDIA cards
+//! would need NVML, which TTFP does not load on Linux.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -15,12 +15,13 @@ const AMD: &str = "0x1002";
 const NVIDIA: &str = "0x10de";
 
 pub struct Source {
-    /// Where `/sys` and `/proc` are found: `/`, or a test's own tree.
+    /// Where `/sys` is found: `/`, or a test's own tree.
     root: PathBuf,
-    /// The processors' busy and total time at the last sample.
-    stat: Option<(u64, u64)>,
-    /// The energy of each processor package at the last sample, and when.
-    energy: Option<(Instant, Vec<u64>)>,
+    /// One energy counter for each processor package, chosen at the first sample, or why
+    /// there is none.
+    packages: Option<Result<Vec<Zone>, Missing>>,
+    /// When the counters were last read.
+    read: Option<Instant>,
 }
 
 impl Source {
@@ -31,97 +32,143 @@ impl Source {
     fn at(root: impl Into<PathBuf>) -> Source {
         Source {
             root: root.into(),
-            stat: None,
-            energy: None,
+            packages: None,
+            read: None,
         }
     }
 
     pub fn sample(&mut self) -> Sample {
-        let graphics = Graphics::find(&self.root.join("sys/class/drm"));
         Sample {
             system: battery(&self.root.join("sys/class/power_supply")),
-            package: self.package(),
-            cards: graphics.watts,
-            cpu: self.cpu(),
-            gpu: graphics.load,
-            process: Err(Missing::Waiting),
+            package: self.package(Instant::now()),
+            cards: cards(&self.root.join("sys/class/drm")),
         }
     }
 
-    /// How busy the processors were since the last call, from `/proc/stat`.
-    fn cpu(&mut self) -> Reading {
-        let Ok(stat) = text(&self.root.join("proc/stat")) else {
-            return Err(Missing::NoCounter);
+    /// The processor packages' mean power from the last call to `now`.
+    fn package(&mut self, now: Instant) -> Reading {
+        let powercap = self.root.join("sys/class/powercap");
+        let zones = match self.packages.get_or_insert_with(|| packages(&powercap)) {
+            Ok(zones) => zones,
+            Err(why) => return Err(*why),
         };
-        let line = stat.lines().next().unwrap_or("");
-        let times: Vec<u64> = line
-            .strip_prefix("cpu ")
-            .unwrap_or("")
-            .split_whitespace()
-            .take(8)
-            .filter_map(|t| t.parse().ok())
-            .collect();
-        if times.len() < 5 {
-            return Err(Missing::NoCounter);
-        }
-        // user, nice, system, idle, iowait, irq, softirq, steal: idle and iowait wait.
-        let total: u64 = times.iter().sum();
-        let busy = total - times[3] - times[4];
-        match self.stat.replace((busy, total)) {
-            Some((b, t)) if total > t => Ok(busy.saturating_sub(b) as f32 / (total - t) as f32),
-            Some(_) => Err(Missing::NoCounter),
-            None => Err(Missing::Waiting),
-        }
-    }
-
-    /// The processor packages' mean power since the last call, from powercap's zones
-    /// named `package-N`.
-    fn package(&mut self) -> Reading {
-        let zones = self.root.join("sys/class/powercap");
-        let mut packages: Vec<PathBuf> = fs::read_dir(zones)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|zone| text(&zone.join("name")).is_ok_and(|n| n.starts_with("package-")))
-            .collect();
-        packages.sort();
-        if packages.is_empty() {
-            return Err(Missing::NoCounter);
-        }
-        let mut energy = Vec::new();
-        let mut ranges = Vec::new();
-        for zone in &packages {
-            match text(&zone.join("energy_uj")) {
-                Ok(e) => energy.push(e.parse::<u64>().map_err(|_| Missing::NoCounter)?),
-                Err(error) if error.kind() == ErrorKind::PermissionDenied => {
-                    return Err(Missing::RootOnly);
-                }
-                Err(_) => return Err(Missing::NoCounter),
+        let energies = match zones
+            .iter()
+            .map(Zone::energy)
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(energies) => energies,
+            Err(why) => {
+                zones.iter_mut().for_each(|zone| zone.last = None);
+                self.read = None;
+                return Err(why);
             }
-            ranges.push(number(&zone.join("max_energy_range_uj")).unwrap_or(0.0) as u64);
-        }
-        let now = Instant::now();
-        let Some((then, last)) = self.energy.replace((now, energy.clone())) else {
-            return Err(Missing::Waiting);
         };
-        if last.len() != energy.len() {
-            return Err(Missing::Waiting);
+        let then = self.read.replace(now);
+        let mut microjoules = Some(0u64);
+        for (zone, energy) in zones.iter_mut().zip(energies) {
+            let spent = zone
+                .last
+                .replace(energy)
+                .and_then(|last| zone.spent(last, energy));
+            microjoules = microjoules.zip(spent).map(|(sum, spent)| sum + spent);
         }
-        // A counter wraps around at its range.
-        let microjoules: u64 = (energy.iter().zip(&last).zip(&ranges))
-            .map(|((&e, &l), &range)| if e >= l { e - l } else { e + range - l })
-            .sum();
-        Ok(microjoules as f32 / 1e6 / (now - then).as_secs_f32().max(1e-3))
+        match (then, microjoules) {
+            (Some(then), Some(microjoules)) if now > then => {
+                Ok(microjoules as f32 / 1e6 / (now - then).as_secs_f32())
+            }
+            (None, _) => Err(Missing::Waiting),
+            _ => Err(Missing::NoCounter),
+        }
     }
 }
 
+/// A powercap zone's energy counter.
+struct Zone {
+    energy: PathBuf,
+    /// The counter wraps around to 0 past this many microjoules.
+    range: u64,
+    last: Option<u64>,
+}
+
+impl Zone {
+    /// The zone at `path`, if its counter and its range can be read.
+    fn open(path: &Path) -> Result<Zone, Missing> {
+        let mut zone = Zone {
+            energy: path.join("energy_uj"),
+            range: 0,
+            last: None,
+        };
+        zone.energy()?;
+        zone.range = text(&path.join("max_energy_range_uj"))
+            .ok()
+            .and_then(|range| range.parse().ok())
+            .filter(|&range| range > 0)
+            .ok_or(Missing::NoCounter)?;
+        Ok(zone)
+    }
+
+    fn energy(&self) -> Result<u64, Missing> {
+        match text(&self.energy) {
+            Ok(energy) => energy.parse().map_err(|_| Missing::NoCounter),
+            Err(error) if error.kind() == ErrorKind::PermissionDenied => Err(Missing::RootOnly),
+            Err(_) => Err(Missing::NoCounter),
+        }
+    }
+
+    /// The microjoules spent from `last` to `now`, across a wrap. Values past the range
+    /// give none.
+    fn spent(&self, last: u64, now: u64) -> Option<u64> {
+        if last > self.range || now > self.range {
+            return None;
+        }
+        match now >= last {
+            true => Some(now - last),
+            false => (self.range - last).checked_add(now),
+        }
+    }
+}
+
+/// One readable counter for each processor package, from powercap's zones named
+/// `package-N`. Intel can show one package through two interfaces, `intel-rapl` and
+/// `intel-rapl-mmio`, under one name, so each name counts once. A package with no
+/// readable counter leaves the sum without it, so then there is none.
+fn packages(powercap: &Path) -> Result<Vec<Zone>, Missing> {
+    let mut named: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
+    for entry in fs::read_dir(powercap).into_iter().flatten().flatten() {
+        let zone = entry.path();
+        if let Some(name) = text(&zone.join("name"))
+            .ok()
+            .filter(|n| n.starts_with("package-"))
+        {
+            named.entry(name).or_default().push(zone);
+        }
+    }
+    if named.is_empty() {
+        return Err(Missing::NoCounter);
+    }
+    named
+        .into_values()
+        .map(|mut paths| {
+            paths.sort();
+            let mut why = Missing::NoCounter;
+            for path in paths {
+                match Zone::open(&path) {
+                    Ok(zone) => return Ok(zone),
+                    Err(Missing::RootOnly) => why = Missing::RootOnly,
+                    Err(_) => {}
+                }
+            }
+            Err(why)
+        })
+        .collect()
+}
+
 /// The machine's power from its batteries while they feed it alone: every external
-/// supply listed says it is offline. With no external supply listed, or one that does not
-/// say, it is not known, and the parts stand in.
+/// supply listed says it is offline, and every battery that drains says at what rate.
+/// Otherwise it is not known, and the parts stand in.
 fn battery(supplies: &Path) -> Reading {
-    let mut watts = None;
-    let mut external = false;
+    let (mut watts, mut draining, mut external) = (0.0, false, false);
     for entry in fs::read_dir(supplies).into_iter().flatten().flatten() {
         let supply = entry.path();
         let file = |name: &str| text(&supply.join(name));
@@ -136,9 +183,10 @@ fn battery(supplies: &Path) -> Reading {
                     let current = number(&supply.join("current_now"))?;
                     Some(current * number(&supply.join("voltage_now"))? / 1e12)
                 };
-                if let Some(w) = power.or_else(product).filter(|&w| w > 0.0) {
-                    *watts.get_or_insert(0.0) += w as f32;
-                }
+                let Some(w) = power.or_else(product).filter(|&w| w > 0.0) else {
+                    return Err(Missing::NoCounter);
+                };
+                (watts, draining) = (watts + w as f32, true);
             }
         } else {
             external = true;
@@ -147,66 +195,51 @@ fn battery(supplies: &Path) -> Reading {
             }
         }
     }
-    match (external, watts) {
-        (true, Some(watts)) => Ok(watts),
-        _ => Err(Missing::NoCounter),
+    match external && draining {
+        true => Ok(watts),
+        false => Err(Missing::NoCounter),
     }
 }
 
-/// The graphics the drm cards give.
-struct Graphics {
-    /// The discrete AMD cards' power together.
-    watts: Reading,
-    /// The busiest AMD graphics, discrete or not.
-    load: Reading,
-}
-
-impl Graphics {
-    fn find(drm: &Path) -> Graphics {
-        let (mut watts, mut load, mut nvidia) = (None, None::<f32>, false);
-        for entry in fs::read_dir(drm).into_iter().flatten().flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            let card = name.strip_prefix("card");
-            if !card.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
-                continue;
-            }
-            let device = entry.path().join("device");
-            match text(&device.join("vendor")).as_deref() {
-                Ok(NVIDIA) => nvidia = true,
-                Ok(AMD) => {
-                    if let Some(busy) = number(&device.join("gpu_busy_percent")) {
-                        load = Some(load.unwrap_or(0.0).max(busy as f32 / 100.0));
-                    }
-                    if let Some(w) = amdgpu_watts(&device) {
-                        *watts.get_or_insert(0.0) += w;
-                    }
+/// The discrete AMD cards' power together, from the drm cards.
+fn cards(drm: &Path) -> Reading {
+    let (mut watts, mut nvidia) = (None, false);
+    for entry in fs::read_dir(drm).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let card = name.to_string_lossy();
+        let number = card.strip_prefix("card");
+        if !number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+            continue;
+        }
+        let device = entry.path().join("device");
+        match text(&device.join("vendor")).as_deref() {
+            Ok(NVIDIA) => nvidia = true,
+            Ok(AMD) => {
+                if let Some(w) = amdgpu_watts(&device) {
+                    *watts.get_or_insert(0.0) += w;
                 }
-                _ => {}
             }
+            _ => {}
         }
-        let missing = if nvidia {
-            Missing::NotRead
-        } else {
-            Missing::NoCounter
-        };
-        Graphics {
-            watts: watts.ok_or(missing),
-            load: load.ok_or(missing),
-        }
+    }
+    match (watts, nvidia) {
+        (Some(watts), _) => Ok(watts),
+        (None, true) => Err(Missing::NotRead),
+        (None, false) => Err(Missing::NoCounter),
     }
 }
 
 /// The power of a discrete AMD card from amdgpu's hwmon. On an APU the same file holds
-/// the processor too, which the package already counts, so an APU gives none: only an
-/// APU has `in1_input`, the north bridge's voltage.
+/// the processor too, which the package already counts, so an APU gives none. amdgpu
+/// shows `temp1_crit` only on a discrete card and `in1_input`, the north bridge's
+/// voltage, only on an APU, so a card counts only with the first and without the second.
 fn amdgpu_watts(device: &Path) -> Option<f32> {
     let hwmon = fs::read_dir(device.join("hwmon"))
         .ok()?
         .flatten()
         .map(|entry| entry.path())
         .find(|dir| text(&dir.join("name")).is_ok_and(|n| n == "amdgpu"))?;
-    if hwmon.join("in1_input").exists() {
+    if !hwmon.join("temp1_crit").exists() || hwmon.join("in1_input").exists() {
         return None;
     }
     let microwatts =
@@ -225,6 +258,7 @@ fn number(path: &Path) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     /// A tree of files under the system's temporary folder, gone with the value.
     struct Tree(PathBuf);
@@ -292,67 +326,120 @@ mod tests {
         assert_eq!(battery_of(&tree), Ok(23.5), "two batteries");
     }
 
-    /// A discrete AMD card's power counts, an APU's does not: it holds the processor,
-    /// which the package already counts.
+    /// A second draining battery with no readable rate leaves the machine's power
+    /// unknown: the first alone would be part of it, named as the whole.
     #[test]
-    fn an_apu_adds_no_power_but_a_card_does() {
+    fn every_draining_battery_must_give_its_rate() {
+        let tree = Tree::new("batteries");
+        tree.file(&format!("{SUPPLY}/AC/type"), "Mains")
+            .file(&format!("{SUPPLY}/AC/online"), "0")
+            .file(&format!("{SUPPLY}/BAT0/type"), "Battery")
+            .file(&format!("{SUPPLY}/BAT0/status"), "Discharging")
+            .file(&format!("{SUPPLY}/BAT0/power_now"), "12000000")
+            .file(&format!("{SUPPLY}/BAT1/type"), "Battery")
+            .file(&format!("{SUPPLY}/BAT1/status"), "Discharging");
+        assert_eq!(battery_of(&tree), Err(Missing::NoCounter));
+        tree.file(&format!("{SUPPLY}/BAT1/status"), "Not charging");
+        assert_eq!(battery_of(&tree), Ok(12.0), "an idle battery adds nothing");
+    }
+
+    const DRM: &str = "sys/class/drm";
+
+    /// A discrete AMD card's power counts. An APU's does not, and neither does a card
+    /// that is not known to be discrete: either may hold the processor, which the
+    /// package already counts.
+    #[test]
+    fn only_a_discrete_amd_card_adds_its_power() {
         let tree = Tree::new("amdgpu");
-        let apu = "sys/class/drm/card0/device";
+        let apu = format!("{DRM}/card0/device");
         tree.file(&format!("{apu}/vendor"), AMD)
-            .file(&format!("{apu}/gpu_busy_percent"), "40")
             .file(&format!("{apu}/hwmon/hwmon3/name"), "amdgpu")
             .file(&format!("{apu}/hwmon/hwmon3/in1_input"), "900")
             .file(&format!("{apu}/hwmon/hwmon3/power1_input"), "30000000")
-            .file("sys/class/drm/card0-eDP-1/device/vendor", AMD);
-        let graphics = Graphics::find(&tree.0.join("sys/class/drm"));
-        assert_eq!(graphics.watts, Err(Missing::NoCounter));
-        assert_eq!(graphics.load, Ok(0.4));
+            .file(&format!("{DRM}/card0-eDP-1/device/vendor"), AMD);
+        assert_eq!(cards(&tree.0.join(DRM)), Err(Missing::NoCounter));
 
-        let card = "sys/class/drm/card1/device";
+        let unknown = format!("{DRM}/card1/device");
+        tree.file(&format!("{unknown}/vendor"), AMD)
+            .file(&format!("{unknown}/hwmon/hwmon4/name"), "amdgpu")
+            .file(
+                &format!("{unknown}/hwmon/hwmon4/power1_average"),
+                "20000000",
+            );
+        assert_eq!(cards(&tree.0.join(DRM)), Err(Missing::NoCounter));
+
+        let card = format!("{DRM}/card2/device");
         tree.file(&format!("{card}/vendor"), AMD)
-            .file(&format!("{card}/gpu_busy_percent"), "7")
-            .file(&format!("{card}/hwmon/hwmon4/name"), "amdgpu")
-            .file(&format!("{card}/hwmon/hwmon4/power1_average"), "45000000");
-        let graphics = Graphics::find(&tree.0.join("sys/class/drm"));
-        assert_eq!(graphics.watts, Ok(45.0));
-        assert_eq!(graphics.load, Ok(0.4), "the busiest");
+            .file(&format!("{card}/hwmon/hwmon5/name"), "amdgpu")
+            .file(&format!("{card}/hwmon/hwmon5/temp1_crit"), "100000")
+            .file(&format!("{card}/hwmon/hwmon5/power1_average"), "45000000");
+        assert_eq!(cards(&tree.0.join(DRM)), Ok(45.0));
     }
 
     #[test]
     fn an_nvidia_card_is_named_as_not_read() {
         let tree = Tree::new("nvidia");
-        tree.file("sys/class/drm/card0/device/vendor", NVIDIA);
-        let graphics = Graphics::find(&tree.0.join("sys/class/drm"));
-        assert_eq!(graphics.watts, Err(Missing::NotRead));
-        assert_eq!(graphics.load, Err(Missing::NotRead));
+        tree.file(&format!("{DRM}/card0/device/vendor"), NVIDIA);
+        assert_eq!(cards(&tree.0.join(DRM)), Err(Missing::NotRead));
     }
 
-    #[test]
-    fn the_processor_load_comes_from_proc_stat() {
-        let tree = Tree::new("stat");
-        let mut source = Source::at(&tree.0);
-        tree.file(
-            "proc/stat",
-            "cpu  100 0 100 700 100 0 0 0 0 0\ncpu0 1 2 3 4 5",
-        );
-        assert_eq!(source.cpu(), Err(Missing::Waiting));
-        tree.file("proc/stat", "cpu  150 0 150 800 100 0 0 0 0 0");
-        assert_eq!(source.cpu(), Ok(0.5));
+    const RAPL: &str = "sys/class/powercap/intel-rapl:0";
+    const MMIO: &str = "sys/class/powercap/intel-rapl-mmio:0";
+
+    /// A package zone with `energy` microjoules and a range of a thousand joules.
+    fn zone(tree: &Tree, path: &str, energy: &str) {
+        tree.file(&format!("{path}/name"), "package-0")
+            .file(&format!("{path}/max_energy_range_uj"), "1000000000")
+            .file(&format!("{path}/energy_uj"), energy);
     }
 
+    /// The package's power waits for a second reading, and its counter wraps at its
+    /// range.
     #[test]
     fn the_package_waits_for_a_second_reading_and_wraps() {
         let tree = Tree::new("powercap");
+        let t = Instant::now();
+        assert_eq!(Source::at(&tree.0).package(t), Err(Missing::NoCounter));
         let mut source = Source::at(&tree.0);
-        assert_eq!(source.package(), Err(Missing::NoCounter));
-        let zone = "sys/class/powercap/intel-rapl:0";
-        tree.file(&format!("{zone}/name"), "package-0")
-            .file(&format!("{zone}/max_energy_range_uj"), "1000000000")
-            .file(&format!("{zone}/energy_uj"), "999000000")
-            .file("sys/class/powercap/intel-rapl:0:0/name", "core");
-        assert_eq!(source.package(), Err(Missing::Waiting));
-        tree.file(&format!("{zone}/energy_uj"), "1000000");
-        let watts = source.package().unwrap();
-        assert!(watts > 0.0, "{watts}");
+        zone(&tree, RAPL, "999000000");
+        tree.file("sys/class/powercap/intel-rapl:0:0/name", "core");
+        assert_eq!(source.package(t), Err(Missing::Waiting));
+        tree.file(&format!("{RAPL}/energy_uj"), "1000000");
+        assert_eq!(source.package(t + Duration::from_secs(2)), Ok(1.0));
+    }
+
+    /// One package seen through two interfaces counts once.
+    #[test]
+    fn a_package_counts_once() {
+        let tree = Tree::new("mmio");
+        zone(&tree, RAPL, "5000000");
+        zone(&tree, MMIO, "5000000");
+        let mut source = Source::at(&tree.0);
+        let t = Instant::now();
+        source.package(t).unwrap_err();
+        zone(&tree, RAPL, "15000000");
+        zone(&tree, MMIO, "15000000");
+        assert_eq!(source.package(t + Duration::from_secs(1)), Ok(10.0));
+    }
+
+    /// A counter without a valid range gives no power, rather than a huge one.
+    #[test]
+    fn a_counter_needs_its_range() {
+        let tree = Tree::new("range");
+        zone(&tree, RAPL, "999000000");
+        tree.file(&format!("{RAPL}/max_energy_range_uj"), "0");
+        let mut source = Source::at(&tree.0);
+        assert_eq!(source.package(Instant::now()), Err(Missing::NoCounter));
+
+        let tree = Tree::new("past-range");
+        zone(&tree, RAPL, "999000000");
+        let mut source = Source::at(&tree.0);
+        let t = Instant::now();
+        source.package(t).unwrap_err();
+        tree.file(&format!("{RAPL}/energy_uj"), "1000000001");
+        assert_eq!(
+            source.package(t + Duration::from_secs(1)),
+            Err(Missing::NoCounter)
+        );
     }
 }

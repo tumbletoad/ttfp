@@ -21,9 +21,9 @@ Options:
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.4)
   --fps N        the most frames per second, 1 to 240, or none (default 30)
-  --meter M      off, power, or full (default off): a red segment meter of the
-                 machine's power draw, or that with the frame rate and time
-                 and the processor and graphics load
+  --meter M      off, power, or full (default off): red segment digits with
+                 the machine's power draw, or that with the frame rate, the
+                 frame time and ttfp's own share of a processor core
   --seed N       repeat the fire of an earlier run (default: a new fire each run)
   --frames N     stop after N frames
   --bench P      time a fixed fire and print a report: a run at 30 frames per

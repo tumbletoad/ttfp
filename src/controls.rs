@@ -158,8 +158,8 @@ impl Controls {
     }
 
     /// The text to lay over the window at `now`, if any. The panel also lays its bricks
-    /// into `frame`, the picture under it, and says `why`, if given, after the meter.
-    pub fn overlay(&mut self, now: Instant, frame: &mut Frame, why: Option<&str>) -> Option<Text> {
+    /// into `frame`, the picture under it, and shows `note`, if given, after the meter.
+    pub fn overlay(&mut self, now: Instant, frame: &mut Frame, note: Option<&str>) -> Option<Text> {
         let (columns, rows) = (frame.width(), frame.height() / 2);
         let text = match &self.showing {
             Showing::Nothing => None,
@@ -176,7 +176,7 @@ impl Controls {
             Showing::Panel { open, .. } => {
                 let alpha = self.panel_alpha(now);
                 (*open || alpha > 0.0)
-                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha, why))
+                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha, note))
                     .flatten()
             }
         };
