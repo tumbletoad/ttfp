@@ -600,7 +600,7 @@ fn the_floor_fades_toward_the_viewer() {
                 *row += pixels.flatten().map(|&c| f64::from(c)).sum::<f64>();
             }
         }
-        let falls = rows.windows(2).all(|pair| pair[1] > 0.5 * pair[0]);
+        let falls = rows.windows(2).all(|pair| pair[1] > 0.65 * pair[0]);
         assert!(falls, "{w}x{h}: the light drops off, rows {rows:?}");
         let (near, far) = (rows[1], rows[floor]);
         assert!(
@@ -608,7 +608,7 @@ fn the_floor_fades_toward_the_viewer() {
             "{w}x{h}: the floor does not fade, rows {rows:?}"
         );
         assert!(
-            far > 0.06 * near,
+            far > 0.15 * near,
             "{w}x{h}: the floor goes dark, rows {rows:?}"
         );
     }

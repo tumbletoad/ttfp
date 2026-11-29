@@ -24,8 +24,12 @@ pub enum Key {
 /// key. A sequence that a terminal sends at once can still arrive over two reads.
 const ESC_WAIT: Duration = Duration::from_millis(50);
 
+/// The start of a mouse report in the oldest encoding, which three bytes follow.
+const X10: &[u8] = b"\x1b[M";
+
 /// Turns terminal input into keys. It holds back an incomplete escape sequence or
-/// character until the rest arrives or `ESC_WAIT` passes.
+/// character until the rest arrives or `ESC_WAIT` passes, and a mouse report in the
+/// oldest encoding until its rest arrives, however late.
 #[derive(Default)]
 pub struct Parser {
     pending: Vec<u8>,
@@ -44,10 +48,13 @@ impl Parser {
         self.pending.extend_from_slice(bytes);
         let used = parse_complete(&self.pending, keys);
         self.pending.drain(..used);
-        if used > 0 || self.pending.is_empty() {
+        // The rest of such a report, the button and the place, may be any bytes, so it
+        // must never come in as keys.
+        let mouse = self.pending.starts_with(X10);
+        if used > 0 || self.pending.is_empty() || mouse {
             self.since = None;
         }
-        if self.pending.is_empty() {
+        if self.pending.is_empty() || mouse {
             return;
         }
         let since = *self.since.get_or_insert(now);
@@ -115,19 +122,20 @@ fn escape(bytes: &[u8]) -> Option<(usize, Option<Key>)> {
         0x1b => Some((1, Some(Key::Esc))),
         // A mouse event in the oldest encoding, ESC [ M and three bytes: the button and
         // the place, each plus 32. A terminal that cannot send the SGR encoding sends it.
-        b'[' if bytes.get(2) == Some(&b'M') => {
+        b'[' if bytes.starts_with(X10) => {
             let button = bytes.get(5).and(bytes.get(3))?.wrapping_sub(32);
             Some((6, wheel(button.into())))
         }
         // CSI, with modifiers such as ESC [ 1 ; 5 A for Ctrl+Up.
         b'[' => {
             let end = 2 + bytes[2..].iter().position(|b| (0x40..=0x7e).contains(b))?;
-            let key = match (bytes[end], bytes[2]) {
-                (b't', _) => window_pixels(&bytes[2..end]),
+            let key = match (bytes[2], bytes[end]) {
                 // A mouse event in the SGR encoding: ESC [ < button ; column ; row, then
-                // M when a button goes down and m when it comes up.
-                (b'M', b'<') => sgr_button(&bytes[3..end]).and_then(wheel),
-                (last, _) => arrow(last),
+                // M when a button goes down and m when it comes up. Nothing that starts
+                // so is a key.
+                (b'<', last) => sgr_wheel(&bytes[3..end], last),
+                (_, b't') => window_pixels(&bytes[2..end]),
+                (_, last) => arrow(last),
             };
             Some((end + 1, key))
         }
@@ -137,10 +145,19 @@ fn escape(bytes: &[u8]) -> Option<(usize, Option<Key>)> {
     }
 }
 
-/// The button of an SGR mouse event `button;column;row`.
-fn sgr_button(params: &[u8]) -> Option<u32> {
+/// The turn of the wheel in an SGR mouse event `button;column;row` that ends in `last`,
+/// if it is one: three numbers, and M, as the wheel comes only as a press.
+fn sgr_wheel(params: &[u8], last: u8) -> Option<Key> {
     let text = std::str::from_utf8(params).ok()?;
-    text.split(';').next()?.parse().ok()
+    let numbers: Vec<u32> = text
+        .split(';')
+        .map(str::parse)
+        .collect::<Result<_, _>>()
+        .ok()?;
+    match (numbers.as_slice(), last) {
+        (&[button, _, _], b'M') => wheel(button),
+        _ => None,
+    }
 }
 
 /// The turn of the wheel that mouse button code `button` reports, if it is one: 64 and
@@ -241,6 +258,12 @@ mod tests {
             (b"\x1b[<66;4;3M", "wheel left"),
             (b"\x1b[<64;4;3m", "a wheel release"),
             (b"\x1b[<;;M", "no numbers"),
+            (b"\x1b[<64M", "no place"),
+            (b"\x1b[<64;9M", "half a place"),
+            (b"\x1b[<64;9;9;9M", "a number too many"),
+            (b"\x1b[<64;9:1;9M", "not a number"),
+            (b"\x1b[<0;3;3A", "an arrow's end"),
+            (b"\x1b[<64;9;9t", "a size reply's end"),
         ] {
             assert_eq!(keys(bytes), [], "{what}");
         }
@@ -254,6 +277,25 @@ mod tests {
         assert_eq!(keys(b"\x1b[Ma\xff\xff"), [Key::WheelDown], "far right");
         assert_eq!(keys(b"\x1b[M qq"), [], "a click at q, q");
         assert_eq!(keys(b"\x1b[M#qrq"), [Key::Char('q')], "a release at q, r");
+    }
+
+    /// The rest of a mouse report in the oldest encoding may come long after its start,
+    /// and still never comes in as keys: here a click at column 81, which encodes as `q`.
+    #[test]
+    fn a_late_mouse_report_never_becomes_keys() {
+        let t = Instant::now();
+        let late = t + 5 * ESC_WAIT;
+        let mut parser = Parser::default();
+        let mut keys = Vec::new();
+        parser.parse(b"\x1b[M", t, &mut keys);
+        assert_eq!(parser.deadline(), None, "it waits with no deadline");
+        parser.parse(b"", late, &mut keys);
+        parser.parse(b" q%", late, &mut keys);
+        assert_eq!(keys, [], "a click");
+        parser.parse(b"\x1b[M`", late, &mut keys);
+        parser.parse(b"", late + 5 * ESC_WAIT, &mut keys);
+        parser.parse(b"!!q", late + 5 * ESC_WAIT, &mut keys);
+        assert_eq!(keys, [Key::WheelUp, Key::Char('q')]);
     }
 
     #[test]

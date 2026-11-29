@@ -1,6 +1,6 @@
-//! The settings a person keeps: the fire's five knobs, the frame rate, the glyphs and
-//! the meter, as flags give them, as the panel shows them, and as a file keeps them for
-//! the next run.
+//! The settings: the fire's five knobs, the frame rate, the glyphs and the meter, as
+//! flags give them and as the panel shows them, and the file that keeps the frame rate,
+//! the glyphs and the meter for the next run.
 
 use std::ffi::OsString;
 use std::fs;
@@ -150,12 +150,20 @@ impl Setting {
         ALL.into_iter().find(|s| s.name() == name)
     }
 
+    /// Whether the settings file keeps this setting for the next run: the frame rate,
+    /// the glyphs and the meter, which suit the machine and the terminal. The fire's
+    /// knobs start from their defaults every run.
+    pub fn kept(self) -> bool {
+        !matches!(self, Setting::Knob(_))
+    }
+
     /// Sets this setting in `settings` from `text`, as a flag or the file gives it. A bad
     /// value changes nothing and returns what the value must be.
     pub fn parse(self, text: &str, settings: &mut Settings) -> Result<(), &'static str> {
         match self {
             Setting::Knob(Knob::Intensity) => {
-                settings.params.intensity = percent(text).ok_or("a whole percent from 0 to 100")?;
+                settings.params.intensity =
+                    Params::intensity_from(text).ok_or("a whole percent from 0 to 100")?;
             }
             Setting::Knob(knob) => match text.parse() {
                 Ok(x) if (0.0..=1.0).contains(&x) => *knob.value_mut(&mut settings.params) = x,
@@ -247,22 +255,10 @@ pub fn percents(value: f32) -> u32 {
     (value * 100.0).round() as u32
 }
 
-/// The intensity in `text`, from 0 to 1: a whole percent from 0 to 100, with or without
-/// `%`. A number of 1 or less with a decimal point is the intensity itself, as files
-/// written before percents hold it, so `0.6` is 60%.
-fn percent(text: &str) -> Option<f32> {
-    if text.contains('.') {
-        let x: f32 = text.parse().ok()?;
-        return (0.0..=1.0).contains(&x).then(|| percents(x) as f32 / 100.0);
-    }
-    let n: u8 = text.strip_suffix('%').unwrap_or(text).parse().ok()?;
-    (n <= 100).then(|| f32::from(n) / 100.0)
-}
-
 /// The first lines of a new settings file.
 const HEADER: &str = "\
-# ttfp keeps here the settings you change while it burns, and starts from them.
-# Flags override them for one run.
+# ttfp keeps here the frame rate, the glyphs and the meter you set while it burns,
+# and starts from them. Flags override them for one run.
 ";
 
 /// Where this platform keeps the settings file, if the environment tells.
@@ -301,8 +297,8 @@ fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// The settings in the file at `path`, over the defaults. A missing, unreadable or too
-/// large file, a line that is not `key = value`, an unknown key and a bad value leave the
-/// defaults.
+/// large file, a line that is not `key = value`, a key the file does not keep, such as a
+/// knob an older run kept, and a bad value leave the defaults.
 pub fn load(path: &Path) -> Settings {
     let mut settings = Settings::default();
     for line in read(path).unwrap_or_default().split(|&b| b == b'\n') {
@@ -313,20 +309,28 @@ pub fn load(path: &Path) -> Settings {
     settings
 }
 
-/// Writes `changes`, each a setting and the value it was changed to, into the file at
-/// `path`. A setting changed twice takes its last value. The other lines keep their bytes
-/// and line endings. A file that exists but cannot be read is left alone. The file is
-/// replaced at once, so a reader never sees half of it. Two runs that save at the same
-/// moment can lose one's change: each writes what it read, and the later rename wins.
+/// Writes the `changes` the file keeps, each a setting and the value it was changed to,
+/// into the file at `path`, and nothing when it keeps none of them. A setting changed
+/// twice takes its last value. The other lines keep their bytes and line endings. A file
+/// that exists but cannot be read is left alone. The file is replaced at once, so a
+/// reader never sees half of it. Two runs that save at the same moment can lose one's
+/// change: each writes what it read, and the later rename wins.
 pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
+    let value = |setting: Setting| {
+        let last = changes.iter().rev().find(|(s, _)| *s == setting);
+        last.map(|(_, value)| value)
+    };
+    let mut left: Vec<Setting> = ALL
+        .into_iter()
+        .filter(|&s| s.kept() && value(s).is_some())
+        .collect();
+    if left.is_empty() {
+        return Ok(());
+    }
     let old = match read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => HEADER.into(),
         Err(error) => return Err(error),
-    };
-    let value = |setting: Setting| {
-        let last = changes.iter().rev().find(|(s, _)| *s == setting);
-        last.map(|(_, value)| value)
     };
     let newline: &[u8] = if old.windows(2).any(|w| w == b"\r\n") {
         b"\r\n"
@@ -334,7 +338,6 @@ pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
         b"\n"
     };
     let line = |setting: Setting, value: &str| format!("{} = {value}", setting.name());
-    let mut left: Vec<Setting> = ALL.into_iter().filter(|&s| value(s).is_some()).collect();
     let mut text = Vec::new();
     for old_line in old.split_inclusive(|&b| b == b'\n') {
         let setting = std::str::from_utf8(old_line).ok().and_then(entry);
@@ -376,11 +379,12 @@ pub fn store(path: &Path, changes: &[(Setting, String)]) -> io::Result<()> {
     })
 }
 
-/// The setting and value of a `key = value` line, if the key is a setting. A byte order
-/// mark, which some Windows editors write, does not count.
+/// The setting and value of a `key = value` line, if the key is a setting the file
+/// keeps. A byte order mark, which some Windows editors write, does not count.
 fn entry(line: &str) -> Option<(Setting, &str)> {
     let (key, value) = line.trim_start_matches('\u{feff}').split_once('=')?;
-    Some((Setting::named(key.trim())?, value.trim()))
+    let setting = Setting::named(key.trim()).filter(|s| s.kept())?;
+    Some((setting, value.trim()))
 }
 
 /// A settings file in a fresh folder of its own under the system's temporary folder,
@@ -431,9 +435,9 @@ mod tests {
         let mut settings = load(&file);
         assert_eq!(settings, Settings::default());
 
-        Setting::Knob(Knob::Sparks).step(&mut settings, true);
+        Setting::Glyphs.step(&mut settings, true);
         Setting::Fps.step(&mut settings, true);
-        let both = [Setting::Knob(Knob::Sparks), Setting::Fps];
+        let both = [Setting::Glyphs, Setting::Fps];
         store(&file, &changes(&settings, &both)).unwrap();
         assert_eq!(load(&file), settings);
 
@@ -445,19 +449,57 @@ mod tests {
         assert_eq!(loaded, settings);
     }
 
-    /// Only the changed settings are written, so a value that a flag or a fresh fire
-    /// set for one run stays out of the file.
+    /// Only the changed settings are written, so a value that a flag set for one run
+    /// stays out of the file.
     #[test]
     fn only_the_changed_settings_are_written() {
         let scratch = Scratch::new("changed");
-        let file = scratch.write("intensity = 0.2\n");
+        let file = scratch.write("meter = power\n");
         let mut settings = load(&file);
-        settings.params.intensity = 0.9;
-        settings.params.draft = 0.8;
-        store(&file, &changes(&settings, &[Setting::Knob(Knob::Draft)])).unwrap();
+        settings.meter = Mode::Full;
+        settings.glyphs = Some(Glyphs::Half);
+        store(&file, &changes(&settings, &[Setting::Glyphs])).unwrap();
         let loaded = load(&file);
-        assert_eq!(loaded.params.intensity, 0.2);
-        assert_eq!(loaded.params.draft, 0.8);
+        assert_eq!(loaded.meter, Mode::Power);
+        assert_eq!(loaded.glyphs, Some(Glyphs::Half));
+    }
+
+    /// The fire's knobs are not kept: a change to one writes nothing, and a line for one,
+    /// such as an older run wrote, loads nothing and stays as it was, beside the ends of
+    /// the wood's gas that older runs kept too.
+    #[test]
+    fn the_fire_knobs_are_not_kept() {
+        let scratch = Scratch::new("knobs");
+        let file = scratch.file();
+        let mut settings = Settings::default();
+        let knobs = [
+            Knob::Intensity,
+            Knob::Spread,
+            Knob::Draft,
+            Knob::Chimney,
+            Knob::Sparks,
+        ]
+        .map(Setting::Knob);
+        for knob in knobs {
+            assert!(knob.step(&mut settings, false));
+        }
+        store(&file, &changes(&settings, &knobs)).unwrap();
+        assert!(!file.exists(), "a change to a knob made a file");
+
+        let older = "intensity = 0.3\nspread = 0.5\ndraft = 0.9\nchimney = 0\nsparks = 1\n\
+                     gas-wide-1 = 210\nmeter = full\n";
+        let file = scratch.write(older);
+        let mut want = Settings {
+            meter: Mode::Full,
+            ..Settings::default()
+        };
+        assert_eq!(load(&file), want);
+        let glyphs = (Setting::Glyphs, "half".to_string());
+        store(&file, &[glyphs, (knobs[0], "40".into())]).unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        assert_eq!(text, format!("{older}glyphs = half\n"));
+        want.glyphs = Some(Glyphs::Half);
+        assert_eq!(load(&file), want);
     }
 
     #[test]
@@ -505,33 +547,28 @@ mod tests {
              fps = 20\n",
         );
         let want = Settings {
-            params: Params {
-                intensity: 0.9,
-                sparks: 1.0,
-                ..Params::default()
-            },
+            params: Params::default(),
             fps: Some(Rate::Twenty),
             glyphs: Some(Glyphs::Sextant),
             meter: Mode::Full,
         };
-        assert_eq!(load(&file), want);
+        assert_eq!(load(&file), want, "the knobs' lines count for nothing");
     }
 
     #[test]
     fn storing_keeps_other_lines_and_drops_repeats() {
         let scratch = Scratch::new("keep");
-        let file = scratch.write("# mine\nmeter = full\ndraft = 0.1\nspread = 0.5\ndraft = 0.9\n");
-        let draft = Setting::Knob(Knob::Draft);
+        let file = scratch.write("# mine\nmeter = full\nfps = 20\nspread = 0.5\nfps = 30\n");
         let changes = [
-            (draft, "0.2".into()),
             (Setting::Fps, "60".into()),
-            (draft, "0.4".into()),
+            (Setting::Glyphs, "half".into()),
+            (Setting::Fps, "auto".into()),
         ];
         store(&file, &changes).unwrap();
         let text = fs::read_to_string(&file).unwrap();
         assert_eq!(
             text,
-            "# mine\nmeter = full\ndraft = 0.4\nspread = 0.5\nfps = 60\n"
+            "# mine\nmeter = full\nfps = auto\nspread = 0.5\nglyphs = half\n"
         );
         let leftovers: Vec<_> = fs::read_dir(file.parent().unwrap())
             .unwrap()
@@ -561,15 +598,17 @@ mod tests {
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(
             &file,
-            b"# mine\r\nintensity = 0.2\r\n\xff\xfe old\r\ndraft = 0.1",
+            b"# mine\r\nmeter = power\r\n\xff\xfe old\r\ndraft = 0.1",
         )
         .unwrap();
-        let sparks = Setting::Knob(Knob::Sparks);
-        let intensity = Setting::Knob(Knob::Intensity);
-        store(&file, &[(intensity, "50".into()), (sparks, "0.9".into())]).unwrap();
+        let changes = [
+            (Setting::Meter, "full".into()),
+            (Setting::Glyphs, "half".into()),
+        ];
+        store(&file, &changes).unwrap();
         assert_eq!(
             fs::read(&file).unwrap(),
-            b"# mine\r\nintensity = 50\r\n\xff\xfe old\r\ndraft = 0.1\r\nsparks = 0.9\r\n"
+            b"# mine\r\nmeter = full\r\n\xff\xfe old\r\ndraft = 0.1\r\nglyphs = half\r\n"
         );
     }
 
@@ -578,14 +617,13 @@ mod tests {
     #[test]
     fn a_file_that_cannot_be_read_is_left_alone() {
         let scratch = Scratch::new("large");
-        let mut text = String::from("sparks = 0.9\n");
+        let mut text = String::from("meter = full\n");
         while text.len() as u64 <= LIMIT {
             text += "# a comment that someone wrote at length\n";
         }
         let file = scratch.write(&text);
         assert_eq!(load(&file), Settings::default());
-        let sparks = Setting::Knob(Knob::Sparks);
-        assert!(store(&file, &[(sparks, "0.3".into())]).is_err());
+        assert!(store(&file, &[(Setting::Meter, "power".into())]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
     }
 
@@ -595,7 +633,7 @@ mod tests {
     fn a_save_never_grows_the_file_past_what_loads() {
         let scratch = Scratch::new("full");
         let mut text = String::from(
-            "sparks = 0.9
+            "meter = full
 ",
         );
         let filler = "# a comment that someone wrote at length
@@ -607,14 +645,14 @@ mod tests {
         text += "
 ";
         let file = scratch.write(&text);
-        assert_eq!(load(&file).params.sparks, 0.9);
+        assert_eq!(load(&file).meter, Mode::Full);
         assert!(store(&file, &[(Setting::Fps, "60".into())]).is_err());
         assert_eq!(fs::read_to_string(&file).unwrap(), text);
-        assert_eq!(load(&file).params.sparks, 0.9);
+        assert_eq!(load(&file).meter, Mode::Full);
     }
 
     /// The intensity is a whole percent, with or without `%`. A number of 1 or less with
-    /// a decimal point is the intensity itself, as files written before percents hold it.
+    /// a decimal point is the intensity itself, as older versions took it.
     #[test]
     fn the_intensity_reads_as_a_percent_or_an_older_fraction() {
         let intensity = Setting::Knob(Knob::Intensity);
@@ -634,31 +672,6 @@ mod tests {
             assert_eq!(settings.params.intensity, want, "{text}");
             assert_eq!(intensity.text(&settings), percents(want).to_string());
         }
-    }
-
-    /// A file from before the intensity was a percent holds it as a fraction, and the
-    /// ends of the wood's gas, which are gone. The fraction loads as its percent, the gas
-    /// counts for nothing and keeps its lines, and the next change writes a percent.
-    #[test]
-    fn an_older_file_loads_and_keeps_its_other_lines() {
-        let scratch = Scratch::new("older");
-        let file =
-            scratch.write("intensity = 0.3\ngas-compact-0 = 2.5\ngas-wide-1 = 210\nsparks = 0.9\n");
-        let mut settings = load(&file);
-        let want = Params {
-            intensity: 0.3,
-            sparks: 0.9,
-            ..Params::default()
-        };
-        assert_eq!(settings.params, want);
-        let intensity = Setting::Knob(Knob::Intensity);
-        intensity.step(&mut settings, true);
-        store(&file, &changes(&settings, &[intensity])).unwrap();
-        assert_eq!(
-            fs::read_to_string(&file).unwrap(),
-            "intensity = 31\ngas-compact-0 = 2.5\ngas-wide-1 = 210\nsparks = 0.9\n"
-        );
-        assert_eq!(load(&file).params.intensity, 0.31);
     }
 
     /// Keys step the intensity onto whole percents and the other knobs onto tenths,

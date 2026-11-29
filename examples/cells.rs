@@ -30,7 +30,9 @@ Options:
                    frames per second  [default: 0.0333]
   --warmup S       seconds the fire burns before the first frame  [default: 10]
   --seed N         seed of the fire  [default: 1]
-  --intensity P    how much fuel burns, a percent from 0 to 100  [default: 60]
+  --intensity P    how much fuel burns, a whole percent from 0 to 100, as ttfp
+                   takes it: 1 is 1%, and 1.0, as older versions took it, is
+                   100%  [default: 60]
   --spread X       how wide the fire is, 0 to 1  [default: 1]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
@@ -394,7 +396,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--every" => o.every = number(&flag, &value()?)?,
             "--warmup" => o.warmup = number(&flag, &value()?)?,
             "--seed" => o.seed = number(&flag, &value()?)?,
-            "--intensity" => o.params.intensity = percent(&flag, &value()?)?,
+            "--intensity" => {
+                let v = value()?;
+                o.params.intensity = Params::intensity_from(&v).ok_or(format!(
+                    "{flag}: expected a whole percent from 0 to 100, got {v}"
+                ))?;
+            }
             "--spread" => o.params.spread = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
             "--chimney" => o.params.chimney = number(&flag, &value()?)?,
@@ -418,16 +425,4 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
 fn number<T: std::str::FromStr>(flag: &str, text: &str) -> Result<T, String> {
     text.parse()
         .map_err(|_| format!("{flag}: not a number: {text}"))
-}
-
-/// A percent from 0 to 100, as the intensity the fire takes from 0 to 1.
-fn percent(flag: &str, text: &str) -> Result<f32, String> {
-    let x: f32 = number(flag, text)?;
-    if (0.0..=100.0).contains(&x) {
-        Ok(x / 100.0)
-    } else {
-        Err(format!(
-            "{flag}: expected a percent from 0 to 100, got {text}"
-        ))
-    }
 }

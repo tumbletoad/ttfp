@@ -18,7 +18,7 @@ const MOST: usize = 256;
 /// Sparks thrown per second at full `sparks`, per meter of bed that burns at full
 /// intensity: a fire that burns harder throws more. They rise with the flames that loft
 /// them, and the flames grow about in step with the intensity while the gas behind them
-/// grows 250-fold, so the sparks follow the intensity. The control counts as its square,
+/// grows 500-fold, so the sparks follow the intensity. The control counts as its square,
 /// which spans a spark or two in sight to a lively stream that stays calm to watch.
 const RATE: f32 = 109.0;
 /// Log pops per second at full `sparks`, per meter of bed that burns at full intensity,

@@ -12,12 +12,9 @@ use crate::params::Params;
 /// at any width, and the wood only decides where the gas comes off.
 const VENTS: f32 = 0.01;
 /// Gas the wood gives off, litres a second per meter of burning bed, at intensity 0,
-/// where it smoulders, and at 1, where it roars. Between them each step of the
-/// intensity multiplies the gas by the same factor, so a step changes the flames about
-/// as much at the low end as at the top. The same gas comes off a meter of bed at every
-/// spread.
-const SMOULDERING_GAS: f32 = 1.0;
-const ROARING_GAS: f32 = 250.0;
+/// where it smoulders, at a half, and at 1, where it roars. The same gas comes off a
+/// meter of bed at every spread.
+const GAS: [f32; 3] = [1.0, 50.0, 500.0];
 /// Up to this intensity the wood passes smoothly from smouldering, where its gas comes
 /// off only where air reaches the char, to flaming, where the flames heat it all over.
 const FLAMING_FROM: f32 = 0.1;
@@ -209,9 +206,15 @@ impl Life {
 }
 
 /// Gas the wood gives off at `intensity`, from 0 to 1, in litres a second per meter of
-/// burning bed: 1 at 0, 250 at 1, and 250 to the power of the intensity between.
+/// burning bed: through the three of `GAS` along `g = low + a (x^(2i) - 1)`. It grows
+/// slowly at the low end, as a logarithm would, so the small flames get fine steps, and
+/// steeply toward the top.
 pub fn gas_per_meter(intensity: f32) -> f32 {
-    SMOULDERING_GAS * (ROARING_GAS / SMOULDERING_GAS).powf(fraction(intensity))
+    let [low, half, high] = GAS;
+    // The growth over half the range, which puts the curve through all three.
+    let x = (high - low) / (half - low) - 1.0;
+    let a = (half - low) / (x - 1.0);
+    low + a * (x.powf(2.0 * fraction(intensity)) - 1.0)
 }
 
 /// `x` within 0 and 1, and 0 for a NaN.
@@ -229,24 +232,26 @@ fn smooth_edge(x: f32) -> f32 {
 mod tests {
     use super::*;
 
-    /// The gas runs from 1 litre a second per meter at intensity 0 to 250 at 1, and each
-    /// percent of the intensity multiplies it by the same factor.
+    /// The gas runs through 1 litre a second per meter at intensity 0, 50 at a half and
+    /// 500 at 1, rises with every percent, and by more with each percent than with the
+    /// one before, so the low end is the finest.
     #[test]
-    fn the_gas_grows_by_the_same_factor_with_each_percent() {
-        for (intensity, want) in [(0.0, 1.0), (0.5, 15.81), (0.6, 27.46), (1.0, 250.0)] {
+    fn the_gas_runs_through_its_three_ends_and_rises_ever_faster() {
+        for (intensity, want) in [(0.0, 1.0), (0.5, 50.0), (1.0, 500.0)] {
             let got = gas_per_meter(intensity);
             assert!(
-                (got / want - 1.0).abs() < 1e-3,
+                (got / want - 1.0).abs() < 1e-4,
                 "{intensity}: {got}, not {want}"
             );
         }
-        let factor =
-            |p: u8| gas_per_meter(f32::from(p + 1) / 100.0) / gas_per_meter(f32::from(p) / 100.0);
-        for p in 0..100 {
-            assert!((factor(p) / factor(0) - 1.0).abs() < 1e-3, "{p}%");
-        }
+        let gas: Vec<f32> = (0..=100u8)
+            .map(|p| gas_per_meter(f32::from(p) / 100.0))
+            .collect();
+        let steps: Vec<f32> = gas.windows(2).map(|g| g[1] - g[0]).collect();
+        assert!(steps.iter().all(|&s| s > 0.0), "{gas:?}");
+        assert!(steps.windows(2).all(|s| s[1] > s[0]), "{steps:?}");
         assert_eq!(gas_per_meter(-1.0), 1.0);
         assert_eq!(gas_per_meter(f32::NAN), 1.0);
-        assert_eq!(gas_per_meter(2.0), 250.0);
+        assert_eq!(gas_per_meter(2.0), gas_per_meter(1.0));
     }
 }

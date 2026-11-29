@@ -39,7 +39,7 @@ pub enum Press {
     Quit,
     /// A fresh fire from the new seed.
     Relight,
-    /// A setting moved by hand, to keep for the next run.
+    /// A setting moved by hand, which the settings file keeps if it is one it keeps.
     Changed(Setting),
 }
 
@@ -432,7 +432,7 @@ mod tests {
         press(&mut controls, &[Key::Up], t);
         let hint = text(&mut controls, t).expect("hint shows");
         assert!(
-            hint.contains("intensity  ━━━━━━────  61% (29 l/s)"),
+            hint.contains("intensity  ━━━━━━────  61% (85 l/s)"),
             "{hint}"
         );
 
@@ -460,7 +460,7 @@ mod tests {
             assert_eq!(press(&mut controls, &[key], t), []);
             let (panel, _) = shown(&mut controls, t + SECOND, 80, 24).expect("panel shows");
             for (setting, value) in [
-                ("intensity", "60% (27 l/s)"),
+                ("intensity", "60% (81 l/s)"),
                 ("spread", "1.0"),
                 ("draft", "0.3"),
                 ("chimney", "0.8"),
@@ -586,7 +586,7 @@ mod tests {
         );
         let hint = text(&mut controls, t).expect("the hint shows");
         assert!(
-            line(&hint, "intensity").contains("100% (250 l/s)"),
+            line(&hint, "intensity").contains("100% (500 l/s)"),
             "{hint}"
         );
 

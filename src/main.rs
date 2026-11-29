@@ -180,10 +180,10 @@ fn bench(options: &bench::Options) -> ExitCode {
 }
 
 /// Acts on a batch of keys in order: `r` lights a fresh fire, which opens anew, and
-/// other keys change the controls. Writes each setting a key moved into `file`, if there
-/// is one, at the value that key gave it, so a later `r` in the batch does not change
-/// what is kept. A file that cannot be written leaves the fire burning as it is. Returns
-/// `Quit` if a key put the fire out, else `Relight` if one lit a fresh fire.
+/// other keys change the controls. Writes the settings the keys moved into `file`, if
+/// there is one, as far as it keeps them, see [`Setting::kept`]. A file that cannot be
+/// written leaves the fire burning as it is. Returns `Quit` if a key put the fire out,
+/// else `Relight` if one lit a fresh fire.
 fn act(
     keys: impl IntoIterator<Item = Key>,
     controls: &mut Controls,
@@ -318,25 +318,28 @@ mod tests {
         }
     }
 
-    /// A change made with a key goes into the settings file, and the next run starts
-    /// from it. A flag sets its value for its own run only.
+    /// A change to the frame rate, the glyphs or the meter goes into the settings file,
+    /// and the next run starts from it. The fire's knobs start from their defaults every
+    /// run, whatever the panel, the keys, the wheel or `r` set, and a flag sets its value
+    /// for its own run only.
     #[test]
-    fn a_change_is_kept_for_the_next_run_but_a_flag_is_not() {
+    fn the_settings_are_kept_for_the_next_run_but_the_knobs_and_flags_are_not() {
         let scratch = settings::Scratch::new("run");
         let file = scratch.file();
-        let first = start(&file, &["--intensity", "90", "--fps", "20"]);
+        let flags = ["--intensity", "90", "--fps", "20"];
+        let first = start(&file, &flags);
         assert_eq!(
             (first.params.intensity, first.fps),
             (0.9, Some(Rate::Twenty))
         );
-
-        let flags = ["--intensity", "90", "--fps", "20"];
         run_keys(
             &file,
             &flags,
             &[
                 &[Key::Char('?')],
                 &[Key::Down, Key::Down],
+                &[Key::Right],
+                &[Key::Up, Key::Up, Key::Up, Key::Up],
                 &[Key::Right],
                 &[Key::Esc, Key::Char('S'), Key::WheelDown],
                 &[Key::Char('r')],
@@ -345,28 +348,16 @@ mod tests {
 
         let next = start(&file, &[]);
         let defaults = Settings::default();
-        assert_eq!(next.params.draft, 0.4, "changed in the panel");
-        assert_eq!(next.params.sparks, 0.5, "changed with its key");
-        // r draws from 20% to 80%, so 85% is the wheel's, and r kept nothing.
-        assert_eq!(next.params.intensity, 0.85, "changed with the wheel, not r");
+        assert_eq!(next.glyphs, Some(Glyphs::Half), "changed in the panel");
+        assert_eq!(next.params, defaults.params, "the knobs");
         assert_eq!(next.fps, defaults.fps, "a flag");
-    }
-
-    /// A key that moves a setting and an `r` after it in the same read keep the value
-    /// the key chose, not the one `r` drew.
-    #[test]
-    fn a_change_keeps_its_value_when_r_follows_in_the_same_read() {
-        let scratch = settings::Scratch::new("batch");
-        // `r` draws 0.3 one time in eleven, so one run could pass by chance.
-        for _ in 0..20 {
-            let file = scratch.write("sparks = 0.2\n");
-            run_keys(
-                &file,
-                &[],
-                &[&[Key::Char('S'), Key::Char('r'), Key::Char('q')]],
-            );
-            assert_eq!(start(&file, &[]).params.sparks, 0.3);
-        }
+        let text = std::fs::read_to_string(&file).unwrap();
+        let keys: Vec<_> = text
+            .lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|l| l.split(" = ").next())
+            .collect();
+        assert_eq!(keys, ["glyphs"], "{text}");
     }
 
     /// A key at the end of a setting's range saves nothing, so the value a flag gave
@@ -374,13 +365,17 @@ mod tests {
     #[test]
     fn a_key_that_moves_nothing_saves_nothing() {
         let scratch = settings::Scratch::new("limit");
-        let file = scratch.write("spread = 0.3\n");
-        let panel = [Key::Char('?'), Key::Up, Key::Up, Key::Up, Key::Right];
+        let file = scratch.write("fps = 60\n");
         run_keys(
             &file,
-            &["--spread", "1", "--fps", "none"],
-            &[&[Key::Char('W')], &panel, &[Key::Char('q')]],
+            &["--fps", "20"],
+            &[
+                &[Key::Char('?')],
+                &[Key::Up, Key::Up, Key::Up],
+                &[Key::Right],
+                &[Key::Char('q')],
+            ],
         );
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "spread = 0.3\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fps = 60\n");
     }
 }

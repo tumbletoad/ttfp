@@ -16,7 +16,8 @@ Usage: ttfp [options]
 
 Options:
   --intensity P  how much fire, 0 to 100% (default 60%): smouldering wood at
-                 0, a roaring fire at 100
+                 0, a roaring fire at 100. 1 is 1%, and 1.0, as older versions
+                 took it, is 100%
   --spread X     how wide the fire is, 0 to 1 (default 1)
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
@@ -56,9 +57,10 @@ Keys while it burns:
   Esc             close the settings, or put the fire out when they are closed
   q, Ctrl+C       put the fire out
 
-A setting you change with a key is kept for the next run. A flag sets its
-value for one run only. While the fire burns, the terminal sends the mouse to
-ttfp, so select text with Shift held.
+The frame rate, the glyphs and the meter you set while it burns are kept for
+the next run. The fire's knobs start from their defaults every run, and a flag
+sets one for that run only. While the fire burns, the terminal sends the mouse
+to ttfp, so select text with Shift held.
 ";
 
 #[derive(Debug, PartialEq)]
@@ -320,6 +322,7 @@ mod tests {
         assert_eq!(params(&["--draft", ".25"]).draft, 0.25);
         assert_eq!(params(&["--intensity", "37%"]).intensity, 0.37);
         assert_eq!(params(&["--intensity", "1"]).intensity, 0.01);
+        assert_eq!(params(&["--intensity", "1.0"]).intensity, 1.0, "as before");
         assert_eq!(
             params(&["--intensity", "0.6"]).intensity,
             0.6,

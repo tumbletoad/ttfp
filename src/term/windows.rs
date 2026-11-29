@@ -34,6 +34,8 @@ const VK_LEFT: u16 = 0x25;
 const VK_UP: u16 = 0x26;
 const VK_RIGHT: u16 = 0x27;
 const VK_DOWN: u16 = 0x28;
+/// How far a mouse event says the wheel turned for one notch.
+const WHEEL_DELTA: i32 = 120;
 
 struct Saved {
     input_mode: u32,
@@ -54,6 +56,7 @@ pub struct Terminal {
     /// Wakes the frame loop on time. Plain waits round up to the 15.6 ms system tick.
     timer: HANDLE,
     keys: Parser,
+    wheel: Wheel,
 }
 
 impl Terminal {
@@ -95,6 +98,7 @@ impl Terminal {
             output,
             timer,
             keys: Parser::default(),
+            wheel: Wheel::default(),
         };
 
         // No line input, echo or Ctrl+C signal, so Ctrl+C arrives as a key. No quick edit,
@@ -159,14 +163,15 @@ impl Terminal {
                 let event = unsafe { record.Event.MouseEvent };
                 if event.dwEventFlags & MOUSE_WHEELED != 0 {
                     // The high word is the signed distance turned, away from the person.
-                    let turn = (event.dwButtonState >> 16) as i16;
+                    let notches = self.wheel.turn((event.dwButtonState >> 16) as i16);
                     self.keys.parse(&bytes, now, keys);
                     bytes.clear();
-                    keys.push(if turn > 0 {
+                    let key = if notches > 0 {
                         Key::WheelUp
                     } else {
                         Key::WheelDown
-                    });
+                    };
+                    keys.extend(std::iter::repeat_n(key, notches.unsigned_abs() as usize));
                 }
                 continue;
             }
@@ -202,6 +207,32 @@ impl Terminal {
     /// Writes all of `bytes`.
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
         write_all(self.output, bytes)
+    }
+}
+
+/// Counts the notches the wheel turns from the distances its mouse events report. A
+/// fine wheel reports a notch in parts. A pseudo console reports each notch of its
+/// terminal as one event of a little more than a notch.
+#[derive(Default)]
+struct Wheel {
+    turned: i32,
+}
+
+impl Wheel {
+    /// The notches, up or down, that a turn of `distance` completes. Once a notch is
+    /// complete what is left over is dropped, so an event of a little more than a notch
+    /// counts once, and a turn the other way starts afresh.
+    fn turn(&mut self, distance: i16) -> i32 {
+        let distance = i32::from(distance);
+        if self.turned.signum() == -distance.signum() {
+            self.turned = 0;
+        }
+        self.turned += distance;
+        let notches = self.turned / WHEEL_DELTA;
+        if notches != 0 {
+            self.turned = 0;
+        }
+        notches
     }
 }
 
@@ -343,5 +374,27 @@ fn check(result: BOOL) -> io::Result<()> {
     match result {
         0 => Err(io::Error::last_os_error()),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Parts of a notch add up to one, a turn of two notches counts twice, and the 128 a
+    /// pseudo console reports for each notch of its terminal counts once.
+    #[test]
+    fn the_wheel_counts_notches() {
+        let count = |distances: &[i16]| {
+            let mut wheel = Wheel::default();
+            distances.iter().map(|&d| wheel.turn(d)).collect::<Vec<_>>()
+        };
+        assert_eq!(count(&[60, 60]), [0, 1]);
+        assert_eq!(count(&[30, 30, 30, 30]), [0, 0, 0, 1]);
+        assert_eq!(count(&[240]), [2]);
+        assert_eq!(count(&[-240]), [-2]);
+        assert_eq!(count(&[128; 16]), [1; 16]);
+        assert_eq!(count(&[-128, -128]), [-1, -1]);
+        assert_eq!(count(&[60, -128]), [0, -1], "a turn back starts afresh");
     }
 }
