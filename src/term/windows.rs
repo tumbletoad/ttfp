@@ -11,9 +11,9 @@ use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, ENABLE_EXTENDED_FLAGS, ENABLE_PROCESSED_OUTPUT,
     ENABLE_VIRTUAL_TERMINAL_PROCESSING, GetConsoleMode, GetConsoleOutputCP,
-    GetConsoleScreenBufferInfo, GetNumberOfConsoleInputEvents, GetStdHandle, INPUT_RECORD,
-    KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleCtrlHandler,
-    SetConsoleMode, SetConsoleOutputCP,
+    GetConsoleScreenBufferInfo, GetConsoleWindow, GetNumberOfConsoleInputEvents, GetStdHandle,
+    INPUT_RECORD, KEY_EVENT, ReadConsoleInputW, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    SetConsoleCtrlHandler, SetConsoleMode, SetConsoleOutputCP,
 };
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -23,6 +23,7 @@ use windows_sys::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
     SetWaitableTimer, Sleep, TIMER_ALL_ACCESS, WaitForMultipleObjects,
 };
+use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
 use windows_sys::core::BOOL;
 
 use super::keys::{Key, Parser};
@@ -261,6 +262,22 @@ pub fn host_terminal() -> Option<String> {
         id = parent;
     }
     None
+}
+
+/// Whether this program runs in the legacy console: the console host's own window, not a
+/// pseudo console that a terminal such as Windows Terminal draws. A pseudo console has a
+/// window too, of another class.
+pub fn legacy_console() -> bool {
+    let mut class = [0u16; 32];
+    let len = unsafe {
+        let window = GetConsoleWindow();
+        if window.is_null() {
+            return false;
+        }
+        GetClassNameW(window, class.as_mut_ptr(), class.len() as i32)
+    };
+    let class = &class[..usize::try_from(len).unwrap_or(0)];
+    String::from_utf16_lossy(class) == "ConsoleWindowClass"
 }
 
 /// The full path of the program file of process `id`.

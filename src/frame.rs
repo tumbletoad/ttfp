@@ -5,28 +5,26 @@ pub type Rgb = [u8; 3];
 /// it holds. Each cell shows two colors, so a cell of more than two pixels is fitted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Glyphs {
-    /// The upper half block `▀`: 1 by 2 pixels, each in its own color.
-    Half,
     /// Sextants: 2 by 3 pixels.
     Sextant,
-    /// Octants: 2 by 4 pixels.
-    Octant,
+    /// The upper half block `▀`: 1 by 2 pixels, each in its own color. Every terminal
+    /// draws it, so it is the fallback.
+    Half,
 }
 
 impl Glyphs {
-    pub const ALL: [Glyphs; 3] = [Glyphs::Half, Glyphs::Sextant, Glyphs::Octant];
+    pub const ALL: [Glyphs; 2] = [Glyphs::Sextant, Glyphs::Half];
 
     /// The pixels of one cell: columns, rows.
     pub fn cell(self) -> (usize, usize) {
         match self {
-            Glyphs::Half => (1, 2),
             Glyphs::Sextant => (2, 3),
-            Glyphs::Octant => (2, 4),
+            Glyphs::Half => (1, 2),
         }
     }
 
     /// How wide a pixel is for its height. A cell is about twice as tall as it is wide,
-    /// so half-block and octant pixels are square and sextant pixels 3 by 4.
+    /// so half-block pixels are square and sextant pixels 3 by 4.
     pub fn aspect(self) -> f32 {
         let (columns, rows) = self.cell();
         rows as f32 / (2 * columns) as f32
@@ -35,9 +33,8 @@ impl Glyphs {
     /// The name in the flag, the settings and the panel.
     pub fn name(self) -> &'static str {
         match self {
-            Glyphs::Half => "half",
             Glyphs::Sextant => "sextant",
-            Glyphs::Octant => "octant",
+            Glyphs::Half => "half",
         }
     }
 }

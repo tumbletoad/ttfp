@@ -815,7 +815,7 @@ mod tests {
             },
             wall: Duration::from_secs(1),
             cells: (1, 1),
-            glyphs: Glyphs::Half,
+            glyphs: Glyphs::Sextant,
             pixels: None,
             grid: (1, 1),
             resized: false,
@@ -887,11 +887,11 @@ mod tests {
             headless: true,
             report: None,
             meter: Mode::Off,
-            glyphs: Some(Glyphs::Octant),
+            glyphs: Some(Glyphs::Sextant),
         };
         let report = run(&options).unwrap().unwrap();
-        assert!(report.contains("glyphs    octant\n"), "{report}");
-        assert!(report.contains("frame 80x48 px"), "{report}");
+        assert!(report.contains("glyphs    sextant\n"), "{report}");
+        assert!(report.contains("frame 80x36 px"), "{report}");
         let lines: Vec<&str> = report.lines().filter(|l| l.starts_with('{')).collect();
         assert_eq!(lines.len(), 2, "{report}");
         assert!(lines[0].contains("\"run\":\"cap30\""), "{}", lines[0]);

@@ -25,9 +25,10 @@ Options:
                  of a compact or a wide bed at intensity 0 or 1 (defaults 2.5,
                  150, 0.9 and 200)
   --fps N        the most frames per second, 1 to 240, or none (default 30)
-  --glyphs G     auto, half, sextant or octant (default auto): what each cell
-                 of the window draws, from 2 pixels with half blocks to 8 with
-                 octants; auto takes the finest the terminal draws itself
+  --glyphs G     auto, half or sextant (default auto): what each cell of the
+                 window draws, 6 pixels with sextants or 2 with half blocks;
+                 auto takes sextants unless the terminal is known not to draw
+                 them. If the fire looks garbled, use half
   --meter M      off, power, or full (default off): red segment digits with
                  the machine's power draw, or that with the frame rate, the
                  frame time and ttfp's own share of a processor core
@@ -202,7 +203,7 @@ mod tests {
                 ..Params::default()
             },
             fps: None,
-            glyphs: Some(Glyphs::Octant),
+            glyphs: Some(Glyphs::Half),
             meter: Mode::Power,
         };
         let args = ["--draft", "0.1", "--fps", "60"].map(OsString::from);
@@ -215,14 +216,14 @@ mod tests {
                 ..kept.params
             },
             fps: Some(60),
-            glyphs: Some(Glyphs::Octant),
+            glyphs: Some(Glyphs::Half),
             meter: Mode::Power,
         };
         assert_eq!(options.settings, want);
     }
 
     #[test]
-    fn the_glyphs_flag_takes_auto_and_the_three_glyphs() {
+    fn the_glyphs_flag_takes_auto_and_the_two_glyphs() {
         let glyphs = |args: &[&str]| match parse_str(args) {
             Ok(Command::Run(options)) => options.settings.glyphs,
             other => panic!("{args:?} gave {other:?}"),
@@ -231,10 +232,9 @@ mod tests {
         assert_eq!(glyphs(&["--glyphs", "auto"]), None);
         assert_eq!(glyphs(&["--glyphs", "half"]), Some(Glyphs::Half));
         assert_eq!(glyphs(&["--glyphs", "sextant"]), Some(Glyphs::Sextant));
-        assert_eq!(glyphs(&["--glyphs", "octant"]), Some(Glyphs::Octant));
         for args in [
             &["--glyphs"][..],
-            &["--glyphs", "quadrant"],
+            &["--glyphs", "octant"],
             &["--glyphs", "Half"],
         ] {
             assert!(parse_str(args).is_err(), "{args:?} should be rejected");
@@ -326,10 +326,10 @@ mod tests {
             glyphs: None,
         };
         assert_eq!(got, Ok(Command::Bench(want)));
-        let octants = parse_str(&["--bench", "quick", "--headless", "--glyphs", "octant"]);
+        let sextants = parse_str(&["--bench", "quick", "--headless", "--glyphs", "sextant"]);
         assert!(
-            matches!(&octants, Ok(Command::Bench(o)) if o.glyphs == Some(Glyphs::Octant)),
-            "{octants:?}"
+            matches!(&sextants, Ok(Command::Bench(o)) if o.glyphs == Some(Glyphs::Sextant)),
+            "{sextants:?}"
         );
         let kept = Settings {
             meter: Mode::Power,

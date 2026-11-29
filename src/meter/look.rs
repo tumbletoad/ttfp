@@ -6,9 +6,9 @@
 //! pressed down, on a patch that fades out toward the fire, so that a lit segment
 //! outshines a bright flame beside it: a cell shows two colors, split by luminance.
 //!
-//! The meter is drawn for sextants, a meter pixel to a sextant, and octants show those
-//! pixels too. Half blocks have half the pixels across, too few for thin letters, so they
-//! get blocky characters of their own in the same corners.
+//! The meter is drawn a meter pixel to a pixel of the frame, thin in sextants. Half blocks
+//! have half the pixels across, too few for thin letters, so they get blocky characters
+//! of their own in the same corners.
 
 use ttfp::frame::{Frame, Glyphs, Rgb};
 
@@ -120,7 +120,7 @@ impl Grid {
     fn of(glyphs: Glyphs) -> &'static Grid {
         match glyphs {
             Glyphs::Half => &COARSE,
-            Glyphs::Sextant | Glyphs::Octant => &FINE,
+            Glyphs::Sextant => &FINE,
         }
     }
 
@@ -262,32 +262,13 @@ impl Patch {
         self.pixels.len() / self.width
     }
 
-    /// Draws the patch, in a grid of `cell` pixels a cell, into `frame`. Each of the
-    /// frame's pixels shows the patch's pixels it covers, the most light and the deepest
-    /// in among them: in its own glyphs exactly one.
-    fn draw(&self, cell: (usize, usize), frame: &mut Frame) {
-        let (across, down) = frame.glyphs().cell();
-        let (stride, height) = (frame.width(), self.height());
-        // The patch's pixels under the frame's pixel `i` along an axis of `n` frame pixels
-        // and `m` patch pixels a cell, where the patch runs from `start` for `len`.
-        let covered = |i: usize, n: usize, m: usize, start: usize, len: usize| {
-            (i * m / n).max(start) - start..((i + 1) * m).div_ceil(n).min(start + len) - start
-        };
-        let ys = 0..(height * down).div_ceil(cell.1);
-        let xs = self.x * across / cell.0..((self.x + self.width) * across).div_ceil(cell.0);
+    /// Draws the patch into `frame`, a pixel of the patch to a pixel of the frame.
+    fn draw(&self, frame: &mut Frame) {
+        let stride = frame.width();
         let pixels = frame.pixels_mut();
-        for y in ys {
-            let rows = covered(y, down, cell.1, 0, height);
-            for x in xs.clone() {
-                let columns = covered(x, across, cell.0, self.x, self.width);
-                let (mut light, mut depth) = ([0u8; 3], 0u8);
-                for row in rows.clone() {
-                    for &(l, d) in &self.pixels[row * self.width..][columns.clone()] {
-                        light = std::array::from_fn(|c| light[c].max(l[c]));
-                        depth = depth.max(d);
-                    }
-                }
-                let under = &mut pixels[y * stride + x];
+        for (y, line) in self.pixels.chunks(self.width).enumerate() {
+            let start = y * stride + self.x;
+            for (under, &(light, depth)) in pixels[start..start + self.width].iter_mut().zip(line) {
                 let shown = pressed(*under, depth);
                 *under = std::array::from_fn(|c| (shown[c] + u32::from(light[c])).min(255) as u8);
             }
@@ -325,17 +306,16 @@ impl Look {
     /// the two patches do not overlap: their fades are the room between the lines.
     pub fn draw(&mut self, left: Option<&str>, right: &str, frame: &mut Frame) -> bool {
         let ((columns, rows), glyphs) = (frame.cells(), frame.glyphs());
-        let grid = Grid::of(glyphs);
         let window = Some((columns, rows, glyphs));
         if self.window != window || self.left.as_deref() != left || self.right != right {
-            let size = (columns * grid.cell.0, rows * grid.cell.1);
-            (self.patches, self.fits) = place(left, right, grid, size);
+            let size = (frame.width(), frame.height());
+            (self.patches, self.fits) = place(left, right, Grid::of(glyphs), size);
             self.left = left.map(str::to_owned);
             self.right = right.to_owned();
             self.window = window;
         }
         for patch in &self.patches {
-            patch.draw(grid.cell, frame);
+            patch.draw(frame);
         }
         self.fits
     }
@@ -428,14 +408,6 @@ mod tests {
                 assert!(power[0] - profile[2] >= 4, "{at}: {boxes:?}");
             }
         }
-    }
-
-    /// Octants show the meter of sextants, in the same cells.
-    #[test]
-    fn octants_show_the_sextants_meter() {
-        let size = (205, 62);
-        let sextants = drawn(Some(PROFILE), size, Glyphs::Sextant);
-        assert_eq!(drawn(Some(PROFILE), size, Glyphs::Octant), sextants);
     }
 
     /// At 120x40 both lines fit, and at 205x62 they take about half the width.
