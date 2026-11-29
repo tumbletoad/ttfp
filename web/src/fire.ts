@@ -5,7 +5,7 @@
 
 import { DT, DEPTH, Grid, Kernels, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
-import { type Key, Rng } from './rng';
+import { type Key, Rng, fbm } from './rng';
 import { MARGIN, Scene, VIEW_HEIGHT, burningLength } from './scene';
 import type { Label } from './timing';
 
@@ -25,9 +25,21 @@ const EDDY_REACH = 0.5;
 const STRETCH = DEPTH;
 /** Side view slices: cells across and up, and their size. */
 const SIDE: [number, number, number] = [40, 36, 0.0125];
+/**
+ * Solver steps of the front view per 1/60 s step of the fire. At one, gas rising out of
+ * a gap moves several centimeters a step, and some flame columns carry a chain of
+ * beads that many centimeters apart. The side views keep the step they were tuned at.
+ */
+const SUBSTEPS = Number(new URLSearchParams(globalThis.location?.search ?? '').get('substeps') ?? 2);
 /** Grid sizes are multiples of this, so the multigrid can halve them six times. */
 export const GRID_STEP = 64;
 const SPARK_SLOTS = 256;
+/** How far the patterns of the wood's gas slide along the bed, meters, and over how long. */
+const WANDER = 0.3;
+const WANDER_LIFE = 60;
+/** Gusts blow even in still air, at this share of a restless room's, and their strength wanders over this long, seconds. */
+const GUST_STILL = 0.4;
+const GUST_STRENGTH_LIFE = 10;
 const SPARK_FLOATS = 16 + SPARK_SLOTS * 48;
 
 export const OPENING = KINDLED;
@@ -80,6 +92,9 @@ export class Fire {
   readonly life: Life;
   readonly hearth: Key;
   readonly sparksSeed: number;
+  /** Keys of the gusts and of the wandering of the wood's gas, from the life's own keys. */
+  private readonly gustKey: Key;
+  private readonly wanderKey: Key;
   scene: Scene;
   private fuelScene: Scene;
   front: Grid;
@@ -123,13 +138,15 @@ export class Fire {
     this.life = new Life(rng);
     this.hearth = rng.next();
     this.sparksSeed = rng.next()[0];
+    this.gustKey = [(this.life.eddies[0] ^ 0x85ebca6b) >>> 0, (this.life.eddies[1] ^ 0xc2b2ae35) >>> 0];
+    this.wanderKey = [(this.life.patches[0] ^ 0x27d4eb2f) >>> 0, (this.life.patches[1] ^ 0x165667b1) >>> 0];
     this.spread = this.aim = this.fed = Math.min(Math.max(params.spread, 0), 1);
     this.chimney = this.opened = Math.min(Math.max(params.chimney, 0), 1);
     this.opening = { ...params, gas: params.gas };
     this.scene = new Scene(this.hearth, w, h, this.spread);
     this.fuelScene = this.scene;
     const [nx, ny] = gridFor(w, h, rows);
-    this.front = new Grid(k, { nx, ny, batch: 1, h: VIEW_HEIGHT / ny, front: true });
+    this.front = new Grid(k, { nx, ny, batch: 1, h: VIEW_HEIGHT / ny, front: true, substeps: SUBSTEPS });
     this.sides = this.makeSides();
     const device = k.device;
     this.sparkBuffer = device.createBuffer({ size: 4 * SPARK_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -343,7 +360,7 @@ export class Fire {
 
   private resample(nx: number, ny: number): void {
     const old = this.front;
-    const next = new Grid(this.k, { nx, ny, batch: 1, h: VIEW_HEIGHT / ny, front: true });
+    const next = new Grid(this.k, { nx, ny, batch: 1, h: VIEW_HEIGHT / ny, front: true, substeps: SUBSTEPS });
     const g2 = this.k.group2(old.gridUniform, old.buffer, this.dummy2);
     this.submit((pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
     this.front = next;
@@ -391,8 +408,13 @@ export class Fire {
     si[STEP.first] = -((this.sides.batch - 1) / 2);
     s[STEP.frameHalf] = this.scene.halfWidth;
     su[STEP.seed] = this.sparksSeed;
-    const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies];
-    for (let i = 0; i < 4; i++) {
+    split(t / 0.3, s, si, STEP.gust0i, STEP.gust0f);
+    split(t / 1.0, s, si, STEP.gust1i, STEP.gust1f);
+    split(t / 3.0, s, si, STEP.gust2i, STEP.gust2f);
+    s[STEP.wander] = WANDER * fbm(this.wanderKey, t / WANDER_LIFE, 2);
+    s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));
+    const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies, this.gustKey, this.wanderKey];
+    for (let i = 0; i < keys.length; i++) {
       su[STEP.keys + 2 * i] = keys[i][0];
       su[STEP.keys + 2 * i + 1] = keys[i][1];
     }
@@ -454,6 +476,7 @@ export class Fire {
     const encoder = this.k.device.createCommandEncoder();
     let pass = passes(encoder, 'sources');
     f.fire(pass, 'eddies', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil(f.eddyTop / 8));
+    f.fire(pass, 'gusts', this.g2.none, Math.ceil(f.nx / 64));
     f.fire(pass, 'sources', this.g2.none, f.nx);
     f.fire(pass, 'totals', this.g2.none, 1);
     pass.end();

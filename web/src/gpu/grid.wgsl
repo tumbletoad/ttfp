@@ -15,6 +15,8 @@ struct Grid {
   diff_rate: f32, eddy_top: u32, src_gas: u32, src_heat: u32,
   was_gas: u32, was_heat: u32, solid: u32, laying: u32,
   colsum: u32, stats: u32, band: u32, visc_rate: f32,
+  t0: u32, t1: u32, t2: u32, t3: u32,
+  tu: u32, tv: u32, dt: f32, gust: u32,
 }
 
 // What changes from one step to the next. The sides take a still copy.
@@ -26,6 +28,8 @@ struct Step {
   patch_ti: i32, patch_tf: f32, vent_ti: i32, vent_tf: f32,
   puff_ti: i32, puff_tf: f32, sparks: f32, step: u32,
   slices: u32, first: i32, frame_half: f32, seed: u32,
+  gust0_i: i32, gust0_f: f32, gust1_i: i32, gust1_f: f32,
+  gust2_i: i32, gust2_f: f32, wander: f32, gust_amp: f32,
   keys: array<vec4u, 4>,
 }
 

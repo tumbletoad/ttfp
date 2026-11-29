@@ -30,9 +30,10 @@ const GRID_FIELDS = [
   's2', 's3', 'u', 'v', 'mu', 'mv', 'su', 'sv', 'open_u', 'open_v', 'du0', 'dv0',
   'du1', 'dv1', 'psi', 'scalars', 'diff_rate', 'eddy_top', 'src_gas', 'src_heat',
   'was_gas', 'was_heat', 'solid', 'laying', 'colsum', 'stats', 'band', 'visc_rate',
+  't0', 't1', 't2', 't3', 'tu', 'tv', 'dt', 'gust',
 ] as const;
 type GridField = (typeof GRID_FIELDS)[number];
-const FLOAT_FIELDS = new Set<GridField>(['h', 'leak', 'entrainment', 'expansion', 'diff_rate', 'visc_rate']);
+const FLOAT_FIELDS = new Set<GridField>(['h', 'leak', 'entrainment', 'expansion', 'diff_rate', 'visc_rate', 'dt']);
 
 const LEVEL_FIELDS = [
   'nx', 'ny', 'stride', 'pc', 'w', 'e', 's', 'n', 'diag', 'inv', 'q', 'b', 'scr', 'r', 'leak', 'coarse',
@@ -40,12 +41,13 @@ const LEVEL_FIELDS = [
 ] as const;
 
 /** The Step uniform, as grid.wgsl declares it. */
-export const STEP_FLOATS = 44;
+export const STEP_FLOATS = 52;
 export const STEP = {
   wind0: 0, wind1: 1, draftF: 2, eddyAmp: 3, eddyLeft: 4, eddyStep: 5, eddyTi: 6, eddyTf: 7,
   eddyReach: 8, release: 9, flaming: 10, reach: 11, handover: 12, drift: 13, vents: 14, quench: 15,
   patchTi: 16, patchTf: 17, ventTi: 18, ventTf: 19, puffTi: 20, puffTf: 21, sparks: 22, step: 23,
-  slices: 24, first: 25, frameHalf: 26, seed: 27, keys: 28,
+  slices: 24, first: 25, frameHalf: 26, seed: 27, gust0i: 28, gust0f: 29, gust1i: 30, gust1f: 31,
+  gust2i: 32, gust2f: 33, wander: 34, gustAmp: 35, keys: 36,
 } as const;
 
 interface LevelLayout {
@@ -86,7 +88,7 @@ export class Kernels {
       this.pipes.set(name, device.createComputePipeline({ layout: this.layout, compute: { module, entryPoint, constants } }));
     };
     for (const e of [
-      'moving', 'rim', 'advect_u', 'advect_v', 'advect_c', 'react', 'lift', 'curl', 'finish_u', 'finish_v',
+      'moving', 'rim', 'advect_u', 'advect_v', 'advect_c', 'mac_u', 'mac_v', 'mac_c', 'react', 'lift', 'curl', 'finish_u', 'finish_v',
       'divergence', 'restrict_q', 'prolong', 'coarse_solve', 'gradient_u', 'gradient_v', 'neck',
       'weights0', 'coarsen', 'finish_weights', 'zero_q',
     ]) {
@@ -102,7 +104,7 @@ export class Kernels {
     for (const e of [
       'eddies', 'sources', 'totals', 'feed_sides', 'side_stats', 'puffing', 'ground', 'seal_init', 'seal_spread',
       'mark_laying', 'quench', 'snapshot_fuel', 'apply_solid', 'close_walls', 'inflow_sum', 'draft_setup',
-      'draft_snapshot', 'resample', 'open_top',
+      'draft_snapshot', 'resample', 'open_top', 'gusts',
     ]) {
       make(e, modules.fire, e);
     }
@@ -137,6 +139,8 @@ export interface GridOptions {
   batch: number;
   h: number;
   front: boolean;
+  /** Solver steps per step of the fire. */
+  substeps?: number;
 }
 
 /** One batch of grids on the GPU. */
@@ -166,11 +170,14 @@ export class Grid {
   private readonly layFloat = new Float32Array(this.lay.buffer);
   readonly diffusePasses: number;
   readonly viscousPasses: number;
+  readonly substeps: number;
   readonly eddyTop: number;
   bytes = 0;
 
   constructor(readonly k: Kernels, o: GridOptions) {
     const { nx, ny, batch, h, front } = o;
+    this.substeps = o.substeps ?? 1;
+    const dt = DT / this.substeps;
     this.nx = nx;
     this.ny = ny;
     this.batch = batch;
@@ -191,17 +198,18 @@ export class Grid {
     };
     const fb = front ? 1 : 0;
     const at = {} as Record<GridField, number>;
-    for (const f of ['heat', 'fuel', 'soot', 'thin', 'burn', 'rel', 'emb', 'air', 'puff', 'swell', 's0', 's1', 's2', 's3'] as const) {
+    for (const f of ['heat', 'fuel', 'soot', 'thin', 'burn', 'rel', 'emb', 'air', 'puff', 'swell', 's0', 's1', 's2', 's3', 't0', 't1', 't2', 't3'] as const) {
       at[f] = alloc(cells * batch);
     }
     for (const f of ['src_gas', 'src_heat', 'was_gas', 'was_heat', 'solid', 'laying'] as const) at[f] = alloc(cells * fb);
-    for (const f of ['u', 'mu', 'su', 'open_u'] as const) at[f] = alloc(uf * batch);
-    for (const f of ['v', 'mv', 'sv', 'open_v'] as const) at[f] = alloc(vf * batch);
+    for (const f of ['u', 'mu', 'su', 'tu', 'open_u'] as const) at[f] = alloc(uf * batch);
+    for (const f of ['v', 'mv', 'sv', 'tv', 'open_v'] as const) at[f] = alloc(vf * batch);
     for (const f of ['du0', 'du1'] as const) at[f] = alloc(uf * fb);
     for (const f of ['dv0', 'dv1'] as const) at[f] = alloc(vf * fb);
     at.psi = alloc(pf * fb);
     at.scalars = alloc(SCALARS);
     at.colsum = alloc(6 * nx * fb);
+    at.gust = alloc(2 * nx * fb);
     at.stats = alloc(front ? 0 : STAT_LEN * batch);
 
     // The multigrid hierarchy. The draft is solved once per layout on weights of its
@@ -232,13 +240,13 @@ export class Grid {
     const device = k.device;
     this.buffer = device.createBuffer({ size: 4 * top, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
 
-    const rate = (DIFFUSIVITY * DT) / (h * h);
+    const rate = (DIFFUSIVITY * dt) / (h * h);
     let passes = Math.max(1, Math.ceil(rate / DIFFUSE_MOST));
     if (passes % 2 === 0) passes++;
     this.diffusePasses = passes;
     // Transport on a grid of cells h wide diffuses by about h² / (12 dt) on its own:
     // the damping the terminal's fire was tuned with. Finer grids add the rest.
-    const visc = (Math.max(DIFFUSIVITY - (h * h) / (12 * DT), 0) * DT) / (h * h);
+    const visc = (Math.max(DIFFUSIVITY - (h * h) / (12 * dt), 0) * dt) / (h * h);
     let viscPasses = Math.max(1, Math.ceil(visc / DIFFUSE_MOST));
     if (viscPasses % 2 === 0) viscPasses++;
     this.viscousPasses = viscPasses;
@@ -246,7 +254,7 @@ export class Grid {
     const leak = front ? (Math.PI * h / DEPTH) ** 2 : 0;
     const values: Partial<Record<GridField, number>> = {
       nx, ny, batch, flags: front ? 3 : 0, h, leak, entrainment: front ? ENTRAINMENT : 0, expansion: front ? EXPANSION : 1,
-      cells, uf, vf, pf, diff_rate: rate / passes, eddy_top: this.eddyTop, band: ny, visc_rate: visc / viscPasses,
+      cells, uf, vf, pf, diff_rate: rate / passes, eddy_top: this.eddyTop, band: ny, visc_rate: visc / viscPasses, dt,
     };
     const grid = new ArrayBuffer(4 * 64);
     const gu = new Uint32Array(grid);
@@ -388,8 +396,12 @@ export class Grid {
     this.run(pass, 'zero_q', set[0], g2, Math.ceil((this.dims[0].nx + 2) * (this.dims[0].ny + 2) / 256), z);
   }
 
-  /** One step of the solver, as `Sim::step`. */
+  /** One step of the fire: `substeps` steps of the solver, each as `Sim::step`. */
   advance(pass: GPUComputePassEncoder, g2: GPUBindGroup): void {
+    for (let s = 0; s < this.substeps; s++) this.substep(pass, g2);
+  }
+
+  private substep(pass: GPUComputePassEncoder, g2: GPUBindGroup): void {
     const { nx, ny, batch } = this;
     const lv0 = this.levels[0];
     this.run(pass, 'moving', lv0, g2, Math.ceil(Math.max(this.uf, this.vf) / 256), batch);
@@ -397,6 +409,9 @@ export class Grid {
     this.cellsDispatch(pass, 'advect_u', g2, 1, 0);
     this.cellsDispatch(pass, 'advect_v', g2, 0, 1);
     this.cellsDispatch(pass, 'advect_c', g2);
+    this.cellsDispatch(pass, 'mac_u', g2, 1, 0);
+    this.cellsDispatch(pass, 'mac_v', g2, 0, 1);
+    this.cellsDispatch(pass, 'mac_c', g2);
     for (let p = 0; p < this.viscousPasses; p++) {
       this.cellsDispatch(pass, p % 2 === 0 ? 'viscous0' : 'viscous1', g2, 1, 1);
     }

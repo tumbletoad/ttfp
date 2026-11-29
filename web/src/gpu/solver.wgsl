@@ -33,11 +33,18 @@ fn vface(off: u32, z: u32, k: u32) -> u32 { return off + z * G.vf + k; }
 // Where the air at `p` was one step ago: half a step back at the velocity `vel` at
 // the point, then a whole step at the velocity found there.
 fn trace(z: u32, p: vec2f, vel: vec2f) -> vec2f {
-  let c = DT / G.h;
+  let c = G.dt / G.h;
   let mid = p - 0.5 * c * vel;
   let mu = G.mu + z * G.uf;
   let mv = G.mv + z * G.vf;
   return p - c * vec2f(sample_u(mu, mid), sample_v(mv, mid));
+}
+
+// Gusts through the open front: the room air the chimney draws in low down comes in
+// stronger or weaker along the bed, see `gusts` in fire.wgsl.
+fn inflow(i: u32, j: u32) -> f32 {
+  let low = max(1.0 - (f32(j) + 0.5) / (0.4 * f32(G.ny)), 0.0);
+  return mix(1.0, F[G.gust + G.nx + i], low);
 }
 
 // The draft and the gas's own flow together.
@@ -49,12 +56,12 @@ fn moving(@builtin(global_invocation_id) id: vec3u) {
   let draft = (G.flags & HAS_DRAFT) != 0u;
   if (k < G.uf) {
     var d = 0.0;
-    if (draft) { d = mix(F[G.du0 + k], F[G.du1 + k], f); }
+    if (draft) { d = mix(F[G.du0 + k], F[G.du1 + k], f) * inflow(min(k % (G.nx + 1u), G.nx - 1u), k / (G.nx + 1u)); }
     F[uface(G.mu, z, k)] = F[uface(G.u, z, k)] + d;
   }
   if (k < G.vf) {
     var d = 0.0;
-    if (draft) { d = mix(F[G.dv0 + k], F[G.dv1 + k], f); }
+    if (draft) { d = mix(F[G.dv0 + k], F[G.dv1 + k], f) * inflow(k % G.nx, k / G.nx); }
     F[vface(G.mv, z, k)] = F[vface(G.v, z, k)] + d;
   }
 }
@@ -84,6 +91,70 @@ fn rim(@builtin(global_invocation_id) id: vec3u) {
   }
 }
 
+// The velocity at the place a sample lives: exact on its own faces, the mean of the
+// nearest faces of the other kind.
+fn vel_u(z: u32, i: u32, j: u32) -> vec2f {
+  let nx = G.nx;
+  let mu = G.mu + z * G.uf;
+  let mv = G.mv + z * G.vf;
+  let l = select(i - 1u, 0u, i == 0u);
+  let r = min(i, nx - 1u);
+  return vec2f(
+    F[mu + j * (nx + 1u) + i],
+    0.25 * (F[mv + j * nx + l] + F[mv + j * nx + r] + F[mv + (j + 1u) * nx + l] + F[mv + (j + 1u) * nx + r]),
+  );
+}
+
+fn vel_v(z: u32, i: u32, j: u32) -> vec2f {
+  let nx = G.nx;
+  let mu = G.mu + z * G.uf;
+  let mv = G.mv + z * G.vf;
+  let low = (j - 1u) * (nx + 1u);
+  let high = min(j, G.ny - 1u) * (nx + 1u);
+  return vec2f(
+    0.25 * (F[mu + low + i] + F[mu + low + i + 1u] + F[mu + high + i] + F[mu + high + i + 1u]),
+    F[mv + j * nx + i],
+  );
+}
+
+fn vel_c(z: u32, i: u32, j: u32) -> vec2f {
+  let nx = G.nx;
+  let mu = G.mu + z * G.uf;
+  let mv = G.mv + z * G.vf;
+  return vec2f(
+    0.5 * (F[mu + j * (nx + 1u) + i] + F[mu + j * (nx + 1u) + i + 1u]),
+    0.5 * (F[mv + j * nx + i] + F[mv + (j + 1u) * nx + i]),
+  );
+}
+
+// Where the air at `p` will be one step on: the trace back, run forward.
+fn trace_on(z: u32, p: vec2f, vel: vec2f) -> vec2f {
+  let c = G.dt / G.h;
+  let mid = p + 0.5 * c * vel;
+  let mu = G.mu + z * G.uf;
+  let mv = G.mv + z * G.vf;
+  return p + c * vec2f(sample_u(mu, mid), sample_v(mv, mid));
+}
+
+// The least and the most of the four points a lookup at (gx, gy) blends, or none when
+// the lookup reaches past the grid.
+fn spread4(base: u32, gx: f32, gy: f32, w: u32, h: u32) -> vec3f {
+  if (gx < 0.0 || gy < 0.0 || gx >= f32(w - 1u) || gy >= f32(h - 1u)) { return vec3f(0.0, 0.0, 0.0); }
+  let k = base + u32(gy) * w + u32(gx);
+  let a = F[k];
+  let b = F[k + 1u];
+  let c = F[k + w];
+  let d = F[k + w + 1u];
+  return vec3f(min(min(a, b), min(c, d)), max(max(a, b), max(c, d)), 1.0);
+}
+
+// Transport is semi-Lagrangian, made second order by MacCormack's correction (Selle et
+// al. 2008): the step back is run forward again, half its error is taken off, and the
+// result is kept within the values it was blended from. First-order transport smears
+// a flame by a few cells each step, and that smear, renewed at the same place every
+// step, left a chain of beads up the fast flame columns, one per step.
+override MAC: bool = true;
+
 @compute @workgroup_size(8, 8)
 fn advect_u(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
@@ -91,16 +162,9 @@ fn advect_u(@builtin(global_invocation_id) id: vec3u) {
   let z = id.z;
   let nx = G.nx;
   if (i > nx || j >= G.ny) { return; }
-  let mu = G.mu + z * G.uf;
-  let mv = G.mv + z * G.vf;
-  let l = select(i - 1u, 0u, i == 0u);
-  let r = min(i, nx - 1u);
-  let vel = vec2f(
-    F[mu + j * (nx + 1u) + i],
-    0.25 * (F[mv + j * nx + l] + F[mv + j * nx + r] + F[mv + (j + 1u) * nx + l] + F[mv + (j + 1u) * nx + r]),
-  );
-  let back = trace(z, vec2f(f32(i), f32(j) + 0.5), vel);
-  F[uface(G.su, z, j * (nx + 1u) + i)] = sample_u(G.u + z * G.uf, back);
+  let back = trace(z, vec2f(f32(i), f32(j) + 0.5), vel_u(z, i, j));
+  let to = select(G.su, G.tu, MAC);
+  F[uface(to, z, j * (nx + 1u) + i)] = sample_u(G.u + z * G.uf, back);
 }
 
 @compute @workgroup_size(8, 8)
@@ -110,20 +174,13 @@ fn advect_v(@builtin(global_invocation_id) id: vec3u) {
   let z = id.z;
   let nx = G.nx;
   if (i >= nx || j > G.ny) { return; }
+  let to = select(G.sv, G.tv, MAC);
   if (j == 0u) {
-    F[vface(G.sv, z, i)] = 0.0;
+    F[vface(to, z, i)] = 0.0;
     return;
   }
-  let mu = G.mu + z * G.uf;
-  let mv = G.mv + z * G.vf;
-  let low = (j - 1u) * (nx + 1u);
-  let high = min(j, G.ny - 1u) * (nx + 1u);
-  let vel = vec2f(
-    0.25 * (F[mu + low + i] + F[mu + low + i + 1u] + F[mu + high + i] + F[mu + high + i + 1u]),
-    F[mv + j * nx + i],
-  );
-  let back = trace(z, vec2f(f32(i) + 0.5, f32(j)), vel);
-  F[vface(G.sv, z, j * nx + i)] = sample_v(G.v + z * G.vf, back);
+  let back = trace(z, vec2f(f32(i) + 0.5, f32(j)), vel_v(z, i, j));
+  F[vface(to, z, j * nx + i)] = sample_v(G.v + z * G.vf, back);
 }
 
 @compute @workgroup_size(8, 8)
@@ -133,19 +190,88 @@ fn advect_c(@builtin(global_invocation_id) id: vec3u) {
   let z = id.z;
   let nx = G.nx;
   if (i >= nx || j >= G.ny) { return; }
-  let mu = G.mu + z * G.uf;
-  let mv = G.mv + z * G.vf;
-  let vel = vec2f(
-    0.5 * (F[mu + j * (nx + 1u) + i] + F[mu + j * (nx + 1u) + i + 1u]),
-    0.5 * (F[mv + j * nx + i] + F[mv + (j + 1u) * nx + i]),
-  );
-  let back = trace(z, vec2f(f32(i) + 0.5, f32(j) + 0.5), vel);
+  let back = trace(z, vec2f(f32(i) + 0.5, f32(j) + 0.5), vel_c(z, i, j));
   let k = j * nx + i;
   let zc = z * G.cells;
-  F[G.s0 + zc + k] = sample_c(G.heat + zc, back);
-  F[G.s1 + zc + k] = sample_c(G.fuel + zc, back);
-  F[G.s2 + zc + k] = sample_c(G.soot + zc, back);
-  F[G.s3 + zc + k] = sample_c(G.thin + zc, back);
+  let to = select(vec4u(G.s0, G.s1, G.s2, G.s3), vec4u(G.t0, G.t1, G.t2, G.t3), MAC);
+  F[to.x + zc + k] = sample_c(G.heat + zc, back);
+  F[to.y + zc + k] = sample_c(G.fuel + zc, back);
+  F[to.z + zc + k] = sample_c(G.soot + zc, back);
+  F[to.w + zc + k] = sample_c(G.thin + zc, back);
+}
+
+@compute @workgroup_size(8, 8)
+fn mac_u(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  let j = id.y;
+  let z = id.z;
+  let nx = G.nx;
+  if (i > nx || j >= G.ny) { return; }
+  let here = vec2f(f32(i), f32(j) + 0.5);
+  let vel = vel_u(z, i, j);
+  let k = uface(0u, z, j * (nx + 1u) + i);
+  let hat = F[G.tu + k];
+  let back = trace(z, here, vel);
+  let r = spread4(G.u + z * G.uf, back.x, back.y - 0.5, nx + 1u, G.ny);
+  var out = hat;
+  if (r.z > 0.0) {
+    let again = sample_u(G.tu + z * G.uf, trace_on(z, here, vel));
+    out = clamp(hat + 0.5 * (F[G.u + k] - again), r.x, r.y);
+  }
+  F[G.su + k] = out;
+}
+
+@compute @workgroup_size(8, 8)
+fn mac_v(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  let j = id.y;
+  let z = id.z;
+  let nx = G.nx;
+  if (i >= nx || j > G.ny) { return; }
+  let k = vface(0u, z, j * nx + i);
+  if (j == 0u) {
+    F[G.sv + k] = 0.0;
+    return;
+  }
+  let here = vec2f(f32(i) + 0.5, f32(j));
+  let vel = vel_v(z, i, j);
+  let hat = F[G.tv + k];
+  let back = trace(z, here, vel);
+  let r = spread4(G.v + z * G.vf, back.x - 0.5, back.y, nx, G.ny + 1u);
+  var out = hat;
+  if (r.z > 0.0) {
+    let again = sample_v(G.tv + z * G.vf, trace_on(z, here, vel));
+    out = clamp(hat + 0.5 * (F[G.v + k] - again), r.x, r.y);
+  }
+  F[G.sv + k] = out;
+}
+
+@compute @workgroup_size(8, 8)
+fn mac_c(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  let j = id.y;
+  let z = id.z;
+  let nx = G.nx;
+  if (i >= nx || j >= G.ny) { return; }
+  let here = vec2f(f32(i) + 0.5, f32(j) + 0.5);
+  let vel = vel_c(z, i, j);
+  let back = trace(z, here, vel);
+  let on = trace_on(z, here, vel);
+  let k = j * nx + i;
+  let zc = z * G.cells;
+  let src = array<u32, 4>(G.heat, G.fuel, G.soot, G.thin);
+  let hats = array<u32, 4>(G.t0, G.t1, G.t2, G.t3);
+  let outs = array<u32, 4>(G.s0, G.s1, G.s2, G.s3);
+  for (var f = 0u; f < 4u; f++) {
+    let hat = F[hats[f] + zc + k];
+    let r = spread4(src[f] + zc, back.x - 0.5, back.y - 0.5, nx, G.ny);
+    var out = hat;
+    if (r.z > 0.0) {
+      let again = sample_c(hats[f] + zc, on);
+      out = clamp(hat + 0.5 * (F[src[f] + zc + k] - again), r.x, r.y);
+    }
+    F[outs[f] + zc + k] = out;
+  }
 }
 
 // Heat, fuel and soot spread to the neighbouring cells of air at the thermal
@@ -210,38 +336,40 @@ fn react(@builtin(global_invocation_id) id: vec3u) {
   let air = F[G.air + zc + k];
   let puffing = F[G.puff + zc + k];
 
-  let fresh = release * DT / (1.0 + release * DT);
+  let fresh = release * G.dt / (1.0 + release * G.dt);
   f += fresh * (1.0 - f);
   s -= fresh * s;
   d += fresh * (1.0 - d);
   th += fresh * max(GAS_HEAT - th, 0.0);
-  th += min(embers * DT, 1.0) * max(GAS_HEAT - th, 0.0);
+  th += min(embers * G.dt, 1.0) * max(GAS_HEAT - th, 0.0);
 
-  let rate = BURN_RATE * DT * smoothstep2(IGNITION.x, IGNITION.y, AMBIENT + th);
+  let rate = BURN_RATE * G.dt * smoothstep2(IGNITION.x, IGNITION.y, AMBIENT + th);
   let burned = f * rate / (1.0 + rate);
   f -= burned;
   let near = min(th / FLAME_HEAT, 1.0);
   let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
   th += heated;
   let plume = th / (th + PLUME_HEAT);
-  let entrained = max(G.entrainment * speed + puffing, 0.0);
-  F[G.swell + zc + k] = air * (release + d * G.expansion * heated / (DT * (AMBIENT + th)) + entrained * plume);
+  var gust = 1.0;
+  if ((G.flags & SCREENED) != 0u) { gust = F[G.gust + i]; }
+  let entrained = max(G.entrainment * speed + puffing, 0.0) * gust;
+  F[G.swell + zc + k] = air * (release + d * G.expansion * heated / (G.dt * (AMBIENT + th)) + entrained * plume);
 
   let t = AMBIENT + th;
-  let formed = f * min(SOOT_RATE * DT * smoothstep2(SOOTING.x, SOOTING.y, t), 1.0);
+  let formed = f * min(SOOT_RATE * G.dt * smoothstep2(SOOTING.x, SOOTING.y, t), 1.0);
   f -= formed;
   s += d * formed;
-  s -= s * min(SOOT_BURN_RATE * DT * (1.0 - f) * smoothstep2(SOOT_BURNING.x, SOOT_BURNING.y, t), 1.0);
+  s -= s * min(SOOT_BURN_RATE * G.dt * (1.0 - f) * smoothstep2(SOOT_BURNING.x, SOOT_BURNING.y, t), 1.0);
 
   let glow = (t * 1e-3) * (t * 1e-3);
-  th -= RADIATION * DT * s / d * (glow * glow - 0.0081);
+  th -= RADIATION * G.dt * s / d * (glow * glow - 0.0081);
 
-  let keep = (1.0 - min(entrained * DT, 0.5)) * air;
+  let keep = (1.0 - min(entrained * G.dt, 0.5)) * air;
   F[G.heat + zc + k] = clamp(th * keep, 0.0, MAX_HEAT);
   F[G.fuel + zc + k] = clamp(f * keep, 0.0, 1.0);
   F[G.soot + zc + k] = clamp(s * keep, 0.0, 1.0);
   F[G.thin + zc + k] = 1.0 - d;
-  F[G.burn + zc + k] = air * d * burned / DT;
+  F[G.burn + zc + k] = air * d * burned / G.dt;
 }
 
 // Hot gas rises at gravity times (T - T_room) / T_room, as far as it fills the depth.
@@ -258,7 +386,7 @@ fn lift(@builtin(global_invocation_id) id: vec3u) {
   let a = F[G.heat + zc + low] * (1.0 - F[G.thin + zc + low]);
   let b = F[G.heat + zc + high] * (1.0 - F[G.thin + zc + high]);
   let k = vface(G.v, z, j * nx + i);
-  F[k] += DT * GRAVITY * 0.5 * (a + b) / AMBIENT;
+  F[k] += G.dt * GRAVITY * 0.5 * (a + b) / AMBIENT;
 }
 
 fn cell_u(z: u32, i: u32, j: u32) -> f32 {
@@ -318,7 +446,7 @@ fn finish_u(@builtin(local_invocation_id) lid: vec3u, @builtin(workgroup_id) wid
   for (var i = lid.x; i <= nx; i += 256u) {
     var u = F[row + i];
     if (i >= 1u && i < nx) {
-      u += DT * 0.5 * (confine(z, i - 1u, j).x + confine(z, i, j).x);
+      u += G.dt * 0.5 * (confine(z, i - 1u, j).x + confine(z, i, j).x);
     }
     F[row + i] = u;
     sum += u;
@@ -332,9 +460,9 @@ fn finish_u(@builtin(local_invocation_id) lid: vec3u, @builtin(workgroup_id) wid
   let mean = row_sum[0] / f32(nx + 1u);
   let height = (f32(j) + 0.5) / f32(G.ny);
   let target_speed = S.wind0 + (S.wind1 - S.wind0) * height;
-  let push = DT * WIND_PULL * (target_speed - mean);
-  let keep = 1.0 - DRAG * DT;
-  let gain = DT / G.h;
+  let push = G.dt * WIND_PULL * (target_speed - mean);
+  let keep = 1.0 - DRAG * G.dt;
+  let gain = G.dt / G.h;
   for (var i = lid.x; i <= nx; i += 256u) {
     var u = (F[row + i] + push) * keep;
     u += gain * (psi(i, j + 1u) - psi(i, j));
@@ -352,11 +480,11 @@ fn finish_v(@builtin(global_invocation_id) id: vec3u) {
   let k = vface(G.v, z, j * nx + i);
   var v = F[k];
   if (j >= 1u && j < G.ny) {
-    v += DT * 0.5 * (confine(z, i, j - 1u).y + confine(z, i, j).y);
+    v += G.dt * 0.5 * (confine(z, i, j - 1u).y + confine(z, i, j).y);
   }
-  v *= 1.0 - DRAG * DT;
+  v *= 1.0 - DRAG * G.dt;
   if (j >= 1u && j < G.ny) {
-    v -= (DT / G.h) * (psi(i + 1u, j) - psi(i, j));
+    v -= (G.dt / G.h) * (psi(i + 1u, j) - psi(i, j));
   }
   F[k] = v * F[vface(G.open_v, z, j * nx + i)];
 }
@@ -543,7 +671,7 @@ fn neck(@builtin(global_invocation_id) id: vec3u) {
   var drawn = 0.0;
   if (F[L.diag + pk] > 0.0) { drawn = -L.leak * F[L.q + pk] / G.h; }
   let th = F[G.heat + k];
-  let x = th / (th + PLUME_HEAT) * drawn * DT;
+  let x = th / (th + PLUME_HEAT) * drawn * G.dt;
   let d = 1.0 - F[G.thin + k];
   var r = select(1.0 - x, 1.0 / (1.0 + x), x > 0.0);
   r = min(r, 1.0 / d);

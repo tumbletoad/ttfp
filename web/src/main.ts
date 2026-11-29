@@ -386,14 +386,6 @@ async function start(): Promise<void> {
      * the quarter of the columns in sight where it stands tallest on average.
      */
     async flameTop(seconds: number, every = 0.1): Promise<{ mean: number; half: number; tenth: number }> {
-      const table = sootTable();
-      const lum = (t: number): number => {
-        const x = Math.min(Math.max((t * 2047) / 2600, 0), 2046);
-        const i = Math.floor(x);
-        const a = 0.2126 * table[4 * i] + 0.7152 * table[4 * i + 1] + 0.0722 * table[4 * i + 2];
-        const b = 0.2126 * table[4 * i + 4] + 0.7152 * table[4 * i + 5] + 0.0722 * table[4 * i + 6];
-        return a + (b - a) * (x - i);
-      };
       const rows: number[][] = [];
       for (let s = 0; s < seconds; s += every) {
         await hooks.run(every);
@@ -404,7 +396,7 @@ async function start(): Promise<void> {
           let top = 0;
           for (let j = ny - 1; j >= 0; j--) {
             const k = j * nx + i;
-            const light = 4 * (1 - Math.exp(-20 * f[at.soot + k])) * lum(300 + f[at.heat + k]);
+            const light = flameLight(f[at.heat + k], f[at.soot + k]);
             if (light >= 0.05) {
               top = Math.max((j + 0.5) * cell - 0.095, 0);
               break;
@@ -420,6 +412,32 @@ async function start(): Promise<void> {
       const tops = rows.flatMap((r) => axes.map((i) => r[i])).sort((a, b) => a - b);
       const reached = (share: number): number => tops[Math.floor((1 - share) * (tops.length - 1))];
       return { mean: tops.reduce((a, b) => a + b, 0) / tops.length, half: reached(0.5), tenth: reached(0.1) };
+    },
+    /** The flames' light, as the dump measures it, in rows `j0` to `j1` of the columns in sight. */
+    async lightRows(j0: number, j1: number): Promise<{ light: Float32Array; cols: number; rows: number; cell: number }> {
+      const g = fire.front;
+      const n = (j1 - j0) * g.nx;
+      const buf = device.createBuffer({ size: 8 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(g.buffer, 4 * (g.at.heat + j0 * g.nx), buf, 0, 4 * n);
+      encoder.copyBufferToBuffer(g.buffer, 4 * (g.at.soot + j0 * g.nx), buf, 4 * n, 4 * n);
+      device.queue.submit([encoder.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      const f = new Float32Array(buf.getMappedRange().slice(0));
+      buf.unmap();
+      buf.destroy();
+      const half = Math.floor((0.5 * w * (0.8 / h)) / g.h);
+      const i0 = Math.ceil(0.5 * g.nx - half);
+      const cols = 2 * half;
+      const rows = j1 - j0;
+      const light = new Float32Array(cols * rows);
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const k = r * g.nx + i0 + c;
+          light[r * cols + c] = flameLight(f[k], f[n + k]);
+        }
+      }
+      return { light, cols, rows, cell: g.h };
     },
     grid(rows: number): void {
       fire.resize(w, h, rows);
@@ -516,6 +534,19 @@ async function start(): Promise<void> {
     },
   };
   (window as unknown as { ttfp: typeof hooks }).ttfp = hooks;
+}
+
+let lumTable: Float32Array | undefined;
+
+/** The flame's light after the dump's exposure: 1 shows as display white. */
+function flameLight(heat: number, soot: number): number {
+  lumTable ??= sootTable();
+  const t = lumTable;
+  const x = Math.min(Math.max(((300 + heat) * 2047) / 2600, 0), 2046);
+  const i = Math.floor(x);
+  const a = 0.2126 * t[4 * i] + 0.7152 * t[4 * i + 1] + 0.0722 * t[4 * i + 2];
+  const b = 0.2126 * t[4 * i + 4] + 0.7152 * t[4 * i + 5] + 0.0722 * t[4 * i + 6];
+  return 4 * (1 - Math.exp(-20 * soot)) * (a + (b - a) * (x - i));
 }
 
 declare const __DEV__: boolean;

@@ -12,6 +12,7 @@ struct Lay {
 fn scn(i: u32) -> f32 { return X[i]; }
 
 const FIRE_EDGE: f32 = 0.08;
+const WANDER: f32 = 0.05;
 const VENT_SLANT: f32 = 0.6;
 const VENT_SPACING: f32 = 0.06;
 const PATCH_SPACING: f32 = 0.12;
@@ -80,7 +81,32 @@ fn eddies(@builtin(global_invocation_id) id: vec3u) {
   let x = S.eddy_left + f32(i) * S.eddy_step;
   let fx = floor(x);
   let n = noise_at(key(3u), i32(fx), x - fx, i32(fy) - S.eddy_ti, y - fy);
-  F[G.psi + j * (G.nx + 1u) + i] = gain * n;
+  // A gust sways the air near the bed as a whole, a few tenths of a meter at a time.
+  let xm = (f32(i) - 0.5 * f32(G.nx)) * G.h;
+  let rise = min(f32(j) * G.h / 0.4, 1.0);
+  let sway = SWAY * S.gust_amp * noise_t(key(4u), xm / 0.4 + 31.0, S.gust1_i, S.gust1_f) * sin(3.14159265 * rise);
+  F[G.psi + j * (G.nx + 1u) + i] = gain * n + sway;
+}
+
+// The room air the chimney draws in through the open front is never steady: gusts of
+// a few tenths of a second to a few seconds, of every size along the bed, that come
+// and go in strength. Each column keeps how much more or less air its gas mixes in,
+// and how much more or less of the draft comes in low down.
+const SWAY: f32 = 0.015;
+const GUST_MIX: f32 = 0.6;
+const GUST_INFLOW: f32 = 0.8;
+
+@compute @workgroup_size(64)
+fn gusts(@builtin(global_invocation_id) id: vec3u) {
+  let i = id.x;
+  if (i >= G.nx) { return; }
+  let x = (f32(i) + 0.5 - 0.5 * f32(G.nx)) * G.h;
+  let g = 0.35 * noise_t(key(4u), x / 0.15, S.gust0_i, S.gust0_f)
+    + 0.45 * noise_t(key(4u), x / 0.4 + 31.0, S.gust1_i, S.gust1_f)
+    + 0.6 * noise_t(key(4u), x / 1.0 + 77.0, S.gust2_i, S.gust2_f);
+  let e = S.gust_amp * g;
+  F[G.gust + i] = exp(GUST_MIX * e);
+  F[G.gust + G.nx + i] = max(1.0 + GUST_INFLOW * e, 0.2);
 }
 
 var<workgroup> sums: array<vec4f, 64>;
@@ -105,7 +131,9 @@ fn sources(@builtin(local_invocation_id) lid: vec3u, @builtin(workgroup_id) wid:
       F[G.emb + k] = 0.0;
       continue;
     }
-    let xs = x + VENT_SLANT * (f32(j) + 0.5) * h;
+    // The patterns of the wood's gas slide slowly along the bed and stretch, so the hot
+    // spots wander over the logs and no spot replays itself.
+    let xs = x + VENT_SLANT * (f32(j) + 0.5) * h + S.wander + WANDER * noise_t(key(5u), x / 0.3, S.vent_ti, S.vent_tf);
     let patchy = noise_t(key(0u), xs / PATCH_SPACING, S.patch_ti, S.patch_tf);
     let vent = noise_t(key(1u), xs / VENT_SPACING + S.drift, S.vent_ti, S.vent_tf);
     let puff = noise_t(key(2u), xs / PUFF_SPACING, S.puff_ti, S.puff_tf);
