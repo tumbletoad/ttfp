@@ -21,7 +21,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 2j. Smouldering low end | in progress | |
 | 2k. Opening curves | not started | |
 | 2l. Settings | done | #20 |
-| 2m. Meter | done | |
+| 2m. Meter | done | #22 |
 | 3a. Look review | done | #9 |
 | 3b. Performance | not started | |
 | 3c. Terminal coverage | not started | |
