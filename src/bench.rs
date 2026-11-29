@@ -6,23 +6,25 @@ use std::io;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use ttfp::fire::{Fire, OPENING};
+use ttfp::fire::{Fire, OPENING, STEPS_PER_SECOND};
 use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use crate::controls;
 use crate::meter::{Meter, Mode};
+use crate::pace::{Pace, Rate};
 
 pub const NAMES: [&str; 3] = ["quick", "standard", "heavy"];
 
 /// The seed of every benchmark fire.
 const SEED: u64 = 1;
-/// The frame rate cap of the paced run. The other run has none.
-const CAP: u32 = 30;
-/// Seconds of fire in every frame of both runs, so a frame costs the same solver work
-/// at any frame rate: the fire of a run at 30 frames per second.
-const FRAME_SECONDS: f32 = 1.0 / 30.0;
+/// The frame rate of the paced run, which a normal run's pace sets. The other run starts
+/// each frame once the last is written.
+const PACED: Rate = Rate::Thirty;
+/// The fire's steps in every frame of both runs, so a frame costs the same solver work
+/// in each: those of a frame at 30 a second.
+const STEPS: u32 = PACED.steps();
 /// Frames sent and not measured before the measured ones. The first frame redraws
 /// every cell.
 const WARM_FRAMES: usize = 30;
@@ -76,8 +78,8 @@ pub struct Options {
     pub glyphs: Option<Glyphs>,
 }
 
-/// Runs the profile at the cap and then uncapped, gives the terminal back, and returns
-/// the report. `None` if a key or a signal stopped it first.
+/// Runs the profile at 30 frames a second and then uncapped, gives the terminal back, and
+/// returns the report. `None` if a key or a signal stopped it first.
 pub fn run(options: &Options) -> io::Result<Option<String>> {
     let terminal = match options.headless {
         true => None,
@@ -96,8 +98,8 @@ pub fn run(options: &Options) -> io::Result<Option<String>> {
         drawn: term::glyphs(),
     };
     let mut runs = Vec::new();
-    for cap in [Some(CAP), None] {
-        match measure(&mut screen, options, cap)? {
+    for rate in [Some(PACED), None] {
+        match measure(&mut screen, options, rate)? {
             Some(run) => runs.push(run),
             None => return Ok(None),
         }
@@ -177,7 +179,8 @@ impl Screen {
 
 /// One run of a profile, over its measured frames.
 struct Run {
-    cap: Option<u32>,
+    /// The frame rate, or `None` uncapped.
+    rate: Option<Rate>,
     /// The last warm-up send, where the first measured interval starts.
     before: Option<Instant>,
     frames: Vec<Sample>,
@@ -209,7 +212,7 @@ impl Sample {
 /// Burns a fresh fire through its opening, sends the warm-up frames, then measures the
 /// profile's frames. The stages and the pacing are those of a normal run. The meter's
 /// drawing counts in the render.
-fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Result<Option<Run>> {
+fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Result<Option<Run>> {
     let profile = &options.profile;
     let params = &profile.params;
     let (columns, rows) = screen.size()?;
@@ -218,25 +221,25 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
     frame.resize(columns, rows, glyphs(screen));
     let mut fire = Fire::new(SEED);
     fire.render(&mut frame);
-    for _ in 0..(OPENING / FRAME_SECONDS).ceil() as usize {
-        fire.step(FRAME_SECONDS, params);
+    for _ in 0..(OPENING * PACED.fps() as f32).ceil() as usize {
+        fire.steps(STEPS, params);
     }
     let mut encoder = Encoder::new();
     let mut meter = Meter::default();
     let mut bytes = Vec::new();
     let mut keys = Vec::new();
-    let period = cap.map_or(Duration::ZERO, |fps| Duration::from_secs(1) / fps);
     let mut frames = Vec::with_capacity(profile.frames);
     let mut resized = false;
     let mut before = None;
     let mut began = (Instant::now(), Cpu::now());
-    let mut next = Instant::now();
+    let mut pace = rate.map(|rate| Pace::new(Some(rate), Instant::now()));
 
     for n in 0..WARM_FRAMES + profile.frames {
         if n == WARM_FRAMES {
             began = (Instant::now(), Cpu::now());
         }
-        if !screen.wait(next, &mut keys)? {
+        let due = pace.as_ref().map_or_else(Instant::now, Pace::due);
+        if !screen.wait(due, &mut keys)? {
             return Ok(None);
         }
         // The size is read before the timed stages: a console call that measures the
@@ -245,8 +248,9 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
         let was = (frame.cells(), frame.glyphs());
         frame.resize(columns, rows, glyphs(screen));
         resized |= n >= WARM_FRAMES && (frame.cells(), frame.glyphs()) != was;
+        fire.lay_out(&frame);
         let start = Instant::now();
-        fire.step(FRAME_SECONDS, params);
+        fire.steps(STEPS, params);
         let stepped = Instant::now();
         fire.render(&mut frame);
         meter.draw(options.meter, stepped, &mut frame);
@@ -266,10 +270,12 @@ fn measure(screen: &mut Screen, options: &Options, cap: Option<u32>) -> io::Resu
                 bytes: bytes.len(),
             });
         }
-        next = (next + period).max(Instant::now());
+        if let Some(pace) = &mut pace {
+            pace.sent(stepped - start, Instant::now(), true);
+        }
     }
     Ok(Some(Run {
-        cap,
+        rate,
         before,
         frames,
         cpu: Cpu::now().since(began.1),
@@ -302,10 +308,10 @@ struct Sends {
     per_second: f64,
     /// p99 and max of the intervals between sends.
     interval: [f64; 2],
-    /// Mean and p99 of how far the intervals between sends stray from the cap, or from
-    /// their mean without one.
+    /// Mean and p99 of how far the intervals between sends stray from the frame period, or
+    /// from their mean uncapped.
     jitter: [f64; 2],
-    /// Slots of the cap that passed with no frame sent. None without a cap.
+    /// Frame periods that passed with no frame sent. None uncapped.
     dropped: Option<usize>,
     /// Mean and p99 of the write.
     write: [f64; 2],
@@ -348,8 +354,8 @@ fn sends(run: &Run, sent: &[Instant]) -> Sends {
     let since: Vec<Duration> = sent.iter().map(|&t| t - sent[0]).collect();
     let times: Vec<f64> = since.iter().map(|&t| ms(t)).collect();
     let intervals: Vec<f64> = times.windows(2).map(|w| w[1] - w[0]).collect();
-    let target = match run.cap {
-        Some(fps) => 1e3 / f64::from(fps),
+    let target = match run.rate {
+        Some(rate) => 1e3 / f64::from(rate.fps()),
         None => mean(&intervals),
     };
     let jitter = sorted(intervals.iter().map(|i| (i - target).abs()).collect());
@@ -359,12 +365,12 @@ fn sends(run: &Run, sent: &[Instant]) -> Sends {
         per_second: rate(sent),
         interval: [percentile(&intervals, 0.99), percentile(&intervals, 1.0)],
         jitter: [mean(&jitter), percentile(&jitter, 0.99)],
-        dropped: run.cap.map(|fps| dropped(&since, fps)),
+        dropped: run.rate.map(|rate| dropped(&since, rate.fps())),
         write: [mean(&write), percentile(&write, 0.99)],
     }
 }
 
-/// The slots of a cap of `fps` with no send, from the first send to the last, given the
+/// The slots of `fps` frames a second with no send, from the first send to the last, given the
 /// sends' times since the first. A send fills the slot nearest to it, so a send less than
 /// half a period early or late still fills its own, and one exactly half way fills the
 /// later one.
@@ -556,12 +562,14 @@ fn report(options: &Options, runs: &[Run]) -> String {
             "Frame time runs from the start of the fire step to the end of the write, or headless",
             "to the end of the encode. A send is a finished write: the terminal took the bytes,",
             "which says nothing of when it drew them. Headless sends nothing. Jitter is how far",
-            "the intervals between sends stray from the cap, or uncapped from their mean. A",
-            "dropped frame is a slot of the cap with no send. CPU is ttfp's own user and system",
+            "the intervals between sends stray from 1/30 s, or uncapped from their mean. A",
+            "dropped frame is a slot of 1/30 s with no send. CPU is ttfp's own user and system",
             "time over wall time.",
-            "Every frame steps 1/30 s of fire at any frame rate, so runs compare across machines.",
-            "A normal run steps the time since its last frame: where it falls to 15 frames per",
-            "second, each frame steps twice the fire, and the solver work, measured here.",
+            "cap30 paces its frames as a normal run at 30 frames per second does. Uncapped starts",
+            "each frame once the last is written. Every frame of both takes two steps of the",
+            "fire, 1/30 s, so runs compare across machines. A normal run takes one step a frame",
+            "at 60 frames per second, two at 30 and three at 20: at 60 its frames do half the",
+            "solver work measured here.",
             "",
         ]
         .map(String::from),
@@ -573,8 +581,8 @@ fn report(options: &Options, runs: &[Run]) -> String {
 }
 
 fn name(run: &Run) -> String {
-    match run.cap {
-        Some(fps) => format!("cap{fps}"),
+    match run.rate {
+        Some(rate) => format!("cap{}", rate.fps()),
         None => "uncapped".into(),
     }
 }
@@ -629,7 +637,8 @@ fn json(options: &Options, setup: &Setup, run: &Run, s: &Stats) -> String {
     field("draft", number(p.draft.into()));
     field("chimney", number(p.chimney.into()));
     field("sparks", number(p.sparks.into()));
-    field("fire_s_per_frame", number(FRAME_SECONDS.into()));
+    let seconds = f64::from(STEPS) / f64::from(STEPS_PER_SECOND);
+    field("fire_s_per_frame", number(seconds));
     field("frames", run.frames.len().to_string());
     field("encoded_per_second", number(s.encoded_per_second));
     field("sent_per_second", number(sent(|s| s.per_second)));
@@ -792,7 +801,7 @@ fn processor() -> Option<String> {
 mod tests {
     use super::*;
 
-    /// The sends of a run at a cap of 30, at these milliseconds.
+    /// The sends of a run at 30 frames a second, at these milliseconds.
     fn sends_at(ms: impl IntoIterator<Item = u64>) -> Sends {
         sends_after(None, ms)
     }
@@ -810,7 +819,7 @@ mod tests {
             })
             .collect();
         let run = Run {
-            cap: Some(30),
+            rate: Some(Rate::Thirty),
             before: before.map(|ms| start + Duration::from_millis(ms)),
             frames,
             cpu: Cpu {
@@ -827,7 +836,7 @@ mod tests {
         stats(&run).sends.unwrap()
     }
 
-    /// Frames that each come a little late add up to the slots of the cap they miss.
+    /// Frames that each come a little late add up to the slots they miss.
     #[test]
     fn late_frames_are_dropped_frames() {
         let steady = sends_at((0..31).map(|n| n * 100 / 3));
@@ -838,7 +847,7 @@ mod tests {
             steady.per_second
         );
         let slow = sends_at((0..31).map(|n| n * 40));
-        assert_eq!(slow.dropped, Some(6), "30 frames over 1.2 s at a cap of 30");
+        assert_eq!(slow.dropped, Some(6), "30 frames over 1.2 s at 30 a second");
         assert!((slow.per_second - 25.0).abs() < 0.01, "{}", slow.per_second);
         let gap = sends_at((0..31).map(|n| n * 100 / 3 + 100 * (n / 20)));
         assert_eq!(gap.dropped, Some(3), "one gap of 0.1 s");

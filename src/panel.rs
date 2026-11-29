@@ -9,12 +9,20 @@ use ttfp::frame::{Frame, Glyphs, Rgb};
 use ttfp::term::Text;
 
 use crate::meter::Mode;
+use crate::pace::Rate;
 use crate::settings::{
-    self, CAPS, GLYPHS, Knob, Setting, Settings, glyphs_name, percents, rate, tenths,
+    self, FPS, GLYPHS, Knob, Setting, Settings, fps_name, glyphs_name, percents, tenths,
 };
 
 /// A line of text, one colored character per cell.
 pub type Line = Vec<(char, Rgb)>;
+
+/// What the picture is drawn with, which a setting on auto shows half lit.
+#[derive(Clone, Copy, Debug)]
+pub struct Drawn {
+    pub glyphs: Glyphs,
+    pub rate: Rate,
+}
 
 pub const INK: Rgb = [255, 240, 220];
 const SOFT: Rgb = [205, 186, 166];
@@ -95,8 +103,8 @@ const LAYOUTS: [Layout; 7] = [
 
 /// Draws the panel for `settings` with the `chosen` row marked, at `alpha`: lays its
 /// bricks into `frame` and returns its text. `note` follows the meter: what its power
-/// covers, or why it shows dashes. The panel takes the roomiest layout that leaves a third
-/// of the window's rows to the fire, with the note beside the meter or under it if any
+/// covers, or why it shows dashes. Frames come at `rate`. The panel takes the roomiest
+/// layout that leaves a third of the window's rows to the fire, with the note beside the meter or under it if any
 /// layout has room for it. A window too small for any shows the chosen row alone, or
 /// nothing.
 pub fn panel(
@@ -105,9 +113,13 @@ pub fn panel(
     chosen: Setting,
     alpha: f32,
     note: Option<&str>,
+    rate: Rate,
 ) -> Option<Text> {
     let (columns, rows) = frame.cells();
-    let drawn = frame.glyphs();
+    let drawn = Drawn {
+        glyphs: frame.glyphs(),
+        rate,
+    };
     let with = LAYOUTS.iter().flat_map(|layout| {
         let places = note.map(|note| [Note::Beside(note), Note::Below(note)]);
         places.into_iter().flatten().map(move |note| (layout, note))
@@ -159,8 +171,8 @@ enum Note<'a> {
 const VALUES: usize = 13;
 
 impl Layout {
-    /// The lines inside the opening, padded to one width. The picture is drawn in
-    /// `drawn`. With `back` the glyphs say to take the half block where sextants come out
+    /// The lines inside the opening, padded to one width. The picture is `drawn`
+    /// so. With `back` the glyphs say to take the half block where sextants come out
     /// garbled, as they may in a terminal that auto does not know.
     fn lines(
         &self,
@@ -168,7 +180,7 @@ impl Layout {
         chosen: Setting,
         note: Note,
         back: bool,
-        drawn: Glyphs,
+        drawn: Drawn,
     ) -> Vec<Line> {
         let mut body = Vec::new();
         for (i, &setting) in ROWS.iter().enumerate() {
@@ -228,10 +240,10 @@ impl Layout {
 
 /// A setting's name and value: for a knob a bar of ten segments and the number, for the
 /// intensity in percent with the wood's gas in litres a second per meter of bed, for the
-/// frame rate the caps, for the glyphs the choices and for the meter its modes, with the
-/// one in use lit. With the glyphs on auto, the glyphs auto chose, which the picture is
-/// `drawn` in, are half lit. The name is in `label`.
-pub fn row(setting: Setting, settings: &Settings, label: Rgb, drawn: Glyphs) -> Line {
+/// frame rate, the glyphs and the meter their choices, with the one in use lit. With the
+/// frame rate or the glyphs on auto, what auto chose, which the picture is `drawn` with,
+/// is half lit. The name is in `label`.
+pub fn row(setting: Setting, settings: &Settings, label: Rgb, drawn: Drawn) -> Line {
     let mut line = Line::new();
     push(&mut line, &format!("{:<9}  ", setting.name()), label);
     match setting {
@@ -254,32 +266,15 @@ pub fn row(setting: Setting, settings: &Settings, label: Rgb, drawn: Glyphs) -> 
             };
             push(&mut line, &format!("  {number}"), INK);
         }
-        Setting::Fps => {
-            let mut caps = CAPS.to_vec();
-            if !caps.contains(&settings.fps) {
-                let at = caps.partition_point(|&c| rate(c) < rate(settings.fps));
-                caps.insert(at, settings.fps);
-            }
-            for (i, cap) in caps.iter().enumerate() {
-                push(&mut line, if i > 0 { "  " } else { "" }, DIM);
-                let ink = if *cap == settings.fps { INK } else { DIM };
-                push(
-                    &mut line,
-                    &cap.map_or("none".into(), |n| n.to_string()),
-                    ink,
-                );
-            }
-        }
+        Setting::Fps => choices(&mut line, &FPS, settings.fps, drawn.rate, fps_name),
         Setting::Glyphs => {
-            for (i, choice) in GLYPHS.into_iter().enumerate() {
-                push(&mut line, if i > 0 { "  " } else { "" }, DIM);
-                let ink = match (choice == settings.glyphs, settings.glyphs) {
-                    (true, _) => INK,
-                    (false, None) if choice == Some(drawn) => SOFT,
-                    _ => DIM,
-                };
-                push(&mut line, glyphs_name(choice), ink);
-            }
+            choices(
+                &mut line,
+                &GLYPHS,
+                settings.glyphs,
+                drawn.glyphs,
+                glyphs_name,
+            );
         }
         Setting::Meter => {
             for (i, mode) in Mode::ALL.into_iter().enumerate() {
@@ -290,6 +285,26 @@ pub fn row(setting: Setting, settings: &Settings, label: Rgb, drawn: Glyphs) -> 
         }
     }
     line
+}
+
+/// Pushes the `choices` of a setting, the one `chosen` lit. On auto, which is `None`,
+/// the one auto `picked` is half lit.
+fn choices<T: Copy + PartialEq>(
+    line: &mut Line,
+    choices: &[Option<T>],
+    chosen: Option<T>,
+    picked: T,
+    name: fn(Option<T>) -> &'static str,
+) {
+    for (i, &choice) in choices.iter().enumerate() {
+        push(line, if i > 0 { "  " } else { "" }, DIM);
+        let ink = match (choice == chosen, chosen) {
+            (true, _) => INK,
+            (false, None) if choice == Some(picked) => SOFT,
+            _ => DIM,
+        };
+        push(line, name(choice), ink);
+    }
 }
 
 /// Litres a second: in tenths below 10, where the wood smoulders or barely flames, and in
@@ -536,7 +551,8 @@ mod tests {
     ) -> Option<(Text, Vec<(usize, usize)>)> {
         let before = picture(columns, rows, glyphs);
         let mut frame = before.clone();
-        let text = panel(&mut frame, &Settings::default(), ROWS[0], 1.0, note);
+        let defaults = Settings::default();
+        let text = panel(&mut frame, &defaults, ROWS[0], 1.0, note, Rate::Sixty);
         let (w, h) = glyphs.cell();
         let width = frame.width().max(1);
         let changed: Vec<_> = (0..frame.pixels().len())
@@ -612,28 +628,24 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_cap_from_a_flag_shows_in_order_among_the_caps() {
-        let settings = Settings {
-            fps: Some(45),
-            ..Settings::default()
+    /// The ink of `word` in the row of `setting`, for a picture drawn in sextants at 30
+    /// frames a second.
+    fn ink(setting: Setting, settings: &Settings, word: &str) -> Rgb {
+        let drawn = Drawn {
+            glyphs: Glyphs::Sextant,
+            rate: Rate::Thirty,
         };
-        let line: String = row(Setting::Fps, &settings, INK, Glyphs::Half)
-            .iter()
-            .map(|&(c, _)| c)
-            .collect();
-        assert!(line.ends_with("30  45  60  120  none"), "{line}");
+        let line = row(setting, settings, INK, drawn);
+        let text: String = line.iter().map(|&(c, _)| c).collect();
+        let at = text.find(&format!(" {word}")).expect(word) + 1;
+        line[text[..at].chars().count()].1
     }
 
     /// The glyphs row lights the choice, and on auto also, more softly, the glyphs auto
     /// chose.
     #[test]
     fn the_glyphs_row_shows_what_auto_chose() {
-        let ink = |settings: &Settings, word: &str| {
-            let line = row(Setting::Glyphs, settings, INK, Glyphs::Sextant);
-            let text: String = line.iter().map(|&(c, _)| c).collect();
-            line[text.find(word).unwrap()].1
-        };
+        let ink = |settings, word| ink(Setting::Glyphs, settings, word);
         let auto = Settings::default();
         assert_eq!(ink(&auto, "auto"), INK);
         assert_eq!(ink(&auto, "sextant"), SOFT);
@@ -643,6 +655,23 @@ mod tests {
         };
         assert_eq!(ink(&half, "half"), INK);
         assert_eq!(ink(&half, "sextant"), DIM);
+    }
+
+    /// The frame rate row lights the choice, and on auto also, more softly, the rate auto
+    /// chose.
+    #[test]
+    fn the_frame_rate_row_shows_what_auto_chose() {
+        let ink = |settings, word| ink(Setting::Fps, settings, word);
+        let auto = Settings::default();
+        assert_eq!(ink(&auto, "auto"), INK);
+        assert_eq!(ink(&auto, "30"), SOFT);
+        assert_eq!(ink(&auto, "60"), DIM);
+        let twenty = Settings {
+            fps: Some(Rate::Twenty),
+            ..Settings::default()
+        };
+        assert_eq!(ink(&twenty, "20"), INK);
+        assert_eq!(ink(&twenty, "30"), DIM);
     }
 
     /// Common windows show every setting, the keys, and the way back to the half block
@@ -676,15 +705,14 @@ mod tests {
     /// half segment.
     #[test]
     fn the_intensity_shows_its_percent_and_its_gas() {
+        let drawn = Drawn {
+            glyphs: Glyphs::Half,
+            rate: Rate::Thirty,
+        };
         let shows = |intensity| {
-            let settings = Settings {
-                params: ttfp::params::Params {
-                    intensity,
-                    ..Settings::default().params
-                },
-                ..Settings::default()
-            };
-            let line = row(Setting::Knob(Knob::Intensity), &settings, INK, Glyphs::Half);
+            let mut settings = Settings::default();
+            settings.params.intensity = intensity;
+            let line = row(Setting::Knob(Knob::Intensity), &settings, INK, drawn);
             line.iter().map(|&(c, _)| c).collect::<String>()
         };
         for (intensity, bar, value) in [

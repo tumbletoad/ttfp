@@ -21,7 +21,8 @@ Options:
   --draft X      how restless the air is, 0 to 1 (default 0.3)
   --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
   --sparks X     how many sparks fly, 0 to 1 (default 0.4)
-  --fps N        the most frames per second, 1 to 240, or none (default 30)
+  --fps F        auto, 60, 30 or 20 (default auto): frames per second; auto
+                 takes 60, and 30 or 20 while the machine cannot keep up
   --glyphs G     auto, half or sextant (default auto): what each cell of the
                  window draws, 6 pixels with sextants or 2 with half blocks;
                  auto takes sextants unless the terminal is known not to draw
@@ -168,6 +169,7 @@ fn number<T: FromStr>(arg: &str, value: &str) -> Result<T, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pace::Rate;
     use ttfp::frame::Glyphs;
     use ttfp::params::Params;
 
@@ -214,7 +216,7 @@ mod tests {
                 draft: 0.1,
                 ..kept.params
             },
-            fps: Some(60),
+            fps: Some(Rate::Sixty),
             glyphs: Some(Glyphs::Half),
             meter: Mode::Power,
         };
@@ -259,7 +261,7 @@ mod tests {
     fn accepts_flags() {
         let want = Options {
             settings: Settings {
-                fps: Some(60),
+                fps: Some(Rate::Sixty),
                 ..Settings::default()
             },
             seed: Some(18446744073709551615),
@@ -274,10 +276,23 @@ mod tests {
             "5",
         ]);
         assert_eq!(got, Ok(Command::Run(want)));
-        assert_eq!(parse_str(&["--fps", "1"]).map(|_| ()), Ok(()));
-        assert_eq!(parse_str(&["--fps", "240"]).map(|_| ()), Ok(()));
-        let uncapped = parse_str(&["--fps", "none"]);
-        assert!(matches!(uncapped, Ok(Command::Run(o)) if o.settings.fps.is_none()));
+    }
+
+    /// The frame rate takes auto and its three rates, and the flags of earlier versions
+    /// for no cap and for 120 frames a second.
+    #[test]
+    fn the_fps_flag_takes_auto_and_the_three_rates() {
+        let fps = |args: &[&str]| match parse_str(args) {
+            Ok(Command::Run(options)) => options.settings.fps,
+            other => panic!("{args:?} gave {other:?}"),
+        };
+        assert_eq!(fps(&[]), None, "auto by default");
+        assert_eq!(fps(&["--fps", "auto"]), None);
+        assert_eq!(fps(&["--fps", "60"]), Some(Rate::Sixty));
+        assert_eq!(fps(&["--fps", "30"]), Some(Rate::Thirty));
+        assert_eq!(fps(&["--fps", "20"]), Some(Rate::Twenty));
+        assert_eq!(fps(&["--fps", "none"]), None);
+        assert_eq!(fps(&["--fps", "120"]), Some(Rate::Sixty));
     }
 
     #[test]
@@ -419,9 +434,11 @@ mod tests {
         for args in [
             &["--fps"][..],
             &["--fps", "0"],
+            &["--fps", "45"],
             &["--fps", "241"],
             &["--fps", "fast"],
             &["--fps", "None"],
+            &["--fps", "Auto"],
             &["--seed", "-1"],
             &["--frames", "1.5"],
             &["--frames", "0"],

@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use ttfp::frame::Frame;
 use ttfp::term::{Key, Text};
 
-use crate::panel;
+use crate::pace::Rate;
+use crate::panel::{self, Drawn};
 use crate::settings::{Knob, Setting, Settings};
 
 const HINT: Duration = Duration::from_secs(2);
@@ -174,15 +175,26 @@ impl Controls {
 
     /// The text to lay over the window at `now`, if any. The panel also lays its bricks
     /// into `frame`, the picture under it, and shows `note`, if given, after the meter.
-    pub fn overlay(&mut self, now: Instant, frame: &mut Frame, note: Option<&str>) -> Option<Text> {
+    /// Frames come at `rate`.
+    pub fn overlay(
+        &mut self,
+        now: Instant,
+        frame: &mut Frame,
+        note: Option<&str>,
+        rate: Rate,
+    ) -> Option<Text> {
         let (columns, rows) = frame.cells();
+        let drawn = Drawn {
+            glyphs: frame.glyphs(),
+            rate,
+        };
         let text = match &self.showing {
             Showing::Nothing => None,
             Showing::Hint { since, settings } => {
                 let alpha = fade(*since, now, HINT, HINT_FADE);
                 let lines = settings
                     .iter()
-                    .map(|&s| panel::row(s, &self.settings, panel::INK, frame.glyphs()))
+                    .map(|&s| panel::row(s, &self.settings, panel::INK, drawn))
                     .collect();
                 (alpha > 0.0)
                     .then(|| panel::hint(lines, columns, rows, alpha))
@@ -191,7 +203,7 @@ impl Controls {
             Showing::Panel { open, .. } => {
                 let alpha = self.panel_alpha(now);
                 (*open || alpha > 0.0)
-                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha, note))
+                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha, note, rate))
                     .flatten()
             }
         };
@@ -262,7 +274,7 @@ mod tests {
         rows: usize,
     ) -> Option<(String, f32)> {
         let mut frame = Frame::new(columns, 2 * rows);
-        let text = controls.overlay(now, &mut frame, None)?;
+        let text = controls.overlay(now, &mut frame, None, Rate::Sixty)?;
         let lines: Vec<String> = text
             .lines
             .iter()
@@ -342,7 +354,7 @@ mod tests {
                 spread: 0.4,
                 ..Params::default()
             },
-            fps: Some(60),
+            fps: Some(Rate::Sixty),
             ..Settings::default()
         };
         let mut controls = Controls::new(start, 1);
@@ -353,7 +365,7 @@ mod tests {
             assert!(!seeds.contains(&controls.seed), "a seed came back");
             seeds.push(controls.seed);
             let p = controls.settings.params;
-            assert_eq!((p.spread, controls.settings.fps), (0.4, Some(60)));
+            assert_eq!((p.spread, controls.settings.fps), (0.4, Some(Rate::Sixty)));
             assert!(
                 (0.2..=0.8).contains(&p.intensity),
                 "intensity {}",
@@ -453,7 +465,7 @@ mod tests {
                 ("draft", "0.3"),
                 ("chimney", "0.8"),
                 ("sparks", "0.4"),
-                ("fps", "30  60  120  none"),
+                ("fps", "auto  60  30  20"),
             ] {
                 assert!(
                     line(&panel, setting).contains(value),
@@ -529,7 +541,7 @@ mod tests {
         assert_eq!(chosen(&mut controls), "fps");
         let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
         assert_eq!(pressed, [Press::Changed(Setting::Fps); 2]);
-        assert_eq!(controls.settings.fps, Some(120));
+        assert_eq!(controls.settings.fps, Some(Rate::Thirty));
         press(&mut controls, &[Key::Down, Key::Down, Key::Down], t);
         assert_eq!(
             chosen(&mut controls),
@@ -656,7 +668,7 @@ mod tests {
     fn a_key_at_the_end_of_a_range_reports_no_change() {
         let t = Instant::now();
         let start = Settings {
-            fps: None,
+            fps: Some(Rate::Twenty),
             ..Settings::default()
         };
         let mut controls = Controls::new(start, 1);
@@ -676,11 +688,7 @@ mod tests {
             t,
         );
         text(&mut controls, t).expect("the panel shows");
-        assert_eq!(
-            press(&mut controls, &[Key::Right], t),
-            [],
-            "no cap is the top"
-        );
+        assert_eq!(press(&mut controls, &[Key::Right], t), [], "20 is the end");
         assert_eq!(
             press(&mut controls, &[Key::Left], t),
             [Press::Changed(Setting::Fps)]

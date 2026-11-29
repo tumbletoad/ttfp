@@ -17,7 +17,7 @@ use super::spectrum::MAX_TEMP;
 use std::ops::Range;
 
 /// Seconds per internal step. Fixed, so the fire does not depend on the frame rate.
-pub(crate) const DT: f32 = 1.0 / 60.0;
+pub(crate) const DT: f32 = 1.0 / super::STEPS_PER_SECOND as f32;
 /// Temperature of the room, kelvin.
 pub(crate) const AMBIENT: f32 = 300.0;
 /// Temperature rise the fields may reach, so the light table covers every value.
