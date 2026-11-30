@@ -40,6 +40,10 @@ export interface VolumeOptions {
   exposed: number;
   /** The fastest the wood's gas pushes the air out of its layer, m/s. */
   exit: number;
+  /** How high the open front lets the room's air in at the room's pressure, meters; above it the chimney's draw sets the inflow. */
+  low: number;
+  /** Whether the sides are open to the room. */
+  sides: boolean;
   /** Solver steps per step of the fire. */
   substeps: number;
   /** Each stage of the step in a pass of its own, for timing. */
@@ -58,6 +62,8 @@ export const VOLUME_DEFAULTS: VolumeOptions = {
   layer: 0.03,
   exposed: 0.1,
   exit: 0.5,
+  low: 0.25,
+  sides: false,
   substeps: 1,
   profile: false,
 };
@@ -79,6 +85,8 @@ export function volumeOptions(query: URLSearchParams): VolumeOptions | undefined
     layer: num('layer', d.layer),
     exposed: num('exposed', d.exposed),
     exit: num('exit', d.exit),
+    low: num('low', d.low),
+    sides: query.has('sides') ? num('sides', 0) > 0 : d.sides,
     substeps: Math.max(1, Math.round(num('vsub', d.substeps))),
     profile: query.has('profile'),
   };
@@ -90,13 +98,13 @@ const BACK = -0.2;
 const LEVELS = 5;
 const STEP = 2 ** (LEVELS - 1);
 const COARSE_SWEEPS = 40;
-const VOL_WORDS = 44;
+const VOL_WORDS = 48;
 const VOL_FIELDS = [
   'nx', 'ny', 'nz', 'cells', 'h', 'x0', 'z0', 'dt', 'h2', 'nx2', 'ny2', 'rate', 'throat0', 'throat1', 'inflow', 'layer',
   'conf', 'swell', 'parts', 'sums', 'groups', 'scale', 'flags', 'stop', 'level', 'lnx', 'lny', 'lnz', 'q', 'b', 'w',
-  'sweeps', 'cnx', 'cny', 'cnz', 'cq', 'cb', 'cw', 'absorb', 'march', 'entrain', 'exposed', 'exit', '_c',
+  'sweeps', 'cnx', 'cny', 'cnz', 'cq', 'cb', 'cw', 'absorb', 'march', 'entrain', 'exposed', 'exit', 'low', 'sides', '_d', '_e', '_f',
 ] as const;
-const VOL_FLOATS = new Set(['h', 'x0', 'z0', 'dt', 'h2', 'rate', 'inflow', 'layer', 'conf', 'absorb', 'march', 'entrain', 'exposed', 'exit']);
+const VOL_FLOATS = new Set(['h', 'x0', 'z0', 'dt', 'h2', 'rate', 'inflow', 'layer', 'conf', 'absorb', 'march', 'entrain', 'exposed', 'exit', 'low', 'sides']);
 
 type Role = 'vel' | 'scal' | 'a' | 'b' | 'geo' | 'o_vel' | 'o_scal' | 'o_a';
 const SLOTS: Role[] = ['vel', 'scal', 'a', 'b', 'geo', 'o_vel', 'o_scal', 'o_a'];
@@ -177,7 +185,7 @@ export class Volume {
       nx: this.nx, ny: this.ny, nz: this.nz, cells: this.cells, h: this.h, x0: this.x0, z0: BACK, dt: DT / o.substeps,
       h2: front.h, nx2: front.nx, ny2: front.ny, rate: (o.diffusivity * DT) / (o.substeps * this.h * this.h),
       conf: o.conf, swell, sums, groups, scale, flags, stop, sweeps: COARSE_SWEEPS,
-      absorb: o.absorb, march: o.march, entrain: o.entrain, layer: o.layer, exposed: o.exposed, exit: o.exit,
+      absorb: o.absorb, march: o.march, entrain: o.entrain, layer: o.layer, exposed: o.exposed, exit: o.exit, low: o.low, sides: o.sides ? 1 : 0,
     };
     for (let i = 0; i < LEVELS; i++) {
       this.uniforms.push(device.createBuffer({ size: 4 * VOL_WORDS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));

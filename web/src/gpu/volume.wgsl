@@ -390,7 +390,7 @@ fn force(@builtin(global_invocation_id) id: vec3u) {
   for (var axis = 0u; axis < 3u; axis++) {
     let f = face_texel(axis, t);
     let fc = face(axis, f);
-    if (axis == 2u && fc.outside == 1) {
+    if (axis == 2u && fc.outside == 1 && !fc.open) {
       out[axis] = select(0.0, inflow_at(fc.low), flags_at(fc.low) != 0u);
       continue;
     }
@@ -416,10 +416,12 @@ fn force(@builtin(global_invocation_id) id: vec3u) {
 
 // ---- Pressure: multigrid V-cycles with red-black Gauss-Seidel ----
 
-// Room air comes in through the open front, the lower the more, as much as the chimney
-// draws out through its throat, and stronger or weaker along the bed with the gusts, as
-// the front view's draft. The fire's own swelling leaves through the throat and the
-// open sides, where the pressure is the room's.
+// The firebox has walls at the back and the sides. Its front is open to the room's
+// pressure up to `low`, where the fire draws in the air it burns with and that air pushes
+// the flames back onto the wood. Above it room air comes in as the chimney draws, the
+// lower the more, stronger or weaker along the bed with the gusts, as the front view's
+// draft. The gas leaves through the throat. With open sides and the whole front drawn
+// in by the chimney, the gas burning at the bed's front swelled out toward the viewer.
 fn inflow_at(c: vec3i) -> f32 {
   let p = vol_center(vec3u(c));
   let i2 = u32(clamp((p.x + 0.5 * f32(G.nx) * G.h) / G.h, 0.0, f32(G.nx) - 1.0));
@@ -439,7 +441,8 @@ fn flags(@builtin(global_invocation_id) id: vec3u) {
   for (var f = 0u; f < 6u; f++) {
     var o: bool;
     if (on_edge(c, f, dims3())) {
-      o = f == 0u || f == 1u || (f == 3u && id.x >= V3.throat0 && id.x < V3.throat1);
+      o = ((f == 0u || f == 1u) && V3.sides > 0.5) || (f == 3u && id.x >= V3.throat0 && id.x < V3.throat1)
+        || (f == 5u && (f32(id.y) + 0.5) * V3.h < V3.low);
     } else {
       o = textureLoad(t_geo, c + OFFS[f], 0).x > 0.5;
     }
@@ -466,7 +469,7 @@ fn divergence(@builtin(global_invocation_id) id: vec3u) {
     let v = textureLoad(t_vel, select(c, c + AXES[axis], up), 0)[axis];
     out += select(-v, v, up);
   }
-  if (c.z == i32(V3.nz) - 1) { out += inflow_at(c); }
+  if (c.z == i32(V3.nz) - 1 && !open(bits, 5u)) { out += inflow_at(c); }
   B[V3.b + k] = out - B[V3.swell + k] * V3.h;
 }
 
@@ -623,7 +626,7 @@ fn project(@builtin(global_invocation_id) id: vec3u) {
   for (var axis = 0u; axis < 3u; axis++) {
     let f = face_texel(axis, t);
     let fc = face(axis, f);
-    if (axis == 2u && fc.outside == 1) {
+    if (axis == 2u && fc.outside == 1 && !fc.open) {
       out[axis] = textureLoad(t_vel, f, 0)[axis];
       continue;
     }

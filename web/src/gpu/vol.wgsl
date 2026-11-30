@@ -15,7 +15,8 @@ struct Vol {
   q: u32, b: u32, w: u32, sweeps: u32,
   cnx: u32, cny: u32, cnz: u32, cq: u32,
   cb: u32, cw: u32, absorb: f32, march: f32,
-  entrain: f32, exposed: f32, exit: f32, _c: f32,
+  entrain: f32, exposed: f32, exit: f32, low: f32,
+  sides: f32, _d: f32, _e: f32, _f: f32,
 }
 
 @group(1) @binding(0) var<uniform> V3: Vol;
