@@ -77,7 +77,9 @@ fn main() -> ExitCode {
 /// hand is kept in `file`.
 fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let seed = options.seed.unwrap_or_else(controls::random);
-    let mut controls = Controls::new(options.settings, seed);
+    let mut settings = options.settings;
+    controls::start(&mut settings.params, seed, &options.set);
+    let mut controls = Controls::new(settings, seed);
     let mut terminal = Terminal::enter()?;
     let drawn = term::glyphs();
     let mut fire = Fire::new(seed);
@@ -319,9 +321,8 @@ mod tests {
     }
 
     /// A change to the frame rate, the glyphs or the meter goes into the settings file,
-    /// and the next run starts from it. The fire's knobs start from their defaults every
-    /// run, whatever the panel, the keys, the wheel or `r` set, and a flag sets its value
-    /// for its own run only.
+    /// and the next run starts from it. The fire's knobs are not kept, whatever the panel,
+    /// the keys, the wheel or `r` set, and a flag sets its value for its own run only.
     #[test]
     fn the_settings_are_kept_for_the_next_run_but_the_knobs_and_flags_are_not() {
         let scratch = settings::Scratch::new("run");

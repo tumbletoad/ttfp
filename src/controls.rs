@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 use ttfp::frame::Frame;
+use ttfp::params::Params;
 use ttfp::term::{Key, Text};
 
 use crate::pace::Rate;
@@ -18,15 +19,24 @@ const HINT_FADE: Duration = Duration::from_millis(500);
 const OPEN: Duration = Duration::from_millis(200);
 const CLOSE: Duration = Duration::from_millis(600);
 
-/// The knobs a fresh fire draws anew, each from the steps it may take, see
-/// [`Knob::steps`]: intensity from 20% to 80%, so that a fresh fire neither smoulders
-/// nor roars, and the others over their whole range. Spread keeps its value: a fresh
-/// fire is as wide as the viewer chose.
+/// The knobs every start draws from its seed, each from the steps it may take, see
+/// [`Knob::steps`]: tenths from 0.2 to 0.8, so that no fire starts in a still room, under
+/// a closed flue or without sparks, nor at their wild ends. Intensity starts at its
+/// default 60% and spread at the full width.
+const START: &[(Knob, RangeInclusive<u8>)] = &[
+    (Knob::Draft, 2..=8),
+    (Knob::Chimney, 2..=8),
+    (Knob::Sparks, 2..=8),
+];
+
+/// The knobs a fresh fire draws anew: those of a start, and intensity from 20% to 80%, so
+/// that a fresh fire neither smoulders nor roars. Spread keeps its value: a fresh fire is
+/// as wide as the viewer chose.
 const FRESH: &[(Knob, RangeInclusive<u8>)] = &[
     (Knob::Intensity, 20..=80),
-    (Knob::Draft, 0..=10),
-    (Knob::Chimney, 0..=10),
-    (Knob::Sparks, 0..=10),
+    (Knob::Draft, 2..=8),
+    (Knob::Chimney, 2..=8),
+    (Knob::Sparks, 2..=8),
 ];
 
 /// The mouse wheel moves the intensity onto the next of this many steps over its range:
@@ -142,11 +152,7 @@ impl Controls {
     /// Draws a new seed and new values for the knobs in `FRESH`.
     fn relight(&mut self) {
         self.seed = random();
-        for (knob, steps) in FRESH.iter().cloned() {
-            let (low, high) = steps.into_inner();
-            let drawn = low + (random() % u64::from(high - low + 1)) as u8;
-            *knob.value_mut(&mut self.settings.params) = f32::from(drawn) / knob.steps();
-        }
+        draw(&mut self.settings.params, FRESH, random);
     }
 
     /// Shows the values of `settings` for a while, unless the panel is open and shows
@@ -238,6 +244,37 @@ fn quick(key: Key) -> Option<(Knob, bool)> {
     })
 }
 
+/// Draws the knobs in `START` into `params` from `seed`, all but those in `set`, which keep
+/// their value. The same seed draws the same knobs, whichever are set, so `--seed` repeats
+/// a run.
+pub fn start(params: &mut Params, seed: u64, set: &[Knob]) {
+    let given = *params;
+    // Apart from the fire's own generator, which starts from the same seed.
+    let mut state = seed ^ 0x5DEE_CE66_D1CE_5EED;
+    draw(params, START, || splitmix(&mut state));
+    for &knob in set {
+        *knob.value_mut(params) = knob.value(&given);
+    }
+}
+
+/// Sets each knob in `knobs` to one of its steps in the range beside it, taken by `next`.
+fn draw(params: &mut Params, knobs: &[(Knob, RangeInclusive<u8>)], mut next: impl FnMut() -> u64) {
+    for (knob, steps) in knobs.iter().cloned() {
+        let (low, high) = steps.into_inner();
+        let drawn = low + (next() % u64::from(high - low + 1)) as u8;
+        *knob.value_mut(params) = f32::from(drawn) / knob.steps();
+    }
+}
+
+/// The next number of the SplitMix64 sequence at `state`.
+fn splitmix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let z = *state;
+    let z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 /// A number from the operating system's randomness, new at every call.
 pub fn random() -> u64 {
     RandomState::new().hash_one(Instant::now())
@@ -255,7 +292,6 @@ mod tests {
     use super::*;
     use crate::meter::Mode;
     use ttfp::frame::Glyphs;
-    use ttfp::params::Params;
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -344,7 +380,7 @@ mod tests {
     }
 
     /// `r` draws a new seed and new values for every knob but the spread: intensity in
-    /// whole percents from 20% to 80%, and the others in tenths over their whole range.
+    /// whole percents from 20% to 80%, and the others in tenths from 0.2 to 0.8.
     /// They last one run, so they are not changes to keep.
     #[test]
     fn relight_draws_a_new_seed_and_settings_but_keeps_the_spread() {
@@ -378,7 +414,7 @@ mod tests {
                 ("chimney", p.chimney),
                 ("sparks", p.sparks),
             ] {
-                assert!((0.0..=1.0).contains(&value), "{name} {value}");
+                assert!((0.2..=0.8).contains(&value), "{name} {value}");
                 assert_eq!((value * 10.0).round() / 10.0, value, "{name} {value}");
             }
             drawn.push(p);
@@ -390,9 +426,39 @@ mod tests {
         seen.sort();
         seen.dedup();
         assert!(seen.len() > 50, "{} of the 61 percents came up", seen.len());
-        assert!(any(|p| p.draft == 0.0) && any(|p| p.draft == 1.0));
-        assert!(any(|p| p.chimney == 0.0) && any(|p| p.chimney == 1.0));
-        assert!(any(|p| p.sparks == 0.0) && any(|p| p.sparks == 1.0));
+        assert!(any(|p| p.draft == 0.2) && any(|p| p.draft == 0.8));
+        assert!(any(|p| p.chimney == 0.2) && any(|p| p.chimney == 0.8));
+        assert!(any(|p| p.sparks == 0.2) && any(|p| p.sparks == 0.8));
+    }
+
+    /// A start draws draft, chimney and sparks in tenths from 0.2 to 0.8, the same for the
+    /// same seed, and leaves the intensity and the spread. A knob a flag set keeps its
+    /// value, and the others draw as they would without the flag.
+    #[test]
+    fn a_start_draws_its_knobs_from_the_seed() {
+        let started = |seed, set: &[Knob]| {
+            let mut params = Params {
+                draft: 0.05,
+                ..Params::default()
+            };
+            start(&mut params, seed, set);
+            params
+        };
+        let drawn: Vec<Params> = (0..500).map(|seed| started(seed, &[])).collect();
+        for (seed, p) in drawn.iter().enumerate() {
+            assert_eq!(*p, started(seed as u64, &[]), "seed {seed} drew anew");
+            assert_eq!((p.intensity, p.spread), (0.6, 1.0));
+            for value in [p.draft, p.chimney, p.sparks] {
+                assert!((0.2..=0.8).contains(&value), "seed {seed}: {p:?}");
+                assert_eq!((value * 10.0).round() / 10.0, value, "seed {seed}: {p:?}");
+            }
+            let set = started(seed as u64, &[Knob::Draft]);
+            assert_eq!(set, Params { draft: 0.05, ..*p }, "seed {seed}");
+        }
+        let any = |f: fn(&Params) -> bool| drawn.iter().any(f);
+        assert!(any(|p| p.draft == 0.2) && any(|p| p.draft == 0.8));
+        assert!(any(|p| p.chimney == 0.2) && any(|p| p.chimney == 0.8));
+        assert!(any(|p| p.sparks == 0.2) && any(|p| p.sparks == 0.8));
     }
 
     #[test]
