@@ -25,8 +25,7 @@ const gpuOf =
     fixed + ms * (cells * (LEVELS[l].rows / 384) ** 2 + (1 - cells) * LEVELS[l].scale ** 2);
 
 interface Run {
-  gpu: (level: number, window: number) => number;
-  period?: (window: number) => number;
+  gpu: (level: number, window: number) => number | undefined;
   budget?: number;
   start?: number;
   timed?: boolean;
@@ -40,7 +39,7 @@ function run(o: Run): number[] {
   const levels: number[] = [];
   for (let i = 0; i < (o.windows ?? 600); i++) {
     const gpu = o.timed === false ? undefined : o.gpu(level, i);
-    level = g.judge(level, gpu, o.period?.(i) ?? CAPPED, o.budget);
+    level = g.judge(level, gpu, o.budget);
     levels.push(level);
   }
   return levels;
@@ -106,23 +105,30 @@ test('without the GPU timed it holds the level', () => {
   }
 });
 
-test('uncapped, the display period sets the target: 50 Hz and 144 Hz', () => {
-  // 13 ms fits 70% of 20 ms but not of 16.7 ms.
-  const gpu = gpuOf(13);
-  assert.ok(run({ gpu, period: () => 20 }).every((l) => l === 0));
-  assert.ok(run({ gpu, windows: 60 }).some((l) => l > 0));
-  // At 144 Hz, 70% of the period is 4.9 ms: 4 ms holds, 6 ms steps down and settles.
-  const p144 = (): number => 1000 / 144;
-  assert.ok(run({ gpu: gpuOf(4), period: p144 }).every((l) => l === 0));
-  const slow = gpuOf(6);
-  const levels = run({ gpu: slow, period: p144, windows: 120 });
-  const end = levels[levels.length - 1];
-  assert.ok(end > 0 && slow(end) <= 0.7 * p144(), levels.join(' '));
-  assert.ok(levels.slice(30).every((l) => l === end), levels.join(' '));
+test('windows without a time, or with none at all, break a run and teach nothing', () => {
+  // Two windows over the target with a gap between them are not two in a row.
+  const gappy = run({ gpu: (l, i) => (i % 2 ? undefined : 20), windows: 60 });
+  assert.ok(gappy.every((l) => l === 0), gappy.join(' '));
+  // Zero and non-finite windows are no times: the climb back from level 3 still comes.
+  const odd = [0, Number.NaN, Infinity];
+  const fast = gpuOf(4);
+  const levels = run({ gpu: (l, i) => (i < 30 ? odd[i % 3] : fast(l)), start: 3, windows: 200 });
+  assert.equal(levels[levels.length - 1], 0, levels.join(' '));
 });
 
-test('a period that has not held steady changes nothing', () => {
-  const levels = run({ gpu: gpuOf(6), period: (i) => (i < 30 && i % 2 ? CAPPED : 1000 / 144), windows: 60 });
-  assert.ok(levels.slice(0, 30).every((l) => l === 0), levels.join(' '));
-  assert.ok(levels.slice(30).some((l) => l > 0), levels.join(' '));
+test('a change made by hand is not taken for a failed step up', () => {
+  const g = new Governor(LEVELS, 0);
+  const fast = gpuOf(4);
+  // Auto steps up from 3 to 2.
+  let level = 3;
+  for (let i = 0; i < 20 && level === 3; i++) level = g.judge(level, fast(level));
+  assert.equal(level, 2);
+  // The quality is chosen by hand, then Auto again, at level 0 on a heavy scene.
+  g.reset();
+  level = 0;
+  for (let i = 0; i < 4; i++) level = g.judge(level, 27);
+  assert.equal(level, 1);
+  // The scene lightens: Auto climbs back to 0, as its ratios were left alone.
+  for (let i = 0; i < 60; i++) level = g.judge(level, fast(level) / 2);
+  assert.equal(level, 0);
 });

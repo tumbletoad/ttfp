@@ -12,8 +12,12 @@ const WAIT = 5;
 const FAILED = 10;
 /** The most windows a run of failed steps up makes the next one wait. */
 const LONGEST_WAIT = 300;
-/** Windows the frame's period must hold, within 5%, before it is trusted. */
-const STEADY = 3;
+/**
+ * The frame's period the target is a share of: 60 Hz, capped or not. A display's own
+ * period cannot be told from frames the GPU made it miss, so "as the display" draws
+ * every frame it can at the quality that holds 60.
+ */
+const PERIOD = 1000 / 60;
 
 /** A level's render scale and grid rows. */
 export interface Level {
@@ -38,8 +42,8 @@ export function costRatios(levels: Level[]): number[] {
  * two windows of about a second, and up when the time foreseen for the level above,
  * from the time measured now and that level's cost ratio, leaves a margin. A step up
  * that fails raises that ratio to what it cost, and doubles the wait before the next
- * try. The target is a share of the frame's period, or the budget asked for. Without
- * the GPU's times it holds the level.
+ * try. The target is a share of 1/60 s, or the budget asked for. Without the GPU's
+ * times it holds the level, and a window without them breaks a run.
  */
 export class Governor {
   private readonly ratios: number[];
@@ -47,10 +51,10 @@ export class Governor {
   private room = 0;
   private wait = WAIT;
   private sinceUp = Infinity;
-  /** The GPU's time at the level the last step up left. */
+  /** The GPU's time at the level the last step up left, and the level it went to. */
   private upFrom = 0;
+  private upTo = -1;
   private settling = 0;
-  private periods: number[] = [];
 
   /** `best` is the highest level it may climb to: the first, or where a lost device left it. */
   constructor(levels: Level[], private readonly best: number) {
@@ -59,26 +63,25 @@ export class Governor {
 
   /**
    * The level for the next window, from the window just closed at `level`: the GPU's
-   * mean milliseconds per frame if timed, the frame's period in milliseconds, and the
-   * budget asked for, if any.
+   * mean milliseconds per frame if timed, and the budget asked for, if any.
    */
-  judge(level: number, gpu: number | undefined, period: number, budget?: number): number {
+  judge(level: number, gpu: number | undefined, budget?: number): number {
     this.sinceUp++;
-    this.periods.push(period);
-    if (this.periods.length > STEADY) this.periods.shift();
-    if (gpu === undefined) return level;
+    if (gpu === undefined || !Number.isFinite(gpu) || gpu <= 0) {
+      this.over = 0;
+      this.room = 0;
+      return level;
+    }
     if (this.settling > 0) {
       // The window after a change holds the change itself.
       this.settling--;
       return level;
     }
-    const steady = this.periods.length === STEADY && Math.max(...this.periods) <= 1.05 * Math.min(...this.periods);
-    if (!steady && budget === undefined) return level;
-    const target = budget ?? SHARE * period;
+    const target = budget ?? SHARE * PERIOD;
     if (gpu > target) {
       this.room = 0;
       if (++this.over < OVER || level >= this.ratios.length - 1) return level;
-      if (this.sinceUp <= FAILED) {
+      if (this.sinceUp <= FAILED && level === this.upTo && this.upFrom > 0) {
         // The step up did not hold.
         this.ratios[level] = Math.max(this.ratios[level], gpu / this.upFrom);
         this.wait = Math.min(2 * this.wait, LONGEST_WAIT);
@@ -94,7 +97,21 @@ export class Governor {
     if (++this.room < this.wait) return level;
     this.sinceUp = 0;
     this.upFrom = gpu;
+    this.upTo = level - 1;
     return this.move(level - 1);
+  }
+
+  /**
+   * Forgets the windows in progress and the last step up, after a change it did not make:
+   * the quality or frame rate chosen by hand, a new size, a fresh fire, a hidden tab.
+   */
+  reset(): void {
+    this.over = 0;
+    this.room = 0;
+    this.sinceUp = Infinity;
+    this.upFrom = 0;
+    this.upTo = -1;
+    this.settling = 1;
   }
 
   private move(level: number): number {

@@ -38,7 +38,7 @@ You can also open `dist/index.html` from disk in a browser with WebGPU.
 
 The gear at the top right opens the settings panel. It shows while the mouse moves, and on a touch screen after a tap. The intensity runs from 0%, smouldering wood, to 100%, a roaring fire, and shows the wood's gas per meter of bed beside it, as `60% (81 l/s)`. Every visit starts at 60% and spread 0.9, with the draft, the chimney and the sparks drawn from the seed between 0.2 and 0.8. A fresh fire draws those and its intensity, from 20% to 80%, and keeps the spread. The browser keeps only the frame rate, the quality and the meter; Auto starts afresh at the best level each visit.
 
-The panel's frame rate is 60 by default. "As the display" draws every frame the display shows. Quality "Auto" times the GPU and keeps it within 70% of each frame, 1/60 s or the display's own period: it lowers the render scale and the grid when the GPU takes longer, and raises them again when the level above is sure to fit. Where the browser cannot time the GPU, Auto keeps the level it starts at, and the panel says so; choose a lower quality by hand if the fire stutters. High, medium and low fix the level.
+The panel's frame rate is 60 by default. "As the display" draws every frame the display shows. Quality "Auto" times the GPU and keeps it within 70% of 1/60 s, capped or not, since a display's own rate cannot be told apart from frames a slow GPU made it miss: it lowers the render scale and the grid when the GPU takes longer, and raises them again when the level above is sure to fit. Where the browser cannot time the GPU, Auto keeps the level it starts at, and the panel says so; choose a lower quality by hand if the fire stutters. High, medium and low fix the level.
 
 URL parameters, all optional:
 

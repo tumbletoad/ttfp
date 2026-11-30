@@ -75,15 +75,19 @@ export class Timing {
       buf.mapAsync(GPUMapMode.READ).then(() => {
         const t = new BigInt64Array(buf.getMappedRange(0, 16 * n));
         let total = 0;
+        let valid = 0;
         for (let i = 0; i < n; i++) {
           const ms = Number(t[2 * i + 1] - t[2 * i]) / 1e6;
           if (ms < 0 || ms > 1000) continue;
           total += ms;
+          valid++;
           const l = this.labels[slot][i];
           this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
         }
         buf.unmap();
         this.busy[slot] = false;
+        // A frame whose every pass was thrown out was not timed at all.
+        if (valid === 0) return;
         this.frames.push(total);
         this.framesInWindow++;
       }, () => {

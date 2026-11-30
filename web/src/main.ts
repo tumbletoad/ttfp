@@ -224,6 +224,7 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   let fire!: Fire;
   const light = (): void => {
+    governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, seed, w, h, rowsNow(), params);
     fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
@@ -331,10 +332,12 @@ async function start(): Promise<void> {
     if (t.name === 'fps') {
       fps = t.value as Fps;
       save({ fps });
+      governor.reset();
     } else if (t.name === 'quality') {
       quality = t.value as Quality;
       if (quality !== 'auto') level = QUALITY_LEVEL[quality];
       save({ quality });
+      governor.reset();
       timeWhenWanted();
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
@@ -448,6 +451,7 @@ async function start(): Promise<void> {
     // The GPU's times start afresh, without the frames before the tab was hidden.
     reportAt = last + 1000;
     timing?.forget();
+    governor.reset();
   });
 
   const apply = (nw: number, nh: number, rows: number): void => {
@@ -467,11 +471,10 @@ async function start(): Promise<void> {
     }
   };
 
-  // The governor, once a second, as the GPU's times for that second come in. The frame's
-  // period is 1/60 s when capped, else the display's own.
+  // The governor, once a second, as the GPU's times for that second come in.
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
-    const next = governor.judge(level, gpu, fps === '60' ? 1000 / 60 : displayPeriod(), budget);
+    const next = governor.judge(level, gpu, budget);
     if (next === level) return;
     level = next;
     const [nw, nh] = size();
@@ -480,16 +483,7 @@ async function start(): Promise<void> {
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
-  // The display's own period, from the shortest of its last frames, and the cap that
-  // holds the frames to 60 on a faster display.
-  const vsyncs = new Float32Array(120);
-  let vsync = 0;
-  let previous = performance.now();
-  const displayPeriod = (): number => {
-    let shortest = Infinity;
-    for (const v of vsyncs) if (v > 2) shortest = Math.min(shortest, v);
-    return shortest === Infinity ? 1000 / 60 : shortest;
-  };
+  // The cap that holds the frames to 60 on a faster display.
   const cap = new Cap(1000 / 60);
   // What the meter shows: frames a second, and this side's milliseconds per frame.
   let meterAt = performance.now() + 250;
@@ -499,8 +493,6 @@ async function start(): Promise<void> {
 
   const frame = (now: number): void => {
     if (lost) return;
-    vsyncs[vsync++ % vsyncs.length] = now - previous;
-    previous = now;
     if (fps === '60' && running && !cap.take(now)) {
       requestAnimationFrame(frame);
       return;
@@ -511,7 +503,10 @@ async function start(): Promise<void> {
     if (pendingSize && now >= resizeAt) {
       const [nw, nh] = pendingSize;
       pendingSize = undefined;
-      if (nw !== w || nh !== h) apply(nw, nh, rowsNow());
+      if (nw !== w || nh !== h) {
+        apply(nw, nh, rowsNow());
+        governor.reset();
+      }
     }
     if (running) fire.advance(dt, params, stepPasses, MOST_STEPS);
     draw();
