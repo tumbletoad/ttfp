@@ -21,8 +21,8 @@ const LAST_STEP = 0.1;
 const BED_SLOPE = 0.1;
 const FIRE_EDGE = 0.08;
 /** The bed's front edge, meters toward the viewer, how far it wanders, and its back; how far each falls off. */
-const BED_FRONT = 0.07;
-const FRONT_JAG = 0.045;
+const BED_FRONT = 0.095;
+const FRONT_JAG = 0.035;
 const LUMP = 0.11;
 const BED_BACK = 0.13;
 const FRONT_RAMP = 0.04;
@@ -30,8 +30,8 @@ const BACK_RAMP = 0.05;
 const LOG_SLOT = 0.3;
 const LOG_RADIUS: [number, number] = [0.038, 0.055];
 /** How far a log settles into the coals, as a share of its radius. */
-const SINK = 0.3;
-const GIRTH = 0.05;
+const SINK = 0.42;
+const GIRTH = 0.1;
 const END_ON = 0.35;
 /** Where the rows behind and before the middle one lie, meters toward the viewer, and how many places hold a log. */
 const BACK_ROW = -0.125;
@@ -260,14 +260,15 @@ export class Scene {
       const [rng, grain] = this.place(m, 0);
       const radius = rng.uniform(LOG_RADIUS[0], LOG_RADIUS[1]);
       const length = LOG_SLOT * rng.uniform(0.72, 0.84) - radius;
+      const stretch = new Rng(placeSeed(this.key, m, 11)).uniform(0.85, 1.12);
       const mid = (m + rng.uniform(-0.05, 0.05)) * LOG_SLOT;
       // Its depth and look come from a generator of its own, so the places keep the terminal's.
       const own = new Rng(placeSeed(this.key, m, 7));
       const z = own.uniform(-0.025, 0.025);
       const yaw = own.uniform(-0.04, 0.04);
-      const ends: [[number, number], [number, number]] = [[mid - 0.5 * length, z - yaw], [mid + 0.5 * length, z + yaw]];
+      const ends: [[number, number], [number, number]] = [[mid - 0.5 * stretch * length, z - yaw], [mid + 0.5 * stretch * length, z + yaw]];
       if (own.uniform(0, 1) < 0.5) ends.reverse();
-      laid.push(this.drop(ends[0], ends[1], radius, radius * own.uniform(0.78, 1), laid, shape(own, 0.25, grain, true)));
+      laid.push(this.drop(ends[0], ends[1], radius, radius * own.uniform(0.68, 1), laid, shape(own, 0.25, grain, true)));
     }
     // A log in a gap pointing at the viewer, its cut end toward them, lying on the bed.
     const pointing = (rng: Rng, at: number, grain: number, radius: number): Log => {
