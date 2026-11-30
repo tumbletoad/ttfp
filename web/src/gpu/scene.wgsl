@@ -141,8 +141,10 @@ fn log_below(l: Log, x: f32, y: f32) -> bool {
 
 struct Ground { solid: bool, gas: f32, heat: f32 }
 
-// Whether the log shows at the picture's point (x, y).
-fn covers(l: Log, x: f32, y: f32) -> bool { return log_meet(l, ray_from(x, y), ray_dir()).x > 0.0; }
+// Whether the log shows at the picture's point (x, y), as its cylinder: the flow does not
+// need the shape of its broken ends, which the picture hides the flames behind anyway,
+// and marching them here made the flow's shader slow to build.
+fn covers(l: Log, x: f32, y: f32) -> bool { return log_hit(l, ray_from(x, y), ray_dir()).x > 0.0; }
 
 fn ground_at(x: f32, y: f32, h: f32) -> Ground {
   let layer = max(LAYER, 1.5 * h);
@@ -325,7 +327,7 @@ fn log_meet(l: Log, ro: vec3f, rd: vec3f) -> vec4f {
         log_outside(l, f, p + vec3f(0.0, e, 0.0)) - log_outside(l, f, p - vec3f(0.0, e, 0.0)),
         log_outside(l, f, p + vec3f(0.0, 0.0, e)) - log_outside(l, f, p - vec3f(0.0, 0.0, e)),
       );
-      return vec4f(hi, normalize(g + vec3f(0.0, 0.0, 1e-9)));
+      return vec4f(hi, select(-rd, normalize(g), dot(g, g) > 1e-12));
     }
     prev = t;
   }
@@ -769,10 +771,10 @@ fn wood(n: u32, l: Log, p: vec3f, normal_in: vec3f) -> Surface {
   let top_side = smooth01(2.0 * normal.y - 0.4);
   let charred = smooth01(0.9 + 2.0 * hot + below - 1.9 * top_side + 0.9 * grain);
   // The bark's ridges stand out from its fissures and catch the light.
-  if (charred < 1.0 && l.kind != SPLIT) {
+  let round = cross(axis, normal);
+  if (charred < 1.0 && l.kind != SPLIT && dot(round, round) > 1e-6) {
     let slope = (bark_ridge(l, along, around + 0.0008) - bark_ridge(l, along, around - 0.0008)) / 0.0016;
-    let round = normalize(cross(axis, normal));
-    normal = normalize(normal - round * 0.0025 * slope * (1.0 - charred));
+    normal = normalize(normal - normalize(round) * 0.0025 * slope * (1.0 - charred));
   }
   let ash = ASHEN * smooth01(2.0 * normal.y) * smooth01(2.0 * cl.z + 1.4 * grain + 0.2) * (1.0 - hot);
   let tone = (0.82 + 0.1 * cl.z + 0.1 * grain) * (1.0 - 0.8 * crack);
@@ -895,6 +897,6 @@ fn surface(x: f32, y: f32, px: f32) -> Surface {
     }
   }
   sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
-  sum.normal = normalize(sum.normal);
+  sum.normal = select(vec3f(0.0, 0.0, 1.0), normalize(sum.normal), dot(sum.normal, sum.normal) > 1e-8);
   return sum;
 }
