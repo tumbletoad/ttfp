@@ -337,7 +337,10 @@ mod tests {
             Knob::Chimney,
             Knob::Sparks,
         ];
-        assert_eq!(options.set, all, "the knobs the start does not draw");
+        assert_eq!(options.set.len(), all.len(), "{:?}", options.set);
+        for knob in all {
+            assert!(options.set.contains(&knob), "{knob:?}: the start draws it");
+        }
         assert_eq!(params(&["--draft", ".25"]).draft, 0.25);
         assert_eq!(params(&["--intensity", "37%"]).intensity, 0.37);
         assert_eq!(params(&["--intensity", "1"]).intensity, 0.01);
