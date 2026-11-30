@@ -6,3 +6,8 @@
 
 # Agent worktrees and local agent state.
 .claude/
+
+# The web version's dependencies, build and frame captures.
+/web/node_modules/
+/web/dist/
+/web/local-frames/

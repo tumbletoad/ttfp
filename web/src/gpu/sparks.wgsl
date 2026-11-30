@@ -1,0 +1,291 @@
+// Sparks, as src/fire/sparks.rs: glowing bits of char the wood and the embers throw.
+// The gas carries each by its drag, its weight pulls it down, it burns and cools, and
+// it goes out. One workgroup holds every slot, one spark per invocation. `X` holds the
+// sparks, `F` the front view they fly through.
+
+const MOST: u32 = 256u;
+const SLOT: u32 = 48u;
+const HEAD: u32 = 16u;
+const MARKS: u32 = 7u;
+const RATE: f32 = 126.5625;
+const POP_RATE: f32 = 0.0675;
+const POP_SPARKS: vec2f = vec2f(4.0, 12.0);
+const THROW: vec2f = vec2f(0.5, 2.0);
+const POP_THROW: vec2f = vec2f(1.5, 4.0);
+const SCATTER: f32 = 0.6;
+const FROM_EMBERS: f32 = 0.5;
+const SIZE: f32 = 0.5e-3;
+const SIZE_SPREAD: f32 = 0.6;
+const SIZES: vec2f = vec2f(0.12e-3, 2.0e-3);
+const POP_SIZE: f32 = 1.6;
+const DENSITY: f32 = 300.0;
+const HEAT_CAPACITY: f32 = 1400.0;
+const EMISSIVITY: f32 = 0.9;
+const STEFAN: f32 = 5.67e-8;
+const GRAVITY: f32 = 9.81;
+const AIR_VISCOSITY: f32 = 1.85e-5;
+const AIR_DENSITY: f32 = 1.16;
+const AIR_CONDUCTIVITY: f32 = 0.026;
+const BIRTH_TEMP: vec2f = vec2f(1300.0, 1500.0);
+const BURN_TIME: f32 = 2.0;
+const BURN_SPREAD: f32 = 1.5;
+const BURNT: f32 = 2000.0;
+const DARK: f32 = 1000.0;
+const SPIN: vec2f = vec2f(3.0, 15.0);
+const FLICKER: vec2f = vec2f(0.3, 0.8);
+const TURBULENCE: f32 = 0.3;
+const EDDY: f32 = 0.05;
+const PARTS: u32 = 2u;
+/** How hard the air pushes a tumbling flake sideways, per second, for each m/s of its speed. */
+const FLUTTER: f32 = 9.0;
+const TAU_S: f32 = 6.2831853;
+
+// Totals and running sums written by `totals` in fire.wgsl.
+const FLOW_AT: u32 = 3u;
+const TOTAL_SHARE_AT: u32 = 8u;
+const TOTAL_EMBERS_AT: u32 = 9u;
+
+fn sx(s: u32, f: u32) -> u32 { return HEAD + s * SLOT + f; }
+
+fn gas_at(p: vec2f) -> vec3f {
+  // Heat, and the gas's own flow with the draft, at a point in meters.
+  let c = vec2f(p.x / G.h + 0.5 * f32(G.nx), p.y / G.h);
+  let heat = sample_c(G.heat, c);
+  let f = S.draft_f;
+  let u = sample_u(G.u, c) + mix(sample_u(G.du0, c), sample_u(G.du1, c), f);
+  let v = sample_v(G.v, c) + mix(sample_v(G.dv0, c), sample_v(G.dv1, c), f);
+  return vec3f(heat, u, v);
+}
+
+fn exchange(size: f32, temp: f32, gas: f32, slip: f32) -> vec2f {
+  let film = 0.5 * (temp + gas) / AMBIENT;
+  let viscosity = AIR_VISCOSITY * pow(film, 0.7);
+  let density = AIR_DENSITY * AMBIENT / gas;
+  let reynolds = density * slip * size / viscosity;
+  let nusselt = 2.0 + 0.53 * sqrt(reynolds);
+  return vec2f(nusselt * AIR_CONDUCTIVITY * pow(film, 0.8) / size, reynolds);
+}
+
+fn radiation(temp: f32) -> f32 {
+  return EMISSIVITY * STEFAN * (temp * temp * temp * temp - AMBIENT * AMBIENT * AMBIENT * AMBIENT);
+}
+
+fn uniform_in(r: ptr<function, u32>, lo: f32, hi: f32) -> f32 {
+  return lo + (hi - lo) * uniform01(r);
+}
+
+// A point in a cell picked by the weight of `field` there: a column from the running
+// sums, then a row within it.
+fn pick(r: ptr<function, u32>, embers: bool) -> vec2f {
+  let nx = G.nx;
+  let cdf = G.colsum + 4u * nx;
+  let o = select(0u, 1u, embers);
+  let total = F[G.scalars + select(TOTAL_SHARE_AT, TOTAL_EMBERS_AT, embers)];
+  let want = uniform01(r) * total;
+  var lo = 0u;
+  var hi = nx - 1u;
+  while (lo < hi) {
+    let mid = (lo + hi) / 2u;
+    if (F[cdf + 2u * mid + o] < want) { lo = mid + 1u; } else { hi = mid; }
+  }
+  let i = lo;
+  var left = want;
+  if (i > 0u) { left -= F[cdf + 2u * (i - 1u) + o]; }
+  let field = select(G.rel, G.emb, embers);
+  var row = 0u;
+  for (var j = 0u; j < G.band; j++) {
+    let w = F[field + j * nx + i];
+    if (w > 0.0) {
+      row = j;
+      left -= w;
+      if (left <= 0.0) { break; }
+    }
+  }
+  let half = 0.5 * G.h;
+  return vec2f(
+    (f32(i) + 0.5 - 0.5 * f32(nx)) * G.h + uniform_in(r, -half, half),
+    (f32(row) + 0.5) * G.h + uniform_in(r, -half, half),
+  );
+}
+
+fn throw_spark(s: u32, at: vec2f, speed: f32, scale: f32, seed: u32) {
+  var r = seed;
+  let size = clamp(scale * SIZE * exp(SIZE_SPREAD * normal01(&r)), SIZES.x, SIZES.y);
+  let aim = SCATTER * normal01(&r);
+  let gas = gas_at(at);
+  let temp = uniform_in(&r, BIRTH_TEMP.x, BIRTH_TEMP.y);
+  let mm = 1e3 * size;
+  let burn_time = BURN_TIME * mm * mm * pow(BURN_SPREAD, uniform_in(&r, -1.0, 1.0));
+  let convection = exchange(size, temp, AMBIENT, 0.0).x;
+  let burn_heat = convection * (temp - AMBIENT) + radiation(temp);
+  let angle = uniform_in(&r, 0.0, TAU_S);
+  X[sx(s, 0u)] = at.x;
+  X[sx(s, 1u)] = at.y;
+  X[sx(s, 2u)] = gas.y + speed * sin(aim);
+  X[sx(s, 3u)] = gas.z + speed * cos(aim);
+  X[sx(s, 4u)] = size;
+  X[sx(s, 5u)] = temp;
+  X[sx(s, 6u)] = 1.0;
+  X[sx(s, 7u)] = burn_time;
+  X[sx(s, 8u)] = burn_heat;
+  X[sx(s, 9u)] = TAU_S * uniform_in(&r, SPIN.x, SPIN.y);
+  X[sx(s, 10u)] = angle;
+  X[sx(s, 11u)] = uniform_in(&r, FLICKER.x, FLICKER.y);
+  X[sx(s, 12u)] = 0.0;
+  X[sx(s, 13u)] = 0.0;
+  X[sx(s, 14u)] = 1.0;
+  X[sx(s, 15u)] = bitcast<f32>(pcg(&r));
+  for (var m = 0u; m < MARKS; m++) {
+    X[sx(s, 16u + 4u * m)] = at.x;
+    X[sx(s, 17u + 4u * m)] = at.y;
+    X[sx(s, 18u + 4u * m)] = temp;
+    X[sx(s, 19u + 4u * m)] = angle;
+  }
+}
+
+// Moves a spark through one step of the flow, burns and cools it, and says whether it
+// still glows in the air.
+fn fly(s: u32) -> bool {
+  let dt = DT / f32(PARTS);
+  var r = bitcast<u32>(X[sx(s, 15u)]);
+  var at = vec2f(X[sx(s, 0u)], X[sx(s, 1u)]);
+  var vel = vec2f(X[sx(s, 2u)], X[sx(s, 3u)]);
+  let size = X[sx(s, 4u)];
+  var temp = X[sx(s, 5u)];
+  var char = X[sx(s, 6u)];
+  let burn_time = X[sx(s, 7u)];
+  let burn_heat = X[sx(s, 8u)];
+  let spin = X[sx(s, 9u)];
+  var angle = X[sx(s, 10u)];
+  var eddy = vec2f(X[sx(s, 12u)], X[sx(s, 13u)]);
+  var alive = true;
+  for (var part = 0u; part < PARTS; part++) {
+    let g = gas_at(at);
+    let heat = g.x;
+    let air_temp = AMBIENT + heat;
+    var gas = g.yz;
+    let spread = TURBULENCE * length(gas);
+    let keep = exp(-dt * spread / EDDY);
+    let kick = spread * sqrt(1.0 - keep * keep);
+    eddy = eddy * keep + kick * vec2f(normal01(&r), normal01(&r));
+    gas += eddy;
+    let slip = length(gas - vel);
+    let ex = exchange(size, temp, air_temp, slip);
+    let viscosity = AIR_VISCOSITY * pow(air_temp / AMBIENT, 0.7);
+    let drag = 1.0 + 0.15 * pow(ex.y, 0.687);
+    let relax = DENSITY * size * size / (18.0 * viscosity * drag);
+    let goal = vec2f(gas.x, gas.y - GRAVITY * relax);
+    let k2 = exp(-dt / relax);
+    let carried = relax * (1.0 - k2);
+    at += goal * dt + (vel - goal) * carried;
+    vel = goal + (vel - goal) * k2;
+    // A flake tumbles, and the air pushes it sideways one way and then the other as it
+    // turns: it flutters and its path curves. Larger flakes flutter more.
+    let speed = length(vel);
+    if (speed > 1e-3) {
+      let side = vec2f(-vel.y, vel.x) / speed;
+      vel += side * FLUTTER * speed * sin(2.0 * angle) * min(size / SIZE, 2.0) * dt;
+    }
+
+    let oxygen = clamp(1.0 - heat / BURNT, 0.0, 1.0);
+    let burning = burn_heat * char * oxygen;
+    let capacity = DENSITY * HEAT_CAPACITY * size / (6.0 * dt);
+    let t = temp;
+    let glow = EMISSIVITY * STEFAN * t * t * t;
+    temp = (capacity * t + burning + ex.x * air_temp + 3.0 * glow * t
+      + EMISSIVITY * STEFAN * AMBIENT * AMBIENT * AMBIENT * AMBIENT) / (capacity + ex.x + 4.0 * glow);
+    char = max(char - dt * oxygen / burn_time, 0.0);
+    angle += spin * dt;
+    for (var m = 0u; m + 1u < MARKS; m++) {
+      for (var f = 0u; f < 4u; f++) {
+        X[sx(s, 16u + 4u * m + f)] = X[sx(s, 20u + 4u * m + f)];
+      }
+    }
+    let last = 16u + 4u * (MARKS - 1u);
+    X[sx(s, last)] = at.x;
+    X[sx(s, last + 1u)] = at.y;
+    X[sx(s, last + 2u)] = temp;
+    X[sx(s, last + 3u)] = angle;
+
+    let ci = at.x / G.h + 0.5 * f32(G.nx);
+    let cj = at.y / G.h;
+    let inside = ci >= 0.0 && ci < f32(G.nx) && cj >= 0.0 && cj < f32(G.ny);
+    if (!inside || !(temp >= DARK)) { alive = false; break; }
+    if (F[G.air + u32(cj) * G.nx + u32(ci)] <= 0.0) { alive = false; break; }
+  }
+  X[sx(s, 0u)] = at.x;
+  X[sx(s, 1u)] = at.y;
+  X[sx(s, 2u)] = vel.x;
+  X[sx(s, 3u)] = vel.y;
+  X[sx(s, 5u)] = temp;
+  X[sx(s, 6u)] = char;
+  X[sx(s, 10u)] = angle;
+  X[sx(s, 12u)] = eddy.x;
+  X[sx(s, 13u)] = eddy.y;
+  X[sx(s, 15u)] = bitcast<f32>(r);
+  return alive;
+}
+
+fn poisson(r: ptr<function, u32>, mean: f32) -> u32 {
+  let floor_p = exp(-mean);
+  var count = 0u;
+  var p = uniform01(r);
+  while (p > floor_p && count < MOST) {
+    count++;
+    p *= uniform01(r);
+  }
+  return count;
+}
+
+var<workgroup> born: u32;
+var<workgroup> popped: u32;
+var<workgroup> base: u32;
+var<workgroup> pop_at: vec2f;
+var<workgroup> free_scan: array<u32, MOST>;
+
+@compute @workgroup_size(256)
+fn sparks(@builtin(local_invocation_id) lid: vec3u) {
+  let s = lid.x;
+  if (s == 0u) {
+    var r = bitcast<u32>(X[0]);
+    let amount = clamp(S.sparks, 0.0, 1.0);
+    let flow = F[G.scalars + FLOW_AT];
+    born = 0u;
+    popped = 0u;
+    if (amount > 0.0 && flow > 0.0) {
+      born = poisson(&r, RATE * amount * amount * flow * DT);
+      if (uniform01(&r) < POP_RATE * amount * flow * DT) {
+        pop_at = pick(&r, false);
+        popped = u32(uniform_in(&r, POP_SPARKS.x, POP_SPARKS.y + 1.0));
+      }
+    }
+    base = pcg(&r);
+    X[0] = bitcast<f32>(r);
+  }
+  let free = X[sx(s, 14u)] < 0.5;
+  free_scan[s] = select(0u, 1u, free);
+  workgroupBarrier();
+  for (var off = 1u; off < MOST; off <<= 1u) {
+    var add = 0u;
+    if (s >= off) { add = free_scan[s - off]; }
+    workgroupBarrier();
+    free_scan[s] += add;
+    workgroupBarrier();
+  }
+  let n = free_scan[s] - select(0u, 1u, free);
+  let wanted = workgroupUniformLoad(&born);
+  let pops = workgroupUniformLoad(&popped);
+  if (free && n < wanted + pops) {
+    var r = base ^ (n * 0x9E3779B9u + 0x7F4A7C15u);
+    _ = pcg(&r);
+    if (n < wanted) {
+      let at = pick(&r, uniform01(&r) < FROM_EMBERS);
+      throw_spark(s, at, uniform_in(&r, THROW.x, THROW.y), 1.0, pcg(&r));
+    } else {
+      throw_spark(s, pop_at, uniform_in(&r, POP_THROW.x, POP_THROW.y), POP_SIZE, pcg(&r));
+    }
+  }
+  if (X[sx(s, 14u)] > 0.5) {
+    if (!fly(s)) { X[sx(s, 14u)] = 0.0; }
+  }
+}

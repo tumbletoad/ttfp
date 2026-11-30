@@ -1,0 +1,26 @@
+{
+  "name": "ttfp-web",
+  "private": true,
+  "version": "0.0.0",
+  "description": "TTFP for the browser: the fire on the GPU through WebGPU.",
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "build:readable": "node build.mjs --readable",
+    "build:dev": "node build.mjs --dev",
+    "check": "tsc --noEmit",
+    "test": "node tools/test.mjs",
+    "serve": "node build.mjs --serve",
+    "check:wgsl": "node tools/check-wgsl.mjs",
+    "check:batching": "node tools/batching.mjs",
+    "capture": "node tools/capture.mjs",
+    "bench": "node tools/capture.mjs --size 2560x1440 --bench 60"
+  },
+  "devDependencies": {
+    "@webgpu/types": "0.1.74",
+    "esbuild": "0.28.2",
+    "playwright-core": "1.65.1",
+    "typescript": "7.0.2"
+  }
+}

@@ -34,3 +34,4 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 4b. README | not started | |
 | 4c. First release | waits on the owner | |
 | 4d. Launch | not started | |
+| 5a. Web version | in progress | |

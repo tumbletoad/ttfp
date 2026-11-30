@@ -133,3 +133,7 @@ Steps run in parallel unless a step names one it comes after.
 - **4b. README.** A recording of the fire, install lines for each channel, and the controls. It lands before the first release, because crates.io keeps the README of each version.
 - **4c. First release.** The owner tags and publishes: the crate name on crates.io is permanent. Then the pipeline takes over crates.io, and WinGet follows the first accepted manifest.
 - **4d. Launch.** A short post on how the fire works, then Show HN and the Reddit communities, then the lists.
+
+### Group 5: the web
+
+- **5a. Web version.** The fire in a browser tab, simulated and lit on the GPU through WebGPU, as one `index.html` in `web/`. `research/web.md` holds the design and the measurements.
