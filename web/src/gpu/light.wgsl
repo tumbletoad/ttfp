@@ -20,7 +20,7 @@ const AMBIENT: f32 = 300.0;
 const MAX_TEMP: f32 = 2600.0;
 const SOOT_LEN: f32 = 2048.0;
 const OPACITY: f32 = 20.0;
-const FRONT_LIGHT: f32 = 0.002;
+const FRONT_LIGHT: f32 = 0.0012;
 const ROOT_RELEASE: f32 = 30.0;
 const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 

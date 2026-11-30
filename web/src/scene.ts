@@ -31,7 +31,7 @@ const LOG_SLOT = 0.3;
 const LOG_RADIUS: [number, number] = [0.038, 0.055];
 /** How far a log settles into the coals, as a share of its radius. */
 const SINK = 0.42;
-const GIRTH = 0.1;
+const GIRTH = 0.14;
 const END_ON = 0.35;
 /** Where the rows behind and before the middle one lie, meters toward the viewer, and how many places hold a log. */
 const BACK_ROW = -0.125;
@@ -268,7 +268,7 @@ export class Scene {
       const yaw = own.uniform(-0.04, 0.04);
       const ends: [[number, number], [number, number]] = [[mid - 0.5 * stretch * length, z - yaw], [mid + 0.5 * stretch * length, z + yaw]];
       if (own.uniform(0, 1) < 0.5) ends.reverse();
-      laid.push(this.drop(ends[0], ends[1], radius, radius * own.uniform(0.68, 1), laid, shape(own, 0.25, grain, true)));
+      laid.push(this.drop(ends[0], ends[1], radius, radius * own.uniform(0.58, 0.92), laid, shape(own, 0.25, grain, true)));
     }
     // A log in a gap pointing at the viewer, its cut end toward them, lying on the bed.
     const pointing = (rng: Rng, at: number, grain: number, radius: number): Log => {

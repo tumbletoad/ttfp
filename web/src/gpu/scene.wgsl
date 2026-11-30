@@ -34,6 +34,8 @@ const CHAR: vec3f = vec3f(0.028, 0.026, 0.025);
 const END_GRAIN: vec3f = vec3f(0.075, 0.055, 0.04);
 const ASHEN: f32 = 0.35;
 const ASH: vec3f = vec3f(0.11, 0.1, 0.095);
+/** Fine ash and dust between the lumps of charcoal. */
+const DUST: vec3f = vec3f(0.17, 0.155, 0.14);
 const STONE: vec3f = vec3f(0.18, 0.15, 0.12);
 const BRICK: vec3f = vec3f(0.2, 0.11, 0.07);
 const MORTAR: vec3f = vec3f(0.14, 0.12, 0.1);
@@ -264,7 +266,7 @@ fn end_of(l: Log, side: u32, c: vec2f, r: f32) -> End {
   let h = coal_hash(bitcast<u32>(l.grain) * 7919u + side * 104729u + 17u);
   let pick = f32(h & 1023u) / 1024.0;
   let out = min(length(c), 1.0);
-  let rim = 0.3 * r * pow(out, 5.0);
+  let rim = 0.1 * r * pow(out, 4.0);
   if (pick < 0.3) {
     return End(rim + 0.0025 * (1.0 + coal_noise(h, 3.0 * c)), 0u);
   }
@@ -317,7 +319,7 @@ fn log_meet(l: Log, ro: vec3f, rd: vec3f) -> vec4f {
         if (log_outside(l, f, ro + mid * rd) <= 0.0) { hi = mid; } else { lo = mid; }
       }
       let p = ro + hi * rd;
-      let e = 0.0008;
+      let e = 0.002;
       let g = vec3f(
         log_outside(l, f, p + vec3f(e, 0.0, 0.0)) - log_outside(l, f, p - vec3f(e, 0.0, 0.0)),
         log_outside(l, f, p + vec3f(0.0, e, 0.0)) - log_outside(l, f, p - vec3f(0.0, e, 0.0)),
@@ -436,9 +438,9 @@ fn lump(seed: u32, x: f32, z: f32, size: f32, shift: f32, b: BedRow, more: f32) 
 // (the middle size from 2 on, the small from 4), and how far inside the lump's outline.
 fn coal_at(x: f32, z: f32, b: BedRow) -> vec3f {
   let seed = pieces_key().x;
-  let big = lump(seed, x, z, BIG_COAL, 0.0, b, 0.75);
-  let mid = lump(seed ^ 0x51ed27u, x, z, MID_COAL, 0.37, b, 0.9);
-  let small = lump(seed ^ 0x2c1b3c6du, x, z, SMALL_COAL, 0.71, b, 1.1);
+  let big = lump(seed, x, z, BIG_COAL, 0.0, b, 0.6);
+  let mid = lump(seed ^ 0x51ed27u, x, z, MID_COAL, 0.37, b, 0.7);
+  let small = lump(seed ^ 0x2c1b3c6du, x, z, SMALL_COAL, 0.71, b, 0.85);
   let hm = 0.65 * mid.x;
   let hs = 0.4 * small.x;
   if (big.x >= hm && big.x >= hs) { return vec3f(COAL_HIGH * big.x, big.y, big.z); }
@@ -591,19 +593,20 @@ fn floor_surface(x: f32, z: f32) -> Surface {
   let joint = clamp(1.0 - (edge - 0.4 * JOINT * near) / pitch(), 0.0, 1.0);
   let out = max(z - BED_FRONT, 0.0);
   let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + out * out);
-  let seen = 0.4 * BED_DEPTH / (BED_DEPTH + out) * smooth01(z / 0.03);
+  let beyond = max(abs(x) - bed_half(), 0.0);
+  let seen = 0.4 * BED_DEPTH / (BED_DEPTH + out) * smooth01(z / 0.03) * LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + beyond * beyond);
   let stone = 0.8 + 0.3 * fbm2(bricks_key(), vec2f(x / near / 0.02, z / 0.02) + 90.0, 4);
   let albedo = mix(STONE * (0.85 + 0.15 * slab) * stone, MORTAR * 0.6, joint);
   return Surface(albedo, vec3f(0.0, 1.0, 0.0), lit, lit, 0.5, 0.0, 0.0,
-    EMISSIVITY * seen * bed_edge(x), 1.0);
+    EMISSIVITY * seen, 1.0);
 }
 
 /** Embers at the bed's front edge meet the room's air and lie under no flame: this much cooler, K. */
 const FRONT_COOL: f32 = 260.0;
 const BACK_COOL: f32 = 90.0;
 /** The share of lumps that glow all over, and of the rest those whose cracks glow. */
-const HOT_COALS: f32 = 0.12;
-const CRACKED_COALS: f32 = 0.3;
+const HOT_COALS: f32 = 0.07;
+const CRACKED_COALS: f32 = 0.22;
 
 // The bed of embers: broken charcoal of three sizes, heaped thicker in the middle, with
 // loose lumps on the floor before it and fine ash and dust between. Most lumps are black,
@@ -627,7 +630,7 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   let along = fract(13.7 * id);
   if (coal.x < 2e-4) {
     // Ash and dust between the lumps, with a little glow where the bed is hot beneath.
-    let albedo = ASH * (0.5 + 0.55 * dust) * (0.8 + 0.4 * speck);
+    let albedo = DUST * (0.6 + 0.5 * dust) * (0.8 + 0.4 * speck);
     return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * 0.1 * (1.0 - front) * (0.5 + 0.5 * dust),
       -200.0 + cool, -1.0 - along, 0.0);
   }
@@ -644,7 +647,7 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   var heat = -160.0;
   if (hot) {
     glows = (0.6 + 0.4 * crack) * (1.0 - 0.7 * ashy);
-    heat = 30.0 + 60.0 * crack;
+    heat = -70.0 + 60.0 * crack;
   } else if (cracked) {
     glows = 0.9 * crack * (1.0 - 0.5 * ashy) + 0.05;
     heat = -20.0 + 50.0 * crack;
@@ -699,8 +702,12 @@ const FISSURE_COOL: f32 = 60.0;
 // lighter on their crests.
 fn bark_ridge(l: Log, along: f32, around: f32) -> f32 {
   let lane = f32(l.grain) * 37.0;
-  let wander = 0.6 * noise(blocks_key(), along / 0.08 + lane, around / 0.02);
-  return smooth01(2.5 * abs(fract(around / 0.009 + wander) - 0.5) - 0.2);
+  let wander = 1.2 * noise(blocks_key(), along / 0.06 + lane, around / 0.015);
+  let spacing = 0.007 + 0.005 * fract(0.37 * lane);
+  let ridge = smooth01(2.5 * abs(fract(around / spacing + wander) - 0.5) - 0.2);
+  // Ridges break off along their length into plates.
+  let plates = smooth01(2.5 * noise(blocks_key(), along / 0.035 + lane, around / 0.012 + 3.0) + 0.4);
+  return ridge * plates;
 }
 
 fn bark(l: Log, along: f32, around: f32) -> vec3f {
@@ -785,6 +792,11 @@ fn wood(n: u32, l: Log, p: vec3f, normal_in: vec3f) -> Surface {
   if (in_bed > 0.25) {
     s.glow = EMISSIVITY * charred * max(max(crack, 0.6 * in_bed), faces);
     s.heat = -120.0 - 260.0 * (1.0 - in_bed) - FISSURE_COOL * (1.0 - crack);
+    s.ember_light = -1.5;
+  } else if (crack > 0.3 && below * hot > 0.3) {
+    // A fissure low on a log near the embers glows with their heat, even when the fire rests.
+    s.glow = EMISSIVITY * charred * crack;
+    s.heat = -180.0 - 250.0 * (1.0 - below * hot);
     s.ember_light = -1.5;
   }
   return s;
