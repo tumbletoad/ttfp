@@ -5,9 +5,9 @@
 import { Fire } from './fire';
 import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
-import { Meter } from './meter';
+import { Meter, drawGear } from './meter';
 import { Renderer, type PassDescriptors } from './render';
-import { type Key, seedOf } from './rng';
+import { type Key, Rng, seedOf } from './rng';
 import { sootTable } from './spectrum';
 import { LABELS, type Label, Timing } from './timing';
 
@@ -24,6 +24,9 @@ const LEVELS: { scale: number; rows: number }[] = [
   { scale: 0.5, rows: 128 },
 ];
 const STORE = 'ttfp-web';
+/** How long the gear stays after the mouse rests, and after a tap, milliseconds. */
+const GEAR_REST = 1200;
+const GEAR_TAPPED = 4000;
 const KNOBS = ['intensity', 'spread', 'draft', 'chimney', 'sparks'] as const;
 type Knob = (typeof KNOBS)[number];
 
@@ -88,6 +91,17 @@ function fromQuery(k: Knob, q: string): number | undefined {
   return clamp01(Math.round(fraction ? n * 100 : n) / 100);
 }
 
+/**
+ * The draft, chimney and sparks a fire with `seed` starts from, each a tenth from 0.2 to
+ * 0.8, and the intensity a fresh fire draws, a whole percent from 20% to 80%. They come
+ * from the seed, so an address with a seed lights the same fire.
+ */
+function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks' | 'intensity'> {
+  const rng = new Rng([(seed[0] ^ 0x5bd1e995) >>> 0, (seed[1] ^ 0x27d4eb2f) >>> 0]);
+  const between = (): number => (2 + Math.floor(rng.uniform(0, 7))) / 10;
+  return { draft: between(), chimney: between(), sparks: between(), intensity: (20 + Math.floor(rng.uniform(0, 61))) / 100 };
+}
+
 function randomSeed(): Key {
   const a = new Uint32Array(2);
   crypto.getRandomValues(a);
@@ -113,7 +127,10 @@ async function start(): Promise<void> {
     },
   });
   const stored = load();
-  const params: Params = defaults();
+  let seed: Key = query.has('seed') ? seedOf(Number(query.get('seed'))) : randomSeed();
+  // A visit starts at 60% and the default spread, with the rest drawn from the seed.
+  const { draft, chimney, sparks } = drawn(seed);
+  const params: Params = { ...defaults(), draft, chimney, sparks };
   for (const k of KNOBS) {
     const q = query.get(k);
     const v = q === null ? undefined : fromQuery(k, q);
@@ -180,7 +197,6 @@ async function start(): Promise<void> {
   canvas.height = h;
   const renderer = new Renderer(device, format, (s) => fire.sceneBuffer(s));
   renderer.resize(w, h);
-  let seed: Key = query.has('seed') ? seedOf(Number(query.get('seed'))) : randomSeed();
   let fire!: Fire;
   const light = (): void => {
     fire?.destroy();
@@ -229,13 +245,10 @@ async function start(): Promise<void> {
     params.intensity = clamp01(next / 100);
     showKnob('intensity');
   };
+  // A fresh fire draws its intensity too, and keeps the spread.
   const relight = (): void => {
     seed = randomSeed();
-    const draw = (lo: number): number => tenth(lo + Math.floor(Math.random() * (11 - lo * 10)) / 10);
-    params.intensity = (20 + Math.floor(Math.random() * 61)) / 100;
-    params.draft = draw(0);
-    params.chimney = draw(0);
-    params.sparks = draw(0);
+    Object.assign(params, drawn(seed));
     syncPanel();
     light();
   };
@@ -318,10 +331,42 @@ async function start(): Promise<void> {
       togglePanel(false);
     }
   });
-  canvas.addEventListener('pointerup', (e) => {
-    if (e.pointerType !== 'mouse') togglePanel();
-  });
   canvas.addEventListener('dblclick', () => togglePanel());
+
+  // The gear: shown while the mouse moves over the window, faded once it rests or
+  // leaves, and shown by a tap on a touch screen. It opens the settings.
+  const gear = document.getElementById('gear') as HTMLButtonElement;
+  drawGear(gear);
+  let gearTimer = 0;
+  const showGear = (ms: number): void => {
+    gear.classList.add('on');
+    clearTimeout(gearTimer);
+    gearTimer = window.setTimeout(() => {
+      if (!gear.matches(':hover')) gear.classList.remove('on');
+    }, ms);
+  };
+  const hideGear = (): void => {
+    clearTimeout(gearTimer);
+    gear.classList.remove('on');
+  };
+  window.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'mouse') showGear(GEAR_REST);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (!e.relatedTarget) hideGear();
+  });
+  canvas.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'mouse') return;
+    if (panel.classList.contains('on')) togglePanel(false);
+    else showGear(GEAR_TAPPED);
+  });
+  gear.addEventListener('click', () => togglePanel());
+  // Reached by the keyboard, it stays in sight while it has the focus.
+  gear.addEventListener('focus', () => {
+    clearTimeout(gearTimer);
+    gear.classList.add('on');
+  });
+  gear.addEventListener('blur', () => showGear(GEAR_REST));
   // A mouse's notch moves the intensity one step. A trackpad's small moves add up to one first.
   let wheel = 0;
   canvas.addEventListener(

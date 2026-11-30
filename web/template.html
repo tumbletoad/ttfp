@@ -20,6 +20,10 @@ body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
 #panel input[type=checkbox] { justify-self: start; accent-color: #d9762b; }
 #panel hr { border: 0; border-top: 1px solid #4a2416; margin: .7rem 0; }
 #meter { position: fixed; left: 0; top: 0; pointer-events: none; }
+#gear { position: fixed; top: 8px; right: 10px; box-sizing: content-box; width: 22px; height: 22px; padding: 6px; margin: 0; border: 0; border-radius: 4px; background: none; color: rgba(255, 44, 22, .9); cursor: pointer; opacity: 0; pointer-events: none; transition: opacity .8s; }
+#gear svg { display: block; width: 100%; height: 100%; fill: currentColor; transform: skewX(-6.8deg); filter: drop-shadow(0 0 2.5px rgba(255, 40, 20, .55)); }
+#gear.on, #gear:focus-visible { opacity: 1; pointer-events: auto; transition: opacity .15s; }
+#gear:focus-visible { outline: 1px solid rgba(255, 44, 22, .6); outline-offset: 0; }
 #panel input[type=range] { width: 100%; accent-color: #d9762b; }
 #panel output { grid-column: 2; font-size: 12px; opacity: .75; }
 #panel button { margin-top: .8rem; width: 100%; padding: .45rem; background: #3a1c10; border: 1px solid #7a3c22; border-radius: .2rem; cursor: pointer; }
@@ -32,6 +36,7 @@ body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
 <body>
 <canvas></canvas>
 <canvas id="meter" hidden></canvas>
+<button id="gear" type="button" aria-label="Settings" title="Settings"></button>
 <div id="hint"></div>
 <form id="panel" hidden>
 <label>Intensity <input type="range" name="intensity" min="0" max="1" step="0.01"><output name="intensityShown"></output></label>
@@ -44,7 +49,7 @@ body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
 <label>Frame rate <select name="fps"><option value="60">60</option><option value="uncapped">As the display</option></select></label>
 <label>Quality <select name="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
 <label>Meter <input type="checkbox" name="meter"></label>
-<p>Keys: arrows, w W, c C, s S, r for a fresh fire, m for the meter, ? for this panel. The mouse wheel moves the intensity by 5%.</p>
+<p>Keys: arrows, w W, c C, s S, r for a fresh fire, m for the meter, ? for this panel. The mouse wheel moves the intensity by 5%. The gear at the top right opens this panel.</p>
 </form>
 <div id="message" hidden>
 <h1>This fireplace needs WebGPU</h1>

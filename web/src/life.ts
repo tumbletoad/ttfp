@@ -13,7 +13,8 @@ export interface Params {
   sparks: number;
 }
 
-export const defaults = (): Params => ({ intensity: 0.6, spread: 1, draft: 0.3, chimney: 0.8, sparks: 0.4 });
+/** The fire a visit starts from. In a browser window the bed looks best a little short of the full width. */
+export const defaults = (): Params => ({ intensity: 0.6, spread: 0.9, draft: 0.3, chimney: 0.8, sparks: 0.4 });
 
 /**
  * Gas the wood gives off, litres a second per meter of burning bed, at 0%, 50% and 100%
