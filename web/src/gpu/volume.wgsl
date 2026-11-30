@@ -33,7 +33,7 @@ const RADIATION: f32 = 1500.0;
 const PLUME_HEAT: f32 = 100.0;
 const MAX_HEAT: f32 = 2299.0;
 const EXPANSION: f32 = 0.5;
-const ROOT_RELEASE: f32 = 10.0;
+const ROOT_RELEASE: f32 = 30.0;
 
 // The wood's gas, as fire.wgsl.
 const FIRE_EDGE: f32 = 0.08;

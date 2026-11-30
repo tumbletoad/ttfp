@@ -704,9 +704,6 @@ async function start(): Promise<void> {
     async side(): Promise<unknown> {
       return fire.volume?.side();
     },
-    async volume(): Promise<unknown> {
-      return fire.volume?.probe();
-    },
     grid(rows: number): void {
       fire.resize(w, h, rows);
     },

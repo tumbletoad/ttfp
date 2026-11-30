@@ -52,6 +52,7 @@ URL parameters, all optional:
 | `budget=MS` | most GPU milliseconds per frame, to keep a laptop cool |
 | `substeps=N` | solver steps of the front view per 1/60 s, default 2 |
 | `timing` | GPU timestamp queries, where the browser has them |
+| `solver=3d` | the 3D solver spike, with `vox=ROWS` (default 128); see `docs/planning/research/web-3d.md` |
 
 `grid` or `scale` turns off the automatic quality steps.
 

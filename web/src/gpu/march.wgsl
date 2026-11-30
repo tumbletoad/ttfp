@@ -51,8 +51,9 @@ fn segment(r: Ray, x: f32, y: f32, start: f32, to: f32) -> Ray {
   let size = vec3f(f32(V3.nx), f32(V3.ny), f32(V3.nz));
   for (var k = 0.0; k < n && out.through >= 0.003; k += 1.0) {
     let z = start - (k + 0.5) * dz;
-    let py = y + VOL_SLANT * z;
-    if (py >= top) { continue; }
+    // The volume ends at the picture's height, the gas above it is the gas leaving at its
+    // top. Rays that ran out of it near the top of the picture left a straight seam.
+    let py = min(y + VOL_SLANT * z, top - 0.5 * V3.h);
     let s = smooth_gas(vol_uvw(vec3f(x, py, z)) * size);
     let a = 1.0 - exp(-V3.absorb * max(s.z, 0.0) * dl);
     out.light += out.through * (a * soot_color(&SOOT, AMBIENT + max(s.x, 0.0)) + (FRONT_LIGHT * max(s.w, 0.0) * dl / VOL_DEPTH) * V.front.rgb);
