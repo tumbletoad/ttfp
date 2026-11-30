@@ -109,6 +109,9 @@ export class Renderer {
   private auxBlur!: Blur;
   private therm!: GPUBuffer;
   private thermalGroup!: GPUBindGroup;
+  /** What is made for the grid shown and for the canvas's size, let go when either changes. */
+  private perGrid: (GPUTexture | GPUBuffer)[] = [];
+  private perSize: (GPUTexture | GPUBuffer)[] = [];
 
   constructor(private readonly device: GPUDevice, format: GPUTextureFormat, private readonly sceneBuffer: (s: Scene) => GPUBuffer) {
     this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -166,13 +169,15 @@ export class Renderer {
     };
   }
 
-  private blur(src: GPUTexture, level: number, sigma: number, w: number, h: number): Blur {
+  private blur(src: GPUTexture, level: number, sigma: number, w: number, h: number, owned: (GPUTexture | GPUBuffer)[]): Blur {
     const d = this.device;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     const tmp = tex(d, w, h, 'rgba16float', usage);
     const out = tex(d, w, h, 'rgba16float', usage);
+    owned.push(tmp, out);
     const uniform = (horizontal: number): GPUBuffer => {
       const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      owned.push(b);
       const data = new ArrayBuffer(16);
       new Float32Array(data)[0] = sigma;
       new Uint32Array(data).set([horizontal, w, h], 1);
@@ -192,7 +197,14 @@ export class Renderer {
   }
 
   /** A pyramid of halvings from `base`: the first by `first`, the rest by `halve`. */
-  private halvings(base: GPUTexture, w: number, h: number, levels: number, first: GPUComputePipeline): [GPUTexture[], GPUBindGroup[], GPUBuffer[]] {
+  private halvings(
+    base: GPUTexture,
+    w: number,
+    h: number,
+    levels: number,
+    first: GPUComputePipeline,
+    owned: (GPUTexture | GPUBuffer)[],
+  ): [GPUTexture[], GPUBindGroup[], GPUBuffer[]] {
     const d = this.device;
     const textures: GPUTexture[] = [];
     const groups: GPUBindGroup[] = [];
@@ -205,6 +217,7 @@ export class Renderer {
       const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       d.queue.writeBuffer(u, 0, new Uint32Array([0, 0, lw, lh]));
       uniforms.push(u);
+      owned.push(t, u);
       const pipe = l === 1 ? first : this.pipes.halve;
       groups.push(
         d.createBindGroup({
@@ -225,11 +238,9 @@ export class Renderer {
   /** The textures at the simulation's resolution, for a front view of this grid. */
   setGrid(grid: Grid): void {
     const d = this.device;
-    for (const t of [...this.flames, ...this.pyramid, ...this.lights.map((l) => l.out), ...this.auxLevels]) t.destroy();
-    this.flameMix?.destroy();
-    this.aux?.destroy();
-    this.auxBlur?.out.destroy();
-    this.therm?.destroy();
+    for (const r of this.perGrid) r.destroy();
+    const owned: (GPUTexture | GPUBuffer)[] = [];
+    this.perGrid = owned;
     this.grid = grid;
     const { nx, ny, h } = grid;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
@@ -240,8 +251,9 @@ export class Renderer {
     this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
     new Float32Array(this.therm.getMappedRange()).fill(700);
     this.therm.unmap();
-    [this.auxLevels, this.auxGroups] = this.halvings(this.aux, nx, ny, 1, this.pipes.halve);
-    this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), nx >> 1, ny >> 1);
+    owned.push(...this.flames, this.flameMix, this.aux, this.therm);
+    [this.auxLevels, this.auxGroups] = this.halvings(this.aux, nx, ny, 1, this.pipes.halve, owned);
+    this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), nx >> 1, ny >> 1, owned);
     this.emitGroups = this.flames.map((t) =>
       d.createBindGroup({
         layout: this.pipes.emit.getBindGroupLayout(0),
@@ -261,7 +273,7 @@ export class Renderer {
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / (h * 2.5))), 1), levels);
     const wanted = [NEAR, ...FAR].map(levelFor);
     // The first level's groups come from `pyramidFirst`, one for each of the last two steps.
-    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], nx, ny, Math.max(...wanted), this.pipes.halve);
+    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], nx, ny, Math.max(...wanted), this.pipes.halve, owned);
     this.pyramid = pyramid;
     this.pyramidGroups = groups;
     this.pyramidFirst = this.flames.map((f) =>
@@ -277,7 +289,7 @@ export class Renderer {
     );
     this.lights = [NEAR, ...FAR].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), nx >> l, ny >> l);
+      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), nx >> l, ny >> l, owned);
     });
     this.thermalGroup = d.createBindGroup({
       layout: this.pipes.thermal.getBindGroupLayout(0),
@@ -298,24 +310,27 @@ export class Renderer {
   /** The textures at the canvas's resolution. */
   resize(w: number, h: number): void {
     const d = this.device;
-    this.hdr?.destroy();
-    for (const t of [...this.bloom, ...this.glows.map((g) => g.out)]) t.destroy();
+    for (const r of this.perSize) r.destroy();
+    const owned: (GPUTexture | GPUBuffer)[] = [];
+    this.perSize = owned;
     this.w = w;
     this.h = h;
     this.hdr = tex(d, w, h, HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
+    owned.push(this.hdr);
     this.hdrView = this.hdr.createView();
     const pitch = 0.8 / h;
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
-    const [bloom, groups] = this.halvings(this.hdr, w, h, Math.max(...wanted), this.pipes.halve);
+    const [bloom, groups] = this.halvings(this.hdr, w, h, Math.max(...wanted), this.pipes.halve, owned);
     this.bloom = bloom;
     this.bloomGroups = groups;
     this.glows = [GLOW_NEAR, GLOW_WIDE].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(bloom[l - 1], l, sigma / pitch / 2 ** l, Math.max(Math.floor(w / 2 ** l), 1), Math.max(Math.floor(h / 2 ** l), 1));
+      return this.blur(bloom[l - 1], l, sigma / pitch / 2 ** l, Math.max(Math.floor(w / 2 ** l), 1), Math.max(Math.floor(h / 2 ** l), 1), owned);
     });
     const smallest = bloom[bloom.length - 1];
     const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    owned.push(u);
     const data = new ArrayBuffer(16);
     new Float32Array(data)[0] = 1 - Math.exp(-DT / ADAPT_TAU);
     new Uint32Array(data).set([0, smallest.width, smallest.height], 1);

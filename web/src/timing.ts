@@ -31,6 +31,7 @@ export class Timing {
   private readonly sums = new Map<string, number>();
   private frames: number[] = [];
   private framesInWindow = 0;
+  private lastMean: number | undefined;
   private readonly writes: GPUComputePassTimestampWrites[] = [];
 
   constructor(device: GPUDevice) {
@@ -111,7 +112,14 @@ export class Timing {
     this.sums.clear();
     this.frames = [];
     this.framesInWindow = 0;
+    this.lastMean = mean;
     return r;
+  }
+
+  /** Mean GPU milliseconds per frame over the last window that `report` closed, or so far if none has. */
+  lastWindow(): number | undefined {
+    if (!this.enabled) return undefined;
+    return this.lastMean ?? this.recent();
   }
 
   /** Mean GPU milliseconds per frame since the last call, without clearing the report. */

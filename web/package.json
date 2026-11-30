@@ -10,8 +10,10 @@
     "build:readable": "node build.mjs --readable",
     "build:dev": "node build.mjs --dev",
     "check": "tsc --noEmit",
+    "test": "node tools/test.mjs",
     "serve": "node build.mjs --serve",
     "check:wgsl": "node tools/check-wgsl.mjs",
+    "check:batching": "node tools/batching.mjs",
     "capture": "node tools/capture.mjs",
     "bench": "node tools/capture.mjs --size 2560x1440 --bench 60"
   },

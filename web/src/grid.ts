@@ -102,12 +102,14 @@ export class Kernels {
     make('smooth_ping', modules.solver, 'smooth_q', { PING: 1 });
     make('smooth_pong', modules.solver, 'smooth_q', { PING: 0 });
     for (const e of [
-      'eddies', 'sources', 'totals', 'feed_sides', 'side_stats', 'puffing', 'ground', 'seal_init', 'seal_spread',
+      'eddies', 'sources', 'totals', 'feed_sides', 'side_stats', 'puffing', 'ground', 'seal_init',
       'mark_laying', 'quench', 'snapshot_fuel', 'apply_solid', 'close_walls', 'inflow_sum', 'draft_setup',
       'draft_snapshot', 'resample', 'open_top', 'gusts',
     ]) {
       make(e, modules.fire, e);
     }
+    make('seal_ping', modules.fire, 'seal_spread', { PING: 1 });
+    make('seal_pong', modules.fire, 'seal_spread', { PING: 0 });
     make('sparks', modules.sparks, 'sparks');
     this.dummyUniform = device.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM });
     this.dummyStorage = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE });
@@ -144,6 +146,62 @@ export interface GridOptions {
 }
 
 /** One batch of grids on the GPU. */
+/** The most bytes a storage buffer of this device can have and be bound whole. */
+export function bindable(device: GPUDevice): number {
+  return Math.min(device.limits.maxStorageBufferBindingSize, device.limits.maxBufferSize);
+}
+
+/**
+ * Where each field of a grid lies in its buffer, in floats: the cells' fields, the
+ * faces', and the multigrid's levels. The draft is solved once per layout on weights of
+ * its own, and shares the pressure, the right-hand side and the scratch.
+ */
+function layout(nx: number, ny: number, batch: number, front: boolean) {
+  const cells = nx * ny;
+  const uf = (nx + 1) * ny;
+  const vf = nx * (ny + 1);
+  const pf = (nx + 1) * (ny + 1);
+  let top = 0;
+  const alloc = (n: number): number => {
+    const at = top;
+    top += n;
+    return at;
+  };
+  const fb = front ? 1 : 0;
+  const at = {} as Record<GridField, number>;
+  for (const f of ['heat', 'fuel', 'soot', 'thin', 'burn', 'rel', 'emb', 'air', 'puff', 'swell', 's0', 's1', 's2', 's3'] as const) {
+    at[f] = alloc(cells * batch);
+  }
+  for (const f of ['src_gas', 'src_heat', 'was_gas', 'was_heat', 'solid', 'laying'] as const) at[f] = alloc(cells * fb);
+  for (const f of ['u', 'mu', 'su', 'open_u'] as const) at[f] = alloc(uf * batch);
+  for (const f of ['v', 'mv', 'sv', 'open_v'] as const) at[f] = alloc(vf * batch);
+  for (const f of ['du0', 'du1'] as const) at[f] = alloc(uf * fb);
+  for (const f of ['dv0', 'dv1'] as const) at[f] = alloc(vf * fb);
+  at.psi = alloc(pf * fb);
+  at.scalars = alloc(SCALARS);
+  at.colsum = alloc(6 * nx * fb);
+  at.gust = alloc(2 * nx * fb);
+  at.stats = alloc(front ? 0 : STAT_LEN * batch);
+  const levels: LevelLayout[] = [];
+  const shared: { q: number; b: number; scr: number }[] = [];
+  let lx = nx;
+  let ly = ny;
+  for (;;) {
+    const stride = lx + 2;
+    const pc = stride * (ly + 2);
+    const lv = (): number => alloc(pc * batch);
+    levels.push({ nx: lx, ny: ly, stride, pc, w: lv(), e: lv(), s: lv(), n: lv(), diag: lv(), inv: lv() });
+    shared.push({ q: lv(), b: lv(), scr: lv() });
+    if (lx % 2 !== 0 || ly % 2 !== 0 || lx <= 2 || ly <= 2) break;
+    lx /= 2;
+    ly /= 2;
+  }
+  const draftLevels: LevelLayout[] = front
+    ? levels.map((l) => ({ ...l, w: alloc(l.pc), e: alloc(l.pc), s: alloc(l.pc), n: alloc(l.pc), diag: alloc(l.pc), inv: alloc(l.pc) }))
+    : [];
+  return { at, top, levels, shared, draftLevels };
+}
+
 export class Grid {
   readonly nx: number;
   readonly ny: number;
@@ -190,47 +248,7 @@ export class Grid {
     this.cells = cells;
     this.uf = uf;
     this.vf = vf;
-    let top = 0;
-    const alloc = (n: number): number => {
-      const at = top;
-      top += n;
-      return at;
-    };
-    const fb = front ? 1 : 0;
-    const at = {} as Record<GridField, number>;
-    for (const f of ['heat', 'fuel', 'soot', 'thin', 'burn', 'rel', 'emb', 'air', 'puff', 'swell', 's0', 's1', 's2', 's3'] as const) {
-      at[f] = alloc(cells * batch);
-    }
-    for (const f of ['src_gas', 'src_heat', 'was_gas', 'was_heat', 'solid', 'laying'] as const) at[f] = alloc(cells * fb);
-    for (const f of ['u', 'mu', 'su', 'open_u'] as const) at[f] = alloc(uf * batch);
-    for (const f of ['v', 'mv', 'sv', 'open_v'] as const) at[f] = alloc(vf * batch);
-    for (const f of ['du0', 'du1'] as const) at[f] = alloc(uf * fb);
-    for (const f of ['dv0', 'dv1'] as const) at[f] = alloc(vf * fb);
-    at.psi = alloc(pf * fb);
-    at.scalars = alloc(SCALARS);
-    at.colsum = alloc(6 * nx * fb);
-    at.gust = alloc(2 * nx * fb);
-    at.stats = alloc(front ? 0 : STAT_LEN * batch);
-
-    // The multigrid hierarchy. The draft is solved once per layout on weights of its
-    // own, and shares the pressure, the right-hand side and the scratch.
-    const levels: LevelLayout[] = [];
-    const shared: { q: number; b: number; scr: number }[] = [];
-    let lx = nx;
-    let ly = ny;
-    for (;;) {
-      const stride = lx + 2;
-      const pc = stride * (ly + 2);
-      const lv = (): number => alloc(pc * batch);
-      levels.push({ nx: lx, ny: ly, stride, pc, w: lv(), e: lv(), s: lv(), n: lv(), diag: lv(), inv: lv() });
-      shared.push({ q: lv(), b: lv(), scr: lv() });
-      if (lx % 2 !== 0 || ly % 2 !== 0 || lx <= 2 || ly <= 2) break;
-      lx /= 2;
-      ly /= 2;
-    }
-    const draftLevels: LevelLayout[] = front
-      ? levels.map((l) => ({ ...l, w: alloc(l.pc), e: alloc(l.pc), s: alloc(l.pc), n: alloc(l.pc), diag: alloc(l.pc), inv: alloc(l.pc) }))
-      : [];
+    const { at, top, levels, shared, draftLevels } = layout(nx, ny, batch, front);
     const last = levels[levels.length - 1];
     if (last.pc > COARSE_MOST) throw new Error(`coarsest level ${last.nx}x${last.ny} is too large`);
     for (const l of levels) this.dims.push({ nx: l.nx, ny: l.ny });
@@ -238,7 +256,8 @@ export class Grid {
     this.at = at;
     this.bytes = 4 * top;
     const device = k.device;
-    this.buffer = device.createBuffer({ size: 4 * top, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    if (this.bytes > bindable(device)) throw new Error(`a grid of ${nx}x${ny} needs ${this.bytes} bytes, more than this device binds`);
+    this.buffer = this.own(device.createBuffer({ size: 4 * top, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC }));
 
     const rate = (DIFFUSIVITY * dt) / (h * h);
     let passes = Math.max(1, Math.ceil(rate / DIFFUSE_MOST));
@@ -264,10 +283,10 @@ export class Grid {
       if (FLOAT_FIELDS.has(f)) gf[i] = v;
       else gu[i] = v;
     });
-    this.gridUniform = device.createBuffer({ size: grid.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.gridUniform = this.own(device.createBuffer({ size: grid.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
     device.queue.writeBuffer(this.gridUniform, 0, grid);
-    this.stepUniform = device.createBuffer({ size: 4 * STEP_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.layUniform = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.stepUniform = this.own(device.createBuffer({ size: 4 * STEP_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
+    this.layUniform = this.own(device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
 
     this.g0 = device.createBindGroup({
       layout: k.groups[0],
@@ -298,7 +317,7 @@ export class Grid {
         if (name === 'leak') f[j] = draft ? 0 : leak * 4 ** i;
         else u[j] = v[name];
       });
-      const buf = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const buf = this.own(device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
       device.queue.writeBuffer(buf, 0, data);
       return device.createBindGroup({ layout: k.groups[1], entries: [{ binding: 0, resource: { buffer: buf } }] });
     };
@@ -319,6 +338,26 @@ export class Grid {
       device.queue.writeBuffer(this.buffer, 4 * at.stats, stats);
       device.queue.writeBuffer(this.stepUniform, 0, this.step);
     }
+  }
+
+  private readonly owned: GPUBuffer[] = [];
+
+  private own(b: GPUBuffer): GPUBuffer {
+    this.owned.push(b);
+    return b;
+  }
+
+  /** Lets go of every buffer of the grid once the GPU is done with them. */
+  destroy(): void {
+    const owned = this.owned.splice(0);
+    this.k.device.queue.onSubmittedWorkDone().then(() => {
+      for (const b of owned) b.destroy();
+    });
+  }
+
+  /** The bytes a grid of `nx` by `ny` cells needs, for `batch` slices, without making it. */
+  static bytes(nx: number, ny: number, batch: number, front: boolean): number {
+    return 4 * layout(nx, ny, batch, front).top;
   }
 
   writeStep(): void {

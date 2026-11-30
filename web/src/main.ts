@@ -6,6 +6,7 @@ import { Fire } from './fire';
 import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
+import { Cap } from './pace';
 import { Renderer, type PassDescriptors } from './render';
 import { type Key, Rng, seedOf } from './rng';
 import { sootTable } from './spectrum';
@@ -44,8 +45,14 @@ interface Stored {
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
+  /** Devices lost in a row, each followed by a reload a level lower. */
+  losses?: number;
 }
-const STORED = ['level', 'fps', 'quality', 'meter'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'losses'] as const;
+/** Reloads after losing the device before the page gives up and says so. */
+const MOST_RECOVERIES = 2;
+/** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
+const RECOVERED = 60;
 
 /** The level each fixed quality keeps. Auto lets the governor choose. */
 const QUALITY_LEVEL: Record<Exclude<Quality, 'auto'>, number> = { high: 0, medium: 2, low: 4 };
@@ -139,7 +146,9 @@ async function start(): Promise<void> {
   let level = Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1);
   let fps: Fps = stored.fps ?? '60';
   let quality: Quality = stored.quality ?? 'auto';
-  if (quality !== 'auto') level = QUALITY_LEVEL[quality];
+  // After a lost device the page starts at least as low as it was left, whatever the quality.
+  const floor = (stored.losses ?? 0) > 0 ? level : 0;
+  if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
   const governed = (): boolean => pinnedRows === undefined && pinnedScale === undefined && !query.has('still') && quality === 'auto';
@@ -156,9 +165,11 @@ async function start(): Promise<void> {
   const timing = timed ? new Timing(device) : undefined;
   const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
   const timeAlways = query.has('timing') || __DEV__;
+  // Passes are timed for the meter, when asked for, and for the governor whenever it
+  // keeps to a budget.
   const showMeter = (on: boolean): void => {
     meter.show(on);
-    if (timing) timing.enabled = on || timeAlways;
+    if (timing) timing.enabled = on || timeAlways || budget !== undefined;
   };
   showMeter(stored.meter ?? false);
 
@@ -208,17 +219,34 @@ async function start(): Promise<void> {
     renderer.setScene(fire.scene, false);
     renderer.bindSparks(fire.sparkBuffer);
   };
+  // Anything the device turns down while the fire is laid out stops the page with the
+  // message, rather than leaving it to run without a picture.
+  device.pushErrorScope('validation');
   light();
+  const refused = await device.popErrorScope();
+  if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
 
   let lost = false;
   device.lost.then((info) => {
     lost = true;
     console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
     if (info.reason === 'destroyed' || query.has('still')) return;
-    // Start again one level lower, so a device that could not keep up gets a lighter load.
-    save({ level: Math.min(level + 1, LEVELS.length - 1) });
+    // Start again one level lower, so a device that could not keep up gets a lighter
+    // load, a few times at most, and not again from the lowest level.
+    const losses = (load().losses ?? 0) + 1;
+    if (losses > MOST_RECOVERIES || level >= LEVELS.length - 1) {
+      save({ losses: 0 });
+      fail('The graphics device stopped, and the fire could not start again.');
+      return;
+    }
+    save({ level: Math.min(level + 1, LEVELS.length - 1), losses });
     location.reload();
   });
+  if ((stored.losses ?? 0) > 0) {
+    window.setTimeout(() => {
+      if (!lost) save({ losses: 0 });
+    }, RECOVERED * 1000);
+  }
 
   // ---- The keys of the terminal version, and a small panel for touch ----
   let hintTimer = 0;
@@ -315,8 +343,12 @@ async function start(): Promise<void> {
   };
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    // A focused control in the panel keeps its own keys; Escape still closes the panel.
+    const t = e.target;
+    const control = t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement;
+    if (control && e.key !== 'Escape') return;
     const k = keys[e.key];
-    if (k && !(e.target instanceof HTMLInputElement)) {
+    if (k) {
       e.preventDefault();
       change(k[0], k[1]);
     } else if (e.key === 'r' || e.key === 'R') {
@@ -393,6 +425,7 @@ async function start(): Promise<void> {
   observer.observe(canvas);
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
+    cap.reset();
   });
 
   const apply = (nw: number, nh: number, rows: number): void => {
@@ -403,34 +436,40 @@ async function start(): Promise<void> {
       canvas.height = h;
       renderer.resize(w, h);
     }
-    fire.resize(w, h, rows);
+    try {
+      fire.resize(w, h, rows);
+    } catch (e) {
+      // A window this device cannot hold a grid for stops the fire with the message.
+      lost = true;
+      fail(e instanceof Error ? e.message : String(e));
+    }
   };
 
-  // The governor: each second, the frame rate the display could give against what the
-  // fire gave. A level down when it falls short, a level up after it has kept up long.
+  // The governor: each second, the frames the fire drew against the rate asked for, 60
+  // or what the display has shown it can do, and the GPU's time against its share of a
+  // frame. A level down when it falls short, a level up after it has kept up long. Where
+  // the GPU is timed and has time to spare, a slow rate is the display's or this side's,
+  // and lowering the quality would not help.
   let window0 = performance.now();
   let frames = 0;
-  let shortest = Infinity;
   let calm = 0;
-  let lastFrame = performance.now();
   const govern = (now: number): void => {
     frames++;
-    shortest = Math.min(shortest, now - lastFrame);
-    lastFrame = now;
     if (now - window0 < 1000) return;
     const rate = (frames * 1000) / (now - window0);
-    const display = 1000 / Math.max(shortest, 4);
     frames = 0;
-    shortest = Infinity;
     window0 = now;
     if (!governed() || fire.age < 1) return;
-    const gpu = timing?.recent();
-    const allowed = budget ?? 0.85 * (1000 / display);
-    const behind = rate < 0.9 * display || (gpu !== undefined && gpu > allowed);
+    const target = fps === '60' ? Math.min(60, displayRate()) : displayRate();
+    const frame = 1000 / target;
+    const gpu = timing?.lastWindow();
+    const allowed = budget ?? 0.85 * frame;
+    const slow = rate < 0.9 * target;
+    const behind = gpu === undefined ? slow : gpu > allowed || (slow && gpu > 0.6 * frame);
     if (behind && level < LEVELS.length - 1) {
       level++;
       calm = 0;
-    } else if (!behind && level > 0 && ++calm > 20 && (gpu === undefined || gpu < 0.5 * allowed)) {
+    } else if (!behind && !slow && level > 0 && ++calm > 20 && (gpu === undefined || gpu < 0.5 * allowed)) {
       level--;
       calm = 0;
     } else {
@@ -443,12 +482,18 @@ async function start(): Promise<void> {
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
-  // The display's own rate, from the shortest of the last vsyncs, and the frames it
-  // skips to hold 60 at an even cadence: every second one at 120 Hz.
-  const vsyncs = new Float32Array(30);
+  // The display's own rate, from the shortest of its last frames, taken as at least 60
+  // so that a page slowed by its load does not set its own target lower; and the cap
+  // that holds the frames to 60 on a faster display.
+  const vsyncs = new Float32Array(120);
   let vsync = 0;
   let previous = performance.now();
-  let tick = 0;
+  const displayRate = (): number => {
+    let shortest = Infinity;
+    for (const v of vsyncs) if (v > 2) shortest = Math.min(shortest, v);
+    return Math.max(60, 1000 / shortest);
+  };
+  const cap = new Cap(1000 / 60);
   // What the meter shows: frames a second, and this side's milliseconds per frame.
   let meterAt = performance.now() + 250;
   let meterFrames = 0;
@@ -459,14 +504,9 @@ async function start(): Promise<void> {
     if (lost) return;
     vsyncs[vsync++ % vsyncs.length] = now - previous;
     previous = now;
-    if (fps === '60' && running) {
-      let shortest = Infinity;
-      for (const v of vsyncs) if (v > 0) shortest = Math.min(shortest, v);
-      const every = Math.max(1, Math.round(1000 / shortest / 60));
-      if (tick++ % every !== 0) {
-        requestAnimationFrame(frame);
-        return;
-      }
+    if (fps === '60' && running && !cap.take(now)) {
+      requestAnimationFrame(frame);
+      return;
     }
     const t0 = performance.now();
     const dt = Math.min((now - last) / 1000, 0.25);
@@ -526,6 +566,14 @@ async function start(): Promise<void> {
     relight(n: number): void {
       seed = seedOf(n);
       light();
+    },
+    /** Steps the fire `steps` solver steps, handed to it `per` at a time as a display's frames would. */
+    async batched(steps: number, per: number): Promise<void> {
+      const end = fire.steps + steps;
+      while (fire.steps < end) {
+        fire.advance(Math.min(per, end - fire.steps) / 60, params, stepPasses, per);
+        await device.queue.onSubmittedWorkDone();
+      }
     },
     /** The front view's whole buffer and where each field lies, for measuring the fire. */
     async readFront(): Promise<{ f: Float32Array; at: Record<string, number>; nx: number; ny: number; h: number }> {

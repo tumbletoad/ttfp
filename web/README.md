@@ -13,6 +13,7 @@ npm run build          # dist/index.html, minified
 npm run build:readable # the same, not minified
 npm run build:dev      # readable, with GPU timing on
 npm run check          # type check
+npm test               # unit tests that need no GPU: the frame cap, the grid against device limits
 ```
 
 ## Run locally
@@ -64,6 +65,7 @@ These run the page in headless Chrome or Edge, with no visible window:
 
 ```
 npm run check:wgsl                       # compile every shader, print errors
+npm run check:batching                   # 60 steps give the same fire one, two or three to a frame
 node tools/capture.mjs --size 2560x1440 --seconds 14 --frames 6 --every 1 --out local-frames/run
 npm run bench                            # 60 s at 2560x1440: GPU and CPU time per frame and per pass
 node tools/repetition.mjs --seed 1 --seconds 60 --extra "&intensity=100"   # repeating patterns in the flames

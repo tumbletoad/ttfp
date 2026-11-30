@@ -3,7 +3,7 @@
 // 60 Hz. All of it runs on the GPU. This side keeps the clock, the slow weather, and
 // the changes of layout.
 
-import { DT, DEPTH, Grid, Kernels, STEP } from './grid';
+import { bindable, DT, DEPTH, Grid, Kernels, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { type Key, Rng, fbm } from './rng';
 import { MARGIN, Scene, VIEW_HEIGHT, burningLength } from './scene';
@@ -85,6 +85,15 @@ export function gridFor(w: number, h: number, rows: number): [number, number] {
   return [nx, ny];
 }
 
+/** The grid for a canvas of `w` by `h` with up to `rows` rows whose buffer holds within `limit` bytes, fewer rows if it must. */
+export function gridWithin(w: number, h: number, rows: number, limit: number): [number, number] | undefined {
+  for (let r = rows; r >= 2 * GRID_STEP; r -= GRID_STEP) {
+    const [nx, ny] = gridFor(w, h, r);
+    if (Grid.bytes(nx, ny, 1, true) <= limit) return [nx, ny];
+  }
+  return undefined;
+}
+
 function split(x: number, out: Float32Array, int: Int32Array, i: number, f: number): void {
   const n = Math.floor(x);
   int[i] = n;
@@ -106,7 +115,7 @@ export class Fire {
   front: Grid;
   sides: Grid;
   readonly sparkBuffer: GPUBuffer;
-  private readonly sceneBuffers = new WeakMap<Scene, GPUBuffer>();
+  private readonly sceneBuffers = new Map<Scene, GPUBuffer>();
   private g2: {
     none: GPUBindGroup;
     sides: GPUBindGroup;
@@ -151,7 +160,7 @@ export class Fire {
     this.opening = { ...params };
     this.scene = new Scene(this.hearth, w, h, this.spread);
     this.fuelScene = this.scene;
-    const [nx, ny] = gridFor(w, h, rows);
+    const [nx, ny] = this.gridFits(w, h, rows);
     this.front = new Grid(k, { nx, ny, batch: 1, h: VIEW_HEIGHT / ny, front: true, substeps: SUBSTEPS });
     this.sides = this.makeSides();
     const device = k.device;
@@ -170,10 +179,31 @@ export class Fire {
 
   /** Lets go of the fire's buffers once the GPU is done with them. */
   destroy(): void {
-    const bufs = [this.front.buffer, this.sides.buffer, this.sparkBuffer];
+    this.front.destroy();
+    this.sides.destroy();
+    const bufs = [this.sparkBuffer, this.dummy2, ...this.sceneBuffers.values()];
+    this.sceneBuffers.clear();
     this.k.device.queue.onSubmittedWorkDone().then(() => {
       for (const b of bufs) b.destroy();
     });
+  }
+
+  /** Lets go of the buffers of layouts no longer shown or laid into the grid. */
+  private prune(): void {
+    const gone: GPUBuffer[] = [];
+    for (const [scene, buf] of this.sceneBuffers) {
+      if (scene !== this.scene && scene !== this.fuelScene) {
+        gone.push(buf);
+        this.sceneBuffers.delete(scene);
+      }
+    }
+    if (gone.length) this.k.device.queue.onSubmittedWorkDone().then(() => gone.forEach((b) => b.destroy()));
+  }
+
+  private gridFits(w: number, h: number, rows: number): [number, number] {
+    const fits = gridWithin(w, h, rows, bindable(this.k.device));
+    if (!fits) throw new Error('This graphics device cannot hold even the smallest grid of the fire.');
+    return fits;
   }
 
   private makeSides(): Grid {
@@ -246,8 +276,10 @@ export class Fire {
       f.fire(pass, 'ground', g, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
       if (mode & 1) {
         f.fire(pass, 'seal_init', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
-        for (let i = 0; i < 2 * sealFrom + 16; i++) {
-          f.fire(pass, 'seal_spread', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(sealFrom / 8));
+        // In pairs, so the flood ends in the mask it began in.
+        for (let i = 0; i < sealFrom + 8; i++) {
+          f.fire(pass, 'seal_ping', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(sealFrom / 8));
+          f.fire(pass, 'seal_pong', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(sealFrom / 8));
         }
       }
     });
@@ -325,6 +357,7 @@ export class Fire {
     }
     this.fuelScene = this.aim !== this.scene.spread ? new Scene(this.hearth, this.w, this.h, this.aim) : this.scene;
     this.ground(this.fuelScene, 2);
+    this.prune();
   }
 
   /** Lays out the hearth for the canvas and the spread asked for, as `Fire::fit`. */
@@ -344,7 +377,7 @@ export class Fire {
       moved = true;
     }
     if (resized || rows !== this.rows) {
-      const [nx, ny] = gridFor(w, h, rows);
+      const [nx, ny] = this.gridFits(w, h, rows);
       this.rows = rows;
       if (nx !== this.front.nx || ny !== this.front.ny) {
         this.resample(nx, ny);
@@ -352,11 +385,11 @@ export class Fire {
       }
     }
     if (resized && this.makeSidesCount() !== this.sides.batch) {
-      const old = this.sides.buffer;
+      const old = this.sides;
       this.sides = this.makeSides();
       this.g2 = this.groups();
       this.weighSides();
-      this.k.device.queue.onSubmittedWorkDone().then(() => old.destroy());
+      old.destroy();
     }
     if (moved) this.settle(!resized && this.steps > 0);
   }
@@ -374,7 +407,7 @@ export class Fire {
     this.front = next;
     this.g2 = this.groups();
     this.onGrid(next);
-    this.k.device.queue.onSubmittedWorkDone().then(() => old.buffer.destroy());
+    old.destroy();
   }
 
   /** The canvas changed size, or the quality asks for another grid. */
@@ -437,7 +470,6 @@ export class Fire {
     this.fit(this.w, this.h, this.rows);
     const chimney = Math.min(Math.max(params.chimney, 0), 1);
     if (chimney !== this.chimney) this.setChimney(chimney, this.steps === 0);
-    this.age += Math.max(dt, 0);
     this.pending = Math.min(this.pending + Math.max(dt, 0), most * DT);
     let ran = 0;
     while (this.pending >= DT) {
@@ -454,6 +486,9 @@ export class Fire {
   }
 
   private stepOnce(params: Params, passes: Passes): void {
+    // The opening's clock runs with the steps, so the same steps give the same fire
+    // however many a display's frame asks for at once.
+    this.age += DT;
     if (this.easing > 0) {
       this.easing--;
       this.draftF = (DRAFT_EASE - this.easing) / DRAFT_EASE;

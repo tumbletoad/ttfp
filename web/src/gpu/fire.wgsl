@@ -371,7 +371,12 @@ fn seal_init(@builtin(global_invocation_id) id: vec3u) {
   let k = j * G.nx + i;
   let open = j >= Y.seal_from && F[G.solid + k] == 0.0;
   F[G.s1 + k] = select(0.0, 1.0, open);
+  F[G.s2 + k] = select(0.0, 1.0, open);
 }
+
+// One sweep of the flood, from one mask into the other, so no cell reads a neighbour
+// that another invocation of the same sweep is writing.
+override PING: bool = true;
 
 @compute @workgroup_size(8, 8)
 fn seal_spread(@builtin(global_invocation_id) id: vec3u) {
@@ -380,12 +385,17 @@ fn seal_spread(@builtin(global_invocation_id) id: vec3u) {
   if (i >= G.nx || j >= Y.seal_from) { return; }
   let nx = G.nx;
   let k = j * nx + i;
-  if (F[G.solid + k] > 0.0 || F[G.s1 + k] > 0.0) { return; }
-  var reached = F[G.s1 + k + nx] > 0.0;
-  if (i > 0u) { reached = reached || F[G.s1 + k - 1u] > 0.0; }
-  if (i + 1u < nx) { reached = reached || F[G.s1 + k + 1u] > 0.0; }
-  if (j > 0u) { reached = reached || F[G.s1 + k - nx] > 0.0; }
-  if (reached) { F[G.s1 + k] = 1.0; }
+  var src = G.s1;
+  var dst = G.s2;
+  if (!PING) {
+    src = G.s2;
+    dst = G.s1;
+  }
+  var reached = F[src + k] > 0.0 || F[src + k + nx] > 0.0;
+  if (i > 0u) { reached = reached || F[src + k - 1u] > 0.0; }
+  if (i + 1u < nx) { reached = reached || F[src + k + 1u] > 0.0; }
+  if (j > 0u) { reached = reached || F[src + k - nx] > 0.0; }
+  F[dst + k] = select(0.0, 1.0, reached && F[G.solid + k] == 0.0);
 }
 
 // Cells the new wood will fill that hold air now: their flame dies down first.
