@@ -87,7 +87,7 @@ export function gridFor(w: number, h: number, rows: number): [number, number] {
 
 /** The grid for a canvas of `w` by `h` with up to `rows` rows whose buffer holds within `limit` bytes, fewer rows if it must. */
 export function gridWithin(w: number, h: number, rows: number, limit: number): [number, number] | undefined {
-  for (let r = rows; r >= 2 * GRID_STEP; r -= GRID_STEP) {
+  for (let r = gridFor(w, h, rows)[1]; r >= 2 * GRID_STEP; r -= GRID_STEP) {
     const [nx, ny] = gridFor(w, h, r);
     if (Grid.bytes(nx, ny, 1, true) <= limit) return [nx, ny];
   }
@@ -467,13 +467,15 @@ export class Fire {
     const aim = Math.min(Math.max(params.spread, 0), 1);
     if (this.steps === 0) this.spread = aim;
     this.aim = aim;
-    this.fit(this.w, this.h, this.rows);
     const chimney = Math.min(Math.max(params.chimney, 0), 1);
     if (chimney !== this.chimney) this.setChimney(chimney, this.steps === 0);
     this.pending = Math.min(this.pending + Math.max(dt, 0), most * DT);
     let ran = 0;
     while (this.pending >= DT) {
       this.pending -= DT;
+      // The hearth's layout follows the spread step by step, so that where it narrows
+      // does not depend on how many steps a display's frame asks for.
+      this.fit(this.w, this.h, this.rows);
       this.stepOnce(params, passes);
       ran++;
     }

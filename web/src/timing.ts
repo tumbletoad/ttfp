@@ -116,6 +116,14 @@ export class Timing {
     return r;
   }
 
+  /** Drops what was timed so far, so that what is read next was timed from now on. */
+  forget(): void {
+    this.sums.clear();
+    this.frames = [];
+    this.framesInWindow = 0;
+    this.lastMean = undefined;
+  }
+
   /** Mean GPU milliseconds per frame over the last window that `report` closed, or so far if none has. */
   lastWindow(): number | undefined {
     if (!this.enabled) return undefined;

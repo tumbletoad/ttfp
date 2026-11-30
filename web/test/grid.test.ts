@@ -21,3 +21,8 @@ test('a device with room keeps the rows asked for', () => {
 test('a device that cannot hold the smallest grid gets none', () => {
   assert.equal(gridWithin(1920, 1080, 384, 1 * MIB), undefined);
 });
+
+test('rows asked for below the least are taken as the least, as the grid itself does', () => {
+  assert.deepEqual(gridWithin(1280, 720, 64, 1024 * MIB), gridFor(1280, 720, 128));
+  assert.deepEqual(gridWithin(1280, 720, 300, 1024 * MIB), gridFor(1280, 720, 300));
+});

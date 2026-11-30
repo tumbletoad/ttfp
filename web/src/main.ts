@@ -3,6 +3,7 @@
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
 import { Fire } from './fire';
+import { Governor } from './govern';
 import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
@@ -66,12 +67,17 @@ function load(): Stored {
   }
 }
 
-/** Saves `change` over what is stored, and drops what an older version stored beside it. */
-function save(change: Stored): void {
+/**
+ * Saves `change` over what is stored, and drops what an older version stored beside it.
+ * Says whether it was stored: private windows may refuse storage, and the fire burns the
+ * same without it.
+ */
+function save(change: Stored): boolean {
   try {
     localStorage.setItem(STORE, JSON.stringify({ ...load(), ...change }));
+    return true;
   } catch {
-    // Private windows may refuse storage. The fire burns the same.
+    return false;
   }
 }
 
@@ -165,11 +171,18 @@ async function start(): Promise<void> {
   const timing = timed ? new Timing(device) : undefined;
   const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
   const timeAlways = query.has('timing') || __DEV__;
-  // Passes are timed for the meter, when asked for, and for the governor whenever it
-  // keeps to a budget.
+  const governor = new Governor(LEVELS.length);
+  // Passes are timed for the meter, when asked for, for the governor whenever it keeps
+  // to a budget, and while it finds out why the frames fall short.
+  const timeWhenWanted = (): void => {
+    if (!timing) return;
+    const on = meter.shown || timeAlways || budget !== undefined || governor.sampling;
+    if (on && !timing.enabled) timing.forget();
+    timing.enabled = on;
+  };
   const showMeter = (on: boolean): void => {
     meter.show(on);
-    if (timing) timing.enabled = on || timeAlways || budget !== undefined;
+    timeWhenWanted();
   };
   showMeter(stored.meter ?? false);
 
@@ -239,7 +252,11 @@ async function start(): Promise<void> {
       fail('The graphics device stopped, and the fire could not start again.');
       return;
     }
-    save({ level: Math.min(level + 1, LEVELS.length - 1), losses });
+    // Without the count stored, every reload would look like the first.
+    if (!save({ level: Math.min(level + 1, LEVELS.length - 1), losses })) {
+      fail('The graphics device stopped, and the fire could not start again.');
+      return;
+    }
     location.reload();
   });
   if ((stored.losses ?? 0) > 0) {
@@ -310,6 +327,10 @@ async function start(): Promise<void> {
   });
   panel.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement & HTMLSelectElement;
+    if (t.name === 'fps' || t.name === 'quality') {
+      governor.restart();
+      timeWhenWanted();
+    }
     if (t.name === 'fps') {
       fps = t.value as Fps;
       save({ fps });
@@ -343,10 +364,12 @@ async function start(): Promise<void> {
   };
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    // A focused control in the panel keeps its own keys; Escape still closes the panel.
-    const t = e.target;
-    const control = t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement;
-    if (control && e.key !== 'Escape') return;
+    if (e.key === 'Escape') {
+      togglePanel(false);
+      return;
+    }
+    // Keys pressed in the settings are theirs: a list, a slider or a button.
+    if (e.target instanceof Node && panel.contains(e.target)) return;
     const k = keys[e.key];
     if (k) {
       e.preventDefault();
@@ -359,8 +382,6 @@ async function start(): Promise<void> {
       syncPanel();
     } else if (e.key === '?' || e.key === 'h' || e.key === 'H') {
       togglePanel();
-    } else if (e.key === 'Escape') {
-      togglePanel(false);
     }
   });
   canvas.addEventListener('dblclick', () => togglePanel());
@@ -426,6 +447,9 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
     cap.reset();
+    // The time hidden is not frames the fire failed to draw.
+    window0 = last;
+    frames = 0;
   });
 
   const apply = (nw: number, nh: number, rows: number): void => {
@@ -445,14 +469,10 @@ async function start(): Promise<void> {
     }
   };
 
-  // The governor: each second, the frames the fire drew against the rate asked for, 60
-  // or what the display has shown it can do, and the GPU's time against its share of a
-  // frame. A level down when it falls short, a level up after it has kept up long. Where
-  // the GPU is timed and has time to spare, a slow rate is the display's or this side's,
-  // and lowering the quality would not help.
+  // The governor, each second: the frames the fire drew against the rate asked for, 60
+  // or what the display has shown it can do, and the GPU's time against its share.
   let window0 = performance.now();
   let frames = 0;
-  let calm = 0;
   const govern = (now: number): void => {
     frames++;
     if (now - window0 < 1000) return;
@@ -461,20 +481,10 @@ async function start(): Promise<void> {
     window0 = now;
     if (!governed() || fire.age < 1) return;
     const target = fps === '60' ? Math.min(60, displayRate()) : displayRate();
-    const frame = 1000 / target;
-    const gpu = timing?.lastWindow();
-    const allowed = budget ?? 0.85 * frame;
-    const slow = rate < 0.9 * target;
-    const behind = gpu === undefined ? slow : gpu > allowed || (slow && gpu > 0.6 * frame);
-    if (behind && level < LEVELS.length - 1) {
-      level++;
-      calm = 0;
-    } else if (!behind && !slow && level > 0 && ++calm > 20 && (gpu === undefined || gpu < 0.5 * allowed)) {
-      level--;
-      calm = 0;
-    } else {
-      return;
-    }
+    const next = governor.judge(level, { rate, target, gpu: timing?.lastWindow(), budget }, timing !== undefined);
+    timeWhenWanted();
+    if (next === level) return;
+    level = next;
     save({ level });
     const [nw, nh] = size();
     apply(nw, nh, rowsNow());
