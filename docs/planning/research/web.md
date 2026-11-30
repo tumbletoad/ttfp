@@ -6,12 +6,12 @@ Research for step 5a. It records how the browser fireplace is built, where it de
 
 ## Summary
 
-1. **One file.** `web/dist/index.html` is 132.4 KB, 45.9 KB gzipped. It holds the TypeScript, bundled and minified by esbuild, and the WGSL, stripped by a regular expression. It works from any path and from disk, with no special headers. [measured]
+1. **One file.** `web/dist/index.html` is 138.2 KB, 48.1 KB gzipped. It holds the TypeScript, bundled and minified by esbuild, and the WGSL, stripped by a regular expression. It works from any path and from disk, with no special headers. [measured]
 2. **The whole fire runs on the GPU.** This covers the front view, the side views, the wood's gas, the gusts, the heat of the wood and the embers, the sparks, and the light at the canvas's own pixels. The CPU keeps the clock, the slow weather and the layout of the logs: 0.2 ms per frame. [measured]
-3. **Within the GPU budget.** At 2560x1440 with an 832x384 grid of 2.1 mm cells and two solver substeps per step, the GPU takes 5.61 ms per frame on average over 60 s: p50 5.69, p99 6.46 ms, max 7.50 ms. Frames arrive every 16.7 ms, with p99 16.8 and max 16.9 ms. [measured]
+3. **Within the GPU budget.** At 2560x1440 with an 832x384 grid of 2.1 mm cells and two solver substeps per step, the GPU takes 4.54 ms per frame on average over 60 s: p50 4.75, p99 6.68 ms, and a single frame of 76.8 ms. Frames arrive every 16.7 ms, with p99 16.8 and max 17.5 ms. [measured]
 4. **The bead chains had one cause, now fixed.** A long backward trace cut through the logs. Traced in parts that bend around the wood, the share of strongly periodic flame columns at 100% fell from 15.4% to 3.7% over 60 s on seed 1. On the final build it is 2.4% at 60% and 4.8% at 100%. The stacked arcs of the second round do not show on the final pile. See "Repetition". [measured]
-5. **Logs that rest on each other.** The pile is laid out in three dimensions: each log is dropped onto the bed and the logs laid before it, and no two pass through each other. The bed is a heap of coals with a broken edge that thins into the floor, and a smouldering fire lights its wall. [measured, checked by eye and by the critic]
-6. **No blocker to a fresh eye, four majors.** The last critic round found the roaring flames without fine structure, dark rims along the gaps between roaring flames, logs that read as tidy tan dowels rather than black char, and a bed that reads as lit gravel. See "What is open".
+5. **Logs that rest on each other.** The pile is laid out in three dimensions: each log is dropped onto the bed and the logs laid before it, and no two pass through each other. Most ends are charred, broken or split. The bed is broken charcoal with ash between, and a smouldering fire lights its wall. [measured, checked by eye and by the critic]
+6. **No blocker to a fresh eye, six majors.** The last critic round found the logs blocky, not black enough and alike from hearth to hearth, the logs pointing at the viewer like dates or pinecones, their ends smooth, and the bed still like gravel. See "What is open".
 
 ## Architecture
 
@@ -44,7 +44,8 @@ The hearth's surfaces are drawn once per layout, into three textures at canvas r
 - **Pacing.** A fixed 60 Hz step with an accumulator, at most three steps per frame. Time beyond three steps is dropped, so a GPU that cannot keep up shows the fire slower rather than queueing work. Frames are capped at 60 by default. A faster display shows every second or third frame, so the cadence stays even. "As the display" draws every frame and blends toward the next step. A hidden tab gets no rAF and does no work.
 - **Quality.** Auto steps through seven levels of render scale and grid rows, scale first, one level a second, when the frame rate falls short or the GPU time exceeds the frame's budget. It keeps the level in local storage. High, medium and low pin a level. `budget=MS` caps the GPU time, to keep a laptop cool. With `budget=2` at 2560x1440 it stepped from level 0 to 6 within 12 s. [measured] A device loss reloads one level lower.
 - **Intensity.** The control runs from 0 to 100% and shows the gas with it, as `60% (81 l/s)`. The wood gives off 1 + A (e^(k p) − 1) litres a second per meter of burning bed at `p` percent, with k = 0.04435 and A = 5.988 from the anchors 1, 50 and 500 l/s at 0, 50 and 100%. The gas is the same at every spread, as the terminal is to have it. Arrow keys step 1%; the mouse wheel steps to the next multiple of 5%. A fresh fire draws 20 to 80%.
-- **Saved settings.** Every visit starts the fire from its defaults, at 60%. Local storage keeps only the frame rate, the quality with the level Auto chose, and the meter.
+- **Saved settings and fresh fires.** Every visit starts at 60% and spread 0.9, which looks best in a browser window; the terminal keeps 1. The draft, the chimney and the sparks are each drawn as a tenth from 0.2 to 0.8. A fresh fire, by `r` or the panel, draws those and its intensity, a whole percent from 20% to 80%, and keeps the spread. The draws come from a generator keyed by the seed, so an address with `seed=N` lights the same fire. Local storage keeps only the frame rate, the quality with the level Auto chose, and the meter.
+- **Gear.** A gear at the top right, in the meter's row and as tall as its digits, opens the settings. It is one SVG path in the meter's red, leaning and glowing as the digits do, so it is sharp at any pixel ratio. It shows while the mouse moves over the window, fades 1.2 s after it rests or at once when it leaves, shows for 4 s after a tap on a touch screen, and is a button labelled "Settings" that the keyboard reaches and that stays in sight while it has the focus.
 - **Meter.** `m` shows frames a second, this side's milliseconds per frame and the GPU's, in red seven-segment digits. They lean, end in bevels with thin gaps, glow softly over faint ghosts of the unlit segments, and are drawn on a canvas of their own at device pixels. Timestamps are written only while the meter shows.
 - **Zero allocation in the loop.** Uniforms and pass descriptors are preallocated. The canvas view per frame is the API's own.
 
@@ -59,9 +60,10 @@ The hearth's surfaces are drawn once per layout, into three textures at canvas r
 | **Each surface keeps its own heat.** Char, logs and embers follow, over 2 s, the temperature at which the air reaching them lets them burn. That air is the air passing in the picture plus the room air drawn through the open front, gusts and all. On top come what the flames give by their light and the gas by its heat. Wood above the bed runs 220 K cooler than the embers. The glow is blackbody light from that heat. | The embers breathe with the drafts, and the char brightens under a flame and dims after it, from the flow itself. This replaces the terminal's noise. |
 | **The embers' light feeds the fire light, and lights the room directly.** Each surface gets the bed's glow, gathered along 40 cm of bed, as much as a strip of embers 20 cm deep fills of its view below, on faces turned to it. | A smouldering bed lights its wall and the logs over it. The bed is one thin row of the grid, so the fire light's wide blur diluted it far more than a real bed's depth would. |
 | **The eye adapts to a dim picture,** at most eightfold, over 2 s, only upward. | A bed of embers alone is shown as an eye used to the dark sees it. A burning fire keeps its exposure. |
-| **A pile of logs laid out in three dimensions.** The middle row keeps the terminal's places along the bed. Each log is a tapered cylinder with flat cut ends, dropped onto the bed and the logs laid before it: it rests on the line over its supports that puts its middle lowest, the upper hull of 49 points of support, each found against the logs below as flat-ended cylinders. In the gaps of the middle row a log points at the viewer where it fits, or lies across the gap on the ends of the logs either side. Logs lie along the back, and now and then one leans from the front of the bed onto the middle row. A log that would rest steeper than 24° is left out. | The owner asked for a pile stacked in depth, resting on itself. The flow meets the middle row and the logs in its gaps as walls, as the picture shows them; gas passes in front of and behind the others. |
-| **Logs are charred nearly all over.** Bark is left in ragged patches only on cool tops. Fissures in the char open along part of a block's edge, glow only as hot as the char is, and where a log lies in the coals its underside reads the bed's heat. | Logs in a fire are black; a net of glowing outlines read as polygon webs in low light. |
-| **The bed is a heap of coals** of two sizes over a base that ramps up from a broken front edge, with loose coals before it and past its ends, where it thins into the floor. Each coal glows under a crust of dark ash with brighter veins; cooler coals, toward the front, wear more of it and grey ash. Each coal reads the bed's heat a few centimeters along the bed, so neighbours glow out of step. | VISION's "crust of dark ash" with "bright veins". A strip of even glow read as lava. |
+| **A pile of logs laid out in three dimensions.** The middle row keeps the terminal's places along the bed, each log stretched or shortened by up to 15%. Each log is a tapered cylinder, its girth swelling and narrowing by up to 14% along it, dropped onto the bed and the logs laid before it: it rests on the line over its supports that puts its middle lowest, the upper hull of 49 points of support, each found against the logs below as flat-ended cylinders. In the gaps of the middle row a log points at the viewer where it fits, or lies across the gap on the ends of the logs either side. Logs lie along the back, and now and then one leans from the front of the bed onto the middle row. A log that would rest steeper than 24° is left out. | The owner asked for a pile stacked in depth, resting on itself. The flow meets the middle row and the logs in its gaps as walls, as the picture shows them; gas passes in front of and behind the others. |
+| **Most log ends are charred, broken or split,** up to 5 cm back from where the log was cut: a cut burnt round at its rim, a break with jagged splinters, or a split with a side gone, by the log's number. A ray that enters a log near an end marches through it to where its wood begins; along the middle the cones answer. The flow meets the logs as plain cylinders. | The owner asked for ends that are not clean saw cuts. Marching the ends in the flow's shader made it take seconds to build. |
+| **Logs are charred nearly all over and near black.** Bark is left in ragged patches on cool tops, its ridges raised so they catch the light, breaking into plates and spaced differently from log to log. Fissures in the char open along part of a block's edge and glow only as hot as the char is. Where a log lies in the coals its underside, and a fissure low on a log near the embers, reads the bed's heat. | Logs in a fire are black; a net of glowing outlines read as polygon webs in low light, and smouldering logs need their cracks to glow. |
+| **The bed is broken charcoal** of three sizes, 0.8 to 2.6 cm: each lump its cell of cellular noise pulled in from its neighbours by a gap of its own, its top broken off at a slant, with fine ash and dust between. Most lumps are black and cracked across; a fifth glow along wandering cracks and one in fourteen all over, fewer toward the cooler front. The base ramps up from a broken front edge, with loose lumps before it and past its ends, where it thins into the floor. Each lump reads the bed's heat a few centimeters along the bed, so neighbours glow out of step. | The owner asked for broken charcoal: angular, cracked, uneven, mostly dark. Rounded coals read as gravel, and an even glow as lava. |
 | **The chimney draws 0.5 m/s through a wide throat, rising to 1 m/s through the narrowest.** | At 0.5 a narrow throat barely gathered the flames. |
 | **Sparks flutter:** the air pushes a tumbling flake sideways with its spin. | Straight streaks read as scratches. |
 | **Momentum diffuses at 2e-4 m²/s, less what transport already gives (h² / 12 dt).** | At 2.1 mm cells the grid's own damping is a tenth of what the terminal's 6 mm cells gave, and hot gas spun up past 100 m/s. With it, the flame height held equal at 128, 256 and 384 rows in the first round. [measured] |
@@ -114,21 +116,21 @@ Mean GPU milliseconds per frame from timestamp queries. Headless Chrome with `--
 
 | Canvas | Grid | GPU mean | p99 | max | front | sides | all per-step | all per-frame | CPU per frame |
 |---|---|---|---|---|---|---|---|---|---|
-| 2560x1440 (60 s gate) | 832x384 | 5.61 | 6.46 | 7.50 | 3.14 | 0.72 | 4.37 | 1.15 | 0.22 |
+| 2560x1440 (60 s gate) | 832x384 | 4.54 | 6.68 | 76.8 | 2.72 | 0.52 | 3.63 | 0.90 | 0.18 |
 | 1280x720 | 832x384 | 5.02 | 6.93 | 69.0 | 3.42 | 0.51 | 4.62 | 0.41 | 0.21 |
 | 1920x1080 | 832x384 | 5.01 | 6.77 | 68.0 | 3.34 | 0.50 | 4.51 | 0.53 | 0.21 |
 | 3840x2160 | 832x384 | 5.22 | 6.70 | 21.2 | 2.78 | 0.77 | 4.08 | 1.15 | 0.20 |
 | 2560x1440 | 576x256 | 3.72 | 8.46 | 22.0 | 2.17 | 0.41 | 2.99 | 0.73 | 0.21 |
 | 2560x1440 | 1152x512 | 5.31 | 6.70 | 6.9 | 3.53 | 0.55 | 4.60 | 0.47 | 0.20 |
 
-- **The gate.** At 2560x1440 the target is a mean of 8 ms or less. The 60 s run gives 5.61 ms, with p50 5.69, p99 6.46 and max 7.50 ms. Frame intervals: p50 16.7, p99 16.8, max 16.9 ms. Per frame: composite 0.79, glow 0.25, tone 0.10 ms; per step: sources 0.19, sparks 0.04, light 0.28 ms. The composite grew from 0.26 ms with the bed's light on the room, nine reads of the bed's heat per pixel. [measured]
+- **The gate.** At 2560x1440 the target is a mean of 8 ms or less. The fourth round's 60 s run, on `c86a0ea`, the build the critic judged, gives 4.54 ms, with p50 4.75, p99 6.68 and one frame of 76.8 ms that did not delay a frame: intervals p50 16.7, p99 16.8, max 17.5 ms. A run of the same build an hour earlier gave 5.57 ms mean, p99 6.35 and max 6.58 ms, and the third round's 5.61 ms; the spread between runs is not explained. Per frame: composite 0.63, glow 0.19, tone 0.07 ms; per step: front 2.72, sides 0.52, sources 0.14, sparks 0.05, light 0.21 ms. The composite is about 0.5 ms more than before the bed's light on the room, nine reads of the bed's heat per pixel. [measured]
 - **What limits it.** The front step takes about 3 ms of that: transport and two V-cycles, twice per step. The side views take 0.5 to 0.9 ms. Their grids are tiny, so dispatch count bounds them. [derived from pass times; no profile of dispatch overhead]
 - **Single slow frames** of 20 to 70 ms show in some 20 s runs, at random. They are not explained. The frame intervals stayed at p99 16.8 ms. [measured]
 - **Not measured:** power at idle or on a laptop, any integrated GPU, and displays above 60 Hz.
 
 ## Download size
 
-`dist/index.html` is 132.4 KB, 45.9 KB gzipped, with no runtime dependencies. Development dependencies are pinned: TypeScript 7.0.2, esbuild 0.28.2, @webgpu/types 0.1.74, and playwright-core 1.65.1 for the headless tools. [measured]
+`dist/index.html` is 138.2 KB, 48.1 KB gzipped, with no runtime dependencies. Development dependencies are pinned: TypeScript 7.0.2, esbuild 0.28.2, @webgpu/types 0.1.74, and playwright-core 1.65.1 for the headless tools. [measured]
 
 ## Browser support, late November 2026
 
@@ -141,8 +143,11 @@ Mean GPU milliseconds per frame from timestamp queries. Headless Chrome with `--
 
 All runs were headless, with no window. `web/tools/capture.mjs` writes frames through the page's own render path into a texture that is read back. It first renders 4 s of frames, so the eye has adapted as a viewer's would.
 
-- **Frames at 2560x1440,** judged by a fresh visual critic in each of eight rounds, three of them this round. The last saw nine views: six consecutive frames at the defaults, the same fire 20 s later, 100% on two hearths, a compact fire, 0%, the narrowest chimney, 20%, a third hearth, and three 1:1 crops. It saw only the frames and `VISION.md`, and judged neither flame height nor how much flame 100% shows.
-- **The pile,** on 21 hearths, seeds 1 to 7 at spreads 0, 0.5 and 1 at 2560x1440: points on every log's surface, 41 along by 24 around, tested against every other log as drawn, taper and girth included. None lies inside another. [measured]
+- **Frames at 2560x1440,** judged by a fresh visual critic in each of ten rounds, two of them in the fourth. The last saw a fresh start, six consecutive frames and 20 s later, two more hearths, 100%, a compact fire, 0%, 20%, and three 1:1 crops of the logs and the bed. It saw only the frames and `VISION.md`, and judged neither flame height nor the strongest setting's flames. The build after it differs only in the flow's walls at the logs' broken ends and in guards against zero-length normals.
+- **By eye,** the logs and the bed at 1:1 and 4×, smouldering, a fresh start, and the page with the gear and the meter showing over a burning fire, at device pixel ratios 1 and 2.
+- **The pile,** on 28 hearths, seeds 1 to 7 at spreads 0, 0.5, 0.9 and 1 at 2560x1440: points on every log's surface, 41 along by 24 around, tested against every other log as drawn, taper and girth included. None lies inside another. Broken ends only take wood away. [measured]
+- **The gear and the draws,** headless: the gear shows while the mouse moves and is gone 2.6 s after it rests, at ratios 1 and 2; it shows on a tap; leaving the window hides it; Tab reaches it and Enter opens the settings; a click on it opens them. `seed=5` starts at 60%, spread 0.9, draft 0.6, chimney 0.4, sparks 0.8, the same on a second visit. Two fresh fires kept spread 0.5 and drew 72%, 0.6, 0.4, 0.4 and then 0.5, 0.5. No console errors. Headless Chrome does not advance the gear's fade after a key, so its showing under focus is checked by its class. [measured]
+- **Startup.** With the flow marching the broken ends, the page took about 8 s to show anything, while its shaders built. With cylinders for the flow it is ready in 0.14 to 0.35 s and burning, more than a thousand hot cells, after 8.2 to 8.6 s, against 5.8 to 6.9 s for the third round's build: the fire's opening, and the hearth's shader building at its first draw. [measured]
 - **Repetition and GPU time,** with the tools above.
 - **The live page, driven with keys:**
   - each key changes its setting and shows a hint;
@@ -155,20 +160,37 @@ All runs were headless, with no window. `web/tools/capture.mjs` writes frames th
   - resizes regrid the fire, which burns on;
   - `r` lights a fresh fire;
   - no console errors.
-- **Flame height,** by the dump's measure at seed 1 at the default 60% (81 l/s): 0.36 m above the bed on average, 0.39 half the time, 0.54 a tenth of the time. The new pile moved the walls the flames rise between; the build before it gave 0.30, 0.32 and 0.47, and the first round 0.30, 0.32 and 0.44, equal to the terminal. It was left untuned, as the owner asked. [measured]
+- **Flame height,** by the dump's measure at seed 1, a fresh start at 60% (81 l/s), spread 0.9 and seed 1's draws: 0.38 m above the bed on average, 0.40 half the time, 0.63 a tenth of the time. The third round gave 0.36, 0.39 and 0.54 at spread 1, draft 0.3 and chimney 0.8, and the first round 0.30, 0.32 and 0.44, equal to the terminal. It was left untuned, as the owner asked. [measured]
 
 ## What is open
 
-From the last critic round, on the final build. No blocker, no logs through each other, no band at the frame's edge, and the hearth and wall lit at every setting. Majors:
+From the last critic round of the fourth round. No blocker, no log through another, no tiling or banding, and the wall lit at every setting. Majors:
 
-1. **The roaring flames have no fine structure.** Inside, a smooth gradient from yellow to red with no tongues and no tearing tips, and edges that run as straight streaks.
-2. **Dark rims along the gaps between roaring flames** read as smoke rising between them.
-3. **The logs read as tidy tan dowels,** too straight and too alike, their char lit tan by the flames, with flat sawn ends. Only their undersides in the coals glow.
-4. **The bed reads as lit gravel:** rounded pieces of one size lit like soft blobs, as bright away from the flames as under them; at 0% some pieces read pale.
+1. **The logs read as squared blocks,** of near constant thickness, some surfaces folding like cloth where the bark's relief is strong.
+2. **The logs are not black enough and do not glow:** lit tops show pale grain, and smouldering logs show little of their glowing cracks.
+3. **Their ends read as smooth or flat cuts** more than breaks, apart from a few.
+4. **The logs pointing at the viewer read as dates, potatoes or pinecones:** their broken ends, seen whole, are wrinkled ovoids with a sheen.
+5. **The bed reads as gravel or faceted rock:** lumps of similar size packed with black gaps, glowing faces flat and hard-edged.
+6. **Every hearth puts its middle logs in the same places,** the terminal's slots.
 
-Minors: logs repeat in size and spacing on some hearths; the default flames are broad soft sheets more often than groups of tongues; the blue at the flames' roots tints the wood; one log beside a compact fire is barely lit; dim smudges hang at the edges at 20%; the bed meets the back wall in a bright straight line at low settings; a flame clings to the frame's left edge. Motion between consecutive frames is smooth, and 20 s later the fire looks clearly different.
+Minors: the floor beside the bed's ends is dark; a smouldering fire lights the wall more than a low one; some sparks carry a round glow like a lens orb; a raised log end in the compact fire may look unsupported; the wall may show a faint fine grid at 1:1. Motion between consecutive frames is smooth, and the fire 20 s later differs. An earlier pass also found the flames moving fast for a calm fire on seed 1, whose draws give it a narrow chimney.
 
-Majors 1 and 2 come from the 2D solver: physical diffusion holds no detail below about a centimeter, and at 500 l/s flame fills the picture, so what is not flame shows as dark gaps. Majors 3 and 4 are the hearth's drawing: this round put the pile and the bed into three dimensions and gave them their shapes; their surfaces want more work by eye.
+The logs and the bed are the hearth's drawing. Four rounds have moved them from paint to three dimensions, but a fresh eye still reads them as made rather than burnt. Real reference photographs to judge against would help the next round more than another pass by the same critic.
+
+## The terminal's livelier fire
+
+`lively-fire.md` describes the models the terminal took up in `5fde536`. The web's are of the same kind:
+
+| Model | Terminal | Web |
+|---|---|---|
+| Beads | the velocity traced in two half steps | traces in parts of at most 1.5 cells; same cause, a trace that misses the path at the flames' edges |
+| Gusts | one inflow factor along the bed, three octaves of 0.4, 0.2, 0.1 m living 2.5, 1, 0.4 s, swing 0.15 + 0.25 × unrest | three sizes from 0.15 to 1 m living 0.3 to 3 s, swing wandering over 10 s, not tied to the draft |
+| What gusts act on | the draft, entrainment, the restless eddies, smouldering char, sparks, the glow | entrainment, the draft's inflow low down, the air's sway near the bed, the glow's oxygen |
+| Wandering hot spots | the sources' patches looked up at x + 0.1 m × N(x / 0.4 m, t / 8 s) | the patterns slide up to 0.3 m over a minute and 5 cm over 20 s |
+| Glowing wood | one temperature per column over 1230 K, toward 150 K (√f − 1) + 60 K × F, 0.8 s warming and 2.5 s cooling | one per cell, toward the temperature its air lets it burn at plus the flames' light and gas, 2 s both ways |
+| Top of the scale | gas held to 2 m/s out of its layer, the rest spread over the wood | not done; left for the 3D solver at the top of the range |
+
+To bring them closer: tie the gusts' swing to the draft control, let them act on sparks and smouldering char, and warm the glow faster than it cools. None changes the look by much; the terminal found the gusts subtle too.
 
 ## A true 3D solver
 
@@ -176,6 +198,5 @@ A 3D grid of the same 2.1 mm over the 0.25 m depth would hold about 38 million c
 
 ## Open questions for the owner
 
-1. **Fine structure of the flames.** Accept the 2D look, or start a 3D solver at about 6 mm as a next step?
-2. **Flame height and the top of the scale.** The web now uses the percent curve. At 100% its 500 l/s fills the picture with flame. Judge it with the terminal's.
-3. **Battery.** The 60 cap, the quality levels and `budget` exist, but power on a laptop was not measured. Should the default cap lower on battery?
+1. **Flame height and the top of the scale,** with the 3D solver spike for the top of the range.
+2. **The hearth's look.** Reference photographs of a burning pile and its bed to draw against, or accept the drawn look for now?

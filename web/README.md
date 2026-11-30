@@ -1,6 +1,6 @@
 # TTFP for the browser
 
-The fireplace in a browser tab. The fire is simulated and lit on the GPU through WebGPU, at the canvas's own pixels. Everything ships as one `index.html` of about 132 KB, 46 KB gzipped. It has no runtime dependencies and needs no server setup.
+The fireplace in a browser tab. The fire is simulated and lit on the GPU through WebGPU, at the canvas's own pixels. Everything ships as one `index.html` of about 138 KB, 48 KB gzipped. It has no runtime dependencies and needs no server setup.
 
 `docs/planning/research/web.md` explains how it works and what it costs.
 
@@ -35,7 +35,7 @@ You can also open `dist/index.html` from disk in a browser with WebGPU.
 | m | meter: frames a second, milliseconds per frame, GPU milliseconds |
 | ?, h | settings panel; Esc closes it |
 
-On a touch screen, a tap opens the panel. The intensity runs from 0%, smouldering wood, to 100%, a roaring fire, and shows the wood's gas per meter of bed beside it, as `60% (81 l/s)`. Every visit starts the fire from its defaults. The browser keeps only the frame rate, the quality and the meter.
+The gear at the top right opens the settings panel. It shows while the mouse moves, and on a touch screen after a tap. The intensity runs from 0%, smouldering wood, to 100%, a roaring fire, and shows the wood's gas per meter of bed beside it, as `60% (81 l/s)`. Every visit starts at 60% and spread 0.9, with the draft, the chimney and the sparks drawn from the seed between 0.2 and 0.8. A fresh fire draws those and its intensity, from 20% to 80%, and keeps the spread. The browser keeps only the frame rate, the quality and the meter.
 
 The panel's frame rate is 60 by default. "As the display" draws every frame the display shows. Quality "Auto" lowers the render scale and the grid when frames come late, and raises them again when there is room. High, medium and low fix them.
 
@@ -43,7 +43,7 @@ URL parameters, all optional:
 
 | Parameter | Does |
 |---|---|
-| `seed=N` | repeats a fire. The middle row of logs lies as `ttfp --seed N` lays them |
+| `seed=N` | repeats a fire and its drawn settings. The middle row of logs lies about where `ttfp --seed N` lays it |
 | `intensity=P` | start intensity in percent, as `60` or `60%` |
 | `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1 |
 | `grid=ROWS` | rows of the simulation grid, a multiple of 64 |
