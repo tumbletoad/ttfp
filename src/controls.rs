@@ -6,11 +6,11 @@ use std::ops::RangeInclusive;
 use std::time::{Duration, Instant};
 
 use ttfp::frame::Frame;
-use ttfp::params::GAS;
+use ttfp::params::Params;
 use ttfp::term::{Key, Text};
 
 use crate::pace::Rate;
-use crate::panel::{self, Drawn, Page, Row};
+use crate::panel::{self, Drawn};
 use crate::settings::{Knob, Setting, Settings};
 
 const HINT: Duration = Duration::from_secs(2);
@@ -19,15 +19,29 @@ const HINT_FADE: Duration = Duration::from_millis(500);
 const OPEN: Duration = Duration::from_millis(200);
 const CLOSE: Duration = Duration::from_millis(600);
 
-/// The knobs a fresh fire draws anew, each from the tenths it may take. Intensity
-/// starts at 0.2, so that every fresh fire has flames once it has opened. Spread keeps
-/// its value: a fresh fire is as wide as the viewer chose.
-const FRESH: &[(Knob, RangeInclusive<u8>)] = &[
-    (Knob::Intensity, 2..=10),
-    (Knob::Draft, 0..=10),
-    (Knob::Chimney, 0..=10),
-    (Knob::Sparks, 0..=10),
+/// The knobs every start draws from its seed, each from the steps it may take, see
+/// [`Knob::steps`]: tenths from 0.2 to 0.8, so that no fire starts in a still room, under
+/// a closed flue or without sparks, nor at their wild ends. Intensity starts at its
+/// default 60% and spread at the full width.
+const START: &[(Knob, RangeInclusive<u8>)] = &[
+    (Knob::Draft, 2..=8),
+    (Knob::Chimney, 2..=8),
+    (Knob::Sparks, 2..=8),
 ];
+
+/// The knobs a fresh fire draws anew: those of a start, and intensity from 20% to 80%, so
+/// that a fresh fire neither smoulders nor roars. Spread keeps its value: a fresh fire is
+/// as wide as the viewer chose.
+const FRESH: &[(Knob, RangeInclusive<u8>)] = &[
+    (Knob::Intensity, 20..=80),
+    (Knob::Draft, 2..=8),
+    (Knob::Chimney, 2..=8),
+    (Knob::Sparks, 2..=8),
+];
+
+/// The mouse wheel moves the intensity onto the next of this many steps over its range:
+/// fives of percents.
+const WHEEL: f32 = 20.0;
 
 /// What a key asks of the program beyond the controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -35,10 +49,8 @@ pub enum Press {
     Quit,
     /// A fresh fire from the new seed.
     Relight,
-    /// A setting moved by hand, to keep for the next run.
+    /// A setting moved by hand, which the settings file keeps if it is one it keeps.
     Changed(Setting),
-    /// The wood's gas set back to its defaults by hand, to keep for the next run.
-    Reset,
 }
 
 /// What shows on screen. One thing at a time: the panel shows the values itself.
@@ -60,9 +72,8 @@ enum Showing {
 pub struct Controls {
     pub seed: u64,
     pub settings: Settings,
-    /// The page of the panel that shows, and its row the arrows change while it is open.
-    page: Page,
-    chosen: Row,
+    /// The row of the panel the arrows change while it is open.
+    chosen: Setting,
     showing: Showing,
     /// Whether a frame has shown the chosen row of the open panel since it opened or the
     /// choice moved. Left and right change nothing that does not show.
@@ -74,17 +85,16 @@ impl Controls {
         Self {
             seed,
             settings,
-            page: Page::Main,
-            chosen: Page::Main.rows()[0],
+            chosen: panel::ROWS[0],
             showing: Showing::Nothing,
             room: true,
         }
     }
 
     /// Acts on `key`, pressed at `now`. While the panel is open the arrows choose and
-    /// change a setting in it, and Esc closes it. On the advanced page Esc and the panel's
-    /// key lead back to the settings. A key at the end of its setting's range changes
-    /// nothing and reports no change.
+    /// change a setting in it, and Esc closes it. The mouse wheel changes the intensity,
+    /// open or not. A key at the end of its setting's range changes nothing and reports no
+    /// change.
     pub fn press(&mut self, key: Key, now: Instant) -> Option<Press> {
         let open = matches!(self.showing, Showing::Panel { open: true, .. });
         let toggle = Showing::Panel {
@@ -92,12 +102,7 @@ impl Controls {
             since: now,
             from: self.panel_alpha(now),
         };
-        let advanced = open && self.page == Page::Advanced;
         match key {
-            Key::Esc | Key::Char('?' | 'h' | 'H') if advanced => {
-                self.turn(Page::Main, Row::Advanced);
-                None
-            }
             Key::Esc if open => {
                 self.showing = toggle;
                 None
@@ -114,30 +119,26 @@ impl Controls {
                 Some(Press::Relight)
             }
             Key::Left | Key::Right if open && !self.room => None,
+            Key::WheelUp | Key::WheelDown => {
+                let up = key == Key::WheelUp;
+                let moved = Knob::Intensity.step(&mut self.settings.params, WHEEL, up);
+                let setting = Setting::Knob(Knob::Intensity);
+                self.hint([setting], now);
+                moved.then_some(Press::Changed(setting))
+            }
             Key::Up | Key::Down if open => {
-                let rows = self.page.rows();
+                let rows = panel::ROWS;
                 let at = rows.iter().position(|&r| r == self.chosen).unwrap_or(0);
                 let step = if key == Key::Down { 1 } else { rows.len() - 1 };
                 self.chosen = rows[(at + step) % rows.len()];
                 self.room = false;
                 None
             }
-            Key::Left | Key::Right if open => match self.chosen {
-                Row::Setting(setting) => {
-                    let moved = setting.step(&mut self.settings, key == Key::Right);
-                    moved.then_some(Press::Changed(setting))
-                }
-                Row::Advanced if key == Key::Right => {
-                    self.turn(Page::Advanced, Page::Advanced.rows()[0]);
-                    None
-                }
-                Row::Advanced => None,
-                Row::Defaults => {
-                    let reset = self.settings.params.gas != GAS;
-                    self.settings.params.gas = GAS;
-                    reset.then_some(Press::Reset)
-                }
-            },
+            Key::Left | Key::Right if open => {
+                let setting = self.chosen;
+                let moved = setting.step(&mut self.settings, key == Key::Right);
+                moved.then_some(Press::Changed(setting))
+            }
             _ => {
                 let (knob, up) = quick(key)?;
                 let setting = Setting::Knob(knob);
@@ -148,21 +149,10 @@ impl Controls {
         }
     }
 
-    /// Shows `page` of the panel with `row` chosen.
-    fn turn(&mut self, page: Page, row: Row) {
-        self.page = page;
-        self.chosen = row;
-        self.room = false;
-    }
-
     /// Draws a new seed and new values for the knobs in `FRESH`.
     fn relight(&mut self) {
         self.seed = random();
-        for (knob, tenths) in FRESH.iter().cloned() {
-            let (low, high) = tenths.into_inner();
-            let drawn = low + (random() % u64::from(high - low + 1)) as u8;
-            *knob.value_mut(&mut self.settings.params) = f32::from(drawn) / 10.0;
-        }
+        draw(&mut self.settings.params, FRESH, random);
     }
 
     /// Shows the values of `settings` for a while, unless the panel is open and shows
@@ -219,10 +209,7 @@ impl Controls {
             Showing::Panel { open, .. } => {
                 let alpha = self.panel_alpha(now);
                 (*open || alpha > 0.0)
-                    .then(|| {
-                        let (page, chosen) = (self.page, self.chosen);
-                        panel::panel(frame, &self.settings, page, chosen, alpha, note, rate)
-                    })
+                    .then(|| panel::panel(frame, &self.settings, self.chosen, alpha, note, rate))
                     .flatten()
             }
         };
@@ -257,6 +244,37 @@ fn quick(key: Key) -> Option<(Knob, bool)> {
     })
 }
 
+/// Draws the knobs in `START` into `params` from `seed`, all but those in `set`, which keep
+/// their value. The same seed draws the same knobs, whichever are set, so `--seed` repeats
+/// a run.
+pub fn start(params: &mut Params, seed: u64, set: &[Knob]) {
+    let given = *params;
+    // Apart from the fire's own generator, which starts from the same seed.
+    let mut state = seed ^ 0x5DEE_CE66_D1CE_5EED;
+    draw(params, START, || splitmix(&mut state));
+    for &knob in set {
+        *knob.value_mut(params) = knob.value(&given);
+    }
+}
+
+/// Sets each knob in `knobs` to one of its steps in the range beside it, taken by `next`.
+fn draw(params: &mut Params, knobs: &[(Knob, RangeInclusive<u8>)], mut next: impl FnMut() -> u64) {
+    for (knob, steps) in knobs.iter().cloned() {
+        let (low, high) = steps.into_inner();
+        let drawn = low + (next() % u64::from(high - low + 1)) as u8;
+        *knob.value_mut(params) = f32::from(drawn) / knob.steps();
+    }
+}
+
+/// The next number of the SplitMix64 sequence at `state`.
+fn splitmix(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let z = *state;
+    let z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 /// A number from the operating system's randomness, new at every call.
 pub fn random() -> u64 {
     RandomState::new().hash_one(Instant::now())
@@ -274,7 +292,6 @@ mod tests {
     use super::*;
     use crate::meter::Mode;
     use ttfp::frame::Glyphs;
-    use ttfp::params::Params;
 
     const SECOND: Duration = Duration::from_secs(1);
 
@@ -328,8 +345,10 @@ mod tests {
         }
     }
 
+    /// Each quick key moves its knob one step: the intensity a percent, the others a
+    /// tenth.
     #[test]
-    fn each_quick_key_changes_its_knob_by_a_tenth() {
+    fn each_quick_key_changes_its_knob_by_a_step() {
         let start = Settings {
             params: Params {
                 intensity: 0.5,
@@ -337,7 +356,6 @@ mod tests {
                 draft: 0.5,
                 chimney: 0.5,
                 sparks: 0.5,
-                ..Params::default()
             },
             ..Settings::default()
         };
@@ -349,7 +367,8 @@ mod tests {
             (Key::Char('C'), Key::Char('c'), Knob::Chimney),
             (Key::Char('S'), Key::Char('s'), Knob::Sparks),
         ] {
-            for (key, want) in [(up, 0.6), (down, 0.4)] {
+            let step = 1.0 / knob.steps();
+            for (key, want) in [(up, 0.5 + step), (down, 0.5 - step)] {
                 let mut controls = Controls::new(start, 1);
                 let pressed = press(&mut controls, &[key], now);
                 assert_eq!(pressed, [Press::Changed(Setting::Knob(knob))], "{key:?}");
@@ -360,9 +379,9 @@ mod tests {
         }
     }
 
-    /// `r` draws a new seed and, on tenths, new values for every knob but the spread,
-    /// each over its whole range, and intensity from 0.2 up. They last one run, so they
-    /// are not changes to keep.
+    /// `r` draws a new seed and new values for every knob but the spread: intensity in
+    /// whole percents from 20% to 80%, and the others in tenths from 0.2 to 0.8.
+    /// They last one run, so they are not changes to keep.
     #[test]
     fn relight_draws_a_new_seed_and_settings_but_keeps_the_spread() {
         let now = Instant::now();
@@ -377,28 +396,69 @@ mod tests {
         let mut controls = Controls::new(start, 1);
         let mut seeds = vec![1];
         let mut drawn = Vec::new();
-        for key in [Key::Char('r'), Key::Char('R')].repeat(100) {
+        for key in [Key::Char('r'), Key::Char('R')].repeat(500) {
             assert_eq!(press(&mut controls, &[key], now), [Press::Relight]);
             assert!(!seeds.contains(&controls.seed), "a seed came back");
             seeds.push(controls.seed);
             let p = controls.settings.params;
             assert_eq!((p.spread, controls.settings.fps), (0.4, Some(Rate::Sixty)));
-            for (name, value, lowest) in [
-                ("intensity", p.intensity, 0.2),
-                ("draft", p.draft, 0.0),
-                ("chimney", p.chimney, 0.0),
-                ("sparks", p.sparks, 0.0),
+            assert!(
+                (0.2..=0.8).contains(&p.intensity),
+                "intensity {}",
+                p.intensity
+            );
+            let percent = (p.intensity * 100.0).round();
+            assert_eq!(percent / 100.0, p.intensity, "intensity {}", p.intensity);
+            for (name, value) in [
+                ("draft", p.draft),
+                ("chimney", p.chimney),
+                ("sparks", p.sparks),
             ] {
-                assert!((lowest..=1.0).contains(&value), "{name} {value}");
+                assert!((0.2..=0.8).contains(&value), "{name} {value}");
                 assert_eq!((value * 10.0).round() / 10.0, value, "{name} {value}");
             }
             drawn.push(p);
         }
         let any = |f: fn(&Params) -> bool| drawn.iter().any(f);
-        assert!(any(|p| p.intensity == 0.2) && any(|p| p.intensity == 1.0));
-        assert!(any(|p| p.draft == 0.0) && any(|p| p.draft == 1.0));
-        assert!(any(|p| p.chimney == 0.0) && any(|p| p.chimney == 1.0));
-        assert!(any(|p| p.sparks == 0.0) && any(|p| p.sparks == 1.0));
+        assert!(any(|p| p.intensity == 0.2) && any(|p| p.intensity == 0.8));
+        let steps = drawn.iter().map(|p| (p.intensity * 100.0).round() as u32);
+        let mut seen: Vec<u32> = steps.collect();
+        seen.sort();
+        seen.dedup();
+        assert!(seen.len() > 50, "{} of the 61 percents came up", seen.len());
+        assert!(any(|p| p.draft == 0.2) && any(|p| p.draft == 0.8));
+        assert!(any(|p| p.chimney == 0.2) && any(|p| p.chimney == 0.8));
+        assert!(any(|p| p.sparks == 0.2) && any(|p| p.sparks == 0.8));
+    }
+
+    /// A start draws draft, chimney and sparks in tenths from 0.2 to 0.8, the same for the
+    /// same seed, and leaves the intensity and the spread. A knob a flag set keeps its
+    /// value, and the others draw as they would without the flag.
+    #[test]
+    fn a_start_draws_its_knobs_from_the_seed() {
+        let started = |seed, set: &[Knob]| {
+            let mut params = Params {
+                draft: 0.05,
+                ..Params::default()
+            };
+            start(&mut params, seed, set);
+            params
+        };
+        let drawn: Vec<Params> = (0..500).map(|seed| started(seed, &[])).collect();
+        for (seed, p) in drawn.iter().enumerate() {
+            assert_eq!(*p, started(seed as u64, &[]), "seed {seed} drew anew");
+            assert_eq!((p.intensity, p.spread), (0.6, 1.0));
+            for value in [p.draft, p.chimney, p.sparks] {
+                assert!((0.2..=0.8).contains(&value), "seed {seed}: {p:?}");
+                assert_eq!((value * 10.0).round() / 10.0, value, "seed {seed}: {p:?}");
+            }
+            let set = started(seed as u64, &[Knob::Draft]);
+            assert_eq!(set, Params { draft: 0.05, ..*p }, "seed {seed}");
+        }
+        let any = |f: fn(&Params) -> bool| drawn.iter().any(f);
+        assert!(any(|p| p.draft == 0.2) && any(|p| p.draft == 0.8));
+        assert!(any(|p| p.chimney == 0.2) && any(|p| p.chimney == 0.8));
+        assert!(any(|p| p.sparks == 0.2) && any(|p| p.sparks == 0.8));
     }
 
     #[test]
@@ -408,8 +468,12 @@ mod tests {
         press(&mut controls, &[Key::Char('r')], t);
         let p = controls.settings.params;
         let hint = text(&mut controls, t).expect("the new values show");
+        let intensity = format!("{:.0}%", p.intensity * 100.0);
+        assert!(
+            line(&hint, "intensity").contains(&intensity),
+            "{intensity} in\n{hint}"
+        );
         for (name, value) in [
-            ("intensity", p.intensity),
             ("draft", p.draft),
             ("chimney", p.chimney),
             ("sparks", p.sparks),
@@ -433,12 +497,14 @@ mod tests {
         assert!(text(&mut controls, t).is_none(), "nothing at the start");
         press(&mut controls, &[Key::Up], t);
         let hint = text(&mut controls, t).expect("hint shows");
-        assert!(hint.contains("intensity") && hint.contains("0.7"), "{hint}");
-        assert_eq!(hint.matches('━').count(), 7, "{hint}");
+        assert!(
+            hint.contains("intensity  ━━━━━━────  61% (85 l/s)"),
+            "{hint}"
+        );
 
         press(&mut controls, &[Key::Up], t + SECOND);
         let again = text(&mut controls, t + SECOND * 5 / 2).expect("timer restarts");
-        assert!(again.contains("0.8") && !again.contains("0.7"), "{again}");
+        assert!(again.contains("62%") && !again.contains("61%"), "{again}");
         assert!(
             text(&mut controls, t + 3 * SECOND).is_none(),
             "gone after 2 s"
@@ -460,7 +526,7 @@ mod tests {
             assert_eq!(press(&mut controls, &[key], t), []);
             let (panel, _) = shown(&mut controls, t + SECOND, 80, 24).expect("panel shows");
             for (setting, value) in [
-                ("intensity", "0.6"),
+                ("intensity", "60% (81 l/s)"),
                 ("spread", "1.0"),
                 ("draft", "0.3"),
                 ("chimney", "0.8"),
@@ -508,13 +574,7 @@ mod tests {
         assert!(line(&panel, "draft").contains("0.4"), "{panel}");
 
         press(&mut controls, &[Key::Up, Key::Up, Key::Up], t);
-        assert_eq!(
-            chosen(&mut controls),
-            "advanced",
-            "up from the top goes round"
-        );
-        press(&mut controls, &[Key::Up], t);
-        assert_eq!(chosen(&mut controls), "meter");
+        assert_eq!(chosen(&mut controls), "meter", "up from the top goes round");
         let pressed = press(&mut controls, &[Key::Right, Key::Right, Key::Right], t);
         assert_eq!(
             pressed,
@@ -548,11 +608,7 @@ mod tests {
         let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
         assert_eq!(pressed, [Press::Changed(Setting::Fps); 2]);
         assert_eq!(controls.settings.fps, Some(Rate::Thirty));
-        press(
-            &mut controls,
-            &[Key::Down, Key::Down, Key::Down, Key::Down],
-            t,
-        );
+        press(&mut controls, &[Key::Down, Key::Down, Key::Down], t);
         assert_eq!(
             chosen(&mut controls),
             "intensity",
@@ -560,59 +616,59 @@ mod tests {
         );
     }
 
-    /// Right on the advanced row opens the page of the wood's gas. There the arrows change
-    /// the gas, which the fire takes at once, and the defaults row brings back all four.
-    /// Esc and the panel's key lead back to the settings, open as they were.
+    /// The wheel moves the intensity onto the next multiple of 5% up or down, with the
+    /// panel closed or open, and stops at 0% and 100%. Its hint shows the value.
     #[test]
-    fn the_advanced_page_opens_changes_the_gas_and_leads_back() {
+    fn the_wheel_moves_the_intensity_by_fives() {
         let t = Instant::now();
-        let mut controls = Controls::new(Settings::default(), 1);
-        let panel = |controls: &mut Controls| shown(controls, t, 80, 24).expect("shows").0;
-        let marked = |text: &str, row| line(text, row).trim_start().starts_with('›');
-        press(&mut controls, &[Key::Char('?'), Key::Up], t);
-        assert!(marked(&panel(&mut controls), "advanced"));
-        assert_eq!(press(&mut controls, &[Key::Left], t), []);
-        assert!(
-            panel(&mut controls).contains("fps"),
-            "left does not open it"
-        );
-
-        assert_eq!(press(&mut controls, &[Key::Right], t), []);
-        let page = panel(&mut controls);
-        assert!(page.contains("wide 1") && !page.contains("fps"), "{page}");
-        press(&mut controls, &[Key::Up, Key::Up], t);
-        panel(&mut controls);
-        let wide = Setting::Gas(crate::settings::CORNERS[3]);
-        let pressed = press(&mut controls, &[Key::Right, Key::Right], t);
-        assert_eq!(pressed, [Press::Changed(wide); 2]);
-        let gas = controls.settings.params.gas;
-        assert_eq!(gas[1][1], GAS[1][1] + 10.0);
-        let shows = format!("{} l/s", gas[1][1]);
-        assert!(line(&panel(&mut controls), "wide 1").contains(&shows));
-
-        press(&mut controls, &[Key::Down], t);
-        panel(&mut controls);
-        assert_eq!(press(&mut controls, &[Key::Left], t), [Press::Reset]);
-        assert_eq!(controls.settings, Settings::default());
-        assert_eq!(
-            press(&mut controls, &[Key::Right], t),
-            [],
-            "nothing to reset"
-        );
-
-        for back in [Key::Esc, Key::Char('?')] {
-            assert!(panel(&mut controls).contains("wide 1"));
-            assert_eq!(press(&mut controls, &[back], t), [], "{back:?}");
-            let (main, alpha) = shown(&mut controls, t + SECOND, 80, 24).expect("still open");
-            assert_eq!(alpha, 1.0, "{back:?}");
-            assert!(marked(&main, "advanced"), "{main}");
-            press(&mut controls, &[Key::Right], t);
+        let at = |intensity| Settings {
+            params: Params {
+                intensity,
+                ..Params::default()
+            },
+            ..Settings::default()
+        };
+        let intensity = Setting::Knob(Knob::Intensity);
+        for (from, wheel, want) in [
+            (0.37, Key::WheelUp, 0.4),
+            (0.37, Key::WheelDown, 0.35),
+            (0.4, Key::WheelUp, 0.45),
+            (0.4, Key::WheelDown, 0.35),
+            (0.98, Key::WheelUp, 1.0),
+            (0.02, Key::WheelDown, 0.0),
+        ] {
+            let mut controls = Controls::new(at(from), 1);
+            assert_eq!(
+                press(&mut controls, &[wheel], t),
+                [Press::Changed(intensity)]
+            );
+            assert_eq!(controls.settings.params.intensity, want, "{from} {wheel:?}");
         }
-        press(&mut controls, &[Key::Esc], t);
-        panel(&mut controls);
-        press(&mut controls, &[Key::Esc], t + SECOND);
-        let (_, closing) = shown(&mut controls, t + SECOND + CLOSE / 2, 80, 24).unwrap();
-        assert!(closing < 1.0, "Esc on the settings closes them");
+        let mut controls = Controls::new(at(1.0), 1);
+        assert_eq!(
+            press(&mut controls, &[Key::WheelUp], t),
+            [],
+            "100% is the top"
+        );
+        let hint = text(&mut controls, t).expect("the hint shows");
+        assert!(
+            line(&hint, "intensity").contains("100% (500 l/s)"),
+            "{hint}"
+        );
+
+        let mut controls = Controls::new(at(0.37), 1);
+        press(&mut controls, &[Key::Char('?'), Key::Down], t);
+        assert_eq!(
+            press(&mut controls, &[Key::WheelUp], t),
+            [Press::Changed(intensity)]
+        );
+        let (panel, alpha) = shown(&mut controls, t + SECOND, 80, 24).expect("the panel stays");
+        assert_eq!(alpha, 1.0);
+        assert!(line(&panel, "intensity").contains("40%"), "{panel}");
+        assert_eq!(
+            controls.settings.params.spread, 1.0,
+            "the wheel is not an arrow"
+        );
     }
 
     #[test]
@@ -626,7 +682,7 @@ mod tests {
         assert_eq!(controls.settings.params.sparks, 0.5);
         assert_eq!(press(&mut controls, &[Key::Char('r')], t), [Press::Relight]);
         let (panel, _) = shown(&mut controls, t, 80, 24).expect("the panel stays");
-        let intensity = format!("{:.1}", controls.settings.params.intensity);
+        let intensity = format!("{:.0}%", controls.settings.params.intensity * 100.0);
         assert!(line(&panel, "intensity").contains(&intensity), "{panel}");
         assert_eq!(press(&mut controls, &[Key::Char('q')], t), [Press::Quit]);
         assert_eq!(press(&mut controls, &[Key::Ctrl('c')], t), [Press::Quit]);
@@ -694,7 +750,7 @@ mod tests {
 
         press(
             &mut controls,
-            &[Key::Char('?'), Key::Up, Key::Up, Key::Up, Key::Up],
+            &[Key::Char('?'), Key::Up, Key::Up, Key::Up],
             t,
         );
         text(&mut controls, t).expect("the panel shows");
@@ -736,13 +792,13 @@ mod tests {
     fn a_row_too_wide_to_show_can_be_left() {
         let t = Instant::now();
         let mut controls = Controls::new(Settings::default(), 1);
-        press(&mut controls, &[Key::Char('?')], t);
-        assert!(shown(&mut controls, t, 26, 3).is_some(), "intensity fits");
+        press(&mut controls, &[Key::Char('?'), Key::Down], t);
+        assert!(shown(&mut controls, t, 26, 3).is_some(), "spread fits");
         press(&mut controls, &[Key::Up, Key::Up, Key::Up], t);
         assert!(shown(&mut controls, t, 26, 3).is_none(), "glyphs does not");
         press(&mut controls, &[Key::Down, Key::Down, Key::Down], t);
-        let (back, _) = shown(&mut controls, t, 26, 3).expect("intensity again");
-        assert!(back.contains("intensity"), "{back}");
+        let (back, _) = shown(&mut controls, t, 26, 3).expect("spread again");
+        assert!(back.contains("spread"), "{back}");
 
         // Chosen and changed before a frame shows that the row does not fit.
         let keys = [Key::Up, Key::Up, Key::Up, Key::Right];

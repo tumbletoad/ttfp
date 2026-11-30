@@ -86,12 +86,9 @@ const BED_GAS: f32 = 0.05;
 const EMBER_REACH: f32 = 0.025;
 const WOOD_HEAT: f32 = 0.0;
 
-/// Mean temperature of the glowing embers, kelvin, and how far it breathes with the
-/// air drawn through the bed, over what distance and time.
+/// Mean temperature of the glowing embers, kelvin. The flames and the air that reach
+/// them warm and cool them about it, see `glow`.
 const EMBER_TEMP: f32 = 1230.0;
-const BREATH: f32 = 45.0;
-const BREATH_SIZE: f64 = 0.3;
-const BREATH_LIFE: f64 = 6.0;
 /// The seams between pieces of charcoal run this much hotter than the embers, the
 /// pieces differ by up to this much, an ash crust is this much cooler, and char far
 /// from any hot face this much cooler, kelvin.
@@ -294,7 +291,6 @@ pub(crate) struct Scene {
     pieces: Noise,
     blocks: Noise,
     bricks: Noise,
-    breath: Noise,
     /// What each pixel shows, row 0 at the top.
     surfaces: Vec<Surface>,
 }
@@ -328,7 +324,6 @@ impl Scene {
             pieces: Noise::new(&mut rng),
             blocks: Noise::new(&mut rng),
             bricks: Noise::new(&mut rng),
-            breath: Noise::new(&mut rng),
             surfaces: Vec::new(),
         };
         scene.logs = scene.stack();
@@ -369,19 +364,15 @@ impl Scene {
         &self.surfaces
     }
 
-    /// Temperature of the embers below each column of the frame at time `t`, kelvin.
-    /// They breathe with the air drawn through the bed, which follows how restless
-    /// the room's air is.
-    /// Embers past `reach` have gone cold.
-    pub(crate) fn ember_temps(&self, t: f64, unrest: f32, reach: f32, out: &mut Vec<f32>) {
+    /// Temperature of the embers below each column of the frame, kelvin, as much over
+    /// their mean as `glow` gives `x` meters from the middle. Embers past `reach` have
+    /// gone cold.
+    pub(crate) fn ember_temps(&self, reach: f32, glow: impl Fn(f32) -> f32, out: &mut Vec<f32>) {
         let left = -self.half_width();
-        let whole = self.breath.at(-17.0, t / (1.5 * BREATH_LIFE));
         out.clear();
         out.extend((0..self.width).map(|i| {
             let x = left + (i as f32 + 0.5) * self.across;
-            let local = self.breath.at(f64::from(x) / BREATH_SIZE, t / BREATH_LIFE);
-            EMBER_TEMP + BREATH * unrest * (0.6 * local + 0.4 * whole)
-                - CHAR_COOL * (1.0 - burning(x, reach))
+            EMBER_TEMP + glow(x) - CHAR_COOL * (1.0 - burning(x, reach))
         }));
     }
 
@@ -389,7 +380,7 @@ impl Scene {
     /// on the frame: which cells are solid, and the cells of air that wood and
     /// embers feed.
     pub(crate) fn ground(&self, nx: usize, ny: usize, h: f32) -> (Vec<bool>, Vec<Source>) {
-        let layer = LAYER.max(1.5 * h);
+        let layer = layer(h);
         let reach = EMBER_REACH.max(1.5 * h);
         let inset = INSET.max(h);
         let mut solid = vec![false; nx * ny];
@@ -825,6 +816,12 @@ impl Scene {
             gas: 1.0,
         }
     }
+}
+
+/// Thickness of the layer of air on a grid of cells `h` meters wide that hot wood and
+/// embers give off gas into, meters: `LAYER`, and at least a cell and a half.
+pub(crate) fn layer(h: f32) -> f32 {
+    LAYER.max(1.5 * h)
 }
 
 /// Half the width of the bed at `spread`, in a frame `width` meters wide.

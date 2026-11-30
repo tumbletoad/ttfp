@@ -32,7 +32,11 @@ pub fn glyphs() -> crate::frame::Glyphs {
 /// Asks the terminal for the size of its window in pixels. A terminal that knows the
 /// query replies, and the reply comes in as [`Key::WindowPixels`].
 pub const ASK_PIXELS: &[u8] = b"[14t";
-/// Alternate screen, hidden cursor.
-const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l";
-/// Undoes `ENTER`, and ends a synchronized update and resets colors in case a frame was cut off.
-const LEAVE: &[u8] = b"\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?1049l";
+/// Alternate screen, hidden cursor, and the mouse buttons and wheel reported in the SGR
+/// encoding, so the wheel comes as itself and not as arrow keys. A terminal without the
+/// SGR encoding sends the oldest one, and one that reports no mouse still has the keys.
+const ENTER: &[u8] = b"\x1b[?1049h\x1b[?25l\x1b[?1006h\x1b[?1000h";
+/// Undoes `ENTER`, and ends a synchronized update and resets colors in case a frame was
+/// cut off. The mouse stops before its encoding goes back, so no event comes in the
+/// oldest one.
+const LEAVE: &[u8] = b"\x1b[?2026l\x1b[0m\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l";

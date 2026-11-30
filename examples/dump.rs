@@ -13,6 +13,7 @@ use ttfp::frame::Frame;
 use ttfp::params::Params;
 
 mod png;
+mod repeat;
 
 const HELP: &str = "\
 Burns the fire without a terminal and writes frames as PNG files.
@@ -28,15 +29,15 @@ Options:
   --warmup S       seconds the fire burns before the first frame; a fire opens
                    over its first 8 s, so 0 shows the opening  [default: 10]
   --seed N         seed of the fire  [default: 1]
-  --intensity X    how much fuel burns, 0 to 1  [default: 0.6]
+  --intensity P    how much fuel burns, a whole percent from 0 to 100, as ttfp
+                   takes it: 1 is 1%, and 1.0, as older versions took it, is
+                   100%  [default: 60]
   --spread X       how wide the fire is, 0 to 1  [default: 1]
   --then-spread X  change the spread to X after the warmup, to watch the fire
                    grow or draw back
   --draft X        how restless the air is, 0 to 1  [default: 0.3]
   --sparks X       how many sparks fly, 0 to 1  [default: 0.4]
   --chimney X      how wide the chimney draws, 0 to 1  [default: 0.8]
-  --gas A,B,C,D    wood gas, litres a second per meter of bed, of a compact
-                   bed at intensity 0 and 1, then of a wide one
   --out DIR        folder for the PNG files  [default: local/frames]
   --sheet          tile all frames into one contact sheet, left to right and
                    top to bottom, instead of one file per frame
@@ -44,14 +45,15 @@ Options:
   -h, --help       show this help
 
 Files are named after the settings, for example
-160x90-s1-i0.6-w1-d0.3-k0.4-c0.8-0000.png. The time per frame for step plus
+160x90-s1-i60-w1-d0.3-k0.4-c0.8-0000.png. The time per frame for step plus
 render, without file writing, goes to stdout, and so do measurements of the fire
 over every frame after the warmup: the flame height, the puffing of each tongue,
 which part of the fire burns tallest, how far the fire's light swings, how far
 the flames lean toward the middle, how often a flame shows anywhere in the frame,
 how often one flares up, and how long the frame goes without one, the fuel the flames in the frame burn
-and their light, the speed and temperature of the gas on the centreline, and how
-many sparks are in the air.
+and their light, the speed and temperature of the gas on the centreline, how
+many sparks are in the air, and how far the fire repeats itself: beads up the
+flames, a rhythm at a point, and the picture seconds later.
 Measure over 20 s or more, for example --frames 2 --every 20.
 ";
 
@@ -119,13 +121,16 @@ fn run(o: &Options) -> io::Result<()> {
     ending.render(&mut Frame::new(o.width, o.height));
     ending.step(OPENING, &params);
     let half = 0.5 * o.width as f32 * VIEW_HEIGHT / o.height as f32;
-    let mut meter = Meter::new(reach.max(ending.extent().0), bed, half);
+    let reach = reach.max(ending.extent().0);
+    let mut repeat = repeat::Repeat::new(reach, bed.end);
+    let mut meter = Meter::new(reach, bed, half);
     for n in 0..steps {
         let start = Instant::now();
         fire.step(FRAME_SECONDS, &params);
         fire.render(&mut frame);
         times.push(start.elapsed());
         meter.record(&fire, &frame);
+        repeat.record(&fire);
         if n % every == 0 {
             shots.push(frame.clone());
         }
@@ -135,7 +140,14 @@ fn run(o: &Options) -> io::Result<()> {
     let p = &o.params;
     let mut name = format!(
         "{}x{}-s{}-i{}-w{}-d{}-k{}-c{}",
-        o.width, o.height, o.seed, p.intensity, p.spread, p.draft, p.sparks, p.chimney
+        o.width,
+        o.height,
+        o.seed,
+        (p.intensity * 100.0).round(),
+        p.spread,
+        p.draft,
+        p.sparks,
+        p.chimney
     );
     if let Some(spread) = o.then_spread {
         name += &format!("-to{spread}");
@@ -155,6 +167,24 @@ fn run(o: &Options) -> io::Result<()> {
     }
     report(&times, o.width, o.height);
     meter.report();
+    if meter.frames >= 60 {
+        let m = repeat.measures();
+        let lags = repeat::LAGS.map(|l| format!("{l:.0}")).join(", ");
+        let shown = |v: Option<f32>, scale: f32, digits: usize, unit: &str| {
+            v.map_or("n/a".to_string(), |v| {
+                format!("{:.digits$}{unit}", scale * v)
+            })
+        };
+        let each = |values: [Option<f32>; 3]| values.map(|v| shown(v, 1.0, 3, "")).join(", ");
+        println!(
+            "  repetition: the moving light up the flames holds {:.3} as much power at 1.2 to 3.2 cm, where beads show, as at 4 to 16 cm; a point's strongest rhythm holds {} of its fast swing, which keeps {} of itself 1 to 10 s later; the picture correlates {} with itself {lags} s later, its fast swing {}",
+            m.fine,
+            shown(m.rhythm, 100.0, 0, "%"),
+            shown(m.memory, 1.0, 3, ""),
+            each(m.same),
+            each(m.swing_same),
+        );
+    }
     Ok(())
 }
 
@@ -710,23 +740,17 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--every" => o.every = number(&flag, &value()?)?,
             "--warmup" => o.warmup = number(&flag, &value()?)?,
             "--seed" => o.seed = number(&flag, &value()?)?,
-            "--intensity" => o.params.intensity = number(&flag, &value()?)?,
+            "--intensity" => {
+                let v = value()?;
+                o.params.intensity = Params::intensity_from(&v).ok_or(format!(
+                    "{flag}: expected a whole percent from 0 to 100, got {v}"
+                ))?;
+            }
             "--spread" => o.params.spread = number(&flag, &value()?)?,
             "--then-spread" => o.then_spread = Some(number(&flag, &value()?)?),
             "--draft" => o.params.draft = number(&flag, &value()?)?,
             "--sparks" => o.params.sparks = number(&flag, &value()?)?,
             "--chimney" => o.params.chimney = fraction(&flag, &value()?)?,
-            "--gas" => {
-                let v = value()?;
-                let corners: Vec<f32> = v
-                    .split(',')
-                    .map(|x| number(&flag, x))
-                    .collect::<Result<_, _>>()?;
-                let [a, b, c, d] = corners[..] else {
-                    return Err(format!("--gas {v}: expected four numbers"));
-                };
-                o.params.gas = [[a, b], [c, d]];
-            }
             "--out" => o.out = PathBuf::from(value()?),
             "--zoom" => o.zoom = number(&flag, &value()?)?,
             _ => return Err(format!("unknown option {flag}")),

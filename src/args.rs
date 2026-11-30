@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use crate::meter::Mode;
-use crate::settings::{Setting, Settings};
+use crate::settings::{Knob, Setting, Settings};
 
 use crate::bench;
 
@@ -15,15 +15,13 @@ ttfp: a fireplace for your terminal
 Usage: ttfp [options]
 
 Options:
-  --intensity X  how much fire, 0 to 1 (default 0.6)
+  --intensity P  how much fire, 0 to 100% (default 60%): smouldering wood at
+                 0, a roaring fire at 100. 1 is 1%, and 1.0, as older versions
+                 took it, is 100%
   --spread X     how wide the fire is, 0 to 1 (default 1)
-  --draft X      how restless the air is, 0 to 1 (default 0.3)
-  --chimney X    how wide the chimney draws, 0 to 1 (default 0.8)
-  --sparks X     how many sparks fly, 0 to 1 (default 0.4)
-  --gas-compact-0 L, --gas-compact-1 L, --gas-wide-0 L, --gas-wide-1 L
-                 advanced: the wood's gas, litres a second per meter of bed,
-                 of a compact or a wide bed at intensity 0 or 1 (defaults 2.5,
-                 150, 0.9 and 200)
+  --draft X      how restless the air is, 0 to 1 (default: drawn, 0.2 to 0.8)
+  --chimney X    how wide the chimney draws, 0 to 1 (default: drawn, as draft)
+  --sparks X     how many sparks fly, 0 to 1 (default: drawn, as draft)
   --fps F        auto, 60, 30 or 20 (default auto): frames per second; auto
                  takes 60, and 30 or 20 while the machine cannot keep up
   --glyphs G     auto, half or sextant (default auto): what each cell of the
@@ -33,13 +31,14 @@ Options:
   --meter M      off, power, or full (default off): red segment digits with
                  the machine's power draw, or that with the frame rate, the
                  frame time and ttfp's own share of a processor core
-  --seed N       repeat the fire of an earlier run (default: a new fire each run)
+  --seed N       repeat the fire of an earlier run, with the draft, chimney and
+                 sparks it drew (default: a new fire each run)
   --frames N     stop after N frames
   --bench P      time a fixed fire and print a report: a run at 30 frames per
                  second, then one as fast as it goes. P is one of
                    quick     the default fire, 150 frames a run, 120x40 headless
                    standard  the default fire, 900 frames a run, 320x100 headless
-                   heavy     intensity 1 and sparks 1, 900 frames a run, 430x90
+                   heavy     intensity 100% and sparks 1, 900 frames a run, 430x90
                              headless
   --headless     with --bench: no terminal, a window of the profile's size in
                  cells, every frame encoded and none sent
@@ -49,7 +48,8 @@ Options:
 
 Keys while it burns:
   ?, h            open or close the settings
-  Up, Down        more or less fire, or in the settings: choose a setting
+  Up, Down        more or less fire by 1%, or in the settings: choose a setting
+  mouse wheel     more or less fire by 5%
   Right, Left     more or less draft, or in the settings: change it
   W, w            wider or narrower fire
   C, c            wider or narrower chimney
@@ -58,8 +58,11 @@ Keys while it burns:
   Esc             close the settings, or put the fire out when they are closed
   q, Ctrl+C       put the fire out
 
-A setting you change with a key is kept for the next run. A flag sets its
-value for one run only.
+The frame rate, the glyphs and the meter you set while it burns are kept for
+the next run. Every run starts at intensity 60% and spread 1, with the draft,
+the chimney and the sparks drawn from its seed, and a flag sets one for that
+run only. While the fire burns, the terminal sends the mouse
+to ttfp, so select text with Shift held.
 ";
 
 #[derive(Debug, PartialEq)]
@@ -73,6 +76,8 @@ pub enum Command {
 #[derive(Debug, PartialEq)]
 pub struct Options {
     pub settings: Settings,
+    /// The knobs a flag set, which the start does not draw.
+    pub set: Vec<Knob>,
     pub seed: Option<u64>,
     pub frames: Option<u64>,
 }
@@ -85,6 +90,7 @@ pub fn parse(
 ) -> Result<Command, String> {
     let mut options = Options {
         settings,
+        set: Vec::new(),
         seed: None,
         frames: None,
     };
@@ -138,7 +144,8 @@ pub fn parse(
                 match setting {
                     Setting::Meter => meter = options.settings.meter,
                     Setting::Glyphs => glyphs = options.settings.glyphs,
-                    _ => {}
+                    Setting::Knob(knob) => options.set.push(knob),
+                    Setting::Fps => {}
                 }
             }
         }
@@ -189,6 +196,7 @@ mod tests {
     fn defaults() {
         let want = Options {
             settings: Settings::default(),
+            set: Vec::new(),
             seed: None,
             frames: None,
         };
@@ -265,6 +273,7 @@ mod tests {
                 fps: Some(Rate::Sixty),
                 ..Settings::default()
             },
+            set: Vec::new(),
             seed: Some(18446744073709551615),
             frames: Some(5),
         };
@@ -304,11 +313,10 @@ mod tests {
             draft: 0.0,
             chimney: 0.4,
             sparks: 1.0,
-            gas: [[0.5, 120.0], [2.5, 250.0]],
         };
         let args = [
             "--intensity",
-            "0.9",
+            "90",
             "--spread",
             "0.2",
             "--draft",
@@ -317,17 +325,31 @@ mod tests {
             "0.4",
             "--sparks",
             "1",
-            "--gas-compact-0",
-            "0.5",
-            "--gas-compact-1",
-            "120",
-            "--gas-wide-0",
-            "2.5",
-            "--gas-wide-1",
-            "250",
         ];
         assert_eq!(params(&args), want);
+        let Ok(Command::Run(options)) = parse_str(&args) else {
+            panic!("flags rejected");
+        };
+        let all = [
+            Knob::Intensity,
+            Knob::Spread,
+            Knob::Draft,
+            Knob::Chimney,
+            Knob::Sparks,
+        ];
+        assert_eq!(options.set.len(), all.len(), "{:?}", options.set);
+        for knob in all {
+            assert!(options.set.contains(&knob), "{knob:?}: the start draws it");
+        }
         assert_eq!(params(&["--draft", ".25"]).draft, 0.25);
+        assert_eq!(params(&["--intensity", "37%"]).intensity, 0.37);
+        assert_eq!(params(&["--intensity", "1"]).intensity, 0.01);
+        assert_eq!(params(&["--intensity", "1.0"]).intensity, 1.0, "as before");
+        assert_eq!(
+            params(&["--intensity", "0.6"]).intensity,
+            0.6,
+            "a fraction, as before"
+        );
     }
 
     #[test]
@@ -368,7 +390,7 @@ mod tests {
             &["--bench"][..],
             &["--bench", "fast"],
             &["--bench", "quick", "--intensity", "1"],
-            &["--bench", "heavy", "--intensity", "0.6"],
+            &["--bench", "heavy", "--intensity", "60"],
             &["--bench", "quick", "--fps", "30"],
             &["--bench", "quick", "--fps", "60"],
             &["--bench", "quick", "--gas-wide-1", "100"],
@@ -397,10 +419,6 @@ mod tests {
             "--draft",
             "--chimney",
             "--sparks",
-            "--gas-compact-0",
-            "--gas-compact-1",
-            "--gas-wide-0",
-            "--gas-wide-1",
             "--fps",
             "--glyphs",
             "--meter",
@@ -416,23 +434,24 @@ mod tests {
             assert!(help.contains(&format!("  {name}  ")), "{name}");
         }
         let p = Params::default();
-        for (flag, value) in [
-            ("intensity", p.intensity),
-            ("spread", p.spread),
-            ("draft", p.draft),
-            ("chimney", p.chimney),
-            ("sparks", p.sparks),
-        ] {
-            let line = help
-                .lines()
-                .find(|l| l.contains(&format!("--{flag}")))
-                .unwrap();
-            assert!(line.contains(&format!("(default {value})")), "{line}");
+        let intensity = help.lines().find(|l| l.contains("--intensity")).unwrap();
+        let percent = (p.intensity * 100.0).round();
+        assert!(
+            intensity.contains(&format!("(default {percent}%)")),
+            "{intensity}"
+        );
+        let line = |flag: &str| {
+            let flag = format!("--{flag} ");
+            help.lines().find(|l| l.contains(&flag)).unwrap()
+        };
+        let spread = line("spread");
+        assert!(
+            spread.contains(&format!("(default {})", p.spread)),
+            "{spread}"
+        );
+        for flag in ["draft", "chimney", "sparks"] {
+            assert!(line(flag).contains("(default: drawn"), "{}", line(flag));
         }
-        let words = help.split_whitespace().collect::<Vec<_>>().join(" ");
-        let [[a, b], [c, d]] = p.gas;
-        let gas = format!("(defaults {a}, {b}, {c} and {d})");
-        assert!(words.contains(&gas), "{gas}");
     }
 
     #[test]
@@ -451,15 +470,16 @@ mod tests {
             &["--intensity"],
             &["--intensity", "1.1"],
             &["--intensity", "-0.1"],
+            &["--intensity", "101"],
+            &["--intensity", "37.5"],
+            &["--intensity", "-1"],
             &["--spread", "2"],
             &["--draft", "nan"],
             &["--draft", "inf"],
             &["--sparks", "many"],
             &["--chimney", "1.5"],
             &["--chimney"],
-            &["--gas-compact-0", "11"],
-            &["--gas-wide-1", "301"],
-            &["--gas-wide-0", "-1"],
+            &["--gas-wide-1", "200"],
             &["--bogus"],
             &["fire"],
             &["--fps=30"],

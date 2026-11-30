@@ -31,7 +31,6 @@ export class Timing {
   private readonly sums = new Map<string, number>();
   private frames: number[] = [];
   private framesInWindow = 0;
-  private lastMean: number | undefined;
   private readonly writes: GPUComputePassTimestampWrites[] = [];
 
   constructor(device: GPUDevice) {
@@ -76,15 +75,19 @@ export class Timing {
       buf.mapAsync(GPUMapMode.READ).then(() => {
         const t = new BigInt64Array(buf.getMappedRange(0, 16 * n));
         let total = 0;
+        let valid = 0;
         for (let i = 0; i < n; i++) {
           const ms = Number(t[2 * i + 1] - t[2 * i]) / 1e6;
           if (ms < 0 || ms > 1000) continue;
           total += ms;
+          valid++;
           const l = this.labels[slot][i];
           this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
         }
         buf.unmap();
         this.busy[slot] = false;
+        // A frame whose every pass was thrown out was not timed at all.
+        if (valid === 0) return;
         this.frames.push(total);
         this.framesInWindow++;
       }, () => {
@@ -112,14 +115,14 @@ export class Timing {
     this.sums.clear();
     this.frames = [];
     this.framesInWindow = 0;
-    this.lastMean = mean;
     return r;
   }
 
-  /** Mean GPU milliseconds per frame over the last window that `report` closed, or so far if none has. */
-  lastWindow(): number | undefined {
-    if (!this.enabled) return undefined;
-    return this.lastMean ?? this.recent();
+  /** Drops what was timed so far, so that what is read next was timed from now on. */
+  forget(): void {
+    this.sums.clear();
+    this.frames = [];
+    this.framesInWindow = 0;
   }
 
   /** Mean GPU milliseconds per frame since the last call, without clearing the report. */

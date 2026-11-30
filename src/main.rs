@@ -12,7 +12,7 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 use controls::{Controls, Press};
 use meter::Meter;
 use pace::Pace;
-use settings::{Setting, Settings};
+use settings::Settings;
 
 mod args;
 mod bench;
@@ -77,7 +77,9 @@ fn main() -> ExitCode {
 /// hand is kept in `file`.
 fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let seed = options.seed.unwrap_or_else(controls::random);
-    let mut controls = Controls::new(options.settings, seed);
+    let mut settings = options.settings;
+    controls::start(&mut settings.params, seed, &options.set);
+    let mut controls = Controls::new(settings, seed);
     let mut terminal = Terminal::enter()?;
     let drawn = term::glyphs();
     let mut fire = Fire::new(seed);
@@ -180,10 +182,10 @@ fn bench(options: &bench::Options) -> ExitCode {
 }
 
 /// Acts on a batch of keys in order: `r` lights a fresh fire, which opens anew, and
-/// other keys change the controls. Writes each setting a key moved into `file`, if there
-/// is one, at the value that key gave it, so a later `r` in the batch does not change
-/// what is kept. A file that cannot be written leaves the fire burning as it is. Returns
-/// `Quit` if a key put the fire out, else `Relight` if one lit a fresh fire.
+/// other keys change the controls. Writes the settings the keys moved into `file`, if
+/// there is one, as far as it keeps them, see [`Setting::kept`]. A file that cannot be
+/// written leaves the fire burning as it is. Returns `Quit` if a key put the fire out,
+/// else `Relight` if one lit a fresh fire.
 fn act(
     keys: impl IntoIterator<Item = Key>,
     controls: &mut Controls,
@@ -194,7 +196,6 @@ fn act(
     let mut asked = None;
     let mut changes = Vec::new();
     for key in keys {
-        let before = controls.settings.params;
         match controls.press(key, now) {
             Some(Press::Quit) => {
                 asked = Some(Press::Quit);
@@ -206,14 +207,6 @@ fn act(
             }
             Some(Press::Changed(setting)) => {
                 changes.push((setting, setting.text(&controls.settings)));
-            }
-            Some(Press::Reset) => {
-                for corner in settings::CORNERS {
-                    if corner.value(&before) != corner.value(&controls.settings.params) {
-                        let setting = Setting::Gas(corner);
-                        changes.push((setting, setting.text(&controls.settings)));
-                    }
-                }
             }
             None => {}
         }
@@ -327,19 +320,19 @@ mod tests {
         }
     }
 
-    /// A change made with a key goes into the settings file, and the next run starts
-    /// from it. A flag sets its value for its own run only.
+    /// A change to the frame rate, the glyphs or the meter goes into the settings file,
+    /// and the next run starts from it. The fire's knobs are not kept, whatever the panel,
+    /// the keys, the wheel or `r` set, and a flag sets its value for its own run only.
     #[test]
-    fn a_change_is_kept_for_the_next_run_but_a_flag_is_not() {
+    fn the_settings_are_kept_for_the_next_run_but_the_knobs_and_flags_are_not() {
         let scratch = settings::Scratch::new("run");
         let file = scratch.file();
-        let first = start(&file, &["--intensity", "0.9", "--fps", "20"]);
+        let flags = ["--intensity", "90", "--fps", "20"];
+        let first = start(&file, &flags);
         assert_eq!(
             (first.params.intensity, first.fps),
             (0.9, Some(Rate::Twenty))
         );
-
-        let flags = ["--intensity", "0.9", "--fps", "20"];
         run_keys(
             &file,
             &flags,
@@ -347,65 +340,25 @@ mod tests {
                 &[Key::Char('?')],
                 &[Key::Down, Key::Down],
                 &[Key::Right],
-                &[Key::Esc, Key::Char('S')],
+                &[Key::Up, Key::Up, Key::Up, Key::Up],
+                &[Key::Right],
+                &[Key::Esc, Key::Char('S'), Key::WheelDown],
                 &[Key::Char('r')],
             ],
         );
 
         let next = start(&file, &[]);
         let defaults = Settings::default();
-        assert_eq!(next.params.draft, 0.4, "changed in the panel");
-        assert_eq!(next.params.sparks, 0.5, "changed with its key");
-        assert_eq!(
-            next.params.intensity, defaults.params.intensity,
-            "a flag, and r"
-        );
+        assert_eq!(next.glyphs, Some(Glyphs::Half), "changed in the panel");
+        assert_eq!(next.params, defaults.params, "the knobs");
         assert_eq!(next.fps, defaults.fps, "a flag");
-    }
-
-    /// A key that moves a setting and an `r` after it in the same read keep the value
-    /// the key chose, not the one `r` drew.
-    #[test]
-    fn a_change_keeps_its_value_when_r_follows_in_the_same_read() {
-        let scratch = settings::Scratch::new("batch");
-        // `r` draws 0.3 one time in eleven, so one run could pass by chance.
-        for _ in 0..20 {
-            let file = scratch.write("sparks = 0.2\n");
-            run_keys(
-                &file,
-                &[],
-                &[&[Key::Char('S'), Key::Char('r'), Key::Char('q')]],
-            );
-            assert_eq!(start(&file, &[]).params.sparks, 0.3);
-        }
-    }
-
-    /// The wood's gas changed on the advanced page is kept for the next run, and so is
-    /// its return to the defaults, which writes only the end that was changed.
-    #[test]
-    fn the_gas_and_its_defaults_are_kept() {
-        let scratch = settings::Scratch::new("gas-keys");
-        let file = scratch.file();
-        let advanced: [&[Key]; 3] = [&[Key::Char('?')], &[Key::Up], &[Key::Right]];
-        run_keys(&file, &[], &[&advanced[..], &[&[Key::Right]]].concat());
-        let gas = start(&file, &[]).params.gas;
-        assert!(
-            (gas[0][0] - ttfp::params::GAS[0][0] - 0.1).abs() < 1e-5,
-            "{gas:?}"
-        );
-        run_keys(
-            &file,
-            &[],
-            &[&advanced[..], &[&[Key::Up], &[Key::Right]]].concat(),
-        );
-        assert_eq!(start(&file, &[]), Settings::default());
         let text = std::fs::read_to_string(&file).unwrap();
         let keys: Vec<_> = text
             .lines()
             .filter(|l| !l.starts_with('#'))
             .filter_map(|l| l.split(" = ").next())
             .collect();
-        assert_eq!(keys, ["gas-compact-0"], "{text}");
+        assert_eq!(keys, ["glyphs"], "{text}");
     }
 
     /// A key at the end of a setting's range saves nothing, so the value a flag gave
@@ -413,13 +366,17 @@ mod tests {
     #[test]
     fn a_key_that_moves_nothing_saves_nothing() {
         let scratch = settings::Scratch::new("limit");
-        let file = scratch.write("spread = 0.3\n");
-        let panel = [Key::Char('?'), Key::Up, Key::Up, Key::Up, Key::Right];
+        let file = scratch.write("fps = 60\n");
         run_keys(
             &file,
-            &["--spread", "1", "--fps", "none"],
-            &[&[Key::Char('W')], &panel, &[Key::Char('q')]],
+            &["--fps", "20"],
+            &[
+                &[Key::Char('?')],
+                &[Key::Up, Key::Up, Key::Up],
+                &[Key::Right],
+                &[Key::Char('q')],
+            ],
         );
-        assert_eq!(std::fs::read_to_string(&file).unwrap(), "spread = 0.3\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "fps = 60\n");
     }
 }
