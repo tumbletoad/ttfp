@@ -18,6 +18,9 @@ const modules = {
   composite: ['light', 'composite'],
   surfaces: ['noise', 'scene', 'surfaces'],
   tone: ['tone'],
+  volume: ['noise', 'grid', 'vol', 'volume'],
+  voxel: ['noise', 'scene', 'vol', 'voxel'],
+  march: ['light', 'vol', 'march'],
 };
 const sources = Object.fromEntries(
   Object.entries(modules).map(([name, parts]) => {

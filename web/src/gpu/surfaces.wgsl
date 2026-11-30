@@ -17,7 +17,9 @@ struct Out {
   @location(0) a: vec4f,
   @location(1) b: vec4f,
   @location(2) c: vec4f,
+  @location(3) depth: vec4f,
 }
+
 
 @fragment
 fn surfaces(@builtin(position) pos: vec4f) -> Out {
@@ -30,5 +32,6 @@ fn surfaces(@builtin(position) pos: vec4f) -> Out {
     vec4f(s.albedo, s.gas),
     vec4f(s.normal.xy * 0.5 + 0.5, s.front, s.ember_light),
     vec4f(s.near, s.far, s.glow, s.heat),
+    vec4f(surface_hit, 0.0, 0.0),
   );
 }

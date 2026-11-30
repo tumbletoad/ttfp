@@ -11,7 +11,8 @@ struct View {
   near_du: f32, near_dv: f32, spark_light: f32, glow_sigma: f32,
   front: vec4f,
   tint: vec4f,
-  _v1: vec4u,
+  // x is 1 where the flames are the 3D solver's march, which stops at the hearth itself.
+  mode: vec4u,
 }
 
 @group(0) @binding(0) var<uniform> V: View;

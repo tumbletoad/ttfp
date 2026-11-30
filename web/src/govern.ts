@@ -19,21 +19,24 @@ const LONGEST_WAIT = 300;
  */
 const PERIOD = 1000 / 60;
 
-/** A level's render scale and grid rows. */
+/** A level's render scale and grid rows, and the 3D solver's rows when it runs. */
 export interface Level {
   scale: number;
   rows: number;
+  vox?: number;
 }
 
 /**
- * How much more each level may cost than the one below it: the larger of its ratios of
- * grid cells and of pixels, since the GPU's time is a sum of the two. A fixed cost the
- * levels share makes the true ratio smaller, never larger.
+ * How much more each level may cost than the one below it: the largest of its ratios of
+ * grid cells, of pixels, and of the 3D solver's cells, since the GPU's time is a sum of
+ * them. A fixed cost the levels share makes the true ratio smaller, never larger.
  */
 export function costRatios(levels: Level[]): number[] {
   return levels.map((l, i) => {
     const below = levels[i + 1];
-    return below ? Math.max((l.rows / below.rows) ** 2, (l.scale / below.scale) ** 2) : 1;
+    if (!below) return 1;
+    const volume = l.vox && below.vox ? (l.vox / below.vox) ** 3 : 1;
+    return Math.max((l.rows / below.rows) ** 2, (l.scale / below.scale) ** 2, volume);
   });
 }
 
