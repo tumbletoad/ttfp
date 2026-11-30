@@ -149,11 +149,11 @@ async function start(): Promise<void> {
     const v = q === null ? undefined : fromQuery(k, q);
     if (v !== undefined) params[k] = v;
   }
-  let level = Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1);
+  // Each visit starts at the best level, or after a lost device where the loss left it.
+  const floor = (stored.losses ?? 0) > 0 ? Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1) : 0;
+  let level = floor;
   let fps: Fps = stored.fps ?? '60';
   let quality: Quality = stored.quality ?? 'auto';
-  // After a lost device the page starts at least as low as it was left, whatever the quality.
-  const floor = (stored.losses ?? 0) > 0 ? level : 0;
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
@@ -171,12 +171,13 @@ async function start(): Promise<void> {
   const timing = timed ? new Timing(device) : undefined;
   const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
   const timeAlways = query.has('timing') || __DEV__;
-  const governor = new Governor(LEVELS.length);
-  // Passes are timed for the meter, when asked for, for the governor whenever it keeps
-  // to a budget, and while it finds out why the frames fall short.
+  const governor = new Governor(LEVELS, floor);
+  (document.getElementById('untimed') as HTMLParagraphElement).hidden = timing !== undefined;
+  // Passes are timed for the meter, when asked for, and for the governor while it
+  // chooses the quality or keeps to a budget.
   const timeWhenWanted = (): void => {
     if (!timing) return;
-    const on = meter.shown || timeAlways || budget !== undefined || governor.sampling;
+    const on = meter.shown || timeAlways || budget !== undefined || governed();
     if (on && !timing.enabled) timing.forget();
     timing.enabled = on;
   };
@@ -248,7 +249,7 @@ async function start(): Promise<void> {
     // load, a few times at most, and not again from the lowest level.
     const losses = (load().losses ?? 0) + 1;
     if (losses > MOST_RECOVERIES || level >= LEVELS.length - 1) {
-      save({ losses: 0 });
+      save({ losses: 0, level: undefined });
       fail('The graphics device stopped, and the fire could not start again.');
       return;
     }
@@ -261,7 +262,7 @@ async function start(): Promise<void> {
   });
   if ((stored.losses ?? 0) > 0) {
     window.setTimeout(() => {
-      if (!lost) save({ losses: 0 });
+      if (!lost) save({ losses: 0, level: undefined });
     }, RECOVERED * 1000);
   }
 
@@ -327,17 +328,14 @@ async function start(): Promise<void> {
   });
   panel.addEventListener('change', (e) => {
     const t = e.target as HTMLInputElement & HTMLSelectElement;
-    if (t.name === 'fps' || t.name === 'quality') {
-      governor.restart();
-      timeWhenWanted();
-    }
     if (t.name === 'fps') {
       fps = t.value as Fps;
       save({ fps });
     } else if (t.name === 'quality') {
       quality = t.value as Quality;
       if (quality !== 'auto') level = QUALITY_LEVEL[quality];
-      save({ quality, level });
+      save({ quality });
+      timeWhenWanted();
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
     } else if (t.name === 'meter') {
@@ -447,9 +445,9 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
     cap.reset();
-    // The time hidden is not frames the fire failed to draw.
-    window0 = last;
-    frames = 0;
+    // The GPU's times start afresh, without the frames before the tab was hidden.
+    reportAt = last + 1000;
+    timing?.forget();
   });
 
   const apply = (nw: number, nh: number, rows: number): void => {
@@ -469,39 +467,28 @@ async function start(): Promise<void> {
     }
   };
 
-  // The governor, each second: the frames the fire drew against the rate asked for, 60
-  // or what the display has shown it can do, and the GPU's time against its share.
-  let window0 = performance.now();
-  let frames = 0;
-  const govern = (now: number): void => {
-    frames++;
-    if (now - window0 < 1000) return;
-    const rate = (frames * 1000) / (now - window0);
-    frames = 0;
-    window0 = now;
+  // The governor, once a second, as the GPU's times for that second come in. The frame's
+  // period is 1/60 s when capped, else the display's own.
+  const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
-    const target = fps === '60' ? Math.min(60, displayRate()) : displayRate();
-    const next = governor.judge(level, { rate, target, gpu: timing?.lastWindow(), budget }, timing !== undefined);
-    timeWhenWanted();
+    const next = governor.judge(level, gpu, fps === '60' ? 1000 / 60 : displayPeriod(), budget);
     if (next === level) return;
     level = next;
-    save({ level });
     const [nw, nh] = size();
     apply(nw, nh, rowsNow());
   };
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
-  // The display's own rate, from the shortest of its last frames, taken as at least 60
-  // so that a page slowed by its load does not set its own target lower; and the cap
-  // that holds the frames to 60 on a faster display.
+  // The display's own period, from the shortest of its last frames, and the cap that
+  // holds the frames to 60 on a faster display.
   const vsyncs = new Float32Array(120);
   let vsync = 0;
   let previous = performance.now();
-  const displayRate = (): number => {
+  const displayPeriod = (): number => {
     let shortest = Infinity;
     for (const v of vsyncs) if (v > 2) shortest = Math.min(shortest, v);
-    return Math.max(60, 1000 / shortest);
+    return shortest === Infinity ? 1000 / 60 : shortest;
   };
   const cap = new Cap(1000 / 60);
   // What the meter shows: frames a second, and this side's milliseconds per frame.
@@ -538,11 +525,10 @@ async function start(): Promise<void> {
         meterFrames = 0;
       }
     }
-    if (timing && now > reportAt) {
+    if (now > reportAt) {
       reportAt = now + 1000;
-      timing.report();
+      govern(timing?.report()?.mean);
     }
-    govern(now);
     if (running) requestAnimationFrame(frame);
   };
 

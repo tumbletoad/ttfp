@@ -48,6 +48,7 @@ body, input, button { font: 14px/1.4 system-ui, sans-serif; color: #e8d2b8; }
 <hr>
 <label>Frame rate <select name="fps"><option value="60">60</option><option value="uncapped">As the display</option></select></label>
 <label>Quality <select name="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+<p id="untimed" hidden>This browser does not let the page time the GPU, so Auto keeps the quality it starts at. If the fire stutters, choose Medium or Low.</p>
 <label>Meter <input type="checkbox" name="meter"></label>
 <p>Keys: arrows, w W, c C, s S, r for a fresh fire, m for the meter, ? for this panel. The mouse wheel moves the intensity by 5%. The gear at the top right opens this panel.</p>
 </form>
