@@ -60,7 +60,7 @@ export const VOLUME_DEFAULTS: VolumeOptions = {
   diffusivity: 2e-4,
   entrain: 0.35,
   layer: 0.03,
-  exposed: 0.1,
+  exposed: 0.02,
   exit: 0.5,
   low: 0.25,
   sides: false,
