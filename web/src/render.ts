@@ -37,7 +37,7 @@ const TRAIL = 2;
 const VIEW_FLOATS = 36;
 
 const HDR: GPUTextureFormat = 'rgba16float';
-const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float', 'r16float'];
+const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float', 'rg16float'];
 
 /** The pass a stage of a frame runs in, so each can be timed. */
 export interface PassDescriptors {
@@ -75,7 +75,6 @@ export class Renderer {
     blend: GPUComputePipeline;
     thermal: GPUComputePipeline;
     surfaces: GPURenderPipeline;
-    surfacesDeep: GPURenderPipeline;
     composite: GPURenderPipeline;
     streak: GPURenderPipeline;
     tone: GPURenderPipeline;
@@ -123,7 +122,17 @@ export class Renderer {
     march(pass: GPUComputePassEncoder, flame: GPUTexture, view: GPUBuffer, soot: GPUBuffer): void;
     near(): GPUTexture;
     stops(): GPUTexture;
+    /** Finds where each cell's rays meet the hearth, from the depth the surfaces drew. */
+    layStops(pass: GPUComputePassEncoder, depth: GPUTexture, view: GPUBuffer): void;
   };
+  /** Whether the depths where the march stops must be found again before the next step. */
+  private stopsStale = true;
+
+  /** The volume was built anew: its textures change. */
+  volumeChanged(): void {
+    this.stopsStale = true;
+    this.bindFrame();
+  }
   private readonly blank: GPUTexture;
 
   constructor(private readonly device: GPUDevice, format: GPUTextureFormat, private readonly sceneBuffer: (s: Scene) => GPUBuffer) {
@@ -163,11 +172,6 @@ export class Renderer {
         layout: 'auto',
         vertex: { module: surfaces, entryPoint: 'full' },
         fragment: { module: surfaces, entryPoint: 'surfaces', targets: SURFACE_FORMATS.map((format) => ({ format })) },
-      }),
-      surfacesDeep: device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module: surfaces, entryPoint: 'full' },
-        fragment: { module: surfaces, entryPoint: 'surfaces', targets: SURFACE_FORMATS.map((format) => ({ format })), constants: { WITH_DEPTH: 1 } },
       }),
       composite: device.createRenderPipeline({
         layout: 'auto',
@@ -256,6 +260,7 @@ export class Renderer {
 
   /** The textures at the simulation's resolution, for a front view of this grid. */
   setGrid(grid: Grid): void {
+    this.stopsStale = true;
     const d = this.device;
     for (const r of this.perGrid) r.destroy();
     const owned: (GPUTexture | GPUBuffer)[] = [];
@@ -377,12 +382,12 @@ export class Renderer {
     const pass = encoder.beginRenderPass({
       colorAttachments: this.surfaces.map((t) => ({ view: t.createView(), loadOp: 'clear' as const, storeOp: 'store' as const })),
     });
-    const pipe = this.volume ? this.pipes.surfacesDeep : this.pipes.surfaces;
-    pass.setPipeline(pipe);
-    pass.setBindGroup(0, d.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.sceneBuf } }] }));
+    pass.setPipeline(this.pipes.surfaces);
+    pass.setBindGroup(0, d.createBindGroup({ layout: this.pipes.surfaces.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.sceneBuf } }] }));
     pass.draw(3);
     pass.end();
     d.queue.submit([encoder.finish()]);
+    this.stopsStale = true;
     this.bindFrame();
   }
 
@@ -520,6 +525,18 @@ export class Renderer {
     if (this.volume) {
       pass.end();
       const marching = encoder.beginComputePass(passes.compute('march'));
+      if (this.stopsStale && this.surfaces.length) {
+        const u = this.viewU;
+        u[0] = this.w;
+        u[1] = this.h;
+        u[2] = g.nx;
+        u[3] = g.ny;
+        this.view[4] = 0.8 / this.h;
+        this.view[5] = g.h;
+        this.write();
+        this.volume.layStops(marching, this.surfaces[3], this.viewBuf);
+        this.stopsStale = false;
+      }
       this.volume.march(marching, this.flames[this.cur], this.viewBuf, this.soot);
       marching.end();
       pass = encoder.beginComputePass(passes.compute('light'));

@@ -20,8 +20,6 @@ struct Out {
   @location(3) depth: vec4f,
 }
 
-// Whether to draw the depth the hearth lies at, which only the 3D solver's flames need.
-override WITH_DEPTH: bool = false;
 
 @fragment
 fn surfaces(@builtin(position) pos: vec4f) -> Out {
@@ -30,12 +28,10 @@ fn surfaces(@builtin(position) pos: vec4f) -> Out {
   let x = (pos.x - 0.5 * w) * pitch();
   let y = (h - pos.y) * pitch();
   let s = surface(x, y, pitch());
-  var depth = 0.0;
-  if (WITH_DEPTH) { depth = first_hit(x, y, bed_row(x)).p.z; }
   return Out(
     vec4f(s.albedo, s.gas),
     vec4f(s.normal.xy * 0.5 + 0.5, s.front, s.ember_light),
     vec4f(s.near, s.far, s.glow, s.heat),
-    vec4f(depth, 0.0, 0.0, 0.0),
+    vec4f(surface_hit, 0.0, 0.0),
   );
 }

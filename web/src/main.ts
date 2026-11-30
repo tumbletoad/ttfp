@@ -3,7 +3,7 @@
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
 import { Fire } from './fire';
-import { Governor } from './govern';
+import { Governor, type Level } from './govern';
 import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
@@ -16,15 +16,18 @@ import { type Volume, volumeOptions } from './volume';
 
 /** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
 const MOST_STEPS = 3;
-/** Render scales and grid rows the governor steps through, best first. */
-const LEVELS: { scale: number; rows: number }[] = [
-  { scale: 1, rows: 384 },
-  { scale: 0.85, rows: 384 },
-  { scale: 0.75, rows: 320 },
-  { scale: 0.75, rows: 256 },
-  { scale: 0.6, rows: 256 },
-  { scale: 0.6, rows: 192 },
-  { scale: 0.5, rows: 128 },
+/**
+ * Render scales and grid rows the governor steps through, best first, and the 3D
+ * solver's rows when it runs. The 2D path leaves `vox` aside.
+ */
+const LEVELS: Level[] = [
+  { scale: 1, rows: 384, vox: 128 },
+  { scale: 0.85, rows: 384, vox: 128 },
+  { scale: 0.75, rows: 320, vox: 96 },
+  { scale: 0.75, rows: 256, vox: 96 },
+  { scale: 0.6, rows: 256, vox: 64 },
+  { scale: 0.6, rows: 192, vox: 64 },
+  { scale: 0.5, rows: 128, vox: 64 },
 ];
 const STORE = 'ttfp-web';
 /** How long the gear stays after the mouse rests, and after a tap, milliseconds. */
@@ -159,12 +162,13 @@ async function start(): Promise<void> {
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
-  const governed = (): boolean => pinnedRows === undefined && pinnedScale === undefined && !query.has('still') && quality === 'auto' && !solver3d;
+  const governed = (): boolean => pinnedRows === undefined && pinnedScale === undefined && !query.has('still') && quality === 'auto' && !query.has('vox');
   // A cap on the GPU's milliseconds per frame, below what the display's rate allows,
   // to keep a laptop cool: the quality steps down until the fire fits it.
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
   const rowsNow = (): number => pinnedRows ?? LEVELS[level].rows;
   const scaleNow = (): number => pinnedScale ?? LEVELS[level].scale;
+  const voxNow = (): number => (query.has('vox') ? Number(query.get('vox')) : (LEVELS[level].vox as number));
 
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
@@ -173,7 +177,7 @@ async function start(): Promise<void> {
   const timing = timed ? new Timing(device) : undefined;
   const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
   const timeAlways = query.has('timing') || __DEV__;
-  const governor = new Governor(LEVELS, floor);
+  const governor = new Governor(solver3d ? LEVELS : LEVELS.map(({ scale, rows }) => ({ scale, rows })), floor);
   (document.getElementById('untimed') as HTMLParagraphElement).hidden = timing !== undefined;
   // Passes are timed for the meter, when asked for, and for the governor while it
   // chooses the quality or keeps to a budget.
@@ -228,15 +232,17 @@ async function start(): Promise<void> {
   const light = (): void => {
     governor.reset();
     fire?.destroy();
-    fire = new Fire(kernels, seed, w, h, rowsNow(), params, solver3d);
+    fire = new Fire(kernels, seed, w, h, rowsNow(), params, solver3d && { ...solver3d, rows: voxNow() });
     fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
     fire.onGrid = (grid) => renderer.setGrid(grid);
+    fire.onVolume = () => renderer.volumeChanged();
     fire.onStep = (encoder) => renderer.step(encoder, passes, fire.reach());
     renderer.volume = fire.volume
       ? {
           march: (pass, flame, view, soot) => fire.volume?.march(pass, flame, view, soot),
           near: () => (fire.volume as Volume).near,
           stops: () => (fire.volume as Volume).stopTexture,
+          layStops: (pass, depth, view) => fire.volume?.layStops(pass, depth, view),
         }
       : undefined;
     renderer.setGrid(fire.front);
@@ -472,7 +478,7 @@ async function start(): Promise<void> {
       renderer.resize(w, h);
     }
     try {
-      fire.resize(w, h, rows);
+      fire.resize(w, h, rows, voxNow());
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.
       lost = true;
@@ -809,8 +815,12 @@ async function start(): Promise<void> {
       buf.destroy();
       return { light, cols, rows, cell: g.h };
     },
+    /** Moves the 3D solver to a volume of `rows` rows, as the governor would. */
+    vox(rows: number): void {
+      fire.resize(w, h, rowsNow(), rows);
+    },
     grid(rows: number): void {
-      fire.resize(w, h, rows);
+      fire.resize(w, h, rows, voxNow());
     },
     /** Steps the fire `seconds` without the clock, waiting on the GPU now and then. */
     async run(seconds: number): Promise<void> {

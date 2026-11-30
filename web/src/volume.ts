@@ -140,15 +140,20 @@ export class Volume {
   readonly stopTexture: GPUTexture;
   private readonly scal: GPUTexture;
   private readonly vel: GPUTexture;
+  /** The rows this volume was asked for. */
+  readonly asked: number;
   private readonly sampler: GPUSampler;
   private readonly voxelPipe: GPUComputePipeline;
   private readonly stopsPipe: GPUComputePipeline;
+  private readonly stopsGroups = new Map<GPUTexture, GPUBindGroup[]>();
   private readonly marchPipe: GPUComputePipeline;
   private readonly marchGroups = new Map<GPUTexture, GPUBindGroup[]>();
   private readonly groups3: [number, number, number];
   private readonly base: Record<string, number>;
+  private readonly adoptInto: (old: Volume) => GPUBindGroup;
 
   constructor(private readonly device: GPUDevice, k: Kernels, private front: Grid, private readonly o: VolumeOptions) {
+    this.asked = o.rows;
     const rows = Math.max(2 * STEP, Math.round(o.rows / (2 * STEP)) * 2 * STEP);
     this.ny = rows;
     this.nz = rows / 2;
@@ -169,7 +174,6 @@ export class Volume {
     const sums = alloc(2 * groups);
     const scale = alloc(4);
     const flags = alloc(this.cells);
-    const stop = alloc(4 * front.nx * front.ny);
     for (let l = 0; l < LEVELS; l++) {
       const nx = this.nx >> l;
       const ny = this.ny >> l;
@@ -184,7 +188,7 @@ export class Volume {
     this.base = {
       nx: this.nx, ny: this.ny, nz: this.nz, cells: this.cells, h: this.h, x0: this.x0, z0: BACK, dt: DT / o.substeps,
       h2: front.h, nx2: front.nx, ny2: front.ny, rate: (o.diffusivity * DT) / (o.substeps * this.h * this.h),
-      conf: o.conf, swell, sums, groups, scale, flags, stop, sweeps: COARSE_SWEEPS,
+      conf: o.conf, swell, sums, groups, scale, flags, sweeps: COARSE_SWEEPS,
       absorb: o.absorb, march: o.march, entrain: o.entrain, layer: o.layer, exposed: o.exposed, exit: o.exit, low: o.low, sides: o.sides ? 1 : 0,
     };
     for (let i = 0; i < LEVELS; i++) {
@@ -211,7 +215,7 @@ export class Volume {
     const outs = [tex3([1, 1, 1]), tex3([1, 1, 1]), tex3([1, 1, 1])];
     const flat = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
     this.near = device.createTexture({ size: [front.nx, front.ny], format: 'rgba16float', usage: flat });
-    this.stopTexture = device.createTexture({ size: [front.nx, front.ny], format: 'rgba16float', usage: flat });
+    this.stopTexture = device.createTexture({ size: [front.nx, front.ny], format: 'rgba16float', usage: flat | GPUTextureUsage.COPY_SRC });
     this.textures.push(this.near, this.stopTexture);
     this.bytes = 4 * top + 9 * 8 * this.cells;
     this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
@@ -256,21 +260,32 @@ export class Volume {
     role('divergence', { vel: v2 });
     role('project', { vel: v2, o_vel: v0 });
     role('to_front', { vel: v0, scal: s0 });
+    this.adoptInto = (old: Volume): GPUBindGroup =>
+      device.createBindGroup({
+        layout: g3Layout,
+        entries: [
+          ...SLOTS.map((r, binding) => ({
+            binding,
+            resource: ({ vel: old.vel, scal: old.scal, o_vel: v0, o_scal: s0 } as Partial<Record<Role, GPUTexture>>)[r] ?? (binding < 5 ? dummy : outs[binding - 5]),
+          })).map((e) => ({ binding: e.binding, resource: e.resource.createView() })),
+          { binding: 8, resource: this.sampler },
+        ],
+      });
 
     const layout = device.createPipelineLayout({ bindGroupLayouts: [k.groups[0], g1Layout, emptyLayout, g3Layout] });
     const solver = device.createShaderModule({ code: noiseWgsl + gridWgsl + volWgsl + volumeWgsl });
     const make = (name: string, entryPoint = name, constants?: Record<string, number>): void => {
       this.pipes.set(name, device.createComputePipeline({ layout, compute: { module: solver, entryPoint, constants } }));
     };
-    for (const e of ['depart', 'advect_vel', 'mac_fix', 'react', 'totals', 'curl', 'force', 'flags', 'divergence', 'restrict_q', 'prolong', 'coarsen', 'coarse_solve', 'project', 'to_front']) make(e);
+    for (const e of ['resample', 'depart', 'advect_vel', 'mac_fix', 'react', 'totals', 'curl', 'force', 'flags', 'divergence', 'restrict_q', 'prolong', 'coarsen', 'coarse_solve', 'project', 'to_front']) make(e);
     make('red', 'relax', { COLOR: 0 });
     make('black', 'relax', { COLOR: 1 });
 
     const voxel = device.createShaderModule({ code: noiseWgsl + sceneWgsl + volWgsl + voxelWgsl });
     this.voxelPipe = device.createComputePipeline({ layout: 'auto', compute: { module: voxel, entryPoint: 'voxelize' } });
-    this.stopsPipe = device.createComputePipeline({ layout: 'auto', compute: { module: voxel, entryPoint: 'stops' } });
     const march = device.createShaderModule({ code: lightWgsl + volWgsl + marchWgsl });
     this.marchPipe = device.createComputePipeline({ layout: 'auto', compute: { module: march, entryPoint: 'march' } });
+    this.stopsPipe = device.createComputePipeline({ layout: 'auto', compute: { module: march, entryPoint: 'stops' } });
   }
 
   /** The uniforms of every level, with the chimney's throat where the front view has it now. */
@@ -300,16 +315,25 @@ export class Volume {
     });
   }
 
-  /** For the tools: per cell of the front view, the depth the near ray meets the hearth at, the far one, the share of near rays, and what it met. */
+  /** For the tools: per cell of the front view, the depth the near rays meet the hearth at, the far one, the share near, and what it met. */
   async stops(): Promise<Float32Array> {
     const d = this.device;
-    const n = 4 * this.front.nx * this.front.ny;
-    const buf = d.createBuffer({ size: 4 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const { nx, ny } = this.front;
+    const bpr = Math.ceil((8 * nx) / 256) * 256;
+    const buf = d.createBuffer({ size: bpr * ny, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
     const e = d.createCommandEncoder();
-    e.copyBufferToBuffer(this.buffer, 4 * this.base.stop, buf, 0, 4 * n);
+    e.copyTextureToBuffer({ texture: this.stopTexture }, { buffer: buf, bytesPerRow: bpr }, [nx, ny]);
     d.queue.submit([e.finish()]);
     await buf.mapAsync(GPUMapMode.READ);
-    const out = new Float32Array(buf.getMappedRange().slice(0));
+    const raw = new Uint16Array(buf.getMappedRange());
+    const half = (x: number): number => {
+      const ex = (x >> 10) & 0x1f;
+      const m = x & 0x3ff;
+      const v = ex === 0 ? m * 2 ** -24 : 2 ** (ex - 15) * (1 + m / 1024);
+      return x & 0x8000 ? -v : v;
+    };
+    const out = new Float32Array(4 * nx * ny);
+    for (let j = 0; j < ny; j++) for (let i = 0; i < 4 * nx; i++) out[4 * j * nx + i] = half(raw[j * (bpr / 2) + i]);
     buf.unmap();
     buf.destroy();
     return out;
@@ -348,6 +372,21 @@ export class Volume {
     const [heat, soot] = await read(this.scal, this.nx, this.ny, this.nz, [0, 2]);
     const [w] = await read(this.vel, this.nx + 1, this.ny + 1, this.nz + 1, [2]);
     return { ny: this.ny, nz: this.nz, heat, soot, w };
+  }
+
+  /** Takes on the flow and the gas of `old`, a volume of another size, at the same places. */
+  adopt(old: Volume): void {
+    const d = this.device;
+    const encoder = d.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.pipes.get('resample') as GPUComputePipeline);
+    pass.setBindGroup(0, this.front.g0);
+    pass.setBindGroup(1, this.g1[0]);
+    pass.setBindGroup(2, this.empty);
+    pass.setBindGroup(3, this.adoptInto(old));
+    pass.dispatchWorkgroups(Math.ceil((this.nx + 1) / 8), Math.ceil((this.ny + 1) / 8), Math.ceil((this.nz + 1) / 4));
+    pass.end();
+    d.queue.submit([encoder.finish()]);
   }
 
   destroy(): void {
@@ -390,12 +429,6 @@ export class Volume {
     pass.setBindGroup(2, d.createBindGroup({ layout: this.voxelPipe.getBindGroupLayout(2), entries: [] }));
     pass.setBindGroup(3, d.createBindGroup({ layout: this.voxelPipe.getBindGroupLayout(3), entries: [{ binding: 0, resource: this.geo.createView() }] }));
     pass.dispatchWorkgroups(...this.groups3);
-    pass.setPipeline(this.stopsPipe);
-    pass.setBindGroup(0, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sceneBuffer } }] }));
-    pass.setBindGroup(1, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: this.uniforms[0] } }, { binding: 1, resource: { buffer: this.buffer } }] }));
-    pass.setBindGroup(2, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(2), entries: [] }));
-    pass.setBindGroup(3, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(3), entries: [{ binding: 1, resource: this.stopTexture.createView() }] }));
-    pass.dispatchWorkgroups(Math.ceil(this.front.nx / 8), Math.ceil(this.front.ny / 8));
     this.grid3(pass, 'flags', 'flags');
     for (let l = 0; l + 1 < LEVELS; l++) this.grid3(pass, 'coarsen', 'none', l, true);
     pass.end();
@@ -463,6 +496,31 @@ export class Volume {
     this.faces3(this.pass, 'project', 'project');
   }
 
+  /** Finds where each cell of the front view's rays meet the hearth, from the depth of the surfaces drawn at the canvas's pixels. */
+  layStops(pass: GPUComputePassEncoder, depth: GPUTexture, view: GPUBuffer): void {
+    let groups = this.stopsGroups.get(depth);
+    if (!groups) {
+      const d = this.device;
+      const p = this.stopsPipe;
+      groups = [
+        d.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: view } }] }),
+        d.createBindGroup({ layout: p.getBindGroupLayout(1), entries: [] }),
+        d.createBindGroup({ layout: p.getBindGroupLayout(2), entries: [] }),
+        d.createBindGroup({
+          layout: p.getBindGroupLayout(3),
+          entries: [
+            { binding: 3, resource: depth.createView() },
+            { binding: 4, resource: this.stopTexture.createView() },
+          ],
+        }),
+      ];
+      this.stopsGroups.set(depth, groups);
+    }
+    pass.setPipeline(this.stopsPipe);
+    groups.forEach((g, i) => pass.setBindGroup(i, g));
+    pass.dispatchWorkgroups(Math.ceil(this.front.nx / 8), Math.ceil(this.front.ny / 8));
+  }
+
   /** Marches the flames into `flame`, a texture at the front view's cells. */
   march(pass: GPUComputePassEncoder, flame: GPUTexture, view: GPUBuffer, soot: GPUBuffer): void {
     let groups = this.marchGroups.get(flame);
@@ -479,9 +537,16 @@ export class Volume {
             { binding: 3, resource: this.near.createView() },
           ],
         }),
-        d.createBindGroup({ layout: p.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: this.uniforms[0] } }, { binding: 1, resource: { buffer: this.buffer } }] }),
+        d.createBindGroup({ layout: p.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: this.uniforms[0] } }] }),
         d.createBindGroup({ layout: p.getBindGroupLayout(2), entries: [] }),
-        d.createBindGroup({ layout: p.getBindGroupLayout(3), entries: [{ binding: 0, resource: this.scal.createView() }, { binding: 1, resource: this.sampler }] }),
+        d.createBindGroup({
+          layout: p.getBindGroupLayout(3),
+          entries: [
+            { binding: 0, resource: this.scal.createView() },
+            { binding: 1, resource: this.sampler },
+            { binding: 2, resource: this.stopTexture.createView() },
+          ],
+        }),
       ];
       this.marchGroups.set(flame, groups);
     }

@@ -644,6 +644,33 @@ fn project(@builtin(global_invocation_id) id: vec3u) {
   textureStore(o_vel, t, out);
 }
 
+// ---- A volume of another size ----
+
+// The same fire on this volume, from one of another size in `t_vel` and `t_scal`: the
+// flow through each face and the gas in each cell sampled at the same place in meters.
+// Both volumes span the picture's height and share their back wall and middle.
+@compute @workgroup_size(8, 8, 4)
+fn resample(@builtin(global_invocation_id) id: vec3u) {
+  if (any(id > dims3())) { return; }
+  let od = vec3f(textureDimensions(t_scal));
+  let oh = f32(V3.ny) * V3.h / od.y;
+  let ox0 = -0.5 * od.x * oh;
+  let old_cells = (vol_center(id) - vec3f(ox0, 0.0, V3.z0)) / oh;
+  let size = vec3f(textureDimensions(t_vel));
+  if (all(id < dims3())) {
+    textureStore(o_scal, vec3i(id), textureSampleLevel(t_scal, lin3, old_cells / od, 0.0));
+  }
+  var out = vec4f(0.0);
+  for (var axis = 0u; axis < 3u; axis++) {
+    var at = old_cells;
+    at[axis] -= 0.5 * V3.h / oh;
+    var shift = vec3f(0.0);
+    shift[axis] = 0.5;
+    out[axis] = textureSampleLevel(t_vel, lin3, (at + shift) / size, 0.0)[axis];
+  }
+  textureStore(o_vel, vec3i(id), out);
+}
+
 // ---- The front view's fields, for the sparks, the wood's heat and the measures ----
 
 const LOOK: array<f32, 5> = array<f32, 5>(-0.12, -0.07, -0.02, 0.03, 0.08);

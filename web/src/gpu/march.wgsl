@@ -8,6 +8,9 @@
 @group(0) @binding(3) var near_out: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(0) var m_scal: texture_3d<f32>;
 @group(3) @binding(1) var m_lin: sampler;
+@group(3) @binding(2) var m_stops: texture_2d<f32>;
+@group(3) @binding(3) var surf_depth: texture_2d<f32>;
+@group(3) @binding(4) var o_stops: texture_storage_2d<rgba16float, write>;
 
 // A cubic B-spline through the gas, from eight trilinear samples, after Sigg and
 // Hadwiger, GPU Gems 2, chapter 20. Seen at ten pixels a cell, a trilinear sample shows
@@ -68,10 +71,10 @@ fn march(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= V3.nx2 || id.y >= V3.ny2) { return; }
   let x = (f32(id.x) + 0.5 - 0.5 * f32(V3.nx2)) * V3.h2;
   let y = (f32(id.y) + 0.5) * V3.h2;
-  let k = V3.stop + 4u * (id.y * V3.nx2 + id.x);
+  let st = textureLoad(m_stops, id.xy, 0);
   let front = V3.z0 + f32(V3.nz) * V3.h;
-  let near = clamp(B[k], V3.z0, front);
-  let far = clamp(B[k + 1u], V3.z0, front);
+  let near = clamp(st.x, V3.z0, front);
+  let far = clamp(st.y, V3.z0, front);
   let to_near = segment(Ray(vec3f(0.0), 1.0), x, y, front, near);
   let to_far = segment(to_near, x, y, near, far);
   // The light as far as the farthest surface the cell's rays meet, and as far as the
@@ -79,4 +82,35 @@ fn march(@builtin(global_invocation_id) id: vec3u) {
   // depth. Where a log fills the cell, both end at it.
   textureStore(flame_out, id.xy, vec4f(to_far.light, 1.0 - to_far.through));
   textureStore(near_out, id.xy, vec4f(to_near.light, 1.0 - to_near.through));
+}
+
+/** The back wall, where a ray that meets nothing else stops. */
+const BACK_WALL: f32 = -0.2;
+
+// Where the rays through each cell of the front view meet the hearth: the nearest and the
+// farthest depth among the pixels of the picture the cell covers, the share of them near,
+// and what the nearest is (0 the wall, 1 the floor, 2 the bed, 3 and on a log). The
+// surfaces drew these depths from the same rays the picture is drawn with.
+@compute @workgroup_size(8, 8)
+fn stops(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= V.nx || id.y >= V.ny) { return; }
+  let x = (f32(id.x) - 0.5 * f32(V.nx)) * V.cell;
+  let y = f32(id.y) * V.cell;
+  var z: array<f32, 16>;
+  var near = -1e9;
+  var far = 1e9;
+  var what = 0.0;
+  for (var n = 0u; n < 16u; n++) {
+    let o = (vec2f(f32(n & 3u), f32(n >> 2u)) + 0.5) * 0.25 * V.cell;
+    let px = vec2i(i32((x + o.x) / V.pitch + 0.5 * f32(V.w)), i32(f32(V.h) - (y + o.y) / V.pitch));
+    var hit = vec2f(BACK_WALL, 0.0);
+    if (all(px >= vec2i(0)) && all(px < vec2i(i32(V.w), i32(V.h)))) { hit = textureLoad(surf_depth, px, 0).xy; }
+    z[n] = hit.x;
+    if (hit.x > near) { what = hit.y; }
+    near = max(near, hit.x);
+    far = min(far, hit.x);
+  }
+  var share = 0.0;
+  for (var n = 0u; n < 16u; n++) { share += select(0.0, 1.0 / 16.0, z[n] > 0.5 * (near + far)); }
+  textureStore(o_stops, id.xy, vec4f(near, far, select(share, 1.0, near - far < 0.005), what));
 }

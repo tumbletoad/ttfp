@@ -146,6 +146,8 @@ export class Fire {
   private readonly opening: Params;
   /** Called whenever the hearth's picture changes, with whether it should fade in. */
   onScene: (scene: Scene, fade: boolean) => void = () => {};
+  /** Called when the 3D solver moves to a volume of another size. */
+  onVolume: () => void = () => {};
   /** Called when the front view moves to a grid of another size. */
   onGrid: (grid: Grid) => void = () => {};
   /** Called after each step, to draw its light. */
@@ -371,7 +373,7 @@ export class Fire {
   }
 
   /** Lays out the hearth for the canvas and the spread asked for, as `Fire::fit`. */
-  private fit(w: number, h: number, rows: number): void {
+  private fit(w: number, h: number, rows: number, vox?: number): void {
     const drawingBack = this.spread > this.aim + 1e-3;
     const spread = drawingBack ? Math.max(this.scene.spread, this.aim) : this.aim;
     let moved = this.fed !== this.aim;
@@ -393,6 +395,10 @@ export class Fire {
         this.resample(nx, ny);
         moved = true;
       }
+    }
+    if (this.volume && vox !== undefined && vox !== this.volume.asked) {
+      this.rebuildVolume(vox);
+      moved = true;
     }
     if (resized && this.makeSidesCount() !== this.sides.batch) {
       const old = this.sides;
@@ -416,18 +422,24 @@ export class Fire {
     this.submit((pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
     this.front = next;
     this.g2 = this.groups();
-    if (this.volume && this.volumeOptions) {
-      this.volume.destroy();
-      this.volume = new Volume(this.k.device, this.k, next, this.volumeOptions);
-      this.volume.layout(this.sceneBuffer(this.scene));
-    }
+    if (this.volume) this.rebuildVolume(this.volume.asked);
     this.onGrid(next);
     old.destroy();
   }
 
-  /** The canvas changed size, or the quality asks for another grid. */
-  resize(w: number, h: number, rows: number): void {
-    this.fit(w, h, rows);
+  /** The 3D solver on a volume of `vox` rows for the front view as it is now, burning on from the one before. */
+  private rebuildVolume(vox: number): void {
+    const old = this.volume as Volume;
+    this.volume = new Volume(this.k.device, this.k, this.front, { ...(this.volumeOptions as VolumeOptions), rows: vox });
+    this.volume.adopt(old);
+    this.volume.layout(this.sceneBuffer(this.scene));
+    old.destroy();
+    this.onVolume();
+  }
+
+  /** The canvas changed size, or the quality asks for another grid or volume. */
+  resize(w: number, h: number, rows: number, vox?: number): void {
+    this.fit(w, h, rows, vox);
   }
 
   private writeStep(quench: number): void {
