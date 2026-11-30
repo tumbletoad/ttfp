@@ -8,6 +8,7 @@ import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, V
 import { type Key, Rng, fbm } from './rng';
 import { MARGIN, Scene, VIEW_HEIGHT, burningLength } from './scene';
 import type { Label } from './timing';
+import { Volume, type VolumeOptions } from './volume';
 
 const SPREAD_RATE = 0.15;
 const LAYING = 1;
@@ -114,6 +115,8 @@ export class Fire {
   private fuelScene: Scene;
   front: Grid;
   sides: Grid;
+  /** The 3D solver, when the page asks for it: it steps in place of the front view's solver and the side views. */
+  volume?: Volume;
   readonly sparkBuffer: GPUBuffer;
   private readonly sceneBuffers = new Map<Scene, GPUBuffer>();
   private g2: {
@@ -148,7 +151,7 @@ export class Fire {
   /** Called after each step, to draw its light. */
   onStep: (encoder: GPUCommandEncoder) => void = () => {};
 
-  constructor(private readonly k: Kernels, seed: Key, private w: number, private h: number, private rows: number, params: Params) {
+  constructor(private readonly k: Kernels, seed: Key, private w: number, private h: number, private rows: number, params: Params, private readonly volumeOptions?: VolumeOptions) {
     const rng = new Rng(seed);
     this.life = new Life(rng);
     this.hearth = rng.next();
@@ -170,6 +173,10 @@ export class Fire {
     this.g2 = this.groups();
     this.weighSides();
     this.settle(false);
+    if (volumeOptions) {
+      this.volume = new Volume(k.device, k, this.front, volumeOptions);
+      this.volume.layout(this.sceneBuffer(this.scene));
+    }
   }
 
   /** The side views' pressure weights, built once: their faces never change. */
@@ -179,6 +186,7 @@ export class Fire {
 
   /** Lets go of the fire's buffers once the GPU is done with them. */
   destroy(): void {
+    this.volume?.destroy();
     this.front.destroy();
     this.sides.destroy();
     const bufs = [this.sparkBuffer, this.dummy2, ...this.sceneBuffers.values()];
@@ -294,6 +302,7 @@ export class Fire {
       f.fire(pass, 'close_walls', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
     });
     this.setChimney(this.chimney, true);
+    this.volume?.layout(this.sceneBuffer(this.scene));
   }
 
   /** The draft of the chimney's throat, solved from nothing into the draft's target. */
@@ -334,6 +343,7 @@ export class Fire {
       this.draftF = 0;
       this.easing = DRAFT_EASE;
       this.openTop(Math.max(chimney, this.opened));
+      this.volume?.layout(this.sceneBuffer(this.scene));
     }
   }
 
@@ -406,6 +416,11 @@ export class Fire {
     this.submit((pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
     this.front = next;
     this.g2 = this.groups();
+    if (this.volume && this.volumeOptions) {
+      this.volume.destroy();
+      this.volume = new Volume(this.k.device, this.k, next, this.volumeOptions);
+      this.volume.layout(this.sceneBuffer(this.scene));
+    }
     this.onGrid(next);
     old.destroy();
   }
@@ -522,16 +537,20 @@ export class Fire {
     f.fire(pass, 'sources', this.g2.none, f.nx);
     f.fire(pass, 'totals', this.g2.none, 1);
     pass.end();
-    pass = passes(encoder, 'sides');
-    s.fire(pass, 'feed_sides', this.g2.front, s.batch);
-    s.advance(pass, this.g2.none);
-    s.fire(pass, 'side_stats', this.g2.none, s.batch);
-    f.fire(pass, 'puffing', this.g2.sides, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
-    pass.end();
-    pass = passes(encoder, 'front');
-    f.advance(pass, this.g2.none);
-    if (quench < 1) f.fire(pass, 'quench', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
-    pass.end();
+    if (this.volume) {
+      this.volume.step((label) => passes(encoder, label));
+    } else {
+      pass = passes(encoder, 'sides');
+      s.fire(pass, 'feed_sides', this.g2.front, s.batch);
+      s.advance(pass, this.g2.none);
+      s.fire(pass, 'side_stats', this.g2.none, s.batch);
+      f.fire(pass, 'puffing', this.g2.sides, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
+      pass.end();
+      pass = passes(encoder, 'front');
+      f.advance(pass, this.g2.none);
+      if (quench < 1) f.fire(pass, 'quench', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
+      pass.end();
+    }
     pass = passes(encoder, 'sparks');
     f.fire(pass, 'sparks', this.g2.sparks, 1);
     pass.end();

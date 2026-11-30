@@ -2,7 +2,7 @@
 // writes its passes' timestamps, resolves them once, and reads them back a few frames
 // later, so nothing waits on the GPU.
 
-export const LABELS = ['sources', 'sides', 'front', 'sparks', 'light', 'frame', 'composite', 'bloom', 'tone'] as const;
+export const LABELS = ['sources', 'sides', 'front', 'sparks', 'light', 'march', 'transport', 'gas', 'forces', 'pressure', 'project', 'frame', 'composite', 'bloom', 'tone'] as const;
 export type Label = (typeof LABELS)[number];
 
 const SLOTS = 64;

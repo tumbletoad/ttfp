@@ -112,6 +112,8 @@ export class Renderer {
   /** What is made for the grid shown and for the canvas's size, let go when either changes. */
   private perGrid: (GPUTexture | GPUBuffer)[] = [];
   private perSize: (GPUTexture | GPUBuffer)[] = [];
+  /** Marches the 3D solver's flames into the light of the step, in place of the front view's. */
+  march?: (pass: GPUComputePassEncoder, flame: GPUTexture, view: GPUBuffer, soot: GPUBuffer) => void;
 
   constructor(private readonly device: GPUDevice, format: GPUTextureFormat, private readonly sceneBuffer: (s: Scene) => GPUBuffer) {
     this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -244,7 +246,8 @@ export class Renderer {
     this.grid = grid;
     const { nx, ny, h } = grid;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
-    this.flames = [tex(d, nx, ny, 'rgba16float', usage), tex(d, nx, ny, 'rgba16float', usage)];
+    const read = usage | GPUTextureUsage.COPY_SRC;
+    this.flames = [tex(d, nx, ny, 'rgba16float', read), tex(d, nx, ny, 'rgba16float', read)];
     this.flameMix = tex(d, nx, ny, 'rgba16float', usage);
     this.aux = tex(d, nx, ny, 'rgba16float', usage);
     // The wood starts cold and warms as the fire opens.
@@ -424,6 +427,11 @@ export class Renderer {
     });
   }
 
+  /** The light and cover of the newest step, for the tools. */
+  get flame(): GPUTexture {
+    return this.flames[this.cur];
+  }
+
   bindSparks(sparks: GPUBuffer): void {
     this.streakGroup = this.device.createBindGroup({
       layout: this.pipes.streak.getBindGroupLayout(0),
@@ -469,6 +477,7 @@ export class Renderer {
     const meanFade = (AFTERGLOW / exposure) * (1 - Math.exp(-exposure / AFTERGLOW));
     v[22] = (SPARK_LIGHT * SPARK_PITCH) / pitch / (TRAIL * meanFade);
     v[23] = Math.max(0.01 / pitch, 0.7);
+    u[32] = this.march ? 1 : 0;
     this.write();
   }
 
@@ -483,10 +492,17 @@ export class Renderer {
     this.view[9] = reach;
     this.write();
     this.cur = 1 - this.cur;
-    const pass = encoder.beginComputePass(passes.compute('light'));
+    let pass = encoder.beginComputePass(passes.compute('light'));
     pass.setPipeline(this.pipes.emit);
     pass.setBindGroup(0, this.emitGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    if (this.march) {
+      pass.end();
+      const marching = encoder.beginComputePass(passes.compute('march'));
+      this.march(marching, this.flames[this.cur], this.viewBuf, this.soot);
+      marching.end();
+      pass = encoder.beginComputePass(passes.compute('light'));
+    }
     this.runPyramid(pass, this.auxGroups, this.auxLevels, [this.auxBlur]);
     pass.setPipeline(this.pipes.thermal);
     pass.setBindGroup(0, this.thermalGroup);

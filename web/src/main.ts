@@ -11,6 +11,7 @@ import { Renderer, type PassDescriptors } from './render';
 import { type Key, Rng, seedOf } from './rng';
 import { sootTable } from './spectrum';
 import { LABELS, type Label, Timing } from './timing';
+import { volumeOptions } from './volume';
 
 /** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
 const MOST_STEPS = 3;
@@ -32,6 +33,7 @@ const KNOBS = ['intensity', 'spread', 'draft', 'chimney', 'sparks'] as const;
 type Knob = (typeof KNOBS)[number];
 
 const query = new URLSearchParams(location.search);
+const solver3d = volumeOptions(query);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const hint = document.getElementById('hint') as HTMLDivElement;
 const panel = document.getElementById('panel') as HTMLFormElement;
@@ -151,7 +153,7 @@ async function start(): Promise<void> {
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
-  const governed = (): boolean => pinnedRows === undefined && pinnedScale === undefined && !query.has('still') && quality === 'auto';
+  const governed = (): boolean => pinnedRows === undefined && pinnedScale === undefined && !query.has('still') && quality === 'auto' && !solver3d;
   // A cap on the GPU's milliseconds per frame, below what the display's rate allows,
   // to keep a laptop cool: the quality steps down until the fire fits it.
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
@@ -211,13 +213,14 @@ async function start(): Promise<void> {
   let fire!: Fire;
   const light = (): void => {
     fire?.destroy();
-    fire = new Fire(kernels, seed, w, h, rowsNow(), params);
+    fire = new Fire(kernels, seed, w, h, rowsNow(), params, solver3d);
     fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
     fire.onGrid = (grid) => renderer.setGrid(grid);
     fire.onStep = (encoder) => renderer.step(encoder, passes, fire.reach());
     renderer.setGrid(fire.front);
     renderer.setScene(fire.scene, false);
     renderer.bindSparks(fire.sparkBuffer);
+    renderer.march = fire.volume ? (pass, flame, view, soot) => fire.volume?.march(pass, flame, view, soot) : undefined;
   };
   // Anything the device turns down while the fire is laid out stops the page with the
   // message, rather than leaving it to run without a picture.
@@ -555,7 +558,11 @@ async function start(): Promise<void> {
     ready: true,
     adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, description: adapter.info.description } : {},
     get size() {
-      return { w, h, grid: [fire.front.nx, fire.front.ny], slices: fire.slices, level, diffuse: fire.front.diffusePasses, bytes: fire.front.bytes + fire.sides.bytes };
+      const v = fire.volume;
+      return {
+        w, h, grid: [fire.front.nx, fire.front.ny], slices: fire.slices, level, diffuse: fire.front.diffusePasses, bytes: fire.front.bytes + fire.sides.bytes,
+        volume: v ? { grid: [v.nx, v.ny, v.nz], cell: v.h, cells: v.cells, bytes: v.bytes } : undefined,
+      };
     },
     stop(): void {
       running = false;
@@ -621,6 +628,53 @@ async function start(): Promise<void> {
       const reached = (share: number): number => tops[Math.floor((1 - share) * (tops.length - 1))];
       return { mean: tops.reduce((a, b) => a + b, 0) / tops.length, half: reached(0.5), tenth: reached(0.1) };
     },
+    /**
+     * The flame's height as `flameTop`, from the light the step drew rather than the
+     * front view's fields, so the 2D and the 3D solver are measured alike.
+     */
+    async flameTopLight(seconds: number, every = 0.1): Promise<{ mean: number; half: number; tenth: number }> {
+      const rows: number[][] = [];
+      const half16 = (x: number): number => {
+        const e = (x >> 10) & 0x1f;
+        const m = x & 0x3ff;
+        return e === 0 ? m * 2 ** -24 : e === 31 ? 0 : 2 ** (e - 15) * (1 + m / 1024);
+      };
+      for (let s = 0; s < seconds; s += every) {
+        await hooks.run(every);
+        const g = fire.front;
+        const t = renderer.flame;
+        const bpr = Math.ceil((8 * g.nx) / 256) * 256;
+        const buf = device.createBuffer({ size: bpr * g.ny, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        const e = device.createCommandEncoder();
+        e.copyTextureToBuffer({ texture: t }, { buffer: buf, bytesPerRow: bpr }, [g.nx, g.ny]);
+        device.queue.submit([e.finish()]);
+        await buf.mapAsync(GPUMapMode.READ);
+        const px = new Uint16Array(buf.getMappedRange());
+        const halfW = (0.5 * w * (0.8 / h)) / g.h;
+        const tops: number[] = [];
+        for (let i = Math.ceil(0.5 * g.nx - halfW); i < Math.floor(0.5 * g.nx + halfW); i++) {
+          let top = 0;
+          for (let j = g.ny - 1; j >= 0; j--) {
+            const o = j * (bpr / 2) + 4 * i;
+            const light = 4 * (0.2126 * half16(px[o]) + 0.7152 * half16(px[o + 1]) + 0.0722 * half16(px[o + 2]));
+            if (light >= 0.05) {
+              top = Math.max((j + 0.5) * g.h - 0.095, 0);
+              break;
+            }
+          }
+          tops.push(top);
+        }
+        buf.unmap();
+        buf.destroy();
+        rows.push(tops);
+      }
+      const cols = rows[0].length;
+      const meanTop = (i: number): number => rows.reduce((a, r) => a + r[i], 0);
+      const axes = Array.from({ length: cols }, (_, i) => i).sort((a, b) => meanTop(b) - meanTop(a)).slice(0, Math.ceil(cols / 4));
+      const tops = rows.flatMap((r) => axes.map((i) => r[i])).sort((a, b) => a - b);
+      const reached = (share: number): number => tops[Math.floor((1 - share) * (tops.length - 1))];
+      return { mean: tops.reduce((a, b) => a + b, 0) / tops.length, half: reached(0.5), tenth: reached(0.1) };
+    },
     /** The flames' light, as the dump measures it, in rows `j0` to `j1` of the columns in sight. */
     async lightRows(j0: number, j1: number): Promise<{ light: Float32Array; cols: number; rows: number; cell: number }> {
       const g = fire.front;
@@ -646,6 +700,12 @@ async function start(): Promise<void> {
         }
       }
       return { light, cols, rows, cell: g.h };
+    },
+    async side(): Promise<unknown> {
+      return fire.volume?.side();
+    },
+    async volume(): Promise<unknown> {
+      return fire.volume?.probe();
     },
     grid(rows: number): void {
       fire.resize(w, h, rows);

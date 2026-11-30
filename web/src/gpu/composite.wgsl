@@ -115,8 +115,9 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let i_near = light_at(near_tex, uv);
   let i_far = FAR_SHARE.x * light_at(far0, uv) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
   let fl = flame_at(g);
-  let cover = s.gas * clamp(fl.a, 0.0, 1.0);
-  var rgb = s.gas * (fl.rgb + HAZE * V.tint.rgb * fl.a * i_far);
+  let gas = select(s.gas, 1.0, V.mode.x == 1u);
+  let cover = gas * clamp(fl.a, 0.0, 1.0);
+  var rgb = gas * (fl.rgb + HAZE * V.tint.rgb * fl.a * i_far);
 
   // The near light's gradient, per meter, points to where it comes from.
   let gx = (light_at(near_tex, uv + vec2f(V.near_du, 0.0)) - light_at(near_tex, uv - vec2f(V.near_du, 0.0))) / (2.0 * V.near_texel);
