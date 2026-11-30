@@ -5,6 +5,7 @@
 
 @group(0) @binding(1) var<storage, read> SOOT: array<vec4f>;
 @group(0) @binding(2) var flame_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(3) var near_out: texture_storage_2d<rgba16float, write>;
 @group(3) @binding(0) var m_scal: texture_3d<f32>;
 @group(3) @binding(1) var m_lin: sampler;
 
@@ -67,14 +68,15 @@ fn march(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= V3.nx2 || id.y >= V3.ny2) { return; }
   let x = (f32(id.x) + 0.5 - 0.5 * f32(V3.nx2)) * V3.h2;
   let y = (f32(id.y) + 0.5) * V3.h2;
-  let k = V3.stop + 3u * (id.y * V3.nx2 + id.x);
+  let k = V3.stop + 4u * (id.y * V3.nx2 + id.x);
   let front = V3.z0 + f32(V3.nz) * V3.h;
   let near = clamp(B[k], V3.z0, front);
   let far = clamp(B[k + 1u], V3.z0, front);
-  let share = B[k + 2u];
   let to_near = segment(Ray(vec3f(0.0), 1.0), x, y, front, near);
   let to_far = segment(to_near, x, y, near, far);
-  let light = mix(to_far.light, to_near.light, share);
-  let through = mix(to_far.through, to_near.through, share);
-  textureStore(flame_out, id.xy, vec4f(light, 1.0 - through));
+  // The light as far as the farthest surface the cell's rays meet, and as far as the
+  // nearest. Where they differ, at a log's outline, the composite picks by the pixel's own
+  // depth. Where a log fills the cell, both end at it.
+  textureStore(flame_out, id.xy, vec4f(to_far.light, 1.0 - to_far.through));
+  textureStore(near_out, id.xy, vec4f(to_near.light, 1.0 - to_near.through));
 }

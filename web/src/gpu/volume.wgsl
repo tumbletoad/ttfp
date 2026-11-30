@@ -291,7 +291,11 @@ fn react(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_ind
       let near = min(th / FLAME_HEAT, 1.0);
       let heated = HEAT_OF_COMBUSTION * burned * (1.0 - near * near * near);
       th += heated;
-      B[V3.swell + k] = release + EXPANSION * heated / (dt * (AMBIENT + th));
+      // The wood's gas pushes the air out of its layer no faster than `exit`: pyrolysis
+      // gas leaves wood slowly. All of it pushing, at 500 litres a second per meter, the gas
+      // burning in the gaps streamed out toward the viewer at the bed and veiled the logs.
+      let pushed = min(release, V3.exit / max(V3.layer, 1.5 * V3.h));
+      B[V3.swell + k] = pushed + EXPANSION * heated / (dt * (AMBIENT + th));
 
       let t = AMBIENT + th;
       let formed = fu * min(SOOT_RATE * dt * smoothstep2(SOOTING.x, SOOTING.y, t), 1.0);

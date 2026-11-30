@@ -14,7 +14,10 @@
 //   toward low frequencies and one quiet point cannot. Noise scores about 1.5. The
 //   points are the same whatever the fire does, so runs compare.
 //
-//   node tools/repetition.mjs --seed 1 --size 1280x720 [--seconds 60] [--extra "&grid=256"]
+// --drawn reads the light each step drew rather than the front view's fields, so the 2D and
+// the 3D solver are measured alike.
+//
+//   node tools/repetition.mjs --seed 1 --size 1280x720 [--seconds 60] [--extra "&grid=256"] [--drawn]
 
 import { chromium } from 'playwright-core';
 import { existsSync, readFileSync } from 'node:fs';
@@ -35,14 +38,15 @@ const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'te
 await new Promise((r) => server.on('listening', r));
 const browser = await chromium.launch({ executablePath: exe, headless: true, args: ['--enable-unsafe-webgpu'] });
 
+const hook = argv.includes('--drawn') ? 'drawnRows' : 'lightRows';
 const rows = async (tab, j0, j1) => {
-  const r = await tab.evaluate(async ([a, b]) => {
-    const { light, cols, rows, cell } = await window.ttfp.lightRows(a, b);
+  const r = await tab.evaluate(async ([a, b, name]) => {
+    const { light, cols, rows, cell } = await window.ttfp[name](a, b);
     const bytes = new Uint8Array(light.buffer);
     let s = '';
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return { b64: btoa(s), cols, rows, cell };
-  }, [j0, j1]);
+  }, [j0, j1, hook]);
   return { ...r, light: new Float32Array(Buffer.from(r.b64, 'base64').buffer.slice(0)) };
 };
 

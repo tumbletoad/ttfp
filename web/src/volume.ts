@@ -38,6 +38,10 @@ export interface VolumeOptions {
   layer: number;
   /** The gas wood gives off where it looks straight out into the room, as a share. */
   exposed: number;
+  /** The fastest the wood's gas pushes the air out of its layer, m/s. */
+  exit: number;
+  /** Solver steps per step of the fire. */
+  substeps: number;
   /** Each stage of the step in a pass of its own, for timing. */
   profile: boolean;
 }
@@ -50,9 +54,11 @@ export const VOLUME_DEFAULTS: VolumeOptions = {
   absorb: 160,
   march: 0.5,
   diffusivity: 2e-4,
-  entrain: 0.75,
+  entrain: 0.35,
   layer: 0.03,
   exposed: 0.1,
+  exit: 0.5,
+  substeps: 1,
   profile: false,
 };
 
@@ -72,6 +78,8 @@ export function volumeOptions(query: URLSearchParams): VolumeOptions | undefined
     entrain: num('entrain', d.entrain),
     layer: num('layer', d.layer),
     exposed: num('exposed', d.exposed),
+    exit: num('exit', d.exit),
+    substeps: Math.max(1, Math.round(num('vsub', d.substeps))),
     profile: query.has('profile'),
   };
 }
@@ -86,9 +94,9 @@ const VOL_WORDS = 44;
 const VOL_FIELDS = [
   'nx', 'ny', 'nz', 'cells', 'h', 'x0', 'z0', 'dt', 'h2', 'nx2', 'ny2', 'rate', 'throat0', 'throat1', 'inflow', 'layer',
   'conf', 'swell', 'parts', 'sums', 'groups', 'scale', 'flags', 'stop', 'level', 'lnx', 'lny', 'lnz', 'q', 'b', 'w',
-  'sweeps', 'cnx', 'cny', 'cnz', 'cq', 'cb', 'cw', 'absorb', 'march', 'entrain', 'exposed',
+  'sweeps', 'cnx', 'cny', 'cnz', 'cq', 'cb', 'cw', 'absorb', 'march', 'entrain', 'exposed', 'exit', '_c',
 ] as const;
-const VOL_FLOATS = new Set(['h', 'x0', 'z0', 'dt', 'h2', 'rate', 'inflow', 'layer', 'conf', 'absorb', 'march', 'entrain', 'exposed']);
+const VOL_FLOATS = new Set(['h', 'x0', 'z0', 'dt', 'h2', 'rate', 'inflow', 'layer', 'conf', 'absorb', 'march', 'entrain', 'exposed', 'exit']);
 
 type Role = 'vel' | 'scal' | 'a' | 'b' | 'geo' | 'o_vel' | 'o_scal' | 'o_a';
 const SLOTS: Role[] = ['vel', 'scal', 'a', 'b', 'geo', 'o_vel', 'o_scal', 'o_a'];
@@ -119,6 +127,9 @@ export class Volume {
   private readonly pipes = new Map<string, GPUComputePipeline>();
   private readonly textures: GPUTexture[] = [];
   private readonly geo: GPUTexture;
+  /** The light only as far as the nearest surface each cell's rays meet, and where they meet the hearth: at the front view's cells. */
+  readonly near: GPUTexture;
+  readonly stopTexture: GPUTexture;
   private readonly scal: GPUTexture;
   private readonly vel: GPUTexture;
   private readonly sampler: GPUSampler;
@@ -150,7 +161,7 @@ export class Volume {
     const sums = alloc(2 * groups);
     const scale = alloc(4);
     const flags = alloc(this.cells);
-    const stop = alloc(3 * front.nx * front.ny);
+    const stop = alloc(4 * front.nx * front.ny);
     for (let l = 0; l < LEVELS; l++) {
       const nx = this.nx >> l;
       const ny = this.ny >> l;
@@ -163,10 +174,10 @@ export class Volume {
     this.buffer = device.createBuffer({ size: 4 * top, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
 
     this.base = {
-      nx: this.nx, ny: this.ny, nz: this.nz, cells: this.cells, h: this.h, x0: this.x0, z0: BACK, dt: DT,
-      h2: front.h, nx2: front.nx, ny2: front.ny, rate: (o.diffusivity * DT) / (this.h * this.h),
+      nx: this.nx, ny: this.ny, nz: this.nz, cells: this.cells, h: this.h, x0: this.x0, z0: BACK, dt: DT / o.substeps,
+      h2: front.h, nx2: front.nx, ny2: front.ny, rate: (o.diffusivity * DT) / (o.substeps * this.h * this.h),
       conf: o.conf, swell, sums, groups, scale, flags, stop, sweeps: COARSE_SWEEPS,
-      absorb: o.absorb, march: o.march, entrain: o.entrain, layer: o.layer, exposed: o.exposed,
+      absorb: o.absorb, march: o.march, entrain: o.entrain, layer: o.layer, exposed: o.exposed, exit: o.exit,
     };
     for (let i = 0; i < LEVELS; i++) {
       this.uniforms.push(device.createBuffer({ size: 4 * VOL_WORDS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }));
@@ -190,6 +201,10 @@ export class Volume {
     this.vel = v0;
     const dummy = tex3([1, 1, 1]);
     const outs = [tex3([1, 1, 1]), tex3([1, 1, 1]), tex3([1, 1, 1])];
+    const flat = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING;
+    this.near = device.createTexture({ size: [front.nx, front.ny], format: 'rgba16float', usage: flat });
+    this.stopTexture = device.createTexture({ size: [front.nx, front.ny], format: 'rgba16float', usage: flat });
+    this.textures.push(this.near, this.stopTexture);
     this.bytes = 4 * top + 9 * 8 * this.cells;
     this.sampler = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge', addressModeW: 'clamp-to-edge' });
 
@@ -277,6 +292,21 @@ export class Volume {
     });
   }
 
+  /** For the tools: per cell of the front view, the depth the near ray meets the hearth at, the far one, the share of near rays, and what it met. */
+  async stops(): Promise<Float32Array> {
+    const d = this.device;
+    const n = 4 * this.front.nx * this.front.ny;
+    const buf = d.createBuffer({ size: 4 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    const e = d.createCommandEncoder();
+    e.copyBufferToBuffer(this.buffer, 4 * this.base.stop, buf, 0, 4 * n);
+    d.queue.submit([e.finish()]);
+    await buf.mapAsync(GPUMapMode.READ);
+    const out = new Float32Array(buf.getMappedRange().slice(0));
+    buf.unmap();
+    buf.destroy();
+    return out;
+  }
+
   /** For the tools: heat, soot and the flow toward the viewer over height and depth, averaged along the bed's middle half. */
   async side(): Promise<{ ny: number; nz: number; heat: number[]; soot: number[]; w: number[] }> {
     const d = this.device;
@@ -355,6 +385,8 @@ export class Volume {
     pass.setPipeline(this.stopsPipe);
     pass.setBindGroup(0, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sceneBuffer } }] }));
     pass.setBindGroup(1, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: this.uniforms[0] } }, { binding: 1, resource: { buffer: this.buffer } }] }));
+    pass.setBindGroup(2, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(2), entries: [] }));
+    pass.setBindGroup(3, d.createBindGroup({ layout: this.stopsPipe.getBindGroupLayout(3), entries: [{ binding: 1, resource: this.stopTexture.createView() }] }));
     pass.dispatchWorkgroups(Math.ceil(this.front.nx / 8), Math.ceil(this.front.ny / 8));
     this.grid3(pass, 'flags', 'flags');
     for (let l = 0; l + 1 < LEVELS; l++) this.grid3(pass, 'coarsen', 'none', l, true);
@@ -388,28 +420,39 @@ export class Volume {
    * `profile` one each, so the tools can time them.
    */
   step(begin: (label: Label) => GPUComputePassEncoder): void {
-    let pass = begin(this.o.profile ? 'transport' : 'front');
-    const stage = (label: Label): void => {
-      if (!this.o.profile) return;
-      pass.end();
-      pass = begin(label);
-    };
-    this.grid3(pass, 'depart', 'depart');
-    if (this.o.mac) this.grid3(pass, 'mac_fix', 'mac_fix');
-    this.faces3(pass, 'advect_vel', 'advect_vel');
-    stage('gas');
-    this.grid3(pass, 'react', 'react');
-    this.run(pass, 'totals', 'none', 1, 1, 1);
-    stage('forces');
-    this.grid3(pass, 'curl', 'curl');
-    this.faces3(pass, 'force', 'force');
-    stage('pressure');
-    this.grid3(pass, 'divergence', 'divergence');
-    for (let c = 0; c < this.o.cycles; c++) this.vcycle(pass, 0);
-    stage('project');
-    this.faces3(pass, 'project', 'project');
-    this.run(pass, 'to_front', 'to_front', Math.ceil((this.front.nx + 1) / 8), Math.ceil((this.front.ny + 1) / 8), 1);
-    pass.end();
+    this.pass = begin(this.o.profile ? 'transport' : 'front');
+    this.begin = begin;
+    for (let s = 0; s < this.o.substeps; s++) this.substep(s === 0);
+    this.run(this.pass, 'to_front', 'to_front', Math.ceil((this.front.nx + 1) / 8), Math.ceil((this.front.ny + 1) / 8), 1);
+    this.pass.end();
+  }
+
+  private pass!: GPUComputePassEncoder;
+  private begin!: (label: Label) => GPUComputePassEncoder;
+
+  /** With `profile`, ends the stage's pass and opens the next. */
+  private stage(label: Label): void {
+    if (!this.o.profile) return;
+    this.pass.end();
+    this.pass = this.begin(label);
+  }
+
+  private substep(first: boolean): void {
+    if (!first) this.stage('transport');
+    this.grid3(this.pass, 'depart', 'depart');
+    if (this.o.mac) this.grid3(this.pass, 'mac_fix', 'mac_fix');
+    this.faces3(this.pass, 'advect_vel', 'advect_vel');
+    this.stage('gas');
+    this.grid3(this.pass, 'react', 'react');
+    this.run(this.pass, 'totals', 'none', 1, 1, 1);
+    this.stage('forces');
+    this.grid3(this.pass, 'curl', 'curl');
+    this.faces3(this.pass, 'force', 'force');
+    this.stage('pressure');
+    this.grid3(this.pass, 'divergence', 'divergence');
+    for (let c = 0; c < this.o.cycles; c++) this.vcycle(this.pass, 0);
+    this.stage('project');
+    this.faces3(this.pass, 'project', 'project');
   }
 
   /** Marches the flames into `flame`, a texture at the front view's cells. */
@@ -425,6 +468,7 @@ export class Volume {
             { binding: 0, resource: { buffer: view } },
             { binding: 1, resource: { buffer: soot } },
             { binding: 2, resource: flame.createView() },
+            { binding: 3, resource: this.near.createView() },
           ],
         }),
         d.createBindGroup({ layout: p.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: this.uniforms[0] } }, { binding: 1, resource: { buffer: this.buffer } }] }),
