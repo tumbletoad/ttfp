@@ -1,0 +1,29 @@
+// Builds the checkout under test in release mode and names its commit.
+
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+
+const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
+
+export function source(checkout) {
+  const commit = run('git', ['rev-parse', 'HEAD'], checkout).trim();
+  const dirty = run('git', ['status', '--porcelain'], checkout).trim() !== '';
+  return { commit, dirty };
+}
+
+/** Builds and returns what to launch: the ttfp binary, or the built page. */
+export function build(version, checkout) {
+  if (version === 'terminal') {
+    run('cargo', ['build', '--release', '--quiet'], checkout);
+    const bin = join(checkout, 'target/release', process.platform === 'win32' ? 'ttfp.exe' : 'ttfp');
+    if (!existsSync(bin)) throw new Error(`no binary at ${bin}`);
+    return { bin };
+  }
+  const web = join(checkout, 'web');
+  if (!existsSync(join(web, 'node_modules'))) run('npm', ['ci', '--silent'], web);
+  run('npm', ['run', 'build', '--silent'], web);
+  const page = join(web, 'dist/index.html');
+  if (!existsSync(page)) throw new Error(`no page at ${page}`);
+  return { page };
+}

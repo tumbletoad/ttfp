@@ -1,0 +1,214 @@
+// The macOS adapter (see interface.mjs): launch the windows, observe the screen, read the costs.
+
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { cpus } from 'node:os';
+import { promisify } from 'node:util';
+import { table } from '../lib/xctrace.mjs';
+import { median, mean, round } from '../lib/stats.mjs';
+
+const exec = promisify(execFile);
+const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+export const name = 'macos';
+
+/** The main display: device pixels, scale and refresh rate as the system reports them. */
+export function display() {
+  const all = JSON.parse(sh('system_profiler', ['SPDisplaysDataType', '-json'])).SPDisplaysDataType;
+  const d = all.flatMap((g) => g.spdisplays_ndrvs ?? []).find((x) => x.spdisplays_main === 'spdisplays_yes')
+    ?? all.flatMap((g) => g.spdisplays_ndrvs ?? [])[0];
+  const [w, h] = d._spdisplays_pixels.split(' x ').map(Number);
+  const [pw, , ph, , hz] = d._spdisplays_resolution.split(/ x | @ |Hz/).map((s) => s.trim());
+  return { widthPx: w, heightPx: h, scale: round(w / Number(pw), 3), refreshHz: Number(hz ?? 0) || null, points: [Number(pw), Number(ph)] };
+}
+
+const LOCKED = 'import CoreGraphics; print((CGSessionCopyCurrentDictionary() as? [String:Any])?["CGSSessionScreenIsLocked"] ?? 0)';
+
+/**
+ * Wakes the display and holds it awake while this process lives. Returns {awake(), stop()}:
+ * awake() is false when the session reports the display asleep, as it does while it sleeps.
+ */
+export function keepAwake() {
+  sh('caffeinate', ['-u', '-t', '2']);
+  const hold = spawn('caffeinate', ['-d', '-i', '-u', '-w', String(process.pid)], { stdio: 'ignore' });
+  return {
+    awake: () => sh('swift', ['-e', LOCKED]).trim() === '0',
+    stop: () => hold.kill(),
+  };
+}
+
+/** Starts Ghostty running `command` in a window of `cells` [cols, rows], or full screen. */
+export function launchTerminal({ command, cells, title, ghostty = '/Applications/Ghostty.app/Contents/MacOS/ghostty' }) {
+  const size = cells ? [`--window-width=${cells[0]}`, `--window-height=${cells[1]}`] : ['--fullscreen=true'];
+  const child = spawn(ghostty, [
+    // The user's own configuration stays out, so every machine runs Ghostty's defaults.
+    '--config-default-files=false',
+    ...size,
+    `--title=${title}`,
+    '--quit-after-last-window-closed=true',
+    '--confirm-close-surface=false',
+    '--window-save-state=never',
+    '--resize-overlay=never',
+    '-e', ...command,
+  ], { stdio: 'ignore', detached: true });
+  return { pid: child.pid, exited: new Promise((r) => child.on('exit', r)), kill: () => child.kill() };
+}
+
+export function chrome(config) {
+  return { path: config.chrome ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: [] };
+}
+
+const WINDOWS = `import CoreGraphics; import Foundation
+let pid = Int(ProcessInfo.processInfo.environment["PID"]!)!
+let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+var out: [[String: Any]] = []
+for w in list where (w[kCGWindowOwnerPID as String] as? Int) == pid && (w[kCGWindowLayer as String] as? Int) == 0 {
+  let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]
+  out.append(["id": w[kCGWindowNumber as String]!, "x": b["X"] ?? 0, "y": b["Y"] ?? 0, "w": b["Width"] ?? 0, "h": b["Height"] ?? 0])
+}
+print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)`;
+
+/** The on-screen windows of `pid`, largest first: id and bounds in points, the title bar included. */
+export async function windowsOf(pid) {
+  const { stdout } = await exec('swift', ['-e', WINDOWS], { env: { ...process.env, PID: String(pid) } });
+  // The largest first: a full-screen app also owns a thin title strip.
+  return JSON.parse(stdout).sort((a, b) => b.w * b.h - a.w * a.h);
+}
+
+export async function screenshot(windowId, file) {
+  await exec('screencapture', ['-x', '-o', '-l', String(windowId), file]);
+}
+
+/** CPU seconds, resident megabytes, parent, name and command of every process, from `ps`. */
+export function processes() {
+  const names = new Map();
+  for (const line of sh('ps', ['-axo', 'pid=,comm=']).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(.*)$/);
+    if (m) names.set(Number(m[1]), m[2].split('/').pop());
+  }
+  const out = new Map();
+  for (const line of sh('ps', ['-axo', 'pid=,ppid=,time=,rss=,command=']).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+([\d:.]+)\s+(\d+)\s+(.*)$/);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const cpuS = m[3].split(':').reduce((acc, part) => acc * 60 + Number(part), 0);
+    out.set(pid, { ppid: Number(m[2]), cpuS, rssMB: Number(m[4]) / 1024, name: names.get(pid) ?? '', command: m[5] });
+  }
+  return out;
+}
+
+export function compositorPids(procs) {
+  return [...procs].filter(([, p]) => /\/WindowServer(\s|$)/.test(p.command)).map(([pid]) => pid);
+}
+
+/** The load, the power mode and the thermal pressure now. */
+export function environment() {
+  const load1 = Number(sh('sysctl', ['-n', 'vm.loadavg']).match(/[\d.]+/)[0]);
+  const low = /lowpowermode\s+1/.test(sh('pmset', ['-g']));
+  return { load1, powerMode: low ? 'low' : 'normal' };
+}
+
+/**
+ * The whole machine's busy CPU over the next `seconds`, in cores, from `iostat`. It counts
+ * processes that start and end inside the span, which per-process snapshots miss.
+ */
+export function startLoad(seconds) {
+  const child = spawn('iostat', ['-n', '0', '-C', '-w', String(Math.max(1, Math.round(seconds))), '-c', '2'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let text = '';
+  child.stdout.on('data', (d) => (text += d));
+  const done = new Promise((r) => child.on('exit', r));
+  return {
+    async stop() {
+      await Promise.race([done, new Promise((r) => setTimeout(r, 3000))]);
+      child.kill();
+      const last = text.trim().split('\n').at(-1).trim().split(/\s+/).map(Number);
+      return Number.isFinite(last[0]) ? ((last[0] + last[1]) / 100) * cpus().length : null;
+    },
+  };
+}
+
+/**
+ * Samples power, GPU residency and thermal pressure once a second for `seconds` with
+ * powermetrics. stop() returns {powerW, gpuBusyPct, thermal: [levels]}.
+ */
+export function startPower(seconds) {
+  const child = spawn('sudo', ['-n', 'powermetrics', '--samplers', 'cpu_power,gpu_power,thermal', '-i', '1000', '-n', String(seconds)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let text = '';
+  child.stdout.on('data', (d) => (text += d));
+  const done = new Promise((r) => child.on('exit', r));
+  return {
+    async stop() {
+      await Promise.race([done, new Promise((r) => setTimeout(r, 3000))]);
+      const mw = [...text.matchAll(/Combined Power \(CPU \+ GPU \+ ANE\): (\d+) mW/g)].map((m) => Number(m[1]) / 1000);
+      const idle = [...text.matchAll(/GPU idle residency:\s+([\d.]+)%/g)].map((m) => Number(m[1]));
+      const thermal = [...new Set([...text.matchAll(/Current pressure level: (\w+)/g)].map((m) => m[1]))];
+      if (!mw.length) return { error: `powermetrics gave no samples: ${text.slice(0, 200) || 'no output'}` };
+      return { powerW: mean(mw), samples: mw.length, gpuBusyPct: idle.length ? 100 - mean(idle) : null, thermal };
+    },
+  };
+}
+
+/**
+ * Records the display with Instruments' Display instrument for `seconds`. stop() waits for the
+ * trace and returns a function that turns it into frames of the processes in `pids` within a
+ * wall-clock span.
+ */
+export function startScreen({ dir, seconds }) {
+  const trace = join(dir, 'screen.trace');
+  const child = spawn('xcrun', ['xctrace', 'record', '--instrument', 'Display', '--all-processes',
+    '--time-limit', `${Math.ceil(seconds)}s`, '--no-prompt', '--output', trace], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  child.stdout.on('data', (d) => (log += d));
+  child.stderr.on('data', (d) => (log += d));
+  const done = new Promise((r) => child.on('exit', r));
+  return {
+    kill: () => child.exitCode === null && child.kill('SIGINT'),
+    async stop() {
+      const code = await done;
+      if (!existsSync(trace)) return { unavailable: `xctrace wrote no trace (exit ${code}): ${log.trim().slice(-200)}` };
+      const xp = (schema) => `/trace-toc/run[@number="1"]/data/table[@schema="${schema}"]`;
+      const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30 })).stdout;
+      const toc = await exp(['--toc']);
+      const startedAt = Date.parse(toc.match(/<start-date>([^<]+)<\/start-date>/)?.[1]);
+      const surfaces = table(await exp(['--xpath', xp('displayed-surfaces-interval')]));
+      const vsyncs = table(await exp(['--xpath', xp('display-vsyncs-interval')]));
+      return { startedAt, surfaces, vsyncs, trace };
+    },
+  };
+}
+
+/**
+ * Frames of `pids` that reached the display within [from, to] (wall-clock ms), from a trace
+ * startScreen recorded. Each row of displayed-surfaces-interval is one composited frame on the
+ * display and names the frame of every process it took a new surface from, as
+ * "ghostty (76122):Frame 3:Surface 62".
+ */
+export function screenFrames(trace, pids, from, to) {
+  if (trace.unavailable) return trace;
+  if (!Number.isFinite(trace.startedAt)) return { unavailable: 'the trace has no start time' };
+  if (!trace.vsyncs.length) return { unavailable: 'the trace saw no vsync: the display slept or is off' };
+  if (trace.startedAt > from) return { unavailable: `the screen trace began ${Math.round(trace.startedAt - from)} ms after the span` };
+  const ticks = trace.vsyncs.map((r) => Number(r.timestamp.text) / 1e6).sort((a, b) => a - b);
+  const vsyncMs = median(ticks.slice(1).map((t, i) => t - ticks[i]));
+  const mine = new RegExp(`\\((${pids.join('|')})\\):Frame (\\d+)`, 'g');
+  const shown = [];
+  let direct = 0;
+  for (const r of trace.surfaces) {
+    const label = r['event-label']?.fmt ?? '';
+    const frames = [...label.matchAll(mine)];
+    if (!frames.length) continue;
+    const at = trace.startedAt + Number(r.start.text) / 1e6;
+    shown.push(at);
+    if (/yes/i.test(r['direct-to-display']?.fmt ?? '')) direct++;
+  }
+  const lastAt = trace.startedAt + ticks.at(-1);
+  if (lastAt < to) return { unavailable: `the screen trace ended ${Math.round(to - lastAt)} ms before the span did` };
+  const inSpan = shown.filter((t) => t >= from && t <= to);
+  if (!inSpan.length) return { unavailable: `no frame of processes ${pids.join(', ')} reached the display in the span` };
+  return {
+    times: inSpan,
+    refreshHz: round(1000 / vsyncMs, 2),
+    presentMode: direct === 0 ? 'composited' : direct === shown.length ? 'direct' : 'mixed',
+  };
+}

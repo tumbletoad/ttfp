@@ -51,6 +51,7 @@ cargo build --release
 - **Look at the fire.** `cargo run --release --example dump -- --help` shows how to write PNG frames to `local/frames/`. Open the frames and compare them with `VISION.md`. Look at a run of consecutive frames for motion and at frames minutes apart for variety.
 - **Run it in a real terminal** when you change `src/term/` or `src/main.rs`. Resize the window, press the keys, quit with `q` and with Ctrl+C, and check that the terminal is restored.
 - **Measure** when you change a hot path. State the terminal size, the frame rate, the machine, and the command.
+- **Benchmark** what a user gets with `node bench/run.mjs` (one case) and `node bench/matrix.mjs` (many runs); it opens real windows and needs `local/bench.json`. See `bench/README.md`.
 
 ## Pull requests
 
