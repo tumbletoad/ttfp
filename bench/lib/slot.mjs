@@ -19,6 +19,12 @@
 // does the same. Killing the guardian or the slot command itself, by pid, still releases
 // the lock at once; the owner then stops the worker and cleans up within half a second.
 //
+// A cancellation can come while the run still waits for the slot. The caller first leaves a
+// mark beside the guardian's pid file. With no guardian yet, the slot command holds nothing,
+// so the caller ends it; a guardian that starts anyway writes its pid file, then finds the
+// mark (or the caller gone) and exits before it runs the owner, so a cancelled run never
+// measures.
+//
 // Every process the run tracks is known by its pid and its start time, so a pid the system
 // has reused for another process is never signalled. With `lockFile` in place of `slot` the
 // guardian takes a lock file itself, which works on every OS.
@@ -56,13 +62,18 @@ export async function holdSlot(config) {
     env: { ...process.env, [OWNER]: '', [CALLER]: String(process.pid), [GUARD_FILE]: guardFile },
   });
   // A cancellation goes to the guardian, which ends the run and cleans up; wait for that.
+  // Before the guardian is there, the slot command is still waiting and holds nothing.
   const cancel = () => {
     if (child.exitCode !== null || child.signalCode !== null) return;
-    try { process.kill(Number(readFileSync(guardFile, 'utf8')), 'SIGTERM'); } catch {}
+    writeFileSync(`${guardFile}.cancel`, '');
+    let guardian = 0;
+    try { guardian = Number(readFileSync(guardFile, 'utf8')); } catch {}
+    try { if (guardian) process.kill(guardian, 'SIGTERM'); else child.kill('SIGTERM'); } catch {}
   };
   for (const sig of SIGNALS) process.on(sig, cancel);
   const code = await exited(child);
   rmSync(guardFile, { force: true });
+  rmSync(`${guardFile}.cancel`, { force: true });
   process.exit(code);
 }
 
@@ -122,9 +133,9 @@ async function cleanup(adapter, file) {
 /**
  * Takes `path` as an exclusive lock, waiting while a live process holds it. The file is born
  * with its owner in it: written aside, then linked into place, which fails if it exists.
- * Returns release().
+ * Returns release(), or null once `stop()` holds while it waits.
  */
-export async function lockFile(adapter, path) {
+export async function lockFile(adapter, path, stop = () => false) {
   const me = JSON.stringify({ pid: process.pid, start: adapter.identify([process.pid])[process.pid]?.start });
   const aside = `${path}.${process.pid}`;
   writeFileSync(aside, me);
@@ -137,6 +148,7 @@ export async function lockFile(adapter, path) {
         if (e.code !== 'EEXIST') throw e;
         let holder = null;
         try { holder = JSON.parse(readFileSync(path, 'utf8')); } catch {}
+        if (stop()) return null;
         if (!holder?.pid) { await sleep(1000); continue; }
         const live = adapter.identify([holder.pid])[holder.pid]?.start === holder.start;
         // Remove a stale lock only if it still holds what was read.
@@ -151,23 +163,34 @@ export async function lockFile(adapter, path) {
 
 /** Directly under the slot command: runs the owner and cleans up after it, however it ends. */
 async function guard(argv) {
-  const { loadConfig } = await import('./config.mjs');
-  const adapter = await (await import('../adapters/index.mjs')).adapter();
-  const config = loadConfig();
-  const release = config.lockFile ? await lockFile(adapter, config.lockFile) : () => {};
-  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-slot-'));
-  const file = join(dir, 'registry.jsonl');
-  writeFileSync(file, '');
-  const owner = spawn(process.execPath, [SELF, 'owner', ...argv], { stdio: 'inherit', env: { ...process.env, [REGISTRY]: file } });
-  if (process.env[GUARD_FILE]) writeFileSync(process.env[GUARD_FILE], String(process.pid));
-  // A cancellation from the caller, or the caller gone: the owner stops the worker.
-  let cancelled = false;
-  const cancel = () => { if (!cancelled) { cancelled = true; owner.kill('SIGTERM'); } };
+  // First, so the caller can reach this process from now on.
+  const guardFile = process.env[GUARD_FILE];
+  if (guardFile) writeFileSync(guardFile, String(process.pid));
+  let owner = null, cancelled = false;
+  const cancel = () => { if (!cancelled) { cancelled = true; owner?.kill('SIGTERM'); } };
   for (const sig of SIGNALS) process.on(sig, cancel);
   const caller = Number(process.env[CALLER]);
   const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-  // The slot command holds the lock; if it dies the lock is gone, so the run stops at once.
   const parent = process.ppid;
+  // Cancelled while it waited: by a signal, by the caller's mark, or by the caller's end.
+  const stop = () => cancelled || (guardFile && existsSync(`${guardFile}.cancel`)) || (caller && !alive(caller)) || process.ppid !== parent;
+  const ended = (code, release = () => {}) => {
+    if (guardFile) rmSync(guardFile, { force: true });
+    release();
+    process.exit(code);
+  };
+
+  const { loadConfig } = await import('./config.mjs');
+  const adapter = await (await import('../adapters/index.mjs')).adapter();
+  const config = loadConfig();
+  const release = config.lockFile ? await lockFile(adapter, config.lockFile, stop) : () => {};
+  if (!release || stop()) ended(1, release ?? undefined);
+  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-slot-'));
+  const file = join(dir, 'registry.jsonl');
+  writeFileSync(file, '');
+  owner = spawn(process.execPath, [SELF, 'owner', ...argv], { stdio: 'inherit', env: { ...process.env, [REGISTRY]: file } });
+  // The slot command holds the lock; if it dies the lock is gone, so the run stops at once.
+  // A cancellation from the caller, or the caller gone: the owner stops the worker.
   const watch = setInterval(() => {
     if (process.ppid !== parent) owner.kill('SIGKILL');
     else if (caller && !alive(caller)) cancel();
@@ -177,9 +200,7 @@ async function guard(argv) {
   await cleanup(adapter, file);
   rmSync(dir, { recursive: true, force: true });
   // The caller removes it too, unless it was killed.
-  if (process.env[GUARD_FILE]) rmSync(process.env[GUARD_FILE], { force: true });
-  release();
-  process.exit(code);
+  ended(code, release);
 }
 
 /** Pauses the machine's list, runs the worker, and cleans up when it ends. */

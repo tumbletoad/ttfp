@@ -5,7 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const FILE = join(ROOT, 'local/bench.json');
+// TTFP_BENCH_CONFIG names another file, for the slot's own tests.
+const FILE = process.env.TTFP_BENCH_CONFIG || join(ROOT, 'local/bench.json');
 
 /**
  * {machine, slot | lockFile, maxOtherCores, pause, chrome?, ghostty?}. `slot` is the command
