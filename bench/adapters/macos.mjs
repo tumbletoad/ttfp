@@ -1,0 +1,266 @@
+// The macOS adapter (see interface.mjs): launch the windows, observe the screen, read the costs.
+
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { cpus, tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { table } from '../lib/xctrace.mjs';
+import { median, mean, round } from '../lib/stats.mjs';
+
+const exec = promisify(execFile);
+const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+
+// The helper (macos-helper.swift), compiled once per version of its source.
+const SOURCE = join(dirname(fileURLToPath(import.meta.url)), 'macos-helper.swift');
+const HELPER = join(tmpdir(), `ttfp-bench-helper-${createHash('sha256').update(readFileSync(SOURCE)).digest('hex').slice(0, 12)}`);
+function helper(...args) {
+  if (!existsSync(HELPER)) {
+    sh('swiftc', ['-O', '-o', `${HELPER}.${process.pid}`, SOURCE]);
+    renameSync(`${HELPER}.${process.pid}`, HELPER);
+  }
+  return JSON.parse(sh(HELPER, args.map(String)));
+}
+
+export const name = 'macos';
+
+/** Each pid's start time and whether it is stopped, or null when it is gone. */
+export function identify(pids) {
+  const out = helper('info', ...pids);
+  return Object.fromEntries(pids.map((pid) => [pid, out[pid] ?? null]));
+}
+
+/** Pauses and resumes a process the machine's `pause` list names. */
+export const pause = (pid) => process.kill(pid, 'SIGSTOP');
+export const resume = (pid) => process.kill(pid, 'SIGCONT');
+
+/** Stops a process the run launched detached, with every process of its group. */
+export function killTree(pid) {
+  try { process.kill(-pid, 'SIGKILL'); } catch { process.kill(pid, 'SIGKILL'); }
+}
+
+/**
+ * The process under the terminal `terminalPid` that runs `command`, the app, or null: the
+ * one whose executable is command[0]'s and whose arguments name its record file. Ghostty
+ * runs it under `login`, whose arguments name the file too, and gives it a bare argv[0].
+ */
+export function appPid(procs, terminalPid, command) {
+  const tree = [terminalPid];
+  for (let i = 0; i < tree.length; i++) for (const [pid, p] of procs) if (p.ppid === tree[i] && !tree.includes(pid)) tree.push(pid);
+  const exe = basename(command[0]);
+  return tree.find((pid) => procs.get(pid)?.name.replace(/^-/, '') === exe && procs.get(pid).command.includes(command[2])) ?? null;
+}
+
+/** Instructions, cycles and energy each process has used so far, from proc_pid_rusage, with its start time. */
+export function counters(pids) {
+  const out = helper('rusage', ...pids);
+  return { source: 'macos:proc_pid_rusage', byPid: Object.fromEntries(pids.map((pid) => [pid, out[pid] ?? null])) };
+}
+
+/** The main display: device pixels, scale and refresh rate, from its current mode. */
+export function display() {
+  const m = helper('display');
+  return { widthPx: m.widthPx, heightPx: m.heightPx, scale: round(m.widthPx / m.widthPt, 3), refreshHz: m.refreshHz || null, points: [m.widthPt, m.heightPt] };
+}
+
+/**
+ * Wakes the display and holds it awake while this process lives. Returns {awake(), stop()}:
+ * awake() is false when the session reports the display asleep, as it does while it sleeps.
+ */
+export function keepAwake() {
+  sh('caffeinate', ['-u', '-t', '2']);
+  const hold = spawn('caffeinate', ['-d', '-i', '-u', '-w', String(process.pid)], { stdio: 'ignore' });
+  return {
+    awake: () => helper('locked') === 0,
+    stop: () => hold.kill(),
+  };
+}
+
+/** Starts Ghostty running `command` in a window of `cells` [cols, rows], or full screen. */
+export function launchTerminal({ command, cells, title, ghostty = '/Applications/Ghostty.app/Contents/MacOS/ghostty' }) {
+  const size = cells ? [`--window-width=${cells[0]}`, `--window-height=${cells[1]}`] : ['--fullscreen=true'];
+  const child = spawn(ghostty, [
+    // The user's own configuration stays out, so every machine runs Ghostty's defaults.
+    '--config-default-files=false',
+    ...size,
+    `--title=${title}`,
+    '--quit-after-last-window-closed=true',
+    '--confirm-close-surface=false',
+    '--window-save-state=never',
+    '--resize-overlay=never',
+    '-e', ...command,
+  ], { stdio: 'ignore', detached: true });
+  return { pid: child.pid, exited: new Promise((r) => child.on('exit', r)), kill: () => child.kill() };
+}
+
+export function chrome(config) {
+  return { path: config.chrome ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: [] };
+}
+
+/** The on-screen windows of `pid`, largest first: id and bounds in points, the title bar included. */
+export async function windowsOf(pid) {
+  return helper('windows', pid);
+}
+
+export async function screenshot(windowId, file) {
+  await exec('screencapture', ['-x', '-o', '-l', String(windowId), file]);
+}
+
+/** CPU seconds, resident megabytes, parent, name and command of every process, from `ps`. */
+export function processes() {
+  const names = new Map();
+  for (const line of sh('ps', ['-axo', 'pid=,comm=']).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(.*)$/);
+    if (m) names.set(Number(m[1]), m[2].split('/').pop());
+  }
+  const out = new Map();
+  for (const line of sh('ps', ['-axo', 'pid=,ppid=,time=,rss=,command=']).split('\n')) {
+    const m = line.match(/^\s*(\d+)\s+(\d+)\s+([\d:.]+)\s+(\d+)\s+(.*)$/);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    const cpuS = m[3].split(':').reduce((acc, part) => acc * 60 + Number(part), 0);
+    out.set(pid, { ppid: Number(m[2]), cpuS, rssMB: Number(m[4]) / 1024, name: names.get(pid) ?? '', command: m[5] });
+  }
+  return out;
+}
+
+/** Instruments' helpers, which the system starts for xctrace outside the harness's tree. */
+export function observerPids(procs) {
+  return [...procs].filter(([, p]) => /com\.apple\.dt\.instruments|\/xctrace(\s|$)/.test(p.command)).map(([pid]) => pid);
+}
+
+export function compositorPids(procs) {
+  return [...procs].filter(([, p]) => /\/WindowServer(\s|$)/.test(p.command)).map(([pid]) => pid);
+}
+
+/** The load, the power mode and the thermal pressure now. */
+export function environment() {
+  const load1 = Number(sh('sysctl', ['-n', 'vm.loadavg']).match(/[\d.]+/)[0]);
+  const low = /lowpowermode\s+1/.test(sh('pmset', ['-g']));
+  return { load1, powerMode: low ? 'low' : 'normal' };
+}
+
+/**
+ * The whole machine's busy CPU over the next `seconds`, in cores, from `iostat`. It counts
+ * processes that start and end inside the span, which per-process snapshots miss.
+ */
+export function startLoad(seconds) {
+  const child = spawn('iostat', ['-n', '0', '-C', '-w', String(Math.max(1, Math.round(seconds))), '-c', '2'], { stdio: ['ignore', 'pipe', 'ignore'] });
+  let text = '';
+  child.stdout.on('data', (d) => (text += d));
+  const done = new Promise((r) => child.on('exit', r));
+  return {
+    async stop() {
+      await Promise.race([done, new Promise((r) => setTimeout(r, 3000))]);
+      child.kill();
+      const last = text.trim().split('\n').at(-1).trim().split(/\s+/).map(Number);
+      return Number.isFinite(last[0]) ? ((last[0] + last[1]) / 100) * cpus().length : null;
+    },
+  };
+}
+
+/**
+ * Samples power, GPU residency and thermal pressure once a second for `seconds` with
+ * powermetrics. stop() returns {powerW, gpuBusyPct, thermal: [levels]}.
+ */
+export function startPower(seconds) {
+  const child = spawn('sudo', ['-n', 'powermetrics', '--samplers', 'cpu_power,gpu_power,thermal', '-i', '1000', '-n', String(seconds)], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let text = '';
+  child.stdout.on('data', (d) => (text += d));
+  const done = new Promise((r) => child.on('exit', r));
+  return {
+    async stop() {
+      await Promise.race([done, new Promise((r) => setTimeout(r, 3000))]);
+      const mw = [...text.matchAll(/Combined Power \(CPU \+ GPU \+ ANE\): (\d+) mW/g)].map((m) => Number(m[1]) / 1000);
+      const idle = [...text.matchAll(/GPU idle residency:\s+([\d.]+)%/g)].map((m) => Number(m[1]));
+      const thermal = [...new Set([...text.matchAll(/Current pressure level: (\w+)/g)].map((m) => m[1]))];
+      if (!mw.length) return { error: `powermetrics gave no samples: ${text.slice(0, 200) || 'no output'}`, source: 'powermetrics' };
+      // Each CPU cluster's mean active residency and clock: the same work takes twice the
+      // CPU time on the efficiency cores, so this explains CPU numbers that differ.
+      const clusters = {};
+      for (const name of new Set([...text.matchAll(/(\w+)-Cluster HW active frequency/g)].map((m) => m[1]))) {
+        const at = (re) => mean([...text.matchAll(re)].map((m) => Number(m[1])));
+        clusters[name] = {
+          activePct: round(at(new RegExp(`${name}-Cluster HW active residency:\\s+([\\d.]+)%`, 'g')), 1),
+          mhz: Math.round(at(new RegExp(`${name}-Cluster HW active frequency: (\\d+) MHz`, 'g'))),
+        };
+      }
+      return { powerW: mean(mw), samples: mw.length, gpuBusyPct: idle.length ? 100 - mean(idle) : null, thermal, clusters, source: 'powermetrics combined power (CPU+GPU+ANE)' };
+    },
+  };
+}
+
+/**
+ * Records the display with Instruments' Display instrument for `seconds`. stop() waits for the
+ * trace and returns a function that turns it into frames of the processes in `pids` within a
+ * wall-clock span.
+ */
+export function startScreen({ dir, seconds }) {
+  const trace = join(dir, 'screen.trace');
+  const child = spawn('xcrun', ['xctrace', 'record', '--instrument', 'Display', '--all-processes',
+    '--time-limit', `${Math.ceil(seconds)}s`, '--no-prompt', '--output', trace], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  child.stdout.on('data', (d) => (log += d));
+  child.stderr.on('data', (d) => (log += d));
+  const done = new Promise((r) => child.on('exit', r));
+  return {
+    pid: child.pid,
+    kill: () => child.exitCode === null && child.kill('SIGINT'),
+    async stop() {
+      const code = await done;
+      if (!existsSync(trace)) return { unavailable: `xctrace wrote no trace (exit ${code}): ${log.trim().slice(-200)}` };
+      const xp = (schema) => `/trace-toc/run[@number="1"]/data/table[@schema="${schema}"]`;
+      const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30 })).stdout;
+      const toc = await exp(['--toc']);
+      const startedAt = Date.parse(toc.match(/<start-date>([^<]+)<\/start-date>/)?.[1]);
+      const surfaces = table(await exp(['--xpath', xp('displayed-surfaces-interval')]));
+      const vsyncs = table(await exp(['--xpath', xp('display-vsyncs-interval')]));
+      return { startedAt, surfaces, vsyncs, trace };
+    },
+  };
+}
+
+/**
+ * Presents of the window of `pids` on the display, from a trace startScreen recorded. Each row
+ * of displayed-surfaces-interval is one composited frame on the display and names the frame
+ * of every process it took a new surface from, as "ghostty (76122):Frame 3:Surface 62". The
+ * surface rotates through the window's swap chain, so the window is bound by exclusivity:
+ * the process is the run's own instance, which draws only the measured window, and a
+ * composited frame that takes two surfaces from it leaves the presents unattributable. Returns {source, all: [ms...],
+ * refreshHz, presentMode, surfaces} with the presents of the whole trace, or {unavailable}.
+ */
+export function screenFrames(trace, pids, from, to) {
+  if (trace.unavailable) return trace;
+  if (!Number.isFinite(trace.startedAt)) return { unavailable: 'the trace has no start time' };
+  if (!trace.vsyncs.length) return { unavailable: 'the trace saw no vsync: the display slept or is off' };
+  if (trace.startedAt > from) return { unavailable: `the screen trace began ${Math.round(trace.startedAt - from)} ms after the span` };
+  const ticks = trace.vsyncs.map((r) => Number(r.timestamp.text) / 1e6).sort((a, b) => a - b);
+  const vsyncMs = median(ticks.slice(1).map((t, i) => t - ticks[i]));
+  const mine = new RegExp(`\\((${pids.join('|')})\\):Frame [\\d.]+:Surface (\\d+)\\)`, 'g');
+  const all = [];
+  const surfaces = new Set();
+  let direct = 0;
+  for (const r of trace.surfaces) {
+    const label = r['event-label']?.fmt ?? '';
+    const frames = [...label.matchAll(mine)];
+    if (!frames.length) continue;
+    const at = trace.startedAt + Number(r.start.text) / 1e6;
+    if (frames.length > 1 && at >= from && at <= to) return { unavailable: `a display frame at ${Math.round(at - from)} ms into the span took ${frames.length} surfaces from processes ${pids.join(', ')}, so the window's presents cannot be told apart` };
+    for (const f of frames) surfaces.add(f[2]);
+    all.push(at);
+    if (/yes/i.test(r['direct-to-display']?.fmt ?? '')) direct++;
+  }
+  const lastAt = trace.startedAt + ticks.at(-1);
+  if (lastAt < to) return { unavailable: `the screen trace ended ${Math.round(to - lastAt)} ms before the span did` };
+  all.sort((a, b) => a - b);
+  if (!all.some((t) => t >= from && t <= to)) return { unavailable: `no frame of processes ${pids.join(', ')} reached the display in the span` };
+  return {
+    source: 'macos:xctrace-display',
+    all,
+    refreshHz: round(1000 / vsyncMs, 2),
+    presentMode: direct === 0 ? 'composited' : direct === all.length ? 'direct' : 'mixed',
+    surfaces: surfaces.size,
+  };
+}
