@@ -136,9 +136,24 @@ Mean GPU milliseconds a frame from timestamp queries, rAF at 60 Hz. The volume a
 
 ## Recording and profiling
 
-`ttfp.record(seconds)` and `profile` work as on main (`web/README.md`). In 3D a record also gives the solver, the volume's cells at the start, the end and every change, and each rebuild of the volume as an event on the frame it applies to, with its JavaScript milliseconds and the milliseconds until the GPU had done it. A level that moves both the grid and the voxel rows rebuilds twice. With `profile`, the step's pass `front` is cut into transport, gas, forces, the pressure's divergence, each level of the multigrid by smoothing, restriction, prolongation and the coarse solve, the projection, and `front/to-front`; the march into `march/stops` and `march/rays`. `profile.dead` names `light/emit`, whose light the march writes over.
+`ttfp.record(seconds)` and `profile` work as on main (`web/README.md`), schema 2: a frame's `gpuMs` is the union of its passes' spans, `gpuSumMs` their sum, and each pass and stage has its own time beside its span, an even share of the time it ran beside others. The volume's stages, the march and the rebuild's `event/` passes are among those spans. In 3D a record also gives the solver, the volume's cells at the start, the end and every change, and each rebuild of the volume as an event on the frame it applies to, with its JavaScript milliseconds and the milliseconds until the GPU had done it. A level that moves both the grid and the voxel rows rebuilds twice. With `profile`, the step's pass `front` is cut into transport, gas, forces, the pressure's divergence, each level of the multigrid by smoothing, restriction, prolongation and the coarse solve, the projection, and `front/to-front`; the march into `march/stops` and `march/rays`. `profile.dead` names `light/emit`, whose light the march writes over.
 
 On an Apple M6 (Chrome 159, `profile=split`, 1280x720, 5 alternating runs of 20 s each way), the volume's stages sum to its unsplit pass within 0.0%, and the march's within 0.4%. `sources` read 201% high and `light` 649% high under split, and `composite` and `tone` 17% and 9% high. The raw timestamps show why: the M6 runs a pass that does not depend on the one before it at the same time as it, and a render pass's span starts before the work ahead of it ends. A split pass that depends on nothing before it then counts the time of what runs beside it: `light/aux` runs beside the march, and the volume's transport beside `sources`. So on this GPU a stage's span is not its own cost wherever passes overlap, and summed spans overstate the frame. [measured]
+
+Main now reports the union and own times for this reason. In a visible Chrome on the same M6 with `profile=split` and the own times added up per frame, they match the union in every record. [measured]
+
+| `quality=high`, 1280x720, 20 s | span ms | own ms |
+|---|---|---|
+| frame | 18.56 (sum) | 15.58 (union) |
+| `sources/*` | 0.41 | 0.21 |
+| `front/transport` | 2.04 | 1.54 |
+| `front/pressure/*` | 6.83 | 6.83 |
+| `march/rays` | 3.72 | 2.75 |
+| `light/aux` | 1.41 | 0.71 |
+
+The multigrid, forces, projection and `to-front` own all of their spans. `sources` shares its time with the transport, and `light/aux` shares its time with the march.
+
+The governor now judges the union. Under Auto at full screen (6400x2490 device pixels, 60 s, three runs each way, alternating), the 3D settles at level 3: render scale 0.75, a 768x256 grid, a 304x96x48 volume. On the sum it went on down to level 6: scale 0.5, 384x128, 208x64x32. At level 3 the union is 11.0 ms against the target of 11.7, and the sum is 13.7 to 14.2. Both draw 60 frames a second from 10 s on. On the sum, the steps to levels 4 to 6 rebuild the volume, with pauses of up to 280 ms. At 1280x720 it settles at level 2 either way: there the step up to level 1 would cost 2.4 times as much, because the volume's ratio of cells is (128/96)³. [measured]
 
 ## Heat and power
 
