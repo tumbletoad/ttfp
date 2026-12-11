@@ -87,7 +87,9 @@ export const OPTIONAL = {
   // without changing how the run behaves: { source, byPid: { pid: { instructions, cycles,
   // start } | null } }, `start` as identify() gives it, so the two ends of the span match
   // one process. null for a pid it could not read. They do not move with the CPU's clock,
-  // as CPU share does. The core times each call itself.
+  // as CPU share does. The core times each call itself. Where the system will not give them
+  // at all, { unavailable: reason } in the system's own words (as `perf_event_paranoid is
+  // 4`), which the record keeps as `cost.counters.unavailable`.
   counters: 'function',
   // () called right before the harness launches the measured window; returns launched(pid),
   // called once right after, which gives that process's new window the focus where the OS

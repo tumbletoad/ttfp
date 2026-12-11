@@ -3,7 +3,7 @@
 // marks each frame it draws and swaps to the window as STEP_DRAW_AND_SWAP, and its frame
 // reporter gives each display frame's fate.
 
-import { cadence, spread, round } from './stats.mjs';
+import { cadence, inSpan, spread, round } from './stats.mjs';
 
 const CATEGORIES = ['graphics.pipeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing'];
 const SYNC = 'ttfp-bench-sync';
@@ -43,7 +43,7 @@ export function chromePresents({ events, sync }, { from, to }, judge) {
   const mark = events.find((e) => e.name === SYNC);
   if (!mark) return { unavailable: 'Chrome\'s trace has no sync mark' };
   const wall = (ts) => sync.timeOrigin + sync.at + (ts - mark.ts) / 1000;
-  const inside = (t) => t >= from && t <= to;
+  const inside = inSpan(from, to);
   const swaps = events.filter((e) => e.args?.chrome_graphics_pipeline?.step === 'STEP_DRAW_AND_SWAP')
     .map((e) => wall(e.ts)).filter(inside).sort((a, b) => a - b);
   // The sync mark shows the trace was recording, so no swap in the span is a count of 0.

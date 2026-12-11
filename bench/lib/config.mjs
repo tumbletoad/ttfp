@@ -1,12 +1,32 @@
 // This machine's facts, from the git-ignored local/bench.json.
 
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-// TTFP_BENCH_CONFIG names another file, for the slot's own tests.
-const FILE = process.env.TTFP_BENCH_CONFIG || join(ROOT, 'local/bench.json');
+
+/**
+ * Where this machine's config lives: TTFP_BENCH_CONFIG, else this checkout's local/bench.json,
+ * else the main checkout's, which a worktree shares (local/ is git-ignored, so a worktree
+ * starts without one).
+ */
+export function configFile(env = process.env, root = ROOT) {
+  if (env.TTFP_BENCH_CONFIG) return env.TTFP_BENCH_CONFIG;
+  const own = join(root, 'local/bench.json');
+  if (existsSync(own)) return own;
+  try {
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
+    if (basename(common) === '.git') return join(dirname(common), 'local/bench.json');
+  } catch {}
+  return own;
+}
+
+const FILE = configFile();
+
+/** Where a matrix writes its records: bench/ beside the config, in that local/ folder. */
+export const RECORDS = join(dirname(FILE), 'bench');
 
 /**
  * {machine, slot | lockFile, maxOtherCores, pause, chrome?, ghostty?}. `slot` is the command

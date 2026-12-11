@@ -332,9 +332,10 @@ async function recoverHolding(held) {
   try { await recover(adapter); } finally { release(); }
 }
 
+// Not awaited at the top level: an adapter that imports this module would otherwise wait
+// for this module's evaluation, which waits for the adapter.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, ...rest] = process.argv.slice(2);
-  if (mode === 'guard') await guard(rest);
-  else if (mode === 'owner') await owner(rest);
-  else if (mode === 'recover') await recoverHolding(rest.includes('--held'));
+  const main = { guard, owner, recover: () => recoverHolding(rest.includes('--held')) }[mode];
+  main?.(rest).catch((e) => { console.error(e); process.exit(1); });
 }

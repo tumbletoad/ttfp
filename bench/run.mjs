@@ -11,7 +11,7 @@ import { loadConfig, ROOT } from './lib/config.mjs';
 import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
 import { build, source } from './lib/build.mjs';
 import { terminalApp, webApp } from './lib/app.mjs';
-import { cadence, round, spread } from './lib/stats.mjs';
+import { cadence, inSpan, round, spread } from './lib/stats.mjs';
 import { ASSUMPTION, freshEstimate, METHOD } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
 import { BLANK, chromeProcesses, deadline, launchChrome, navigate, serve, sizeWindow, sleep } from './lib/web.mjs';
@@ -19,8 +19,11 @@ import { adapter } from './adapters/index.mjs';
 
 export const SCHEMA = 'ttfp-bench-1';
 
-/** How far apart the app's own span and the cost reads may be at either end. */
-const SPAN_SLACK_MS = 50;
+/**
+ * How far apart the app's own span and the cost reads may be at either end. The reads are
+ * taken at the app's own ends, a few ms apart, so this only guards against a read gone wrong.
+ */
+const SPAN_GUARD_MS = 100;
 
 /**
  * Sizes of PLAN D2: the web in device pixels of the page, the terminal in cells; null is full
@@ -47,7 +50,8 @@ const HELP = `node bench/run.mjs --version terminal|web2d|web3d --size low|commo
   --warmup S        seconds before the measured span (default 10)
   --seconds S       the measured span (default 20)
   --screen on|off   observe the screen (default on); cost numbers are best taken with it off
-  --idle-power W    a clean idle power measured before the batch; without it the run measures 10 s itself
+  --idle-power W    the batch's idle power, measured before it launched anything, or none for no clean
+                    sample (the record then has no above-idle power); without it the run measures 10 s itself
   --shot FILE       a screenshot of the window right after the span
   --out FILE        also write the record to FILE
   --keep            keep the scratch folder (traces, the app's own record)
@@ -82,7 +86,7 @@ export function options(argv) {
     warmupS: Number(values.warmup),
     measuredS: Number(values.seconds),
     screen: values.screen !== 'off',
-    idlePowerW: values['idle-power'] === undefined ? null : Number(values['idle-power']),
+    idlePowerW: values['idle-power'] === undefined ? null : values['idle-power'] === 'none' ? NaN : Number(values['idle-power']),
     shot: values.shot && resolve(values.shot),
     out: values.out && resolve(values.out),
     keep: !!values.keep,
@@ -157,7 +161,7 @@ export async function runCase(o, config, os, held = { paused: [] }) {
     awake = os.keepAwake();
     const display = os.display();
     if (!awake.awake()) problems.push('the display was asleep at the start');
-    const idle = o.idlePowerW !== null ? { powerW: o.idlePowerW, clean: true } : await idlePower(os, config);
+    const idle = o.idlePowerW === null ? await idlePower(os, config) : Number.isFinite(o.idlePowerW) ? { powerW: o.idlePowerW, clean: true } : { clean: false };
     const built = build(o.version, o.checkout);
     const run = o.version === 'terminal' ? await runTerminal(o, config, os, built, dir, display) : await runWeb(o, config, os, built, dir, display);
     if (!awake.awake()) problems.push('the display was asleep at the end');
@@ -227,7 +231,7 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
   try {
     chrome = await launchChrome({ chrome: os.chrome(config, { screen: o.screen }), url: `${server.origin}/blank`, launched: os.focus?.() });
     const asked = SIZES[o.size].web ?? [display.widthPx, display.heightPx];
-    await sizeWindow(chrome, SIZES[o.size].web);
+    await sizeWindow(chrome, fillsDisplay(SIZES[o.size].web, display) ? null : asked);
     // `timing` gives GPU time per frame at every quality; Auto times the GPU anyway.
     const params = new URLSearchParams({ seed: o.seed, intensity: String(o.intensity), fps: o.fps, quality: o.quality, timing: '' });
     if (o.version === 'web3d') params.set('solver', '3d');
@@ -246,7 +250,19 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
     const timeOrigin = await chrome.page.eval('performance.timeOrigin');
     // Chrome's own account of the frames it presented, beside the observer's (PLAN D4).
     if (o.screen) chromeTrace = await startChromeTrace(chrome);
-    const span = await measure(o, os, { root: chrome.pid, record: () => chrome.page.eval(`window.ttfp.record(${o.measuredS})`) });
+    const span = await measure(o, os, {
+      root: chrome.pid,
+      record: () => {
+        // One evaluation arms the record and a frame callback, so no frame comes between
+        // them: the callback runs in the record's first frame and gets that frame's time.
+        const armed = chrome.page.eval(`(() => { window.ttfpBench = { done: window.ttfp.record(${o.measuredS}),
+          started: new Promise((ok) => requestAnimationFrame((t) => ok(performance.timeOrigin + t))) }; })()`);
+        const started = armed.then(() => chrome.page.eval('window.ttfpBench.started'));
+        const done = armed.then(() => chrome.page.eval('window.ttfpBench.done'))
+          .then((r) => ({ result: r, from: timeOrigin + r?.startedAt, to: timeOrigin + r?.startedAt + r?.seconds * 1000 }));
+        return { started, done };
+      },
+    });
     const presented = chromeTrace ? await chromeTrace.stop() : null;
     chromeTrace = null;
     if (o.shot && windows[0]) await os.screenshot(windows[0].id, o.shot);
@@ -280,47 +296,91 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
 }
 
 /**
- * The measured span: CPU times and, where the adapter gives them, instruction and cycle
- * counters of the app's process tree under `root`, read at the span's two ends, each with the
- * time it was read; power and whole-machine load through it; the measured process's windows
- * every two seconds; and the app's own recording when the harness starts one (`record`). The
- * span runs from the first read to the second; the recording is awaited after.
+ * The measured span, read at the app's own ends. A read is the CPU times and, where the
+ * adapter gives them, the instruction and cycle counters of the tree under `root`, each with
+ * the time it was read. Without a recording of its own (the terminal, whose record is cut to
+ * the span) one read opens the span and one closes it `measuredS` later. With one, `record()`
+ * starts it and returns {started, done}: the page begins at its next frame, which a busy page
+ * reaches late, so reads run back to back until the page reports that frame (`started`, wall
+ * ms), and again around its end until the recording is back (`done`: {result, from, to}); the
+ * reads nearest the page's own `from` and `to` bound the span. Power and the whole machine's
+ * load run from the opening reads to the closing ones; the measured process's windows are
+ * sampled every two seconds.
  */
-async function measure(o, os, { root, record } = {}) {
+export async function measure(o, os, { root, record } = {}) {
+  const read = () => {
+    const s = snapshot(os);
+    return { ...s, counters: countersRead(os, s.procs, root) };
+  };
+  const reads = [read()];
+  const rec = record?.();
+  rec?.done.catch(() => {});
+  let start = reads[0].at;
+  if (rec) {
+    let first = null;
+    rec.started.then((t) => { first = t; }, () => { first = NaN; });
+    for (const until = Date.now() + 3000; first === null && Date.now() < until;) { await tick(); reads.push(read()); }
+    reads.push(read());
+    if (Number.isFinite(first)) start = first;
+  }
   const power = os.startPower(o.measuredS);
   const load = os.startLoad(o.measuredS);
-  // Each read timed, to check it against the CPU snapshot it stands beside.
-  const counters = (procs) => {
-    if (!os.counters) return { unavailable: 'this adapter reads no instruction counters' };
-    const t0 = Date.now();
-    const c = os.counters(descendants(procs, root));
-    return { ...c, at: (t0 + Date.now()) / 2, readMs: Date.now() - t0 };
-  };
-  const before = snapshot(os);
-  const countersBefore = counters(before.procs);
-  const pending = record?.();
-  pending?.catch(() => {});
+  const end = start + o.measuredS * 1000;
   const windows = [];
-  const end = before.at + o.measuredS * 1000;
   while (Date.now() < end - 100) {
     windows.push(await os.windowsOf(root));
-    await sleep(Math.min(2000, end - Date.now()));
+    await sleep(Math.max(0, Math.min(2000, end - 100 - Date.now())));
   }
-  const after = snapshot(os);
-  const countersAfter = counters(after.procs);
+  let back = false;
+  rec?.done.then(() => { back = true; }, () => { back = true; });
+  await sleep(Math.max(0, (rec ? end - 60 : end) - Date.now()));
+  // Power and load end with the first read at the span's end, not when the recording is back.
+  let ending = null;
+  // Handled here too, so a stop that fails before it is awaited reaches runCase as an error.
+  const stop = () => { const p = Promise.all([power.stop(), load.stop()]); p.catch(() => {}); return p; };
+  for (const until = end + 1000; ;) {
+    reads.push(read());
+    if (!ending && Date.now() >= end) ending = stop();
+    await tick();
+    if (!rec || (back && Date.now() >= end + 60) || Date.now() >= until) break;
+  }
+  ending ??= stop();
   windows.push(await os.windowsOf(root));
-  let result = null, error = null;
-  if (pending) {
+  let result = null, error = null, from = reads[0].at, to = reads.at(-1).at;
+  if (rec) {
     try {
-      result = await Promise.race([pending, sleep(20000).then(() => { throw new Error('it did not end'); })]);
+      ({ result, from, to } = await Promise.race([rec.done, sleep(20000).then(() => { throw new Error('it did not end'); })]));
     } catch (e) { error = e.message; }
   }
+  const a = nearest(reads, Number.isFinite(from) ? from : start);
+  const b = nearest(reads, Number.isFinite(to) ? to : end);
+  const [powerEnd, busyCores] = await ending;
   return {
-    from: before.at, to: after.at, before: before.procs, after: after.procs,
-    counters: [countersBefore, countersAfter], windowSamples: windows,
-    power: await power.stop(), busyCores: await load.stop(), result, error,
+    from: a.at, to: b.at, before: a.procs, after: b.procs, reads: reads.length,
+    counters: [a.counters, b.counters], windowSamples: windows,
+    power: powerEnd, busyCores, result, error,
   };
 }
+
+const tick = () => new Promise((r) => setImmediate(r));
+
+/** The read taken nearest the time `t`. */
+export const nearest = (reads, t) => reads.reduce((a, b) => (Math.abs(b.at - t) < Math.abs(a.at - t) ? b : a));
+
+/** The counters of the tree under `root`, timed, to check the read against the CPU snapshot it stands beside. */
+function countersRead(os, procs, root) {
+  if (!os.counters) return { unavailable: 'this adapter reads no instruction counters' };
+  const t0 = Date.now();
+  const c = os.counters(descendants(procs, root));
+  return { ...c, at: (t0 + Date.now()) / 2, readMs: Date.now() - t0 };
+}
+
+/**
+ * Whether the web's asked viewport ([w, h] device pixels, null for full screen) takes the
+ * full-screen path: a normal window with its title bar cannot show a viewport the size of
+ * the whole display.
+ */
+export const fillsDisplay = (px, display) => px === null || (px[0] === display.widthPx && px[1] === display.heightPx);
 
 export function descendants(procs, root) {
   const out = [root];
@@ -356,12 +416,12 @@ function cpuPct(before, after, pids, seconds) {
  * terminal presents again with nothing new, so its fresh frames are only estimated, with the
  * method and its assumption, beside its writes.
  */
-function screenOf(os, run, expectedFps) {
+export function screenOf(os, run, expectedFps) {
   const seen = os.screenFrames(run.trace, run.pids.screen, run.screenSpan.from, run.screenSpan.to);
   if (seen.unavailable) return { unavailable: seen.unavailable, ...(run.chrome && { chrome: run.chrome }) };
   const { from, to } = run.screenSpan;
   const seconds = (to - from) / 1000;
-  const presents = seen.all.filter((t) => t >= from && t <= to);
+  const presents = seen.all.filter(inSpan(from, to));
   const edges = [from, ...presents, to];
   const intervals = edges.slice(1).map((t, i) => t - edges[i]);
   const out = {
@@ -371,7 +431,7 @@ function screenOf(os, run, expectedFps) {
     presents: { count: presents.length, fps: round(presents.length / seconds, 2), intervalMs: spread(intervals) },
   };
   if (run.writes) {
-    const writes = run.writes.filter((t) => t >= from && t <= to);
+    const writes = run.writes.filter(inSpan(from, to));
     const est = freshEstimate(run.writes, seen.all, 1000 / seen.refreshHz, from, to);
     return {
       ...out,
@@ -415,17 +475,15 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   for (const p of run.appProblems ?? []) problems.push(p);
   if (run.app && !run.app.frames) problems.push('the app finished no frame in the span');
 
-  // The spans: the costs' (CPU reads), the app's own record's, and the screen's. They must
-  // agree within SPAN_SLACK_MS at each end, or the numbers describe different stretches.
+  // The spans: the costs' (CPU reads), the app's own record's, and the screen's. The reads
+  // are taken at the app's own ends; what is left between them is the skew, kept in the record.
   const spans = span && run.appSpan ? {
     cost: [0, round(span.to - span.from, 1)],
     app: [round(run.appSpan.from - span.from, 1), round(run.appSpan.to - span.from, 1)],
     ...(run.screenSpan && { screen: [round(run.screenSpan.from - span.from, 1), round(run.screenSpan.to - span.from, 1)] }),
   } : null;
-  if (spans) {
-    const off = Math.max(Math.abs(spans.app[0]), Math.abs(spans.app[1] - spans.cost[1]));
-    if (off > SPAN_SLACK_MS) problems.push(`the app's record and the cost reads were ${round(off, 0)} ms apart at an end, above ${SPAN_SLACK_MS}`);
-  }
+  const skewMs = spans && [spans.app[0], round(spans.app[1] - spans.cost[1], 1)];
+  if (skewMs?.some((s) => Math.abs(s) > SPAN_GUARD_MS)) problems.push(`the app's record and the cost reads were ${round(Math.max(...skewMs.map(Math.abs)), 0)} ms apart at an end, above ${SPAN_GUARD_MS}`);
 
   // One content window for the whole span; a window under 64 points on a side, such as the
   // title strip macOS gives a full-screen window, is a decoration and is only listed.
@@ -445,7 +503,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   const asked = SIZES[o.size][terminal ? 'terminal' : 'web'];
   const win = run.windows?.[0];
   const winPx = win && [Math.round(win.w * display.scale), Math.round(win.h * display.scale)];
-  const fullscreen = asked === null;
+  const fullscreen = terminal ? asked === null : fillsDisplay(asked, display);
   if (terminal && asked && run.cells && (run.cells[0] !== asked[0] || run.cells[1] !== asked[1])) problems.push(`the terminal has ${run.cells.join('x')} cells, not ${asked.join('x')}`);
   if (fullscreen && winPx && (winPx[0] !== display.widthPx || winPx[1] !== display.heightPx)) problems.push(`the window is ${winPx.join('x')} pixels, not the full screen ${display.widthPx}x${display.heightPx}`);
   if (!win && span) problems.push('the window was not on screen');
@@ -474,7 +532,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
     mode: mode(o),
     timing: {
       startedAt, warmupS: o.warmupS, measuredS: round(seconds, 3), startupMs: run.startupMs ?? null,
-      ...(spans && { spansMs: spans, slackMs: SPAN_SLACK_MS }),
+      ...(spans && { spansMs: spans, skewMs, guardMs: SPAN_GUARD_MS, reads: span.reads }),
     },
     windows: samples.length ? {
       samples: samples.length, content: [...new Set(counts)], decorations: [...new Set(samples.map((ws) => ws.length - content(ws).length))],
@@ -514,7 +572,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
       load1: env.load1,
       powerMode: env.powerMode,
       thermal,
-      throttled: thermal.some((t) => t !== 'Nominal'),
+      throttled: throttledOf(thermal),
       ...(power.clusters && { cpuClusters: power.clusters }),
       cores: cpus().length,
       otherCores: round(otherCores, 2),
@@ -529,6 +587,9 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
 }
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+
+/** Whether the machine throttled in the span, or null when the adapter read no thermal state. */
+export const throttledOf = (thermal) => (thermal.length ? thermal.some((t) => t !== 'Nominal') : null);
 
 /** How far a counter read may stand from the CPU snapshot at its end of the span. */
 const COUNTER_SKEW_MS = 50;

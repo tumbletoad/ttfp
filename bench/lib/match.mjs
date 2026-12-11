@@ -10,7 +10,7 @@ export const METHOD = 'presents with an app write finished since the present bef
 
 /**
  * `app` are the app's write times and `shown` the window's presents, sorted wall-clock ms;
- * only presents within [from, to] count, and the present before `from` opens the first
+ * only presents within [from, to) count, and the present before `from` opens the first
  * interval. Returns {count, lagMs}.
  */
 export function freshEstimate(app, shown, vsyncMs, from, to) {
@@ -25,7 +25,7 @@ export function freshEstimate(app, shown, vsyncMs, from, to) {
 function fresh(app, shown, lag, from, to) {
   let count = 0, j = 0;
   for (let i = 1; i < shown.length; i++) {
-    if (shown[i] > to) break;
+    if (shown[i] >= to) break;
     let wrote = false;
     while (j < app.length && app[j] + lag <= shown[i]) { if (app[j] + lag > shown[i - 1]) wrote = true; j++; }
     if (wrote && shown[i] >= from) count++;

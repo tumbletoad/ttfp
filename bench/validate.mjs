@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { adapter } from './adapters/index.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
-import { round } from './lib/stats.mjs';
+import { inSpan, round } from './lib/stats.mjs';
 import { freshEstimate } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
 import { BLANK, chromeProcesses, launchChrome, navigate, serve, sleep } from './lib/web.mjs';
@@ -116,7 +116,7 @@ async function web() {
     const swaps = segments.map((s) => {
       const c = chromePresents(presented, { from: s.from + 100, to: s.to });
       const seconds = (s.to - s.from - 100) / 1000;
-      return { segment: s.label, drawn: draws.filter((t) => t >= s.from + 100 && t <= s.to).length, chromeSwaps: c.presented ?? null, chromeSwapsFps: c.presented === undefined ? null : round(c.presented / seconds, 2), ...(c.unavailable && { chromeUnavailable: c.unavailable }) };
+      return { segment: s.label, drawn: draws.filter(inSpan(s.from + 100, s.to)).length, chromeSwaps: c.presented ?? null, chromeSwapsFps: c.presented === undefined ? null : round(c.presented / seconds, 2), ...(c.unavailable && { chromeUnavailable: c.unavailable }) };
     });
     if (out.unavailable) return { ...out, chrome: swaps };
     for (const [i, row] of out.segments.entries()) Object.assign(row, { chromeSwaps: swaps[i].chromeSwaps });
@@ -140,7 +140,7 @@ function compare(target, trace, pids, segments, drawn) {
   for (const s of segments) {
     // Skip the first 100 ms of a segment, where the last frame of the one before still shows.
     const from = s.from + 100, to = s.to, seconds = (to - from) / 1000;
-    const inside = (t) => t >= from && t <= to;
+    const inside = inSpan(from, to);
     const shown = all.all.filter(inside);
     const d = drawn.filter(inside).length;
     const q = (times) => {

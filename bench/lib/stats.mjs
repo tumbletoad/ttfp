@@ -26,6 +26,9 @@ export function mean(values) {
   return values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
 }
 
+/** Whether a time lies in the span [from, to): a frame at `to` belongs to the next span. */
+export const inSpan = (from, to) => (t) => t >= from && t < to;
+
 export function round(v, digits = 2) {
   if (v === null || v === undefined || !Number.isFinite(v)) return v ?? null;
   const f = 10 ** digits;
