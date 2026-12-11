@@ -60,9 +60,9 @@ case "windows":
       && (above[kCGWindowAlpha as String] as? Double ?? 1) > 0 {
       let x = r.intersection(rect(above))
       if x.isNull || x.width * x.height <= 0 { continue }
-      covered.append(["owner": above[kCGWindowOwnerName as String] as? String ?? "?", "x": x.minX, "y": x.minY, "w": x.width, "h": x.height])
+      covered.append(["owner": above[kCGWindowOwnerName as String] as? String ?? "?", "x": Double(x.minX), "y": Double(x.minY), "w": Double(x.width), "h": Double(x.height)])
     }
-    out.append(["id": w[kCGWindowNumber as String]!, "x": r.minX, "y": r.minY, "w": r.width, "h": r.height,
+    out.append(["id": w[kCGWindowNumber as String]!, "x": Double(r.minX), "y": Double(r.minY), "w": Double(r.width), "h": Double(r.height),
                 "alpha": w[kCGWindowAlpha as String] as? Double ?? 1, "foreground": front, "covered": covered])
   }
   json(out.sorted { ($0["w"] as! Double) * ($0["h"] as! Double) > ($1["w"] as! Double) * ($1["h"] as! Double) })
