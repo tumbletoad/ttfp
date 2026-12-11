@@ -264,6 +264,8 @@ export function startScreen({ dir, seconds }) {
       else await new Promise((r) => setTimeout(r, 250));
     }
     if (!ended) await new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())));
+    // A recorder that has ended removed its own GPU data: a set still there is another's.
+    if (ended) return { ktrace, gpu: null };
     const fresh = [...gpuScratch()].filter(([a]) => !gpuBefore.has(a));
     const gpu = fresh.length === 1 ? fresh[0][0] : null;
     for (const path of gpu ? fresh[0][1] : []) ownDir(path);
