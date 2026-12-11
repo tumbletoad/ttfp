@@ -5,7 +5,7 @@ import { freshEstimate } from '../lib/match.mjs';
 import { cadence, spread } from '../lib/stats.mjs';
 import { countersOf, groups } from '../run.mjs';
 import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
-import { lockFile } from '../lib/slot.mjs';
+import { lockFile, takeSlot } from '../lib/slot.mjs';
 import { deadline, sizeWindow } from '../lib/web.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -547,7 +547,7 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
     writeFileSync(config, JSON.stringify({ machine: 'test', pause: [], ...(kind === 'lockf' ? { slot: ['lockf', '-k', lock] } : { lockFile: lock }) }));
     writeFileSync(join(dir, 'worker.mjs'), SLOT_WORKER);
     const env = { ...process.env, TTFP_BENCH_CONFIG: config };
-    const run = (name) => spawn(process.execPath, [join(dir, 'worker.mjs'), name, dir], { env, stdio: 'ignore' });
+    const run = (name) => spawn(process.execPath, [join(dir, 'worker.mjs'), name, dir], { env, stdio: 'ignore', windowsHide: true });
     const ended = (child) => new Promise((ok) => (child.exitCode !== null || child.signalCode !== null ? ok() : child.on('exit', () => ok())));
     const until = async (cond, ms) => { for (const t0 = Date.now(); !cond() && Date.now() - t0 < ms;) await sleep(50); return cond(); };
     const a = run('a');
@@ -576,36 +576,22 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
   });
 }
 
-test('a run cancelled while the slot recovers an earlier run never measures', { timeout: 30_000, skip: NO_ADAPTER }, async () => {
+test('a cancellation that comes while the slot recovers earlier runs releases the slot and starts no owner', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
-  const lock = join(dir, 'lock');
-  const hold = join(dir, 'hold');
-  const config = join(dir, 'bench.json');
-  writeFileSync(config, JSON.stringify({ machine: 'test', pause: [], lockFile: lock }));
-  writeFileSync(join(dir, 'worker.mjs'), SLOT_WORKER);
-  writeFileSync(hold, '');
-  const env = { ...process.env, TTFP_BENCH_CONFIG: config, TTFP_BENCH_RECOVER_HOLD: hold };
-  const run = spawn(process.execPath, [join(dir, 'worker.mjs'), 'r', dir], { env, stdio: 'ignore' });
-  const until = async (cond, ms) => { for (const t0 = Date.now(); !cond() && Date.now() - t0 < ms;) await sleep(50); return cond(); };
-  let gone = false;
-  run.on('exit', () => { gone = true; });
+  const path = join(dir, 'lock');
+  const adapter = { identify: (pids) => Object.fromEntries(pids.map((p) => [p, p === process.pid ? { start: 'me' } : null])) };
   try {
-    // The guardian holds the slot and is held right after its recovery, with no owner yet.
-    assert.ok(await until(() => existsSync(`${hold}.recovered`), 15_000), 'the guardian recovers');
-    run.kill('SIGINT');
-    await sleep(500);
-    rmSync(hold);
-    assert.ok(await until(() => gone, 5000), 'the cancelled run ends');
-    assert.ok(await until(() => !existsSync(lock), 5000), 'the slot is released');
-    await sleep(2500);
-    assert.equal(existsSync(join(dir, 'r.measured')), false, 'the cancelled run never measures');
-  } finally {
-    rmSync(hold, { force: true });
-    writeFileSync(join(dir, 'r.release'), '');
-    if (!gone) run.kill('SIGTERM');
-    await sleep(500);
-    rmSync(dir, { recursive: true, force: true });
-  }
+    let cancelled = false;
+    // The signal arrives while recovery awaits.
+    const recovery = async () => { await sleep(50); cancelled = true; await sleep(50); };
+    assert.equal(await takeSlot(adapter, { lockFile: path }, () => cancelled, recovery), null);
+    assert.equal(existsSync(path), false, 'the slot is released');
+    // Without a cancellation the slot is held, and released by its owner.
+    const release = await takeSlot(adapter, { lockFile: path }, () => false, async () => {});
+    assert.equal(existsSync(path), true);
+    release();
+    assert.equal(existsSync(path), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('the macOS adapter exports everything the interface asks', async () => {

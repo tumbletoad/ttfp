@@ -55,8 +55,6 @@ const CALLER = 'TTFP_BENCH_CALLER';
 const GUARD_FILE = 'TTFP_BENCH_GUARD_FILE';
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const WINDOWS = process.platform === 'win32';
-// A file whose presence holds the guardian right after recovery, for the slot's own tests.
-const RECOVER_HOLD = 'TTFP_BENCH_RECOVER_HOLD';
 
 /**
  * The slot's own folder, which only this user can open: under the user's local app data on
@@ -220,6 +218,20 @@ export async function lockFile(adapter, path, stop = () => false) {
   }
 }
 
+/**
+ * Takes the slot and cleans up after earlier runs. Returns release(), or null, with the slot
+ * released, once `stop()` holds: while it waits, or after recovery, which awaits, so a
+ * cancellation can come in it before there is an owner to stop. `recovery` is replaceable
+ * for the slot's own tests.
+ */
+export async function takeSlot(adapter, config, stop, recovery = recover) {
+  const release = config.lockFile ? await lockFile(adapter, config.lockFile, stop) : () => {};
+  if (!release) return null;
+  if (!stop()) await recovery(adapter);
+  if (stop()) { release(); return null; }
+  return release;
+}
+
 /** Directly under the slot command: runs the owner and cleans up after it, however it ends. */
 async function guard(argv) {
   // First, so the caller can reach this process from now on.
@@ -242,15 +254,8 @@ async function guard(argv) {
   const { loadConfig } = await import('./config.mjs');
   const adapter = await (await import('../adapters/index.mjs')).adapter();
   const config = loadConfig();
-  const release = config.lockFile ? await lockFile(adapter, config.lockFile, stop) : () => {};
-  if (!release || stop()) ended(1, release ?? undefined);
-  await recover(adapter);
-  if (process.env[RECOVER_HOLD]) {
-    writeFileSync(`${process.env[RECOVER_HOLD]}.recovered`, '');
-    while (existsSync(process.env[RECOVER_HOLD])) await sleep(50);
-  }
-  // A cancellation may have come while recovery awaited, before there was an owner to stop.
-  if (stop()) ended(1, release);
+  const release = await takeSlot(adapter, config, stop);
+  if (!release) ended(1);
   const dir = mkdtempSync(join(slotDir(), 'run-'));
   const file = join(dir, 'registry.jsonl');
   writeFileSync(file, JSON.stringify({ guardian: process.pid, start: adapter.identify([process.pid])[process.pid]?.start }) + '\n');

@@ -227,9 +227,9 @@ function windowsPx(pid) {
 
 /**
  * Called right before the launch: notes the window that has the focus and the time of the
- * last input. Returns launched(pid), called right after it, which waits up to 15 s for the
- * new window and asks once for the focus for it; Windows grants it only while no one is
- * using the machine. When this process ends, the focus goes back to the noted window, if
+ * last input. Returns launched(pid), called at the spawn, which waits up to 15 s for the new
+ * window and asks once for the focus for it, unless someone has used the machine since the
+ * launch: then the focus stays where they put it. When this process ends, the focus goes back to the noted window, if
  * the focus was asked for and no one has used the machine since.
  */
 export function focus() {
@@ -248,6 +248,7 @@ export function focus() {
     for (const t0 = Date.now(); Date.now() - t0 < 15000; await sleep(100)) {
       const [w] = windowsPx(pid);
       if (w) {
+        if (helperNow('input').input !== before.input) return false;
         asked = true;
         return helperNow('focus', w.id).granted;
       }

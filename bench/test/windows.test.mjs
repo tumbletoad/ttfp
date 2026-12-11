@@ -50,10 +50,11 @@ test('an empty capture, or one in another layout, is unavailable', () => {
 
 test('the focus is noted before the launch and asked for once after it; windowsOf only reads', async () => {
   const calls = [];
-  let shown = false;
+  let shown = false, input = 1234;
   useHelper((op, ...args) => {
     calls.push([op, ...args].join(' '));
-    if (op === 'foreground') return { hwnd: 7, owner: 'editor.exe', input: 1234 };
+    if (op === 'foreground') return { hwnd: 7, owner: 'editor.exe', input };
+    if (op === 'input') return { input };
     if (op === 'windows') return shown ? [{ id: 42, x: 0, y: 0, w: 1920, h: 1080, dpi: 120, cls: 'CASCADIA_HOSTING_WINDOW_CLASS' }] : [];
     if (op === 'focus') return { granted: true };
     if (op === 'covers') return { covered: [{ owner: 'explorer.exe', cls: 'Shell_TrayWnd', x: 0, y: 1020, w: 1920, h: 60 }], foreground: false };
@@ -69,9 +70,9 @@ test('the focus is noted before the launch and asked for once after it; windowsO
     await new Promise((r) => setTimeout(r, 250));
     shown = true;
     assert.equal(await granted, true);
-    // Reads of the windows until one is there, then the one request.
-    assert.equal(calls.at(-1), 'focus 42');
-    assert.ok(calls.slice(1, -1).every((c) => c === 'windows 1000') && calls.length > 3, calls.join(', '));
+    // Reads of the windows until one is there, a check for input since the launch, then the one request.
+    assert.deepEqual(calls.slice(-2), ['input', 'focus 42']);
+    assert.ok(calls.slice(1, -2).every((c) => c === 'windows 1000') && calls.length > 4, calls.join(', '));
     // Samples read the windows and what covers them, and nothing else, even without the focus.
     calls.length = 0;
     for (let i = 0; i < 3; i++) {
@@ -80,6 +81,12 @@ test('the focus is noted before the launch and asked for once after it; windowsO
       assert.deepEqual([w.w, w.h, w.foreground, w.covered[0].h], [1536, 864, false, 48]);
     }
     assert.deepEqual(calls, Array.from({ length: 3 }, () => ['windows 1000', 'covers 42']).flat());
+    // Someone used the machine between the launch and the window: no request.
+    calls.length = 0;
+    const again = focus();
+    input = 5678;
+    assert.equal(await again(1000), false);
+    assert.deepEqual(calls, ['foreground', 'windows 1000', 'input']);
   } finally {
     useHelper(null);
   }

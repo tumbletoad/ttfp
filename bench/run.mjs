@@ -225,9 +225,7 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
   const server = await serve({ '/': readFileSync(pageFile, 'utf8'), '/blank': BLANK });
   let chrome = null, screen = null, chromeTrace = null;
   try {
-    const launched = os.focus?.();
-    chrome = await launchChrome({ chrome: os.chrome(config), url: `${server.origin}/blank` });
-    await launched?.(chrome.pid).catch(() => false);
+    chrome = await launchChrome({ chrome: os.chrome(config), url: `${server.origin}/blank`, launched: os.focus?.() });
     const asked = SIZES[o.size].web ?? [display.widthPx, display.heightPx];
     await sizeWindow(chrome, SIZES[o.size].web);
     // `timing` gives GPU time per frame at every quality; Auto times the GPU anyway.

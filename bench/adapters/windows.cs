@@ -58,6 +58,7 @@ public static class BenchHelper {
             case "windows": return Windows(uint.Parse(a[1]));
             case "covers": return Covers(long.Parse(a[1]));
             case "foreground": return Foreground();
+            case "input": return Obj("input", Num(LastInput()));
             case "focus": return Focus(long.Parse(a[1]));
             case "refocus": return Refocus(long.Parse(a[1]), uint.Parse(a[2]));
             case "close": return PostMessage(new IntPtr(long.Parse(a[1])), 0x0010, IntPtr.Zero, IntPtr.Zero) ? "true" : "false";
