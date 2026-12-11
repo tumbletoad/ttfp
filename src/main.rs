@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use ttfp::fire::Fire;
 use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
-use ttfp::profile::{Stage, span, timed};
+use ttfp::profile::{self, Stage, span, timed};
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
@@ -125,6 +125,8 @@ fn burn_out(
     let mut meter = Meter::default();
     let mut pace = Pace::new(controls.settings.fps, Instant::now());
     let end = options.seconds.map(|s| pace.due() + Duration::from_secs(s));
+    // The first frame's stages are its own, not the start's.
+    profile::clear();
 
     loop {
         timed(Stage::Wait, || terminal.wait(pace.due(), &mut keys))?;
@@ -139,11 +141,13 @@ fn burn_out(
         if end.is_some_and(|end| now >= end) {
             return Ok(Ended::Seconds);
         }
+        drop(acting);
+        let pacing = span(Stage::Pace);
         pace.set(controls.settings.fps, now);
         let Some(steps) = pace.frame(now) else {
             continue;
         };
-        drop(acting);
+        drop(pacing);
 
         let glyphs = controls.settings.glyphs.unwrap_or(drawn);
         let params = &controls.settings.params;
@@ -198,10 +202,8 @@ fn burn(
     params: &Params,
 ) -> (bool, Duration) {
     let was = (frame.cells(), frame.glyphs());
-    let laying = span(Stage::LayOut);
-    frame.resize(columns, rows, glyphs);
-    fire.lay_out(frame);
-    drop(laying);
+    timed(Stage::Resize, || frame.resize(columns, rows, glyphs));
+    timed(Stage::LayOut, || fire.lay_out(frame));
     let start = Instant::now();
     timed(Stage::Steps, || fire.steps(steps, params));
     let step = start.elapsed();

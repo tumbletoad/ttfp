@@ -3,8 +3,9 @@
 //! stage whose span encloses it, so a stage's children can be checked against it.
 //!
 //! A stage is timed with a guard: `let _t = span(Stage::Advect);` adds the time until the
-//! guard drops to the stage's tally on this thread. [`take`] hands over the tallies since
-//! the last call and starts them again, once a frame.
+//! guard drops to the stage's tally on this thread. `take` hands over the tallies since
+//! the last call and starts them again, once a frame. The tallies are a fixed array, so
+//! timing allocates nothing.
 
 /// The stages: name, the label a report gives it, and the stage that encloses it (`-` for
 /// one that only the frame encloses: the time between the ends of two frames' writes).
@@ -30,8 +31,10 @@ stages! {
     // The loop around a frame, in `main.rs`.
     Wait "wait" -,
     Act "act" -,
+    Pace "pace" -,
     Size "size" -,
     Burn "burn" -,
+    Resize "burn.resize" Burn,
     LayOut "burn.lay_out" Burn,
     Steps "burn.steps" Burn,
     Heed "step.heed" Steps,
@@ -53,6 +56,12 @@ stages! {
     SideStir "side.stir" SideBurn,
     SideWalls "side.walls" SideBurn,
     SidePressure "side.pressure" SideBurn,
+    SideLevel0 "side.pressure.0" SidePressure,
+    SideLevel1 "side.pressure.1" SidePressure,
+    SideLevel2 "side.pressure.2" SidePressure,
+    SideLevel3 "side.pressure.3" SidePressure,
+    SideLevel4 "side.pressure.4" SidePressure,
+    SideLevel5 "side.pressure.5" SidePressure,
     SideNeck "side.neck" SideBurn,
     SideCold "side.cold" Sides,
     SidePuff "side.puff" Sides,
@@ -68,6 +77,12 @@ stages! {
     FrontStir "front.stir" Front,
     FrontWalls "front.walls" Front,
     FrontPressure "front.pressure" Front,
+    FrontLevel0 "front.pressure.0" FrontPressure,
+    FrontLevel1 "front.pressure.1" FrontPressure,
+    FrontLevel2 "front.pressure.2" FrontPressure,
+    FrontLevel3 "front.pressure.3" FrontPressure,
+    FrontLevel4 "front.pressure.4" FrontPressure,
+    FrontLevel5 "front.pressure.5" FrontPressure,
     FrontNeck "front.neck" Front,
     Glow "step.glow" Steps,
     Sparks "step.sparks" Steps,
@@ -79,6 +94,12 @@ stages! {
     Prepare "render.prepare" Render,
     Emit "render.emit" Render,
     AddGlow "render.glow" Render,
+    GlowNear "glow.near" AddGlow,
+    GlowFar0 "glow.far.0" AddGlow,
+    GlowFar1 "glow.far.1" AddGlow,
+    GlowFar2 "glow.far.2" AddGlow,
+    GlowNarrow "glow.narrow" AddGlow,
+    GlowWide "glow.wide" AddGlow,
     Rim "render.rim" Render,
     Resample "render.resample" Render,
     Light "render.light" Render,
@@ -106,6 +127,9 @@ pub(crate) struct Passes {
     pub stir: Stage,
     pub walls: Stage,
     pub pressure: Stage,
+    /// The pressure solver's levels, finest first. The last holds it and every coarser.
+    #[cfg(feature = "profile")]
+    pub levels: [Stage; 6],
     pub neck: Stage,
 }
 
@@ -121,9 +145,19 @@ pub(crate) const FRONT: Passes = Passes {
     stir: Stage::FrontStir,
     walls: Stage::FrontWalls,
     pressure: Stage::FrontPressure,
+    #[cfg(feature = "profile")]
+    levels: [
+        Stage::FrontLevel0,
+        Stage::FrontLevel1,
+        Stage::FrontLevel2,
+        Stage::FrontLevel3,
+        Stage::FrontLevel4,
+        Stage::FrontLevel5,
+    ],
     neck: Stage::FrontNeck,
 };
 
+#[cfg(feature = "profile")]
 pub(crate) const SIDE: Passes = Passes {
     easing: Stage::SideEasing,
     advect: Stage::SideAdvect,
@@ -136,10 +170,19 @@ pub(crate) const SIDE: Passes = Passes {
     stir: Stage::SideStir,
     walls: Stage::SideWalls,
     pressure: Stage::SidePressure,
+    #[cfg(feature = "profile")]
+    levels: [
+        Stage::SideLevel0,
+        Stage::SideLevel1,
+        Stage::SideLevel2,
+        Stage::SideLevel3,
+        Stage::SideLevel4,
+        Stage::SideLevel5,
+    ],
     neck: Stage::SideNeck,
 };
 
-/// What a stage took since the last [`take`]: nanoseconds and calls.
+/// What a stage took since the last `take`: nanoseconds and calls.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tally {
     pub nanos: u64,
@@ -148,7 +191,7 @@ pub struct Tally {
 
 #[cfg(feature = "profile")]
 pub use timing::take;
-pub use timing::{Span, span};
+pub use timing::{Span, clear, span};
 
 /// Runs `f` as `stage`.
 #[inline(always)]
@@ -201,6 +244,11 @@ mod timing {
     pub fn take() -> [Tally; COUNT] {
         TALLIES.with(|t| std::array::from_fn(|i| t[i].take()))
     }
+
+    /// Starts the tallies of this thread again.
+    pub fn clear() {
+        take();
+    }
 }
 
 #[cfg(not(feature = "profile"))]
@@ -220,6 +268,9 @@ mod timing {
     pub fn span(_: Stage) -> Span {
         Span
     }
+
+    #[inline(always)]
+    pub fn clear() {}
 }
 
 #[cfg(all(test, feature = "profile"))]

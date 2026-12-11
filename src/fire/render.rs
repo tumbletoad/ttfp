@@ -278,10 +278,13 @@ impl Renderer {
         for (k, l) in narrow.iter_mut().enumerate() {
             *l = 0.2126 * r[k] + 0.7152 * g[k] + 0.0722 * bl[k];
         }
-        gaussian(narrow, near, a, b, s, (w, h), layout.near);
+        timed(Stage::GlowNear, || {
+            gaussian(narrow, near, a, b, s, (w, h), layout.near)
+        });
         far.fill(0.0);
-        for (&radius, (_, share)) in layout.far.iter().zip(FAR_FALLOFF) {
-            gaussian(narrow, wide, a, b, s, (w, h), radius);
+        let stages = [Stage::GlowFar0, Stage::GlowFar1, Stage::GlowFar2];
+        for ((&radius, (_, share)), stage) in layout.far.iter().zip(FAR_FALLOFF).zip(stages) {
+            timed(stage, || gaussian(narrow, wide, a, b, s, (w, h), radius));
             for (f, l) in far.iter_mut().zip(wide.iter()) {
                 *f += share * l;
             }
@@ -295,8 +298,12 @@ impl Renderer {
             }
         }
         for (light, glow) in self.emitted[..3].iter_mut().zip(&mut self.glow) {
-            gaussian(light, narrow, a, b, s, (w, h), radii[0]);
-            gaussian(light, wide, a, b, s, (w, h), radii[1]);
+            timed(Stage::GlowNarrow, || {
+                gaussian(light, narrow, a, b, s, (w, h), radii[0])
+            });
+            timed(Stage::GlowWide, || {
+                gaussian(light, wide, a, b, s, (w, h), radii[1])
+            });
             for (((l, g), n), wd) in light.iter_mut().zip(glow).zip(&*narrow).zip(&*wide) {
                 *g = GLOW[0].1 * n + GLOW[1].1 * wd;
                 if !fine {

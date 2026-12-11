@@ -436,10 +436,14 @@ impl Sim {
     }
 
     pub(crate) fn step(&mut self, weather: &Weather) {
+        // Only a timed build tells the views apart: without timers the passes name nothing.
+        #[cfg(feature = "profile")]
         let passes = match self.pressure.screens() {
             true => &profile::FRONT,
             false => &profile::SIDE,
         };
+        #[cfg(not(feature = "profile"))]
+        let passes = &profile::FRONT;
         let t = span(passes.easing);
         if self.easing > 0 {
             let share = 1.0 / self.easing as f32;
@@ -469,6 +473,8 @@ impl Sim {
         timed(passes.stir, || self.stir());
         timed(passes.walls, || self.close_walls());
         let t = span(passes.pressure);
+        #[cfg(feature = "profile")]
+        self.pressure.time_levels(&passes.levels);
         self.pressure.project(
             &mut self.u,
             &mut self.v,

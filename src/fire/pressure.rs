@@ -11,6 +11,9 @@
 //! distance about the depth over pi, the slowest mode across the depth.
 
 /// Weight of each Jacobi update. 4/5 damps the fine-scale error fastest in 2D.
+#[cfg(feature = "profile")]
+use crate::profile::{Stage, span};
+
 const OMEGA: f32 = 0.8;
 const PRE_SWEEPS: usize = 2;
 const POST_SWEEPS: usize = 2;
@@ -42,9 +45,18 @@ struct Level {
     b: Vec<f32>,
     r: Vec<f32>,
     scratch: Vec<f32>,
+    /// The stage this level's work is timed as, if any.
+    #[cfg(feature = "profile")]
+    stage: Option<Stage>,
 }
 
 impl Level {
+    /// Times this level's work until the guard drops.
+    #[cfg(feature = "profile")]
+    fn timed(&self) -> Option<crate::profile::Span> {
+        self.stage.map(span)
+    }
+
     fn stride(&self) -> usize {
         self.nx + 2
     }
@@ -70,6 +82,8 @@ impl Level {
             b: zeros(),
             r: zeros(),
             scratch: zeros(),
+            #[cfg(feature = "profile")]
+            stage: None,
         }
     }
 
@@ -187,6 +201,8 @@ impl Level {
 
 fn vcycle(levels: &mut [Level]) {
     let (fine, rest) = levels.split_first_mut().expect("at least one level");
+    #[cfg(feature = "profile")]
+    let t = fine.timed();
     let Some(coarse) = rest.first_mut() else {
         fine.smooth(COARSE_SWEEPS);
         return;
@@ -213,7 +229,11 @@ fn vcycle(levels: &mut [Level]) {
         }
         coarse.q[k..k + coarse.nx].fill(0.0);
     }
+    #[cfg(feature = "profile")]
+    drop(t);
     vcycle(rest);
+    #[cfg(feature = "profile")]
+    let _t = fine.timed();
     let coarse = &mut rest[0];
     coarse.fill_ghosts();
     // Each fine cell takes the error of the coarse cell it lies in and of the three
@@ -282,6 +302,8 @@ impl Pressure {
         cycles: usize,
     ) {
         let fine = &mut self.levels[0];
+        #[cfg(feature = "profile")]
+        let t = fine.timed();
         let (nx, ny) = (fine.nx, fine.ny);
         let s = fine.stride();
         for j in 0..ny {
@@ -294,10 +316,14 @@ impl Pressure {
                 *b = outflow - swell[i] * h;
             }
         }
+        #[cfg(feature = "profile")]
+        drop(t);
         for _ in 0..cycles {
             vcycle(&mut self.levels);
         }
         let fine = &mut self.levels[0];
+        #[cfg(feature = "profile")]
+        let _t = fine.timed();
         fine.fill_ghosts();
         for j in 0..ny {
             let q = &fine.q[(j + 1) * s..(j + 2) * s];
@@ -332,6 +358,15 @@ impl Pressure {
                     0.0
                 };
             }
+        }
+    }
+
+    /// Times each level's work as `stages`, finest first, the last for it and every
+    /// coarser. The finest also takes the flow's divergence and the pressure's gradient.
+    #[cfg(feature = "profile")]
+    pub(crate) fn time_levels(&mut self, stages: &[Stage]) {
+        for (k, level) in self.levels.iter_mut().enumerate() {
+            level.stage = Some(stages[k.min(stages.len() - 1)]);
         }
     }
 
