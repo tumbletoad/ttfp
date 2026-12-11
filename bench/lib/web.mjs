@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect, page as attach } from './cdp.mjs';
-import { disown, own } from './slot.mjs';
+import { disown, own, ownDir } from './slot.mjs';
 
 /**
  * Serves `pages` ({path: html}) on a free local port. The isolation headers give
@@ -37,6 +37,7 @@ export const BLANK = '<!doctype html><meta charset=utf-8><title>TTFP bench</titl
  */
 export async function launchChrome({ chrome, url }) {
   const profile = mkdtempSync(join(tmpdir(), 'ttfp-bench-chrome-'));
+  ownDir(profile);
   const child = spawn(chrome.path, [
     ...chrome.flags,
     `--user-data-dir=${profile}`,

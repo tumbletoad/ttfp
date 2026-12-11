@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { adapter } from './adapters/index.mjs';
 import { loadConfig } from './lib/config.mjs';
-import { disown, holdSlot, own } from './lib/slot.mjs';
+import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
 import { round } from './lib/stats.mjs';
 import { freshEstimate } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
@@ -59,6 +59,7 @@ await holdSlot(config);
 const os = await adapter();
 const awake = os.keepAwake();
 const dir = mkdtempSync(join(tmpdir(), 'ttfp-validate-'));
+ownDir(dir);
 let result;
 try {
   result = values.target === 'web' ? await web() : await terminal();

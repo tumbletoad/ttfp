@@ -56,6 +56,11 @@ export function own(pid) {
   if (start) appendFileSync(process.env[REGISTRY], JSON.stringify({ launched: pid, start }) + '\n');
 }
 
+/** Notes a scratch folder the worker made, so the slot removes it if the worker cannot. */
+export function ownDir(path) {
+  if (process.env[REGISTRY] && path) appendFileSync(process.env[REGISTRY], JSON.stringify({ dir: path }) + '\n');
+}
+
 /** Notes that a launched process has ended, so it is left alone. */
 export function disown(pid) {
   if (process.env[REGISTRY] && pid) appendFileSync(process.env[REGISTRY], JSON.stringify({ ended: pid }) + '\n');
@@ -85,6 +90,8 @@ async function cleanup(adapter, file) {
     for (let i = 0; i < 100 && same(e.launched, e.start); i++) await sleep(100);
     if (!same(e.launched, e.start)) note(file, { ended: e.launched });
   }
+  // Scratch folders, once what wrote to them is gone.
+  for (const e of entries) if (e.dir) rmSync(e.dir, { recursive: true, force: true });
   // A pause is noted before the signal; resume it if that process is stopped now.
   for (const e of entries) {
     if (!e.pausing || resumed.has(e.pausing)) continue;

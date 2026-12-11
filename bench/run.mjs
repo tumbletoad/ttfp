@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loadConfig, ROOT } from './lib/config.mjs';
-import { disown, holdSlot, own } from './lib/slot.mjs';
+import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
 import { build, source } from './lib/build.mjs';
 import { terminalApp, webApp } from './lib/app.mjs';
 import { cadence, round, spread } from './lib/stats.mjs';
@@ -147,6 +147,7 @@ const mode = (o) => ({
 
 export async function runCase(o, config, os, held = { paused: [] }) {
   const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-'));
+  if (!o.keep) ownDir(dir);
   const startedAt = new Date().toISOString();
   const problems = [];
   let awake = null, src = {};
