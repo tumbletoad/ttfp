@@ -182,12 +182,15 @@ async function runTerminal(o, config, os, { bin }, dir, display) {
   const command = [bin, '--record', file, '--seconds', String(total), '--seed', o.seed, '--intensity', String(o.intensity),
     '--fps', o.fps, '--glyphs', o.glyphs, '--meter', 'off'];
   const launchedAt = Date.now();
+  const launched = os.focus?.();
   const term = os.launchTerminal({ command, cells, title: `ttfp-bench-${process.pid}`, ghostty: config.ghostty });
   own(term.pid);
+  const focused = launched?.(term.pid).catch(() => false);
   const screen = o.screen ? os.startScreen({ dir, seconds: o.warmupS + o.measuredS + 5 }) : null;
   own(screen?.pid);
   try {
     await sleep(3000);
+    await focused;
     const windows = await os.windowsOf(term.pid);
     await sleep(launchedAt + o.warmupS * 1000 - Date.now());
     // The app's process, as the adapter identifies it, read once the window is up.
@@ -226,7 +229,7 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
   const server = await serve({ '/': readFileSync(pageFile, 'utf8'), '/blank': BLANK });
   let chrome = null, screen = null, chromeTrace = null;
   try {
-    chrome = await launchChrome({ chrome: os.chrome(config), url: `${server.origin}/blank` });
+    chrome = await launchChrome({ chrome: os.chrome(config), url: `${server.origin}/blank`, launched: os.focus?.() });
     const asked = SIZES[o.size].web ?? [display.widthPx, display.heightPx];
     await sizeWindow(chrome, fillsDisplay(SIZES[o.size].web, display) ? null : asked);
     // `timing` gives GPU time per frame at every quality; Auto times the GPU anyway.
@@ -488,6 +491,8 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   const shown = samples.map((ws) => content(ws)[0]).filter(Boolean);
   const coveredBy = [...new Set(shown.flatMap((w) => (w.covered ?? []).map((c) => c.owner)))];
   if (coveredBy.length) problems.push(`the window was partly covered by ${coveredBy.join(', ')}`);
+  const away = shown.filter((w) => w.foreground === false).length;
+  if (away) problems.push(`the window's app did not have the focus in ${away} of ${shown.length} samples`);
 
   // The size, checked from the app itself; the web's at every moment of the span in webApp.
   const terminal = o.version === 'terminal';

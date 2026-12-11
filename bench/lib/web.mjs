@@ -33,9 +33,11 @@ export const BLANK = '<!doctype html><meta charset=utf-8><title>TTFP bench</titl
 /**
  * Starts Chrome ({path, flags} from the adapter) with a fresh profile of its own on `url`, as
  * an app window with no tab strip.
+ * `launched(pid)`, the adapter's focus request (adapters/interface.mjs `focus`), starts at
+ * the spawn, so it asks for the focus as the window opens, not after the page is ready.
  * Returns {cdp, page, pid, profile, close()}; on a failure it closes what it opened and throws.
  */
-export async function launchChrome({ chrome, url }) {
+export async function launchChrome({ chrome, url, launched }) {
   const profile = mkdtempSync(join(tmpdir(), 'ttfp-bench-chrome-'));
   ownDir(profile);
   const child = spawn(chrome.path, [
@@ -55,6 +57,7 @@ export async function launchChrome({ chrome, url }) {
     `--app=${url}`,
   ], { stdio: 'ignore', detached: true });
   own(child.pid);
+  const focused = launched?.(child.pid).catch(() => false);
   const exited = new Promise((r) => child.on('exit', r));
   let cdp = null;
   const close = async () => {
@@ -82,6 +85,7 @@ export async function launchChrome({ chrome, url }) {
       asking = false;
       if (ready !== 'complete') await readyWait(sleep(50));
     }
+    await focused;
     return { cdp, page: pg, pid: child.pid, profile, close };
   } catch (e) {
     await close();

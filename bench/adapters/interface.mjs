@@ -88,6 +88,11 @@ export const OPTIONAL = {
   // at all, { unavailable: reason } in the system's own words (as `perf_event_paranoid is
   // 4`), which the record keeps as `cost.counters.unavailable`.
   counters: 'function',
+  // () called right before the harness launches the measured window; returns launched(pid),
+  // called once right after, which gives that process's new window the focus where the OS
+  // needs it asked for. The adapter may give the focus back when the run's process ends.
+  // windowsOf only reads; it never asks for the focus.
+  focus: 'function',
 };
 
 /** The names an adapter lacks or exports with the wrong type. */
