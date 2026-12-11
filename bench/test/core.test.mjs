@@ -5,7 +5,7 @@ import { freshEstimate } from '../lib/match.mjs';
 import { cadence, spread } from '../lib/stats.mjs';
 import { countersOf, groups } from '../run.mjs';
 import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
-import { lockFile } from '../lib/slot.mjs';
+import { lockFile, takeSlot } from '../lib/slot.mjs';
 import { deadline, sizeWindow } from '../lib/web.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -547,7 +547,7 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
     writeFileSync(config, JSON.stringify({ machine: 'test', pause: [], ...(kind === 'lockf' ? { slot: ['lockf', '-k', lock] } : { lockFile: lock }) }));
     writeFileSync(join(dir, 'worker.mjs'), SLOT_WORKER);
     const env = { ...process.env, TTFP_BENCH_CONFIG: config };
-    const run = (name) => spawn(process.execPath, [join(dir, 'worker.mjs'), name, dir], { env, stdio: 'ignore' });
+    const run = (name) => spawn(process.execPath, [join(dir, 'worker.mjs'), name, dir], { env, stdio: 'ignore', windowsHide: true });
     const ended = (child) => new Promise((ok) => (child.exitCode !== null || child.signalCode !== null ? ok() : child.on('exit', () => ok())));
     const until = async (cond, ms) => { for (const t0 = Date.now(); !cond() && Date.now() - t0 < ms;) await sleep(50); return cond(); };
     const a = run('a');
@@ -575,6 +575,24 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
     }
   });
 }
+
+test('a cancellation that comes while the slot recovers earlier runs releases the slot and starts no owner', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
+  const path = join(dir, 'lock');
+  const adapter = { identify: (pids) => Object.fromEntries(pids.map((p) => [p, p === process.pid ? { start: 'me' } : null])) };
+  try {
+    let cancelled = false;
+    // The signal arrives while recovery awaits.
+    const recovery = async () => { await sleep(50); cancelled = true; await sleep(50); };
+    assert.equal(await takeSlot(adapter, { lockFile: path }, () => cancelled, recovery), null);
+    assert.equal(existsSync(path), false, 'the slot is released');
+    // Without a cancellation the slot is held, and released by its owner.
+    const release = await takeSlot(adapter, { lockFile: path }, () => false, async () => {});
+    assert.equal(existsSync(path), true);
+    release();
+    assert.equal(existsSync(path), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
 
 test('the macOS adapter exports everything the interface asks', async () => {
   assert.deepEqual(check(await import('../adapters/macos.mjs')), []);
