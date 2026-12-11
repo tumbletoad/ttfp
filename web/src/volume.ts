@@ -15,7 +15,8 @@ import voxelWgsl from './gpu/voxel.wgsl';
 import marchWgsl from './gpu/march.wgsl';
 import { DT, type Grid, type Kernels } from './grid';
 import { VIEW_HEIGHT } from './scene';
-import type { Label } from './timing';
+import { cpu } from './profile';
+import type { Passes } from './timing';
 
 export interface VolumeOptions {
   /** Cells up the picture's height. The depth takes half as many, the width what the front view spans. */
@@ -46,8 +47,6 @@ export interface VolumeOptions {
   sides: boolean;
   /** Solver steps per step of the fire. */
   substeps: number;
-  /** Each stage of the step in a pass of its own, for timing. */
-  profile: boolean;
 }
 
 export const VOLUME_DEFAULTS: VolumeOptions = {
@@ -65,7 +64,6 @@ export const VOLUME_DEFAULTS: VolumeOptions = {
   low: 0.25,
   sides: false,
   substeps: 1,
-  profile: false,
 };
 
 /** The 3D solver the page's query asks for, if any: `solver=3d`, with `vox`, `advect`, `cycles`, `conf`, `absorb`, `march`, `diffusivity` and `entrain`. */
@@ -88,7 +86,6 @@ export function volumeOptions(query: URLSearchParams): VolumeOptions | undefined
     low: num('low', d.low),
     sides: query.has('sides') ? num('sides', 0) > 0 : d.sides,
     substeps: Math.max(1, Math.round(num('vsub', d.substeps))),
-    profile: query.has('profile'),
   };
 }
 
@@ -98,6 +95,11 @@ const BACK = -0.2;
 const LEVELS = 5;
 const STEP = 2 ** (LEVELS - 1);
 const COARSE_SWEEPS = 40;
+/** The names `profile` times the pressure solve under, by level of the multigrid and kind of work. */
+const PRESSURE = Array.from({ length: LEVELS }, (_, l) => {
+  const at = `front/pressure/${l}/`;
+  return { smooth: `${at}smooth`, restrict: `${at}restrict`, prolong: `${at}prolong`, coarse: `${at}coarse` };
+});
 const VOL_WORDS = 48;
 const VOL_FIELDS = [
   'nx', 'ny', 'nz', 'cells', 'h', 'x0', 'z0', 'dt', 'h2', 'nx2', 'ny2', 'rate', 'throat0', 'throat1', 'inflow', 'layer',
@@ -152,7 +154,7 @@ export class Volume {
   private readonly base: Record<string, number>;
   private readonly adoptInto: (old: Volume) => GPUBindGroup;
 
-  constructor(private readonly device: GPUDevice, k: Kernels, private front: Grid, private readonly o: VolumeOptions) {
+  constructor(private readonly device: GPUDevice, private readonly k: Kernels, private front: Grid, private readonly o: VolumeOptions) {
     this.asked = o.rows;
     const rows = Math.max(2 * STEP, Math.round(o.rows / (2 * STEP)) * 2 * STEP);
     this.ny = rows;
@@ -272,6 +274,7 @@ export class Volume {
         ],
       });
 
+    cpu?.open('volume/pipelines');
     const layout = device.createPipelineLayout({ bindGroupLayouts: [k.groups[0], g1Layout, emptyLayout, g3Layout] });
     const solver = device.createShaderModule({ code: noiseWgsl + gridWgsl + volWgsl + volumeWgsl });
     const make = (name: string, entryPoint = name, constants?: Record<string, number>): void => {
@@ -286,6 +289,7 @@ export class Volume {
     const march = device.createShaderModule({ code: lightWgsl + volWgsl + marchWgsl });
     this.marchPipe = device.createComputePipeline({ layout: 'auto', compute: { module: march, entryPoint: 'march' } });
     this.stopsPipe = device.createComputePipeline({ layout: 'auto', compute: { module: march, entryPoint: 'stops' } });
+    cpu?.close();
   }
 
   /** The uniforms of every level, with the chimney's throat where the front view has it now. */
@@ -376,9 +380,10 @@ export class Volume {
 
   /** Takes on the flow and the gas of `old`, a volume of another size, at the same places. */
   adopt(old: Volume): void {
+    cpu?.open('volume/adopt');
     const d = this.device;
     const encoder = d.createCommandEncoder();
-    const pass = encoder.beginComputePass();
+    const pass = this.eventPass(encoder, 'volume-adopt');
     pass.setPipeline(this.pipes.get('resample') as GPUComputePipeline);
     pass.setBindGroup(0, this.front.g0);
     pass.setBindGroup(1, this.g1[0]);
@@ -387,6 +392,12 @@ export class Volume {
     pass.dispatchWorkgroups(Math.ceil((this.nx + 1) / 8), Math.ceil((this.ny + 1) / 8), Math.ceil((this.nz + 1) / 4));
     pass.end();
     d.queue.submit([encoder.finish()]);
+    cpu?.close();
+  }
+
+  /** A pass of a change's work: with `profile`, timed as `event/name`. */
+  private eventPass(encoder: GPUCommandEncoder, name: string): GPUComputePassEncoder {
+    return encoder.beginComputePass(this.k.timeEvent ? { label: name, timestampWrites: this.k.timeEvent(name) } : undefined);
   }
 
   destroy(): void {
@@ -419,81 +430,85 @@ export class Volume {
 
   /** Lays the hearth of the scene in `sceneBuffer` into the volume, and builds the multigrid's faces. */
   layout(sceneBuffer: GPUBuffer): void {
+    cpu?.open('volume/layout');
     const d = this.device;
     this.writeUniforms();
     const encoder = d.createCommandEncoder();
-    const pass = encoder.beginComputePass();
+    let pass = this.eventPass(encoder, 'volume-voxelize');
     pass.setPipeline(this.voxelPipe);
     pass.setBindGroup(0, d.createBindGroup({ layout: this.voxelPipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: sceneBuffer } }] }));
     pass.setBindGroup(1, d.createBindGroup({ layout: this.voxelPipe.getBindGroupLayout(1), entries: [{ binding: 0, resource: { buffer: this.uniforms[0] } }] }));
     pass.setBindGroup(2, d.createBindGroup({ layout: this.voxelPipe.getBindGroupLayout(2), entries: [] }));
     pass.setBindGroup(3, d.createBindGroup({ layout: this.voxelPipe.getBindGroupLayout(3), entries: [{ binding: 0, resource: this.geo.createView() }] }));
     pass.dispatchWorkgroups(...this.groups3);
+    if (this.k.timeEvent) {
+      pass.end();
+      pass = this.eventPass(encoder, 'volume-flags');
+    }
     this.grid3(pass, 'flags', 'flags');
     for (let l = 0; l + 1 < LEVELS; l++) this.grid3(pass, 'coarsen', 'none', l, true);
     pass.end();
     const l0 = this.levels[0];
     encoder.clearBuffer(this.buffer, 4 * l0.q, 4 * this.cells);
     d.queue.submit([encoder.finish()]);
+    cpu?.close();
   }
 
-  private vcycle(pass: GPUComputePassEncoder, l: number): void {
+  private vcycle(pass: GPUComputePassEncoder, passes: Passes, l: number): GPUComputePassEncoder {
+    const at = PRESSURE[l];
     if (l === LEVELS - 1) {
+      pass = passes.stage(pass, at.coarse);
       this.run(pass, 'coarse_solve', 'none', 1, 1, 1, l);
-      return;
+      return pass;
     }
+    pass = passes.stage(pass, at.smooth);
     for (let s = 0; s < 2; s++) {
       this.grid3(pass, 'red', 'none', l);
       this.grid3(pass, 'black', 'none', l);
     }
+    pass = passes.stage(pass, at.restrict);
     this.grid3(pass, 'restrict_q', 'none', l, true);
-    this.vcycle(pass, l + 1);
+    pass = this.vcycle(pass, passes, l + 1);
+    pass = passes.stage(pass, at.prolong);
     this.grid3(pass, 'prolong', 'none', l);
+    pass = passes.stage(pass, at.smooth);
     for (let s = 0; s < 2; s++) {
       this.grid3(pass, 'red', 'none', l);
       this.grid3(pass, 'black', 'none', l);
     }
+    return pass;
   }
 
   /**
    * One step of the fire, after the front view's sources: transport, burning, forces,
-   * pressure. `begin` opens the pass a stage runs in: one pass for all of them, or with
-   * `profile` one each, so the tools can time them.
+   * pressure, and the fields back into the front view, in the pass `front`. With
+   * `profile` each of those is a stage of it.
    */
-  step(begin: (label: Label) => GPUComputePassEncoder): void {
-    this.pass = begin(this.o.profile ? 'transport' : 'front');
-    this.begin = begin;
-    for (let s = 0; s < this.o.substeps; s++) this.substep(s === 0);
-    this.run(this.pass, 'to_front', 'to_front', Math.ceil((this.front.nx + 1) / 8), Math.ceil((this.front.ny + 1) / 8), 1);
-    this.pass.end();
+  step(encoder: GPUCommandEncoder, passes: Passes): void {
+    let pass = passes.compute(encoder, 'front');
+    for (let s = 0; s < this.o.substeps; s++) pass = this.substep(pass, passes);
+    pass = passes.stage(pass, 'front/to-front');
+    this.run(pass, 'to_front', 'to_front', Math.ceil((this.front.nx + 1) / 8), Math.ceil((this.front.ny + 1) / 8), 1);
+    pass.end();
   }
 
-  private pass!: GPUComputePassEncoder;
-  private begin!: (label: Label) => GPUComputePassEncoder;
-
-  /** With `profile`, ends the stage's pass and opens the next. */
-  private stage(label: Label): void {
-    if (!this.o.profile) return;
-    this.pass.end();
-    this.pass = this.begin(label);
-  }
-
-  private substep(first: boolean): void {
-    if (!first) this.stage('transport');
-    this.grid3(this.pass, 'depart', 'depart');
-    if (this.o.mac) this.grid3(this.pass, 'mac_fix', 'mac_fix');
-    this.faces3(this.pass, 'advect_vel', 'advect_vel');
-    this.stage('gas');
-    this.grid3(this.pass, 'react', 'react');
-    this.run(this.pass, 'totals', 'none', 1, 1, 1);
-    this.stage('forces');
-    this.grid3(this.pass, 'curl', 'curl');
-    this.faces3(this.pass, 'force', 'force');
-    this.stage('pressure');
-    this.grid3(this.pass, 'divergence', 'divergence');
-    for (let c = 0; c < this.o.cycles; c++) this.vcycle(this.pass, 0);
-    this.stage('project');
-    this.faces3(this.pass, 'project', 'project');
+  private substep(pass: GPUComputePassEncoder, passes: Passes): GPUComputePassEncoder {
+    pass = passes.stage(pass, 'front/transport');
+    this.grid3(pass, 'depart', 'depart');
+    if (this.o.mac) this.grid3(pass, 'mac_fix', 'mac_fix');
+    this.faces3(pass, 'advect_vel', 'advect_vel');
+    pass = passes.stage(pass, 'front/gas');
+    this.grid3(pass, 'react', 'react');
+    this.run(pass, 'totals', 'none', 1, 1, 1);
+    pass = passes.stage(pass, 'front/forces');
+    this.grid3(pass, 'curl', 'curl');
+    this.faces3(pass, 'force', 'force');
+    pass = passes.stage(pass, 'front/pressure/divergence');
+    this.grid3(pass, 'divergence', 'divergence');
+    for (let c = 0; c < this.o.cycles; c++) pass = this.vcycle(pass, passes, 0);
+    pass = passes.stage(pass, 'front/project');
+    this.faces3(pass, 'project', 'project');
+    return pass;
   }
 
   /** Finds where each cell of the front view's rays meet the hearth, from the depth of the surfaces drawn at the canvas's pixels. */

@@ -15,7 +15,8 @@ import toneWgsl from './gpu/tone.wgsl';
 import { DT, type Grid } from './grid';
 import type { Scene } from './scene';
 import { flameFront, sootTable, tint } from './spectrum';
-import type { Label } from './timing';
+import { cpu } from './profile';
+import type { Passes } from './timing';
 
 const NEAR = 0.03;
 const FAR = [0.14, 0.35, 0.8];
@@ -38,12 +39,6 @@ const VIEW_FLOATS = 36;
 
 const HDR: GPUTextureFormat = 'rgba16float';
 const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float', 'rg16float'];
-
-/** The pass a stage of a frame runs in, so each can be timed. */
-export interface PassDescriptors {
-  compute(label: Label): GPUComputePassDescriptor;
-  render(label: Label, view: GPUTextureView, load: GPULoadOp): GPURenderPassDescriptor;
-}
 
 interface Blur {
   level: number;
@@ -103,6 +98,8 @@ export class Renderer {
   private streakGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
   private sceneBuf!: GPUBuffer;
+  /** With `profile`: the timestamp writes for a pass of a change's work, by its name. */
+  timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
   private aux!: GPUTexture;
   private auxLevels: GPUTexture[] = [];
   private auxGroups: GPUBindGroup[] = [];
@@ -372,6 +369,7 @@ export class Renderer {
 
   /** Draws the hearth of `scene` once, fading in from the one shown if `fade`. */
   setScene(scene: Scene, fade: boolean): void {
+    cpu?.open('surfaces');
     const d = this.device;
     if (this.old) for (const t of this.old) t.destroy();
     this.old = fade && this.surfaces.length ? this.surfaces : undefined;
@@ -381,6 +379,7 @@ export class Renderer {
     const encoder = d.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: this.surfaces.map((t) => ({ view: t.createView(), loadOp: 'clear' as const, storeOp: 'store' as const })),
+      ...(this.timeEvent ? { timestampWrites: this.timeEvent('surfaces') } : {}),
     });
     pass.setPipeline(this.pipes.surfaces);
     pass.setBindGroup(0, d.createBindGroup({ layout: this.pipes.surfaces.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.sceneBuf } }] }));
@@ -389,6 +388,7 @@ export class Renderer {
     d.queue.submit([encoder.finish()]);
     this.stopsStale = true;
     this.bindFrame();
+    cpu?.close();
   }
 
   /** Lets go of the hearth the picture faded from. */
@@ -512,20 +512,22 @@ export class Renderer {
   }
 
   /** After each step: the light the flames give off and the fire light on the hearth. */
-  step(encoder: GPUCommandEncoder, passes: PassDescriptors, reach: number): void {
+  step(encoder: GPUCommandEncoder, passes: Passes, reach: number): void {
     const g = this.grid;
     // The wood's heat follows the fire's reach step by step, also between frames.
     this.view[9] = reach;
     this.write();
     this.cur = 1 - this.cur;
-    let pass = encoder.beginComputePass(passes.compute('light'));
+    let pass = passes.compute(encoder, 'light');
+    pass = passes.stage(pass, 'light/emit');
     pass.setPipeline(this.pipes.emit);
     pass.setBindGroup(0, this.emitGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
     if (this.volume) {
       pass.end();
-      const marching = encoder.beginComputePass(passes.compute('march'));
+      let marching = passes.compute(encoder, 'march');
       if (this.stopsStale && this.surfaces.length) {
+        marching = passes.stage(marching, 'march/stops');
         const u = this.viewU;
         u[0] = this.w;
         u[1] = this.h;
@@ -537,28 +539,41 @@ export class Renderer {
         this.volume.layStops(marching, this.surfaces[3], this.viewBuf);
         this.stopsStale = false;
       }
+      marching = passes.stage(marching, 'march/rays');
       this.volume.march(marching, this.flames[this.cur], this.viewBuf, this.soot);
       marching.end();
-      pass = encoder.beginComputePass(passes.compute('light'));
+      pass = passes.compute(encoder, 'light');
     }
-    this.runPyramid(pass, this.auxGroups, this.auxLevels, [this.auxBlur]);
+    pass = passes.stage(pass, 'light/aux');
+    pass = this.runPyramid(pass, this.auxGroups, this.auxLevels, [this.auxBlur]);
+    pass = passes.stage(pass, 'light/thermal');
     pass.setPipeline(this.pipes.thermal);
     pass.setBindGroup(0, this.thermalGroup);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
     // The pyramid starts from the newest light.
     this.pyramidGroups[0] = this.pyramidFirst[this.cur];
-    this.runPyramid(pass, this.pyramidGroups, this.pyramid, this.lights);
+    pass = passes.stage(pass, 'light/pyramid');
+    pass = this.runPyramid(pass, this.pyramidGroups, this.pyramid, this.lights);
     pass.end();
   }
 
   private pyramidFirst: GPUBindGroup[] = [];
 
-  private runPyramid(pass: GPUComputePassEncoder, groups: GPUBindGroup[], levels: GPUTexture[], blurs: Blur[]): void {
+  /** The halvings, then the blurs, with `blurStage` a stage of their own. Returns the pass it ended in. */
+  private runPyramid(
+    pass: GPUComputePassEncoder,
+    groups: GPUBindGroup[],
+    levels: GPUTexture[],
+    blurs: Blur[],
+    passes?: Passes,
+    blurStage?: string,
+  ): GPUComputePassEncoder {
     groups.forEach((group, l) => {
       pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : this.pipes.halve);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(levels[l].width / 8), Math.ceil(levels[l].height / 8));
     });
+    if (passes && blurStage) pass = passes.stage(pass, blurStage);
     pass.setPipeline(this.pipes.blur);
     for (const b of blurs) {
       for (const group of b.groups) {
@@ -566,31 +581,36 @@ export class Renderer {
         pass.dispatchWorkgroups(Math.ceil(b.size[0] / 8), Math.ceil(b.size[1] / 8));
       }
     }
+    return pass;
   }
 
   /** One displayed frame into `target`. */
-  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: PassDescriptors): void {
+  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes): void {
     const g = this.grid;
-    let pass = encoder.beginComputePass(passes.compute('frame'));
+    let pass = passes.compute(encoder, 'frame');
     pass.setPipeline(this.pipes.blend);
     pass.setBindGroup(0, this.blendGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
     pass.end();
-    const rp = encoder.beginRenderPass(passes.render('composite', this.hdrView, 'clear'));
+    let rp = passes.render(encoder, 'composite', this.hdrView, 'clear');
+    rp = passes.stage(rp, 'composite/hearth');
     rp.setPipeline(this.pipes.composite);
     rp.setBindGroup(0, this.compositeGroup);
     rp.draw(3);
+    rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);
     rp.setBindGroup(0, this.streakGroup);
     rp.draw(4, 256 * TRAIL);
     rp.end();
-    pass = encoder.beginComputePass(passes.compute('bloom'));
-    this.runPyramid(pass, this.bloomGroups, this.bloom, this.glows);
+    pass = passes.compute(encoder, 'bloom');
+    pass = passes.stage(pass, 'bloom/halve');
+    pass = this.runPyramid(pass, this.bloomGroups, this.bloom, this.glows, passes, 'bloom/glow');
+    pass = passes.stage(pass, 'bloom/adapt');
     pass.setPipeline(this.pipes.adapt);
     pass.setBindGroup(0, this.adaptGroup);
     pass.dispatchWorkgroups(1);
     pass.end();
-    const tp = encoder.beginRenderPass(passes.render('tone', target, 'clear'));
+    const tp = passes.render(encoder, 'tone', target, 'clear');
     tp.setPipeline(this.pipes.tone);
     tp.setBindGroup(0, this.toneGroup);
     tp.draw(3);
