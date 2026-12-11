@@ -13,10 +13,11 @@
 // --chrome points at a Chrome or Edge executable, else CHROME, else the usual places.
 
 import { chromium } from 'playwright-core';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { deflateSync } from 'node:zlib';
+import { chrome } from './chrome.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -37,15 +38,7 @@ for (const k of ['intensity', 'spread', 'draft', 'chimney', 'sparks', 'grid', 's
 }
 if (!bench && !loop) query.set('still', '1');
 
-const candidates = [
-  opt('chrome'),
-  process.env.CHROME,
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/google-chrome',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-].filter(Boolean);
-const executablePath = candidates.find((p) => existsSync(p));
+const { executablePath, args } = chrome(opt('chrome'));
 
 const crcTable = new Uint32Array(256).map((_, n) => {
   let c = n;
@@ -94,7 +87,7 @@ const url = `http://127.0.0.1:${server.address().port}/fp/?${query}${opt('extra'
 const browser = await chromium.launch({
   executablePath,
   headless: true,
-  args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--disable-gpu-vsync'],
+  args: [...args, '--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--disable-gpu-vsync'],
 });
 try {
   const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
