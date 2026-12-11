@@ -141,7 +141,8 @@ const gpu = allSteps.map((steps) => {
   };
   const side = (key, pass) => [a.map((g) => g[key][pass] ?? NaN), b.map((g) => g[key][pass] ?? NaN)];
   const passes = Object.keys(a[0].ms).map((pass) => ({ pass, method: methodOf(pass), span: compare(...side('ms', pass)), own: compare(...side('own', pass)) }));
-  const frameMs = { sum: compare(a.map((g) => g.sumMs), b.map((g) => g.sumMs)), union: compare(a.map((g) => g.unionMs), b.map((g) => g.unionMs)) };
+  const of2 = (f) => compare(a.map(f), b.map(f));
+  const frameMs = { sum: of2((g) => g.sumMs), union: of2((g) => g.unionMs), overlap: of2((g) => g.sumMs - g.unionMs) };
   return { ...group, matched: true, runs: { plain: a.length, profiled: b.length }, frameMs, passes };
 });
 const coverage = (rs) => rs.map((r) => ({ timed: r.gpu.framesTimed, partial: r.gpu.framesPartial, untimed: r.gpu.framesUntimed }));
@@ -187,8 +188,8 @@ for (const g of gpu) {
     continue;
   }
   const cell = (c) => `${c.plainMs.median} [${c.plainMs.min}–${c.plainMs.max}] | ${c.profiledMs.median} [${c.profiledMs.min}–${c.profiledMs.max}] | ${c.diffMs >= 0 ? '+' : ''}${c.diffMs} ms, ${c.diffPct >= 0 ? '+' : ''}${c.diffPct}%`;
-  const { sum, union } = g.frameMs;
-  console.log(`frame, median ms per timed frame, plain against profiled with the work of changes: union ${union.plainMs.median} against ${union.profiledMs.median} (${union.diffPct}%), sum of spans ${sum.plainMs.median} against ${sum.profiledMs.median}; the passes overlap by ${r4(sum.plainMs.median - union.plainMs.median)} ms plain, ${r4(sum.profiledMs.median - union.profiledMs.median)} ms profiled`);
+  const { sum, union, overlap } = g.frameMs;
+  console.log(`frame, median ms per timed frame, plain against profiled with the work of changes: union ${union.plainMs.median} against ${union.profiledMs.median} (${union.diffPct}%), sum of spans ${sum.plainMs.median} against ${sum.profiledMs.median}; the passes overlap by ${overlap.plainMs.median} ms plain, ${overlap.profiledMs.median} ms profiled`);
   console.log('| pass | method | span plain median [min–max] ms | span profiled | diff | own plain | own profiled | diff |');
   console.log('|---|---|---|---|---|---|---|---|');
   for (const p of g.passes) console.log(`| ${p.pass} | ${p.method} | ${cell(p.span)} | ${cell(p.own)} |`);

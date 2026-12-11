@@ -89,9 +89,10 @@ export type FrameTimes = (tag: number, sum: number, union: number, stretches: re
  * the union. NaN for an interval left out. `points` is scratch of at least 2n.
  */
 export function sweep(begin: ArrayLike<number>, end: ArrayLike<number>, n: number, points: Float64Array, own?: number[]): number {
+  if (!own) return merged(begin, end, n, points);
   let k = 0;
   for (let i = 0; i < n; i++) {
-    if (own) own[i] = Number.isNaN(begin[i]) || Number.isNaN(end[i]) ? NaN : 0;
+    own[i] = Number.isNaN(begin[i]) || Number.isNaN(end[i]) ? NaN : 0;
     if (!(end[i] > begin[i])) continue;
     points[k++] = begin[i];
     points[k++] = end[i];
@@ -111,11 +112,37 @@ export function sweep(begin: ArrayLike<number>, end: ArrayLike<number>, n: numbe
     for (let i = 0; i < n; i++) if (begin[i] <= a && end[i] >= b) running++;
     if (running === 0) continue;
     union += b - a;
-    if (!own) continue;
     const share = (b - a) / running;
     for (let i = 0; i < n; i++) if (begin[i] <= a && end[i] >= b) own[i] += share;
   }
   return union;
+}
+
+/** The union alone, for a frame nobody records: the intervals in order of their begins, merged. */
+function merged(begin: ArrayLike<number>, end: ArrayLike<number>, n: number, points: Float64Array): number {
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    if (!(end[i] > begin[i])) continue;
+    let j = k++;
+    for (; j > 0 && points[2 * j - 2] > begin[i]; j--) {
+      points[2 * j] = points[2 * j - 2];
+      points[2 * j + 1] = points[2 * j - 1];
+    }
+    points[2 * j] = begin[i];
+    points[2 * j + 1] = end[i];
+  }
+  if (k === 0) return 0;
+  let union = 0;
+  let from = points[0];
+  let to = points[1];
+  for (let j = 1; j < k; j++) {
+    if (points[2 * j] > to) {
+      union += to - from;
+      from = points[2 * j];
+    }
+    to = Math.max(to, points[2 * j + 1]);
+  }
+  return union + to - from;
 }
 
 export class Timing {

@@ -226,7 +226,6 @@ export class Recorder {
           if (m.missed === 0) {
             st.complete++;
             st.ms.push(...m.ms);
-            st.own.push(...m.own);
           } else {
             complete = false;
             if (m.ms.length > 0) st.partial++;
@@ -254,6 +253,8 @@ export class Recorder {
           to.set(name, (to.get(name) ?? 0) + ms.reduce((x, y) => x + y, 0));
         };
         for (const [name, m] of mine) {
+          // Own times only from whole frames: a reading left out hands its share to the others.
+          this.stages.get(name)?.own.push(...m.own);
           add(this.passes, name, m.ms);
           add(group.ms, name, m.ms);
           add(this.own, name, m.own);

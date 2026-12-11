@@ -41,13 +41,11 @@ test('without profile, a frame counts with the passes that were read, as on main
 /** Union and own times of intervals given as [begin, end] pairs, NaN for one not read. */
 function swept(iv: [number, number][]): { union: number; own: number[] } {
   const own: number[] = [];
-  const union = sweep(
-    iv.map((i) => i[0]),
-    iv.map((i) => i[1]),
-    iv.length,
-    new Float64Array(2 * iv.length),
-    own,
-  );
+  const begin = iv.map((i) => i[0]);
+  const end = iv.map((i) => i[1]);
+  const union = sweep(begin, end, iv.length, new Float64Array(2 * iv.length), own);
+  // A frame nobody records takes the union alone, by another way.
+  assert.equal(sweep(begin, end, iv.length, new Float64Array(2 * iv.length)), union);
   return { union, own };
 }
 
@@ -73,16 +71,28 @@ test('a pass not read is left out, and the others own the union', () => {
   assert.deepEqual(r.own, [3.5, NaN, 1.5]);
 });
 
-test("a frame's GPU time is the union of its passes, and the record gets each pass's own time", async () => {
-  // The front runs 0 to 3 ms, tone from 2.5 to 3.5.
-  const timing = new Timing(device([0n, 3_000_000n, 2_500_000n, 3_500_000n]));
+// The front runs 0 to 3 ms, tone from 2.5 to 3.5: their spans add up to 4 ms, the frame took 3.5.
+const overlapping = [0n, 3_000_000n, 2_500_000n, 3_500_000n];
+
+test("the meter and the governor get a frame's GPU time as the union of its passes", async () => {
+  const timing = new Timing(device(overlapping));
+  timing.pass('front');
+  timing.pass('tone');
+  timing.finish(encoder)?.();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(timing.recent(), 3.5);
+  const report = timing.report();
+  assert.equal(report?.mean, 3.5);
+  assert.deepEqual(report?.passes, { front: 3, tone: 1 });
+});
+
+test("a record gets the sum, the union, and each pass's span and own time", async () => {
+  const timing = new Timing(device(overlapping));
   const got: unknown[] = [];
   timing.onFrame = (_tag, sum, union, _stretches, span, own) => got.push({ sum, union, span, own });
   timing.pass('front');
   timing.pass('tone');
   timing.finish(encoder, 0)?.();
   await new Promise((r) => setTimeout(r, 0));
-  assert.equal(timing.recent(), 3.5);
-  assert.deepEqual(timing.report()?.passes, { front: 3, tone: 1 });
   assert.deepEqual(got, [{ sum: 4, union: 3.5, span: [3, 1], own: [2.75, 0.75] }]);
 });

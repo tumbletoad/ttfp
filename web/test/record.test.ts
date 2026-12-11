@@ -92,7 +92,8 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
     rec.drew(i, 3, 0.2);
     // Frame 3's readback found the ring busy; frame 5 missed one reading of three.
     if (k === 3) timing.onFrame?.(i, NaN, NaN, stretches, [NaN, NaN, NaN, NaN], [NaN, NaN, NaN, NaN]);
-    else if (k === 5) timing.onFrame?.(i, 9, 9, stretches, [4, NaN, 4, 1], [4, NaN, 4, 1]);
+    // Its missing reading hands its share of the time to the others, tone among them.
+    else if (k === 5) timing.onFrame?.(i, 9, 9, stretches, [4, NaN, 4, 1], [4, NaN, 4, 2]);
     else timing.onFrame?.(i, 13, 12, stretches, [4, 4, 4, 1], [3.5, 3.5, 4, 1]);
   }
   await new Promise((r) => setTimeout(r, 0));
@@ -115,6 +116,8 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
   assert.deepEqual(r.gpu.passes, { 'front/1/pressure': 12, tone: 1 });
   assert.deepEqual(r.gpu.own, { 'front/1/pressure': 11, tone: 1 });
   assert.deepEqual(by['front/1/pressure'].own.maxMs, 4);
+  assert.equal(by.tone.own.maxMs, 1, 'own times come from whole frames only');
+  assert.equal(by.tone.maxMs, 1);
   assert.deepEqual(r.gpu.bySteps, [
     { steps: 3, frames: n - 2, ms: { 'front/1/pressure': 12 * (n - 2), tone: n - 2 }, own: { 'front/1/pressure': 11 * (n - 2), tone: n - 2 }, sumMs: 13 * (n - 2), unionMs: 12 * (n - 2) },
   ]);
