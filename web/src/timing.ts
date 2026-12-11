@@ -182,9 +182,12 @@ export class Timing {
     this.spans = [];
     this.open = undefined;
     if (spans.length === 0) return undefined;
+    // Only a frame a record asked for gets its passes' times one by one and a wait at the
+    // record's end, so the page costs what it did when nobody records.
+    const tagged = tag >= 0 && this.onFrame !== undefined;
     const slot = this.ring;
     if (n === 0 || this.busy[slot]) {
-      this.onFrame?.(tag, NaN, spans, spans.map(() => NaN));
+      if (tagged) this.onFrame?.(tag, NaN, spans, spans.map(() => NaN));
       return undefined;
     }
     this.ring = (this.ring + 1) % this.reads.length;
@@ -197,16 +200,17 @@ export class Timing {
         const t = new BigInt64Array(buf.getMappedRange(0, 8 * n));
         let total = 0;
         let valid = 0;
-        const each = spans.map((s) => {
-          if (s.begin < 0) return NaN;
-          const ms = Number(t[s.end] - t[s.begin]) / 1e6;
-          if (ms < 0 || ms > 1000) return NaN;
+        const each: number[] | undefined = tagged ? [] : undefined;
+        for (const s of spans) {
+          let ms = s.begin < 0 ? NaN : Number(t[s.end] - t[s.begin]) / 1e6;
+          if (ms < 0 || ms > 1000) ms = NaN;
+          each?.push(ms);
+          if (Number.isNaN(ms)) continue;
           total += ms;
           valid++;
           this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + ms);
-          return ms;
-        });
-        if (this.onFrame && this.gcd !== 1n) {
+        }
+        if (tagged && this.gcd !== 1n) {
           for (let i = 0; i < n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
         }
         buf.unmap();
@@ -216,17 +220,19 @@ export class Timing {
           this.frames.push(total);
           this.framesInWindow++;
         }
-        this.onFrame?.(tag, valid > 0 ? total : NaN, spans, each);
+        if (each) this.onFrame?.(tag, valid > 0 ? total : NaN, spans, each);
       }, () => {
         this.busy[slot] = false;
-        this.onFrame?.(tag, NaN, spans, spans.map(() => NaN));
+        if (tagged) this.onFrame?.(tag, NaN, spans, spans.map(() => NaN));
       });
-      this.reading.add(read);
-      void read.finally(() => this.reading.delete(read));
+      if (tagged) {
+        this.reading.add(read);
+        void read.finally(() => this.reading.delete(read));
+      }
     };
   }
 
-  /** Waits for every frame's times still being read. */
+  /** Waits for the times still being read of every frame a record asked for. */
   async drain(): Promise<void> {
     await Promise.all(this.reading);
   }
