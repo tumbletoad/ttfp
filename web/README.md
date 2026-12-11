@@ -54,6 +54,7 @@ URL parameters, all optional:
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |
 | `substeps=N` | solver steps of the front view per 1/60 s, default 2 |
 | `timing` | GPU timestamp queries, where the browser has them |
+| `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
 `grid` or `scale` turns off the automatic quality steps. A seed and all five knobs pin the fire, so two visits with the same address do the same work.
 
@@ -71,6 +72,7 @@ npm run check:batching                   # builds, then: the same steps give the
 node tools/capture.mjs --size 2560x1440 --seconds 14 --frames 6 --every 1 --out local-frames/run
 node tools/capture.mjs --loop 4 --record --seconds 10 --extra "&quality=high"  # the page's own loop first, recorded
 npm run bench                            # 60 s at 2560x1440: GPU and CPU time per frame and per pass
+node tools/profile-check.mjs --runs 5    # the profiler's stages against the passes they split, in turns
 node tools/repetition.mjs --seed 1 --seconds 60 --extra "&intensity=100"   # repeating patterns in the flames
 node tools/sheet.mjs --out sheet.png a.png b.png ...   # contact sheet of frames
 node tools/crop.mjs in.png out.png X Y W H              # 1:1 crop
@@ -79,3 +81,7 @@ node tools/crop.mjs in.png out.png X Y W H              # 1:1 crop
 `--chrome PATH` or `CHROME` picks the browser. `local-frames/` is not tracked.
 
 `npm run bench` replaces the page's loop: it draws every frame the browser offers, without the 60 cap or the quality steps. To measure the page as a user gets it, call `await ttfp.record(seconds)` in the page instead. It watches the loop from its next frame and changes nothing in it. It returns one object, shaped as `Recording` in `src/record.ts`: each display frame's time, whether it was drawn or skipped for the cap, its solver steps, its JavaScript milliseconds and its GPU milliseconds; the frame rate, the quality, the canvas, viewport, grid and side views at the start and end and at every change; each level the governor moved to; the fire's seed and knobs; how coarse the clocks were; errors; and the build. GPU times are there when the page times its passes: under Auto, with `budget`, with `timing`, or with the meter on. Chrome rounds them, to 2^16 ns in Chrome 159, unless it runs with `--enable-webgpu-developer-features`; `gpu.quantumNs` says how coarse they were.
+
+With `profile` in the address, `record` times each stage on its own, and `gpu.stages` lists them: the step's sources, the side views' feed, transport, diffusion, forces, pressure, stats and puffing, each of the front view's substeps in the same groups, the sparks and the light, and the frame's blend, composite, bloom and tone. Where the browser can write timestamps between the commands of a pass (`chromium-experimental-timestamp-query-inside-passes`, in Chrome with `--enable-unsafe-webgpu`), the passes stay as they are. Elsewhere, or with `profile=split`, each stage of a compute pass becomes a pass of its own; render passes stay whole, since ending one and loading it again changes its cost on a tiled GPU. Each stage says which (`method`), and how many of its runs went untimed (`skipped`). `profile.cpu` holds the CPU's stages in the loop and at changes (the frame, stepping, layout, the draft, the hearth's surfaces, a rebuild for a new size or level), each with the stages inside it, and `profile.startup` the page's start, the pipeline builds among it. Without `profile` the page runs the same passes as before. Serve the page cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`) so its clock steps 5 µs, not 100; `clock.stepMs` says which.
+
+`tools/profile-check.mjs` checks the profiler: it alternates plain runs and runs under `profile`, and compares each pass with the sum of its stages per run.

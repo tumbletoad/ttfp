@@ -8,11 +8,12 @@ import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
 import { Cap } from './pace';
+import { cpu } from './profile';
 import { type RecordState, type Recording, Recorder } from './record';
-import { Renderer, type PassDescriptors } from './render';
+import { Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
 import { sootTable } from './spectrum';
-import { LABELS, type Label, Timing } from './timing';
+import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
 /** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
 const MOST_STEPS = 3;
@@ -141,8 +142,12 @@ async function start(): Promise<void> {
     return;
   }
   const timed = adapter.features.has('timestamp-query');
+  // `profile` times the stages inside each pass: by timestamps between them where the
+  // browser has those, unless `profile=split`, else by a pass for each.
+  const inside = timed && query.has('profile') && query.get('profile') !== 'split' && adapter.features.has(INSIDE);
+  const method: Method | undefined = timed && query.has('profile') ? (inside ? 'inside' : 'split') : undefined;
   const device = await adapter.requestDevice({
-    requiredFeatures: timed ? ['timestamp-query'] : [],
+    requiredFeatures: timed ? ['timestamp-query', ...(inside ? [INSIDE] : [])] : [],
     requiredLimits: {
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
       maxBufferSize: adapter.limits.maxBufferSize,
@@ -178,10 +183,12 @@ async function start(): Promise<void> {
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
   context.configure({ device, format, alphaMode: 'opaque' });
+  cpu?.open('pipelines/solver');
   const kernels = new Kernels(device);
-  const timing = timed ? new Timing(device) : undefined;
+  cpu?.close();
+  const timing = timed ? new Timing(device, method) : undefined;
   const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
-  const timeAlways = query.has('timing') || __DEV__;
+  const timeAlways = query.has('timing') || query.has('profile') || __DEV__;
   const governor = new Governor(LEVELS, floor);
   (document.getElementById('untimed') as HTMLParagraphElement).hidden = timing !== undefined;
   // Passes are timed for the meter, when asked for, and for the governor while it
@@ -205,21 +212,26 @@ async function start(): Promise<void> {
     compute.set(l, { label: l });
     renders.set(l, { label: l, colorAttachments: [{ view: undefined as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
   }
-  const passes: PassDescriptors = {
-    compute(label) {
+  const staged = method && timing;
+  const passes: Passes = {
+    compute(encoder, label) {
       const d = compute.get(label) as GPUComputePassDescriptor;
       d.timestampWrites = timing?.pass(label);
-      return d;
+      const pass = encoder.beginComputePass(d);
+      staged?.began(encoder, pass);
+      return pass;
     },
-    render(label, view, loadOp) {
+    render(encoder, label, view, loadOp) {
       const d = renders.get(label) as GPURenderPassDescriptor & { colorAttachments: GPURenderPassColorAttachment[] };
       d.colorAttachments[0].view = view;
       d.colorAttachments[0].loadOp = loadOp;
       d.timestampWrites = timing?.pass(label);
-      return d;
+      const pass = encoder.beginRenderPass(d);
+      staged?.began(encoder, pass, true);
+      return pass;
     },
+    stage: staged ? (pass, name) => staged.stage(pass, name) : (pass) => pass,
   };
-  const stepPasses = (encoder: GPUCommandEncoder, label: Label): GPUComputePassEncoder => encoder.beginComputePass(passes.compute(label));
 
   const size = (): [number, number] => {
     const dpr = window.devicePixelRatio || 1;
@@ -231,10 +243,13 @@ async function start(): Promise<void> {
   let [w, h] = size();
   canvas.width = w;
   canvas.height = h;
+  cpu?.open('pipelines/render');
   const renderer = new Renderer(device, format, (s) => fire.sceneBuffer(s));
+  cpu?.close();
   renderer.resize(w, h);
   let fire!: Fire;
   const light = (): void => {
+    cpu?.open('light');
     governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, seed, w, h, rowsNow(), params);
@@ -244,6 +259,7 @@ async function start(): Promise<void> {
     renderer.setGrid(fire.front);
     renderer.setScene(fire.scene, false);
     renderer.bindSparks(fire.sparkBuffer);
+    cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
   // message, rather than leaving it to run without a picture.
@@ -475,6 +491,7 @@ async function start(): Promise<void> {
   });
 
   const apply = (nw: number, nh: number, rows: number): void => {
+    cpu?.open('rebuild');
     if (nw !== w || nh !== h) {
       w = nw;
       h = nh;
@@ -491,8 +508,10 @@ async function start(): Promise<void> {
       fail(why);
       rec?.change({ kind: 'error', message: why });
       void rec?.close();
+      cpu?.close();
       return;
     }
+    cpu?.close();
     rec?.change({ kind: 'state', ...state() });
   };
 
@@ -515,7 +534,8 @@ async function start(): Promise<void> {
   let meterAt = performance.now() + 250;
   let meterFrames = 0;
   let meterStart = performance.now();
-  let cpu = 0;
+  let jsMs = 0;
+  let drawnOnce = false;
 
   const frame = (now: number): void => {
     if (lost) return;
@@ -525,6 +545,7 @@ async function start(): Promise<void> {
       return;
     }
     const i = rec ? rec.frame(now, true) : -1;
+    cpu?.open('frame');
     const t0 = performance.now();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
@@ -536,14 +557,26 @@ async function start(): Promise<void> {
         governor.reset();
       }
     }
-    const steps = running ? fire.advance(dt, params, stepPasses, MOST_STEPS) : 0;
+    cpu?.open('advance');
+    const steps = running ? fire.advance(dt, params, passes, MOST_STEPS) : 0;
+    cpu?.close();
+    cpu?.open('draw');
     draw(undefined, i);
+    cpu?.close();
+    const spans = cpu;
+    if (spans && !drawnOnce) {
+      drawnOnce = true;
+      // Its pipelines are built in the browser's GPU process, so their cost shows here.
+      void device.queue.onSubmittedWorkDone().then(() => spans.startup.push({ name: 'first frame done, since the page opened', ms: performance.now(), parent: null }));
+    }
     const spent = performance.now() - t0;
-    cpu += 0.1 * (spent - cpu);
+    jsMs += 0.1 * (spent - jsMs);
     if (i >= 0) rec?.drew(i, steps, spent);
     meterFrames++;
     if (meter.shown && now > meterAt) {
-      meter.draw((meterFrames * 1000) / (now - meterStart), cpu, timing?.recent());
+      cpu?.open('meter');
+      meter.draw((meterFrames * 1000) / (now - meterStart), jsMs, timing?.recent());
+      cpu?.close();
       meterAt = now + 250;
       if (now - meterStart > 1000) {
         meterStart = now;
@@ -552,8 +585,11 @@ async function start(): Promise<void> {
     }
     if (now > reportAt) {
       reportAt = now + 1000;
+      cpu?.open('govern');
       govern(timing?.report()?.mean);
+      cpu?.close();
     }
+    cpu?.close();
     if (running) requestAnimationFrame(frame);
   };
 
@@ -570,6 +606,8 @@ async function start(): Promise<void> {
     read?.();
   };
 
+  // What the CPU did before this is the page's start.
+  cpu?.reset();
   requestAnimationFrame(frame);
 
   const state = (): RecordState => {
@@ -634,7 +672,7 @@ async function start(): Promise<void> {
     async batched(steps: number, per: number): Promise<void> {
       const end = fire.steps + steps;
       while (fire.steps < end) {
-        fire.advance(Math.min(per, end - fire.steps) / 60, params, stepPasses, per);
+        fire.advance(Math.min(per, end - fire.steps) / 60, params, passes, per);
         await device.queue.onSubmittedWorkDone();
       }
     },
@@ -717,7 +755,7 @@ async function start(): Promise<void> {
     async run(seconds: number): Promise<void> {
       const n = Math.round(seconds * 60);
       for (let i = 0; i < n; i++) {
-        fire.advance(1 / 60, params, stepPasses, 1);
+        fire.advance(1 / 60, params, passes, 1);
         if (i % 30 === 29) await device.queue.onSubmittedWorkDone();
       }
       await device.queue.onSubmittedWorkDone();
@@ -782,7 +820,7 @@ async function start(): Promise<void> {
           intervals.push(now - prev);
           prev = now;
           const c0 = performance.now();
-          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, stepPasses, MOST_STEPS);
+          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, passes, MOST_STEPS);
           last = now;
           draw();
           cpu.push(performance.now() - c0);

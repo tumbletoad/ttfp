@@ -2,7 +2,8 @@
 // frames the loop draws and skips and the changes it makes; it never paces, stops or
 // replaces the loop.
 
-import type { Timing } from './timing';
+import { type CpuStage, cpu, spread } from './profile';
+import type { Method, Timing } from './timing';
 
 /** One display frame: a `requestAnimationFrame` callback of the loop. */
 export interface RecordFrame {
@@ -81,10 +82,35 @@ export interface Recording {
     framesTimed: number;
     /** Drawn frames with no GPU time: timing off, or the readback ring still busy. */
     framesUntimed: number;
-    /** Mean GPU milliseconds per timed frame for each pass. */
+    /** Mean GPU milliseconds per timed frame for each pass, or with `profile` each stage. */
     passes: Record<string, number>;
+    /** Each pass, or with `profile` each stage, as timed over the record. */
+    stages: GpuStage[];
+  };
+  /** With `profile`: how the stages were timed, and the CPU's stages. */
+  profile?: {
+    method: Method;
+    queries: { count: number; ring: number };
+    cpu: CpuStage[];
+    /** The CPU spans of the page's start, before its first frame. */
+    startup: { name: string; ms: number; parent: string | null }[];
   };
   errors: string[];
+}
+
+/** A pass, or a stage of one, over a record: its times when they were taken, ms. */
+export interface GpuStage {
+  name: string;
+  /** A whole pass, or with `profile` a stage timed inside its pass or split into a pass of its own. */
+  method: 'pass' | Method;
+  runs: number;
+  /** Runs it was in that went untimed: past the frame's queries, a busy readback, a reading out of bounds. */
+  skipped: number;
+  totalMs: number;
+  meanMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
 }
 
 /** What the record needs from the page. */
@@ -117,6 +143,7 @@ export class Recorder {
   private readonly events: RecordEvent[] = [];
   private readonly errors: string[] = [];
   private readonly passes = new Map<string, number>();
+  private readonly stages = new Map<string, { ms: number[]; skipped: number; whole: boolean }>();
   private framesTimed = 0;
   private t0 = NaN;
   private head!: { startedAt: number; start: RecordState; fire: Recording['fire'] };
@@ -126,12 +153,22 @@ export class Recorder {
 
   constructor(private readonly page: Page, private readonly seconds: number, private readonly done: (r: Recording) => void) {
     if (page.timing) {
-      page.timing.onFrame = (tag, ms, labels, each) => {
+      page.timing.onFrame = (tag, ms, stretches, each) => {
         const f = this.frames[tag];
         if (!f) return;
+        stretches.forEach(({ name, whole }, i) => {
+          let st = this.stages.get(name);
+          if (!st) {
+            st = { ms: [], skipped: 0, whole };
+            this.stages.set(name, st);
+          }
+          if (Number.isNaN(each[i])) st.skipped++;
+          else st.ms.push(each[i]);
+        });
+        if (Number.isNaN(ms)) return;
         f.gpuMs = ms;
         this.framesTimed++;
-        labels.forEach((l, i) => Number.isNaN(each[i]) || this.passes.set(l, (this.passes.get(l) ?? 0) + each[i]));
+        stretches.forEach(({ name }, i) => Number.isNaN(each[i]) || this.passes.set(name, (this.passes.get(name) ?? 0) + each[i]));
       };
     }
   }
@@ -142,6 +179,7 @@ export class Recorder {
     if (Number.isNaN(this.t0)) {
       this.t0 = now;
       this.head = { startedAt: now, start: this.page.state(), fire: this.page.fire() };
+      cpu?.reset();
     } else if (now - this.t0 >= this.seconds * 1000) {
       void this.close();
       return -1;
@@ -178,6 +216,8 @@ export class Recorder {
     const drawn = frames.filter((f) => f.drawn).length;
     const passes: Record<string, number> = {};
     for (const [k, v] of this.passes) passes[k] = v / Math.max(this.framesTimed, 1);
+    const method = timing?.method;
+    const stages = [...this.stages].map(([name, st]) => ({ name, method: st.whole || !method ? ('pass' as const) : method, runs: st.ms.length, skipped: st.skipped, ...spread(st.ms) }));
     this.done({
       schema: 1,
       build: { version: this.page.version, dev: this.page.dev },
@@ -197,7 +237,9 @@ export class Recorder {
         framesTimed: this.framesTimed,
         framesUntimed: drawn - this.framesTimed,
         passes,
+        stages,
       },
+      ...(timing && method && cpu ? { profile: { method, queries: timing.queries, cpu: cpu.summary(), startup: cpu.startup } } : {}),
       errors: this.errors,
     });
   }

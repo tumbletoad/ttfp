@@ -12,8 +12,8 @@ const state: RecordState = {
 };
 
 /** A page whose timing hands each frame's GPU time back as the real one does, a few frames late. */
-function page(): { page: Page; timing: { onFrame: Timing['onFrame']; drain(): Promise<void>; quantumNs: number } } {
-  const timing = { onFrame: undefined as Timing['onFrame'], drain: async () => {}, quantumNs: 100000 };
+function page(method?: Timing['method']): { page: Page; timing: { onFrame: Timing['onFrame']; drain(): Promise<void>; quantumNs: number } } {
+  const timing = { onFrame: undefined as Timing['onFrame'], drain: async () => {}, quantumNs: 100000, method, queries: { count: 1024, ring: 8 } };
   return {
     timing,
     page: {
@@ -45,10 +45,10 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
     // The GPU's time for a frame comes in two frames later.
     if (late.length > 2) {
       const [tag, ms] = late.shift() as [number, number];
-      timing.onFrame?.(tag, ms, ['front', 'tone'], [3, 1]);
+      timing.onFrame?.(tag, ms, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1]);
     }
   }
-  for (const [tag, ms] of late) timing.onFrame?.(tag, ms, ['front', 'tone'], [3, 1]);
+  for (const [tag, ms] of late) timing.onFrame?.(tag, ms, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1]);
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
   assert.ok(r, 'the record ended');
@@ -64,4 +64,35 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
   assert.equal(r.gpu.quantumNs, 100000);
   assert.deepEqual(r.events.map((e) => e.kind), ['level']);
   assert.equal(timing.onFrame, undefined);
+});
+
+test('a profiled record counts, for each stage, the runs it timed and the runs it skipped', async () => {
+  const { page: p, timing } = page('split');
+  let result: Recording | undefined;
+  const rec = new Recorder(p, 1, (r) => (result = r));
+  const stretches = [
+    { name: 'front/1/transport', whole: false },
+    { name: 'front/1/pressure', whole: false },
+    { name: 'tone', whole: true },
+  ];
+  for (let k = 0; rec.open; k++) {
+    const i = rec.frame(5000 + (k * 1000) / 60, true);
+    if (i < 0) break;
+    rec.drew(i, 1, 0.2);
+    // Frame 3's readback found the ring busy; frame 5 ran out of queries for its last stage.
+    if (k === 3) timing.onFrame?.(i, NaN, stretches, [NaN, NaN, NaN]);
+    else if (k === 5) timing.onFrame?.(i, 2, stretches, [1, NaN, 1]);
+    else timing.onFrame?.(i, 6, stretches, [1, 4, 1]);
+  }
+  await new Promise((r) => setTimeout(r, 0));
+  const r = result as Recording;
+  const n = r.frames.length;
+  assert.equal(r.gpu.framesTimed, n - 1);
+  assert.equal(r.gpu.framesUntimed, 1);
+  const by = Object.fromEntries(r.gpu.stages.map((s) => [s.name, s]));
+  assert.deepEqual(Object.keys(by), ['front/1/transport', 'front/1/pressure', 'tone']);
+  assert.deepEqual([by['front/1/transport'].method, by['front/1/transport'].runs, by['front/1/transport'].skipped], ['split', n - 1, 1]);
+  assert.deepEqual([by['front/1/pressure'].method, by['front/1/pressure'].runs, by['front/1/pressure'].skipped], ['split', n - 2, 2]);
+  assert.deepEqual([by.tone.method, by.tone.runs, by.tone.skipped], ['pass', n - 1, 1]);
+  assert.equal(by['front/1/pressure'].meanMs, 4);
 });
