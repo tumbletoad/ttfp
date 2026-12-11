@@ -25,9 +25,17 @@ const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0
 // ---------------------------------------------------------------- the native helper
 
 let helper = null;
+let stub = null;
+
+/** Replaces the helper with `fn(op, ...args)`, for the adapter's own tests. */
+export function useHelper(fn) {
+  stub = fn;
+}
+
+const ask = (...request) => (stub ? stub(...request) : askHelper(...request));
 
 /** Asks windows.cs, started on first use; it lives until this process exits and closes its stdin. */
-function ask(...request) {
+function askHelper(...request) {
   if (!helper) {
     const pipe = `ttfp-bench-${process.pid}`;
     const child = spawn('pwsh', ['-NoProfile', '-NonInteractive', '-File', join(HERE, 'windows.ps1'), pipe], {
@@ -195,7 +203,7 @@ function closeTree(pid, start) {
   for (let i = 0; i < 40 && alive(); i++) wait(50);
   if (alive()) {
     try {
-      execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' });
+      execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true });
     } catch {}
   }
 }
@@ -210,33 +218,58 @@ export function chrome(config) {
 
 // Each window in device pixels, as the screenshot takes them.
 const seen = new Map();
-let focus = null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** The visible windows of `pid`, largest first, in device pixels with their monitor's DPI. */
+function windowsPx(pid) {
+  return ask('windows', pid).filter((w) => w.w > 0 && w.h > 0 && w.cls !== 'PseudoConsoleWindow').sort((a, b) => b.w * b.h - a.w * a.h);
+}
+
+/**
+ * Called right before the launch: notes the window that has the focus and the time of the
+ * last input. Returns launched(pid), called right after it, which waits up to 15 s for the
+ * new window and asks once for the focus for it; Windows grants it only while no one is
+ * using the machine. When this process ends, the focus goes back to the noted window, if
+ * the focus was asked for and no one has used the machine since.
+ */
+export function focus() {
+  // The helper that takes the focus is the one that gives it back.
+  const helperNow = stub ?? askHelper;
+  const before = helperNow('foreground');
+  let asked = false;
+  process.once('exit', () => {
+    if (!asked) return;
+    try {
+      const r = helperNow('refocus', before.hwnd, before.input);
+      console.error(r.restored ? `the focus went back to ${before.owner}` : `the focus was left where it is: ${r.why ?? 'Windows did not move it'}`);
+    } catch {}
+  });
+  return async (pid) => {
+    for (const t0 = Date.now(); Date.now() - t0 < 15000; await sleep(100)) {
+      const [w] = windowsPx(pid);
+      if (w) {
+        asked = true;
+        return helperNow('focus', w.id).granted;
+      }
+    }
+    return false;
+  };
+}
 
 /**
  * The windows of `pid` on screen, largest first, in points (pixels over the display's
- * scale), the title bar included and the invisible resize borders left out. The first time a
- * window is seen it asks for the focus, once; every sample after only reads. `foreground`
- * says whether the window's app has the focus, and `covered` lists the parts other
- * processes' visible windows hide, such as the taskbar over a full-screen window without the
- * focus. When this process ends, the focus goes back to the window that had it, if no one
- * has used the machine since.
+ * scale), the title bar included and the invisible resize borders left out. It only reads.
+ * `foreground` says whether the largest window's app has the focus, and `covered` lists
+ * the parts other processes' visible windows hide, such as the taskbar over a full-screen
+ * window without the focus.
  */
 export async function windowsOf(pid) {
-  const list = ask('windows', pid).filter((w) => w.w > 0 && w.h > 0 && w.cls !== 'PseudoConsoleWindow').sort((a, b) => b.w * b.h - a.w * a.h);
+  const list = windowsPx(pid);
   for (const w of list) seen.set(w.id, w);
   const points = (r, dpi) => ({ x: round((r.x * 96) / dpi, 2), y: round((r.y * 96) / dpi, 2), w: round((r.w * 96) / dpi, 2), h: round((r.h * 96) / dpi, 2) });
   return list.map((w, i) => {
     const out = { id: w.id, ...points(w, w.dpi) };
     if (i > 0) return out;
-    if (!focus) {
-      focus = ask('focus', w.id);
-      process.once('exit', () => {
-        try {
-          const r = ask('refocus', focus.prev, focus.input);
-          console.error(r.restored ? `the focus went back to ${focus.prevOwner}` : `the focus was left where it is: ${r.why ?? 'Windows did not move it'}`);
-        } catch {}
-      });
-    }
     const c = ask('covers', w.id);
     return { ...out, foreground: c.foreground, covered: c.covered.map((r) => ({ owner: `${r.owner} (${r.cls})`, ...points(r, w.dpi) })) };
   });
@@ -298,7 +331,9 @@ export function resume(pid) {
 }
 
 export function killTree(pid) {
-  execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore' });
+  // Hidden: the slot's guardian and owner have no console, and a console program they start
+  // would otherwise open one of its own, in a window or a Terminal tab.
+  execFileSync('taskkill', ['/T', '/F', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true });
 }
 
 /** PresentMon is a child of the harness, and its ETW session runs in the kernel: no helper outside. */

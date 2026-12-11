@@ -57,6 +57,7 @@ public static class BenchHelper {
             case "power": return Power();
             case "windows": return Windows(uint.Parse(a[1]));
             case "covers": return Covers(long.Parse(a[1]));
+            case "foreground": return Foreground();
             case "focus": return Focus(long.Parse(a[1]));
             case "refocus": return Refocus(long.Parse(a[1]), uint.Parse(a[2]));
             case "close": return PostMessage(new IntPtr(long.Parse(a[1])), 0x0010, IntPtr.Zero, IntPtr.Zero) ? "true" : "false";
@@ -260,20 +261,23 @@ public static class BenchHelper {
         return pid;
     }
 
-    // Asks for the focus for the window, once, as it opens. Windows grants it only while the
-    // foreground lock allows, as when no one has used the machine for a while. Returns the
-    // window that had it and the time of the last input, for Refocus.
-    static string Focus(long hwnd) {
-        var target = new IntPtr(hwnd);
-        var prev = GetForegroundWindow();
-        uint input = LastInput();
-        SetForegroundWindow(target);
-        uint mine; GetWindowThreadProcessId(target, out mine);
-        return Obj("prev", Num(prev.ToInt64()), "prevOwner", prev == IntPtr.Zero ? "null" : Str(Owner(prev)),
-            "input", Num(input), "granted", ForegroundPid() == mine ? "true" : "false");
+    // The window that has the focus and the time of the last input, read before the
+    // benchmark's window opens, for Refocus.
+    static string Foreground() {
+        var fg = GetForegroundWindow();
+        return Obj("hwnd", Num(fg.ToInt64()), "owner", fg == IntPtr.Zero ? "null" : Str(Owner(fg)), "input", Num(LastInput()));
     }
 
-    // Gives the focus back to the window that had it before Focus, only if no one has used
+    // Asks for the focus for the window, once, as it opens. Windows grants it only while the
+    // foreground lock allows, as when no one has used the machine for a while.
+    static string Focus(long hwnd) {
+        var target = new IntPtr(hwnd);
+        SetForegroundWindow(target);
+        uint mine; GetWindowThreadProcessId(target, out mine);
+        return Obj("granted", ForegroundPid() == mine ? "true" : "false");
+    }
+
+    // Gives the focus back to the window Foreground read, only if no one has used
     // the keyboard or mouse since: then every change of focus since was the benchmark's.
     static string Refocus(long prevHwnd, uint input) {
         var prev = new IntPtr(prevHwnd);

@@ -86,6 +86,11 @@ export const OPTIONAL = {
   // one process. null for a pid it could not read. They do not move with the CPU's clock,
   // as CPU share does. The core times each call itself.
   counters: 'function',
+  // () called right before the harness launches the measured window; returns launched(pid),
+  // called once right after, which gives that process's new window the focus where the OS
+  // needs it asked for. The adapter may give the focus back when the run's process ends.
+  // windowsOf only reads; it never asks for the focus.
+  focus: 'function',
 };
 
 /** The names an adapter lacks or exports with the wrong type. */

@@ -1,11 +1,12 @@
-// The Windows adapter's reading of PresentMon, from captures in its v1 layout. These run on
-// every OS: they start no helper.
+// The Windows adapter's reading of PresentMon, from captures in its v1 layout, and the order
+// of its focus requests, with a stand-in for the helper. These run on every OS and open no
+// window: they start no helper.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { check } from '../adapters/interface.mjs';
-import { presentMonTrace, screenFrames } from '../adapters/windows.mjs';
+import { focus, presentMonTrace, screenFrames, useHelper, windowsOf } from '../adapters/windows.mjs';
 
 // QPC at 10 MHz, its zero at 1e9 ticks, as wall-clock ms.
 const toWall = { qpc: (q) => (q - 1e9) / 1e4 };
@@ -45,4 +46,41 @@ test('an empty capture, or one in another layout, is unavailable', () => {
   assert.match(screenFrames(capture('empty'), [100], 0, 1000).unavailable, /no frame reach/);
   const v2 = presentMonTrace('Application,ProcessID,SwapChainAddress,PresentRuntime,CPUStartQPC,DisplayLatency\r\n', toWall, 60);
   assert.match(screenFrames(v2, [100], 0, 1000).unavailable, /lacks PresentMode, Dropped, QPCTime, msUntilDisplayed/);
+});
+
+test('the focus is noted before the launch and asked for once after it; windowsOf only reads', async () => {
+  const calls = [];
+  let shown = false;
+  useHelper((op, ...args) => {
+    calls.push([op, ...args].join(' '));
+    if (op === 'foreground') return { hwnd: 7, owner: 'editor.exe', input: 1234 };
+    if (op === 'windows') return shown ? [{ id: 42, x: 0, y: 0, w: 1920, h: 1080, dpi: 120, cls: 'CASCADIA_HOSTING_WINDOW_CLASS' }] : [];
+    if (op === 'focus') return { granted: true };
+    if (op === 'covers') return { covered: [{ owner: 'explorer.exe', cls: 'Shell_TrayWnd', x: 0, y: 1020, w: 1920, h: 60 }], foreground: false };
+    if (op === 'refocus') return { restored: false, why: 'test' };
+    throw new Error(`unexpected ${op}`);
+  });
+  try {
+    // Before the launch: only a read of who has the focus.
+    const launched = focus();
+    assert.deepEqual(calls, ['foreground']);
+    // The window appears a little after the launch; the focus is asked for once it is there.
+    const granted = launched(1000);
+    await new Promise((r) => setTimeout(r, 250));
+    shown = true;
+    assert.equal(await granted, true);
+    // Reads of the windows until one is there, then the one request.
+    assert.equal(calls.at(-1), 'focus 42');
+    assert.ok(calls.slice(1, -1).every((c) => c === 'windows 1000') && calls.length > 3, calls.join(', '));
+    // Samples read the windows and what covers them, and nothing else, even without the focus.
+    calls.length = 0;
+    for (let i = 0; i < 3; i++) {
+      const [w] = await windowsOf(1000);
+      // Points at 125%: 1920 px are 1536 points, and the covered strip is in points too.
+      assert.deepEqual([w.w, w.h, w.foreground, w.covered[0].h], [1536, 864, false, 48]);
+    }
+    assert.deepEqual(calls, Array.from({ length: 3 }, () => ['windows 1000', 'covers 42']).flat());
+  } finally {
+    useHelper(null);
+  }
 });

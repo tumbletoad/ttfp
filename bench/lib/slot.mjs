@@ -35,14 +35,15 @@
 // that their parent is alive; and Node ends a child that is not detached with its parent, so
 // the owner is detached from the guardian.
 //
-// The registry, a file beside the run, names the guardian and the owner and notes each pause
-// before it is made. Should both be killed, the next run to take the slot, or
-// `node bench/lib/slot.mjs recover`, cleans up after them: it resumes what they left paused
-// and stops what they left running.
+// The registry, a file in a folder only this user can open, names the guardian and the owner
+// and notes each pause before it is made. Should both be killed, the next run to take the
+// slot, or `node bench/lib/slot.mjs recover` (which takes the slot too), cleans up after
+// them: it resumes what they left paused and stops what they left running. A registry in a
+// folder others can write to could name anything, so none is read from the temporary folder.
 
-import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -54,6 +55,27 @@ const CALLER = 'TTFP_BENCH_CALLER';
 const GUARD_FILE = 'TTFP_BENCH_GUARD_FILE';
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const WINDOWS = process.platform === 'win32';
+// A file whose presence holds the guardian right after recovery, for the slot's own tests.
+const RECOVER_HOLD = 'TTFP_BENCH_RECOVER_HOLD';
+
+/**
+ * The slot's own folder, which only this user can open: under the user's local app data on
+ * Windows (private to the user), Library/Caches on macOS and the XDG state folder elsewhere,
+ * made owner-only and refused if another user owns it.
+ */
+export function slotDir() {
+  const base = WINDOWS ? process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
+    : process.platform === 'darwin' ? join(homedir(), 'Library', 'Caches')
+    : process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+  const dir = join(base, 'ttfp', 'bench-slot');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!WINDOWS) {
+    const st = statSync(dir);
+    if (st.uid !== process.getuid()) throw new Error(`${dir} belongs to another user`);
+    if (st.mode & 0o077) chmodSync(dir, 0o700);
+  }
+  return dir;
+}
 
 let os = null;
 
@@ -68,7 +90,7 @@ export async function holdSlot(config) {
   }
   const guard = [process.execPath, SELF, 'guard', ...process.execArgv, ...process.argv.slice(1)];
   const [cmd, ...args] = config.slot ? [...config.slot, ...guard] : guard;
-  const guardFile = join(tmpdir(), `ttfp-bench-guard-${process.pid}`);
+  const guardFile = join(slotDir(), `guard-${process.pid}`);
   const child = spawn(cmd, args, {
     stdio: 'inherit', detached: true,
     env: { ...process.env, [OWNER]: '', [CALLER]: String(process.pid), [GUARD_FILE]: guardFile },
@@ -148,14 +170,15 @@ async function cleanup(adapter, file) {
 
 /**
  * Cleans up after runs whose guardian and owner are both gone, as when both were killed: each
- * left its registry in the temporary folder.
+ * left its registry in the slot's folder. Call it only while holding the slot.
  */
 async function recover(adapter) {
   // A process that could not name its own start counts as alive while its pid is.
   const same = (e) => { const now = adapter.identify([e.pid])[e.pid]; return !!now && (e.start === undefined || now.start === e.start); };
-  for (const name of readdirSync(tmpdir())) {
-    if (!name.startsWith('ttfp-bench-slot-')) continue;
-    const file = join(tmpdir(), name, 'registry.jsonl');
+  const dir = slotDir();
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith('run-')) continue;
+    const file = join(dir, name, 'registry.jsonl');
     let entries;
     try { entries = registry(file); } catch { continue; }
     const guardian = entries.find((e) => e.guardian);
@@ -222,7 +245,13 @@ async function guard(argv) {
   const release = config.lockFile ? await lockFile(adapter, config.lockFile, stop) : () => {};
   if (!release || stop()) ended(1, release ?? undefined);
   await recover(adapter);
-  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-slot-'));
+  if (process.env[RECOVER_HOLD]) {
+    writeFileSync(`${process.env[RECOVER_HOLD]}.recovered`, '');
+    while (existsSync(process.env[RECOVER_HOLD])) await sleep(50);
+  }
+  // A cancellation may have come while recovery awaited, before there was an owner to stop.
+  if (stop()) ended(1, release);
+  const dir = mkdtempSync(join(slotDir(), 'run-'));
   const file = join(dir, 'registry.jsonl');
   writeFileSync(file, JSON.stringify({ guardian: process.pid, start: adapter.identify([process.pid])[process.pid]?.start }) + '\n');
   // On Windows Node ends a child that is not detached when its parent dies, so the owner is
@@ -284,9 +313,23 @@ async function owner(argv) {
   process.exit(code);
 }
 
+/** `node bench/lib/slot.mjs recover`: recovery while holding the slot, as a run takes it. */
+async function recoverHolding(held) {
+  const { loadConfig } = await import('./config.mjs');
+  const config = loadConfig();
+  if (config.slot && !held) {
+    const [cmd, ...args] = config.slot;
+    const r = spawnSync(cmd, [...args, process.execPath, SELF, 'recover', '--held'], { stdio: 'inherit', windowsHide: true });
+    process.exit(r.status ?? 1);
+  }
+  const adapter = await (await import('../adapters/index.mjs')).adapter();
+  const release = config.lockFile && !held ? await lockFile(adapter, config.lockFile) : () => {};
+  try { await recover(adapter); } finally { release(); }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, ...rest] = process.argv.slice(2);
   if (mode === 'guard') await guard(rest);
   else if (mode === 'owner') await owner(rest);
-  else if (mode === 'recover') await recover(await (await import('../adapters/index.mjs')).adapter());
+  else if (mode === 'recover') await recoverHolding(rest.includes('--held'));
 }

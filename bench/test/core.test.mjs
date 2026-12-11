@@ -576,6 +576,38 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
   });
 }
 
+test('a run cancelled while the slot recovers an earlier run never measures', { timeout: 30_000, skip: NO_ADAPTER }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
+  const lock = join(dir, 'lock');
+  const hold = join(dir, 'hold');
+  const config = join(dir, 'bench.json');
+  writeFileSync(config, JSON.stringify({ machine: 'test', pause: [], lockFile: lock }));
+  writeFileSync(join(dir, 'worker.mjs'), SLOT_WORKER);
+  writeFileSync(hold, '');
+  const env = { ...process.env, TTFP_BENCH_CONFIG: config, TTFP_BENCH_RECOVER_HOLD: hold };
+  const run = spawn(process.execPath, [join(dir, 'worker.mjs'), 'r', dir], { env, stdio: 'ignore' });
+  const until = async (cond, ms) => { for (const t0 = Date.now(); !cond() && Date.now() - t0 < ms;) await sleep(50); return cond(); };
+  let gone = false;
+  run.on('exit', () => { gone = true; });
+  try {
+    // The guardian holds the slot and is held right after its recovery, with no owner yet.
+    assert.ok(await until(() => existsSync(`${hold}.recovered`), 15_000), 'the guardian recovers');
+    run.kill('SIGINT');
+    await sleep(500);
+    rmSync(hold);
+    assert.ok(await until(() => gone, 5000), 'the cancelled run ends');
+    assert.ok(await until(() => !existsSync(lock), 5000), 'the slot is released');
+    await sleep(2500);
+    assert.equal(existsSync(join(dir, 'r.measured')), false, 'the cancelled run never measures');
+  } finally {
+    rmSync(hold, { force: true });
+    writeFileSync(join(dir, 'r.release'), '');
+    if (!gone) run.kill('SIGTERM');
+    await sleep(500);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the macOS adapter exports everything the interface asks', async () => {
   assert.deepEqual(check(await import('../adapters/macos.mjs')), []);
 });
