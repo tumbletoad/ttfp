@@ -21,7 +21,7 @@
 import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, linkSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SELF = fileURLToPath(import.meta.url);
@@ -177,6 +177,8 @@ async function owner(argv) {
   clearInterval(watch);
   note(file, { ended: worker.pid });
   await cleanup(adapter, file);
+  // Without its guardian no one else removes the registry.
+  if (process.ppid !== parent) rmSync(dirname(file), { recursive: true, force: true });
   process.exit(code);
 }
 
