@@ -37,16 +37,21 @@ const CASES = [
   // 600 intervals over 800 vsyncs, 10,667 ms: 640 slots of 60.
   ['1,1,2 x 600 against 60', at(repeat([1, 1, 2], 600)), { rate: 60, quantum: V }, { late: 0, dropped: 40 }],
   // Every second vsync for 2 s: 74 intervals over 148 vsyncs, 1,973 ms, 118 slots of 60:
-  // 44 dropped, 22 a second against 22.5 (a snapped stretch can be one short).
+  // 44 dropped, one short of the 45 a perfect 60 on 75 Hz must show in [0, 2000) (120 less
+  // the 75 that came), as a snapped stretch can be. The run is dropping at its end, so only
+  // the last frame places the slot after it, which may be shown at 2,000 ms: none added.
   ['steady 37.5 against 60', at(repeat([2], 74)), { rate: 60, quantum: V, from: 0, to: 2000 }, { late: 0, dropped: 44 }],
   // A perfect 60 with one 100 ms interval: six periods where one was due, 5 dropped, 1 late.
   ['one 100 ms stall in 60', [...even(300, P60), ...even(300, P60, 299 * P60 + 100)], { rate: 60 }, { late: 1, dropped: 5 }],
   ['30 on 75 Hz, 2 and 3 vsyncs', at(repeat([2, 3], 400)), { rate: 30, quantum: V }, { late: 0, dropped: 0 }],
   ['75 at 75 with 1, 2, 4 vsyncs', at([1, 2, 4]), { rate: 75, quantum: V }, { late: 2, dropped: 4 }],
-  // Frozen for 300 ms before the first frame: slots due from L (33.3 ms) on, 16 of them.
-  ['frozen start', at(repeat([1, 1, 1, 2], 80)).map((t) => t + 300), { rate: 60, quantum: V, from: 0 }, { late: 1, dropped: 16 }],
-  // Frozen for 300 ms after the last frame.
-  ['frozen end', at(repeat([1, 1, 1, 2], 80)), { rate: 60, quantum: V, to: 100 * V + 300 }, { late: 0, dropped: 16 }],
+  // Frozen for 300 ms before the first frame. The first frames place their slots between
+  // 10 and 13 ms before the first is shown; 17 slots of 60 fit before that and after 0, the
+  // earliest at 6.7 ms.
+  ['frozen start', at(repeat([1, 1, 1, 2], 80)).map((t) => t + 300), { rate: 60, quantum: V, from: 0 }, { late: 1, dropped: 17 }],
+  // Frozen for 300 ms after the last frame (1,333 ms): its slot lies 10 to 13 ms before it,
+  // and 18 slots of 60 are shown by 1,627 ms, before the span ends at 1,633 ms.
+  ['frozen end', at(repeat([1, 1, 1, 2], 80)), { rate: 60, quantum: V, to: 100 * V + 300 }, { late: 0, dropped: 18 }],
   ['no frame in a second', [], { rate: 60, from: 0, to: 1000 }, { late: 0, dropped: 59 }],
 ];
 
@@ -106,6 +111,44 @@ test('cadence finds the frames taken out of a perfect run', () => {
     const snapped = kept.map((t) => Math.ceil(t / Vq - 1e-9) * Vq);
     const d = cadence(snapped, { rate, quantum: Vq }).dropped;
     assert.ok(d === gone.size || d === gone.size - 1, `${d} for ${gone.size}`);
+  }
+});
+
+test('cadence counts the frames taken off the edges of a perfect run', () => {
+  // One second at 60 with its slots half a period inside the edges; two frames off each end.
+  const run = even(60, P60, P60 / 2);
+  assert.deepEqual(cadence(run.slice(2, -2), { rate: 60, from: 0, to: 1000 }), { late: 1, dropped: 4 });
+  assert.deepEqual(cadence(run, { rate: 60, from: 0, to: 1000 }), { late: 0, dropped: 0 });
+  // With a slot right at the start, the frames after it may all lag their slots by up to
+  // tau, so that slot cannot be placed in the span: one short there, and only there.
+  const onEdge = even(60, P60);
+  assert.equal(cadence(onEdge.slice(2, -2), { rate: 60, from: 0, to: 1000 }).dropped, 3);
+
+  let seed = 5;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  for (const [rate, hz] of [[60, 75], [30, 75], [60, 60], [60, 120], [50, 60], [60, 0], [30, 0]]) {
+    const P = 1000 / rate, Vq = hz ? 1000 / hz : 0, tau = P / 4;
+    for (let k = 0; k < 400; k++) {
+      const from = rand() * 50, to = from + 1000, vsync = rand() * Vq;
+      const phase = rand() * P;
+      const slots = Array.from({ length: 70 }, (_, i) => from - 3 * P + phase + i * P);
+      // Shown on the vsync after the slot, or up to tau after it without a display.
+      const shown = slots.map((s) => (Vq ? vsync + Math.ceil((s - vsync) / Vq - 1e-9) * Vq : s + rand() * tau * 0.99));
+      const keep = shown.map((t, i) => [t, slots[i]]).filter(([t]) => t >= from && t < to);
+      const a = Math.floor(rand() * 4), b = Math.floor(rand() * 4);
+      const cut = keep.slice(a, keep.length - b);
+      const d = cadence(cut.map(([t]) => t), { rate, quantum: Vq, from, to }).dropped;
+      assert.equal(cadence(keep.map(([t]) => t), { rate, quantum: Vq, from, to }).dropped, 0, `${rate} on ${hz}: a perfect run`);
+      if (Vq) assert.equal(d, a + b, `${rate} on ${hz} Hz, ${a} and ${b} off`);
+      else {
+        // One short at the start only when the first slot taken lies within tau of `from`,
+        // and at the end only when the last lies within tau of `to`, plus the lag the frames
+        // left at that end share.
+        const shared = Math.min(...cut.slice(-8).map(([t, slot]) => t - slot));
+        const short = (a && keep[0][1] < from + tau ? 1 : 0) + (b && keep.at(-1)[1] + tau + shared >= to ? 1 : 0);
+        assert.ok(d <= a + b && d >= a + b - short, `${rate} unsnapped, ${a} and ${b} off: ${d}`);
+      }
+    }
   }
 });
 
@@ -188,6 +231,35 @@ test('the terminal\'s tiers are its own record\'s, each from the write that bega
   assert.deepEqual(r.tiers.map((t) => t.fps), [60, 30]);
   assert.equal(r.tiers[1].from, 1_000_000 + 50 + 100 * (1000 / 60));
   assert.equal(r.app.work.tierChanges, 1);
+});
+
+/** A ttfp record from intervals: `steps` [ms, fps] pairs, each the interval into a write and the rate it was written at. */
+function tierRecord(first, steps) {
+  const done = [50], fps = [first];
+  for (const [ms, rate] of steps) { done.push(done.at(-1) + ms); fps.push(rate); }
+  const rec = ttfpRecord({ n: done.length });
+  Object.assign(rec.frames, { done_ms: done, fps });
+  return { rec, from: 1_000_000 + done[0], to: 1_000_000 + done.at(-1) };
+}
+
+test('across a rate change the write that begins the new tier closes the old one', () => {
+  const P30 = 1000 / 30;
+  const cases = [
+    // 30 then 60, perfectly paced: the first 60 write came one 30 period after the last 30.
+    ['30 to 60, perfect', 30, [...repeat([[P30, 30]], 59), [P30, 60], ...repeat([[P60, 60]], 120)], { late: 0, dropped: 0 }],
+    // The 30 tier missed the slot that the transition write was due in: one 30 slot.
+    ['30 to 60, a miss at the change', 30, [...repeat([[P30, 30]], 59), [2 * P30, 60], ...repeat([[P60, 60]], 120)], { late: 1, dropped: 1 }],
+    ['60 to 30, perfect', 60, [...repeat([[P60, 60]], 119), [P60, 30], ...repeat([[P30, 30]], 60)], { late: 0, dropped: 0 }],
+    // The 60 tier missed its last slot: the transition write came two 60 periods late.
+    ['60 to 30, a miss at the change', 60, [...repeat([[P60, 60]], 119), [2 * P60, 30], ...repeat([[P30, 30]], 60)], { late: 1, dropped: 1 }],
+  ];
+  const got = cases.map(([name, first, steps]) => {
+    const { rec, from, to } = tierRecord(first, steps);
+    const r = terminalApp(rec, from, to);
+    assert.equal(r.app.work.tierChanges, 1, name);
+    return [name, { late: r.app.late, dropped: r.app.dropped }];
+  });
+  assert.deepEqual(got, cases.map(([name, , , want]) => [name, want]));
 });
 
 test('a terminal that changed size inside the span is reported', () => {

@@ -6,7 +6,7 @@ import { cadence, mean, round, spread } from './stats.mjs';
 const samePercent = (value, percent) => typeof value === 'number' && Math.abs(value - percent / 100) < 1e-6;
 
 /**
- * `ttfp --record` output (schema ttfp-record-1), cut to the wall-clock span [from, to], and
+ * `ttfp --record` output (schema ttfp-record-1), cut to the wall-clock span [from, to), and
  * checked against `asked` {cells, glyphs, fps, seed, intensity}. Every setting that defines
  * the work is read from the record, never from what was asked; a difference is a problem,
  * and the rest of the work (grid, knobs, steps) is in `app.work.signature` for the tables.
@@ -20,7 +20,7 @@ export function terminalApp(rec, from, to, asked = {}) {
   const began = Number(rec.started_unix_ms);
   const f = rec.frames;
   const at = f.done_ms.map((ms) => began + ms);
-  const idx = at.map((t, i) => i).filter((i) => at[i] >= from && at[i] <= to);
+  const idx = at.map((t, i) => i).filter((i) => at[i] >= from && at[i] < to);
   const times = idx.map((i) => at[i]);
   const intervals = times.slice(1).map((t, k) => t - times[k]);
   const counts = {};
@@ -85,21 +85,25 @@ export function terminalApp(rec, from, to, asked = {}) {
     glyphs: sizes[0]?.glyphs ?? null,
     tiers: inSpan,
     firstFrameAt: at[0] ?? null,
-    // The stretch of [from, to] the record covers.
+    // The stretch of [from, to) the record covers.
     span: at.length ? { from: Math.max(from, at[0]), to: Math.min(to, at.at(-1)) } : null,
     times: at,
     problems,
   };
 }
 
-/** `cadence` over each rate tier; the interval into a tier is the new tier's. */
+/**
+ * `cadence` over each rate tier. The write that begins a tier was scheduled by the tier
+ * before (src/record.rs), so it is the last point of the old tier and the first of the new:
+ * the interval into it counts at the old rate.
+ */
 function tierCadence(times, tiers, from, to) {
   let late = 0, dropped = 0;
   tiers.forEach((tier, k) => {
     const end = tiers[k + 1]?.from ?? Infinity;
-    const first = times.findIndex((t) => t >= tier.from);
-    const own = times.filter((t) => t >= tier.from && t < end);
-    const run = first > 0 && own.length ? [times[first - 1], ...own] : own;
+    const run = times.filter((t) => t >= tier.from && t < end);
+    const next = times.find((t) => t >= end);
+    if (next !== undefined) run.push(next);
     const c = cadence(run, { rate: tier.fps, from: k === 0 ? from : undefined, to: k === tiers.length - 1 ? to : undefined });
     late += c.late;
     dropped += c.dropped;

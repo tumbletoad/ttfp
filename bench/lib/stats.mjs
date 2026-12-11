@@ -47,7 +47,8 @@ export function mode(values) {
  * - The target rate is R frames a second, its period P = 1000 / R ms. `times` are when the
  *   frames happened, sorted ms. `quantum` is the display's vsync period V when the times are
  *   snapped to vsyncs (presents, swaps, a page's frame callbacks), or 0 for an app's own
- *   unsnapped times.
+ *   unsnapped times. The span is [from, to): a frame at `to` belongs to the next one, as the
+ *   page's recorder cuts it.
  * - The late limit L is the longest interval a perfect run at R shows, plus a tolerance:
  *   with a quantum, ceil(P / V) vsyncs plus half a vsync (timestamp noise, since real
  *   lateness comes in whole vsyncs); without one, P plus half a period (a frame later than
@@ -61,26 +62,72 @@ export function mode(values) {
  *     intervals that came. With a quantum the display only delays a frame, by less than a
  *     vsync, so over N = round(stretch / V) vsyncs that is floor(N V / P); without one,
  *     stretch / P rounded;
- *   - a gap longer than L before the first frame or after the last (a frozen screen at an
- *     edge of the span) adds ceil((gap - L) / P) slots, as does a span with no frame at all.
+ *   - before the first frame and after the last, the slots a perfect run must have shown
+ *     inside the span. Each frame is shown after its slot by less than a vsync with a
+ *     quantum, or by less than tau = P / 4 without (the lag allowed an app's own writes), so
+ *     up to 8 frames at an edge bound the slot of the edge frame from both sides. Going a
+ *     period at a time outward, a slot before the first frame counts when the earliest it
+ *     can be shown is in the span, and one after the last frame when the latest it can be
+ *     shown is. A span with no frame counts the slots any phase must show:
+ *     (span - V) / P with a quantum, (span - 2 tau) / P without, rounded down.
  *
- * Over a stretch a snapped run cannot be told from a perfect one with one interval fewer,
- * so `dropped` can be one short; it never counts what a perfect run would deliver.
+ * Between the first and the last frame a snapped run cannot be told from a perfect one with
+ * one interval fewer, so `dropped` can be one short there. At the edges a snapped count is
+ * exact up to timestamp noise, since the frames fix the slot to a fraction of a vsync. An
+ * unsnapped count can be one short at each edge: at the start when the edge frames all lag
+ * their slots alike, so the slot can sit up to tau earlier than they show; at the end when
+ * a slot falls within tau of the span's end, where a write lagging it would land after, plus
+ * the lag the last frames share.
+ * It never counts what a perfect run would deliver.
  * Returns {late, dropped}.
  */
 export function cadence(times, { rate, quantum = 0, from, to }) {
   const P = 1000 / rate;
   const V = quantum;
   const L = V ? Math.ceil(P / V - 1e-9) * V + V / 2 : 1.5 * P;
-  const edge = (gap) => (gap > L ? Math.ceil((gap - L) / P - 1e-9) : 0);
-  if (!times.length) return { late: 0, dropped: from !== undefined && to !== undefined ? edge(to - from) : 0 };
+  const tau = P / 4;
+  if (!times.length) {
+    if (from === undefined || to === undefined) return { late: 0, dropped: 0 };
+    return { late: 0, dropped: Math.max(0, Math.floor((to - from - (V || 2 * tau)) / P + 1e-9)) };
+  }
   let late = 0;
   for (let i = 1; i < times.length; i++) if (times[i] - times[i - 1] > L) late++;
   const stretch = times.at(-1) - times[0];
   const n = times.length - 1;
   const slots = V ? Math.floor((Math.round(stretch / V) * V) / P + 1e-9) : Math.round(stretch / P);
   let dropped = Math.max(0, slots - n);
-  if (from !== undefined && times[0] - from > L) { late++; dropped += edge(times[0] - from); }
-  if (to !== undefined) dropped += edge(to - times.at(-1));
+  if (from !== undefined) {
+    if (times[0] - from > L) late++;
+    const [lo] = slotOf(times, P, L, V || tau, 1);
+    // The earliest a slot before the first frame can be shown, on the vsync after it.
+    const earliest = V ? (x) => times[0] + Math.ceil((x - times[0]) / V + 1e-6) * V : (x) => x;
+    for (let s = lo - P; earliest(s) >= from - 1e-9; s -= P) dropped++;
+  }
+  if (to !== undefined) {
+    const [, hi] = slotOf(times, P, L, V || tau, -1);
+    const latest = V ? (x) => times.at(-1) + Math.ceil((x - times.at(-1)) / V - 1e-6) * V : (x) => x + tau;
+    for (let s = hi + P; latest(s) < to - 1e-9; s += P) dropped++;
+  }
   return { late, dropped };
+}
+
+/**
+ * The bounds [lo, hi] of the slot of the frame at one edge of `times` (dir 1 the first, -1
+ * the last). Each frame is shown at most `late` after its slot, never before it, so up to 8
+ * frames there, as consecutive slots, bound it from both sides. When they cannot be
+ * consecutive slots of one perfect run (the bounds cross), the run is already dropping
+ * there, and only the edge frame itself bounds it.
+ */
+function slotOf(times, P, L, late, dir) {
+  const n = times.length;
+  const edge = dir > 0 ? times[0] : times[n - 1];
+  let lo = edge - late, hi = edge;
+  for (let i = 1; i < Math.min(8, n); i++) {
+    const t = dir > 0 ? times[i] : times[n - 1 - i];
+    if (Math.abs(t - (dir > 0 ? times[i - 1] : times[n - i])) > L) break;
+    lo = Math.max(lo, t - dir * i * P - late);
+    hi = Math.min(hi, t - dir * i * P);
+    if (lo > hi + 1e-9) return [edge - late, edge];
+  }
+  return [lo, hi];
 }
