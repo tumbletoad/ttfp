@@ -535,8 +535,12 @@ writeFileSync(join(dir, name + '.measured'), '');
 while (!existsSync(join(dir, name + '.release'))) await new Promise((ok) => setTimeout(ok, 50));
 `;
 
+// The slot needs this system's adapter, which may arrive in a later change than the core.
+const ADAPTER = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform];
+const NO_ADAPTER = ADAPTER && existsSync(new URL(`../adapters/${ADAPTER}.mjs`, import.meta.url)) ? false : 'no adapter for this system';
+
 for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : [])]) {
-  test(`a run cancelled while it waits for the slot (${kind}) ends at once and never measures`, { timeout: 30_000 }, async () => {
+  test(`a run cancelled while it waits for the slot (${kind}) ends at once and never measures`, { timeout: 30_000, skip: NO_ADAPTER }, async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
     const lock = join(dir, 'lock');
     const config = join(dir, 'bench.json');
