@@ -230,7 +230,12 @@ export async function windowsOf(pid) {
     if (i > 0) return out;
     if (!focus) {
       focus = ask('focus', w.id);
-      process.once('exit', () => { try { ask('refocus', focus.prev, focus.input); } catch {} });
+      process.once('exit', () => {
+        try {
+          const r = ask('refocus', focus.prev, focus.input);
+          console.error(r.restored ? `the focus went back to ${focus.prevOwner}` : `the focus was left where it is: ${r.why ?? 'Windows did not move it'}`);
+        } catch {}
+      });
     }
     const c = ask('covers', w.id);
     return { ...out, foreground: c.foreground, covered: c.covered.map((r) => ({ owner: `${r.owner} (${r.cls})`, ...points(r, w.dpi) })) };
