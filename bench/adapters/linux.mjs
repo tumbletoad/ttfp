@@ -96,9 +96,12 @@ function logDir() {
   return logs;
 }
 
-/** [path, args] that start `bin args`, with the protocol log if `screen`; `exec` keeps the pid the app's. */
+/**
+ * [path, args] that start `bin args`, with the protocol log if `screen` and surely without it
+ * otherwise, even if this process has WAYLAND_DEBUG set; `exec` keeps the pid the app's.
+ */
 function logged(bin, args, screen) {
-  if (!screen) return [bin, args];
+  if (!screen) return ['/usr/bin/env', ['-u', 'WAYLAND_DEBUG', bin, ...args]];
   return ['/bin/sh', ['-c', `export WAYLAND_DEBUG=client; exec "$@" 2>>'${logDir()}'/$$.log`, basename(bin), bin, ...args]];
 }
 
@@ -368,12 +371,16 @@ export function screenFrames(trace, pids, from, to) {
   if (others.size) return { unavailable: `the app presented ${others.size} other surfaces in the span, so the window's presents cannot be told apart` };
   const presents = log.presents.filter((p) => p.surface === surface);
   if (!presents.length) return { unavailable: 'the window was never presented, so its feedback is not known to work' };
-  const direct = presents.filter((p) => p.flags & ZERO_COPY).length;
+  // The span's own presents give the mode and the rate, so a warm-up frame cannot relabel
+  // them; a span that stood still takes them from the window's whole life.
+  const span = presents.filter(inside);
+  const basis = span.length ? span : presents;
+  const direct = basis.filter((p) => p.flags & ZERO_COPY).length;
   return {
     source: 'linux:wayland-presentation-feedback',
     all: presents.map((p) => p.t).sort((a, b) => a - b),
-    refreshHz: round(1e9 / median(presents.map((p) => p.refreshNs)), 3),
-    presentMode: direct === 0 ? 'composited' : direct === presents.length ? 'direct' : 'mixed',
+    refreshHz: round(1e9 / median(basis.map((p) => p.refreshNs)), 3),
+    presentMode: direct === 0 ? 'composited' : direct === basis.length ? 'direct' : 'mixed',
   };
 }
 

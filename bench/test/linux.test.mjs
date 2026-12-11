@@ -73,4 +73,13 @@ test('the span is [from, to): a window that opens at its end is outside it, and 
   assert.match(screenFrames(trace(later, at([100, 117, 133])), [10], 110, 141).unavailable, /2 windows/);
   const still = screenFrames(trace(one, at([100, 117])), [10], 200, 500);
   assert.deepEqual(still.all.filter((t) => t >= 200 && t < 500), []);
+  assert.equal(still.refreshHz, 60.002, 'a still span takes the window\'s rate');
+});
+
+test('the mode and the rate come from the span\'s own presents, not a warm-up frame', () => {
+  const presents = [...at([50], 23, 7), ...at([100, 117, 133], 23, 15).map((p) => ({ ...p, refreshNs: 8333333 }))];
+  const r = screenFrames(trace(one, presents), [10], 90, 140);
+  assert.equal(r.presentMode, 'direct');
+  assert.equal(r.refreshHz, 120);
+  assert.deepEqual(r.all, [50, 100, 117, 133], 'the whole timeline stays for the freshness matching');
 });
