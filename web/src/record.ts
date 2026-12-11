@@ -44,7 +44,13 @@ export type RecordChange =
   | ({ kind: 'state' } & RecordState)
   | { kind: 'relight'; key: [number, number] }
   | { kind: 'error'; message: string };
-export type RecordEvent = { t: number } & RecordChange;
+/**
+ * A change, when it happened, ms after the record's first frame, and the index of the
+ * first frame that runs with it: the frame being drawn for a change made before its
+ * draw (a resize), else the next one (a level the governor chose after drawing). Errors
+ * before the first frame are kept at `t` 0 and `frame` 0.
+ */
+export type RecordEvent = { t: number; frame: number } & RecordChange;
 
 export interface Recording {
   schema: 1;
@@ -71,7 +77,7 @@ export interface Recording {
   start: RecordState;
   end: RecordState;
   frames: RecordFrame[];
-  /** Level changes, every change of state, fresh fires and errors, in order. */
+  /** Level changes, every change of state, fresh fires and errors, in order. A state event follows each level event. */
   events: RecordEvent[];
   gpu: {
     /** Whether the device has timestamp queries at all. */
@@ -121,6 +127,8 @@ export class Recorder {
   private t0 = NaN;
   private head!: { startedAt: number; start: RecordState; fire: Recording['fire'] };
   private readonly stepMs = clockStep();
+  /** The frame between `frame` and `drew`: drawn, and not done yet. */
+  private drawing = -1;
   /** Whether the record still takes frames. */
   open = true;
 
@@ -147,6 +155,7 @@ export class Recorder {
       return -1;
     }
     this.frames.push({ t: now - this.t0, drawn, steps: 0, cpuMs: null, gpuMs: null });
+    this.drawing = drawn ? this.frames.length - 1 : -1;
     return this.frames.length - 1;
   }
 
@@ -154,13 +163,20 @@ export class Recorder {
   drew(i: number, steps: number, cpuMs: number): void {
     const f = this.frames[i];
     if (!f) return;
+    this.drawing = -1;
     f.steps = steps;
     f.cpuMs = cpuMs;
   }
 
   change(e: RecordChange): void {
-    if (!this.open || Number.isNaN(this.t0)) return;
-    this.events.push({ t: performance.now() - this.t0, ...e });
+    if (!this.open) return;
+    // Before the first frame only an error matters: the rest is in `start`.
+    if (Number.isNaN(this.t0)) {
+      if (e.kind !== 'error') return;
+      this.events.push({ t: 0, frame: 0, ...e });
+    } else {
+      this.events.push({ t: performance.now() - this.t0, frame: this.drawing >= 0 ? this.drawing : this.frames.length, ...e });
+    }
     if (e.kind === 'error') this.errors.push(e.message);
   }
 
@@ -169,6 +185,8 @@ export class Recorder {
     if (!this.open) return;
     this.open = false;
     if (Number.isNaN(this.t0)) this.head = { startedAt: performance.now(), start: this.page.state(), fire: this.page.fire() };
+    // The state at the last frame, before the page changes while the readbacks drain.
+    const end = this.page.state();
     const timing = this.page.timing;
     if (timing) {
       await timing.drain();
@@ -188,7 +206,7 @@ export class Recorder {
       seconds: this.seconds,
       duration: frames.length ? frames[frames.length - 1].t : 0,
       ...this.head,
-      end: this.page.state(),
+      end,
       frames,
       events: this.events,
       gpu: {

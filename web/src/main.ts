@@ -42,6 +42,7 @@ const FPS = ['60', 'uncapped'] as const;
 type Fps = (typeof FPS)[number];
 const QUALITIES = ['auto', 'high', 'medium', 'low'] as const;
 type Quality = (typeof QUALITIES)[number];
+const METER = ['on', 'off'] as const;
 
 /** The address's value of `key` if it is one of `all`. */
 function chosen<T extends string>(key: string, all: readonly T[]): T | undefined {
@@ -174,6 +175,12 @@ async function start(): Promise<void> {
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
   const rowsNow = (): number => pinnedRows ?? LEVELS[level].rows;
   const scaleNow = (): number => pinnedScale ?? LEVELS[level].scale;
+  // The same address then does less work than it asks for, which a record must say.
+  const asked = quality === 'auto' ? 0 : QUALITY_LEVEL[quality];
+  const lowered =
+    floor > asked && (pinnedRows === undefined || pinnedScale === undefined)
+      ? `a device lost on an earlier visit holds this visit to level ${floor} or worse (0 is the best), where the address asks for level ${asked}`
+      : undefined;
 
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
@@ -192,11 +199,17 @@ async function start(): Promise<void> {
     if (on && !timing.enabled) timing.forget();
     timing.enabled = on;
   };
+  // The record of the loop that `record` keeps, while one runs.
+  let rec: Recorder | undefined;
   const showMeter = (on: boolean): void => {
     meter.show(on);
     timeWhenWanted();
+    // The meter decides whether a fixed quality's frames are timed.
+    rec?.change({ kind: 'state', ...state() });
   };
-  showMeter(stored.meter ?? false);
+  // The address's meter holds for the visit, and is not stored.
+  const meterAsked = chosen('meter', METER);
+  showMeter(meterAsked ? meterAsked === 'on' : (stored.meter ?? false));
 
   // Pass descriptors made once, so a frame allocates nothing for them.
   const compute = new Map<Label, GPUComputePassDescriptor>();
@@ -253,8 +266,6 @@ async function start(): Promise<void> {
   if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
 
   let lost = false;
-  // The record of the loop that `record` keeps, while one runs.
-  let rec: Recorder | undefined;
   device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
   device.lost.then((info) => {
     lost = true;
@@ -628,6 +639,7 @@ async function start(): Promise<void> {
           rec = undefined;
           resolve(r);
         });
+        if (lowered) rec.change({ kind: 'error', message: lowered });
       });
     },
     /** Steps the fire `steps` solver steps, handed to it `per` at a time as a display's frames would. */
@@ -722,8 +734,10 @@ async function start(): Promise<void> {
       }
       await device.queue.onSubmittedWorkDone();
     },
-    /** The current frame as RGBA bytes, rendered into a texture of its own. */
-    async capture(alpha = 1): Promise<Uint8Array> {
+    /** The current frame as RGBA bytes at the canvas's backing size, rendered into a texture of its own. */
+    async capture(alpha = 1): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+      // The size as the frame is drawn: under Auto it may differ from the window's.
+      const [w, h] = [canvas.width, canvas.height];
       const texture = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
       const bpr = Math.ceil((4 * w) / 256) * 256;
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -755,7 +769,7 @@ async function start(): Promise<void> {
       buf.unmap();
       buf.destroy();
       texture.destroy();
-      return out;
+      return { width: w, height: h, rgba: out };
     },
     /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
     async bench(seconds: number): Promise<unknown> {

@@ -12,12 +12,12 @@ const state: RecordState = {
 };
 
 /** A page whose timing hands each frame's GPU time back as the real one does, a few frames late. */
-function page(): { page: Page; timing: { onFrame: Timing['onFrame']; drain(): Promise<void>; quantumNs: number } } {
+function page(now: RecordState = state): { page: Page; timing: { onFrame: Timing['onFrame']; drain(): Promise<void>; quantumNs: number } } {
   const timing = { onFrame: undefined as Timing['onFrame'], drain: async () => {}, quantumNs: 100000 };
   return {
     timing,
     page: {
-      state: () => ({ ...state }),
+      state: () => ({ ...now }),
       fire: () => ({ seed: 1, key: [1, 0], params: { intensity: 0.6, spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5 }, substeps: 2, age: 0 }),
       timing: timing as unknown as Timing,
       adapter: {},
@@ -64,4 +64,49 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
   assert.equal(r.gpu.quantumNs, 100000);
   assert.deepEqual(r.events.map((e) => e.kind), ['level']);
   assert.equal(timing.onFrame, undefined);
+});
+
+test('each change names the first frame that runs with it', async () => {
+  const { page: p } = page();
+  let result: Recording | undefined;
+  const rec = new Recorder(p, 1, (r) => (result = r));
+  for (let k = 0; rec.open; k++) {
+    const i = rec.frame(1000 + k * 20, true);
+    if (i < 0) break;
+    // A resize lands before frame 3's draw; the governor's level after frame 5's.
+    if (k === 3) rec.change({ kind: 'state', ...state, canvas: [640, 360] });
+    rec.drew(i, 1, 0.2);
+    if (k === 5) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
+  }
+  rec.change({ kind: 'error', message: 'too late' });
+  await new Promise((r) => setTimeout(r, 0));
+  const r = result as Recording;
+  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6]]);
+  assert.deepEqual(r.errors, []);
+});
+
+test('the end is the state at the last frame, not after the readbacks drain', async () => {
+  const now = { ...state };
+  const { page: p, timing } = page(now);
+  timing.drain = async () => {
+    now.level = 3;
+  };
+  let result: Recording | undefined;
+  const rec = new Recorder(p, 1, (r) => (result = r));
+  for (let k = 0; rec.open; k++) if (rec.frame(1000 + k * 20, false) < 0) break;
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal((result as Recording).end.level, 0);
+});
+
+test('a device lost before the first frame is in the record', async () => {
+  const { page: p } = page();
+  let result: Recording | undefined;
+  const rec = new Recorder(p, 1, (r) => (result = r));
+  rec.change({ kind: 'state', ...state });
+  rec.change({ kind: 'error', message: 'device lost: unknown' });
+  await rec.close();
+  const r = result as Recording;
+  assert.deepEqual(r.frames, []);
+  assert.deepEqual(r.errors, ['device lost: unknown']);
+  assert.deepEqual(r.events, [{ t: 0, frame: 0, kind: 'error', message: 'device lost: unknown' }]);
 });

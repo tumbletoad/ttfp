@@ -138,14 +138,16 @@ try {
     console.log(`fire state sha256 ${digest}`);
     for (let f = 0; f < frames; f++) {
       if (f > 0) await tab.evaluate((s) => window.ttfp.run(s), every / 60);
-      const b64 = await tab.evaluate(async () => {
-        const bytes = await window.ttfp.capture();
+      // The page's backing size comes with its pixels: under Auto it may not be --size.
+      const shot = await tab.evaluate(async () => {
+        const { width, height, rgba } = await window.ttfp.capture();
         let s = '';
-        for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        return btoa(s);
+        for (let i = 0; i < rgba.length; i += 0x8000) s += String.fromCharCode(...rgba.subarray(i, i + 0x8000));
+        return { width, height, b64: btoa(s) };
       });
       const file = join(out, `frame-${String(f).padStart(3, '0')}.png`);
-      writeFileSync(file, png(new Uint8Array(Buffer.from(b64, 'base64')), w, h));
+      writeFileSync(file, png(new Uint8Array(Buffer.from(shot.b64, 'base64')), shot.width, shot.height));
+      if (shot.width !== w || shot.height !== h) console.log(`frames are ${shot.width}x${shot.height}, the canvas's backing size`);
       console.log(file);
     }
   }

@@ -82,23 +82,27 @@ export class Timing {
     encoder.copyBufferToBuffer(this.resolve, 0, this.reads[slot], 0, 16 * n);
     this.labels[slot] = labels;
     this.busy[slot] = true;
+    // Only a frame a record asked for gets its passes' times one by one and a wait at the
+    // record's end, so the page costs what it did when nobody records.
+    const tagged = tag >= 0 && this.onFrame !== undefined;
     return () => {
       const buf = this.reads[slot];
       const read = buf.mapAsync(GPUMapMode.READ).then(() => {
         const t = new BigInt64Array(buf.getMappedRange(0, 16 * n));
         let total = 0;
         let valid = 0;
-        const each: number[] = [];
+        const each: number[] | undefined = tagged ? [] : undefined;
         for (let i = 0; i < n; i++) {
           const ms = Number(t[2 * i + 1] - t[2 * i]) / 1e6;
-          each.push(ms >= 0 && ms <= 1000 ? ms : NaN);
-          if (Number.isNaN(each[i])) continue;
+          const kept = ms >= 0 && ms <= 1000;
+          each?.push(kept ? ms : NaN);
+          if (!kept) continue;
           total += ms;
           valid++;
           const l = this.labels[slot][i];
           this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
         }
-        if (this.onFrame && this.gcd !== 1n) {
+        if (tagged && this.gcd !== 1n) {
           for (let i = 0; i < 2 * n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
         }
         buf.unmap();
@@ -107,16 +111,18 @@ export class Timing {
         if (valid === 0) return;
         this.frames.push(total);
         this.framesInWindow++;
-        this.onFrame?.(tag, total, labels, each);
+        if (each) this.onFrame?.(tag, total, labels, each);
       }, () => {
         this.busy[slot] = false;
       });
-      this.reading.add(read);
-      void read.finally(() => this.reading.delete(read));
+      if (tagged) {
+        this.reading.add(read);
+        void read.finally(() => this.reading.delete(read));
+      }
     };
   }
 
-  /** Waits for every frame's times still being read. */
+  /** Waits for the times still being read of every frame a record asked for. */
   async drain(): Promise<void> {
     await Promise.all(this.reading);
   }
