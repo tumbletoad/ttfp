@@ -4,6 +4,11 @@
 //   node tools/capture.mjs --size 2560x1440 --spread 1 --intensity 60 --seconds 12 \
 //     --frames 6 --every 2 --out local-frames/default
 //   node tools/capture.mjs --size 2560x1440 --bench 60
+//   node tools/capture.mjs --loop 5 --record --seconds 12 --extra "&quality=high"
+//
+// --loop S lets the page's own loop burn S seconds first, with --record a record of it
+// in progress, then steps the fire on to the same --seconds of fire as without. It
+// prints a digest of the fire's state before the frames, to compare runs to the bit.
 //
 // --chrome points at a Chrome or Edge executable, else CHROME, else the usual places.
 
@@ -24,12 +29,13 @@ const seconds = Number(opt('seconds', '12'));
 const frames = Number(opt('frames', '1'));
 const every = Number(opt('every', '2'));
 const bench = opt('bench');
+const loop = opt('loop');
 const query = new URLSearchParams({ seed: opt('seed', '1'), timing: '1' });
 for (const k of ['intensity', 'spread', 'draft', 'chimney', 'sparks', 'grid', 'scale']) {
   const v = opt(k);
   if (v !== undefined) query.set(k, v);
 }
-if (!bench) query.set('still', '1');
+if (!bench && !loop) query.set('still', '1');
 
 const candidates = [
   opt('chrome'),
@@ -110,18 +116,38 @@ try {
   } else {
     mkdirSync(out, { recursive: true });
     const t0 = Date.now();
-    await tab.evaluate((s) => window.ttfp.run(s), seconds);
+    if (loop) {
+      if (argv.includes('--record')) {
+        const r = await tab.evaluate((s) => window.ttfp.record(s), Number(loop));
+        const drawn = r.frames.filter((f) => f.drawn);
+        console.log(`recorded ${r.frames.length} frames, ${drawn.length} drawn, ${drawn.reduce((a, f) => a + f.steps, 0)} steps, ${r.gpu.framesTimed} timed, errors ${r.errors.length}`);
+      } else {
+        await tab.waitForTimeout(Number(loop) * 1000);
+      }
+      await tab.evaluate(() => window.ttfp.stop());
+      await tab.evaluate(() => window.ttfp.run(0));
+    }
+    const left = seconds - (await tab.evaluate(() => window.ttfp.steps)) / 60;
+    if (left < 0) throw new Error(`the loop ran past ${seconds} s of fire`);
+    await tab.evaluate((s) => window.ttfp.run(s), left);
     console.log(`ran ${seconds} s of fire in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+    const digest = await tab.evaluate(async () => {
+      const { f } = await window.ttfp.readFront();
+      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', f.buffer))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    });
+    console.log(`fire state sha256 ${digest}`);
     for (let f = 0; f < frames; f++) {
       if (f > 0) await tab.evaluate((s) => window.ttfp.run(s), every / 60);
-      const b64 = await tab.evaluate(async () => {
-        const bytes = await window.ttfp.capture();
+      // The page's backing size comes with its pixels: under Auto it may not be --size.
+      const shot = await tab.evaluate(async () => {
+        const { width, height, rgba } = await window.ttfp.capture();
         let s = '';
-        for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-        return btoa(s);
+        for (let i = 0; i < rgba.length; i += 0x8000) s += String.fromCharCode(...rgba.subarray(i, i + 0x8000));
+        return { width, height, b64: btoa(s) };
       });
       const file = join(out, `frame-${String(f).padStart(3, '0')}.png`);
-      writeFileSync(file, png(new Uint8Array(Buffer.from(b64, 'base64')), w, h));
+      writeFileSync(file, png(new Uint8Array(Buffer.from(shot.b64, 'base64')), shot.width, shot.height));
+      if (shot.width !== w || shot.height !== h) console.log(`frames are ${shot.width}x${shot.height}, the canvas's backing size`);
       console.log(file);
     }
   }

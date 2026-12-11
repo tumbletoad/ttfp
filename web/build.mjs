@@ -8,6 +8,7 @@
 //   node build.mjs --serve      builds, then serves dist/ on http://localhost:8080
 
 import { build } from 'esbuild';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
@@ -15,6 +16,8 @@ import { gzipSync } from 'node:zlib';
 const args = new Set(process.argv.slice(2));
 const dev = args.has('--dev');
 const readable = dev || args.has('--readable');
+// The commit the page was built from, `-dirty` with uncommitted changes, for records.
+const version = spawnSync('git', ['describe', '--always', '--dirty', '--abbrev=7'], { encoding: 'utf8' }).stdout?.trim() || 'unknown';
 
 const wgsl = {
   name: 'wgsl',
@@ -41,7 +44,7 @@ const out = await build({
   minify: !readable,
   write: false,
   legalComments: 'none',
-  define: { __DEV__: String(dev) },
+  define: { __DEV__: String(dev), __VERSION__: JSON.stringify(version) },
   plugins: [wgsl],
 });
 

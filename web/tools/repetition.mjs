@@ -28,7 +28,7 @@ const opt = (name, fallback) => {
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const seconds = Number(opt('seconds', '60'));
 const query = `seed=${opt('seed', '1')}&still=1${opt('extra', '')}`;
-const exe = [opt('chrome'), process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome'].find((p) => p && existsSync(p));
+const exe = [opt('chrome'), process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
 
 const page = readFileSync(opt('page', new URL('../dist/index.html', import.meta.url)));
 const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(page)).listen(0, '127.0.0.1');
