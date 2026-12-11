@@ -42,7 +42,7 @@ The page builds to 183.1 KB, 62.7 KB gzipped, against main's 141.4 and 49.3 KB. 
 - `fire.ts` steps the volume in place of the front view's solver and the side views. It lays the hearth into the volume when the layout or the chimney changes, and moves it to another size when the governor asks.
 - `render.ts` marches after `emit`, and finds the march's stops from the surfaces' depth when they are drawn. The composite ignores the surfaces' depth mask in 3D mode, and takes the near or the far part of the march at log outlines. That is the `mode` field in `light.wgsl`.
 - `scene.wgsl` records the depth and kind of each pixel's surface in a private variable, and `surfaces.wgsl` writes it to a fourth target. The 2D path ignores it and draws the same pixels as main.
-- `govern.ts` counts the volume's cells in its cost ratios. `main.ts` reads the URL, gives the 3D its levels, and adds hooks for the tools. `timing.ts` gained labels for the march and the step's stages.
+- `govern.ts` counts the volume's cells in its cost ratios. `main.ts` reads the URL, gives the 3D its levels, and adds hooks for the tools. `timing.ts` gained a label for the march. Main's recorder and profiler cover the 3D: see "Recording and profiling".
 
 ## On the way
 
@@ -126,13 +126,19 @@ Mean GPU milliseconds a frame from timestamp queries, rAF at 60 Hz. The volume a
 | 3D, 100%, slowed | 8.21, 21.15 | 5.5, 5.8 | 42.5, 97.1 | | 9 of 32 and 17 of 33 s |
 
 - **The gate:** at 2560x1440 the 3D at 128 rows takes 5.4 to 5.8 ms on average with p99 7.3 to 7.5 ms, while the GPU holds its clock. It is within the 8 ms. [measured]
-- **By stage at 128 rows,** with `profile`: transport 0.58, gas 0.20, forces 0.48, pressure 2.23, project 0.13, march 1.40 ms. The pressure solve is the limiter, as in round 1. [measured]
+- **By stage at 128 rows,** with the branch's first `profile`, five passes for the volume: transport 0.58, gas 0.20, forces 0.48, pressure 2.23, project 0.13, march 1.40 ms. The pressure solve is the limiter, as in round 1. [measured]
 - **Grid sizes,** from round 1 on the same solver at the same settings of the multigrid:
   - 96 rows (0.96 M cells): 4.8 to 5.3 ms.
   - 160 rows (4.5 M): 7.8 to 8.1 ms, or 6.2 ms with one V-cycle.
   - 192 rows (7.7 M): 12.1 to 12.4 ms, or 9.8 ms with one V-cycle.
 
   The pressure solve takes 36 to 49% from 128 to 192 rows. At 100% the grids finer than 128 rows looked no better. [measured in round 1]
+
+## Recording and profiling
+
+`ttfp.record(seconds)` and `profile` work as on main (`web/README.md`). In 3D a record also gives the solver, the volume's cells at the start, the end and every change, and each rebuild of the volume as an event on the frame it applies to, with its JavaScript milliseconds and the milliseconds until the GPU had done it. A level that moves both the grid and the voxel rows rebuilds twice. With `profile`, the step's pass `front` is cut into transport, gas, forces, the pressure's divergence, each level of the multigrid by smoothing, restriction, prolongation and the coarse solve, the projection, and `front/to-front`; the march into `march/stops` and `march/rays`. `profile.dead` names `light/emit`, whose light the march writes over.
+
+On an Apple M6 (Chrome 159, `profile=split`, 1280x720, 5 alternating runs of 20 s each way), the volume's stages sum to its unsplit pass within 0.0%, and the march's within 0.4%. `sources` read 201% high and `light` 649% high under split, and `composite` and `tone` 17% and 9% high. The raw timestamps show why: the M6 runs a pass that does not depend on the one before it at the same time as it, and a render pass's span starts before the work ahead of it ends. A split pass that depends on nothing before it then counts the time of what runs beside it: `light/aux` runs beside the march, and the volume's transport beside `sources`. So on this GPU a stage's span is not its own cost wherever passes overlap, and summed spans overstate the frame. [measured]
 
 ## Heat and power
 
@@ -190,6 +196,7 @@ Adopt the 3D solver for every intensity, at 128 rows with the governor stepping 
 cd web && npm run build
 node tools/capture.mjs --size 2560x1440 --bench 20 --extra "&solver=3d&vox=128&grid=384"          # the gate
 node tools/capture.mjs --size 2560x1440 --bench 20 --extra "&solver=3d&vox=128&grid=384&profile"  # by stage
+node tools/profile-check.mjs --runs 5 --extra "&solver=3d"                                     # the stages against the passes they split
 node tools/capture.mjs --size 2560x1440 --seconds 12 --frames 3 --every 3 --intensity 100 --out local-frames/3d --extra "&solver=3d"
 node tools/flame-height.mjs "&intensity=100" "&intensity=100&solver=3d"
 node tools/flicker.mjs "&intensity=100" "&intensity=100&solver=3d"
