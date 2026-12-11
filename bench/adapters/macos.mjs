@@ -10,9 +10,11 @@ import { promisify } from 'node:util';
 import { table } from '../lib/xctrace.mjs';
 import { median, mean, round } from '../lib/stats.mjs';
 import { ownDir } from '../lib/slot.mjs';
+import { exitBy } from '../lib/exit.mjs';
 
 const exec = promisify(execFile);
-const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+// Each call is bounded, so a tool that hangs fails the run instead of holding the slot.
+const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
 
 // The helper (macos-helper.swift), compiled once per version of its source.
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), 'macos-helper.swift');
@@ -103,13 +105,19 @@ export function chrome(config) {
   return { path: config.chrome ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: [] };
 }
 
-/** The paths that `pid` and its descendants hold open and `keep` accepts, from lsof. */
-async function openFiles(pid, keep) {
-  const rows = (await exec('ps', ['-axo', 'pid=,ppid='])).stdout.trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
+/** `pid` and its descendants, parents first, from `ps -axo pid=,ppid=` output. */
+function treeOf(pid, table = sh('ps', ['-axo', 'pid=,ppid='])) {
+  const rows = table.trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
   const tree = [pid];
   for (let i = 0; i < tree.length; i++) for (const [p, pp] of rows) if (pp === tree[i]) tree.push(p);
+  return tree;
+}
+
+/** The paths that `pid` and its descendants hold open and `keep` accepts, from lsof. */
+async function openFiles(pid, keep) {
+  const tree = treeOf(pid, (await exec('ps', ['-axo', 'pid=,ppid='], { timeout: 10_000 })).stdout);
   // lsof exits 1 when one of the pids has gone; what it read is still good.
-  const { stdout = '' } = await exec('lsof', ['-p', tree.join(','), '-Fn']).catch((e) => e);
+  const { stdout = '' } = await exec('lsof', ['-p', tree.join(','), '-Fn'], { timeout: 10_000 }).catch((e) => e);
   return [...new Set(stdout.split('\n').filter((l) => l.startsWith('n')).map((l) => l.slice(1)).filter(keep))];
 }
 
@@ -119,7 +127,7 @@ export async function windowsOf(pid) {
 }
 
 export async function screenshot(windowId, file) {
-  await exec('screencapture', ['-x', '-o', '-l', String(windowId), file]);
+  await exec('screencapture', ['-x', '-o', '-l', String(windowId), file], { timeout: 30_000 });
 }
 
 /** CPU seconds, resident megabytes, parent, name and command of every process, from `ps`. */
@@ -218,8 +226,10 @@ export function startScreen({ dir, seconds }) {
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
+  // xctrace has hung past its time limit (once for 32 minutes); 30 s more is its deadline.
+  const deadline = Date.now() + (Math.ceil(seconds) + 30) * 1000;
   let ended = false;
-  const done = new Promise((r) => child.on('exit', (code) => { ended = true; r(code); }));
+  child.on('exit', () => { ended = true; });
   // xctrace ignores TMPDIR: its recording service writes a scratch .ktrace of the whole
   // recording into the user's temporary folder and leaves it there. Other agents' Instruments
   // write theirs to the same folder, so it is found through this recording's own processes.
@@ -235,11 +245,14 @@ export function startScreen({ dir, seconds }) {
     pid: child.pid,
     kill: () => child.exitCode === null && child.kill('SIGINT'),
     async stop() {
-      const code = await done;
       try {
+        // On a hang its recording service goes too: it holds the scratch file.
+        const code = await exitBy(child, deadline, `xctrace, recording ${Math.ceil(seconds)} s,`, () => {
+          for (const pid of treeOf(child.pid).reverse()) try { process.kill(pid, 'SIGKILL'); } catch {}
+        });
         if (!existsSync(trace)) return { unavailable: `xctrace wrote no trace (exit ${code}): ${log.trim().slice(-200)}` };
         const xp = (schema) => `/trace-toc/run[@number="1"]/data/table[@schema="${schema}"]`;
-        const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30 })).stdout;
+        const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30, timeout: 120_000 })).stdout;
         const toc = await exp(['--toc']);
         const startedAt = Date.parse(toc.match(/<start-date>([^<]+)<\/start-date>/)?.[1]);
         const surfaces = table(await exp(['--xpath', xp('displayed-surfaces-interval')]));

@@ -3,7 +3,8 @@ import { test } from 'node:test';
 import { terminalApp, webApp } from '../lib/app.mjs';
 import { freshEstimate } from '../lib/match.mjs';
 import { cadence, inSpan, spread } from '../lib/stats.mjs';
-import { countersOf, fillsDisplay, groups, measure, screenOf, throttledOf } from '../run.mjs';
+import { countersOf, fillsDisplay, groups, measure, niceProblem, screenOf, throttledOf } from '../run.mjs';
+import { exitBy } from '../lib/exit.mjs';
 import { folderPlan } from '../matrix.mjs';
 import { configFile, lowDisk } from '../lib/config.mjs';
 import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
@@ -748,4 +749,15 @@ test('no run starts with less free space than the floor', () => {
   const free = (gb) => ({ bavail: (gb * 2 ** 30) / 4096, bsize: 4096 });
   assert.match(lowDisk({ minFreeGB: 20 }, free(19.5)), /only 19\.5 GB is free .* floor of 20 GB/);
   assert.equal(lowDisk({ minFreeGB: 20 }, free(20)), null);
+});
+
+test('a recorder that never exits is ended at its deadline, and the wait fails', async () => {
+  const child = spawn(process.execPath, ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
+  await assert.rejects(exitBy(child, Date.now() + 200, 'the recorder'), /the recorder had not ended by its deadline, so it was (interrupted|killed)/);
+  assert.ok(child.exitCode !== null || child.signalCode !== null, 'the recorder is gone');
+});
+
+test('a niced harness makes the run invalid', () => {
+  assert.match(niceProblem(5), /nice 5/);
+  assert.equal(niceProblem(0), null);
 });

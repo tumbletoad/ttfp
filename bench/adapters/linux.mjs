@@ -22,7 +22,8 @@ import { mean, median, round } from '../lib/stats.mjs';
 export const name = 'linux';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+// Each call is bounded, so a tool that hangs fails the run instead of holding the slot.
+const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000 });
 const read = (file) => { try { return readFileSync(file, 'utf8').trim(); } catch { return null; } };
 
 /** `root` and every descendant in `procs`. */

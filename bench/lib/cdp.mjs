@@ -16,9 +16,11 @@ export async function connect(port) {
     } else if (m.method) for (const l of listeners) l(m);
   };
   ws.onclose = () => { for (const { fail } of waiting.values()) fail(new Error('CDP closed')); waiting.clear(); };
-  const send = (method, params = {}, sessionId) => new Promise((ok, fail) => {
+  // Every call gets an answer or fails after `ms`, so a hung browser cannot hold the run.
+  const send = (method, params = {}, sessionId, ms = 60_000) => new Promise((ok, fail) => {
     const id = next++;
-    waiting.set(id, { ok, fail });
+    const timer = setTimeout(() => { waiting.delete(id); fail(new Error(`Chrome did not answer ${method} in ${ms / 1000} s`)); }, ms);
+    waiting.set(id, { ok: (v) => { clearTimeout(timer); ok(v); }, fail: (e) => { clearTimeout(timer); fail(e); } });
     ws.send(JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }));
   });
   return { send, on: (f) => listeners.push(f), close: () => ws.close() };
@@ -32,8 +34,9 @@ export async function page(cdp) {
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
   await cdp.send('Runtime.enable', {}, sessionId);
   await cdp.send('Page.enable', {}, sessionId);
-  const evaluate = async (expression, timeout) => {
-    const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, ...(timeout && { timeout }) }, sessionId);
+  // `ms` bounds the wait for the answer, for an expression whose promise takes long.
+  const evaluate = async (expression, timeout, ms) => {
+    const r = await cdp.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, ...(timeout && { timeout }) }, sessionId, ms);
     if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text);
     return r.result.value;
   };
