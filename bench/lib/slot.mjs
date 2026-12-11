@@ -28,10 +28,22 @@
 // Every process the run tracks is known by its pid and its start time, so a pid the system
 // has reused for another process is never signalled. With `lockFile` in place of `slot` the
 // guardian takes a lock file itself, which works on every OS.
+//
+// Windows has no signal a process can catch: a "signal" ends it outright. There the caller
+// only leaves the mark, and the guardian, which watches for it, cleans up as above. A process
+// whose parent dies keeps its parent's pid there, so the owner and the guardian also check
+// that their parent is alive; and Node ends a child that is not detached with its parent, so
+// the owner is detached from the guardian.
+//
+// The registry, a file in a folder only this user can open, names the guardian and the owner
+// and notes each pause before it is made. Should both be killed, the next run to take the
+// slot, or `node bench/lib/slot.mjs recover` (which takes the slot too), cleans up after
+// them: it resumes what they left paused and stops what they left running. A registry in a
+// folder others can write to could name anything, so none is read from the temporary folder.
 
-import { spawn } from 'node:child_process';
-import { appendFileSync, existsSync, linkSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { spawn, spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -42,6 +54,26 @@ const PAUSED = 'TTFP_BENCH_PAUSED';
 const CALLER = 'TTFP_BENCH_CALLER';
 const GUARD_FILE = 'TTFP_BENCH_GUARD_FILE';
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+const WINDOWS = process.platform === 'win32';
+
+/**
+ * The slot's own folder, which only this user can open: under the user's local app data on
+ * Windows (private to the user), Library/Caches on macOS and the XDG state folder elsewhere,
+ * made owner-only and refused if another user owns it.
+ */
+export function slotDir() {
+  const base = WINDOWS ? process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
+    : process.platform === 'darwin' ? join(homedir(), 'Library', 'Caches')
+    : process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state');
+  const dir = join(base, 'ttfp', 'bench-slot');
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!WINDOWS) {
+    const st = statSync(dir);
+    if (st.uid !== process.getuid()) throw new Error(`${dir} belongs to another user`);
+    if (st.mode & 0o077) chmodSync(dir, 0o700);
+  }
+  return dir;
+}
 
 let os = null;
 
@@ -56,7 +88,7 @@ export async function holdSlot(config) {
   }
   const guard = [process.execPath, SELF, 'guard', ...process.execArgv, ...process.argv.slice(1)];
   const [cmd, ...args] = config.slot ? [...config.slot, ...guard] : guard;
-  const guardFile = join(tmpdir(), `ttfp-bench-guard-${process.pid}`);
+  const guardFile = join(slotDir(), `guard-${process.pid}`);
   const child = spawn(cmd, args, {
     stdio: 'inherit', detached: true,
     env: { ...process.env, [OWNER]: '', [CALLER]: String(process.pid), [GUARD_FILE]: guardFile },
@@ -68,7 +100,10 @@ export async function holdSlot(config) {
     writeFileSync(`${guardFile}.cancel`, '');
     let guardian = 0;
     try { guardian = Number(readFileSync(guardFile, 'utf8')); } catch {}
-    try { if (guardian) process.kill(guardian, 'SIGTERM'); else child.kill('SIGTERM'); } catch {}
+    try {
+      if (!guardian) child.kill('SIGTERM');
+      else if (!WINDOWS) process.kill(guardian, 'SIGTERM');
+    } catch {}
   };
   for (const sig of SIGNALS) process.on(sig, cancel);
   const code = await exited(child);
@@ -94,6 +129,7 @@ export function disown(pid) {
   if (process.env[REGISTRY] && pid) appendFileSync(process.env[REGISTRY], JSON.stringify({ ended: pid }) + '\n');
 }
 
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 const exited = (child) => new Promise((r) => child.on('exit', (c, s) => r(c ?? (s ? 1 : 0))));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const note = (file, entry) => appendFileSync(file, JSON.stringify(entry) + '\n');
@@ -131,6 +167,27 @@ async function cleanup(adapter, file) {
 }
 
 /**
+ * Cleans up after runs whose guardian and owner are both gone, as when both were killed: each
+ * left its registry in the slot's folder. Call it only while holding the slot.
+ */
+async function recover(adapter) {
+  // A process that could not name its own start counts as alive while its pid is.
+  const same = (e) => { const now = adapter.identify([e.pid])[e.pid]; return !!now && (e.start === undefined || now.start === e.start); };
+  const dir = slotDir();
+  for (const name of readdirSync(dir)) {
+    if (!name.startsWith('run-')) continue;
+    const file = join(dir, name, 'registry.jsonl');
+    let entries;
+    try { entries = registry(file); } catch { continue; }
+    const guardian = entries.find((e) => e.guardian);
+    const owner = entries.find((e) => e.owner);
+    if (!guardian || same({ pid: guardian.guardian, start: guardian.start }) || (owner && same({ pid: owner.owner, start: owner.start }))) continue;
+    await cleanup(adapter, file);
+    rmSync(dirname(file), { recursive: true, force: true });
+  }
+}
+
+/**
  * Takes `path` as an exclusive lock, waiting while a live process holds it. The file is born
  * with its owner in it: written aside, then linked into place, which fails if it exists.
  * Returns release(), or null once `stop()` holds while it waits.
@@ -161,6 +218,20 @@ export async function lockFile(adapter, path, stop = () => false) {
   }
 }
 
+/**
+ * Takes the slot and cleans up after earlier runs. Returns release(), or null, with the slot
+ * released, once `stop()` holds: while it waits, or after recovery, which awaits, so a
+ * cancellation can come in it before there is an owner to stop. `recovery` is replaceable
+ * for the slot's own tests.
+ */
+export async function takeSlot(adapter, config, stop, recovery = recover) {
+  const release = config.lockFile ? await lockFile(adapter, config.lockFile, stop) : () => {};
+  if (!release) return null;
+  if (!stop()) await recovery(adapter);
+  if (stop()) { release(); return null; }
+  return release;
+}
+
 /** Directly under the slot command: runs the owner and cleans up after it, however it ends. */
 async function guard(argv) {
   // First, so the caller can reach this process from now on.
@@ -170,10 +241,10 @@ async function guard(argv) {
   const cancel = () => { if (!cancelled) { cancelled = true; owner?.kill('SIGTERM'); } };
   for (const sig of SIGNALS) process.on(sig, cancel);
   const caller = Number(process.env[CALLER]);
-  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
   const parent = process.ppid;
+  const marked = () => guardFile && existsSync(`${guardFile}.cancel`);
   // Cancelled while it waited: by a signal, by the caller's mark, or by the caller's end.
-  const stop = () => cancelled || (guardFile && existsSync(`${guardFile}.cancel`)) || (caller && !alive(caller)) || process.ppid !== parent;
+  const stop = () => cancelled || marked() || (caller && !alive(caller)) || process.ppid !== parent || !alive(parent);
   const ended = (code, release = () => {}) => {
     if (guardFile) rmSync(guardFile, { force: true });
     release();
@@ -183,17 +254,19 @@ async function guard(argv) {
   const { loadConfig } = await import('./config.mjs');
   const adapter = await (await import('../adapters/index.mjs')).adapter();
   const config = loadConfig();
-  const release = config.lockFile ? await lockFile(adapter, config.lockFile, stop) : () => {};
-  if (!release || stop()) ended(1, release ?? undefined);
-  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-slot-'));
+  const release = await takeSlot(adapter, config, stop);
+  if (!release) ended(1);
+  const dir = mkdtempSync(join(slotDir(), 'run-'));
   const file = join(dir, 'registry.jsonl');
-  writeFileSync(file, '');
-  owner = spawn(process.execPath, [SELF, 'owner', ...argv], { stdio: 'inherit', env: { ...process.env, [REGISTRY]: file } });
+  writeFileSync(file, JSON.stringify({ guardian: process.pid, start: adapter.identify([process.pid])[process.pid]?.start }) + '\n');
+  // On Windows Node ends a child that is not detached when its parent dies, so the owner is
+  // detached there, to clean up after a killed guardian.
+  owner = spawn(process.execPath, [SELF, 'owner', ...argv], { stdio: 'inherit', detached: WINDOWS, env: { ...process.env, [REGISTRY]: file } });
   // The slot command holds the lock; if it dies the lock is gone, so the run stops at once.
   // A cancellation from the caller, or the caller gone: the owner stops the worker.
   const watch = setInterval(() => {
-    if (process.ppid !== parent) owner.kill('SIGKILL');
-    else if (caller && !alive(caller)) cancel();
+    if (process.ppid !== parent || !alive(parent)) owner.kill('SIGKILL');
+    else if ((caller && !alive(caller)) || marked()) cancel();
   }, 250);
   const code = await exited(owner);
   clearInterval(watch);
@@ -210,6 +283,7 @@ async function owner(argv) {
   const config = loadConfig();
   const file = process.env[REGISTRY];
   let worker = null, stopping = false;
+  note(file, { owner: process.pid, start: adapter.identify([process.pid])[process.pid]?.start });
   // Only the guardian signals the owner: it stops the run.
   for (const sig of SIGNALS) process.on(sig, () => { stopping = true; worker?.kill('SIGKILL'); });
   // Pause only what is running now, and note each before the signal, with its start time.
@@ -223,26 +297,44 @@ async function owner(argv) {
     try { adapter.pause(pid); paused.push({ pid, name: p.name }); } catch {}
   }
   if (stopping) { await cleanup(adapter, file); process.exit(1); }
+  // On Windows the worker dies with the owner. The owner has no console there, so the
+  // worker gets one without a window, rather than a window (or a Terminal tab) of its own.
   worker = spawn(process.execPath, argv, {
-    stdio: 'inherit',
+    stdio: 'inherit', windowsHide: true,
     env: { ...process.env, [OWNER]: String(process.pid), [PAUSED]: JSON.stringify(paused) },
   });
   const start = adapter.identify([worker.pid])[worker.pid]?.start;
   if (start) note(file, { launched: worker.pid, start });
   // If the guardian dies, the lock is gone: stop the worker.
   const parent = process.ppid;
-  const watch = setInterval(() => { if (process.ppid !== parent) worker.kill('SIGKILL'); }, 500);
+  const orphaned = () => process.ppid !== parent || !alive(parent);
+  const watch = setInterval(() => { if (orphaned()) worker.kill('SIGKILL'); }, 500);
   const code = await exited(worker);
   clearInterval(watch);
   note(file, { ended: worker.pid });
   await cleanup(adapter, file);
   // Without its guardian no one else removes the registry.
-  if (process.ppid !== parent) rmSync(dirname(file), { recursive: true, force: true });
+  if (orphaned()) rmSync(dirname(file), { recursive: true, force: true });
   process.exit(code);
+}
+
+/** `node bench/lib/slot.mjs recover`: recovery while holding the slot, as a run takes it. */
+async function recoverHolding(held) {
+  const { loadConfig } = await import('./config.mjs');
+  const config = loadConfig();
+  if (config.slot && !held) {
+    const [cmd, ...args] = config.slot;
+    const r = spawnSync(cmd, [...args, process.execPath, SELF, 'recover', '--held'], { stdio: 'inherit', windowsHide: true });
+    process.exit(r.status ?? 1);
+  }
+  const adapter = await (await import('../adapters/index.mjs')).adapter();
+  const release = config.lockFile && !held ? await lockFile(adapter, config.lockFile) : () => {};
+  try { await recover(adapter); } finally { release(); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, ...rest] = process.argv.slice(2);
   if (mode === 'guard') await guard(rest);
   else if (mode === 'owner') await owner(rest);
+  else if (mode === 'recover') await recoverHolding(rest.includes('--held'));
 }
