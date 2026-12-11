@@ -16,6 +16,7 @@ import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect } from '../lib/cdp.mjs';
 import { loadConfig } from '../lib/config.mjs';
+import { ownDir } from '../lib/slot.mjs';
 import { mean, median, round } from '../lib/stats.mjs';
 
 export const name = 'linux';
@@ -89,8 +90,7 @@ let logs = null;
 function logDir() {
   if (!logs) {
     logs = mkdtempSync(join(tmpdir(), 'ttfp-bench-wayland-'));
-    // Imported here: slot.mjs imports this adapter while it is itself still loading.
-    import('../lib/slot.mjs').then((slot) => slot.ownDir(logs));
+    ownDir(logs);
     process.on('exit', () => rmSync(logs, { recursive: true, force: true }));
   }
   return logs;

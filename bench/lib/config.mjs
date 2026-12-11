@@ -17,7 +17,7 @@ export function configFile(env = process.env, root = ROOT) {
   const own = join(root, 'local/bench.json');
   if (existsSync(own)) return own;
   try {
-    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+    const common = execFileSync('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim();
     if (basename(common) === '.git') return join(dirname(common), 'local/bench.json');
   } catch {}
   return own;

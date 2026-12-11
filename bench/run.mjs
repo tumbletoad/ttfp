@@ -253,10 +253,13 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
     const span = await measure(o, os, {
       root: chrome.pid,
       record: () => {
-        const done = chrome.page.eval(`window.ttfp.record(${o.measuredS})`)
+        // One evaluation arms the record and a frame callback, so no frame comes between
+        // them: the callback runs in the record's first frame and gets that frame's time.
+        const armed = chrome.page.eval(`(() => { window.ttfpBench = { done: window.ttfp.record(${o.measuredS}),
+          started: new Promise((ok) => requestAnimationFrame((t) => ok(performance.timeOrigin + t))) }; })()`);
+        const started = armed.then(() => chrome.page.eval('window.ttfpBench.started'));
+        const done = armed.then(() => chrome.page.eval('window.ttfpBench.done'))
           .then((r) => ({ result: r, from: timeOrigin + r?.startedAt, to: timeOrigin + r?.startedAt + r?.seconds * 1000 }));
-        // Sent after the call, so it runs in the record's first frame and gets that frame's time.
-        const started = chrome.page.eval('new Promise((ok) => requestAnimationFrame((t) => ok(performance.timeOrigin + t)))');
         return { started, done };
       },
     });
@@ -333,7 +336,8 @@ export async function measure(o, os, { root, record } = {}) {
   await sleep(Math.max(0, (rec ? end - 60 : end) - Date.now()));
   // Power and load end with the first read at the span's end, not when the recording is back.
   let ending = null;
-  const stop = () => Promise.all([power.stop(), load.stop()]);
+  // Handled here too, so a stop that fails before it is awaited reaches runCase as an error.
+  const stop = () => { const p = Promise.all([power.stop(), load.stop()]); p.catch(() => {}); return p; };
   for (const until = end + 1000; ;) {
     reads.push(read());
     if (!ending && Date.now() >= end) ending = stop();

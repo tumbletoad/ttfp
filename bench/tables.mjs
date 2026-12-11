@@ -96,8 +96,8 @@ const get = (r, path) => {
 const levelsOf = (rs) => [...new Set(rs.flatMap((r) => r.app?.work?.levels ?? Object.keys(r.app?.work?.fpsTiers ?? {}).map((f) => `${f} fps`)))]
   .sort((a, b) => parseFloat(a) - parseFloat(b));
 
-/** A run's thermal state; a run whose adapter read none is unknown, not nominal. */
-const thermalOf = (r) => (r.env?.throttled === true ? 'throttled' : r.env?.throttled === false ? 'nominal' : 'unknown');
+/** A run's thermal state; a run with no thermal reading is unknown, not nominal, whatever `throttled` says. */
+const thermalOf = (r) => (!r.env?.thermal?.length ? 'unknown' : r.env.throttled ? 'throttled' : 'nominal');
 
 /** One summary per cell, or per cell, recorder schema and thermal state where a cell has several. */
 export function summarize(records) {
@@ -114,7 +114,7 @@ export function summarize(records) {
     const steps = stepRows(valid.map(stepsOf).filter((x) => typeof x === 'number'));
     const stepRow = (r) => steps.find((g) => stepsOf(r) >= g.min && stepsOf(r) <= g.max) ?? null;
     const states = [...new Set(valid.map(thermalOf))].sort();
-    const parts = (works.length ? works : [null]).flatMap((w) => (steps.length > 1 ? steps : [null]).flatMap((g) => (states.length > 1 ? states : [null]).map((hot) => [
+    const parts = (works.length ? works : [null]).flatMap((w) => (steps.length > 1 ? steps : [null]).flatMap((g) => (states.length > 1 || states[0] === 'unknown' ? states : [null]).map((hot) => [
       [works.length > 1 && `work ${w}`, g && `steps/s ${g.min === g.max ? g.min : `${g.min}–${g.max}`}`, hot].filter(Boolean).join(', '),
       (r) => (w === null || hashOf(workOf(r)) === w) && (g === null || stepRow(r) === g) && (hot === null || thermalOf(r) === hot),
     ])));

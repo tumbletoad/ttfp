@@ -116,7 +116,7 @@ async function web() {
     const swaps = segments.map((s) => {
       const c = chromePresents(presented, { from: s.from + 100, to: s.to });
       const seconds = (s.to - s.from - 100) / 1000;
-      return { segment: s.label, drawn: draws.filter((t) => t >= s.from + 100 && t <= s.to).length, chromeSwaps: c.presented ?? null, chromeSwapsFps: c.presented === undefined ? null : round(c.presented / seconds, 2), ...(c.unavailable && { chromeUnavailable: c.unavailable }) };
+      return { segment: s.label, drawn: draws.filter(inSpan(s.from + 100, s.to)).length, chromeSwaps: c.presented ?? null, chromeSwapsFps: c.presented === undefined ? null : round(c.presented / seconds, 2), ...(c.unavailable && { chromeUnavailable: c.unavailable }) };
     });
     if (out.unavailable) return { ...out, chrome: swaps };
     for (const [i, row] of out.segments.entries()) Object.assign(row, { chromeSwaps: swaps[i].chromeSwaps });

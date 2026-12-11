@@ -14,7 +14,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loadConfig, RECORDS, ROOT } from './lib/config.mjs';
@@ -25,11 +25,14 @@ import { failedRecord, options } from './run.mjs';
  * The folder's plan (matrix.json) with its one idle sample: the folder's own when it has
  * one, else `sample()` taken now, before anything of the folder launches. A sample under
  * other load is no baseline, and a run's own idle would be warm, so then no run gets one and
- * the records leave above-idle power empty.
+ * the records leave above-idle power empty. A folder of another machine is refused: its
+ * idle is no baseline here.
  */
-export function folderPlan(dir, sample) {
+export function folderPlan(dir, sample, machine) {
   const file = join(dir, 'matrix.json');
-  const plan = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { idle: null, batches: [] };
+  const plan = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { machine, idle: null, batches: [] };
+  if (plan.machine && plan.machine !== machine) throw new Error(`${dir} holds records of ${plan.machine}, not ${machine}`);
+  plan.batches ??= [];
   if (!plan.idle) {
     const at = new Date().toISOString();
     try { plan.idle = { ...sample(), at }; } catch (e) { plan.idle = { clean: false, error: `the idle sample failed: ${e.message}`, at }; }
@@ -61,13 +64,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const dir = values.into ?? join(RECORDS, [stamp, config.machine, values.name].filter(Boolean).join('-'));
   mkdirSync(dir, { recursive: true });
-  const run = (args) => spawnSync(process.execPath, [join(ROOT, 'bench/run.mjs'), ...args], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'inherit'] });
+  const run = (args) => spawnSync(process.execPath, [join(ROOT, 'bench/run.mjs'), ...args], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
 
   const planFile = join(dir, 'matrix.json');
-  const plan = folderPlan(dir, () => JSON.parse(run(['--idle-only']).stdout));
+  const plan = folderPlan(dir, () => JSON.parse(run(['--idle-only']).stdout), config.machine);
   const idleArg = ['--idle-power', plan.idle.clean ? String(plan.idle.powerW) : 'none'];
   const batch = plan.batches.length;
   plan.batches.push({ cells: values.cell, common: positionals, runs, passes, startedAt: new Date().toISOString(), order: [] });
+  // Now, so an interrupted first run keeps the cold idle sample and the batch's number.
+  writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n');
   console.error(`idle power ${plan.idle.clean ? `${plan.idle.powerW.toFixed(2)} W, sampled ${plan.idle.at}` : 'not clean, so no above-idle power'}; batch ${batch}; writing to ${dir}`);
 
   // ABBA order: forward in even rounds, backward in odd ones, so a steady drift cancels; the
@@ -90,7 +95,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
           record = failedRecord(o, config, `the run exited ${out.status ?? out.signal} without a record`, src);
           writeFileSync(file, JSON.stringify(record, null, 2) + '\n');
         }
-        plan.batches[batch].order.push({ cell: c, run: r, pass, attempt, file: file.slice(dir.length + 1), valid: record.valid });
+        plan.batches[batch].order.push({ cell: c, run: r, pass, attempt, file: basename(file), valid: record.valid });
         console.error(`cell ${c} run ${r} ${pass}${attempt ? ` retry ${attempt}` : ''}: ${record.valid ? 'valid' : `invalid: ${record.invalidReasons.join('; ')}`}`);
         writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n');
         if (record.valid) break;

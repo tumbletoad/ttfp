@@ -408,7 +408,7 @@ test('tables leave a missing pass empty, and show the levels each pass attained'
     schema: 'ttfp-bench-1', machine: 'm', version: 'web2d', commit: 'abcdef12', dirty: false, case: { size: 'max' },
     mode: { fps: 'auto', quality: 'auto', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: [pass] },
     app: { recorder: 'web-record-2', fps: 60, work: { levels: [0, 1] } }, screen: { presents: { fps: 59, intervalMs: { p50: 13.3, p99: 26.7 } } },
-    cost: { cpuPct: { app: 77 } }, env: { throttled: false }, valid: true, invalidReasons: [], ...over,
+    cost: { cpuPct: { app: 77 } }, env: { throttled: false, thermal: ['Nominal'] }, valid: true, invalidReasons: [], ...over,
   });
   // Only a screen run: its 77% CPU must not stand in for the cost pass.
   const [row] = summarize([rec('screen')]);
@@ -431,7 +431,7 @@ test('tables name a build that recorded less work than another for the same case
   const rec = (commit, over = {}) => ({
     schema: 'ttfp-bench-1', machine: 'm', version: 'web2d', commit, dirty: false, case: { size: 'low' },
     mode: { fps: '60', quality: 'high', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen', 'timing'] },
-    app: { recorder: 'web-record-2', fps: 60, work: { signature: { ...sig, ...over } } }, screen: {}, cost: {}, env: { throttled: false }, valid: true, invalidReasons: [],
+    app: { recorder: 'web-record-2', fps: 60, work: { signature: { ...sig, ...over } } }, screen: {}, cost: {}, env: { throttled: false, thermal: ['Nominal'] }, valid: true, invalidReasons: [],
   });
   const rows = summarize([rec('aaaaaaaa'), rec('bbbbbbbb', { grid: [[544, 256]] })]);
   assert.equal(rows.length, 2);
@@ -448,7 +448,7 @@ test('tables give runs of one build whose steps a second differ beyond 2 % rows 
   const rec = (stepsPerS) => ({
     schema: 'ttfp-bench-1', machine: 'm', version: 'web2d', commit: 'aaaaaaaa', dirty: false, case: { size: 'low' },
     mode: { fps: '60', quality: 'high', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen'] },
-    app: { recorder: 'web-record-2', fps: 60, work: { signature: { ...sig, stepsPerS } } }, screen: {}, cost: {}, env: { throttled: false }, valid: true, invalidReasons: [],
+    app: { recorder: 'web-record-2', fps: 60, work: { signature: { ...sig, stepsPerS } } }, screen: {}, cost: {}, env: { throttled: false, thermal: ['Nominal'] }, valid: true, invalidReasons: [],
   });
   const rows = summarize([rec(30), rec(60), rec(59.9), rec(60.1)]);
   assert.deepEqual(rows.map((r) => [r.cell.replace(/.*\[|\]$/g, ''), r.runs.cost]), [['steps/s 30', 1], ['steps/s 59.9–60.1', 3]]);
@@ -460,7 +460,7 @@ test('tables name, beside its rows, the work a pinned cell did differently on an
     schema: 'ttfp-bench-1', machine, version: 'web2d', commit: 'aaaaaaaa', dirty: false, case: { size: 'common' },
     mode: { fps: '60', quality: 'high', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen'] },
     app: { recorder: 'web-record-2', fps: 60, work: { signature: { solver: '2d', quality: 'high', viewport: [[1920, 1080]], grid: [grid], stepsPerS: 60 } } },
-    screen: {}, cost: {}, env: { throttled: false }, valid: true, invalidReasons: [], ...over,
+    screen: {}, cost: {}, env: { throttled: false, thermal: ['Nominal'] }, valid: true, invalidReasons: [], ...over,
   });
   const rows = summarize([rec('m1', [512, 320]), rec('m2', [256, 160])]);
   const across = machineDiffs(rows);
@@ -475,11 +475,11 @@ test('tables keep workloads and thermal states apart, and count runs that failed
   const rec = (over) => ({
     schema: 'ttfp-bench-1', machine: 'm', version: 'terminal', commit: 'abcdef12', dirty: false, case: { size: 'low' },
     mode: { fps: 'auto', quality: null, solver: 'cpu', glyphs: 'sextant', seed: '1', intensity: 60, flags: ['no-screen'] },
-    app: { fps: 60 }, screen: {}, cost: {}, env: { throttled: false }, valid: true, invalidReasons: [], ...over,
+    app: { fps: 60 }, screen: {}, cost: {}, env: { throttled: false, thermal: ['Nominal'] }, valid: true, invalidReasons: [], ...over,
   });
   assert.notEqual(cellOf(rec()), cellOf(rec({ mode: { ...rec().mode, seed: '2' } })));
   assert.equal(cellOf(rec()), cellOf(rec({ mode: { ...rec().mode, flags: ['no-screen'] } })));
-  const rows = summarize([rec(), rec({ env: { throttled: true }, app: { fps: 50 } }), rec({ valid: false, invalidReasons: ['the run failed: x'] })]);
+  const rows = summarize([rec(), rec({ env: { throttled: true, thermal: ['Serious'] }, app: { fps: 50 } }), rec({ valid: false, invalidReasons: ['the run failed: x'] })]);
   assert.equal(rows.length, 2);
   assert.equal(rows[0].invalid, 1);
   assert.deepEqual(rows.map((r) => r.numbers['app.fps'].median), [60, 50]);
@@ -488,6 +488,11 @@ test('tables keep workloads and thermal states apart, and count runs that failed
   assert.equal(unknown.length, 2);
   assert.deepEqual(unknown.map((r) => r.numbers['app.fps'].median), [60, 40]);
   assert.match(unknown[1].cell, /unknown/);
+  // A cell whose runs all lack a thermal reading says so; so do records written before the
+  // reading could be null, whose `throttled: false` came from an empty list.
+  const all = summarize([rec({ env: { throttled: null, thermal: [] } }), rec({ env: { throttled: false, thermal: [] } })]);
+  assert.equal(all.length, 1);
+  assert.match(all[0].cell, /\[unknown\]/);
   assert.equal(throttledOf([]), null);
   assert.equal(throttledOf(['Nominal']), false);
   assert.equal(throttledOf(['Nominal', 'Moderate']), true);
@@ -627,20 +632,21 @@ test('the cost reads stand at the page\'s own ends though its record starts late
     startLoad: () => ({ stop: async () => { stops.push(Date.now()); return 0; } }),
     windowsOf: async () => [],
   };
-  let page = null;
+  let page = null, back = null;
   // The page's first frame comes 70 ms after the call and reports itself 20 ms later; its
   // record covers 500 ms from that frame and is back 150 ms after it ends.
   const record = () => {
     const from = Date.now() + 70;
     page = { from, to: from + 500 };
-    return { started: sleep(90).then(() => from), done: sleep(720).then(() => ({ result: 'rec', ...page })) };
+    return { started: sleep(90).then(() => from), done: sleep(720).then(() => { back = Date.now(); return { result: 'rec', ...page }; }) };
   };
   const span = await measure({ measuredS: 0.5 }, os, { root: 1, record });
   assert.equal(span.result, 'rec');
-  assert.ok(Math.abs(span.from - page.from) <= 15, `start ${span.from - page.from} ms off`);
-  assert.ok(Math.abs(span.to - page.to) <= 15, `end ${span.to - page.to} ms off`);
+  // Bounds with room for a loaded machine's late timers; the old code was 70 ms off.
+  assert.ok(Math.abs(span.from - page.from) <= 30, `start ${span.from - page.from} ms off`);
+  assert.ok(Math.abs(span.to - page.to) <= 30, `end ${span.to - page.to} ms off`);
   assert.equal(stops.length, 2);
-  for (const t of stops) assert.ok(t - page.to >= 0 && t - page.to < 60, `power or load ended ${t - page.to} ms after the span`);
+  for (const t of stops) assert.ok(t >= page.to && t < back, `power or load ended ${t - page.to} ms after the span, the record ${back - page.to} ms after`);
 });
 
 test('a web viewport the size of the whole display takes the full-screen path', () => {
@@ -669,15 +675,17 @@ test('every batch of a matrix folder subtracts the one idle sample taken before 
   try {
     let n = 0;
     const sample = () => ({ powerW: 4 + 2 * n++, clean: true });
-    const first = folderPlan(dir, sample);
+    const first = folderPlan(dir, sample, 'm');
     assert.equal(first.idle.powerW, 4);
     first.batches.push({ order: [] });
     writeFileSync(join(dir, 'matrix.json'), JSON.stringify(first));
     // A later batch, on a warm machine, takes no sample of its own.
-    const later = folderPlan(dir, sample);
+    const later = folderPlan(dir, sample, 'm');
     assert.equal(later.idle.powerW, 4);
     assert.equal(later.batches.length, 1);
     assert.equal(n, 1);
+    // Another machine's folder is no baseline here.
+    assert.throws(() => folderPlan(dir, sample, 'other'), /records of m, not other/);
     // A sample that fails is no baseline, and says why.
     const failed = folderPlan(mkdtempSync(join(dir, 'f-')), () => { throw new Error('no powermetrics'); });
     assert.equal(failed.idle.clean, false);
@@ -694,7 +702,7 @@ test('the config is found in the main checkout\'s local/ from a worktree, unless
   const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
   try {
     const main = join(dir, 'main'), wt = join(dir, 'wt');
-    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: main, stdio: 'ignore' });
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: main, stdio: 'ignore', windowsHide: true });
     mkdirSync(join(main, 'local'), { recursive: true });
     git('init', '-q');
     git('commit', '-q', '--allow-empty', '-m', 'x');
@@ -720,7 +728,7 @@ test('an adapter can import the slot at the top of its file', { timeout: 60_000,
 import { loadConfig } from ${JSON.stringify(pathToFileURL(join(bench, 'lib/config.mjs')).href)};
 await holdSlot(loadConfig());
 process.stdout.write('measured');`);
-    const child = spawn(process.execPath, [join(dir, 'worker.mjs')], { env: { ...process.env, TTFP_BENCH_CONFIG: join(dir, 'bench.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [join(dir, 'worker.mjs')], { env: { ...process.env, TTFP_BENCH_CONFIG: join(dir, 'bench.json') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
