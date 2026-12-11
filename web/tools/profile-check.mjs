@@ -16,8 +16,9 @@
 //     [--out check.json] [--chrome PATH]
 
 import { chromium } from 'playwright-core';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { chrome } from './chrome.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -30,15 +31,7 @@ const warmup = Number(opt('warmup', '10'));
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const profile = opt('profile', '');
 const fire = `seed=1&intensity=60&spread=0.9&draft=0.5&chimney=0.5&sparks=0.5&quality=high&fps=60${opt('extra', '')}`;
-const executablePath = [
-  opt('chrome'),
-  process.env.CHROME,
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  '/usr/bin/google-chrome',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-]
-  .filter(Boolean)
-  .find((p) => existsSync(p));
+const { executablePath, args } = chrome(opt('chrome'));
 
 const page = readFileSync(new URL('../dist/index.html', import.meta.url));
 // Cross-origin isolated, so the page's clock steps 5 µs, not 100.
@@ -52,7 +45,7 @@ const base = `http://127.0.0.1:${server.address().port}/?${fire}`;
 const browser = await chromium.launch({
   executablePath,
   headless: true,
-  args: ['--enable-unsafe-webgpu', '--enable-webgpu-developer-features', ...opt('args', '').split(' ').filter(Boolean)],
+  args: [...args, '--enable-unsafe-webgpu', '--enable-webgpu-developer-features', ...opt('args', '').split(' ').filter(Boolean)],
 });
 
 async function record(query) {

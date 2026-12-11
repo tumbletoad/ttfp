@@ -9,9 +9,10 @@
 
 import { chromium } from 'playwright-core';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
+import { chrome } from './chrome.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -19,16 +20,7 @@ const opt = (name, fallback) => {
   return i >= 0 ? argv[i + 1] : fallback;
 };
 const steps = Number(opt('steps', '60'));
-const executablePath = [
-  opt('chrome'),
-  process.env.CHROME,
-  'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
-  '/usr/bin/google-chrome',
-  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-]
-  .filter(Boolean)
-  .find((p) => existsSync(p));
+const { executablePath, args } = chrome(opt('chrome'));
 
 const built = spawnSync(process.execPath, ['build.mjs'], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit' });
 if (built.status !== 0) process.exit(built.status ?? 1);
@@ -45,7 +37,7 @@ const server = createServer((_, res) => {
 }).listen(0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
 
-const browser = await chromium.launch({ executablePath, headless: true, args: ['--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] });
+const browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] });
 let failed = false;
 try {
   for (const c of cases) {

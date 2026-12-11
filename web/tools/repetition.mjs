@@ -17,8 +17,9 @@
 //   node tools/repetition.mjs --seed 1 --size 1280x720 [--seconds 60] [--extra "&grid=256"]
 
 import { chromium } from 'playwright-core';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { chrome } from './chrome.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -28,12 +29,12 @@ const opt = (name, fallback) => {
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const seconds = Number(opt('seconds', '60'));
 const query = `seed=${opt('seed', '1')}&still=1${opt('extra', '')}`;
-const exe = [opt('chrome'), process.env.CHROME, 'C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
+const { executablePath, args } = chrome(opt('chrome'));
 
 const page = readFileSync(opt('page', new URL('../dist/index.html', import.meta.url)));
 const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(page)).listen(0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
-const browser = await chromium.launch({ executablePath: exe, headless: true, args: ['--enable-unsafe-webgpu'] });
+const browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu'] });
 
 const rows = async (tab, j0, j1) => {
   const r = await tab.evaluate(async ([a, b]) => {
