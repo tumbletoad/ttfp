@@ -19,6 +19,8 @@ public static class BenchHelper {
     public static void Serve(string pipeName, Func<string, string> fallback) {
         // ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED for as long as this thread lives.
         SetThreadExecutionState(0x80000003);
+        // Every coordinate in device pixels, whatever the display's scale.
+        SetThreadDpiAwarenessContext(new IntPtr(-4)); // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
         NvmlOpen();
         new Thread(() => { while (Console.In.ReadLine() != null) { } Environment.Exit(0); }) { IsBackground = true }.Start();
         while (true) {
@@ -54,7 +56,9 @@ public static class BenchHelper {
             case "load": return Load();
             case "power": return Power();
             case "windows": return Windows(uint.Parse(a[1]));
-            case "top": return Top(long.Parse(a[1]));
+            case "covers": return Covers(long.Parse(a[1]));
+            case "focus": return Focus(long.Parse(a[1]));
+            case "refocus": return Refocus(long.Parse(a[1]), uint.Parse(a[2]));
             case "close": return PostMessage(new IntPtr(long.Parse(a[1])), 0x0010, IntPtr.Zero, IntPtr.Zero) ? "true" : "false";
             case "suspend": return Suspend(uint.Parse(a[1]), true);
             case "resume": return Suspend(uint.Parse(a[1]), false);
@@ -199,7 +203,6 @@ public static class BenchHelper {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
-    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out RECT r, int size);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int v, int size);
 
@@ -213,13 +216,17 @@ public static class BenchHelper {
 
     static bool Cloaked(IntPtr h) { int v; return DwmGetWindowAttribute(h, 14, out v, 4) == 0 && v != 0; }
 
+    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr h, uint flags);
+
     static string Describe(IntPtr h) {
         uint pid; GetWindowThreadProcessId(h, out pid);
         var t = new StringBuilder(256); GetWindowText(h, t, 256);
         var c = new StringBuilder(256); GetClassName(h, c, 256);
         var r = Frame(h);
+        uint dpi = 96, dy;
+        GetDpiForMonitor(MonitorFromWindow(h, 2), 0, out dpi, out dy); // MONITOR_DEFAULTTONEAREST, MDT_EFFECTIVE_DPI
         return Obj("id", Num(h.ToInt64()), "pid", Num(pid), "title", Str(t.ToString()), "cls", Str(c.ToString()),
-            "x", Num(r.Left), "y", Num(r.Top), "w", Num(r.Right - r.Left), "h", Num(r.Bottom - r.Top),
+            "x", Num(r.Left), "y", Num(r.Top), "w", Num(r.Right - r.Left), "h", Num(r.Bottom - r.Top), "dpi", Num(dpi),
             "minimized", IsIconic(h) ? "true" : "false", "foreground", GetForegroundWindow() == h ? "true" : "false");
     }
 
@@ -241,14 +248,47 @@ public static class BenchHelper {
         try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName + ".exe"; } catch { return "pid " + pid; }
     }
 
-    // Brings the window to the front and asks for the focus (Windows grants it only when the
-    // foreground lock allows, as when no one has used the machine for a while), then lists
-    // the parts of it that visible windows of other processes above it still hide.
-    static string Top(long hwnd) {
+    [DllImport("user32.dll")] static extern bool IsWindow(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
+    struct LASTINPUTINFO { public uint cbSize, dwTime; }
+    [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUTINFO i);
+    static uint LastInput() { var i = new LASTINPUTINFO { cbSize = 8 }; GetLastInputInfo(ref i); return i.dwTime; }
+
+    static uint ForegroundPid() {
+        uint pid = 0; var fg = GetForegroundWindow();
+        if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out pid);
+        return pid;
+    }
+
+    // Asks for the focus for the window, once, as it opens. Windows grants it only while the
+    // foreground lock allows, as when no one has used the machine for a while. Returns the
+    // window that had it and the time of the last input, for Refocus.
+    static string Focus(long hwnd) {
+        var target = new IntPtr(hwnd);
+        var prev = GetForegroundWindow();
+        uint input = LastInput();
+        SetForegroundWindow(target);
+        uint mine; GetWindowThreadProcessId(target, out mine);
+        return Obj("prev", Num(prev.ToInt64()), "prevOwner", prev == IntPtr.Zero ? "null" : Str(Owner(prev)),
+            "input", Num(input), "granted", ForegroundPid() == mine ? "true" : "false");
+    }
+
+    // Gives the focus back to the window that had it before Focus, only if no one has used
+    // the keyboard or mouse since: then every change of focus since was the benchmark's.
+    static string Refocus(long prevHwnd, uint input) {
+        var prev = new IntPtr(prevHwnd);
+        string why = null;
+        if (LastInput() != input) why = "the machine was used since";
+        else if (prev == IntPtr.Zero || !IsWindow(prev)) why = "the window that had it is gone";
+        else if (GetForegroundWindow() != prev) SetForegroundWindow(prev);
+        return Obj("restored", why == null && GetForegroundWindow() == prev ? "true" : "false", "why", Str(why));
+    }
+
+    // Reads, without changing anything, the parts of the window that visible windows of other
+    // processes above it hide, and whether its process has the focus.
+    static string Covers(long hwnd) {
         var target = new IntPtr(hwnd);
         uint mine; GetWindowThreadProcessId(target, out mine);
-        SetWindowPos(target, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002); // HWND_TOPMOST, NOMOVE | NOSIZE
-        SetForegroundWindow(target);
         var tr = Frame(target);
         var covered = new List<string>();
         EnumWindows((h, l) => {
@@ -263,9 +303,8 @@ public static class BenchHelper {
             }
             return true;
         }, IntPtr.Zero);
-        uint fgPid = 0; var fg = GetForegroundWindow();
-        if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
-        return "{\"covered\":[" + string.Join(",", covered) + "],\"foreground\":" + (fgPid == mine ? "true" : "false") +
+        var fg = GetForegroundWindow();
+        return "{\"covered\":[" + string.Join(",", covered) + "],\"foreground\":" + (ForegroundPid() == mine ? "true" : "false") +
             ",\"foregroundOwner\":" + (fg == IntPtr.Zero ? "null" : Str(Owner(fg))) + "}";
     }
 
@@ -404,7 +443,7 @@ public static class BenchHelper {
     // One sample of every power and GPU reading there is. The board's energy counter (mJ) is
     // NVIDIA's; the rest reads 0 or is left out on a machine without it.
     static string Power() {
-        var parts = new List<string> { "\"qpc\":" + Qpc(), "\"package\":" + Package() };
+        var parts = new List<string> { "\"qpc\":" + Qpc(), "\"qpcHz\":" + QpcHz(), "\"package\":" + Package() };
         if (gpu != IntPtr.Zero) {
             ulong u64; uint u32; Util util;
             if (nvmlDeviceGetTotalEnergyConsumption(gpu, out u64) == 0) parts.Add("\"gpuEnergyMJ\":" + u64);

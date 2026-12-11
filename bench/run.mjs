@@ -434,6 +434,8 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   const shown = samples.map((ws) => content(ws)[0]).filter(Boolean);
   const coveredBy = [...new Set(shown.flatMap((w) => (w.covered ?? []).map((c) => c.owner)))];
   if (coveredBy.length) problems.push(`the window was partly covered by ${coveredBy.join(', ')}`);
+  const away = shown.filter((w) => w.foreground === false).length;
+  if (away) problems.push(`the window's app did not have the focus in ${away} of ${shown.length} samples`);
 
   // The size, checked from the app itself; the web's at every moment of the span in webApp.
   const terminal = o.version === 'terminal';

@@ -172,8 +172,13 @@ export function launchTerminal({ command, cells, title }) {
     stdio: 'ignore',
     detached: true,
   });
+  const start = identify([child.pid])[child.pid]?.start;
   const exited = new Promise((r) => child.on('exit', r));
-  return { pid: child.pid, exited, kill: () => closeTree(child.pid) };
+  return {
+    pid: child.pid,
+    exited,
+    kill: () => { if (child.exitCode === null && child.signalCode === null && start) closeTree(child.pid, start); },
+  };
 }
 
 /** One argument as CreateProcess's parser reads it back (the MSVC rules). */
@@ -182,9 +187,9 @@ function quote(arg) {
   return '"' + arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1') + '"';
 }
 
-/** Asks the windows of `pid` to close, then ends what is left of its process tree. */
-function closeTree(pid) {
-  const alive = () => ask('procs').procs.some((p) => p.pid === pid);
+/** Asks the windows of `pid` to close, then ends what is left of its process tree, while `pid` is the process that started at `start`. */
+function closeTree(pid, start) {
+  const alive = () => identify([pid])[pid]?.start === start;
   if (!alive()) return;
   for (const w of ask('windows', pid)) ask('close', w.id);
   for (let i = 0; i < 40 && alive(); i++) wait(50);
@@ -203,24 +208,33 @@ export function chrome(config) {
 
 // ---------------------------------------------------------------- windows on screen
 
+// Each window in device pixels, as the screenshot takes them.
 const seen = new Map();
+let focus = null;
 
 /**
- * The windows of `pid` on screen, largest first, in pixels (points equal pixels at 96 DPI),
- * the title bar included and the invisible resize borders left out. The largest is brought
- * to the front and asked for the focus; `foreground` says whether its app has it, and
- * `covered` lists the parts other processes' visible windows still hide, such as the
- * taskbar over a full-screen window that does not have the focus.
+ * The windows of `pid` on screen, largest first, in points (pixels over the display's
+ * scale), the title bar included and the invisible resize borders left out. The first time a
+ * window is seen it asks for the focus, once; every sample after only reads. `foreground`
+ * says whether the window's app has the focus, and `covered` lists the parts other
+ * processes' visible windows hide, such as the taskbar over a full-screen window without the
+ * focus. When this process ends, the focus goes back to the window that had it, if no one
+ * has used the machine since.
  */
 export async function windowsOf(pid) {
   const list = ask('windows', pid).filter((w) => w.w > 0 && w.h > 0 && w.cls !== 'PseudoConsoleWindow').sort((a, b) => b.w * b.h - a.w * a.h);
-  if (list[0]) {
-    const top = ask('top', list[0].id);
-    list[0].covered = top.covered.map(({ owner, cls, x, y, w, h }) => ({ owner: `${owner} (${cls})`, x, y, w, h }));
-    list[0].foreground = top.foreground;
-  }
   for (const w of list) seen.set(w.id, w);
-  return list.map(({ id, x, y, w, h, covered, foreground }) => ({ id, x, y, w, h, ...(covered && { covered, foreground }) }));
+  const points = (r, dpi) => ({ x: round((r.x * 96) / dpi, 2), y: round((r.y * 96) / dpi, 2), w: round((r.w * 96) / dpi, 2), h: round((r.h * 96) / dpi, 2) });
+  return list.map((w, i) => {
+    const out = { id: w.id, ...points(w, w.dpi) };
+    if (i > 0) return out;
+    if (!focus) {
+      focus = ask('focus', w.id);
+      process.once('exit', () => { try { ask('refocus', focus.prev, focus.input); } catch {} });
+    }
+    const c = ask('covers', w.id);
+    return { ...out, foreground: c.foreground, covered: c.covered.map((r) => ({ owner: `${r.owner} (${r.cls})`, ...points(r, w.dpi) })) };
+  });
 }
 
 /** A PNG of the window: the screen's pixels where it is, as it is on top. */
@@ -316,7 +330,8 @@ const CAPS = { 0x4: 'gpu-power-cap', 0x8: 'gpu-hw-slowdown', 0x20: 'gpu-sw-therm
 /**
  * Power over the span from two energy counters: the processor package from the Energy Meter
  * (RAPL) and the graphics board from NVML. The card's load, temperature, fan and clock
- * reasons are sampled once a second. `thermal` is ['Nominal'] or the caps the card hit.
+ * reasons are sampled once a second. `thermal` is ['Nominal'] or the caps the card hit, and is
+ * left out when the card's clock reasons could not be read.
  */
 export function startPower() {
   const first = ask('power');
@@ -331,14 +346,15 @@ export function startPower() {
       clearInterval(timer);
       const last = ask('power');
       samples.push(last);
-      const seconds = (last.qpc - first.qpc) / 1e7;
+      const seconds = (last.qpc - first.qpc) / first.qpcHz;
       const pkg = first.package && last.package && last.package.ms > first.package.ms
         ? ((last.package.pWh - first.package.pWh) * 3.6e-9) / ((last.package.ms - first.package.ms) / 1000)
         : null;
       const board = first.gpuEnergyMJ != null && last.gpuEnergyMJ != null ? (last.gpuEnergyMJ - first.gpuEnergyMJ) / 1000 / seconds : null;
       if (pkg === null && board === null) return { error: 'neither the Energy Meter nor NVML gave a reading', source: 'Energy Meter RAPL package + NVML board energy' };
       const caps = new Set();
-      for (const s of samples) for (const [bit, label] of Object.entries(CAPS)) if (s.gpuReasons & Number(bit)) caps.add(label);
+      const read = samples.filter((s) => s.gpuReasons != null);
+      for (const s of read) for (const [bit, label] of Object.entries(CAPS)) if (s.gpuReasons & Number(bit)) caps.add(label);
       const temps = samples.map((s) => s.gpuTempC).filter((v) => v != null);
       const fans = samples.map((s) => s.gpuFanPct).filter((v) => v != null);
       const util = samples.slice(1, -1).map((s) => s.gpuUtilPct).filter((v) => v != null);
@@ -350,7 +366,8 @@ export function startPower() {
         gpuBusyPct: util.length ? mean(util) : null,
         gpuTempC: temps.length ? Math.max(...temps) : null,
         gpuFanPct: fans.length ? [Math.min(...fans), Math.max(...fans)] : null,
-        thermal: caps.size ? [...caps] : ['Nominal'],
+        // Unknown, and left out, when no clock reason was read.
+        ...(read.length && { thermal: caps.size ? [...caps] : ['Nominal'] }),
         samples: samples.length,
       };
     },
@@ -360,17 +377,19 @@ export function startPower() {
 // ---------------------------------------------------------------- the screen observer (D4)
 
 /**
- * PresentMon over every process for `seconds`. It needs membership of Performance Log Users
- * or an elevated session; without either the session is refused, and the trace says so.
+ * PresentMon over every process for `seconds`, in its v1 layout with QPC times. It needs
+ * membership of Performance Log Users or an elevated session; without either the session is
+ * refused, and the trace says so.
  */
 export function startScreen({ dir, seconds }) {
   const exe = loadConfig().presentMon;
   const toWall = clocks();
+  const { refreshHz } = display();
   const csv = join(dir, 'presentmon.csv');
   let pm = null;
   let log = '';
   if (exe && existsSync(exe)) {
-    pm = spawn(exe, ['--output_file', csv, '--qpc_time', '--no_console_stats', '--session_name', `ttfp_bench_${process.pid}`, '--stop_existing_session', '--timed', String(Math.ceil(seconds)), '--terminate_after_timed'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    pm = spawn(exe, ['--output_file', csv, '--v1_metrics', '--qpc_time', '--no_console_stats', '--session_name', `ttfp_bench_${process.pid}`, '--stop_existing_session', '--timed', String(Math.ceil(seconds)), '--terminate_after_timed'], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     pm.stdout.on('data', (d) => (log += d));
     pm.stderr.on('data', (d) => (log += d));
   }
@@ -389,53 +408,62 @@ export function startScreen({ dir, seconds }) {
         const why = /error: (.*)/.exec(log)?.[1] ?? log.trim().split('\n').pop();
         return { unavailable: `PresentMon exit ${code}: ${why}${/access denied/.test(log) ? ' (needs membership of Performance Log Users, then a new sign-in)' : ''}` };
       }
-      return { toWall, rows: parseCsv(readFileSync(csv, 'utf8')) };
+      return presentMonTrace(readFileSync(csv, 'utf8'), toWall, refreshHz);
     },
   };
 }
 
-function parseCsv(text) {
-  const [head, ...lines] = text.trim().split(/\r?\n/);
-  const keys = head.split(',');
-  return lines.map((l) => Object.fromEntries(l.split(',').map((v, i) => [keys[i], v])));
-}
+// The columns read from PresentMon's --v1_metrics --qpc_time layout: QPCTime is the present
+// call in QPC ticks, msUntilDisplayed the time from it to the display, Dropped 1 for a frame
+// never shown.
+const COLUMNS = ['ProcessID', 'SwapChainAddress', 'PresentMode', 'Dropped', 'QPCTime', 'msUntilDisplayed'];
 
-/**
- * When a present reached the display, in QPC ticks plus ms, from either of PresentMon's CSV
- * layouts: v1 (TimeInQPC + MsUntilDisplayed) or v2 (CPUStartQPC + DisplayLatency). NA: not shown.
- */
-function displayedAt(r) {
-  const [start, after] = 'TimeInQPC' in r ? [r.TimeInQPC, r.MsUntilDisplayed] : [r.CPUStartQPC, r.DisplayLatency];
-  return after === undefined || after === 'NA' ? null : [Number(start), Number(after)];
+/** The trace screenFrames reads, from PresentMon's CSV, `toWall` and the display's refresh rate at the start. */
+export function presentMonTrace(text, toWall, refreshHz) {
+  const [head = '', ...lines] = text.trim().split(/\r?\n/);
+  const keys = head.split(',');
+  const missing = COLUMNS.filter((k) => !keys.includes(k));
+  if (missing.length) return { unavailable: `PresentMon's CSV lacks ${missing.join(', ')} (it has ${head})` };
+  const at = Object.fromEntries(COLUMNS.map((k) => [k, keys.indexOf(k)]));
+  const presents = [];
+  for (const line of lines) {
+    const v = line.split(',');
+    const after = Number(v[at.msUntilDisplayed]);
+    if (v[at.Dropped] !== '0' || !Number.isFinite(after)) continue;
+    presents.push({ pid: Number(v[at.ProcessID]), chain: v[at.SwapChainAddress], mode: v[at.PresentMode], t: toWall.qpc(Number(v[at.QPCTime])) + after });
+  }
+  return { presents, refreshHz };
 }
 
 /**
  * Every present of the window that `pids` draw that reached the display, from PresentMon.
- * The window is one swap chain; presents of a second one with frames in the span make it
- * unavailable, as they cannot be told apart from the window's own.
+ * The window is one swap chain of one process; a second one that shows a frame in [from, to)
+ * makes the span unavailable, as its frames cannot be told apart from the window's own. The
+ * present mode is the one in the span.
  */
 export function screenFrames(trace, pids, from, to) {
   if (trace.unavailable) return { unavailable: trace.unavailable };
-  const mine = trace.rows.filter((r) => pids.includes(Number(r.ProcessID)));
-  if (!mine.length) return { unavailable: `PresentMon saw no present from processes ${pids.join(', ')}` };
-  if (!('TimeInQPC' in mine[0]) && !('CPUStartQPC' in mine[0])) return { unavailable: `PresentMon's CSV has no QPC time: ${Object.keys(mine[0]).join(',')}` };
-  const shown = (r) => { const d = displayedAt(r); return d && trace.toWall.qpc(d[0]) + d[1]; };
+  if (!trace.presents.length) return { unavailable: 'PresentMon saw no frame reach the display' };
   let first = Infinity, last = -Infinity;
-  for (const r of trace.rows) { const t = shown(r); if (t) { first = Math.min(first, t); last = Math.max(last, t); } }
+  for (const p of trace.presents) { first = Math.min(first, p.t); last = Math.max(last, p.t); }
   if (first > from || last < to) return { unavailable: 'PresentMon\'s trace does not cover the span' };
   const chains = new Map();
-  for (const r of mine) {
-    const t = shown(r);
-    if (t) (chains.get(r.SwapChainAddress) ?? chains.set(r.SwapChainAddress, []).get(r.SwapChainAddress)).push({ t, mode: r.PresentMode ?? '' });
+  for (const p of trace.presents) {
+    if (!pids.includes(p.pid)) continue;
+    const key = `${p.pid}:${p.chain}`;
+    (chains.get(key) ?? chains.set(key, []).get(key)).push(p);
   }
-  const active = [...chains].filter(([, ps]) => ps.some((p) => p.t >= from && p.t <= to));
-  if (active.length !== 1) return { unavailable: `processes ${pids.join(', ')} presented to ${active.length} swap chains in the span, not one` };
+  if (!chains.size) return { unavailable: `PresentMon saw no frame of processes ${pids.join(', ')} reach the display` };
+  const inSpan = (p) => p.t >= from && p.t < to;
+  const active = [...chains].filter(([, ps]) => ps.some(inSpan));
+  if (active.length !== 1) return { unavailable: `processes ${pids.join(', ')} showed frames of ${active.length} swap chains in the span, not one` };
   const presents = active[0][1];
-  const direct = presents.filter((p) => /Independent Flip|Hardware/.test(p.mode)).length;
+  const span = presents.filter(inSpan);
+  const direct = span.filter((p) => /Independent Flip|Hardware/.test(p.mode)).length;
   return {
     source: 'windows:presentmon',
     all: presents.map((p) => p.t).sort((a, b) => a - b),
-    refreshHz: primary().hz,
-    presentMode: direct === 0 ? 'composited' : direct === presents.length ? 'direct' : 'mixed',
+    refreshHz: trace.refreshHz,
+    presentMode: direct === 0 ? 'composited' : direct === span.length ? 'direct' : 'mixed',
   };
 }
