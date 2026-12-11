@@ -168,7 +168,8 @@ async function runWeb(o, config, os, { page: pageFile }, dir) {
   let screen = null;
   try {
     const view = await sizeWindow(chrome, SIZES[o.size].web);
-    const params = new URLSearchParams({ seed: o.seed, intensity: String(o.intensity), fps: o.fps, quality: o.quality });
+    // `timing` gives GPU time per frame at every quality; Auto times the GPU anyway.
+    const params = new URLSearchParams({ seed: o.seed, intensity: String(o.intensity), fps: o.fps, quality: o.quality, timing: '' });
     if (o.version === 'web3d') params.set('solver', '3d');
     const navAt = Date.now();
     await navigate(chrome, `${server.origin}/?${params}`);
@@ -316,7 +317,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
       glyphs: terminal ? run.glyphs ?? o.glyphs : null,
       seed: o.seed,
       intensity: o.intensity,
-      flags: [o.screen ? 'screen' : 'no-screen'],
+      flags: [o.screen ? 'screen' : 'no-screen', ...(terminal ? [] : ['timing'])],
     },
     timing: { startedAt, warmupS: o.warmupS, measuredS: round(seconds, 3), startupMs: run.startupMs ?? null },
     app: run.app ?? null,
@@ -350,6 +351,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
       powerMode: env.powerMode,
       thermal,
       throttled: thermal.some((t) => t !== 'Nominal'),
+      ...(power.clusters && { cpuClusters: power.clusters }),
       cores: cpus().length,
       otherCores: round(otherCores, 2),
       otherProcesses: others.slice(0, 8),

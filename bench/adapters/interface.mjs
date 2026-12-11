@@ -38,7 +38,8 @@ export const FUNCTIONS = {
   environment: 'function',
   // (seconds) starts sampling the whole machine's busy CPU: { stop(): Promise<cores | null> }.
   startLoad: 'function',
-  // (seconds) starts sampling power: { stop(): Promise<{ powerW, gpuBusyPct, thermal: [level...] } | { error }> }.
+  // (seconds) starts sampling power: { stop(): Promise<{ powerW, gpuBusyPct, thermal: [level...],
+  // clusters?: { name: { activePct, mhz } } } | { error }> }.
   // A machine with no power reading returns { error } and the record has no powerW.
   startPower: 'function',
   // ({ dir, seconds }) starts the screen observer for `seconds`, writing what it needs under

@@ -149,7 +149,17 @@ export function startPower(seconds) {
       const idle = [...text.matchAll(/GPU idle residency:\s+([\d.]+)%/g)].map((m) => Number(m[1]));
       const thermal = [...new Set([...text.matchAll(/Current pressure level: (\w+)/g)].map((m) => m[1]))];
       if (!mw.length) return { error: `powermetrics gave no samples: ${text.slice(0, 200) || 'no output'}` };
-      return { powerW: mean(mw), samples: mw.length, gpuBusyPct: idle.length ? 100 - mean(idle) : null, thermal };
+      // Each CPU cluster's mean active residency and clock: the same work takes twice the
+      // CPU time on the efficiency cores, so this explains CPU numbers that differ.
+      const clusters = {};
+      for (const name of new Set([...text.matchAll(/(\w+)-Cluster HW active frequency/g)].map((m) => m[1]))) {
+        const at = (re) => mean([...text.matchAll(re)].map((m) => Number(m[1])));
+        clusters[name] = {
+          activePct: round(at(new RegExp(`${name}-Cluster HW active residency:\\s+([\\d.]+)%`, 'g')), 1),
+          mhz: Math.round(at(new RegExp(`${name}-Cluster HW active frequency: (\\d+) MHz`, 'g'))),
+        };
+      }
+      return { powerW: mean(mw), samples: mw.length, gpuBusyPct: idle.length ? 100 - mean(idle) : null, thermal, clusters };
     },
   };
 }
