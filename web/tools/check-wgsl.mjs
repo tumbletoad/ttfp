@@ -32,7 +32,7 @@ const sources = Object.fromEntries(
 
 const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<p>check</p>')).listen(0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
-const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', process.env.CHROME].find((p) => p && existsSync(p));
+const exe = ['C:/Program Files/Google/Chrome/Application/chrome.exe', process.env.CHROME, '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find((p) => p && existsSync(p));
 const browser = await chromium.launch({ executablePath: exe, headless: true, args: ['--enable-unsafe-webgpu'] });
 try {
   const page = await browser.newPage();
