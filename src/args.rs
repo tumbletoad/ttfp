@@ -34,6 +34,10 @@ Options:
   --seed N       repeat the fire of an earlier run, with the draft, chimney and
                  sparks it drew (default: a new fire each run)
   --frames N     stop after N frames
+  --seconds N    stop after N seconds
+  --record FILE  write how the run went to FILE as JSON when it ends: when
+                 each frame was written, its rate, steps and bytes, the window,
+                 and late and dropped frames. The fire burns as without it
   --bench P      time a fixed fire and print a report: a run at 30 frames per
                  second, then one as fast as it goes. P is one of
                    quick     the default fire, 150 frames a run, 120x40 headless
@@ -80,6 +84,8 @@ pub struct Options {
     pub set: Vec<Knob>,
     pub seed: Option<u64>,
     pub frames: Option<u64>,
+    pub seconds: Option<u64>,
+    pub record: Option<PathBuf>,
 }
 
 /// Parses the flags. A setting's flag overrides its value in `settings`, the values the
@@ -93,6 +99,8 @@ pub fn parse(
         set: Vec::new(),
         seed: None,
         frames: None,
+        seconds: None,
+        record: None,
     };
     let (mut profile, mut headless, mut report) = (None, false, None);
     // The meter and the glyphs as flags set them, which a benchmark takes too: not from
@@ -110,8 +118,10 @@ pub fn parse(
                 .ok_or(format!("{arg} needs a value"))
         };
         let named = arg.strip_prefix("--").and_then(Setting::named);
-        if matches!(arg.as_str(), "--seed" | "--frames")
-            || named.is_some_and(|s| !matches!(s, Setting::Meter | Setting::Glyphs))
+        if matches!(
+            arg.as_str(),
+            "--seed" | "--frames" | "--seconds" | "--record"
+        ) || named.is_some_and(|s| !matches!(s, Setting::Meter | Setting::Glyphs))
         {
             setting.get_or_insert_with(|| arg.clone());
         }
@@ -125,6 +135,13 @@ pub fn parse(
                     n => Some(n),
                 }
             }
+            "--seconds" => {
+                options.seconds = match number(&arg, &value()?)? {
+                    0 => return Err("--seconds must be at least 1".into()),
+                    n => Some(n),
+                }
+            }
+            "--record" => options.record = Some(PathBuf::from(value()?)),
             "--bench" => {
                 let name = value()?;
                 profile = Some(bench::profile(&name).ok_or_else(|| {
@@ -199,6 +216,8 @@ mod tests {
             set: Vec::new(),
             seed: None,
             frames: None,
+            seconds: None,
+            record: None,
         };
         assert_eq!(parse_str(&[]), Ok(Command::Run(want)));
     }
@@ -276,6 +295,8 @@ mod tests {
             set: Vec::new(),
             seed: Some(18446744073709551615),
             frames: Some(5),
+            seconds: Some(30),
+            record: Some(PathBuf::from("run.json")),
         };
         let got = parse_str(&[
             "--fps",
@@ -284,6 +305,10 @@ mod tests {
             "18446744073709551615",
             "--frames",
             "5",
+            "--seconds",
+            "30",
+            "--record",
+            "run.json",
         ]);
         assert_eq!(got, Ok(Command::Run(want)));
     }
@@ -394,6 +419,8 @@ mod tests {
             &["--bench", "quick", "--fps", "30"],
             &["--bench", "quick", "--fps", "60"],
             &["--bench", "quick", "--gas-wide-1", "100"],
+            &["--bench", "quick", "--record", "run.json"],
+            &["--bench", "quick", "--seconds", "10"],
             &["--headless"],
             &["--report", "out.txt"],
         ] {
@@ -424,6 +451,8 @@ mod tests {
             "--meter",
             "--seed",
             "--frames",
+            "--seconds",
+            "--record",
             "--bench",
             "--headless",
             "--report",
@@ -467,6 +496,9 @@ mod tests {
             &["--seed", "-1"],
             &["--frames", "1.5"],
             &["--frames", "0"],
+            &["--seconds", "0"],
+            &["--seconds", "2.5"],
+            &["--record"],
             &["--intensity"],
             &["--intensity", "1.1"],
             &["--intensity", "-0.1"],

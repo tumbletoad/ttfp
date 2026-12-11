@@ -375,11 +375,16 @@ fn sends(run: &Run, sent: &[Instant]) -> Sends {
 /// half a period early or late still fills its own, and one exactly half way fills the
 /// later one.
 fn dropped(times: &[Duration], fps: u32) -> usize {
-    let slot = |t: Duration| (t.as_nanos() * u128::from(fps) * 2 + 1_000_000_000) / 2_000_000_000;
+    missed(times, fps).sum()
+}
+
+/// The slots left empty before each send after the first, by the rule of [`dropped`].
+pub fn missed(times: &[Duration], fps: u32) -> impl Iterator<Item = usize> {
+    let slot =
+        move |t: Duration| (t.as_nanos() * u128::from(fps) * 2 + 1_000_000_000) / 2_000_000_000;
     times
         .windows(2)
-        .map(|w| slot(w[1]).saturating_sub(slot(w[0]) + 1) as usize)
-        .sum()
+        .map(move |w| slot(w[1]).saturating_sub(slot(w[0]) + 1) as usize)
 }
 
 /// Events per second over the span from the first to the last.
@@ -390,7 +395,7 @@ fn rate(times: &[Instant]) -> f64 {
     }
 }
 
-fn ms(d: Duration) -> f64 {
+pub fn ms(d: Duration) -> f64 {
     d.as_secs_f64() * 1e3
 }
 
@@ -398,13 +403,13 @@ fn mean(values: &[f64]) -> f64 {
     values.iter().sum::<f64>() / values.len().max(1) as f64
 }
 
-fn sorted(mut values: Vec<f64>) -> Vec<f64> {
+pub fn sorted(mut values: Vec<f64>) -> Vec<f64> {
     values.sort_by(f64::total_cmp);
     values
 }
 
 /// The nearest-rank percentile `p`, 0 to 1, of sorted values.
-fn percentile(sorted: &[f64], p: f64) -> f64 {
+pub fn percentile(sorted: &[f64], p: f64) -> f64 {
     let rank = (p * sorted.len() as f64).ceil() as usize;
     sorted
         .get(rank.clamp(1, sorted.len().max(1)) - 1)
@@ -413,19 +418,19 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 }
 
 /// The machine, the terminal and the build a report comes from.
-struct Setup {
-    version: String,
-    os: String,
-    processor: String,
-    cores: usize,
-    term_program: String,
-    term_version: String,
-    wt_session: bool,
-    term: String,
+pub struct Setup {
+    pub version: String,
+    pub os: String,
+    pub processor: String,
+    pub cores: usize,
+    pub term_program: String,
+    pub term_version: String,
+    pub wt_session: bool,
+    pub term: String,
 }
 
 impl Setup {
-    fn now() -> Setup {
+    pub fn now() -> Setup {
         let var = |name| std::env::var(name).unwrap_or_default();
         Setup {
             version: format!(
@@ -589,21 +594,6 @@ fn name(run: &Run) -> String {
 
 /// One run as one line of JSON, with all it takes to compare it with another.
 fn json(options: &Options, setup: &Setup, run: &Run, s: &Stats) -> String {
-    let text = |v: &str| {
-        let mut out = String::from("\"");
-        for c in v.chars() {
-            match c {
-                '"' | '\\' => out.extend(['\\', c]),
-                c if c.is_control() => out += &format!("\\u{:04x}", c as u32),
-                c => out.push(c),
-            }
-        }
-        out + "\""
-    };
-    let number = |v: f64| match v.is_finite() {
-        true => format!("{v:.3}"),
-        false => "null".into(),
-    };
     let pixel = |axis: fn((usize, usize)) -> usize| {
         run.pixels.map_or("null".into(), |p| axis(p).to_string())
     };
@@ -666,11 +656,32 @@ fn json(options: &Options, setup: &Setup, run: &Run, s: &Stats) -> String {
     format!("{{{}}}", body.join(","))
 }
 
+/// `v` as a JSON string.
+pub fn text(v: &str) -> String {
+    let mut out = String::from("\"");
+    for c in v.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c.is_control() => out += &format!("\\u{:04x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+/// `v` as a JSON number to three decimals, or null if it is not finite.
+pub fn number(v: f64) -> String {
+    match v.is_finite() {
+        true => format!("{v:.3}"),
+        false => "null".into(),
+    }
+}
+
 /// The program's own processor time.
 #[derive(Clone, Copy)]
 pub struct Cpu {
-    user: Duration,
-    system: Duration,
+    pub user: Duration,
+    pub system: Duration,
 }
 
 impl Cpu {
