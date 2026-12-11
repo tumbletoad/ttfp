@@ -86,7 +86,9 @@ export function webApp(rec, timeOrigin, asked) {
   // The page's callbacks are reported, not trusted for the cadence.
   const target = rec.start.fps === '60' ? 60 : asked.hz;
   const spanMs = rec.seconds * 1000;
-  const missed = drawn.length || frames.length ? cadence(drawn.map((f) => f.t), asked.hz, target, 0, spanMs) : { late: null, dropped: null };
+  const known = asked.hz > 0;
+  if (!known) problems.push('the display\'s refresh rate is unknown, so late and dropped frames are not counted');
+  const missed = known && (drawn.length || frames.length) ? cadence(drawn.map((f) => f.t), asked.hz, target, 0, spanMs) : { late: null, dropped: null };
   const finite = (xs) => xs.filter((x) => typeof x === 'number' && Number.isFinite(x));
   const union = finite(drawn.map((f) => f.gpuMs));
   const sum = finite(drawn.map((f) => f.gpuSumMs));

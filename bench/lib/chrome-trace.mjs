@@ -45,7 +45,7 @@ export function chromePresents({ events, sync }, { from, to }) {
   const inside = (t) => t >= from && t <= to;
   const swaps = events.filter((e) => e.args?.chrome_graphics_pipeline?.step === 'STEP_DRAW_AND_SWAP')
     .map((e) => wall(e.ts)).filter(inside).sort((a, b) => a - b);
-  if (!swaps.length) return { unavailable: 'Chrome\'s trace has no swap in the span' };
+  // The sync mark shows the trace was recording, so no swap in the span is a count of 0.
   const reporter = {};
   for (const e of events) {
     if (e.name !== 'PipelineReporter' || e.ph !== 'b' || !inside(wall(e.ts))) continue;

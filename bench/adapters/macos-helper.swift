@@ -4,6 +4,7 @@
 //   windows PID      the process's on-screen windows, largest first, in points, each with
 //                    whether its app is frontmost and the other apps' normal windows above it
 //   locked           whether the session reports the screen locked or asleep
+//   display          the main display's mode: pixels, points and refresh rate
 
 import AppKit
 import CoreGraphics
@@ -66,9 +67,13 @@ case "windows":
                 "alpha": w[kCGWindowAlpha as String] as? Double ?? 1, "foreground": front, "covered": covered])
   }
   json(out.sorted { ($0["w"] as! Double) * ($0["h"] as! Double) > ($1["w"] as! Double) * ($1["h"] as! Double) })
+case "display":
+  let id = CGMainDisplayID()
+  guard let mode = CGDisplayCopyDisplayMode(id) else { json(NSNull()); break }
+  json(["widthPx": mode.pixelWidth, "heightPx": mode.pixelHeight, "widthPt": mode.width, "heightPt": mode.height, "refreshHz": mode.refreshRate])
 case "locked":
   print((CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Int ?? 0)
 default:
-  FileHandle.standardError.write("usage: info|rusage PID... | windows PID | locked\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: info|rusage PID... | windows PID | locked | display\n".data(using: .utf8)!)
   exit(2)
 }

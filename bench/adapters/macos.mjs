@@ -59,14 +59,10 @@ export function counters(pids) {
   return { source: 'macos:proc_pid_rusage', byPid: Object.fromEntries(pids.map((pid) => [pid, out[pid] ?? null])) };
 }
 
-/** The main display: device pixels, scale and refresh rate as the system reports them. */
+/** The main display: device pixels, scale and refresh rate, from its current mode. */
 export function display() {
-  const all = JSON.parse(sh('system_profiler', ['SPDisplaysDataType', '-json'])).SPDisplaysDataType;
-  const d = all.flatMap((g) => g.spdisplays_ndrvs ?? []).find((x) => x.spdisplays_main === 'spdisplays_yes')
-    ?? all.flatMap((g) => g.spdisplays_ndrvs ?? [])[0];
-  const [w, h] = d._spdisplays_pixels.split(' x ').map(Number);
-  const [pw, , ph, , hz] = d._spdisplays_resolution.split(/ x | @ |Hz/).map((s) => s.trim());
-  return { widthPx: w, heightPx: h, scale: round(w / Number(pw), 3), refreshHz: Number(hz ?? 0) || null, points: [Number(pw), Number(ph)] };
+  const m = helper('display');
+  return { widthPx: m.widthPx, heightPx: m.heightPx, scale: round(m.widthPx / m.widthPt, 3), refreshHz: m.refreshHz || null, points: [m.widthPt, m.heightPt] };
 }
 
 /**

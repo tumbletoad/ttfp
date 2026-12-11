@@ -149,6 +149,12 @@ test('the web record counts drawn frames and judges them against the cap', () =>
   assert.deepEqual(r.problems, []);
 });
 
+test('a web record without the display\'s refresh rate counts no late frames, and says so', () => {
+  const r = webApp(pageRecord(), 0, { ...ASKED, hz: null });
+  assert.equal(r.app.dropped, null);
+  assert.match(r.problems.join(), /refresh rate is unknown/);
+});
+
 test('a web record from another solver than the one asked is a problem', () => {
   // The 2D build names no solver; asked for 3D, it must not pass as 3D.
   assert.match(webApp(pageRecord(), 0, { ...ASKED, solver: '3d' }).problems.join(), /2d solver, not the 3d/);
