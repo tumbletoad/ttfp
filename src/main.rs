@@ -12,6 +12,7 @@ use ttfp::term::{self, Encoder, Key, Terminal};
 use controls::{Controls, Press};
 use meter::Meter;
 use pace::Pace;
+use record::{Ended, Record, Shown};
 use settings::Settings;
 
 mod args;
@@ -20,6 +21,7 @@ mod controls;
 mod meter;
 mod pace;
 mod panel;
+mod record;
 mod settings;
 
 fn main() -> ExitCode {
@@ -54,13 +56,23 @@ fn main() -> ExitCode {
         default_hook(info);
     }));
 
-    let result = match &command {
+    match &command {
         args::Command::Run(options) => run(options, file.as_deref()),
-        args::Command::Bench(options) => return bench(options),
-        args::Command::Help | args::Command::Version => Ok(()),
-    };
-    match result {
-        Ok(()) => match term::interrupted() {
+        args::Command::Bench(options) => bench(options),
+        args::Command::Help | args::Command::Version => ExitCode::SUCCESS,
+    }
+}
+
+/// Runs the fire, and writes its record once the terminal is given back, if asked.
+fn run(options: &args::Options, file: Option<&Path>) -> ExitCode {
+    let seed = options.seed.unwrap_or_else(controls::random);
+    let mut settings = options.settings;
+    controls::start(&mut settings.params, seed, &options.set);
+    let mut controls = Controls::new(settings, seed);
+    let mut record = options.record.as_ref().map(|_| Record::new(&controls));
+    let ended = burn_out(options, &mut controls, file, record.as_mut());
+    let mut code = match &ended {
+        Ok(_) => match term::interrupted() {
             Some(signal) => ExitCode::from(128 + signal as u8),
             None => ExitCode::SUCCESS,
         },
@@ -68,21 +80,33 @@ fn main() -> ExitCode {
             eprintln!("ttfp: terminal error: {error}");
             ExitCode::FAILURE
         }
+    };
+    if let (Some(path), Some(record)) = (&options.record, record) {
+        let json = record.json(&controls, &ended, (options.seconds, options.frames));
+        if let Err(error) = fs::write(path, json) {
+            eprintln!(
+                "ttfp: cannot write the record to {}: {error}",
+                path.display()
+            );
+            code = ExitCode::FAILURE;
+        }
     }
+    code
 }
 
-/// Runs the fire until a key, a signal or `--frames` ends it. A frame comes only when
-/// the fire takes its steps, at the pace of the frame rate, and between frames the loop
-/// sleeps until the next or a key. A key shows at the next frame. A setting changed by
-/// hand is kept in `file`.
-fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
-    let seed = options.seed.unwrap_or_else(controls::random);
-    let mut settings = options.settings;
-    controls::start(&mut settings.params, seed, &options.set);
-    let mut controls = Controls::new(settings, seed);
+/// Runs the fire until a key, a signal, `--frames` or `--seconds` ends it, and says which.
+/// A frame comes only when the fire takes its steps, at the pace of the frame rate, and
+/// between frames the loop sleeps until the next or a key. A key shows at the next frame.
+/// A setting changed by hand is kept in `file`. Each frame goes into `record`, if given.
+fn burn_out(
+    options: &args::Options,
+    controls: &mut Controls,
+    file: Option<&Path>,
+    mut record: Option<&mut Record>,
+) -> io::Result<Ended> {
     let mut terminal = Terminal::enter()?;
     let drawn = term::glyphs();
-    let mut fire = Fire::new(seed);
+    let mut fire = Fire::new(controls.seed);
     let mut frame = Frame::new(0, 0);
     let mut encoder = Encoder::new();
     let mut bytes = Vec::new();
@@ -90,15 +114,19 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
     let mut frames = 0;
     let mut meter = Meter::default();
     let mut pace = Pace::new(controls.settings.fps, Instant::now());
+    let end = options.seconds.map(|s| pace.due() + Duration::from_secs(s));
 
     loop {
         terminal.wait(pace.due(), &mut keys)?;
         let now = Instant::now();
-        if act(keys.drain(..), &mut controls, &mut fire, now, file) == Some(Press::Quit) {
-            return Ok(());
+        if act(keys.drain(..), controls, &mut fire, now, file) == Some(Press::Quit) {
+            return Ok(Ended::Quit);
         }
         if term::interrupted().is_some() {
-            return Ok(());
+            return Ok(Ended::Signal);
+        }
+        if end.is_some_and(|end| now >= end) {
+            return Ok(Ended::Seconds);
         }
         pace.set(controls.settings.fps, now);
         let Some(steps) = pace.frame(now) else {
@@ -121,13 +149,25 @@ fn run(options: &args::Options, file: Option<&Path>) -> io::Result<()> {
         let text = controls.overlay(now, &mut frame, note.as_deref(), pace.rate());
         encoder.encode(&frame, text.as_ref(), &mut bytes);
         terminal.write(&bytes)?;
+        let done = Instant::now();
         meter.sent(now);
+        if let Some(record) = record.as_deref_mut() {
+            record.frame(Shown {
+                due: pace.due(),
+                woke: now,
+                done,
+                rate: pace.rate(),
+                bytes: bytes.len(),
+                frame: &frame,
+                grid: fire.grid(),
+            });
+        }
 
         frames += 1;
         if options.frames == Some(frames) {
-            return Ok(());
+            return Ok(Ended::Frames);
         }
-        pace.sent(step, Instant::now(), !resized);
+        pace.sent(step, done, !resized);
     }
 }
 
