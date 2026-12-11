@@ -5,7 +5,7 @@ import { freshEstimate } from '../lib/match.mjs';
 import { cadence, inSpan, spread } from '../lib/stats.mjs';
 import { countersOf, fillsDisplay, groups, measure, screenOf, throttledOf } from '../run.mjs';
 import { folderPlan } from '../matrix.mjs';
-import { configFile } from '../lib/config.mjs';
+import { configFile, lowDisk } from '../lib/config.mjs';
 import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
 import { lockFile, takeSlot } from '../lib/slot.mjs';
 import { deadline, sizeWindow } from '../lib/web.mjs';
@@ -742,4 +742,10 @@ process.stdout.write('measured');`);
     assert.equal(out.trim(), 'measured');
     assert.equal(code, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('no run starts with less free space than the floor', () => {
+  const free = (gb) => ({ bavail: (gb * 2 ** 30) / 4096, bsize: 4096 });
+  assert.match(lowDisk({ minFreeGB: 20 }, free(19.5)), /only 19\.5 GB is free .* floor of 20 GB/);
+  assert.equal(lowDisk({ minFreeGB: 20 }, free(20)), null);
 });

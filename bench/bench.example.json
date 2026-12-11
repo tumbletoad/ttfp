@@ -2,5 +2,6 @@
   "machine": "name-of-this-machine",
   "slot": ["lockf", "-k", "~/.cache/bench.lock"],
   "maxOtherCores": 1,
-  "pause": []
+  "pause": [],
+  "minFreeGB": 20
 }

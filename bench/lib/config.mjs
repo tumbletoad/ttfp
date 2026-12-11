@@ -1,7 +1,8 @@
 // This machine's facts, from the git-ignored local/bench.json.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statfsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,10 +30,11 @@ const FILE = configFile();
 export const RECORDS = join(dirname(FILE), 'bench');
 
 /**
- * {machine, slot | lockFile, maxOtherCores, pause, chrome?, ghostty?}. `slot` is the command
- * that takes the machine's test slot and runs its arguments while holding it, as
+ * {machine, slot | lockFile, maxOtherCores, pause, minFreeGB, chrome?, ghostty?}. `slot` is
+ * the command that takes the machine's test slot and runs its arguments while holding it, as
  * `lockf -k FILE`; `lockFile` is a file the harness locks itself, on any OS. `pause` names
- * processes to pause while a run holds the slot.
+ * processes to pause while a run holds the slot. `minFreeGB` is the free space below which
+ * no run starts.
  */
 export function loadConfig() {
   if (!existsSync(FILE)) throw new Error(`no ${FILE}; copy bench/bench.example.json there and fill it in`);
@@ -41,8 +43,18 @@ export function loadConfig() {
   if (!c.slot && !c.lockFile) throw new Error(`${FILE} has neither "slot" nor "lockFile"`);
   const home = (s) => s.replace(/^~(?=[\\/])/, process.env.HOME ?? process.env.USERPROFILE);
   return {
-    maxOtherCores: 1, pause: [], ...c,
+    maxOtherCores: 1, pause: [], minFreeGB: 20, ...c,
     ...(c.slot && { slot: c.slot.map(home) }),
     ...(c.lockFile && { lockFile: home(c.lockFile) }),
   };
+}
+
+/**
+ * Why no run may start, or null: the volume of the temporary folder, where traces, profiles
+ * and the system's own scratch files grow, has less than `minFreeGB` free.
+ */
+export function lowDisk(config, stat = statfsSync(tmpdir())) {
+  const freeGB = (stat.bavail * stat.bsize) / 2 ** 30;
+  if (freeGB >= config.minFreeGB) return null;
+  return `only ${freeGB.toFixed(1)} GB is free on the volume of ${tmpdir()}, under the floor of ${config.minFreeGB} GB (minFreeGB in ${FILE})`;
 }

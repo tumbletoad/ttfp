@@ -7,7 +7,7 @@ import { tmpdir, cpus } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loadConfig, ROOT } from './lib/config.mjs';
+import { loadConfig, lowDisk, ROOT } from './lib/config.mjs';
 import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
 import { build, source } from './lib/build.mjs';
 import { terminalApp, webApp } from './lib/app.mjs';
@@ -626,6 +626,8 @@ function osName() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
+  const low = lowDisk(config);
+  if (low) { console.error(`not started: ${low}`); process.exit(1); }
   if (process.argv[2] === '--idle-only') {
     await holdSlot(config);
     console.log(JSON.stringify(await idlePower(await adapter(), config)));

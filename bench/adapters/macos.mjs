@@ -2,13 +2,14 @@
 
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { cpus, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { table } from '../lib/xctrace.mjs';
 import { median, mean, round } from '../lib/stats.mjs';
+import { ownDir } from '../lib/slot.mjs';
 
 const exec = promisify(execFile);
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -100,6 +101,16 @@ export function launchTerminal({ command, cells, title, ghostty = '/Applications
 
 export function chrome(config) {
   return { path: config.chrome ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: [] };
+}
+
+/** The paths that `pid` and its descendants hold open and `keep` accepts, from lsof. */
+async function openFiles(pid, keep) {
+  const rows = (await exec('ps', ['-axo', 'pid=,ppid='])).stdout.trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
+  const tree = [pid];
+  for (let i = 0; i < tree.length; i++) for (const [p, pp] of rows) if (pp === tree[i]) tree.push(p);
+  // lsof exits 1 when one of the pids has gone; what it read is still good.
+  const { stdout = '' } = await exec('lsof', ['-p', tree.join(','), '-Fn']).catch((e) => e);
+  return [...new Set(stdout.split('\n').filter((l) => l.startsWith('n')).map((l) => l.slice(1)).filter(keep))];
 }
 
 /** The on-screen windows of `pid`, largest first: id and bounds in points, the title bar included. */
@@ -207,20 +218,37 @@ export function startScreen({ dir, seconds }) {
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
-  const done = new Promise((r) => child.on('exit', r));
+  let ended = false;
+  const done = new Promise((r) => child.on('exit', (code) => { ended = true; r(code); }));
+  // xctrace ignores TMPDIR: its recording service writes a scratch .ktrace of the whole
+  // recording into the user's temporary folder and leaves it there. Other agents' Instruments
+  // write theirs to the same folder, so it is found through this recording's own processes.
+  const scratch = (async () => {
+    while (!ended) {
+      const [path] = await openFiles(child.pid, (p) => /\/instruments[^/]*\.ktrace$/.test(p)).catch(() => []);
+      if (path) { ownDir(path); return path; }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return null;
+  })();
   return {
     pid: child.pid,
     kill: () => child.exitCode === null && child.kill('SIGINT'),
     async stop() {
       const code = await done;
-      if (!existsSync(trace)) return { unavailable: `xctrace wrote no trace (exit ${code}): ${log.trim().slice(-200)}` };
-      const xp = (schema) => `/trace-toc/run[@number="1"]/data/table[@schema="${schema}"]`;
-      const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30 })).stdout;
-      const toc = await exp(['--toc']);
-      const startedAt = Date.parse(toc.match(/<start-date>([^<]+)<\/start-date>/)?.[1]);
-      const surfaces = table(await exp(['--xpath', xp('displayed-surfaces-interval')]));
-      const vsyncs = table(await exp(['--xpath', xp('display-vsyncs-interval')]));
-      return { startedAt, surfaces, vsyncs, trace };
+      try {
+        if (!existsSync(trace)) return { unavailable: `xctrace wrote no trace (exit ${code}): ${log.trim().slice(-200)}` };
+        const xp = (schema) => `/trace-toc/run[@number="1"]/data/table[@schema="${schema}"]`;
+        const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30 })).stdout;
+        const toc = await exp(['--toc']);
+        const startedAt = Date.parse(toc.match(/<start-date>([^<]+)<\/start-date>/)?.[1]);
+        const surfaces = table(await exp(['--xpath', xp('displayed-surfaces-interval')]));
+        const vsyncs = table(await exp(['--xpath', xp('display-vsyncs-interval')]));
+        return { startedAt, surfaces, vsyncs, trace };
+      } finally {
+        const path = await scratch;
+        if (path) rmSync(path, { force: true });
+      }
     },
   };
 }
