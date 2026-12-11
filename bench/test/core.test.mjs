@@ -686,6 +686,12 @@ test('every batch of a matrix folder subtracts the one idle sample taken before 
     assert.equal(n, 1);
     // Another machine's folder is no baseline here.
     assert.throws(() => folderPlan(dir, sample, 'other'), /records of m, not other/);
+    // A plan from before plans named their machine takes it from the folder's records.
+    const old = mkdtempSync(join(dir, 'o-'));
+    writeFileSync(join(old, 'matrix.json'), JSON.stringify({ idle: { powerW: 4, clean: true }, order: [] }));
+    writeFileSync(join(old, 'c0-r0-cost.json'), JSON.stringify({ machine: 'm' }));
+    assert.throws(() => folderPlan(old, sample, 'other'), /records of m, not other/);
+    assert.equal(folderPlan(old, sample, 'm').machine, 'm');
     // A sample that fails is no baseline, and says why.
     const failed = folderPlan(mkdtempSync(join(dir, 'f-')), () => { throw new Error('no powermetrics'); });
     assert.equal(failed.idle.clean, false);

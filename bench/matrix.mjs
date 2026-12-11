@@ -13,7 +13,7 @@
 // (tables.mjs takes each from its pass).
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -31,7 +31,12 @@ import { failedRecord, options } from './run.mjs';
 export function folderPlan(dir, sample, machine) {
   const file = join(dir, 'matrix.json');
   const plan = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : { machine, idle: null, batches: [] };
-  if (plan.machine && plan.machine !== machine) throw new Error(`${dir} holds records of ${plan.machine}, not ${machine}`);
+  // A plan written before plans named their machine: the folder's records name it.
+  if (!plan.machine) {
+    const record = readdirSync(dir).find((f) => f.endsWith('.json') && f !== 'matrix.json');
+    plan.machine = record ? JSON.parse(readFileSync(join(dir, record), 'utf8')).machine : machine;
+  }
+  if (plan.machine !== machine) throw new Error(`${dir} holds records of ${plan.machine}, not ${machine}`);
   plan.batches ??= [];
   if (!plan.idle) {
     const at = new Date().toISOString();
