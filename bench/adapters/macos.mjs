@@ -98,6 +98,11 @@ export function processes() {
   return out;
 }
 
+/** Instruments' helpers, which the system starts for xctrace outside the harness's tree. */
+export function observerPids(procs) {
+  return [...procs].filter(([, p]) => /com\.apple\.dt\.instruments|\/xctrace(\s|$)/.test(p.command)).map(([pid]) => pid);
+}
+
 export function compositorPids(procs) {
   return [...procs].filter(([, p]) => /\/WindowServer(\s|$)/.test(p.command)).map(([pid]) => pid);
 }

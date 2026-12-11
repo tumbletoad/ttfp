@@ -242,7 +242,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   const after = run.after;
   const mine = new Set([...(run.pids?.app ?? []), ...(run.pids?.host ?? [])]);
   const compositor = before ? os.compositorPids(after) : [];
-  const harness = before ? descendants(after, process.pid) : [];
+  const harness = before ? [...new Set([...descendants(after, process.pid), ...os.observerPids(after)])] : [];
   for (const pid of [...compositor, ...harness]) mine.add(pid);
   const others = before ? [...after].filter(([pid]) => !mine.has(pid) && before.has(pid))
     .map(([pid, p]) => ({ pid, name: p.name, cpuPct: cpuPct(before, after, [pid], seconds) }))

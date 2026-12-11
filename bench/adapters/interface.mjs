@@ -31,6 +31,9 @@ export const FUNCTIONS = {
   processes: 'function',
   // (procs) the pids of the window compositor in that map.
   compositorPids: 'function',
+  // (procs) the pids of the screen observer's helpers that run outside the harness's own
+  // process tree, so their CPU counts as the harness's and not as other load. [] if none.
+  observerPids: 'function',
   // () { load1, powerMode } now.
   environment: 'function',
   // (seconds) starts sampling the whole machine's busy CPU: { stop(): Promise<cores | null> }.
