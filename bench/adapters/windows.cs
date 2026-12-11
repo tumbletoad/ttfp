@@ -131,12 +131,21 @@ public static class BenchHelper {
                 long pid = Marshal.ReadIntPtr(p, 80).ToInt64();
                 long ppid = Marshal.ReadIntPtr(p, 88).ToInt64();
                 long privateBytes = Marshal.ReadIntPtr(p, 200).ToInt64();
+                int threads = Marshal.ReadInt32(p, 4);
+                // Stopped: every thread waits with the reason Suspended (state 5, reason 5).
+                // The thread array follows the 256-byte process entry, 80 bytes a thread.
+                bool stopped = threads > 0;
+                for (int t = 0; t < threads && stopped; t++) {
+                    IntPtr th = p + 256 + t * 80;
+                    if (Marshal.ReadInt32(th, 68) != 5 || Marshal.ReadInt32(th, 72) != 5) stopped = false;
+                }
                 string name = nameBuf == IntPtr.Zero ? (pid == 0 ? "Idle" : "") : Marshal.PtrToStringUni(nameBuf, nameLen / 2);
                 string key = pid + ":" + create;
                 alive.Add(key);
                 string cmd;
                 if (!commands.TryGetValue(key, out cmd)) commands[key] = cmd = CommandLine((uint)pid);
                 list.Add("{\"pid\":" + pid + ",\"ppid\":" + ppid + ",\"name\":" + Str(name) + ",\"cpu100ns\":" + Num(user + kernel) +
+                    ",\"start\":" + Str(create.ToString()) + ",\"stopped\":" + (stopped ? "true" : "false") +
                     ",\"privateWs\":" + Num(privateWs) + ",\"privateBytes\":" + Num(privateBytes) + ",\"cmd\":" + Str(cmd) + "}");
                 int next = Marshal.ReadInt32(p, 0);
                 if (next == 0) break;
@@ -225,23 +234,39 @@ public static class BenchHelper {
         return "[" + string.Join(",", list) + "]";
     }
 
-    // Puts the window above all others without activating it (HWND_TOPMOST with
-    // SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE), then lists the windows still above it that
-    // overlap it, and names the foreground window, which keeps the focus.
+    [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+
+    static string Owner(IntPtr h) {
+        uint pid; GetWindowThreadProcessId(h, out pid);
+        try { return System.Diagnostics.Process.GetProcessById((int)pid).ProcessName + ".exe"; } catch { return "pid " + pid; }
+    }
+
+    // Brings the window to the front and asks for the focus (Windows grants it only when the
+    // foreground lock allows, as when no one has used the machine for a while), then lists
+    // the parts of it that visible windows of other processes above it still hide.
     static string Top(long hwnd) {
         var target = new IntPtr(hwnd);
-        SetWindowPos(target, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010);
+        uint mine; GetWindowThreadProcessId(target, out mine);
+        SetWindowPos(target, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002); // HWND_TOPMOST, NOMOVE | NOSIZE
+        SetForegroundWindow(target);
         var tr = Frame(target);
-        var above = new List<string>();
+        var covered = new List<string>();
         EnumWindows((h, l) => {
             if (h == target) return false;
-            if (!IsWindowVisible(h) || IsIconic(h) || Cloaked(h)) return true;
+            uint p; GetWindowThreadProcessId(h, out p);
+            if (p == mine || !IsWindowVisible(h) || IsIconic(h) || Cloaked(h)) return true;
             var r = Frame(h);
-            if (r.Right > r.Left && r.Bottom > r.Top && r.Left < tr.Right && tr.Left < r.Right && r.Top < tr.Bottom && tr.Top < r.Bottom) above.Add(Describe(h));
+            int x0 = Math.Max(r.Left, tr.Left), y0 = Math.Max(r.Top, tr.Top), x1 = Math.Min(r.Right, tr.Right), y1 = Math.Min(r.Bottom, tr.Bottom);
+            if (x1 > x0 && y1 > y0) {
+                var c = new StringBuilder(256); GetClassName(h, c, 256);
+                covered.Add(Obj("owner", Str(Owner(h)), "cls", Str(c.ToString()), "x", Num(x0), "y", Num(y0), "w", Num(x1 - x0), "h", Num(y1 - y0)));
+            }
             return true;
         }, IntPtr.Zero);
-        var fg = GetForegroundWindow();
-        return "{\"above\":[" + string.Join(",", above) + "],\"foreground\":" + (fg == IntPtr.Zero ? "null" : Describe(fg)) + "}";
+        uint fgPid = 0; var fg = GetForegroundWindow();
+        if (fg != IntPtr.Zero) GetWindowThreadProcessId(fg, out fgPid);
+        return "{\"covered\":[" + string.Join(",", covered) + "],\"foreground\":" + (fgPid == mine ? "true" : "false") +
+            ",\"foregroundOwner\":" + (fg == IntPtr.Zero ? "null" : Str(Owner(fg))) + "}";
     }
 
     // ------------------------------------------------------------------ displays and session
@@ -272,6 +297,21 @@ public static class BenchHelper {
     [DllImport("user32.dll")] static extern IntPtr MonitorFromPoint(POINT p, uint flags);
     [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr m, int type, out uint x, out uint y);
 
+    [DllImport("dwmapi.dll")] static extern int DwmGetCompositionTimingInfo(IntPtr h, IntPtr info);
+
+    // The primary display's refresh rate as DWM composes to it, a ratio such as 59.94; null
+    // where DWM gives none. DWM_TIMING_INFO is 292 bytes, packed, with the ratio at offset 4.
+    static double CompositionHz() {
+        IntPtr buf = Marshal.AllocHGlobal(512);
+        try {
+            for (int i = 0; i < 512; i += 4) Marshal.WriteInt32(buf, i, 0);
+            Marshal.WriteInt32(buf, 0, 292);
+            if (DwmGetCompositionTimingInfo(IntPtr.Zero, buf) != 0) return double.NaN;
+            uint num = (uint)Marshal.ReadInt32(buf, 4), den = (uint)Marshal.ReadInt32(buf, 8);
+            return den == 0 ? double.NaN : (double)num / den;
+        } finally { Marshal.FreeHGlobal(buf); }
+    }
+
     // Every attached display: name, primary, position and size in pixels, refresh rate, DPI.
     static string Displays() {
         var list = new List<string>();
@@ -286,7 +326,7 @@ public static class BenchHelper {
             GetDpiForMonitor(mon, 0, out dx, out dy);
             list.Add(Obj("name", Str(d.DeviceName), "primary", (d.StateFlags & 4) != 0 ? "true" : "false",
                 "x", Num(m.dmPositionX), "y", Num(m.dmPositionY), "w", Num(m.dmPelsWidth), "h", Num(m.dmPelsHeight),
-                "hz", Num(m.dmDisplayFrequency), "dpi", Num(dx)));
+                "hz", Num(m.dmDisplayFrequency), "dwmHz", (d.StateFlags & 4) != 0 ? Num(CompositionHz()) : "null", "dpi", Num(dx)));
         }
         return "[" + string.Join(",", list) + "]";
     }

@@ -12,7 +12,7 @@
 
 import { execFileSync, spawn } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync, writeSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadConfig } from '../lib/config.mjs';
 import { mean, round } from '../lib/stats.mjs';
@@ -85,10 +85,13 @@ function primary() {
   return d;
 }
 
-/** The primary display: the one the harness opens its windows on, at (0, 0). */
+/**
+ * The primary display: the one the harness opens its windows on, at (0, 0). The refresh rate
+ * is DWM's composition rate (a ratio, as 59.94), else the mode's whole number.
+ */
 export function display() {
   const d = primary();
-  return { widthPx: d.w, heightPx: d.h, scale: d.dpi / 96, refreshHz: d.hz };
+  return { widthPx: d.w, heightPx: d.h, scale: d.dpi / 96, refreshHz: d.dwmHz ? round(d.dwmHz, 3) : d.hz || null };
 }
 
 /**
@@ -200,24 +203,21 @@ export function chrome(config) {
 
 // ---------------------------------------------------------------- windows on screen
 
-// Windows that stay above every other and cover nothing that matters: shell helpers, and the
-// taskbar, which a window over the whole monitor hides.
-const HARMLESS = new Set(['ThumbnailDeviceHelperWnd', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd']);
 const seen = new Map();
 
 /**
  * The windows of `pid` on screen, largest first, in pixels (points equal pixels at 96 DPI),
- * the title bar included and the invisible resize borders left out. A window a background
- * process opens can land behind the foreground app, so the largest is also put above all
- * others without taking the focus. `covered` lists windows still above it, `foreground`
- * the window that has the focus.
+ * the title bar included and the invisible resize borders left out. The largest is brought
+ * to the front and asked for the focus; `foreground` says whether its app has it, and
+ * `covered` lists the parts other processes' visible windows still hide, such as the
+ * taskbar over a full-screen window that does not have the focus.
  */
 export async function windowsOf(pid) {
   const list = ask('windows', pid).filter((w) => w.w > 0 && w.h > 0 && w.cls !== 'PseudoConsoleWindow').sort((a, b) => b.w * b.h - a.w * a.h);
   if (list[0]) {
     const top = ask('top', list[0].id);
-    list[0].covered = top.above.filter((w) => !HARMLESS.has(w.cls)).map((w) => ({ title: w.title, pid: w.pid, cls: w.cls }));
-    list[0].foreground = top.foreground?.pid === pid ? 'the benchmark window' : top.foreground?.title ?? null;
+    list[0].covered = top.covered.map(({ owner, cls, x, y, w, h }) => ({ owner: `${owner} (${cls})`, x, y, w, h }));
+    list[0].foreground = top.foreground;
   }
   for (const w of list) seen.set(w.id, w);
   return list.map(({ id, x, y, w, h, covered, foreground }) => ({ id, x, y, w, h, ...(covered && { covered, foreground }) }));
@@ -241,12 +241,32 @@ export function processes() {
       ppid: p.ppid,
       cpuS: p.cpu100ns / 1e7,
       rssMB: p.privateWs / 2 ** 20,
-      // Without `.exe`, as the core and `pause` in local/bench.json name processes.
-      name: p.name.replace(/\.exe$/i, ''),
+      name: p.name,
       command: p.cmd ?? '',
     });
   }
   return out;
+}
+
+/** Each pid's start time (100 ns since 1601) and whether every thread of it is suspended, or null. */
+export function identify(pids) {
+  const now = new Map(ask('procs').procs.map((p) => [p.pid, p]));
+  return Object.fromEntries(pids.map((pid) => {
+    const p = now.get(pid);
+    return [pid, p ? { start: p.start, stopped: p.stopped } : null];
+  }));
+}
+
+/**
+ * The app under the terminal: the process in its tree whose executable is command[0]'s file
+ * and whose command line names the record file (command[2]). Windows Terminal runs it under
+ * OpenConsole, with the command line as the profile gave it.
+ */
+export function appPid(procs, terminalPid, command) {
+  const tree = [terminalPid];
+  for (let i = 0; i < tree.length; i++) for (const [pid, p] of procs) if (p.ppid === tree[i] && !tree.includes(pid)) tree.push(pid);
+  const exe = basename(command[0]).toLowerCase();
+  return tree.find((pid) => procs.get(pid)?.name.toLowerCase() === exe && procs.get(pid).command.includes(command[2])) ?? null;
 }
 
 /** Suspends every thread of `pid`, as the `pause` list asks; resume() undoes it. */
@@ -268,7 +288,7 @@ export function observerPids() {
 }
 
 export function compositorPids(procs) {
-  return [...procs].filter(([, p]) => p.name === 'dwm').map(([pid]) => pid);
+  return [...procs].filter(([, p]) => p.name.toLowerCase() === 'dwm.exe').map(([pid]) => pid);
 }
 
 /** Windows has no load average: load1 is null, and startLoad measures the span. */
