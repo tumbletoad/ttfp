@@ -247,30 +247,36 @@ export class Timing {
         const t = new BigInt64Array(buf.getMappedRange(0, 8 * n));
         let total = 0;
         let valid = 0;
-        const each: number[] | undefined = tagged ? [] : undefined;
-        const count = this.method ? spans.length : n / 2;
+        const staged = this.method !== undefined;
+        const each: number[] | undefined = tagged || staged ? [] : undefined;
+        const count = staged ? spans.length : n / 2;
         for (let i = 0; i < count; i++) {
-          const s = this.method ? spans[i] : undefined;
+          const s = staged ? spans[i] : undefined;
           let ms = s ? (s.begin < 0 ? NaN : Number(t[s.end] - t[s.begin]) / 1e6) : Number(t[2 * i + 1] - t[2 * i]) / 1e6;
           if (ms < 0 || ms > 1000) ms = NaN;
           each?.push(ms);
           if (Number.isNaN(ms)) continue;
           total += ms;
           valid++;
-          const l = s ? s.name : this.labels[slot][i];
-          this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
+          if (!staged) {
+            const l = this.labels[slot][i];
+            this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
+          }
         }
         if (tagged && this.gcd !== 1n) {
           for (let i = 0; i < n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
         }
         buf.unmap();
         this.busy[slot] = false;
-        // A frame whose every pass was thrown out was not timed at all.
-        if (valid > 0) {
+        // Without `profile` a frame counts with the passes that were read, as it always has;
+        // with it, only when every stretch was, so the meter and the governor see whole frames.
+        const counted = staged ? count > 0 && valid === count : valid > 0;
+        if (staged && counted) spans.forEach((s, i) => this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + (each as number[])[i]));
+        if (counted) {
           this.frames.push(total);
           this.framesInWindow++;
         }
-        if (each) this.onFrame?.(tag, valid > 0 ? total : NaN, stretches, each);
+        if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, stretches, each as number[]);
       }, () => {
         this.busy[slot] = false;
         if (tagged) this.onFrame?.(tag, NaN, stretches, stretches.map(() => NaN));

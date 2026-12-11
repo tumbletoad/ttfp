@@ -64,18 +64,24 @@ async function record(query) {
   }
 }
 
-/** For each number of steps, the timed frames and each pass's GPU ms per frame: whole, or the sum of its stages. */
+/**
+ * For each number of steps a drawn frame had: the frames drawn, the fully timed ones, each
+ * pass's GPU ms per timed frame (whole, or the sum of its stages), and the frame's whole
+ * GPU ms per timed frame, the work of changes (`event/`) included.
+ */
 function perPass(r) {
   const out = {};
+  for (const f of r.frames) if (f.drawn) (out[f.steps] ??= { drawn: 0, frames: 0, ms: {}, allMs: 0 }).drawn++;
   for (const g of r.gpu.bySteps) {
-    const ms = {};
+    const o = (out[g.steps] ??= { drawn: 0, frames: 0, ms: {}, allMs: 0 });
+    o.frames = g.frames;
     for (const [name, total] of Object.entries(g.ms)) {
+      o.allMs += total / g.frames;
       const pass = name.split('/')[0];
-      // The work of a change is in no pass of the step or the frame.
+      // The work of a change is in no pass of the step or the frame, and only the profiled side times it.
       if (pass === 'event') continue;
-      ms[pass] = (ms[pass] ?? 0) + total / g.frames;
+      o.ms[pass] = (o.ms[pass] ?? 0) + total / g.frames;
     }
-    out[g.steps] = { frames: g.frames, ms };
   }
   return out;
 }
@@ -113,11 +119,14 @@ const methodOf = (pass) => {
 };
 const range = (xs) => ({ median: r4(median(xs)), min: r4(Math.min(...xs)), max: r4(Math.max(...xs)) });
 const gpu = allSteps.map((steps) => {
-  const framesOf = (ps) => ps.map((p) => p[steps]?.frames ?? 0);
+  const of = (ps, k) => ps.map((p) => p[steps]?.[k] ?? 0);
   const a = plainPass.map((p) => p[steps]).filter((g) => g && g.frames >= FEWEST);
   const b = profPass.map((p) => p[steps]).filter((g) => g && g.frames >= FEWEST);
-  const group = { steps, frames: { plain: framesOf(plainPass), profiled: framesOf(profPass) } };
-  if (a.length === 0 || b.length === 0) return { ...group, matched: false, why: `no run ${a.length ? 'under profile' : 'without it'} has ${FEWEST} timed frames of ${steps} steps` };
+  const group = { steps, drawn: { plain: of(plainPass, 'drawn'), profiled: of(profPass, 'drawn') }, frames: { plain: of(plainPass, 'frames'), profiled: of(profPass, 'frames') } };
+  if (a.length === 0 || b.length === 0) {
+    const sides = [a.length ? '' : 'without profile', b.length ? '' : 'under profile'].filter(Boolean).join(' or ');
+    return { ...group, matched: false, why: `no run ${sides} has ${FEWEST} fully timed frames of ${steps} steps` };
+  }
   const passes = Object.keys(a[0].ms).map((pass) => {
     const pa = a.map((g) => g.ms[pass] ?? NaN);
     const pb = b.map((g) => g.ms[pass] ?? NaN);
@@ -125,7 +134,8 @@ const gpu = allSteps.map((steps) => {
     return { pass, method: methodOf(pass), plainMs: range(pa), profiledMs: range(pb), diffMs: r4(diff), diffPct: Math.round((1000 * diff) / median(pa)) / 10 };
   });
   const sum = (g) => Object.values(g.ms).reduce((x, y) => x + y, 0);
-  return { ...group, matched: true, runs: { plain: a.length, profiled: b.length }, frameMs: { plain: range(a.map(sum)), profiled: range(b.map(sum)) }, passes };
+  const frameMs = { plain: range(a.map(sum)), profiled: range(b.map(sum)), profiledAll: range(b.map((g) => g.allMs)) };
+  return { ...group, matched: true, runs: { plain: a.length, profiled: b.length }, frameMs, passes };
 });
 const coverage = (rs) => rs.map((r) => ({ timed: r.gpu.framesTimed, partial: r.gpu.framesPartial, untimed: r.gpu.framesUntimed }));
 const cpu = {};
@@ -164,12 +174,12 @@ const out = opt('out');
 if (out) writeFileSync(out, JSON.stringify({ result, plain, profiled }));
 console.log(JSON.stringify(result, null, 1));
 for (const g of gpu) {
-  console.log(`\n${g.steps} steps a frame, timed frames per run: plain ${g.frames.plain.join(' ')}, profiled ${g.frames.profiled.join(' ')}`);
+  console.log(`\n${g.steps} steps a frame, drawn / fully timed frames per run: plain ${g.drawn.plain.map((d, i) => `${d}/${g.frames.plain[i]}`).join(' ')}, profiled ${g.drawn.profiled.map((d, i) => `${d}/${g.frames.profiled[i]}`).join(' ')}`);
   if (!g.matched) {
     console.log(`not compared: ${g.why}`);
     continue;
   }
-  console.log(`frame: plain ${g.frameMs.plain.median} ms, profiled ${g.frameMs.profiled.median} ms`);
+  console.log(`frame, the passes both share: plain ${g.frameMs.plain.median} ms, profiled ${g.frameMs.profiled.median} ms; profiled with the work of changes: ${g.frameMs.profiledAll.median} ms`);
   console.log('| pass | method | plain median [min–max] ms | profiled median [min–max] ms | diff |');
   console.log('|---|---|---|---|---|');
   for (const p of g.passes) {
