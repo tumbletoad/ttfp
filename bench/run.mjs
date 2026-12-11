@@ -563,7 +563,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
       load1: env.load1,
       powerMode: env.powerMode,
       thermal,
-      throttled: thermal.some((t) => t !== 'Nominal'),
+      throttled: throttledOf(thermal),
       ...(power.clusters && { cpuClusters: power.clusters }),
       cores: cpus().length,
       otherCores: round(otherCores, 2),
@@ -578,6 +578,9 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
 }
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+
+/** Whether the machine throttled in the span, or null when the adapter read no thermal state. */
+export const throttledOf = (thermal) => (thermal.length ? thermal.some((t) => t !== 'Nominal') : null);
 
 /** How far a counter read may stand from the CPU snapshot at its end of the span. */
 const COUNTER_SKEW_MS = 50;

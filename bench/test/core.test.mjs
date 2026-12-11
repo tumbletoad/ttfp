@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { terminalApp, webApp } from '../lib/app.mjs';
 import { freshEstimate } from '../lib/match.mjs';
 import { cadence, spread } from '../lib/stats.mjs';
-import { countersOf, fillsDisplay, groups, measure, screenOf } from '../run.mjs';
+import { countersOf, fillsDisplay, groups, measure, screenOf, throttledOf } from '../run.mjs';
 import { folderPlan } from '../matrix.mjs';
 import { configFile } from '../lib/config.mjs';
 import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
@@ -483,6 +483,14 @@ test('tables keep workloads and thermal states apart, and count runs that failed
   assert.equal(rows.length, 2);
   assert.equal(rows[0].invalid, 1);
   assert.deepEqual(rows.map((r) => r.numbers['app.fps'].median), [60, 50]);
+  // A run whose adapter read no thermal state is neither nominal nor throttled.
+  const unknown = summarize([rec(), rec({ env: { throttled: null }, app: { fps: 40 } })]);
+  assert.equal(unknown.length, 2);
+  assert.deepEqual(unknown.map((r) => r.numbers['app.fps'].median), [60, 40]);
+  assert.match(unknown[1].cell, /unknown/);
+  assert.equal(throttledOf([]), null);
+  assert.equal(throttledOf(['Nominal']), false);
+  assert.equal(throttledOf(['Nominal', 'Moderate']), true);
 });
 
 test('the portable lock is written whole, taken from a dead holder, and waited for from a live one', async () => {
