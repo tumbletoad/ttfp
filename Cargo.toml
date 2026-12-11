@@ -33,3 +33,13 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[features]
+# Per-stage timers in the run loop, written into a `--record` file. Off in the shipped binary.
+profile = []
+
+# The release build with symbols, for sampling profilers: `cargo build --profile profiling`.
+[profile.profiling]
+inherits = "release"
+strip = false
+debug = "line-tables-only"

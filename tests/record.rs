@@ -71,6 +71,20 @@ fn a_recorded_run_sends_what_a_normal_run_sends() {
     ] {
         assert!(record.contains(field), "{field} in {record}");
     }
+    let profiled = record.contains("\"profile\":{\"frames\":40,");
+    assert_eq!(profiled, cfg!(feature = "profile"), "{record}");
+    if profiled {
+        // Each frame takes two steps, and each step solves the front once and every
+        // side slice once, however many slices it has.
+        for name in ["step.front", "front.advect", "front.pressure", "step.sides"] {
+            assert_eq!(stage(&record, name), (40, 80), "{name}");
+        }
+        let (frames, sides) = stage(&record, "side.burn");
+        assert!(frames == 40 && sides >= 80, "{sides} side calls");
+        for name in ["side.advect", "side.pressure"] {
+            assert_eq!(stage(&record, name), (40, sides), "{name}");
+        }
+    }
     let steps = record.split("\"steps\":[").nth(1).unwrap();
     let steps = steps.split(']').next().unwrap();
     assert_eq!(steps, vec!["2"; 40].join(","), "two steps a frame at 30");
@@ -82,4 +96,17 @@ fn a_recorded_run_sends_what_a_normal_run_sends() {
         "{bytes} of {}",
         normal.len()
     );
+}
+
+/// The frames a stage of `record` ran in, and its calls.
+fn stage(record: &str, name: &str) -> (u64, u64) {
+    let row = record
+        .split(&format!("{{\"stage\":\"{name}\","))
+        .nth(1)
+        .unwrap_or_else(|| panic!("no {name} in {record}"));
+    let field = |key: &str| -> u64 {
+        let value = row.split(&format!("\"{key}\":")).nth(1).unwrap();
+        value.split(',').next().unwrap().parse().unwrap()
+    };
+    (field("frames"), field("calls"))
 }

@@ -78,6 +78,14 @@ pub struct Record {
     rates: Vec<Rate>,
     bytes: Vec<usize>,
     sizes: Vec<Size>,
+    /// Per frame, the time and calls of each stage since the frame before. Its room is
+    /// reserved for the frames a bounded run asks for, so only a run without
+    /// `--seconds` or `--frames`, or one that outruns the room, allocates as it records.
+    #[cfg(feature = "profile")]
+    stages: Vec<[ttfp::profile::Tally; ttfp::profile::COUNT]>,
+    /// Whether the record also holds each stage's time in every frame.
+    #[cfg(feature = "profile")]
+    trace: bool,
 }
 
 impl Record {
@@ -98,6 +106,10 @@ impl Record {
             rates: Vec::with_capacity(frames),
             bytes: Vec::with_capacity(frames),
             sizes: Vec::new(),
+            #[cfg(feature = "profile")]
+            stages: Vec::with_capacity(frames),
+            #[cfg(feature = "profile")]
+            trace: std::env::var_os("TTFP_TRACE").is_some(),
         }
     }
 
@@ -120,6 +132,8 @@ impl Record {
         self.busy.push(shown.done - shown.woke);
         self.rates.push(shown.rate);
         self.bytes.push(shown.bytes);
+        #[cfg(feature = "profile")]
+        self.stages.push(ttfp::profile::take());
     }
 
     /// The record as JSON, once the run has ended as `ended` says, with `controls` as they
@@ -254,8 +268,171 @@ impl Record {
             .iter()
             .map(|(key, value)| format!("\"{key}\":{value}"))
             .collect();
+        #[cfg(feature = "profile")]
+        let lines = {
+            let gaps: Vec<Duration> = self.done.windows(2).map(|w| w[1] - w[0]).collect();
+            let profile = profile(&self.stages, &gaps, self.trace);
+            let mut lines = lines;
+            lines.push(format!("\"profile\":{profile}"));
+            lines
+        };
         format!("{{\n{}\n}}\n", lines.join(",\n"))
     }
+}
+
+/// One stage over the frames of a run, times in milliseconds.
+#[cfg(feature = "profile")]
+#[derive(Debug, PartialEq)]
+pub struct Row {
+    /// The frames it ran in, and those it did not.
+    pub frames: usize,
+    pub idle: usize,
+    pub calls: u64,
+    /// Its time per frame, over every frame, so a stage's children add up to it.
+    pub mean: f64,
+    /// Nearest-rank percentiles and the most of its time in a frame, over the frames it
+    /// ran in.
+    pub p50: f64,
+    pub p95: f64,
+    pub p99: f64,
+    pub max: f64,
+    /// Its time in the frames with an interval before them, over those intervals.
+    pub share: f64,
+}
+
+/// Each stage's [`Row`], from the tallies of each frame and the intervals between the
+/// ends of the frames: `intervals[i]` ends frame `i + 1`, and the first frame has none.
+#[cfg(feature = "profile")]
+pub fn rows(
+    stages: &[[ttfp::profile::Tally; ttfp::profile::COUNT]],
+    intervals: &[Duration],
+) -> Vec<Row> {
+    let wall: f64 = intervals.iter().map(|d| bench::ms(*d)).sum();
+    let paced = stages.get(1..).unwrap_or_default();
+    (0..ttfp::profile::COUNT)
+        .map(|i| {
+            let ran: Vec<f64> = stages
+                .iter()
+                .filter(|f| f[i].calls > 0)
+                .map(|f| nanos_ms(f[i].nanos))
+                .collect();
+            let all: u64 = stages.iter().map(|f| f[i].nanos).sum();
+            let ran = bench::sorted(ran);
+            let p = |q| bench::percentile(&ran, q);
+            Row {
+                frames: ran.len(),
+                idle: stages.len() - ran.len(),
+                calls: stages.iter().map(|f| f[i].calls).sum(),
+                mean: nanos_ms(all) / stages.len() as f64,
+                p50: p(0.5),
+                p95: p(0.95),
+                p99: p(0.99),
+                max: p(1.0),
+                share: paced.iter().map(|f| nanos_ms(f[i].nanos)).sum::<f64>() / wall,
+            }
+        })
+        .collect()
+}
+
+#[cfg(feature = "profile")]
+fn nanos_ms(nanos: u64) -> f64 {
+    nanos as f64 / 1e6
+}
+
+/// A time in milliseconds or a ratio, as a JSON number to the nanosecond, or null.
+#[cfg(feature = "profile")]
+fn fine(v: f64) -> String {
+    match v.is_finite() {
+        true => format!("{v:.6}"),
+        false => "null".into(),
+    }
+}
+
+/// The stages of a run as JSON: each stage's [`Row`], how the stages under each span add
+/// up to it, and, with `trace`, each stage's nanoseconds in every frame beside the
+/// intervals. The frame is the span of the stages with no parent, over the intervals.
+#[cfg(feature = "profile")]
+pub fn profile(
+    stages: &[[ttfp::profile::Tally; ttfp::profile::COUNT]],
+    intervals: &[Duration],
+    trace: bool,
+) -> String {
+    use ttfp::profile::STAGES;
+    let rows = rows(stages, intervals);
+    let wall: f64 = intervals.iter().map(|d| bench::ms(*d)).sum();
+    let paced = stages.get(1..).unwrap_or_default();
+    let total = |i: usize, frames: &[[ttfp::profile::Tally; ttfp::profile::COUNT]]| {
+        nanos_ms(frames.iter().map(|f| f[i].nanos).sum())
+    };
+    let parent = |i: usize| STAGES[i].1.map(|p| p as usize);
+    let list = |items: Vec<String>| format!("[{}]", items.join(","));
+    let lines = rows.iter().zip(STAGES).map(|(r, (name, up))| {
+        format!(
+            "{{\"stage\":{},\"parent\":{},\"frames\":{},\"idle\":{},\"calls\":{},\"mean_ms\":{},\"p50_ms\":{},\"p95_ms\":{},\"p99_ms\":{},\"max_ms\":{},\"share\":{}}}",
+            text(name),
+            up.map_or("null".into(), |p| text(STAGES[p as usize].0)),
+            r.frames,
+            r.idle,
+            r.calls,
+            fine(r.mean),
+            fine(r.p50),
+            fine(r.p95),
+            fine(r.p99),
+            fine(r.max),
+            fine(r.share),
+        )
+    });
+    // The frame encloses the stages with no parent, over the frames with an interval.
+    let parents = std::iter::once(None).chain(
+        (0..STAGES.len())
+            .filter(|&i| (0..STAGES.len()).any(|c| parent(c) == Some(i)))
+            .map(Some),
+    );
+    let spans = parents.map(|span| {
+        let (name, frames, time) = match span {
+            None => ("frame", paced, wall),
+            Some(i) => (STAGES[i].0, stages, total(i, stages)),
+        };
+        let children: f64 = (0..STAGES.len())
+            .filter(|&c| parent(c) == span)
+            .map(|c| total(c, frames))
+            .sum();
+        format!(
+            "{{\"span\":{},\"span_ms\":{},\"children_ms\":{},\"untimed\":{}}}",
+            text(name),
+            fine(time),
+            fine(children),
+            fine((time - children) / time),
+        )
+    });
+    let trace = match trace {
+        true => {
+            let gaps = std::iter::once("null".to_string())
+                .chain(intervals.iter().map(|d| d.as_nanos().to_string()));
+            let lists = STAGES.iter().enumerate().map(|(i, (name, _))| {
+                let times = stages.iter().map(|f| f[i].nanos.to_string()).collect();
+                format!("{}:{}", text(name), list(times))
+            });
+            let lists =
+                std::iter::once(format!("\"interval_ns\":{}", list(gaps.collect()))).chain(lists);
+            format!("{{{}}}", lists.collect::<Vec<_>>().join(","))
+        }
+        false => "null".into(),
+    };
+    object(&[
+        ("frames", stages.len().to_string()),
+        // One frame has no interval, so no wall time to share.
+        (
+            "wall_ms",
+            match intervals.is_empty() {
+                true => "null".into(),
+                false => fine(wall),
+            },
+        ),
+        ("stages", list(lines.collect())),
+        ("spans", list(spans.collect())),
+        ("trace", trace),
+    ])
 }
 
 fn object(fields: &[(&str, String)]) -> String {
@@ -314,6 +491,70 @@ mod tests {
     use super::*;
     use crate::args;
     use crate::settings::Settings;
+
+    /// Four frames of a stage at 1 to 4 ms, two calls each, and a fifth without it,
+    /// with 10 ms between the ends of the frames.
+    #[cfg(feature = "profile")]
+    fn tallied() -> Vec<[ttfp::profile::Tally; ttfp::profile::COUNT]> {
+        use ttfp::profile::{COUNT, Stage, Tally};
+        let mut stages = vec![[Tally::default(); COUNT]; 5];
+        for (frame, ms) in stages.iter_mut().zip(1..=4) {
+            frame[Stage::Emit as usize] = Tally {
+                nanos: ms * 1_000_000,
+                calls: 2,
+            };
+        }
+        stages
+    }
+
+    /// The statistics of a stage: its mean over every frame, nearest-rank percentiles and
+    /// the most over the frames it ran in, and its share of the intervals, which the
+    /// first frame has none of.
+    #[cfg(feature = "profile")]
+    #[test]
+    fn the_stage_statistics_follow_the_tallies() {
+        let rows = rows(&tallied(), &at(&[10, 10, 10, 10]));
+        let emit = &rows[ttfp::profile::Stage::Emit as usize];
+        assert_eq!(
+            *emit,
+            Row {
+                frames: 4,
+                idle: 1,
+                calls: 8,
+                mean: 2.0,
+                p50: 2.0,
+                p95: 4.0,
+                p99: 4.0,
+                max: 4.0,
+                share: (2.0 + 3.0 + 4.0) / 40.0,
+            }
+        );
+        let wait = &rows[ttfp::profile::Stage::Wait as usize];
+        assert_eq!((wait.frames, wait.idle, wait.mean), (0, 5, 0.0));
+        assert!(wait.p50.is_nan() && wait.max.is_nan());
+    }
+
+    /// The trace holds each stage's nanoseconds in every frame, the first frame's too,
+    /// in line with the intervals, of which the first frame has none.
+    #[cfg(feature = "profile")]
+    #[test]
+    fn the_trace_lines_up_with_the_frames() {
+        let json = profile(&tallied(), &at(&[10, 10, 10, 10]), true);
+        let interval = "\"interval_ns\":[null,10000000,10000000,10000000,10000000]";
+        assert!(json.contains(interval), "{json}");
+        let emit = "\"render.emit\":[1000000,2000000,3000000,4000000,0]";
+        assert!(json.contains(emit), "{json}");
+        let one = profile(&tallied()[..1], &[], true);
+        assert!(one.contains("\"frames\":1,\"wall_ms\":null,"), "{one}");
+        assert!(one.contains("\"interval_ns\":[null],"), "{one}");
+        assert!(one.contains("\"render.emit\":[1000000]"), "{one}");
+        let emit = one.split("{\"stage\":\"render.emit\"").nth(1).unwrap();
+        assert!(emit.contains("\"mean_ms\":1.000000,"), "{emit}");
+        assert!(
+            emit.split('}').next().unwrap().ends_with("\"share\":null"),
+            "{emit}"
+        );
+    }
 
     fn at(ms: &[u64]) -> Vec<Duration> {
         ms.iter().map(|&ms| Duration::from_millis(ms)).collect()

@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use ttfp::fire::{Fire, OPENING, STEPS_PER_SECOND};
 use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
+use ttfp::profile::{Stage, span};
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use crate::controls;
@@ -127,6 +128,7 @@ impl Screen {
         let Some(terminal) = &mut self.terminal else {
             return Ok(self.cells);
         };
+        let _t = span(Stage::Size);
         let cells = terminal.size()?;
         if cells != self.cells {
             self.cells = cells;
@@ -172,6 +174,7 @@ impl Screen {
         let Some(terminal) = &mut self.terminal else {
             return Ok(None);
         };
+        let _t = span(Stage::Write);
         terminal.write(bytes)?;
         Ok(Some(Instant::now()))
     }
@@ -191,6 +194,9 @@ struct Run {
     pixels: Option<(usize, usize)>,
     grid: (usize, usize),
     resized: bool,
+    /// Per measured frame, the time and calls of each stage since the frame before.
+    #[cfg(feature = "profile")]
+    stages: Vec<[ttfp::profile::Tally; ttfp::profile::COUNT]>,
 }
 
 struct Sample {
@@ -229,6 +235,8 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
     let mut bytes = Vec::new();
     let mut keys = Vec::new();
     let mut frames = Vec::with_capacity(profile.frames);
+    #[cfg(feature = "profile")]
+    let mut stages = Vec::with_capacity(profile.frames);
     let mut resized = false;
     let mut before = None;
     let mut began = (Instant::now(), Cpu::now());
@@ -239,24 +247,40 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
             began = (Instant::now(), Cpu::now());
         }
         let due = pace.as_ref().map_or_else(Instant::now, Pace::due);
+        let waiting = span(Stage::Wait);
         if !screen.wait(due, &mut keys)? {
             return Ok(None);
         }
+        drop(waiting);
         // The size is read before the timed stages: a console call that measures the
         // console, not the fire.
         let (columns, rows) = screen.size()?;
+        let burning = span(Stage::Burn);
         let was = (frame.cells(), frame.glyphs());
+        let timer = span(Stage::Resize);
         frame.resize(columns, rows, glyphs(screen));
+        drop(timer);
         resized |= n >= WARM_FRAMES && (frame.cells(), frame.glyphs()) != was;
+        let timer = span(Stage::LayOut);
         fire.lay_out(&frame);
+        drop(timer);
         let start = Instant::now();
+        let timer = span(Stage::Steps);
         fire.steps(STEPS, params);
+        drop(timer);
         let stepped = Instant::now();
+        let timer = span(Stage::Render);
         fire.render(&mut frame);
+        drop(timer);
+        drop(burning);
+        let timer = span(Stage::Meter);
         meter.draw(options.meter, stepped, &mut frame);
+        drop(timer);
         let rendered = Instant::now();
         bytes.clear();
+        let timer = span(Stage::Encode);
         encoder.encode(&frame, None, &mut bytes);
+        drop(timer);
         let encoded = Instant::now();
         let sent = screen.write(&bytes)?;
         meter.sent(start);
@@ -271,7 +295,17 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
             });
         }
         if let Some(pace) = &mut pace {
+            let timer = span(Stage::Pace);
             pace.sent(stepped - start, Instant::now(), true);
+            drop(timer);
+        }
+        // The warm-up's tallies are dropped, so the first measured frame's are its own.
+        #[cfg(feature = "profile")]
+        {
+            let tallies = ttfp::profile::take();
+            if n >= WARM_FRAMES {
+                stages.push(tallies);
+            }
         }
     }
     Ok(Some(Run {
@@ -285,6 +319,8 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
         pixels: screen.pixels,
         grid: fire.grid(),
         resized,
+        #[cfg(feature = "profile")]
+        stages,
     }))
 }
 
@@ -582,7 +618,75 @@ fn report(options: &Options, runs: &[Run]) -> String {
     for (run, s) in runs.iter().zip(&stats) {
         lines.push(json(options, &setup, run, s));
     }
+    #[cfg(feature = "profile")]
+    for run in runs {
+        lines.extend(stage_table(run));
+    }
     lines.join("\n") + "\n"
+}
+
+/// A run's stages: a table, then one line of JSON with the record's statistics, and
+/// each stage's time in every frame if `TTFP_TRACE` is set. The intervals run between
+/// the ends of the writes, or of the encodes headless.
+#[cfg(feature = "profile")]
+fn stage_table(run: &Run) -> Vec<String> {
+    use crate::record;
+    use ttfp::profile::STAGES;
+    let ends: Vec<Instant> = run
+        .frames
+        .iter()
+        .map(|f| f.sent.unwrap_or(f.encoded))
+        .collect();
+    let gaps: Vec<Duration> = ends.windows(2).map(|w| w[1] - w[0]).collect();
+    let depth = |mut i: usize| {
+        let mut depth = 0;
+        while let Some(up) = STAGES[i].1 {
+            (i, depth) = (up as usize, depth + 1);
+        }
+        depth
+    };
+    let mut lines = vec![
+        String::new(),
+        format!(
+            "{:<36}{:>7}{:>7}{:>9}{:>9}{:>9}{:>9}{:>9}{:>8}",
+            format!("stages of {}, ms per frame", name(run)),
+            "frames",
+            "calls",
+            "mean",
+            "p50",
+            "p95",
+            "p99",
+            "max",
+            "share"
+        ),
+    ];
+    // A stage that never ran has no percentiles.
+    let ms = |v: f64| match v.is_finite() {
+        true => format!("{v:.3}"),
+        false => "-".into(),
+    };
+    for (i, row) in record::rows(&run.stages, &gaps).iter().enumerate() {
+        let label = format!("{}{}", "  ".repeat(depth(i)), STAGES[i].0);
+        lines.push(format!(
+            "{label:<36}{:>7}{:>7}{:>9}{:>9}{:>9}{:>9}{:>9}{:>7.2}%",
+            row.frames,
+            row.calls,
+            ms(row.mean),
+            ms(row.p50),
+            ms(row.p95),
+            ms(row.p99),
+            ms(row.max),
+            100.0 * row.share
+        ));
+    }
+    let trace = std::env::var_os("TTFP_TRACE").is_some();
+    lines.push(String::new());
+    lines.push(format!(
+        "{{\"run\":{},\"profile\":{}}}",
+        text(&name(run)),
+        record::profile(&run.stages, &gaps, trace)
+    ));
+    lines
 }
 
 fn name(run: &Run) -> String {
@@ -843,6 +947,8 @@ mod tests {
             pixels: None,
             grid: (1, 1),
             resized: false,
+            #[cfg(feature = "profile")]
+            stages: Vec::new(),
         };
         stats(&run).sends.unwrap()
     }
@@ -916,8 +1022,22 @@ mod tests {
         let report = run(&options).unwrap().unwrap();
         assert!(report.contains("glyphs    sextant\n"), "{report}");
         assert!(report.contains("frame 80x36 px"), "{report}");
-        let lines: Vec<&str> = report.lines().filter(|l| l.starts_with('{')).collect();
+        let lines: Vec<&str> = report
+            .lines()
+            .filter(|l| l.starts_with("{\"profile\":"))
+            .collect();
         assert_eq!(lines.len(), 2, "{report}");
+        // A timed build also gives each run's stages, over every measured frame.
+        let staged = report.lines().filter(|l| l.starts_with("{\"run\":"));
+        for (line, run) in staged.zip(["cap30", "uncapped"]) {
+            let head = format!("{{\"run\":\"{run}\",\"profile\":{{\"frames\":20,");
+            assert!(line.starts_with(&head), "{line}");
+        }
+        let staged = report
+            .lines()
+            .filter(|l| l.starts_with("{\"run\":"))
+            .count();
+        assert_eq!(staged, if cfg!(feature = "profile") { 2 } else { 0 });
         assert!(lines[0].contains("\"run\":\"cap30\""), "{}", lines[0]);
         assert!(lines[1].contains("\"run\":\"uncapped\""), "{}", lines[1]);
         for line in &lines {
