@@ -1,6 +1,6 @@
 // Turns what the apps' passive recorders wrote (PLAN D1a) into the record's `app` part.
 
-import { cadence, mean, median, round, spread } from './stats.mjs';
+import { cadence, mean, round, spread } from './stats.mjs';
 
 /**
  * `ttfp --record` output (schema ttfp-record-1), cut to the wall-clock span [from, to].
@@ -38,6 +38,7 @@ export function terminalApp(rec, from, to) {
   const spanS = (to - from) / 1000;
   return {
     app: {
+      recorder: rec.schema,
       frames: idx.length,
       fps: round(idx.length / spanS, 2),
       frameMs: spread(intervals),
@@ -57,6 +58,8 @@ export function terminalApp(rec, from, to) {
     glyphs: sizes[0]?.glyphs ?? null,
     tiers: inSpan,
     firstFrameAt: at[0] ?? null,
+    // The stretch of [from, to] the record covers.
+    span: at.length ? { from: Math.max(from, at[0]), to: Math.min(to, at.at(-1)) } : null,
     times: at,
     start: rec.start,
     problems,
@@ -64,27 +67,29 @@ export function terminalApp(rec, from, to) {
 }
 
 /**
- * What `window.ttfp.record(seconds)` returned (web/src/record.ts, schema 1), with the page's
- * `performance.timeOrigin`. `asked` is {viewport: [w, h] device pixels, solver: '2d' | '3d'}:
- * a record at another size at any moment, or from another solver, is a problem.
- * Late and dropped frames are counted against the cap from the display frames the page saw.
+ * What `window.ttfp.record(seconds)` returned (web/src/record.ts, schema 2), with the page's
+ * `performance.timeOrigin`. `asked` is {viewport: [w, h] device pixels, solver: '2d' | '3d',
+ * hz}: `hz` is the display's refresh rate as the adapter measured it, so the page's own
+ * callbacks never set the cadence it is judged by. A record at another size at any moment,
+ * or from another solver, is a problem.
  * Returns {app, gpuMs, solver, volume, viewport, canvas, span: {from, to}, times, settings, problems}.
  */
 export function webApp(rec, timeOrigin, asked) {
   const problems = [];
-  if (!rec || rec.schema !== 1 || !Array.isArray(rec.frames) || !rec.start || !rec.end) {
+  if (rec?.schema === 1) return { app: null, problems: ['the page\'s record is schema 1, whose GPU time is a sum of passes; the harness reads schema 2 (merge main)'] };
+  if (!rec || rec.schema !== 2 || !Array.isArray(rec.frames) || !rec.start || !rec.end || !rec.gpu) {
     return { app: null, problems: [`the page's record is malformed (schema ${rec?.schema})`] };
   }
   const frames = rec.frames;
   const drawn = frames.filter((f) => f.drawn);
   const intervals = drawn.slice(1).map((f, i) => f.t - drawn[i].t);
-  // The display's rate as the page's callbacks came, and the rate the cap aims for.
-  const rafMs = median(frames.slice(1).map((f, i) => f.t - frames[i].t));
-  const rafHz = rafMs ? 1000 / rafMs : null;
-  const target = rec.start.fps === '60' ? 60 : rafHz;
+  // The page's callbacks are reported, not trusted for the cadence.
+  const target = rec.start.fps === '60' ? 60 : asked.hz;
   const spanMs = rec.seconds * 1000;
-  const missed = rafHz && drawn.length ? cadence(drawn.map((f) => f.t), rafHz, target, 0, spanMs) : { late: null, dropped: null };
-  const gpu = drawn.map((f) => f.gpuMs).filter((x) => x !== null);
+  const missed = drawn.length || frames.length ? cadence(drawn.map((f) => f.t), asked.hz, target, 0, spanMs) : { late: null, dropped: null };
+  const finite = (xs) => xs.filter((x) => typeof x === 'number' && Number.isFinite(x));
+  const union = finite(drawn.map((f) => f.gpuMs));
+  const sum = finite(drawn.map((f) => f.gpuSumMs));
   const levels = rec.events.filter((e) => e.kind === 'level');
   const states = [rec.start, ...rec.events.filter((e) => e.kind === 'state'), rec.end];
   // The 2D build's record names no solver.
@@ -100,8 +105,10 @@ export function webApp(rec, timeOrigin, asked) {
     if (wrong.length) problems.push(`the page was ${wrong.join(', ')} device pixels during the span, not ${asked.viewport.join('x')}`);
   }
   const from = timeOrigin + rec.startedAt;
+  const g = rec.gpu;
   return {
     app: {
+      recorder: 'web-record-2',
       frames: drawn.length,
       fps: round(drawn.length / rec.seconds, 2),
       frameMs: spread(intervals),
@@ -109,25 +116,32 @@ export function webApp(rec, timeOrigin, asked) {
       errors: rec.errors.length,
       work: {
         rafs: frames.length,
-        rafHz: round(rafHz, 2),
+        rafHz: round(frames.length / rec.seconds, 2),
         skipped: frames.length - drawn.length,
         stepsMean: round(mean(drawn.map((f) => f.steps)), 3),
-        cpuMs: spread(drawn.map((f) => f.cpuMs).filter((x) => x !== null)),
+        cpuMs: spread(finite(drawn.map((f) => f.cpuMs))),
         quality: rec.start.quality,
         level: [rec.start.level, rec.end.level],
         levelChanges: levels.length,
+        levels: [...new Set([rec.start.level, ...levels.map((e) => e.to)])].sort((a, b) => a - b),
         scale: [rec.start.scale, rec.end.scale],
         grid: rec.start.grid,
         slices: rec.start.slices,
         canvas: [rec.start.canvas, rec.end.canvas],
+        solver: solvers.at(-1),
         ...(rec.start.volume !== undefined && { volume: [rec.start.volume, rec.end.volume] }),
         ...(rec.events.some((e) => e.kind === 'rebuild') && { rebuilds: rec.events.filter((e) => e.kind === 'rebuild').length }),
       },
     },
-    gpuMs: gpu.length ? {
-      mean: round(mean(gpu), 3), ...pick(spread(gpu), 'p95', 'p99'),
-      framesTimed: gpu.length, framesPartial: rec.gpu.framesPartial ?? 0,
-      framesUntimed: drawn.length - gpu.length - (rec.gpu.framesPartial ?? 0), quantumNs: rec.gpu.quantumNs,
+    gpuMs: union.length ? {
+      // A frame's GPU time is the union of its passes' spans; the sum counts side-by-side
+      // passes twice, and is kept under its own name.
+      basis: 'union of the frame\'s pass spans (record schema 2)',
+      mean: round(mean(union), 3), ...pick(spread(union), 'p95', 'p99'),
+      sumMean: sum.length ? round(mean(sum), 3) : null,
+      recorder: { sumMs: round(g.frame?.sumMs, 3), unionMs: round(g.frame?.unionMs, 3), overlapMs: round(g.frame?.overlapMs, 3) },
+      framesTimed: union.length, framesPartial: g.framesPartial ?? 0,
+      framesUntimed: drawn.length - union.length - (g.framesPartial ?? 0), quantumNs: g.quantumNs,
     } : null,
     solver: solvers.at(-1),
     volume: rec.start.volume ?? null,

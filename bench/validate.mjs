@@ -13,7 +13,7 @@ import { adapter } from './adapters/index.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { disown, holdSlot, own } from './lib/slot.mjs';
 import { round } from './lib/stats.mjs';
-import { freshAtMost } from './lib/match.mjs';
+import { freshEstimate } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
 import { BLANK, chromeProcesses, launchChrome, navigate, serve, sleep } from './lib/web.mjs';
 
@@ -110,11 +110,15 @@ async function web() {
     const trace = await screen.stop();
     const segments = marks.map((m) => ({ label: m.every ? `every ${m.every} vsync` : 'still', ...m, every: m.every }));
     const out = compare('web', trace, kinds.gpu, segments, draws);
-    // Chrome's own swaps per segment, beside the observer's presents.
-    for (const [i, s] of segments.entries()) {
+    // Chrome's own swaps per segment, beside the observer's presents, and without them when
+    // the observer is unavailable.
+    const swaps = segments.map((s) => {
       const c = chromePresents(presented, { from: s.from + 100, to: s.to });
-      if (out.segments?.[i]) out.segments[i].chromeSwaps = c.presented ?? 0;
-    }
+      const seconds = (s.to - s.from - 100) / 1000;
+      return { segment: s.label, drawn: draws.filter((t) => t >= s.from + 100 && t <= s.to).length, chromeSwaps: c.presented ?? null, chromeSwapsFps: c.presented === undefined ? null : round(c.presented / seconds, 2), ...(c.unavailable && { chromeUnavailable: c.unavailable }) };
+    });
+    if (out.unavailable) return { ...out, chrome: swaps };
+    for (const [i, row] of out.segments.entries()) Object.assign(row, { chromeSwaps: swaps[i].chromeSwaps });
     return out;
   } finally {
     screen?.kill();
@@ -125,7 +129,7 @@ async function web() {
 
 /**
  * Per segment: what the window drew, what the observer saw of it, and the intervals in vsyncs.
- * For the terminal, also the upper bound on fresh frames that run.mjs reports.
+ * For the terminal, also the estimate of fresh frames that run.mjs reports.
  */
 function compare(target, trace, pids, segments, drawn) {
   const all = os.screenFrames(trace, pids, segments[0].from, segments.at(-1).to);
@@ -145,8 +149,8 @@ function compare(target, trace, pids, segments, drawn) {
     };
     const row = { segment: s.label, seconds: round(seconds, 2), drawn: d, drawnFps: round(d / seconds, 2), presents: shown.length, presentsFps: round(shown.length / seconds, 2), vsyncsBetweenPresents: q(shown) };
     if (target === 'terminal') {
-      const bound = freshAtMost(drawn, all.all, vs, from, to);
-      Object.assign(row, { freshAtMost: bound.count, lagMs: bound.lagMs });
+      const est = freshEstimate(drawn, all.all, vs, from, to);
+      Object.assign(row, { freshEstimate: est.count, lagMs: est.lagMs });
     }
     out.segments.push(row);
   }

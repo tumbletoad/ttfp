@@ -21,8 +21,11 @@ export const FUNCTIONS = {
   // (as `--enable-features=Vulkan` on Linux); the core adds the profile, the debugging
   // port, the app window and the flags every machine shares (lib/web.mjs).
   chrome: 'function',
-  // (pid) that process's windows on screen, largest first: [{ id, x, y, w, h }] in points,
-  // the title bar included.
+  // (pid) that process's windows on screen, largest first: [{ id, x, y, w, h, foreground,
+  // covered }] in points, the title bar included. `foreground`: the window's app has the
+  // focus. `covered`: [{ owner, x, y, w, h }], the parts other apps' windows hide. Either
+  // may be left out where the OS cannot tell. Sampled through the span: the run is valid only while the
+  // measured process shows exactly one window of at least 64 points on each side.
   windowsOf: 'function',
   // (windowId, file) writes a PNG of the window.
   screenshot: 'function',
@@ -30,12 +33,21 @@ export const FUNCTIONS = {
   // process's total CPU seconds from the OS's own accounting and name its executable's file
   // name, as local/bench.json's `pause` list names processes.
   processes: 'function',
-  // (pid) pauses a process the machine's `pause` list names, and (pid) resumes it. The slot's
-  // owner calls them around a run, and resumes after a failure or a kill too.
+  // ([pid...]) who each process is now: { pid: { start, stopped } | null }. `start` is the
+  // process's start time as a string, so a pid and its start name one process even after the
+  // pid is reused; `stopped` is true while it is paused. null for a pid that is gone.
+  identify: 'function',
+  // (procs, terminalPid, command) the pid of the app the terminal runs, `command` being what
+  // launchTerminal was given; null if it is not found. Its CPU is the app's (on Windows the
+  // executable is ttfp.exe, so this is the adapter's to say, not a name the core knows).
+  appPid: 'function',
+  // (pid) pauses a process the machine's `pause` list names, and (pid) resumes it. The slot
+  // pauses only processes identify() reports running, and resumes only those it paused that
+  // are still the same process and still stopped.
   pause: 'function',
   resume: 'function',
   // (pid) stops a process the run launched and everything it started, at once. It is called
-  // only for processes the run launched and has not seen end.
+  // only for processes the run launched, has not seen end, and identify() still matches.
   killTree: 'function',
   // (procs) the pids of the window compositor in that map.
   compositorPids: 'function',
@@ -66,7 +78,18 @@ export const FUNCTIONS = {
   screenFrames: 'function',
 };
 
+// What an adapter may export. A missing one leaves its field out of the record, with the reason.
+export const OPTIONAL = {
+  // ([pid...]) each process's own instruction and cycle counts since it started, read
+  // without changing how the run behaves: { source, byPid: { pid: { instructions, cycles } | null } }.
+  // They do not move with the CPU's clock, as CPU share does.
+  counters: 'function',
+};
+
 /** The names an adapter lacks or exports with the wrong type. */
 export function check(adapter) {
-  return Object.entries(FUNCTIONS).filter(([k, type]) => typeof adapter[k] !== type).map(([k]) => k);
+  return [
+    ...Object.entries(FUNCTIONS).filter(([k, type]) => typeof adapter[k] !== type),
+    ...Object.entries(OPTIONAL).filter(([k, type]) => k in adapter && typeof adapter[k] !== type),
+  ].map(([k]) => k);
 }

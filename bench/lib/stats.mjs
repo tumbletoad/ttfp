@@ -43,47 +43,45 @@ export function mode(values) {
 
 /**
  * Frames judged against the cadence the app aims for, counting elapsed target slots
- * cumulatively. `times` are the frames' times (ms) on a display at `hz`; `from` and `to`
- * bound the span, so a frozen start or end counts too.
+ * cumulatively over the whole span. `times` are the frames' times (ms) on a display at `hz`,
+ * the display's own rate; `from` and `to` bound the span, so a frozen start or end counts.
  *
  * Each interval is a whole number of vsyncs, and a display at `hz` shows an app at `fps`
- * below it unevenly by design (60 on 75 Hz shows 1, 1, 1, 2 vsyncs). So the frames' place
- * on the slot grid, in slots since `from`, sits up to one vsync behind their slot: a frame
- * on time lies within that band of the frames before it. A frame further behind is late,
- * and the whole slots it fell behind are dropped; the grid then continues from it, as an
- * app that lost a frame goes on from the next slot. A steady rate below the target falls
- * behind a little every frame and so drops what it never drew.
+ * below it unevenly by design (60 on 75 Hz shows 1, 1, 1, 2 vsyncs), so a frame on time sits
+ * up to one vsync behind its slot. A frame's lag is the slots elapsed since the span began
+ * less the frames shown; the least lag of the span is on time, and every whole slot by which
+ * the lag ever grows past it is a dropped frame. A frame that makes it grow is late. So a
+ * steady rate below the target drops what it never drew, however slowly the deficit builds.
  */
 export function cadence(times, hz, fps, from, to) {
-  // Without a span the first frame anchors the grid.
-  const anchored = from === undefined || from >= times[0];
-  if (anchored) from = times[0];
+  if (!times.length) return { late: 0, dropped: to > from ? Math.floor(((to - from) * Math.min(fps, hz)) / 1000) : 0 };
+  if (from === undefined || from > times[0]) from = times[0];
   if (to === undefined) to = times.at(-1);
-  const target = Math.min(fps, hz);
-  const perVsync = target / hz;
+  const period = 1000 / Math.min(fps, hz);
+  const perVsync = Math.min(fps, hz) / hz;
   const vsync = 1000 / hz;
-  // The band of on-time phases is found from the recent frames, so a slow drift between
-  // the app's clock and the display's moves it along.
-  const window = 2 * Math.ceil(hz / target) + 2;
-  const recent = [0];
-  let late = 0, dropped = 0, vsyncs = 0, behind = 0, prev = from;
-  const place = (t, k) => {
+  // A frozen start: the first frame comes within a slot and a vsync of the span's start.
+  let dropped = Math.max(0, Math.floor((times[0] - from - vsync) / period + 1e-9));
+  let late = dropped ? 1 : 0;
+  // From the first frame on, the lag is the slots elapsed less the frames shown.
+  let vsyncs = 0, prev = times[0], least = 0;
+  const lag = (t, k) => {
     vsyncs += Math.max(0, Math.round((t - prev) / vsync));
     prev = t;
-    const phase = vsyncs * perVsync - k - behind;
-    const floor = Math.min(phase, ...recent);
-    const missed = Math.max(0, Math.floor(phase - floor + 1e-9));
-    behind += missed;
-    recent.push(phase - missed);
-    if (recent.length > window) recent.shift();
-    return missed;
+    return vsyncs * perVsync - k;
   };
-  (anchored ? times.slice(1) : times).forEach((t, i) => {
-    const missed = place(t, i + 1);
-    if (missed) { late++; dropped += missed; }
+  const lags = times.slice(1).map((t, i) => lag(t, i + 1));
+  for (const l of lags) least = Math.min(least, l);
+  // The end of the span is where the next frame would be; it only adds what it missed.
+  if (to > prev) lags.push(lag(to, times.length));
+  let grown = 0;
+  lags.forEach((l, i) => {
+    const total = Math.max(0, Math.floor(l - least + 1e-9));
+    if (total > grown) {
+      if (i < times.length - 1) late++;
+      dropped += total - grown;
+      grown = total;
+    }
   });
-  // The end of the span is where the next frame would be: slots it passed with no frame
-  // are dropped.
-  if (to > prev) dropped += place(to, times.length + (anchored ? 0 : 1));
   return { late, dropped };
 }

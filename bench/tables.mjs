@@ -1,9 +1,11 @@
 // Turns folders of run records into tables: per cell the median, the range and the number
 // of valid runs of each number. Invalid runs are counted, not used.
 //   node bench/tables.mjs DIR [DIR...] [--json]
-// A cell is the same build, size, settings and workload. A cell run in two passes takes its
-// screen numbers from the pass with the observer and its app and cost numbers from the pass
-// without it. A cell with both hot and cool runs gets a row per thermal state.
+// A cell is what was asked: build, size, settings and workload, so a run that failed counts
+// against the cell it was asked for. Screen numbers come only from the pass with the observer,
+// app and cost numbers only from the pass without it; a missing pass leaves its columns empty.
+// A cell gets a row per recorder schema (a schema-1 GPU sum is never pooled with a schema-2
+// union) and per thermal state where its runs have more than one.
 
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -16,16 +18,18 @@ export const COLUMNS = {
   app: { pass: 'cost', cols: [
     ['fps', 'app.fps'], ['frame p50 ms', 'app.frameMs.p50'], ['frame p99 ms', 'app.frameMs.p99'],
     ['late', 'app.late'], ['dropped', 'app.dropped'], ['errors', 'app.errors'],
-  ] },
+  ], levels: true },
   screen: { pass: 'screen', cols: [
     ['presents fps', 'screen.presents.fps'],
+    ['present interval p50 ms', 'screen.presents.intervalMs.p50'], ['present interval p99 ms', 'screen.presents.intervalMs.p99'],
     ['frames fps', 'screen.frames.fps'], ['late', 'screen.frames.late'], ['dropped', 'screen.frames.dropped'],
     ['Chrome swaps fps', 'screen.chrome.fps'],
-    ['fresh at most fps', 'screen.freshAtMost.fps'], ['dropped at least', 'screen.freshAtMost.droppedAtLeast'],
-  ] },
+    ['fresh estimate fps', 'screen.freshEstimate.fps'],
+  ], levels: true },
   cost: { pass: 'cost', cols: [
     ['app CPU %', 'cost.cpuPct.app'], ['host CPU %', 'cost.cpuPct.host'], ['compositor CPU %', 'cost.cpuPct.compositor'],
-    ['GPU ms/frame', 'cost.gpuMsPerFrame.mean'], ['GPU busy %', 'cost.gpuBusyPct'],
+    ['app Minstr/frame', 'cost.counters.app.perFrame.minstructions'],
+    ['GPU ms/frame', 'cost.gpuMsPerFrame.mean'], ['GPU p99 ms', 'cost.gpuMsPerFrame.p99'], ['GPU busy %', 'cost.gpuBusyPct'],
     ['power W', 'cost.powerW.total'], ['above idle W', 'cost.powerW.aboveIdle'], ['app MB', 'cost.memMB.app'], ['host MB', 'cost.memMB.host'],
   ] },
 };
@@ -36,9 +40,16 @@ export const cellOf = (r) => [r.machine, r.version, (r.commit?.slice(0, 8) ?? 'u
   `seed ${r.mode.seed}`, `intensity ${r.mode.intensity}`, ...r.mode.flags.filter((f) => f !== 'screen' && f !== 'no-screen')]
   .filter(Boolean).join(' ');
 export const passOf = (r) => (r.mode.flags.includes('screen') ? 'screen' : 'cost');
-const get = (r, path) => path.split('.').reduce((o, k) => o?.[k], r);
+const get = (r, path) => {
+  // Millions of instructions read better than raw counts.
+  if (path.endsWith('.minstructions')) { const n = get(r, path.replace(/minstructions$/, 'instructions')); return typeof n === 'number' ? n / 1e6 : n; }
+  return path.split('.').reduce((o, k) => o?.[k], r);
+};
+/** The quality levels, or for the terminal the frame rates, the runs of one pass attained. */
+const levelsOf = (rs) => [...new Set(rs.flatMap((r) => r.app?.work?.levels ?? Object.keys(r.app?.work?.fpsTiers ?? {}).map((f) => `${f} fps`)))]
+  .sort((a, b) => parseFloat(a) - parseFloat(b));
 
-/** One summary per cell, or per cell and thermal state when a cell has both. */
+/** One summary per cell, or per cell, recorder schema and thermal state where a cell has several. */
 export function summarize(records) {
   const cells = new Map();
   for (const r of records) {
@@ -49,23 +60,27 @@ export function summarize(records) {
   const out = [];
   for (const [cell, rs] of cells) {
     const valid = rs.filter((r) => r.valid);
-    const hot = valid.filter((r) => r.env.throttled);
-    const split = hot.length && hot.length < valid.length;
-    const parts = split ? [['nominal', (r) => !r.env.throttled], ['throttled', (r) => r.env.throttled]] : [[null, () => true]];
-    for (const [i, [thermal, keep]] of parts.entries()) {
+    const recorders = [...new Set(valid.map((r) => r.app?.recorder ?? null))];
+    const states = [...new Set(valid.map((r) => !!r.env.throttled))].sort();
+    const parts = (recorders.length ? recorders : [null]).flatMap((rec) => (states.length > 1 ? states : [null]).map((hot) => [
+      [recorders.length > 1 && rec, hot !== null && (hot ? 'throttled' : 'nominal')].filter(Boolean).join(', '),
+      (r) => (r.app?.recorder ?? null) === rec && (hot === null || !!r.env.throttled === hot),
+    ]));
+    for (const [i, [label, keep]] of parts.entries()) {
       const mine = valid.filter(keep);
+      if (i && !mine.length) continue;
       const invalid = i === 0 ? rs.filter((r) => !r.valid) : [];
       const byPass = { screen: mine.filter((r) => passOf(r) === 'screen'), cost: mine.filter((r) => passOf(r) === 'cost') };
-      const from = (pass) => (byPass[pass].length ? byPass[pass] : byPass[pass === 'cost' ? 'screen' : 'cost']);
       out.push({
-        cell: thermal ? `${cell} [${thermal}]` : cell,
+        cell: label ? `${cell} [${label}]` : cell,
         runs: { screen: byPass.screen.length, cost: byPass.cost.length },
         invalid: invalid.length,
-        throttled: thermal ? 0 : mine.filter((r) => r.env.throttled).length,
+        throttled: states.length > 1 ? 0 : mine.filter((r) => r.env.throttled).length,
         reasons: [...new Set(invalid.flatMap((r) => r.invalidReasons))],
         screenUnavailable: [...new Set(byPass.screen.map((r) => r.screen.unavailable).filter(Boolean))],
+        levels: { screen: levelsOf(byPass.screen), cost: levelsOf(byPass.cost) },
         numbers: Object.fromEntries(Object.values(COLUMNS).flatMap(({ pass, cols }) => cols.map(([, path]) => {
-          const xs = from(pass).map((r) => get(r, path)).filter((x) => typeof x === 'number');
+          const xs = byPass[pass].map((r) => get(r, path)).filter((x) => typeof x === 'number');
           return [path, xs.length ? { median: round(median(xs), 2), min: round(Math.min(...xs), 2), max: round(Math.max(...xs), 2), n: xs.length } : null];
         }))),
       });
@@ -84,15 +99,16 @@ function main() {
   const summary = summarize(records);
   if (values.json) { console.log(JSON.stringify(summary, null, 2)); return; }
   const fmt = (s) => (s ? (s.min === s.max ? `${s.median}` : `${s.median} (${s.min}–${s.max})`) : '–');
-  const runs = (s, pass) => {
-    const n = s.runs[pass] || s.runs[pass === 'cost' ? 'screen' : 'cost'];
-    return `${n}${s.runs.screen && s.runs.cost ? ` ${s.runs[pass] ? pass : (pass === 'cost' ? 'screen' : 'cost')} pass` : ''}${s.invalid ? ` (+${s.invalid} invalid)` : ''}`;
-  };
-  for (const [name, { pass, cols }] of Object.entries(COLUMNS)) {
-    console.log(`\n### ${name}: median (range) over valid runs\n`);
-    console.log(`| cell | runs | ${cols.map(([l]) => l).join(' | ')} |`);
-    console.log(`|---|---|${cols.map(() => '---').join('|')}|`);
-    for (const s of summary) console.log(`| ${s.cell} | ${runs(s, pass)} | ${cols.map(([, p]) => fmt(s.numbers[p])).join(' | ')} |`);
+  const runs = (s, pass) => `${s.runs[pass]} ${pass} pass${s.invalid ? ` (+${s.invalid} invalid)` : ''}`;
+  for (const [name, { pass, cols, levels }] of Object.entries(COLUMNS)) {
+    console.log(`\n### ${name}: median (range) over valid runs of the ${pass} pass\n`);
+    const head = ['cell', 'runs', ...(levels ? ['levels'] : []), ...cols.map(([l]) => l)];
+    console.log(`| ${head.join(' | ')} |`);
+    console.log(`|${head.map(() => '---').join('|')}|`);
+    for (const s of summary) {
+      const row = [s.cell, runs(s, pass), ...(levels ? [s.levels[pass].join(', ') || '–'] : []), ...cols.map(([, p]) => fmt(s.numbers[p]))];
+      console.log(`| ${row.join(' | ')} |`);
+    }
   }
   const notes = summary.filter((s) => s.reasons.length || s.throttled || s.screenUnavailable.length);
   if (notes.length) {

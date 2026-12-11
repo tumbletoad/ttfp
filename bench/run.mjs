@@ -12,12 +12,15 @@ import { disown, holdSlot, own } from './lib/slot.mjs';
 import { build, source } from './lib/build.mjs';
 import { terminalApp, webApp } from './lib/app.mjs';
 import { cadence, round, spread } from './lib/stats.mjs';
-import { freshAtMost, METHOD } from './lib/match.mjs';
+import { ASSUMPTION, freshEstimate, METHOD } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
 import { BLANK, chromeProcesses, launchChrome, navigate, serve, sizeWindow, sleep } from './lib/web.mjs';
 import { adapter } from './adapters/index.mjs';
 
 export const SCHEMA = 'ttfp-bench-1';
+
+/** How far apart the app's own span and the cost reads may be at either end. */
+const SPAN_SLACK_MS = 50;
 
 /**
  * Sizes of PLAN D2: the web in device pixels of the page, the terminal in cells; null is full
@@ -148,13 +151,14 @@ export async function runCase(o, config, os, held = { paused: [] }) {
   const problems = [];
   let awake = null, src = {};
   try {
+    // The build first, so even a run that fails at once is counted in the cell it was asked for.
+    src = source(o.checkout);
     awake = os.keepAwake();
     const display = os.display();
     if (!awake.awake()) problems.push('the display was asleep at the start');
     const idle = o.idlePowerW !== null ? { powerW: o.idlePowerW, clean: true } : await idlePower(os, config);
-    src = source(o.checkout);
     const built = build(o.version, o.checkout);
-    const run = o.version === 'terminal' ? await runTerminal(o, config, os, built, dir) : await runWeb(o, config, os, built, dir, display);
+    const run = o.version === 'terminal' ? await runTerminal(o, config, os, built, dir, display) : await runWeb(o, config, os, built, dir, display);
     if (!awake.awake()) problems.push('the display was asleep at the end');
     return assemble({ o, config, os, display, idle, ...src, startedAt, run, problems, held });
   } catch (e) {
@@ -166,7 +170,7 @@ export async function runCase(o, config, os, held = { paused: [] }) {
 }
 
 /** Ghostty running `ttfp --record` for warm-up, span and a tail, then closing by itself. */
-async function runTerminal(o, config, os, { bin }, dir) {
+async function runTerminal(o, config, os, { bin }, dir, display) {
   const file = join(dir, 'app.json');
   const total = Math.ceil(o.warmupS + o.measuredS + 3);
   const cells = SIZES[o.size].terminal;
@@ -181,7 +185,9 @@ async function runTerminal(o, config, os, { bin }, dir) {
     await sleep(3000);
     const windows = await os.windowsOf(term.pid);
     await sleep(launchedAt + o.warmupS * 1000 - Date.now());
-    const span = await measure(o, os);
+    // The app's process, as the adapter identifies it, read once the window is up.
+    const appPid = os.appPid(os.processes(), term.pid, command);
+    const span = await measure(o, os, { root: term.pid });
     if (o.shot && windows[0]) await os.screenshot(windows[0].id, o.shot);
     const ended = await Promise.race([term.exited.then(() => true), sleep((total + 15) * 1000 - (Date.now() - launchedAt)).then(() => false)]);
     if (!ended) return { error: 'ttfp did not end by itself' };
@@ -189,8 +195,8 @@ async function runTerminal(o, config, os, { bin }, dir) {
     const rec = JSON.parse(readFileSync(file, 'utf8'));
     const app = terminalApp(rec, span.from, span.to);
     const tree = descendants(span.before, term.pid);
-    const appPid = tree.find((pid) => span.before.get(pid).name === 'ttfp' && span.before.get(pid).command.includes(file));
     const trace = screen ? await screen.stop() : null;
+    disown(screen?.pid);
     return {
       span, windows, trace,
       app: app.app, appProblems: app.problems,
@@ -198,7 +204,9 @@ async function runTerminal(o, config, os, { bin }, dir) {
       tiers: app.tiers, writes: app.times,
       startupMs: app.firstFrameAt && Math.round(app.firstFrameAt - launchedAt),
       pids: { app: appPid ? [appPid] : [], host: tree.filter((pid) => pid !== appPid), screen: [term.pid] },
+      ...(!appPid && { error: 'the app\'s process was not found under the terminal, so its CPU is unknown' }),
       screenSpan: { from: span.from, to: span.to },
+      appSpan: app.span,
     };
   } finally {
     term.kill();
@@ -233,14 +241,15 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
     const timeOrigin = await chrome.page.eval('performance.timeOrigin');
     // Chrome's own account of the frames it presented, beside the observer's (PLAN D4).
     if (o.screen) chromeTrace = await startChromeTrace(chrome);
-    const span = await measure(o, os, () => chrome.page.eval(`window.ttfp.record(${o.measuredS})`));
+    const span = await measure(o, os, { root: chrome.pid, record: () => chrome.page.eval(`window.ttfp.record(${o.measuredS})`) });
     const presented = chromeTrace ? await chromeTrace.stop() : null;
     chromeTrace = null;
     if (o.shot && windows[0]) await os.screenshot(windows[0].id, o.shot);
     const kinds = await chromeProcesses(chrome);
     const trace = screen ? await screen.stop() : null;
+    disown(screen?.pid);
     if (span.error) return { span, windows, error: `the page's record failed: ${span.error}` };
-    const app = webApp(span.result, timeOrigin, { viewport: asked, solver: o.version === 'web3d' ? '3d' : '2d' });
+    const app = webApp(span.result, timeOrigin, { viewport: asked, solver: o.version === 'web3d' ? '3d' : '2d', hz: display.refreshHz });
     const tree = descendants(span.before, chrome.pid);
     return {
       span, windows, trace,
@@ -251,6 +260,7 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
       startupMs: readyAt - navAt,
       pids: { app: kinds.renderer, host: tree.filter((pid) => !kinds.renderer.includes(pid)), screen: kinds.gpu },
       screenSpan: app.span,
+      appSpan: app.span,
       chrome: presented && app.span ? chromePresents(presented, app.span) : null,
     };
   } finally {
@@ -262,25 +272,40 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
 }
 
 /**
- * The measured span: CPU counters read at its two ends, each with the time it was read, power
- * and whole-machine load through it, and the app's own recording when the harness starts
- * one. The span runs from the first read to the second; the recording is awaited after.
+ * The measured span: CPU times and, where the adapter gives them, instruction and cycle
+ * counters of the app's process tree under `root`, read at the span's two ends, each with the
+ * time it was read; power and whole-machine load through it; the measured process's windows
+ * every two seconds; and the app's own recording when the harness starts one (`record`). The
+ * span runs from the first read to the second; the recording is awaited after.
  */
-async function measure(o, os, record) {
+async function measure(o, os, { root, record } = {}) {
   const power = os.startPower(o.measuredS);
   const load = os.startLoad(o.measuredS);
+  const counters = (procs) => (os.counters ? os.counters(descendants(procs, root)) : { unavailable: 'this adapter reads no instruction counters' });
   const before = snapshot(os);
+  const countersBefore = counters(before.procs);
   const pending = record?.();
   pending?.catch(() => {});
-  await sleep(before.at + o.measuredS * 1000 - Date.now());
+  const windows = [];
+  const end = before.at + o.measuredS * 1000;
+  while (Date.now() < end - 100) {
+    windows.push(await os.windowsOf(root));
+    await sleep(Math.min(2000, end - Date.now()));
+  }
   const after = snapshot(os);
+  const countersAfter = counters(after.procs);
+  windows.push(await os.windowsOf(root));
   let result = null, error = null;
   if (pending) {
     try {
       result = await Promise.race([pending, sleep(20000).then(() => { throw new Error('it did not end'); })]);
     } catch (e) { error = e.message; }
   }
-  return { from: before.at, to: after.at, before: before.procs, after: after.procs, power: await power.stop(), busyCores: await load.stop(), result, error };
+  return {
+    from: before.at, to: after.at, before: before.procs, after: after.procs,
+    counters: [countersBefore, countersAfter], windowSamples: windows,
+    power: await power.stop(), busyCores: await load.stop(), result, error,
+  };
 }
 
 export function descendants(procs, root) {
@@ -313,12 +338,13 @@ function cpuPct(before, after, pids, seconds) {
 /**
  * What the observer saw of the window in the screen span. Every version reports the
  * presents. For the web each present is one new frame, as validate.mjs checks, judged
- * against the cap. A terminal presents again with nothing new, so its fresh frames are given
- * only as an upper bound, with the method, beside its writes.
+ * against the cap, and Chrome's own count stands beside it, also when the observer fails. A
+ * terminal presents again with nothing new, so its fresh frames are only estimated, with the
+ * method and its assumption, beside its writes.
  */
 function screenOf(os, run, expectedFps) {
   const seen = os.screenFrames(run.trace, run.pids.screen, run.screenSpan.from, run.screenSpan.to);
-  if (seen.unavailable) return { unavailable: seen.unavailable };
+  if (seen.unavailable) return { unavailable: seen.unavailable, ...(run.chrome && { chrome: run.chrome }) };
   const { from, to } = run.screenSpan;
   const seconds = (to - from) / 1000;
   const presents = seen.all.filter((t) => t >= from && t <= to);
@@ -332,17 +358,12 @@ function screenOf(os, run, expectedFps) {
   };
   if (run.writes) {
     const writes = run.writes.filter((t) => t >= from && t <= to);
-    const bound = freshAtMost(run.writes, seen.all, 1000 / seen.refreshHz, from, to);
-    // The slots the tiers laid in the span less the fresh frames at most: dropped at least.
-    const slots = run.tiers.reduce((acc, tier, k) => {
-      const a = Math.max(tier.from, from), b = Math.min(run.tiers[k + 1]?.from ?? to, to);
-      return acc + Math.max(0, b - a) * Math.min(tier.fps, seen.refreshHz) / 1000;
-    }, 0);
+    const est = freshEstimate(run.writes, seen.all, 1000 / seen.refreshHz, from, to);
     return {
       ...out,
       frames: null,
       writes: writes.length,
-      freshAtMost: { count: bound.count, fps: round(bound.count / seconds, 2), droppedAtLeast: Math.max(0, Math.floor(slots + 1e-9) - bound.count), lagMs: bound.lagMs, method: METHOD },
+      freshEstimate: { count: est.count, fps: round(est.count / seconds, 2), lagMs: est.lagMs, assumption: ASSUMPTION, method: METHOD },
     };
   }
   const expected = Math.min(expectedFps, seen.refreshHz);
@@ -379,7 +400,29 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   if (otherCores > config.maxOtherCores) problems.push(`other processes used ${round(otherCores, 2)} cores, above ${config.maxOtherCores}`);
   for (const p of run.appProblems ?? []) problems.push(p);
   if (run.app && !run.app.frames) problems.push('the app finished no frame in the span');
-  if (run.solver && run.solver !== mode(o).solver) problems.push(`the record names the ${run.solver} solver, not the ${mode(o).solver} one`);
+
+  // The spans: the costs' (CPU reads), the app's own record's, and the screen's. They must
+  // agree within SPAN_SLACK_MS at each end, or the numbers describe different stretches.
+  const spans = span && run.appSpan ? {
+    cost: [0, round(span.to - span.from, 1)],
+    app: [round(run.appSpan.from - span.from, 1), round(run.appSpan.to - span.from, 1)],
+    ...(run.screenSpan && { screen: [round(run.screenSpan.from - span.from, 1), round(run.screenSpan.to - span.from, 1)] }),
+  } : null;
+  if (spans) {
+    const off = Math.max(Math.abs(spans.app[0]), Math.abs(spans.app[1] - spans.cost[1]));
+    if (off > SPAN_SLACK_MS) problems.push(`the app's record and the cost reads were ${round(off, 0)} ms apart at an end, above ${SPAN_SLACK_MS}`);
+  }
+
+  // One content window for the whole span; a window under 64 points on a side, such as the
+  // title strip macOS gives a full-screen window, is a decoration and is only listed.
+  const content = (ws) => ws.filter((w) => w.w >= 64 && w.h >= 64);
+  const samples = span?.windowSamples ?? [];
+  const counts = samples.map((ws) => content(ws).length);
+  const ids = new Set(samples.flatMap((ws) => content(ws).map((w) => w.id)));
+  if (samples.length && (counts.some((n) => n !== 1) || ids.size !== 1)) problems.push(`the measured process showed ${[...new Set(counts)].join(' or ')} windows in the span (${ids.size} distinct), not one`);
+  const shown = samples.map((ws) => content(ws)[0]).filter(Boolean);
+  const coveredBy = [...new Set(shown.flatMap((w) => (w.covered ?? []).map((c) => c.owner)))];
+  if (coveredBy.length) problems.push(`the window was partly covered by ${coveredBy.join(', ')}`);
 
   // The size, checked from the app itself; the web's at every moment of the span in webApp.
   const terminal = o.version === 'terminal';
@@ -392,7 +435,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   if (!win && span) problems.push('the window was not on screen');
 
   const screen = !o.screen ? { unavailable: 'not observed (--screen off)' }
-    : run.trace && run.screenSpan ? screenOf(os, run, run.expectedFps) : { unavailable: 'no trace' };
+    : run.trace && run.screenSpan ? screenOf(os, run, run.expectedFps) : { unavailable: 'no trace', ...(run.chrome && { chrome: run.chrome }) };
   if (screen.refreshHz) display.refreshHz = screen.refreshHz;
   const power = span?.power ?? {};
   const env = os.environment();
@@ -411,24 +454,30 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
       windowPx: winPx ?? null,
       fullscreen,
     },
-    mode: {
-      ...mode(o),
-      // The solver as the app's own record names it.
-      solver: terminal ? 'cpu' : run.solver ?? null,
-      ...(run.volume && { volume: run.volume }),
-      glyphs: terminal ? run.glyphs ?? o.glyphs : null,
+    // What was asked; what the app reported running is in app.work.
+    mode: mode(o),
+    timing: {
+      startedAt, warmupS: o.warmupS, measuredS: round(seconds, 3), startupMs: run.startupMs ?? null,
+      ...(spans && { spansMs: spans, slackMs: SPAN_SLACK_MS }),
     },
-    timing: { startedAt, warmupS: o.warmupS, measuredS: round(seconds, 3), startupMs: run.startupMs ?? null },
+    windows: samples.length ? {
+      samples: samples.length, content: [...new Set(counts)], decorations: [...new Set(samples.map((ws) => ws.length - content(ws).length))],
+      // In how many samples the window's app had the focus, where the adapter tells.
+      foreground: shown.some((w) => 'foreground' in w) ? shown.filter((w) => w.foreground).length : null,
+      coveredBy,
+    } : null,
     app: run.app ?? null,
     screen,
     cost: {
       cpuPct: g ? {
-        app: cpuPct(before, after, g.app, seconds),
+        // No identified app process is an unknown, not an idle app.
+        app: g.app.length ? cpuPct(before, after, g.app, seconds) : null,
         host: cpuPct(before, after, g.host, seconds),
         compositor: cpuPct(before, after, g.compositor, seconds),
         harness: cpuPct(before, after, g.harness, seconds),
       } : null,
       ...(run.gpuMs && { gpuMsPerFrame: run.gpuMs }),
+      counters: g ? countersOf(span.counters, g, run.app?.frames) : null,
       gpuBusyPct: round(power.gpuBusyPct, 1),
       memMB: g ? {
         app: round(sum(g.app.map((pid) => after.get(pid)?.rssMB ?? 0)), 0),
@@ -464,6 +513,21 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
 }
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+
+/** The two ends' instruction and cycle reads cut to the app and its host, also per frame. */
+function countersOf([a, b], g, frames) {
+  if (a.unavailable || b.unavailable) return { unavailable: a.unavailable ?? b.unavailable };
+  const group = (pids) => {
+    const d = (k) => sum(pids.map((pid) => (a.byPid[pid] && b.byPid[pid] ? b.byPid[pid][k] - a.byPid[pid][k] : 0)));
+    const read = pids.filter((pid) => a.byPid[pid] && b.byPid[pid]).length;
+    const instructions = d('instructions'), cycles = d('cycles');
+    return {
+      instructions, cycles, processes: read,
+      ...(frames && { perFrame: { instructions: Math.round(instructions / frames), cycles: Math.round(cycles / frames) } }),
+    };
+  };
+  return { source: a.source, app: group(g.app), host: group(g.host) };
+}
 function osName() {
   if (process.platform !== 'darwin') return process.platform;
   try { return `macos ${readFileSync('/System/Library/CoreServices/SystemVersion.plist', 'utf8').match(/ProductVersion<\/key>\s*<string>([^<]+)/)[1]}`; } catch { return 'macos'; }

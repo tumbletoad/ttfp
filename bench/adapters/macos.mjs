@@ -1,9 +1,11 @@
 // The macOS adapter (see interface.mjs): launch the windows, observe the screen, read the costs.
 
 import { execFile, execFileSync, spawn } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { cpus } from 'node:os';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
+import { cpus, tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { table } from '../lib/xctrace.mjs';
 import { median, mean, round } from '../lib/stats.mjs';
@@ -11,7 +13,24 @@ import { median, mean, round } from '../lib/stats.mjs';
 const exec = promisify(execFile);
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
+// The helper (macos-helper.swift), compiled once per version of its source.
+const SOURCE = join(dirname(fileURLToPath(import.meta.url)), 'macos-helper.swift');
+const HELPER = join(tmpdir(), `ttfp-bench-helper-${createHash('sha256').update(readFileSync(SOURCE)).digest('hex').slice(0, 12)}`);
+function helper(...args) {
+  if (!existsSync(HELPER)) {
+    sh('swiftc', ['-O', '-o', `${HELPER}.${process.pid}`, SOURCE]);
+    renameSync(`${HELPER}.${process.pid}`, HELPER);
+  }
+  return JSON.parse(sh(HELPER, args.map(String)));
+}
+
 export const name = 'macos';
+
+/** Each pid's start time and whether it is stopped, or null when it is gone. */
+export function identify(pids) {
+  const out = helper('info', ...pids);
+  return Object.fromEntries(pids.map((pid) => [pid, out[pid] ?? null]));
+}
 
 /** Pauses and resumes a process the machine's `pause` list names. */
 export const pause = (pid) => process.kill(pid, 'SIGSTOP');
@@ -20,6 +39,24 @@ export const resume = (pid) => process.kill(pid, 'SIGCONT');
 /** Stops a process the run launched detached, with every process of its group. */
 export function killTree(pid) {
   try { process.kill(-pid, 'SIGKILL'); } catch { process.kill(pid, 'SIGKILL'); }
+}
+
+/**
+ * The process under the terminal `terminalPid` that runs `command`, the app, or null: the
+ * one whose executable is command[0]'s and whose arguments name its record file. Ghostty
+ * runs it under `login`, whose arguments name the file too, and gives it a bare argv[0].
+ */
+export function appPid(procs, terminalPid, command) {
+  const tree = [terminalPid];
+  for (let i = 0; i < tree.length; i++) for (const [pid, p] of procs) if (p.ppid === tree[i] && !tree.includes(pid)) tree.push(pid);
+  const exe = basename(command[0]);
+  return tree.find((pid) => procs.get(pid)?.name.replace(/^-/, '') === exe && procs.get(pid).command.includes(command[2])) ?? null;
+}
+
+/** Instructions, cycles and energy each process has used so far, from proc_pid_rusage. */
+export function counters(pids) {
+  const out = helper('rusage', ...pids);
+  return { source: 'macos:proc_pid_rusage', byPid: Object.fromEntries(pids.map((pid) => [pid, out[pid] ?? null])) };
 }
 
 /** The main display: device pixels, scale and refresh rate as the system reports them. */
@@ -32,8 +69,6 @@ export function display() {
   return { widthPx: w, heightPx: h, scale: round(w / Number(pw), 3), refreshHz: Number(hz ?? 0) || null, points: [Number(pw), Number(ph)] };
 }
 
-const LOCKED = 'import CoreGraphics; print((CGSessionCopyCurrentDictionary() as? [String:Any])?["CGSSessionScreenIsLocked"] ?? 0)';
-
 /**
  * Wakes the display and holds it awake while this process lives. Returns {awake(), stop()}:
  * awake() is false when the session reports the display asleep, as it does while it sleeps.
@@ -42,7 +77,7 @@ export function keepAwake() {
   sh('caffeinate', ['-u', '-t', '2']);
   const hold = spawn('caffeinate', ['-d', '-i', '-u', '-w', String(process.pid)], { stdio: 'ignore' });
   return {
-    awake: () => sh('swift', ['-e', LOCKED]).trim() === '0',
+    awake: () => helper('locked') === 0,
     stop: () => hold.kill(),
   };
 }
@@ -68,21 +103,9 @@ export function chrome(config) {
   return { path: config.chrome ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: [] };
 }
 
-const WINDOWS = `import CoreGraphics; import Foundation
-let pid = Int(ProcessInfo.processInfo.environment["PID"]!)!
-let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-var out: [[String: Any]] = []
-for w in list where (w[kCGWindowOwnerPID as String] as? Int) == pid && (w[kCGWindowLayer as String] as? Int) == 0 {
-  let b = w[kCGWindowBounds as String] as? [String: Double] ?? [:]
-  out.append(["id": w[kCGWindowNumber as String]!, "x": b["X"] ?? 0, "y": b["Y"] ?? 0, "w": b["Width"] ?? 0, "h": b["Height"] ?? 0])
-}
-print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)`;
-
 /** The on-screen windows of `pid`, largest first: id and bounds in points, the title bar included. */
 export async function windowsOf(pid) {
-  const { stdout } = await exec('swift', ['-e', WINDOWS], { env: { ...process.env, PID: String(pid) } });
-  // The largest first: a full-screen app also owns a thin title strip.
-  return JSON.parse(stdout).sort((a, b) => b.w * b.h - a.w * a.h);
+  return helper('windows', pid);
 }
 
 export async function screenshot(windowId, file) {

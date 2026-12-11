@@ -72,6 +72,8 @@ export async function launchChrome({ chrome, url }) {
     let pg;
     for (let i = 0; i < 100 && !pg; i++) pg = await attach(cdp).catch(() => sleep(50).then(() => null));
     if (!pg) throw new Error('Chrome showed no page');
+    // The app window may still be committing its first page, with no context to run script in.
+    for (let i = 0; i < 100 && (await pg.eval('document.readyState').catch(() => null)) !== 'complete'; i++) await sleep(50);
     return { cdp, page: pg, pid: child.pid, profile, close };
   } catch (e) {
     await close();
@@ -93,7 +95,14 @@ export async function sizeWindow({ cdp, page }, px) {
     return page.eval(VIEW);
   }
   await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
-  let v = await page.eval(VIEW);
+  // A window not yet shown reports an outer size of 0 and a stale viewport; sizing from those
+  // shrinks it to its minimum, where the page stays hidden.
+  let v = {};
+  for (let i = 0; i < 100; i++) {
+    v = await page.eval(VIEW).catch(() => ({}));
+    if (v.ow > 0 && v.oh > 0) break;
+    await sleep(50);
+  }
   for (let i = 0; i < 4; i++) {
     const want = [px[0] / v.dpr, px[1] / v.dpr];
     if (v.w === want[0] && v.h === want[1]) break;
