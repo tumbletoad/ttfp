@@ -52,8 +52,8 @@ The size is checked from the app: cells from the terminal's reply in ttfp's reco
   cost:   { cpuPct: {app, host, compositor, harness}, gpuMsPerFrame?: {mean, p95, p99, framesTimed,
             framesUntimed, quantumNs}, gpuBusyPct, memMB: {app, host},
             powerW: {total, idle, aboveIdle, source} },
-  env:    { refreshHz, scale, displayPx, load1, powerMode, thermal, throttled, cores,
-            otherCores, otherProcesses: [{pid, name, cpuPct}] },
+  env:    { refreshHz, scale, displayPx, load1, powerMode, thermal, throttled, cpuClusters?,
+            cores, otherCores, otherProcesses: [{pid, name, cpuPct}], powerError? },
   valid, invalidReasons: [...] }
 ```
 
@@ -61,6 +61,7 @@ The size is checked from the app: cells from the terminal's reply in ttfp's reco
 - `screen` is what reached the display, from an observer outside the program, judged against the cadence the app aimed for (`expectedFps`). On a display whose rate is not a multiple of it (60 on 75 Hz shows 1, 1, 1, 2 vsyncs), a frame is late when its interval holds more vsyncs than the cadence ever needs, and `dropped` counts the app's frame periods it skipped beyond that. A terminal can present its window again with nothing new in it, so for the terminal only screen frames that followed a new ttfp frame count; `matched` gives the repeats left out, the app frames replaced before any screen frame showed them, and the lag that paired them.
 - `cpuPct` is percent of one core from the OS's own CPU time over the span. `host` is the terminal emulator, or Chrome's browser and GPU processes; `app` is ttfp, or Chrome's renderer. `harness` is the harness and its observers.
 - A run is invalid when the app reported errors, ended early, or changed size in the span; when the window was not at the asked size; when the display slept; or when other processes used more than `maxOtherCores`. A throttled run stays valid and has `env.throttled`.
+- `cpuClusters` gives each CPU cluster's active residency and clock over the span, where the OS reports them. On Apple Silicon the same ttfp frame has cost twice the CPU time from one run to the next; check the clusters before comparing `app` CPU across runs.
 
 ## Adapters
 
