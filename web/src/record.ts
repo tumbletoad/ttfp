@@ -1,0 +1,204 @@
+// A record of the page's own loop as a user gets it, for a benchmark. It watches the
+// frames the loop draws and skips and the changes it makes; it never paces, stops or
+// replaces the loop.
+
+import type { Timing } from './timing';
+
+/** One display frame: a `requestAnimationFrame` callback of the loop. */
+export interface RecordFrame {
+  /** The callback's timestamp, ms after the first frame of the record. */
+  t: number;
+  /** Whether the frame was drawn, or skipped to hold the frame rate at 60. */
+  drawn: boolean;
+  /** Solver steps the frame ran. */
+  steps: number;
+  /** Milliseconds of JavaScript to step and draw, or null when skipped. */
+  cpuMs: number | null;
+  /** GPU milliseconds of the passes the frame encoded, or null when they were not timed. */
+  gpuMs: number | null;
+}
+
+/** How the page runs and what it draws at a moment. */
+export interface RecordState {
+  fps: '60' | 'uncapped';
+  quality: 'auto' | 'high' | 'medium' | 'low';
+  /** The quality level, 0 the best, and its render scale. */
+  level: number;
+  scale: number;
+  /** The canvas's backing size, the window's viewport, both in device pixels, and the ratio of device to CSS pixels. */
+  canvas: [number, number];
+  viewport: [number, number];
+  dpr: number;
+  /** The front view's grid, and the side views' slices. */
+  grid: [number, number];
+  slices: number;
+  visibility: DocumentVisibilityState;
+  meter: boolean;
+  /** Whether the page timed its passes: under Auto, with a budget, `timing`, or the meter. */
+  timed: boolean;
+}
+
+/** What the loop changed: the governor's level, the state, a fresh fire, or an error. */
+export type RecordChange =
+  | { kind: 'level'; from: number; to: number; gpuMs: number | null }
+  | ({ kind: 'state' } & RecordState)
+  | { kind: 'relight'; key: [number, number] }
+  | { kind: 'error'; message: string };
+export type RecordEvent = { t: number } & RecordChange;
+
+export interface Recording {
+  schema: 1;
+  /** The build: its commit, with `-dirty` for uncommitted changes, and whether it is the dev build. */
+  build: { version: string; dev: boolean };
+  url: string;
+  userAgent: string;
+  adapter: { vendor?: string; architecture?: string; description?: string };
+  /** The page's clock: whether it is cross-origin isolated, and the smallest step it was seen to take, ms. */
+  clock: { isolated: boolean; stepMs: number };
+  /** Seconds asked for, and from the first frame to the last. */
+  seconds: number;
+  duration: number;
+  /** `performance.now()` at the first frame. */
+  startedAt: number;
+  /** The fire: the number in `seed`, or null for a drawn seed, its key, the knobs, and its age at the start, seconds. */
+  fire: {
+    seed: number | null;
+    key: [number, number];
+    params: { intensity: number; spread: number; draft: number; chimney: number; sparks: number };
+    substeps: number;
+    age: number;
+  };
+  start: RecordState;
+  end: RecordState;
+  frames: RecordFrame[];
+  /** Level changes, every change of state, fresh fires and errors, in order. */
+  events: RecordEvent[];
+  gpu: {
+    /** Whether the device has timestamp queries at all. */
+    available: boolean;
+    /** The greatest common divisor of every raw timestamp read, ns: 65536 where Chrome rounds them to 2^16 ns. */
+    quantumNs: number | null;
+    framesTimed: number;
+    /** Drawn frames with no GPU time: timing off, or the readback ring still busy. */
+    framesUntimed: number;
+    /** Mean GPU milliseconds per timed frame for each pass. */
+    passes: Record<string, number>;
+  };
+  errors: string[];
+}
+
+/** What the record needs from the page. */
+export interface Page {
+  state(): RecordState;
+  fire(): Recording['fire'];
+  timing: Timing | undefined;
+  adapter: Recording['adapter'];
+  version: string;
+  dev: boolean;
+}
+
+/** The smallest step `performance.now()` takes, ms: about 0.1 when the page is not isolated, 0.005 when it is. */
+function clockStep(): number {
+  let a = performance.now();
+  let best = Infinity;
+  for (let seen = 0; seen < 5; ) {
+    const b = performance.now();
+    if (b !== a) {
+      best = Math.min(best, b - a);
+      a = b;
+      seen++;
+    }
+  }
+  return best;
+}
+
+export class Recorder {
+  private readonly frames: RecordFrame[] = [];
+  private readonly events: RecordEvent[] = [];
+  private readonly errors: string[] = [];
+  private readonly passes = new Map<string, number>();
+  private framesTimed = 0;
+  private t0 = NaN;
+  private head!: { startedAt: number; start: RecordState; fire: Recording['fire'] };
+  private readonly stepMs = clockStep();
+  /** Whether the record still takes frames. */
+  open = true;
+
+  constructor(private readonly page: Page, private readonly seconds: number, private readonly done: (r: Recording) => void) {
+    if (page.timing) {
+      page.timing.onFrame = (tag, ms, labels, each) => {
+        const f = this.frames[tag];
+        if (!f) return;
+        f.gpuMs = ms;
+        this.framesTimed++;
+        labels.forEach((l, i) => Number.isNaN(each[i]) || this.passes.set(l, (this.passes.get(l) ?? 0) + each[i]));
+      };
+    }
+  }
+
+  /** At each display frame of the loop, drawn or not: the frame's index, or -1 once the record is over. */
+  frame(now: number, drawn: boolean): number {
+    if (!this.open) return -1;
+    if (Number.isNaN(this.t0)) {
+      this.t0 = now;
+      this.head = { startedAt: now, start: this.page.state(), fire: this.page.fire() };
+    } else if (now - this.t0 >= this.seconds * 1000) {
+      void this.close();
+      return -1;
+    }
+    this.frames.push({ t: now - this.t0, drawn, steps: 0, cpuMs: null, gpuMs: null });
+    return this.frames.length - 1;
+  }
+
+  /** What a drawn frame did. */
+  drew(i: number, steps: number, cpuMs: number): void {
+    const f = this.frames[i];
+    if (!f) return;
+    f.steps = steps;
+    f.cpuMs = cpuMs;
+  }
+
+  change(e: RecordChange): void {
+    if (!this.open || Number.isNaN(this.t0)) return;
+    this.events.push({ t: performance.now() - this.t0, ...e });
+    if (e.kind === 'error') this.errors.push(e.message);
+  }
+
+  /** Ends the record now, as when the loop stops for good. */
+  async close(): Promise<void> {
+    if (!this.open) return;
+    this.open = false;
+    if (Number.isNaN(this.t0)) this.head = { startedAt: performance.now(), start: this.page.state(), fire: this.page.fire() };
+    const timing = this.page.timing;
+    if (timing) {
+      await timing.drain();
+      timing.onFrame = undefined;
+    }
+    const frames = this.frames;
+    const drawn = frames.filter((f) => f.drawn).length;
+    const passes: Record<string, number> = {};
+    for (const [k, v] of this.passes) passes[k] = v / Math.max(this.framesTimed, 1);
+    this.done({
+      schema: 1,
+      build: { version: this.page.version, dev: this.page.dev },
+      url: location.href,
+      userAgent: navigator.userAgent,
+      adapter: this.page.adapter,
+      clock: { isolated: crossOriginIsolated, stepMs: this.stepMs },
+      seconds: this.seconds,
+      duration: frames.length ? frames[frames.length - 1].t : 0,
+      ...this.head,
+      end: this.page.state(),
+      frames,
+      events: this.events,
+      gpu: {
+        available: timing !== undefined,
+        quantumNs: timing?.quantumNs ?? null,
+        framesTimed: this.framesTimed,
+        framesUntimed: drawn - this.framesTimed,
+        passes,
+      },
+      errors: this.errors,
+    });
+  }
+}
