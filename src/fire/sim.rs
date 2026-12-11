@@ -14,6 +14,7 @@
 use super::life::Weather;
 use super::pressure::{self, Pressure};
 use super::spectrum::MAX_TEMP;
+use crate::profile::{self, span};
 use std::ops::Range;
 
 /// Seconds per internal step. Fixed, so the fire does not depend on the frame rate.
@@ -435,6 +436,15 @@ impl Sim {
     }
 
     pub(crate) fn step(&mut self, weather: &Weather) {
+        // Only a timed build tells the views apart: without timers the passes name nothing.
+        #[cfg(feature = "profile")]
+        let passes = match self.pressure.screens() {
+            true => &profile::FRONT,
+            false => &profile::SIDE,
+        };
+        #[cfg(not(feature = "profile"))]
+        let passes = &profile::FRONT;
+        let timer = span(passes.easing);
         if self.easing > 0 {
             let share = 1.0 / self.easing as f32;
             for (now, aim) in self.draft.iter_mut().zip(&self.drawing) {
@@ -447,18 +457,48 @@ impl Sim {
                 self.open_top(self.chimney);
             }
         }
-        self.advect();
-        self.diffuse();
-        self.react();
-        self.lift();
-        self.confine(CONFINEMENT);
-        self.blow(weather.wind);
+        drop(timer);
+        {
+            let _t = span(passes.advect);
+            self.advect();
+        }
+        {
+            let _t = span(passes.diffuse);
+            self.diffuse();
+        }
+        {
+            let _t = span(passes.react);
+            self.react();
+        }
+        {
+            let _t = span(passes.lift);
+            self.lift();
+        }
+        {
+            let _t = span(passes.confine);
+            self.confine(CONFINEMENT);
+        }
+        {
+            let _t = span(passes.blow);
+            self.blow(weather.wind);
+        }
+        let timer = span(passes.drag);
         let keep = 1.0 - DRAG * DT;
         for x in self.u.iter_mut().chain(self.v.iter_mut()) {
             *x *= keep;
         }
-        self.stir();
-        self.close_walls();
+        drop(timer);
+        {
+            let _t = span(passes.stir);
+            self.stir();
+        }
+        {
+            let _t = span(passes.walls);
+            self.close_walls();
+        }
+        let timer = span(passes.pressure);
+        #[cfg(feature = "profile")]
+        self.pressure.time_levels(&passes.levels);
         self.pressure.project(
             &mut self.u,
             &mut self.v,
@@ -468,8 +508,12 @@ impl Sim {
             &self.open_v,
             pressure::CYCLES,
         );
+        drop(timer);
         if self.pressure.screens() {
-            self.neck();
+            {
+                let _t = span(passes.neck);
+                self.neck();
+            }
         }
     }
 

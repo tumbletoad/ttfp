@@ -7,6 +7,7 @@ use super::sim::{AMBIENT, Sim};
 use super::sparks::Sparks;
 use super::spectrum::{self, MAX_TEMP};
 use crate::frame::Frame;
+use crate::profile::{Stage, span};
 
 const SOOT_TABLE_LEN: usize = 2048;
 /// Optical depth of the flame per unit of soot. Thin flame lets the dark through,
@@ -139,17 +140,33 @@ impl Renderer {
         fine: bool,
     ) {
         let (w, h) = (frame.width(), frame.height());
+        let timer = span(Stage::Prepare);
         self.prepare(sim, w, h, frame.aspect(), fine);
+        drop(timer);
+        let timer = span(Stage::Emit);
         self.emit(sim);
+        drop(timer);
+        let timer = span(Stage::AddGlow);
         self.add_glow(sim.nx, sim.ny, fine);
+        drop(timer);
         if fine {
+            let timer = span(Stage::Rim);
             self.fill_rim(sim);
+            drop(timer);
         }
+        let timer = span(Stage::Resample);
         self.resample(sim.nx, w, h);
+        drop(timer);
+        let timer = span(Stage::Light);
         self.light_hearth(hearth, embers, w, h);
+        drop(timer);
         let pitch = self.layout.as_ref().expect("prepared").pitch;
+        let timer = span(Stage::SparksDraw);
         sparks.draw(&mut self.light, w, h, pitch, &self.soot);
+        drop(timer);
+        let timer = span(Stage::Expose);
         self.expose(frame);
+        drop(timer);
     }
 
     fn prepare(&mut self, sim: &Sim, w: usize, h: usize, aspect: f32, fine: bool) {
@@ -270,17 +287,28 @@ impl Renderer {
         let [a, b, wide, narrow] = &mut self.blur;
         let s = &mut self.sums;
         let [r, g, bl, _, near, far] = &mut self.emitted;
+        let mixing = span(Stage::GlowMix);
         for (k, l) in narrow.iter_mut().enumerate() {
             *l = 0.2126 * r[k] + 0.7152 * g[k] + 0.0722 * bl[k];
         }
+        drop(mixing);
+        let timer = span(Stage::GlowNear);
         gaussian(narrow, near, a, b, s, (w, h), layout.near);
+        drop(timer);
+        let mixing = span(Stage::GlowMix);
         far.fill(0.0);
-        for (&radius, (_, share)) in layout.far.iter().zip(FAR_FALLOFF) {
+        drop(mixing);
+        let stages = [Stage::GlowFar0, Stage::GlowFar1, Stage::GlowFar2];
+        for ((&radius, (_, share)), stage) in layout.far.iter().zip(FAR_FALLOFF).zip(stages) {
+            let timer = span(stage);
             gaussian(narrow, wide, a, b, s, (w, h), radius);
+            drop(timer);
+            let _t = span(Stage::GlowMix);
             for (f, l) in far.iter_mut().zip(wide.iter()) {
                 *f += share * l;
             }
         }
+        let mixing = span(Stage::GlowMix);
         let (lights, rest) = self.emitted.split_at_mut(3);
         let (cover, far) = (&rest[0], &rest[2]);
         for (c, light) in lights.iter_mut().enumerate() {
@@ -289,9 +317,15 @@ impl Renderer {
                 *l += tint * cover * far;
             }
         }
+        drop(mixing);
         for (light, glow) in self.emitted[..3].iter_mut().zip(&mut self.glow) {
+            let timer = span(Stage::GlowNarrow);
             gaussian(light, narrow, a, b, s, (w, h), radii[0]);
+            drop(timer);
+            let timer = span(Stage::GlowWide);
             gaussian(light, wide, a, b, s, (w, h), radii[1]);
+            drop(timer);
+            let _t = span(Stage::GlowMix);
             for (((l, g), n), wd) in light.iter_mut().zip(glow).zip(&*narrow).zip(&*wide) {
                 *g = GLOW[0].1 * n + GLOW[1].1 * wd;
                 if !fine {

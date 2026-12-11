@@ -16,6 +16,7 @@ mod sim;
 mod sparks;
 mod spectrum;
 
+use crate::profile::{Stage, span};
 use std::ops::Range;
 
 pub use life::gas_per_meter;
@@ -272,9 +273,13 @@ impl Fire {
     /// each. Each step starts as a call of its own would, so the fire is the same however
     /// a caller groups its steps.
     pub fn steps(&mut self, steps: u32, params: &Params) {
+        let timer = span(Stage::Heed);
         self.heed(params);
+        drop(timer);
         for _ in 0..steps {
+            let timer = span(Stage::Heed);
             self.heed(params);
+            drop(timer);
             self.tick(params);
         }
     }
@@ -300,6 +305,7 @@ impl Fire {
 
     /// One fixed step of the fire.
     fn tick(&mut self, params: &Params) {
+        let timer = span(Stage::Weather);
         self.age += DT;
         let t = self.steps as f64 * f64::from(DT);
         self.spread += (self.aim - self.spread).clamp(-SPREAD_RATE * DT, SPREAD_RATE * DT);
@@ -312,21 +318,39 @@ impl Fire {
         let weather = self.life.weather(t, &opening);
         let reach = self.reach();
         self.handover = (self.handover + DT / LAYING).min(1.0);
+        drop(timer);
         let air = &self.sim.air;
+        let timer = span(Stage::Fuel);
         blend(&self.was, &self.sources, self.handover, air, &mut self.fuel);
+        drop(timer);
+        let timer = span(Stage::Gusts);
         self.life.fill_gusts(&mut self.sim, t, weather.unrest);
+        drop(timer);
+        let timer = span(Stage::Sources);
         let bed = self
             .life
             .fill_sources(&mut self.sim, &self.fuel, t, &weather, reach);
+        drop(timer);
+        let timer = span(Stage::Eddies);
         self.life.fill_eddies(&mut self.sim, t, weather.unrest);
+        drop(timer);
         let (w, h, aspect) = self.scene.shape();
         let seen = 0.5 * w as f32 * VIEW_HEIGHT / h as f32 * aspect;
+        let timer = span(Stage::Sides);
         self.sides.step(&mut self.sim, &self.fuel, seen);
+        drop(timer);
+        let timer = span(Stage::Front);
         self.sim.step(&weather);
+        drop(timer);
+        let timer = span(Stage::Glow);
         self.glow.step(&self.sim);
+        drop(timer);
         let burning = opening.intensity * bed;
+        let timer = span(Stage::Sparks);
         self.sparks
             .step(&self.sim, &self.fuel, params.sparks, burning);
+        drop(timer);
+        let _t = span(Stage::Tail);
         if !self.fading.is_empty() {
             self.faded += DT / LAYING;
             if self.faded >= 1.0 {
@@ -359,13 +383,20 @@ impl Fire {
         if w == 0 || h == 0 {
             return;
         }
+        let timer = span(Stage::RenderLayOut);
         self.lay_out(frame);
+        drop(timer);
         let (_, per_cell) = frame.glyphs().cell();
+        let timer = span(Stage::Embers);
         let reach = self.reach();
         let glow = &self.glow;
         self.scene
             .ember_temps(reach, |x| glow.at(x), &mut self.embers);
-        let hearth = if self.blend_hearth() {
+        drop(timer);
+        let timer = span(Stage::Blend);
+        let blended = self.blend_hearth();
+        drop(timer);
+        let hearth = if blended {
             &self.blended
         } else {
             self.scene.surfaces()
