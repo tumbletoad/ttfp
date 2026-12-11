@@ -9,6 +9,9 @@
 // the work as the app itself recorded them) and per thermal state where its runs have more
 // than one. Cases asked alike whose recorded work differs, across builds or within one, are
 // named in the notes: a build that does less work than another is not compared with it.
+// Runs whose steps a second differ by more than 2 % take rows of their own. A cell whose
+// work the ask fixes (`low` or `common`, pinned quality) gives, beside its rows, the
+// settings in which another machine's work differed.
 
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
@@ -45,11 +48,43 @@ export const caseOf = (r) => [r.machine, r.version, r.case.size,
   .filter(Boolean).join(' ');
 /** Runs that measured the same thing: machine, version, build, size, settings and workload. */
 export const cellOf = (r) => caseOf(r).replace(`${r.machine} ${r.version} `, `${r.machine} ${r.version} ${(r.commit?.slice(0, 8) ?? 'unbuilt') + (r.dirty ? '+' : '')} `);
-/** The work a run recorded: its recorder and its signature, less the steps a second, which vary a little from run to run. */
+/** The work a run recorded: its recorder and its signature, less the steps a second, which `stepRows` groups. */
 export function workOf(r) {
   const { stepsPerS, ...sig } = r.app?.work?.signature ?? {};
   return { recorder: r.app?.recorder ?? null, ...sig };
 }
+/**
+ * Runs whose solver steps a second lie within STEPS_TOLERANCE of the lowest of their group
+ * did the same work a second, and share a row; further apart they did different work (30
+ * and 60 steps a second are twice the work). Returns the groups, lowest first, as {min, max}.
+ */
+export const STEPS_TOLERANCE = 0.02;
+export function stepRows(values) {
+  const groups = [];
+  for (const v of [...new Set(values)].sort((a, b) => a - b)) {
+    const g = groups.at(-1);
+    if (g && v <= g.min * (1 + STEPS_TOLERANCE)) g.max = v;
+    else groups.push({ min: v, max: v });
+  }
+  return groups;
+}
+const stepsOf = (r) => r.app?.work?.signature?.stepsPerS;
+const sameSteps = (a, b) => (!a || !b ? !a === !b : Math.max(a.min, b.min) <= Math.min(a.min, b.min) * (1 + STEPS_TOLERANCE));
+/** The settings two rows' work differs in, steps a second within the tolerance aside. */
+function workDiff(a, b) {
+  const keys = [...new Set([...Object.keys(a.signature), ...Object.keys(b.signature)])];
+  const diff = keys.filter((k) => JSON.stringify(a.signature[k]) !== JSON.stringify(b.signature[k]))
+    .map((k) => `${k} ${JSON.stringify(a.signature[k])} vs ${JSON.stringify(b.signature[k])}`);
+  if (!sameSteps(a.stepsPerS, b.stepsPerS)) diff.push(`steps/s ${a.stepsPerS?.min ?? '–'} vs ${b.stepsPerS?.min ?? '–'}`);
+  return diff;
+}
+/**
+ * A cell whose work is fixed by what was asked: the same build at the `low` or `common` size,
+ * at a pinned quality on the web (the terminal has none), should do the same work on every
+ * machine. Its cell without the machine, or null for any other cell.
+ */
+const acrossOf = (r) => (['low', 'common'].includes(r.case.size) && (r.version === 'terminal' || (r.mode.quality && r.mode.quality !== 'auto'))
+  ? cellOf(r).replace(`${r.machine} `, '') : null);
 const hashOf = (work) => createHash('sha1').update(JSON.stringify(work)).digest('hex').slice(0, 8);
 export const passOf = (r) => (r.mode.flags.includes('screen') ? 'screen' : 'cost');
 const get = (r, path) => {
@@ -73,23 +108,27 @@ export function summarize(records) {
   for (const [cell, rs] of cells) {
     const valid = rs.filter((r) => r.valid);
     const works = [...new Set(valid.map((r) => hashOf(workOf(r))))];
+    const steps = stepRows(valid.map(stepsOf).filter((x) => typeof x === 'number'));
+    const stepRow = (r) => steps.find((g) => stepsOf(r) >= g.min && stepsOf(r) <= g.max) ?? null;
     const states = [...new Set(valid.map((r) => !!r.env.throttled))].sort();
-    const parts = (works.length ? works : [null]).flatMap((w) => (states.length > 1 ? states : [null]).map((hot) => [
-      [works.length > 1 && `work ${w}`, hot !== null && (hot ? 'throttled' : 'nominal')].filter(Boolean).join(', '),
-      (r) => (w === null || hashOf(workOf(r)) === w) && (hot === null || !!r.env.throttled === hot),
-    ]));
+    const parts = (works.length ? works : [null]).flatMap((w) => (steps.length > 1 ? steps : [null]).flatMap((g) => (states.length > 1 ? states : [null]).map((hot) => [
+      [works.length > 1 && `work ${w}`, g && `steps/s ${g.min === g.max ? g.min : `${g.min}–${g.max}`}`, hot !== null && (hot ? 'throttled' : 'nominal')].filter(Boolean).join(', '),
+      (r) => (w === null || hashOf(workOf(r)) === w) && (g === null || stepRow(r) === g) && (hot === null || !!r.env.throttled === hot),
+    ])));
     for (const [i, [label, keep]] of parts.entries()) {
       const mine = valid.filter(keep);
       if (i && !mine.length) continue;
       const invalid = i === 0 ? rs.filter((r) => !r.valid) : [];
       const byPass = { screen: mine.filter((r) => passOf(r) === 'screen'), cost: mine.filter((r) => passOf(r) === 'cost') };
-      const steps = mine.map((r) => r.app?.work?.signature?.stepsPerS).filter((x) => typeof x === 'number');
+      const mineSteps = mine.map(stepsOf).filter((x) => typeof x === 'number');
       out.push({
         cell: label ? `${cell} [${label}]` : cell,
         case: caseOf(rs[0]),
+        machine: rs[0].machine,
+        across: acrossOf(rs[0]),
         work: mine.length ? hashOf(workOf(mine[0])) : null,
         signature: mine.length ? workOf(mine[0]) : null,
-        stepsPerS: steps.length ? { min: Math.min(...steps), max: Math.max(...steps) } : null,
+        stepsPerS: mineSteps.length ? { min: Math.min(...mineSteps), max: Math.max(...mineSteps) } : null,
         runs: { screen: byPass.screen.length, cost: byPass.cost.length },
         invalid: invalid.length,
         throttled: states.length > 1 ? 0 : mine.filter((r) => r.env.throttled).length,
@@ -117,11 +156,8 @@ export function workNotes(summary) {
   for (const [c, rows] of byCase) {
     const first = rows[0];
     for (const s of rows.slice(1)) {
-      if (s.work === first.work) continue;
-      const keys = [...new Set([...Object.keys(first.signature), ...Object.keys(s.signature)])];
-      const diff = keys.filter((k) => JSON.stringify(first.signature[k]) !== JSON.stringify(s.signature[k]))
-        .map((k) => `${k} ${JSON.stringify(first.signature[k])} vs ${JSON.stringify(s.signature[k])}`);
-      notes.push(`${c}: ${s.cell} did other work than ${first.cell}: ${diff.join('; ')}`);
+      const diff = workDiff(first, s);
+      if (diff.length) notes.push(`${c}: ${s.cell} did other work than ${first.cell}: ${diff.join('; ')}`);
     }
   }
   for (const [c, rows] of byCase) {
@@ -129,6 +165,22 @@ export function workNotes(summary) {
     if (steps.length && Math.max(...steps) > Math.min(...steps) * 1.01) notes.push(`${c}: solver steps a second range ${Math.min(...steps)} to ${Math.max(...steps)}, more than 1 % apart`);
   }
   return notes;
+}
+
+/**
+ * For each row of a cell whose work is fixed by what was asked (`acrossOf`), the settings in
+ * which its work differs from the same cell's on another machine, as `on m: diff`.
+ */
+export function machineDiffs(summary) {
+  const out = new Map();
+  for (const s of summary) {
+    if (!s.across || !s.work) continue;
+    const diffs = summary.filter((o) => o.across === s.across && o.machine !== s.machine && o.work)
+      .map((o) => [o.machine, workDiff(s, o)]).filter(([, d]) => d.length)
+      .map(([m, d]) => `on ${m}: ${d.join('; ')}`);
+    if (diffs.length) out.set(s, diffs);
+  }
+  return out;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
@@ -139,16 +191,18 @@ function main() {
   const records = positionals.flatMap((dir) => readdirSync(dir).filter((f) => f.endsWith('.json') && f !== 'matrix.json')
     .map((f) => JSON.parse(readFileSync(join(dir, f), 'utf8'))).filter((r) => r.schema?.startsWith('ttfp-bench-')));
   const summary = summarize(records);
-  if (values.json) { console.log(JSON.stringify(summary, null, 2)); return; }
+  if (values.json) { const across = machineDiffs(summary); console.log(JSON.stringify(summary.map((s) => ({ ...s, unlikeOtherMachines: across.get(s) ?? [] })), null, 2)); return; }
   const fmt = (s) => (s ? (s.min === s.max ? `${s.median}` : `${s.median} (${s.min}–${s.max})`) : '–');
   const runs = (s, pass) => `${s.runs[pass]} ${pass} pass${s.invalid ? ` (+${s.invalid} invalid)` : ''}`;
+  const across = machineDiffs(summary);
   for (const [name, { pass, cols, levels }] of Object.entries(COLUMNS)) {
     console.log(`\n### ${name}: median (range) over valid runs of the ${pass} pass\n`);
-    const head = ['cell', 'runs', ...(levels ? ['levels'] : []), ...cols.map(([l]) => l)];
+    const head = ['cell', 'runs', ...(levels ? ['levels'] : []), ...cols.map(([l]) => l), ...(across.size ? ['work unlike other machines'] : [])];
     console.log(`| ${head.join(' | ')} |`);
     console.log(`|${head.map(() => '---').join('|')}|`);
     for (const s of summary) {
-      const row = [s.cell, runs(s, pass), ...(levels ? [s.levels[pass].join(', ') || '–'] : []), ...cols.map(([, p]) => fmt(s.numbers[p]))];
+      const row = [s.cell, runs(s, pass), ...(levels ? [s.levels[pass].join(', ') || '–'] : []), ...cols.map(([, p]) => fmt(s.numbers[p])),
+        ...(across.size ? [across.get(s)?.join('<br>') ?? ''] : [])];
       console.log(`| ${row.join(' | ')} |`);
     }
   }

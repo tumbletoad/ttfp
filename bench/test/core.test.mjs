@@ -4,7 +4,7 @@ import { terminalApp, webApp } from '../lib/app.mjs';
 import { freshEstimate } from '../lib/match.mjs';
 import { cadence, spread } from '../lib/stats.mjs';
 import { countersOf, groups } from '../run.mjs';
-import { cellOf, summarize, workNotes } from '../tables.mjs';
+import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
 import { lockFile } from '../lib/slot.mjs';
 import { deadline, sizeWindow } from '../lib/web.mjs';
 import { spawn } from 'node:child_process';
@@ -438,6 +438,34 @@ test('tables name a build that recorded less work than another for the same case
   // Steps a second a little apart are the same work; 5 % apart is named.
   assert.deepEqual(workNotes(summarize([rec('aaaaaaaa'), rec('aaaaaaaa', { stepsPerS: 60.3 })])), []);
   assert.match(workNotes(summarize([rec('aaaaaaaa'), rec('bbbbbbbb', { stepsPerS: 57 })])).join(), /steps a second range 57 to 60/);
+});
+
+test('tables give runs of one build whose steps a second differ beyond 2 % rows of their own', () => {
+  const sig = { solver: '2d', quality: 'high', fps: '60', viewport: [[1280, 720]], level: [0], grid: [[832, 384]], seed: 1 };
+  const rec = (stepsPerS) => ({
+    schema: 'ttfp-bench-1', machine: 'm', version: 'web2d', commit: 'aaaaaaaa', dirty: false, case: { size: 'low' },
+    mode: { fps: '60', quality: 'high', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen'] },
+    app: { recorder: 'web-record-2', fps: 60, work: { signature: { ...sig, stepsPerS } } }, screen: {}, cost: {}, env: { throttled: false }, valid: true, invalidReasons: [],
+  });
+  const rows = summarize([rec(30), rec(60), rec(59.9), rec(60.1)]);
+  assert.deepEqual(rows.map((r) => [r.cell.replace(/.*\[|\]$/g, ''), r.runs.cost]), [['steps/s 30', 1], ['steps/s 59.9–60.1', 3]]);
+  assert.match(workNotes(rows).join(), /steps\/s 30 vs 59.9/);
+});
+
+test('tables name, beside its rows, the work a pinned cell did differently on another machine', () => {
+  const rec = (machine, grid, over = {}) => ({
+    schema: 'ttfp-bench-1', machine, version: 'web2d', commit: 'aaaaaaaa', dirty: false, case: { size: 'common' },
+    mode: { fps: '60', quality: 'high', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen'] },
+    app: { recorder: 'web-record-2', fps: 60, work: { signature: { solver: '2d', quality: 'high', viewport: [[1920, 1080]], grid: [grid], stepsPerS: 60 } } },
+    screen: {}, cost: {}, env: { throttled: false }, valid: true, invalidReasons: [], ...over,
+  });
+  const rows = summarize([rec('m1', [512, 320]), rec('m2', [256, 160])]);
+  const across = machineDiffs(rows);
+  assert.deepEqual(rows.map((r) => across.get(r)), [['on m2: grid [[512,320]] vs [[256,160]]'], ['on m1: grid [[256,160]] vs [[512,320]]']]);
+  // The same work on both machines, or a cell the ask does not fix (Auto quality), says nothing.
+  assert.equal(machineDiffs(summarize([rec('m1', [512, 320]), rec('m2', [512, 320])])).size, 0);
+  const auto = (m, g) => rec(m, g, { mode: { ...rec(m, g).mode, quality: 'auto' } });
+  assert.equal(machineDiffs(summarize([auto('m1', [512, 320]), auto('m2', [256, 160])])).size, 0);
 });
 
 test('tables keep workloads and thermal states apart, and count runs that failed', () => {
