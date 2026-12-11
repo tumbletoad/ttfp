@@ -439,21 +439,21 @@ test('tables name a build that recorded less work than another for the same case
   const notes = workNotes(rows);
   assert.equal(notes.length, 1);
   assert.match(notes[0], /bbbbbbbb.*did other work than.*aaaaaaaa.*grid \[\[832,384\]\] vs \[\[544,256\]\]/);
-  // Steps a second a little apart are the same work; 5 % apart is named.
-  assert.deepEqual(workNotes(summarize([rec('aaaaaaaa'), rec('aaaaaaaa', { stepsPerS: 60.3 })])), []);
-  assert.match(workNotes(summarize([rec('aaaaaaaa'), rec('bbbbbbbb', { stepsPerS: 57 })])).join(), /steps a second range 57 to 60/);
 });
 
-test('tables give runs of one build whose steps a second differ beyond 2 % rows of their own', () => {
-  const sig = { solver: '2d', quality: 'high', fps: '60', viewport: [[1280, 720]], level: [0], grid: [[832, 384]], seed: 1 };
+test('a cell whose simulation falls short of its 60 steps a second stays one row, and shows what it attained', () => {
+  // The laptop's web 3D at High: five runs that attained 26.3 to 27.2 of 60 steps a second.
+  const sig = { solver: '3d', quality: 'high', fps: '60', viewport: [[1920, 1200]], level: [0], grid: [[768, 384]], volume: [[256, 128, 64]], seed: 1 };
   const rec = (stepsPerS) => ({
-    schema: 'ttfp-bench-1', machine: 'm', version: 'web2d', commit: 'aaaaaaaa', dirty: false, case: { size: 'low' },
-    mode: { fps: '60', quality: 'high', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen'] },
-    app: { recorder: 'web-record-2', fps: 60, work: { signature: { ...sig, stepsPerS } } }, screen: {}, cost: {}, env: { throttled: false, thermal: ['Nominal'] }, valid: true, invalidReasons: [],
+    schema: 'ttfp-bench-1', machine: 'laptop', version: 'web3d', commit: 'c381f5dc', dirty: false, case: { size: 'low' },
+    mode: { fps: '60', quality: 'high', solver: '3d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen', 'timing'] },
+    app: { recorder: 'web-record-2', fps: 9, work: { signature: { ...sig, stepsPerS } } }, screen: {}, cost: {}, env: { throttled: false, thermal: ['Nominal'] }, valid: true, invalidReasons: [],
   });
-  const rows = summarize([rec(30), rec(60), rec(59.9), rec(60.1)]);
-  assert.deepEqual(rows.map((r) => [r.cell.replace(/.*\[|\]$/g, ''), r.runs.cost]), [['steps/s 30', 1], ['steps/s 59.9–60.1', 3]]);
-  assert.match(workNotes(rows).join(), /steps\/s 30 vs 59.9/);
+  const rows = summarize([26.3, 26.6, 26.9, 27, 27.2].map(rec));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].runs.cost, 5);
+  assert.deepEqual(rows[0].numbers['app.work.signature.stepsPerS'], { median: 26.9, min: 26.3, max: 27.2, n: 5 });
+  assert.deepEqual(workNotes(rows), []);
 });
 
 test('tables name, beside its rows, the work a pinned cell did differently on another machine', () => {
