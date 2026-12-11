@@ -10,9 +10,11 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { adapter } from './adapters/index.mjs';
-import { holdSlot, loadConfig } from './lib/config.mjs';
+import { loadConfig } from './lib/config.mjs';
+import { disown, holdSlot, own } from './lib/slot.mjs';
 import { round } from './lib/stats.mjs';
-import { newContent } from './lib/match.mjs';
+import { freshAtMost } from './lib/match.mjs';
+import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
 import { BLANK, chromeProcesses, launchChrome, navigate, serve, sleep } from './lib/web.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -53,7 +55,7 @@ window.ready = true;
 
 const { values } = parseArgs({ options: { target: { type: 'string', default: 'terminal' }, out: { type: 'string' } } });
 const config = loadConfig();
-holdSlot(config);
+await holdSlot(config);
 const os = await adapter();
 const awake = os.keepAwake();
 const dir = mkdtempSync(join(tmpdir(), 'ttfp-validate-'));
@@ -72,7 +74,9 @@ async function terminal() {
   const file = join(dir, 'pattern.json');
   const total = TERMINAL.reduce((a, [, s]) => a + s, 0);
   const term = os.launchTerminal({ command: [process.execPath, join(HERE, 'lib/pattern-term.mjs'), file, JSON.stringify(TERMINAL)], cells: [120, 40], title: `ttfp-validate-${process.pid}`, ghostty: config.ghostty });
+  own(term.pid);
   const screen = os.startScreen({ dir, seconds: total + 6 });
+  own(screen.pid);
   try {
     await Promise.race([term.exited, sleep((total + 20) * 1000)]);
     const trace = await screen.stop();
@@ -81,6 +85,8 @@ async function terminal() {
   } finally {
     term.kill();
     screen.kill();
+    await Promise.race([term.exited, sleep(3000)]);
+    disown(term.pid);
   }
 }
 
@@ -96,10 +102,20 @@ async function web() {
     const kinds = await chromeProcesses(chrome);
     const total = WEB.reduce((a, [, s]) => a + s, 0);
     screen = os.startScreen({ dir, seconds: total + 8 });
+    own(screen.pid);
     await sleep(5000); // the trace's own start
+    const chromeTrace = await startChromeTrace(chrome);
     const { marks, draws } = await chrome.page.eval(`pattern(${JSON.stringify(WEB)})`);
+    const presented = await chromeTrace.stop();
     const trace = await screen.stop();
-    return compare('web', trace, kinds.gpu, marks.map((m) => ({ label: m.every ? `every ${m.every} vsync` : 'still', ...m, every: m.every })), draws);
+    const segments = marks.map((m) => ({ label: m.every ? `every ${m.every} vsync` : 'still', ...m, every: m.every }));
+    const out = compare('web', trace, kinds.gpu, segments, draws);
+    // Chrome's own swaps per segment, beside the observer's presents.
+    for (const [i, s] of segments.entries()) {
+      const c = chromePresents(presented, { from: s.from + 100, to: s.to });
+      if (out.segments?.[i]) out.segments[i].chromeSwaps = c.presented ?? 0;
+    }
+    return out;
   } finally {
     screen?.kill();
     await chrome.close();
@@ -109,29 +125,28 @@ async function web() {
 
 /**
  * Per segment: what the window drew, what the observer saw of it, and the intervals in vsyncs.
- * For the terminal the screen frames are also matched to the writes, as run.mjs does.
+ * For the terminal, also the upper bound on fresh frames that run.mjs reports.
  */
 function compare(target, trace, pids, segments, drawn) {
   const all = os.screenFrames(trace, pids, segments[0].from, segments.at(-1).to);
   if (all.unavailable) return { target, pids, unavailable: all.unavailable };
   const vs = 1000 / all.refreshHz;
-  const fresh = target === 'terminal' ? newContent(drawn, all.times, vs) : null;
-  const out = { target, pids, refreshHz: all.refreshHz, ...(fresh && { lagMs: fresh.lagMs }), segments: [] };
+  const out = { target, pids, refreshHz: all.refreshHz, segments: [] };
   for (const s of segments) {
     // Skip the first 100 ms of a segment, where the last frame of the one before still shows.
     const from = s.from + 100, to = s.to, seconds = (to - from) / 1000;
     const inside = (t) => t >= from && t <= to;
-    const shown = all.times.filter(inside);
+    const shown = all.all.filter(inside);
     const d = drawn.filter(inside).length;
     const q = (times) => {
       const h = {};
       for (let i = 1; i < times.length; i++) { const n = Math.round((times[i] - times[i - 1]) / vs); h[n] = (h[n] ?? 0) + 1; }
       return h;
     };
-    const row = { segment: s.label, seconds: round(seconds, 2), drawn: d, drawnFps: round(d / seconds, 2), shown: shown.length, shownFps: round(shown.length / seconds, 2), vsyncsBetweenShown: q(shown) };
-    if (fresh) {
-      const n = fresh.times.filter(inside);
-      Object.assign(row, { newContent: n.length, newContentFps: round(n.length / seconds, 2), vsyncsBetweenNew: q(n) });
+    const row = { segment: s.label, seconds: round(seconds, 2), drawn: d, drawnFps: round(d / seconds, 2), presents: shown.length, presentsFps: round(shown.length / seconds, 2), vsyncsBetweenPresents: q(shown) };
+    if (target === 'terminal') {
+      const bound = freshAtMost(drawn, all.all, vs, from, to);
+      Object.assign(row, { freshAtMost: bound.count, lagMs: bound.lagMs });
     }
     out.segments.push(row);
   }

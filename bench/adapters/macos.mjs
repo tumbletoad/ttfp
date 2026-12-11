@@ -13,6 +13,15 @@ const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['i
 
 export const name = 'macos';
 
+/** Pauses and resumes a process the machine's `pause` list names. */
+export const pause = (pid) => process.kill(pid, 'SIGSTOP');
+export const resume = (pid) => process.kill(pid, 'SIGCONT');
+
+/** Stops a process the run launched detached, with every process of its group. */
+export function killTree(pid) {
+  try { process.kill(-pid, 'SIGKILL'); } catch { process.kill(pid, 'SIGKILL'); }
+}
+
 /** The main display: device pixels, scale and refresh rate as the system reports them. */
 export function display() {
   const all = JSON.parse(sh('system_profiler', ['SPDisplaysDataType', '-json'])).SPDisplaysDataType;
@@ -148,7 +157,7 @@ export function startPower(seconds) {
       const mw = [...text.matchAll(/Combined Power \(CPU \+ GPU \+ ANE\): (\d+) mW/g)].map((m) => Number(m[1]) / 1000);
       const idle = [...text.matchAll(/GPU idle residency:\s+([\d.]+)%/g)].map((m) => Number(m[1]));
       const thermal = [...new Set([...text.matchAll(/Current pressure level: (\w+)/g)].map((m) => m[1]))];
-      if (!mw.length) return { error: `powermetrics gave no samples: ${text.slice(0, 200) || 'no output'}` };
+      if (!mw.length) return { error: `powermetrics gave no samples: ${text.slice(0, 200) || 'no output'}`, source: 'powermetrics' };
       // Each CPU cluster's mean active residency and clock: the same work takes twice the
       // CPU time on the efficiency cores, so this explains CPU numbers that differ.
       const clusters = {};
@@ -159,7 +168,7 @@ export function startPower(seconds) {
           mhz: Math.round(at(new RegExp(`${name}-Cluster HW active frequency: (\\d+) MHz`, 'g'))),
         };
       }
-      return { powerW: mean(mw), samples: mw.length, gpuBusyPct: idle.length ? 100 - mean(idle) : null, thermal, clusters };
+      return { powerW: mean(mw), samples: mw.length, gpuBusyPct: idle.length ? 100 - mean(idle) : null, thermal, clusters, source: 'powermetrics combined power (CPU+GPU+ANE)' };
     },
   };
 }
@@ -178,6 +187,7 @@ export function startScreen({ dir, seconds }) {
   child.stderr.on('data', (d) => (log += d));
   const done = new Promise((r) => child.on('exit', r));
   return {
+    pid: child.pid,
     kill: () => child.exitCode === null && child.kill('SIGINT'),
     async stop() {
       const code = await done;
@@ -194,10 +204,13 @@ export function startScreen({ dir, seconds }) {
 }
 
 /**
- * Frames of `pids` that reached the display within [from, to] (wall-clock ms), from a trace
- * startScreen recorded. Each row of displayed-surfaces-interval is one composited frame on the
- * display and names the frame of every process it took a new surface from, as
- * "ghostty (76122):Frame 3:Surface 62".
+ * Presents of the window of `pids` on the display, from a trace startScreen recorded. Each row
+ * of displayed-surfaces-interval is one composited frame on the display and names the frame
+ * of every process it took a new surface from, as "ghostty (76122):Frame 3:Surface 62". The
+ * surface rotates through the window's swap chain, so the window is bound by exclusivity:
+ * the process is the run's own instance, which draws only the measured window, and a
+ * composited frame that takes two surfaces from it leaves the presents unattributable. Returns {source, all: [ms...],
+ * refreshHz, presentMode, surfaces} with the presents of the whole trace, or {unavailable}.
  */
 export function screenFrames(trace, pids, from, to) {
   if (trace.unavailable) return trace;
@@ -206,24 +219,29 @@ export function screenFrames(trace, pids, from, to) {
   if (trace.startedAt > from) return { unavailable: `the screen trace began ${Math.round(trace.startedAt - from)} ms after the span` };
   const ticks = trace.vsyncs.map((r) => Number(r.timestamp.text) / 1e6).sort((a, b) => a - b);
   const vsyncMs = median(ticks.slice(1).map((t, i) => t - ticks[i]));
-  const mine = new RegExp(`\\((${pids.join('|')})\\):Frame (\\d+)`, 'g');
-  const shown = [];
+  const mine = new RegExp(`\\((${pids.join('|')})\\):Frame [\\d.]+:Surface (\\d+)\\)`, 'g');
+  const all = [];
+  const surfaces = new Set();
   let direct = 0;
   for (const r of trace.surfaces) {
     const label = r['event-label']?.fmt ?? '';
     const frames = [...label.matchAll(mine)];
     if (!frames.length) continue;
     const at = trace.startedAt + Number(r.start.text) / 1e6;
-    shown.push(at);
+    if (frames.length > 1 && at >= from && at <= to) return { unavailable: `a display frame at ${Math.round(at - from)} ms into the span took ${frames.length} surfaces from processes ${pids.join(', ')}, so the window's presents cannot be told apart` };
+    for (const f of frames) surfaces.add(f[2]);
+    all.push(at);
     if (/yes/i.test(r['direct-to-display']?.fmt ?? '')) direct++;
   }
   const lastAt = trace.startedAt + ticks.at(-1);
   if (lastAt < to) return { unavailable: `the screen trace ended ${Math.round(to - lastAt)} ms before the span did` };
-  const inSpan = shown.filter((t) => t >= from && t <= to);
-  if (!inSpan.length) return { unavailable: `no frame of processes ${pids.join(', ')} reached the display in the span` };
+  all.sort((a, b) => a - b);
+  if (!all.some((t) => t >= from && t <= to)) return { unavailable: `no frame of processes ${pids.join(', ')} reached the display in the span` };
   return {
-    times: inSpan,
+    source: 'macos:xctrace-display',
+    all,
     refreshHz: round(1000 / vsyncMs, 2),
-    presentMode: direct === 0 ? 'composited' : direct === shown.length ? 'direct' : 'mixed',
+    presentMode: direct === 0 ? 'composited' : direct === all.length ? 'direct' : 'mixed',
+    surfaces: surfaces.size,
   };
 }

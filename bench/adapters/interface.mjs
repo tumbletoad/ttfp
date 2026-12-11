@@ -5,7 +5,7 @@
 // Sizes in points are the OS's logical units; `display().scale` turns them into pixels.
 
 export const FUNCTIONS = {
-  // The OS's name, as it appears in `screen.source`.
+  // The OS's name.
   name: 'string',
   // The main display now: { widthPx, heightPx, scale, refreshHz }.
   display: 'function',
@@ -27,8 +27,16 @@ export const FUNCTIONS = {
   // (windowId, file) writes a PNG of the window.
   screenshot: 'function',
   // () every process: Map(pid -> { ppid, cpuS, rssMB, name, command }), cpuS being the
-  // process's total CPU seconds from the OS's own accounting.
+  // process's total CPU seconds from the OS's own accounting and name its executable's file
+  // name, as local/bench.json's `pause` list names processes.
   processes: 'function',
+  // (pid) pauses a process the machine's `pause` list names, and (pid) resumes it. The slot's
+  // owner calls them around a run, and resumes after a failure or a kill too.
+  pause: 'function',
+  resume: 'function',
+  // (pid) stops a process the run launched and everything it started, at once. It is called
+  // only for processes the run launched and has not seen end.
+  killTree: 'function',
   // (procs) the pids of the window compositor in that map.
   compositorPids: 'function',
   // (procs) the pids of the screen observer's helpers that run outside the harness's own
@@ -39,16 +47,22 @@ export const FUNCTIONS = {
   // (seconds) starts sampling the whole machine's busy CPU: { stop(): Promise<cores | null> }.
   startLoad: 'function',
   // (seconds) starts sampling power: { stop(): Promise<{ powerW, gpuBusyPct, thermal: [level...],
-  // clusters?: { name: { activePct, mhz } } } | { error }> }.
+  // clusters?: { name: { activePct, mhz } }, source } | { error, source }> }. `source` names
+  // the reading, as `powermetrics combined power (CPU+GPU+ANE)`.
   // A machine with no power reading returns { error } and the record has no powerW.
   startPower: 'function',
   // ({ dir, seconds }) starts the screen observer for `seconds`, writing what it needs under
-  // `dir`: { stop(): Promise<trace>, kill() }. The trace is the adapter's own; only
+  // `dir`: { pid, stop(): Promise<trace>, kill() }. `pid` is the observer's process, which
+  // the slot's owner stops if the run dies. The trace is the adapter's own; only
   // screenFrames reads it.
   startScreen: 'function',
-  // (trace, pids, from, to) the times frames of `pids` reached the display within the span:
-  // { times: [ms...], refreshHz, presentMode: 'composited' | 'direct' | 'mixed' }, or
-  // { unavailable: reason } when they cannot be attributed to those processes or the span.
+  // (trace, pids, from, to) every present of the measured window on the display, the window
+  // being the one `pids` draw: { source, all: [ms...], refreshHz, presentMode: 'composited' |
+  // 'direct' | 'mixed' }. `all` covers the whole trace, sorted; the core cuts it to the span
+  // and needs the present before it. `source` names the observer, as `macos:xctrace-display`.
+  // Returns { unavailable: reason } when the presents cannot be bound to that one window
+  // (another surface of those processes, or presents of another window, mixed in) or the
+  // trace does not cover [from, to].
   screenFrames: 'function',
 };
 

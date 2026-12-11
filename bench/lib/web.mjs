@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { connect, page as attach } from './cdp.mjs';
+import { disown, own } from './slot.mjs';
 
 /**
  * Serves `pages` ({path: html}) on a free local port. The isolation headers give
@@ -32,7 +33,7 @@ export const BLANK = '<!doctype html><meta charset=utf-8><title>TTFP bench</titl
 /**
  * Starts Chrome ({path, flags} from the adapter) with a fresh profile of its own on `url`, as
  * an app window with no tab strip.
- * Returns {cdp, page, pid, profile, close()}.
+ * Returns {cdp, page, pid, profile, close()}; on a failure it closes what it opened and throws.
  */
 export async function launchChrome({ chrome, url }) {
   const profile = mkdtempSync(join(tmpdir(), 'ttfp-bench-chrome-'));
@@ -52,25 +53,30 @@ export async function launchChrome({ chrome, url }) {
     '--window-position=0,0',
     `--app=${url}`,
   ], { stdio: 'ignore', detached: true });
+  own(child.pid);
   const exited = new Promise((r) => child.on('exit', r));
-  const portFile = join(profile, 'DevToolsActivePort');
-  for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
-  if (!existsSync(portFile)) { child.kill(); throw new Error('Chrome opened no debugging port'); }
-  const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
-  const cdp = await connect(port);
-  let pg;
-  for (let i = 0; i < 100 && !pg; i++) pg = await attach(cdp).catch(() => sleep(50).then(() => null));
-  if (!pg) throw new Error('Chrome showed no page');
-  return {
-    cdp, page: pg, pid: child.pid, profile,
-    async close() {
-      await cdp.send('Browser.close').catch(() => {});
-      cdp.close();
-      await Promise.race([exited, sleep(5000)]);
-      try { process.kill(child.pid, 0); child.kill('SIGKILL'); } catch {}
-      rmSync(profile, { recursive: true, force: true });
-    },
+  let cdp = null;
+  const close = async () => {
+    if (cdp) { await cdp.send('Browser.close').catch(() => {}); cdp.close(); }
+    await Promise.race([exited, sleep(5000)]);
+    if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await Promise.race([exited, sleep(2000)]); }
+    disown(child.pid);
+    rmSync(profile, { recursive: true, force: true });
   };
+  try {
+    const portFile = join(profile, 'DevToolsActivePort');
+    for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
+    if (!existsSync(portFile)) throw new Error('Chrome opened no debugging port');
+    const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
+    cdp = await connect(port);
+    let pg;
+    for (let i = 0; i < 100 && !pg; i++) pg = await attach(cdp).catch(() => sleep(50).then(() => null));
+    if (!pg) throw new Error('Chrome showed no page');
+    return { cdp, page: pg, pid: child.pid, profile, close };
+  } catch (e) {
+    await close();
+    throw e;
+  }
 }
 
 const VIEW = '({ w: innerWidth, h: innerHeight, ow: outerWidth, oh: outerHeight, dpr: devicePixelRatio, sw: screen.width, sh: screen.height })';
