@@ -2,7 +2,8 @@
 // frames the loop draws and skips and the changes it makes; it never paces, stops or
 // replaces the loop.
 
-import type { Timing } from './timing';
+import { type CpuSpans, type CpuStage, spread } from './profile';
+import type { Method, Timing, Unavailable } from './timing';
 
 /** One display frame: a `requestAnimationFrame` callback of the loop. */
 export interface RecordFrame {
@@ -84,13 +85,51 @@ export interface Recording {
     available: boolean;
     /** The greatest common divisor of every raw timestamp read, ns: 65536 where Chrome rounds them to 2^16 ns. */
     quantumNs: number | null;
+    /** Drawn frames with every pass, or with `profile` every stage, timed: these have `gpuMs`. */
     framesTimed: number;
+    /** Drawn frames with some of their times missing: no `gpuMs`, and left out of `passes` and `bySteps`. */
+    framesPartial: number;
     /** Drawn frames with no GPU time: timing off, or the readback ring still busy. */
     framesUntimed: number;
-    /** Mean GPU milliseconds per timed frame for each pass. */
+    /** Mean GPU milliseconds per timed frame for each pass, or with `profile` each stage. */
     passes: Record<string, number>;
+    /** The timed frames by their solver steps, 0 to 3: how many, and the ms of each pass or stage summed over them. */
+    bySteps: { steps: number; frames: number; ms: Record<string, number> }[];
+    /** Each pass, or with `profile` each stage, as timed over the record. */
+    stages: GpuStage[];
+  };
+  /** With `profile`: how the stages were timed, and the CPU's stages. */
+  profile?: {
+    /** How the GPU's stages were timed, or null with why not in `gpuUnavailable`. */
+    method: Method | null;
+    gpuUnavailable: string | null;
+    queries: { count: number; ring: number } | null;
+    /** Stages that could not be timed on their own, and the pass whose time holds theirs. */
+    unavailable: Unavailable[];
+    cpu: CpuStage[];
+    /** The CPU spans of the page's start, before its first frame. */
+    startup: { name: string; ms: number; parent: string | null }[];
   };
   errors: string[];
+}
+
+/**
+ * A pass, or a stage of one, over a record. A frame may run it more than once (a stage of
+ * each step). Its times count only from frames in which every run of it was timed.
+ */
+export interface GpuStage {
+  name: string;
+  /** A whole pass, or with `profile` a stage timed inside its pass or split into a pass of its own. `event/` names a pass for a change: a new size, spread, grid or chimney. */
+  method: 'pass' | Method;
+  /** Frames it ran in: every run timed, some, or none (past the frame's queries, a busy readback, a reading out of bounds). */
+  frames: { complete: number; partial: number; skipped: number };
+  /** Its runs in the complete frames, and their times. */
+  runs: number;
+  totalMs: number;
+  meanMs: number;
+  p50Ms: number;
+  p95Ms: number;
+  maxMs: number;
 }
 
 /** What the record needs from the page. */
@@ -98,6 +137,8 @@ export interface Page {
   state(): RecordState;
   fire(): Recording['fire'];
   timing: Timing | undefined;
+  /** The CPU's stages, with `profile`. */
+  cpu: CpuSpans | undefined;
   adapter: Recording['adapter'];
   version: string;
   dev: boolean;
@@ -123,7 +164,10 @@ export class Recorder {
   private readonly events: RecordEvent[] = [];
   private readonly errors: string[] = [];
   private readonly passes = new Map<string, number>();
+  private readonly stages = new Map<string, { ms: number[]; complete: number; partial: number; skipped: number; whole: boolean }>();
+  private readonly bySteps = new Map<number, { frames: number; ms: Map<string, number> }>();
   private framesTimed = 0;
+  private framesPartial = 0;
   private t0 = NaN;
   private head!: { startedAt: number; start: RecordState; fire: Recording['fire'] };
   private readonly stepMs = clockStep();
@@ -134,12 +178,53 @@ export class Recorder {
 
   constructor(private readonly page: Page, private readonly seconds: number, private readonly done: (r: Recording) => void) {
     if (page.timing) {
-      page.timing.onFrame = (tag, ms, labels, each) => {
+      page.timing.onFrame = (tag, ms, stretches, each) => {
         const f = this.frames[tag];
         if (!f) return;
+        // Each stage's runs in this frame: timed, missed, and their ms.
+        const mine = new Map<string, { whole: boolean; ms: number[]; missed: number }>();
+        stretches.forEach(({ name, whole }, i) => {
+          let m = mine.get(name);
+          if (!m) {
+            m = { whole, ms: [], missed: 0 };
+            mine.set(name, m);
+          }
+          if (Number.isNaN(each[i])) m.missed++;
+          else m.ms.push(each[i]);
+        });
+        let complete = stretches.length > 0;
+        for (const [name, m] of mine) {
+          let st = this.stages.get(name);
+          if (!st) {
+            st = { ms: [], complete: 0, partial: 0, skipped: 0, whole: m.whole };
+            this.stages.set(name, st);
+          }
+          if (m.missed === 0) {
+            st.complete++;
+            st.ms.push(...m.ms);
+          } else {
+            complete = false;
+            if (m.ms.length > 0) st.partial++;
+            else st.skipped++;
+          }
+        }
+        if (!complete) {
+          if (!Number.isNaN(ms)) this.framesPartial++;
+          return;
+        }
         f.gpuMs = ms;
         this.framesTimed++;
-        labels.forEach((l, i) => Number.isNaN(each[i]) || this.passes.set(l, (this.passes.get(l) ?? 0) + each[i]));
+        let group = this.bySteps.get(f.steps);
+        if (!group) {
+          group = { frames: 0, ms: new Map() };
+          this.bySteps.set(f.steps, group);
+        }
+        group.frames++;
+        for (const [name, m] of mine) {
+          const sum = m.ms.reduce((x, y) => x + y, 0);
+          this.passes.set(name, (this.passes.get(name) ?? 0) + sum);
+          group.ms.set(name, (group.ms.get(name) ?? 0) + sum);
+        }
       };
     }
   }
@@ -150,6 +235,7 @@ export class Recorder {
     if (Number.isNaN(this.t0)) {
       this.t0 = now;
       this.head = { startedAt: now, start: this.page.state(), fire: this.page.fire() };
+      this.page.cpu?.begin();
     } else if (now - this.t0 >= this.seconds * 1000) {
       void this.close();
       return -1;
@@ -185,8 +271,10 @@ export class Recorder {
     if (!this.open) return;
     this.open = false;
     if (Number.isNaN(this.t0)) this.head = { startedAt: performance.now(), start: this.page.state(), fire: this.page.fire() };
-    // The state at the last frame, before the page changes while the readbacks drain.
+    // The state and the CPU's stages at the last frame, before the page goes on while the readbacks drain.
     const end = this.page.state();
+    const cpu = this.page.cpu;
+    const cpuStages = cpu?.end() ?? [];
     const timing = this.page.timing;
     if (timing) {
       await timing.drain();
@@ -196,6 +284,15 @@ export class Recorder {
     const drawn = frames.filter((f) => f.drawn).length;
     const passes: Record<string, number> = {};
     for (const [k, v] of this.passes) passes[k] = v / Math.max(this.framesTimed, 1);
+    const method = timing?.method;
+    const stages = [...this.stages].map(([name, st]) => ({
+      name,
+      method: st.whole || !method ? ('pass' as const) : method,
+      frames: { complete: st.complete, partial: st.partial, skipped: st.skipped },
+      runs: st.ms.length,
+      ...spread(st.ms),
+    }));
+    const bySteps = [...this.bySteps].sort(([a], [b]) => a - b).map(([steps, g]) => ({ steps, frames: g.frames, ms: Object.fromEntries(g.ms) }));
     this.done({
       schema: 1,
       build: { version: this.page.version, dev: this.page.dev },
@@ -213,9 +310,24 @@ export class Recorder {
         available: timing !== undefined,
         quantumNs: timing?.quantumNs ?? null,
         framesTimed: this.framesTimed,
-        framesUntimed: drawn - this.framesTimed,
+        framesPartial: this.framesPartial,
+        framesUntimed: drawn - this.framesTimed - this.framesPartial,
         passes,
+        bySteps,
+        stages,
       },
+      ...(cpu
+        ? {
+            profile: {
+              method: method ?? null,
+              gpuUnavailable: method ? null : timing ? 'GPU timing is off' : 'this device has no timestamp queries',
+              queries: method && timing ? timing.queries : null,
+              unavailable: timing ? [...timing.unavailable.values()] : [],
+              cpu: cpuStages,
+              startup: cpu.startup,
+            },
+          }
+        : {}),
       errors: this.errors,
     });
   }
