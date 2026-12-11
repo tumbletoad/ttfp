@@ -11,7 +11,7 @@ import { loadConfig, ROOT } from './lib/config.mjs';
 import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
 import { build, source } from './lib/build.mjs';
 import { terminalApp, webApp } from './lib/app.mjs';
-import { cadence, round, spread } from './lib/stats.mjs';
+import { cadence, inSpan, round, spread } from './lib/stats.mjs';
 import { ASSUMPTION, freshEstimate, METHOD } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
 import { BLANK, chromeProcesses, deadline, launchChrome, navigate, serve, sizeWindow, sleep } from './lib/web.mjs';
@@ -323,11 +323,11 @@ export async function measure(o, os, { root, record } = {}) {
   const windows = [];
   while (Date.now() < end - 100) {
     windows.push(await os.windowsOf(root));
-    await sleep(Math.min(2000, end - 100 - Date.now()));
+    await sleep(Math.max(0, Math.min(2000, end - 100 - Date.now())));
   }
   let back = false;
   rec?.done.then(() => { back = true; }, () => { back = true; });
-  await sleep((rec ? end - 60 : end) - Date.now());
+  await sleep(Math.max(0, (rec ? end - 60 : end) - Date.now()));
   // Power and load end with the first read at the span's end, not when the recording is back.
   let ending = null;
   const stop = () => Promise.all([power.stop(), load.stop()]);
@@ -414,7 +414,7 @@ export function screenOf(os, run, expectedFps) {
   if (seen.unavailable) return { unavailable: seen.unavailable, ...(run.chrome && { chrome: run.chrome }) };
   const { from, to } = run.screenSpan;
   const seconds = (to - from) / 1000;
-  const presents = seen.all.filter((t) => t >= from && t < to);
+  const presents = seen.all.filter(inSpan(from, to));
   const edges = [from, ...presents, to];
   const intervals = edges.slice(1).map((t, i) => t - edges[i]);
   const out = {
@@ -424,7 +424,7 @@ export function screenOf(os, run, expectedFps) {
     presents: { count: presents.length, fps: round(presents.length / seconds, 2), intervalMs: spread(intervals) },
   };
   if (run.writes) {
-    const writes = run.writes.filter((t) => t >= from && t < to);
+    const writes = run.writes.filter(inSpan(from, to));
     const est = freshEstimate(run.writes, seen.all, 1000 / seen.refreshHz, from, to);
     return {
       ...out,

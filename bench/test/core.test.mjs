@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { terminalApp, webApp } from '../lib/app.mjs';
 import { freshEstimate } from '../lib/match.mjs';
-import { cadence, spread } from '../lib/stats.mjs';
+import { cadence, inSpan, spread } from '../lib/stats.mjs';
 import { countersOf, fillsDisplay, groups, measure, screenOf, throttledOf } from '../run.mjs';
 import { folderPlan } from '../matrix.mjs';
 import { configFile } from '../lib/config.mjs';
@@ -640,6 +640,10 @@ test('the screen span is [from, to): a present exactly at its end belongs to the
   assert.equal(s.presents.count, 2);
   const t = screenOf(os, { pids: { screen: [] }, trace: {}, screenSpan: { from: 1000, to: 2000 }, writes: [1000, 2000] }, 60);
   assert.equal(t.writes, 1);
+  // The fresh-frame estimate: the write shown exactly at the end is not counted.
+  assert.equal(freshEstimate([995, 1495, 1995], [990, 1000, 1500, 2000], 10, 1000, 2000).count, 2);
+  // The one span test the validator and Chrome's trace use too.
+  assert.deepEqual([999, 1000, 1999, 2000].map(inSpan(1000, 2000)), [false, true, true, false]);
 });
 
 test('every batch of a matrix folder subtracts the one idle sample taken before the folder\'s first run', () => {

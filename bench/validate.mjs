@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util';
 import { adapter } from './adapters/index.mjs';
 import { loadConfig } from './lib/config.mjs';
 import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
-import { round } from './lib/stats.mjs';
+import { inSpan, round } from './lib/stats.mjs';
 import { freshEstimate } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
 import { BLANK, chromeProcesses, launchChrome, navigate, serve, sleep } from './lib/web.mjs';
@@ -140,7 +140,7 @@ function compare(target, trace, pids, segments, drawn) {
   for (const s of segments) {
     // Skip the first 100 ms of a segment, where the last frame of the one before still shows.
     const from = s.from + 100, to = s.to, seconds = (to - from) / 1000;
-    const inside = (t) => t >= from && t <= to;
+    const inside = inSpan(from, to);
     const shown = all.all.filter(inside);
     const d = drawn.filter(inside).length;
     const q = (times) => {
