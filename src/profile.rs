@@ -2,8 +2,11 @@
 //! without it. Each stage of the pipeline is named once, in the table below, with the
 //! stage whose span encloses it, so a stage's children can be checked against it.
 //!
-//! A stage is timed with a guard: `let _t = span(Stage::Advect);` adds the time until the
-//! guard drops to the stage's tally on this thread. `take` hands over the tallies since
+//! A stage is timed with a guard: `let timer = span(Stage::Advect);` adds the time until
+//! the guard drops to the stage's tally on this thread. Without the feature a guard is an
+//! empty value with no drop, and a stage is a guard rather than a closure: a closure or
+//! a drop, even an empty one, changes what the optimizer inlines, and the build without
+//! the feature would no longer be the code that ships. `take` hands over the tallies since
 //! the last call and starts them again, once a frame. The tallies are a fixed array, so
 //! timing allocates nothing.
 
@@ -100,6 +103,7 @@ stages! {
     GlowFar2 "glow.far.2" AddGlow,
     GlowNarrow "glow.narrow" AddGlow,
     GlowWide "glow.wide" AddGlow,
+    GlowMix "glow.mix" AddGlow,
     Rim "render.rim" Render,
     Resample "render.resample" Render,
     Light "render.light" Render,
@@ -193,13 +197,6 @@ pub struct Tally {
 pub use timing::take;
 pub use timing::{Span, clear, span};
 
-/// Runs `f` as `stage`.
-#[inline(always)]
-pub fn timed<T>(stage: Stage, f: impl FnOnce() -> T) -> T {
-    let _t = span(stage);
-    f()
-}
-
 #[cfg(feature = "profile")]
 mod timing {
     use std::cell::Cell;
@@ -257,12 +254,6 @@ mod timing {
 
     /// Times nothing: the build has no timers.
     pub struct Span;
-
-    /// Ends nothing, so that a span can end where the timed build ends it.
-    impl Drop for Span {
-        #[inline(always)]
-        fn drop(&mut self) {}
-    }
 
     #[inline(always)]
     pub fn span(_: Stage) -> Span {

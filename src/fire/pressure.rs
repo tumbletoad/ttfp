@@ -202,7 +202,7 @@ impl Level {
 fn vcycle(levels: &mut [Level]) {
     let (fine, rest) = levels.split_first_mut().expect("at least one level");
     #[cfg(feature = "profile")]
-    let t = fine.timed();
+    let timer = fine.timed();
     let Some(coarse) = rest.first_mut() else {
         fine.smooth(COARSE_SWEEPS);
         return;
@@ -230,7 +230,7 @@ fn vcycle(levels: &mut [Level]) {
         coarse.q[k..k + coarse.nx].fill(0.0);
     }
     #[cfg(feature = "profile")]
-    drop(t);
+    drop(timer);
     vcycle(rest);
     #[cfg(feature = "profile")]
     let _t = fine.timed();
@@ -303,7 +303,7 @@ impl Pressure {
     ) {
         let fine = &mut self.levels[0];
         #[cfg(feature = "profile")]
-        let t = fine.timed();
+        let timer = fine.timed();
         let (nx, ny) = (fine.nx, fine.ny);
         let s = fine.stride();
         for j in 0..ny {
@@ -317,7 +317,7 @@ impl Pressure {
             }
         }
         #[cfg(feature = "profile")]
-        drop(t);
+        drop(timer);
         for _ in 0..cycles {
             vcycle(&mut self.levels);
         }

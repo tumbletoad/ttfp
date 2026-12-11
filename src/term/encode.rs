@@ -3,7 +3,7 @@
 
 use super::fit::{self, Split};
 use crate::frame::{Frame, Glyphs, Rgb};
-use crate::profile::{Stage, span, timed};
+use crate::profile::{Stage, span};
 
 const BEGIN_SYNC: &[u8] = b"[?2026h";
 const END_SYNC: &[u8] = b"[?2026l";
@@ -133,9 +133,13 @@ impl Encoder {
     pub fn encode(&mut self, frame: &Frame, text: Option<&Text>, out: &mut Vec<u8>) {
         let (size, glyphs) = (frame.cells(), frame.glyphs());
         let full = (size, glyphs) != (self.size, self.glyphs);
-        timed(Stage::Fit, || self.fit(frame, full));
+        let timer = span(Stage::Fit);
+        self.fit(frame, full);
+        drop(timer);
         if let Some(text) = text {
-            timed(Stage::Text, || text.draw(&mut self.next, frame));
+            let timer = span(Stage::Text);
+            text.draw(&mut self.next, frame);
+            drop(timer);
         }
         let _t = span(Stage::Diff);
 

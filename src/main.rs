@@ -1,3 +1,7 @@
+// Without the profiler a span is an empty value with no drop, so the build has nothing
+// of the timers left; its spans still end with `drop` where the timed build ends them.
+#![cfg_attr(not(feature = "profile"), allow(clippy::drop_non_drop))]
+
 use std::fs;
 use std::io::{self, IsTerminal};
 use std::path::Path;
@@ -7,7 +11,7 @@ use std::time::{Duration, Instant};
 use ttfp::fire::Fire;
 use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
-use ttfp::profile::{self, Stage, span, timed};
+use ttfp::profile::{self, Stage, span};
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
@@ -129,7 +133,9 @@ fn burn_out(
     profile::clear();
 
     loop {
-        timed(Stage::Wait, || terminal.wait(pace.due(), &mut keys))?;
+        let waiting = span(Stage::Wait);
+        terminal.wait(pace.due(), &mut keys)?;
+        drop(waiting);
         let now = Instant::now();
         let acting = span(Stage::Act);
         if act(keys.drain(..), controls, &mut fire, now, file) == Some(Press::Quit) {
@@ -151,22 +157,26 @@ fn burn_out(
 
         let glyphs = controls.settings.glyphs.unwrap_or(drawn);
         let params = &controls.settings.params;
-        let cells = timed(Stage::Size, || terminal.size())?;
-        let (resized, step) = timed(Stage::Burn, || {
-            burn(&mut fire, &mut frame, cells, glyphs, steps, params)
-        });
-        let mode = controls.settings.meter;
-        timed(Stage::Meter, || meter.draw(mode, now, &mut frame));
+        let sizing = span(Stage::Size);
+        let cells = terminal.size()?;
+        drop(sizing);
+        let burning = span(Stage::Burn);
+        let (resized, step) = burn(&mut fire, &mut frame, cells, glyphs, steps, params);
+        drop(burning);
+        let metering = span(Stage::Meter);
+        meter.draw(controls.settings.meter, now, &mut frame);
+        drop(metering);
         bytes.clear();
-        let rate = pace.rate();
-        let text = timed(Stage::Overlay, || {
-            let note = meter.note();
-            controls.overlay(now, &mut frame, note.as_deref(), rate)
-        });
-        timed(Stage::Encode, || {
-            encoder.encode(&frame, text.as_ref(), &mut bytes)
-        });
-        let sent = timed(Stage::Write, || terminal.write(&bytes))?;
+        let overlaying = span(Stage::Overlay);
+        let note = meter.note();
+        let text = controls.overlay(now, &mut frame, note.as_deref(), pace.rate());
+        drop(overlaying);
+        let encoding = span(Stage::Encode);
+        encoder.encode(&frame, text.as_ref(), &mut bytes);
+        drop(encoding);
+        let writing = span(Stage::Write);
+        let sent = terminal.write(&bytes)?;
+        drop(writing);
         let done = Instant::now();
         meter.sent(now);
         // A write that a quit signal cut short did not show the frame.
@@ -186,7 +196,9 @@ fn burn_out(
         if options.frames == Some(frames) {
             return Ok(Ended::Frames);
         }
+        let pacing = span(Stage::Pace);
         pace.sent(step, done, !resized);
+        drop(pacing);
     }
 }
 
@@ -202,12 +214,20 @@ fn burn(
     params: &Params,
 ) -> (bool, Duration) {
     let was = (frame.cells(), frame.glyphs());
-    timed(Stage::Resize, || frame.resize(columns, rows, glyphs));
-    timed(Stage::LayOut, || fire.lay_out(frame));
+    let resizing = span(Stage::Resize);
+    frame.resize(columns, rows, glyphs);
+    drop(resizing);
+    let laying = span(Stage::LayOut);
+    fire.lay_out(frame);
+    drop(laying);
     let start = Instant::now();
-    timed(Stage::Steps, || fire.steps(steps, params));
+    let stepping = span(Stage::Steps);
+    fire.steps(steps, params);
+    drop(stepping);
     let step = start.elapsed();
-    timed(Stage::Render, || fire.render(frame));
+    let rendering = span(Stage::Render);
+    fire.render(frame);
+    drop(rendering);
     (was != (frame.cells(), frame.glyphs()), step)
 }
 

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use ttfp::fire::{Fire, OPENING, STEPS_PER_SECOND};
 use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
-use ttfp::profile::{Stage, span, timed};
+use ttfp::profile::{Stage, span};
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use crate::controls;
@@ -128,6 +128,7 @@ impl Screen {
         let Some(terminal) = &mut self.terminal else {
             return Ok(self.cells);
         };
+        let _t = span(Stage::Size);
         let cells = terminal.size()?;
         if cells != self.cells {
             self.cells = cells;
@@ -173,6 +174,7 @@ impl Screen {
         let Some(terminal) = &mut self.terminal else {
             return Ok(None);
         };
+        let _t = span(Stage::Write);
         terminal.write(bytes)?;
         Ok(Some(Instant::now()))
     }
@@ -245,32 +247,42 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
             began = (Instant::now(), Cpu::now());
         }
         let due = pace.as_ref().map_or_else(Instant::now, Pace::due);
-        if !timed(Stage::Wait, || screen.wait(due, &mut keys))? {
+        let waiting = span(Stage::Wait);
+        if !screen.wait(due, &mut keys)? {
             return Ok(None);
         }
+        drop(waiting);
         // The size is read before the timed stages: a console call that measures the
         // console, not the fire.
-        let (columns, rows) = timed(Stage::Size, || screen.size())?;
+        let (columns, rows) = screen.size()?;
         let burning = span(Stage::Burn);
         let was = (frame.cells(), frame.glyphs());
-        timed(Stage::Resize, || {
-            frame.resize(columns, rows, glyphs(screen))
-        });
+        let timer = span(Stage::Resize);
+        frame.resize(columns, rows, glyphs(screen));
+        drop(timer);
         resized |= n >= WARM_FRAMES && (frame.cells(), frame.glyphs()) != was;
-        timed(Stage::LayOut, || fire.lay_out(&frame));
+        let timer = span(Stage::LayOut);
+        fire.lay_out(&frame);
+        drop(timer);
         let start = Instant::now();
-        timed(Stage::Steps, || fire.steps(STEPS, params));
+        let timer = span(Stage::Steps);
+        fire.steps(STEPS, params);
+        drop(timer);
         let stepped = Instant::now();
-        timed(Stage::Render, || fire.render(&mut frame));
+        let timer = span(Stage::Render);
+        fire.render(&mut frame);
+        drop(timer);
         drop(burning);
-        timed(Stage::Meter, || {
-            meter.draw(options.meter, stepped, &mut frame)
-        });
+        let timer = span(Stage::Meter);
+        meter.draw(options.meter, stepped, &mut frame);
+        drop(timer);
         let rendered = Instant::now();
         bytes.clear();
-        timed(Stage::Encode, || encoder.encode(&frame, None, &mut bytes));
+        let timer = span(Stage::Encode);
+        encoder.encode(&frame, None, &mut bytes);
+        drop(timer);
         let encoded = Instant::now();
-        let sent = timed(Stage::Write, || screen.write(&bytes))?;
+        let sent = screen.write(&bytes)?;
         meter.sent(start);
         if n < WARM_FRAMES {
             before = sent;
@@ -283,7 +295,9 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
             });
         }
         if let Some(pace) = &mut pace {
+            let timer = span(Stage::Pace);
             pace.sent(stepped - start, Instant::now(), true);
+            drop(timer);
         }
         // The warm-up's tallies are dropped, so the first measured frame's are its own.
         #[cfg(feature = "profile")]
