@@ -9,7 +9,11 @@
 // the work as the app itself recorded them) and per thermal state where its runs have more
 // than one. Cases asked alike whose recorded work differs, across builds or within one, are
 // named in the notes: a build that does less work than another is not compared with it.
-// Runs whose steps a second differ by more than 2 % take rows of their own. A cell whose
+// The solver steps a second a run attained are a number of its row, not its work: both apps
+// ask the fire for 60 a second whatever the frame rate or quality (STEPS_PER_SECOND, the
+// web's DT), so fewer is a machine that fell short, as web 3D at High does on a laptop's
+// GPU. The record does not name the rate asked; a build that asked another would need it
+// there before the tables could tell the two apart. A cell whose
 // work the ask fixes (`low` or `common`, pinned quality) gives, beside its rows, the
 // settings in which another machine's work differed.
 
@@ -25,6 +29,7 @@ export const COLUMNS = {
   app: { pass: 'cost', cols: [
     ['fps', 'app.fps'], ['frame p50 ms', 'app.frameMs.p50'], ['frame p99 ms', 'app.frameMs.p99'],
     ['late', 'app.late'], ['dropped', 'app.dropped'], ['errors', 'app.errors'],
+    ['sim steps/s of 60', 'app.work.signature.stepsPerS'],
   ], levels: true },
   screen: { pass: 'screen', cols: [
     ['presents fps', 'screen.presents.fps'],
@@ -48,34 +53,16 @@ export const caseOf = (r) => [r.machine, r.version, r.case.size,
   .filter(Boolean).join(' ');
 /** Runs that measured the same thing: machine, version, build, size, settings and workload. */
 export const cellOf = (r) => caseOf(r).replace(`${r.machine} ${r.version} `, `${r.machine} ${r.version} ${(r.commit?.slice(0, 8) ?? 'unbuilt') + (r.dirty ? '+' : '')} `);
-/** The work a run recorded: its recorder and its signature, less the steps a second, which `stepRows` groups. */
+/** The work a run recorded: its recorder and its signature, less the steps a second it attained. */
 export function workOf(r) {
   const { stepsPerS, ...sig } = r.app?.work?.signature ?? {};
   return { recorder: r.app?.recorder ?? null, ...sig };
 }
-/**
- * Runs whose solver steps a second lie within STEPS_TOLERANCE of the lowest of their group
- * did the same work a second, and share a row; further apart they did different work (30
- * and 60 steps a second are twice the work). Returns the groups, lowest first, as {min, max}.
- */
-export const STEPS_TOLERANCE = 0.02;
-export function stepRows(values) {
-  const groups = [];
-  for (const v of [...new Set(values)].sort((a, b) => a - b)) {
-    const g = groups.at(-1);
-    if (g && v <= g.min * (1 + STEPS_TOLERANCE)) g.max = v;
-    else groups.push({ min: v, max: v });
-  }
-  return groups;
-}
-const stepsOf = (r) => r.app?.work?.signature?.stepsPerS;
-const sameSteps = (a, b) => (!a || !b ? !a === !b : Math.max(a.min, b.min) <= Math.min(a.min, b.min) * (1 + STEPS_TOLERANCE));
-/** The settings two rows' work differs in, steps a second within the tolerance aside. */
+/** The settings two rows' work differs in. */
 function workDiff(a, b) {
   const keys = [...new Set([...Object.keys(a.signature), ...Object.keys(b.signature)])];
   const diff = keys.filter((k) => JSON.stringify(a.signature[k]) !== JSON.stringify(b.signature[k]))
     .map((k) => `${k} ${JSON.stringify(a.signature[k])} vs ${JSON.stringify(b.signature[k])}`);
-  if (!sameSteps(a.stepsPerS, b.stepsPerS)) diff.push(`steps/s ${a.stepsPerS?.min ?? '–'} vs ${b.stepsPerS?.min ?? '–'}`);
   return diff;
 }
 /**
@@ -111,19 +98,16 @@ export function summarize(records) {
   for (const [cell, rs] of cells) {
     const valid = rs.filter((r) => r.valid);
     const works = [...new Set(valid.map((r) => hashOf(workOf(r))))];
-    const steps = stepRows(valid.map(stepsOf).filter((x) => typeof x === 'number'));
-    const stepRow = (r) => steps.find((g) => stepsOf(r) >= g.min && stepsOf(r) <= g.max) ?? null;
     const states = [...new Set(valid.map(thermalOf))].sort();
-    const parts = (works.length ? works : [null]).flatMap((w) => (steps.length > 1 ? steps : [null]).flatMap((g) => (states.length > 1 || states[0] === 'unknown' ? states : [null]).map((hot) => [
-      [works.length > 1 && `work ${w}`, g && `steps/s ${g.min === g.max ? g.min : `${g.min}–${g.max}`}`, hot].filter(Boolean).join(', '),
-      (r) => (w === null || hashOf(workOf(r)) === w) && (g === null || stepRow(r) === g) && (hot === null || thermalOf(r) === hot),
-    ])));
+    const parts = (works.length ? works : [null]).flatMap((w) => (states.length > 1 || states[0] === 'unknown' ? states : [null]).map((hot) => [
+      [works.length > 1 && `work ${w}`, hot].filter(Boolean).join(', '),
+      (r) => (w === null || hashOf(workOf(r)) === w) && (hot === null || thermalOf(r) === hot),
+    ]));
     for (const [i, [label, keep]] of parts.entries()) {
       const mine = valid.filter(keep);
       if (i && !mine.length) continue;
       const invalid = i === 0 ? rs.filter((r) => !r.valid) : [];
       const byPass = { screen: mine.filter((r) => passOf(r) === 'screen'), cost: mine.filter((r) => passOf(r) === 'cost') };
-      const mineSteps = mine.map(stepsOf).filter((x) => typeof x === 'number');
       out.push({
         cell: label ? `${cell} [${label}]` : cell,
         case: caseOf(rs[0]),
@@ -131,7 +115,6 @@ export function summarize(records) {
         across: acrossOf(rs[0]),
         work: mine.length ? hashOf(workOf(mine[0])) : null,
         signature: mine.length ? workOf(mine[0]) : null,
-        stepsPerS: mineSteps.length ? { min: Math.min(...mineSteps), max: Math.max(...mineSteps) } : null,
         runs: { screen: byPass.screen.length, cost: byPass.cost.length },
         invalid: invalid.length,
         throttled: states.length > 1 ? 0 : mine.filter((r) => r.env.throttled).length,
@@ -150,7 +133,7 @@ export function summarize(records) {
 
 /**
  * Where cases asked alike recorded different work: per case, each other work's differing
- * settings against the first, and steps a second that spread by more than 1 % in a row.
+ * settings against the first.
  */
 export function workNotes(summary) {
   const notes = [];
@@ -162,10 +145,6 @@ export function workNotes(summary) {
       const diff = workDiff(first, s);
       if (diff.length) notes.push(`${c}: ${s.cell} did other work than ${first.cell}: ${diff.join('; ')}`);
     }
-  }
-  for (const [c, rows] of byCase) {
-    const steps = rows.filter((s) => s.stepsPerS).flatMap((s) => [s.stepsPerS.min, s.stepsPerS.max]);
-    if (steps.length && Math.max(...steps) > Math.min(...steps) * 1.01) notes.push(`${c}: solver steps a second range ${Math.min(...steps)} to ${Math.max(...steps)}, more than 1 % apart`);
   }
   return notes;
 }
