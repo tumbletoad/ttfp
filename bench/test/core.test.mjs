@@ -6,6 +6,7 @@ import { cadence, spread } from '../lib/stats.mjs';
 import { countersOf, groups } from '../run.mjs';
 import { cellOf, summarize, workNotes } from '../tables.mjs';
 import { lockFile } from '../lib/slot.mjs';
+import { deadline, sizeWindow } from '../lib/web.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -476,6 +477,22 @@ test('the portable lock is written whole, taken from a dead holder, and waited f
     (await waiting)();
     assert.equal(got, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a browser wait whose call is never answered fails at its deadline, with the step it was on', { timeout: 5000 }, async () => {
+  const cdp = { send: async () => ({ windowId: 1 }) };
+  const silent = { targetId: 't', eval: () => new Promise(() => {}) };
+  const t0 = Date.now();
+  await assert.rejects(sizeWindow({ cdp, page: silent }, [1280, 720], 300), /window was not sized in 0.3 s \(waiting for it to be shown/);
+  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
+  // A page that answers, but with a window never shown, fails the same way.
+  const hidden = { targetId: 't', eval: async () => ({ ow: 0, oh: 0 }) };
+  await assert.rejects(sizeWindow({ cdp, page: hidden }, [1280, 720], 300), /outer size 0x0/);
+  // A deadline covers the whole wait, not each step: three steps of 150 ms overrun 300.
+  const within = deadline(300, () => 'over');
+  await within(sleep(150));
+  await within(sleep(100));
+  await assert.rejects(within(sleep(150)), /over/);
 });
 
 // A run that holds the slot until told to release it, and leaves a mark once it measures.

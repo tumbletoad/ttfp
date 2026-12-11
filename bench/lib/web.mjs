@@ -66,20 +66,22 @@ export async function launchChrome({ chrome, url }) {
   };
   try {
     const portFile = join(profile, 'DevToolsActivePort');
-    for (let i = 0; i < 200 && !existsSync(portFile); i++) await sleep(50);
-    if (!existsSync(portFile)) throw new Error('Chrome opened no debugging port');
+    const portWait = deadline(10_000, () => 'Chrome opened no debugging port in 10 s');
+    while (!existsSync(portFile)) await portWait(sleep(50));
     const port = Number(readFileSync(portFile, 'utf8').split('\n')[0]);
-    cdp = await connect(port);
-    let pg;
-    for (let i = 0; i < 100 && !pg; i++) pg = await attach(cdp).catch(() => sleep(50).then(() => null));
-    if (!pg) throw new Error('Chrome showed no page');
+    const pageWait = deadline(5000, () => `Chrome showed no page in 5 s (${cdp ? 'no page target' : 'no debugging connection'})`);
+    cdp = await pageWait(connect(port));
+    let pg = null;
+    while (!pg) pg = await pageWait(attach(cdp).catch(() => sleep(50).then(() => null)));
     // The app window may still be committing its first page, with no context to run script in.
-    let ready = null;
-    for (let i = 0; i < 100 && ready !== 'complete'; i++) {
-      ready = await pg.eval('document.readyState').catch(() => null);
-      if (ready !== 'complete') await sleep(50);
+    let ready = null, asking = false;
+    const readyWait = deadline(5000, () => `Chrome's first page was not complete in 5 s (${asking ? 'its last evaluation went unanswered' : ready ?? 'no context'})`);
+    while (ready !== 'complete') {
+      asking = true;
+      ready = await readyWait(pg.eval('document.readyState').catch(() => null));
+      asking = false;
+      if (ready !== 'complete') await readyWait(sleep(50));
     }
-    if (ready !== 'complete') throw new Error(`Chrome's first page was not complete in 5 s (${ready ?? 'no context'})`);
     return { cdp, page: pg, pid: child.pid, profile, close };
   } catch (e) {
     await close();
@@ -91,40 +93,63 @@ const VIEW = '({ w: innerWidth, h: innerHeight, ow: outerWidth, oh: outerHeight,
 
 /**
  * Sizes the window so the page's viewport is `px` [w, h] device pixels, or full screen when
- * `px` is null, and returns the viewport the page reports.
+ * `px` is null, and returns the viewport the page reports. The whole of it has one deadline,
+ * `ms`, so an unanswered call fails it with the step it was on.
  */
-export async function sizeWindow({ cdp, page }, px) {
-  const { windowId } = await cdp.send('Browser.getWindowForTarget', { targetId: page.targetId });
+export async function sizeWindow({ cdp, page }, px, ms = 10_000) {
+  let step = 'finding the window';
+  const within = deadline(ms, () => `Chrome's window was not sized in ${ms / 1000} s (${step})`);
+  const { windowId } = await within(cdp.send('Browser.getWindowForTarget', { targetId: page.targetId }));
   if (!px) {
-    await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'fullscreen' } });
-    await sleep(1500); // the full-screen animation
-    return page.eval(VIEW);
+    step = 'going full screen';
+    await within(cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'fullscreen' } }));
+    await within(sleep(1500)); // the full-screen animation
+    step = 'reading the viewport';
+    return within(page.eval(VIEW));
   }
-  await cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } });
+  step = 'restoring the window';
+  await within(cdp.send('Browser.setWindowBounds', { windowId, bounds: { windowState: 'normal' } }));
   // A window not yet shown reports an outer size of 0 and a stale viewport; sizing from those
   // shrinks it to its minimum, where the page stays hidden.
   let v = {};
-  for (let i = 0; i < 100; i++) {
-    v = await page.eval(VIEW).catch(() => ({}));
+  for (;;) {
+    step = `waiting for it to be shown, outer size ${v.ow ?? '?'}x${v.oh ?? '?'}`;
+    v = await within(page.eval(VIEW).catch(() => ({})));
     if (v.ow > 0 && v.oh > 0) break;
-    await sleep(50);
+    await within(sleep(50));
   }
-  if (!(v.ow > 0 && v.oh > 0)) throw new Error(`Chrome's window was not shown in 5 s (outer size ${v.ow ?? '?'}x${v.oh ?? '?'})`);
   for (let i = 0; i < 4; i++) {
     const want = [px[0] / v.dpr, px[1] / v.dpr];
     if (v.w === want[0] && v.h === want[1]) break;
+    step = `resizing, viewport ${v.w}x${v.h} pt for ${want[0]}x${want[1]}`;
     const bounds = { left: 0, top: 0, width: Math.round(want[0] + v.ow - v.w), height: Math.round(want[1] + v.oh - v.h) };
-    await cdp.send('Browser.setWindowBounds', { windowId, bounds });
-    await sleep(300);
-    v = await page.eval(VIEW);
+    await within(cdp.send('Browser.setWindowBounds', { windowId, bounds }));
+    await within(sleep(300));
+    v = await within(page.eval(VIEW));
   }
   return v;
 }
 
-export async function navigate({ cdp, page }, url) {
+/** Loads `url` in the page, within `ms`. */
+export async function navigate({ cdp, page }, url, ms = 30_000) {
+  const within = deadline(ms, () => `the page did not load in ${ms / 1000} s`);
   const loaded = new Promise((r) => cdp.on((m) => m.method === 'Page.loadEventFired' && m.sessionId === page.sessionId && r()));
-  await cdp.send('Page.navigate', { url }, page.sessionId);
-  await loaded;
+  await within(cdp.send('Page.navigate', { url }, page.sessionId));
+  await within(loaded);
+}
+
+/**
+ * One wall-clock deadline of `ms` over a whole wait: each step passed through the returned
+ * function settles as itself, or fails with `reason()` once the time is up, so no single
+ * unanswered call can hold the wait past it.
+ */
+export function deadline(ms, reason) {
+  const end = Date.now() + ms;
+  return (p) => {
+    let timer;
+    const up = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(reason())), Math.max(0, end - Date.now())); });
+    return Promise.race([p, up]).finally(() => clearTimeout(timer));
+  };
 }
 
 /** The pids of this Chrome's processes by kind, from the browser itself. */

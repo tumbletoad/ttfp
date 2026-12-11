@@ -14,7 +14,7 @@ import { terminalApp, webApp } from './lib/app.mjs';
 import { cadence, round, spread } from './lib/stats.mjs';
 import { ASSUMPTION, freshEstimate, METHOD } from './lib/match.mjs';
 import { chromePresents, startChromeTrace } from './lib/chrome-trace.mjs';
-import { BLANK, chromeProcesses, launchChrome, navigate, serve, sizeWindow, sleep } from './lib/web.mjs';
+import { BLANK, chromeProcesses, deadline, launchChrome, navigate, serve, sizeWindow, sleep } from './lib/web.mjs';
 import { adapter } from './adapters/index.mjs';
 
 export const SCHEMA = 'ttfp-bench-1';
@@ -230,9 +230,10 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
     if (o.version === 'web3d') params.set('solver', '3d');
     const navAt = Date.now();
     await navigate(chrome, `${server.origin}/?${params}`);
-    await chrome.page.eval(`new Promise((ok, fail) => { const t = performance.now(); (function f() {
+    // The page gives up at 30 s itself; the deadline holds if its answer never comes.
+    await deadline(35_000, () => 'the page was not ready in 35 s (its readiness check went unanswered)')(chrome.page.eval(`new Promise((ok, fail) => { const t = performance.now(); (function f() {
       if (window.ttfp?.ready) ok(); else if (!document.getElementById('message')?.hidden) fail(new Error(document.getElementById('message').textContent));
-      else if (performance.now() - t > 30000) fail(new Error('not ready in 30 s')); else setTimeout(f, 10); })(); })`);
+      else if (performance.now() - t > 30000) fail(new Error('not ready in 30 s')); else setTimeout(f, 10); })(); })`));
     const readyAt = Date.now();
     screen = o.screen ? os.startScreen({ dir, seconds: o.warmupS + o.measuredS + 5 }) : null;
     own(screen?.pid);
