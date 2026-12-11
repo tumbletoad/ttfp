@@ -3,11 +3,11 @@
 // See `--help`.
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir, cpus } from 'node:os';
+import { tmpdir, cpus, getPriority } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loadConfig, ROOT } from './lib/config.mjs';
+import { loadConfig, lowDisk, ROOT } from './lib/config.mjs';
 import { disown, holdSlot, own, ownDir } from './lib/slot.mjs';
 import { build, source } from './lib/build.mjs';
 import { terminalApp, webApp } from './lib/app.mjs';
@@ -124,6 +124,12 @@ export async function idlePower(os, config, seconds = 10) {
   }
   return r;
 }
+
+/**
+ * Why a harness at priority `nice` (os.getPriority) measures no user's case, or null: what it
+ * launches inherits the priority, as from a shell that lowers background jobs (zsh BG_NICE).
+ */
+export const niceProblem = (nice) => (nice > 0 ? `the harness ran at nice ${nice}, and the apps it launched with it, below a user's app` : null);
 
 /** A record for a run that ended before it could measure, so a batch counts it. */
 export function failedRecord(o, config, reason, extra = {}) {
@@ -258,7 +264,7 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
         const armed = chrome.page.eval(`(() => { window.ttfpBench = { done: window.ttfp.record(${o.measuredS}),
           started: new Promise((ok) => requestAnimationFrame((t) => ok(performance.timeOrigin + t))) }; })()`);
         const started = armed.then(() => chrome.page.eval('window.ttfpBench.started'));
-        const done = armed.then(() => chrome.page.eval('window.ttfpBench.done'))
+        const done = armed.then(() => chrome.page.eval('window.ttfpBench.done', undefined, (o.measuredS + 60) * 1000))
           .then((r) => ({ result: r, from: timeOrigin + r?.startedAt, to: timeOrigin + r?.startedAt + r?.seconds * 1000 }));
         return { started, done };
       },
@@ -471,6 +477,8 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
   const ours = before ? cpuPct(before, after, [...mine], seconds) / 100 : 0;
   const busy = span?.busyCores;
   const otherCores = Math.max(others.reduce((a, p) => a + p.cpuPct, 0) / 100, busy !== null && busy !== undefined ? busy - ours : 0);
+  const nice = getPriority();
+  if (niceProblem(nice)) problems.push(niceProblem(nice));
   if (otherCores > config.maxOtherCores) problems.push(`other processes used ${round(otherCores, 2)} cores, above ${config.maxOtherCores}`);
   for (const p of run.appProblems ?? []) problems.push(p);
   if (run.app && !run.app.frames) problems.push('the app finished no frame in the span');
@@ -571,6 +579,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
       displayPx: [display.widthPx, display.heightPx],
       load1: env.load1,
       powerMode: env.powerMode,
+      nice,
       thermal,
       throttled: throttledOf(thermal),
       ...(power.clusters && { cpuClusters: power.clusters }),
@@ -626,6 +635,8 @@ function osName() {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const config = loadConfig();
+  const low = lowDisk(config);
+  if (low) { console.error(`not started: ${low}`); process.exit(1); }
   if (process.argv[2] === '--idle-only') {
     await holdSlot(config);
     console.log(JSON.stringify(await idlePower(await adapter(), config)));

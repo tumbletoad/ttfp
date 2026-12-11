@@ -22,7 +22,9 @@ import { mean, median, round } from '../lib/stats.mjs';
 export const name = 'linux';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+// Each call is bounded, so a tool that hangs fails the run instead of holding the slot;
+// SIGKILL, as a stopped tool ignores SIGTERM.
+const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 60_000, killSignal: 'SIGKILL' });
 const read = (file) => { try { return readFileSync(file, 'utf8').trim(); } catch { return null; } };
 
 /** `root` and every descendant in `procs`. */
@@ -283,7 +285,12 @@ function accessible(pids) {
   }
   const { child } = a11y;
   child.ref(); child.stdin.ref(); child.stdout.ref();
-  return new Promise((r) => { a11y.waiting.push(r); child.stdin.write(pids.join(' ') + '\n'); });
+  // A helper alive but silent for 10 s is ended; the run fails instead of waiting.
+  return new Promise((ok, fail) => {
+    const timer = setTimeout(() => { fail(new Error('the AT-SPI helper did not answer in 10 s')); child.kill('SIGKILL'); }, 10_000);
+    a11y.waiting.push((v) => { clearTimeout(timer); ok(v); });
+    child.stdin.write(pids.join(' ') + '\n');
+  });
 }
 
 /**

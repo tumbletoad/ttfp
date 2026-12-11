@@ -17,7 +17,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
-import { loadConfig, RECORDS, ROOT } from './lib/config.mjs';
+import { loadConfig, lowDisk, RECORDS, ROOT } from './lib/config.mjs';
 import { source } from './lib/build.mjs';
 import { failedRecord, options } from './run.mjs';
 
@@ -69,7 +69,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const dir = values.into ?? join(RECORDS, [stamp, config.machine, values.name].filter(Boolean).join('-'));
   mkdirSync(dir, { recursive: true });
-  const run = (args) => spawnSync(process.execPath, [join(ROOT, 'bench/run.mjs'), ...args], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  const run = (args) => {
+    const low = lowDisk(config);
+    if (low) {
+      console.error(`stopped: ${low}. Continue with --into ${dir} once there is room.`);
+      process.exit(1);
+    }
+    return spawnSync(process.execPath, [join(ROOT, 'bench/run.mjs'), ...args], { encoding: 'utf8', maxBuffer: 1 << 26, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  };
 
   const planFile = join(dir, 'matrix.json');
   const plan = folderPlan(dir, () => JSON.parse(run(['--idle-only']).stdout), config.machine);
@@ -104,6 +111,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         console.error(`cell ${c} run ${r} ${pass}${attempt ? ` retry ${attempt}` : ''}: ${record.valid ? 'valid' : `invalid: ${record.invalidReasons.join('; ')}`}`);
         writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n');
         if (record.valid) break;
+        // A recorder that missed its deadline held the slot for minutes; the cell is topped up
+        // later with --into rather than retried now.
+        if (record.invalidReasons.some((r) => r.includes('had not ended by its deadline'))) break;
         // Other load passes; give it a minute before the next attempt.
         if (attempt < Number(values.retries)) await new Promise((res) => setTimeout(res, 60000));
       }

@@ -61,7 +61,7 @@ export async function launchChrome({ chrome, url, launched }) {
   const exited = new Promise((r) => child.on('exit', r));
   let cdp = null;
   const close = async () => {
-    if (cdp) { await cdp.send('Browser.close').catch(() => {}); cdp.close(); }
+    if (cdp) { await cdp.send('Browser.close', {}, undefined, 5000).catch(() => {}); cdp.close(); }
     await Promise.race([exited, sleep(5000)]);
     if (child.exitCode === null && child.signalCode === null) { child.kill('SIGKILL'); await Promise.race([exited, sleep(2000)]); }
     disown(child.pid);

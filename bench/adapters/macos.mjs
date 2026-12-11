@@ -2,23 +2,28 @@
 
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { cpus, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { table } from '../lib/xctrace.mjs';
 import { median, mean, round } from '../lib/stats.mjs';
+import { ownDir } from '../lib/slot.mjs';
+import { exitBy } from '../lib/exit.mjs';
 
 const exec = promisify(execFile);
-const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+// Each call is bounded, so a tool that hangs fails the run instead of holding the slot;
+// SIGKILL, as a stopped tool ignores SIGTERM.
+const sh = (cmd, args, timeout = 60_000) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout, killSignal: 'SIGKILL' });
+const bounded = (timeout) => ({ timeout, killSignal: 'SIGKILL' });
 
 // The helper (macos-helper.swift), compiled once per version of its source.
 const SOURCE = join(dirname(fileURLToPath(import.meta.url)), 'macos-helper.swift');
 const HELPER = join(tmpdir(), `ttfp-bench-helper-${createHash('sha256').update(readFileSync(SOURCE)).digest('hex').slice(0, 12)}`);
 function helper(...args) {
   if (!existsSync(HELPER)) {
-    sh('swiftc', ['-O', '-o', `${HELPER}.${process.pid}`, SOURCE]);
+    sh('swiftc', ['-O', '-o', `${HELPER}.${process.pid}`, SOURCE], 600_000);
     renameSync(`${HELPER}.${process.pid}`, HELPER);
   }
   return JSON.parse(sh(HELPER, args.map(String)));
@@ -102,13 +107,41 @@ export function chrome(config) {
   return { path: config.chrome ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: [] };
 }
 
+/** xctrace's GPU scratch files in the user's temporary folder, by recording address. */
+let userTemp = null;
+function gpuScratch() {
+  userTemp ??= sh('getconf', ['DARWIN_USER_TEMP_DIR']).trim();
+  const out = new Map();
+  for (const f of readdirSync(userTemp)) {
+    const a = f.match(/^xrgpu_aps_(0x[0-9a-f]+)_\d+$/)?.[1];
+    if (a) out.set(a, [...(out.get(a) ?? []), join(userTemp, f)]);
+  }
+  return out;
+}
+
+/** `pid` and its descendants, parents first, from `ps -axo pid=,ppid=` output. */
+function treeOf(pid, table) {
+  const rows = table.trim().split('\n').map((l) => l.trim().split(/\s+/).map(Number));
+  const tree = [pid];
+  for (let i = 0; i < tree.length; i++) for (const [p, pp] of rows) if (pp === tree[i]) tree.push(p);
+  return tree;
+}
+
+/** The paths that `pid` and its descendants hold open and `keep` accepts, from lsof. */
+async function openFiles(pid, keep) {
+  const tree = treeOf(pid, (await exec('ps', ['-axo', 'pid=,ppid='], bounded(10_000))).stdout);
+  // lsof exits 1 when one of the pids has gone; what it read is still good.
+  const { stdout = '' } = await exec('lsof', ['-p', tree.join(','), '-Fn'], bounded(10_000)).catch((e) => e);
+  return [...new Set(stdout.split('\n').filter((l) => l.startsWith('n')).map((l) => l.slice(1)).filter(keep))];
+}
+
 /** The on-screen windows of `pid`, largest first: id and bounds in points, the title bar included. */
 export async function windowsOf(pid) {
   return helper('windows', pid);
 }
 
 export async function screenshot(windowId, file) {
-  await exec('screencapture', ['-x', '-o', '-l', String(windowId), file]);
+  await exec('screencapture', ['-x', '-o', '-l', String(windowId), file], bounded(30_000));
 }
 
 /** CPU seconds, resident megabytes, parent, name and command of every process, from `ps`. */
@@ -202,25 +235,66 @@ export function startPower(seconds) {
  */
 export function startScreen({ dir, seconds }) {
   const trace = join(dir, 'screen.trace');
+  const gpuBefore = gpuScratch();
   const child = spawn('xcrun', ['xctrace', 'record', '--instrument', 'Display', '--all-processes',
-    '--time-limit', `${Math.ceil(seconds)}s`, '--no-prompt', '--output', trace], { stdio: ['ignore', 'pipe', 'pipe'] });
+    '--time-limit', `${Math.ceil(seconds)}s`, '--no-prompt', '--output', trace], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  // The leader of its own group, so the slot's killTree ends it. Its recording service
+  // (DTServiceHub) leads a group of its own; it ends when xctrace has gone.
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
-  const done = new Promise((r) => child.on('exit', r));
+  // After its time limit xctrace processes the recording's GPU data before it exits: up to
+  // 76 s measured (web 3D max), so 180 s more is its deadline; it has hung for 32 minutes.
+  const deadline = Date.now() + (Math.ceil(seconds) + 180) * 1000;
+  let ended = false;
+  child.on('exit', () => { ended = true; });
+  // xctrace ignores TMPDIR. Its recording service writes a scratch .ktrace of the whole
+  // recording into the user's temporary folder and leaves it there, found through this
+  // recording's own processes. It also writes the GPU data, 12 files of 1.3 to 2.2 GB in all,
+  // which it removes only if it ends on its own; no process holds them open, so they are this
+  // recording's if their address is the one new address of its first 10 s, listed once at
+  // the end of that window. Other agents' Instruments write to the same folder: with two new
+  // addresses, neither is taken.
+  const scratch = (async () => {
+    const until = Date.now() + 10_000;
+    let ktrace = null;
+    while (!ktrace && !ended && Date.now() < until) {
+      ktrace = (await openFiles(child.pid, (p) => /\/instruments[^/]*\.ktrace$/.test(p)).catch(() => []))[0] ?? null;
+      if (ktrace) ownDir(ktrace);
+      else await new Promise((r) => setTimeout(r, 250));
+    }
+    if (!ended) await new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())));
+    // A recorder that has ended removed its own GPU data: a set still there is another's.
+    if (ended) return { ktrace, gpu: null };
+    const fresh = [...gpuScratch()].filter(([a]) => !gpuBefore.has(a));
+    const gpu = fresh.length === 1 ? fresh[0][0] : null;
+    for (const path of gpu ? fresh[0][1] : []) ownDir(path);
+    return { ktrace, gpu };
+  })();
   return {
     pid: child.pid,
     kill: () => child.exitCode === null && child.kill('SIGINT'),
     async stop() {
-      const code = await done;
-      if (!existsSync(trace)) return { unavailable: `xctrace wrote no trace (exit ${code}): ${log.trim().slice(-200)}` };
-      const xp = (schema) => `/trace-toc/run[@number="1"]/data/table[@schema="${schema}"]`;
-      const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30 })).stdout;
-      const toc = await exp(['--toc']);
-      const startedAt = Date.parse(toc.match(/<start-date>([^<]+)<\/start-date>/)?.[1]);
-      const surfaces = table(await exp(['--xpath', xp('displayed-surfaces-interval')]));
-      const vsyncs = table(await exp(['--xpath', xp('display-vsyncs-interval')]));
-      return { startedAt, surfaces, vsyncs, trace };
+      try {
+        const code = await exitBy(child, deadline, `xctrace, recording ${Math.ceil(seconds)} s,`, () => {
+          // The service too, listed while xctrace still parents it; the group kill needs no list.
+          let tree = [];
+          try { tree = treeOf(child.pid, sh('ps', ['-axo', 'pid=,ppid='], 10_000)); } catch {}
+          killTree(child.pid);
+          for (const pid of tree) try { process.kill(pid, 'SIGKILL'); } catch {}
+        });
+        if (!existsSync(trace)) return { unavailable: `xctrace wrote no trace (exit ${code}): ${log.trim().slice(-200)}` };
+        const xp = (schema) => `/trace-toc/run[@number="1"]/data/table[@schema="${schema}"]`;
+        const exp = async (args) => (await exec('xcrun', ['xctrace', 'export', '--input', trace, ...args], { maxBuffer: 1 << 30, ...bounded(120_000) })).stdout;
+        const toc = await exp(['--toc']);
+        const startedAt = Date.parse(toc.match(/<start-date>([^<]+)<\/start-date>/)?.[1]);
+        const surfaces = table(await exp(['--xpath', xp('displayed-surfaces-interval')]));
+        const vsyncs = table(await exp(['--xpath', xp('display-vsyncs-interval')]));
+        return { startedAt, surfaces, vsyncs, trace };
+      } finally {
+        const { ktrace, gpu } = await scratch;
+        for (const path of [ktrace, ...(gpu ? gpuScratch().get(gpu) ?? [] : [])]) if (path) rmSync(path, { force: true });
+      }
     },
   };
 }

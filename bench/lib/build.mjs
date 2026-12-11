@@ -4,7 +4,8 @@ import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', windowsHide: true });
+// Bounded, as the run holds the machine's slot while it builds: 30 minutes covers a cold build.
+const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32', windowsHide: true, timeout: 30 * 60_000, killSignal: 'SIGKILL' });
 
 export function source(checkout) {
   const commit = run('git', ['rev-parse', 'HEAD'], checkout).trim();

@@ -119,7 +119,7 @@ export function own(pid) {
   if (start) appendFileSync(process.env[REGISTRY], JSON.stringify({ launched: pid, start }) + '\n');
 }
 
-/** Notes a scratch folder the worker made, so the slot removes it if the worker cannot. */
+/** Notes a scratch folder or file the worker made, so the slot removes it if the worker cannot. */
 export function ownDir(path) {
   if (process.env[REGISTRY] && path) appendFileSync(process.env[REGISTRY], JSON.stringify({ dir: path }) + '\n');
 }
