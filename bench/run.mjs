@@ -178,7 +178,7 @@ async function runTerminal(o, config, os, { bin }, dir, display) {
   const command = [bin, '--record', file, '--seconds', String(total), '--seed', o.seed, '--intensity', String(o.intensity),
     '--fps', o.fps, '--glyphs', o.glyphs, '--meter', 'off'];
   const launchedAt = Date.now();
-  const term = os.launchTerminal({ command, cells, title: `ttfp-bench-${process.pid}`, ghostty: config.ghostty });
+  const term = os.launchTerminal({ command, cells, title: `ttfp-bench-${process.pid}`, ghostty: config.ghostty, screen: o.screen });
   own(term.pid);
   const screen = o.screen ? os.startScreen({ dir, seconds: o.warmupS + o.measuredS + 5 }) : null;
   own(screen?.pid);
@@ -222,7 +222,7 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
   const server = await serve({ '/': readFileSync(pageFile, 'utf8'), '/blank': BLANK });
   let chrome = null, screen = null, chromeTrace = null;
   try {
-    chrome = await launchChrome({ chrome: os.chrome(config), url: `${server.origin}/blank` });
+    chrome = await launchChrome({ chrome: os.chrome(config, { screen: o.screen }), url: `${server.origin}/blank` });
     const asked = SIZES[o.size].web ?? [display.widthPx, display.heightPx];
     await sizeWindow(chrome, SIZES[o.size].web);
     // `timing` gives GPU time per frame at every quality; Auto times the GPU anyway.

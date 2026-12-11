@@ -12,14 +12,17 @@ export const FUNCTIONS = {
   // Wakes the display and holds it awake while the run lives: { awake(): boolean, stop() }.
   // awake() is false while the display sleeps or the session reports itself locked.
   keepAwake: 'function',
-  // ({ command: [bin, ...args], cells: [cols, rows] | null, title, ghostty? }) starts the
-  // platform's terminal running `command` in a window of `cells`, or full screen for null,
+  // ({ command: [bin, ...args], cells: [cols, rows] | null, title, ghostty?, screen? }) starts
+  // the platform's terminal running `command` in a window of `cells`, or full screen for null,
   // with the terminal's own defaults rather than the user's configuration:
-  // { pid, exited: Promise, kill() }. The terminal must close when `command` ends.
+  // { pid, exited: Promise, kill() }. The terminal must close when `command` ends. `screen`
+  // is false when the run will not start the screen observer, so an adapter whose observer
+  // needs the app started for it (Linux) can start it plainly; true or absent, it observes.
   launchTerminal: 'function',
-  // (config) the browser to launch: { path, flags: [...] }. `flags` are this platform's own
-  // (as `--enable-features=Vulkan` on Linux); the core adds the profile, the debugging
-  // port, the app window and the flags every machine shares (lib/web.mjs).
+  // (config, { screen? }) the browser to launch: { path, flags: [...] }. `flags` are this
+  // platform's own (as `--enable-features=Vulkan` on Linux); the core adds the profile, the
+  // debugging port, the app window and the flags every machine shares (lib/web.mjs).
+  // `screen` as for launchTerminal.
   chrome: 'function',
   // (pid) that process's windows on screen, largest first: [{ id, x, y, w, h, foreground,
   // covered }] in points, the title bar included. `foreground`: the window's app has the

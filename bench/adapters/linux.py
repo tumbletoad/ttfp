@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
-"""What the Linux adapter asks GNOME's compositor (Mutter) over the session bus.
+"""What the Linux adapter asks the GNOME session over D-Bus.
 
   linux.py display         the primary monitor's mode and scale, as JSON
-  linux.py shot OUT.png    a PNG of the primary monitor, through Mutter's ScreenCast
+  linux.py windows         for each line of pids on stdin, a JSON line of those processes'
+                           windows as their own accessibility tree (AT-SPI) reports them
 
-Needs PyGObject, and GStreamer's PipeWire source for `shot`, which a GNOME desktop has.
+Needs PyGObject and AT-SPI's introspection data, which a GNOME desktop has.
 """
-import glob
 import json
-import os
 import sys
 
 import gi
@@ -34,47 +33,38 @@ def primary():
     return {"connector": connector, "widthPx": w, "heightPx": h, "scale": scale, "refreshHz": hz}
 
 
-def shot(out, connector):
-    # The first buffers can come before the first whole frame, so the last of six is kept.
-    gi.require_version("Gst", "1.0")
-    from gi.repository import Gst
-    name = "org.gnome.Mutter.ScreenCast"
-    session = call(name, "/org/gnome/Mutter/ScreenCast", name, "CreateSession",
-                   GLib.Variant("(a{sv})", ({},)), "(o)")[0]
-    stream = call(name, session, name + ".Session", "RecordMonitor",
-                  GLib.Variant("(sa{sv})", (connector, {"cursor-mode": GLib.Variant("u", 0)})), "(o)")[0]
-    loop = GLib.MainLoop()
-    node = {}
-
-    def added(conn, sender, path, iface, signal, params, data):
-        node["id"] = params.unpack()[0]
-        loop.quit()
-
-    bus.signal_subscribe(name, name + ".Stream", "PipeWireStreamAdded", stream, None,
-                         Gio.DBusSignalFlags.NONE, added, None)
-    call(name, session, name + ".Session", "Start")
-    GLib.timeout_add_seconds(5, loop.quit)
-    loop.run()
-    try:
-        if "id" not in node:
-            sys.exit("Mutter gave no PipeWire stream")
-        Gst.init(None)
-        pipe = Gst.parse_launch(f"pipewiresrc path={node['id']} always-copy=true num-buffers=6 ! videoconvert ! "
-                                f"pngenc snapshot=false ! multifilesink location={out}.%d")
-        pipe.set_state(Gst.State.PLAYING)
-        msg = pipe.get_bus().timed_pop_filtered(15 * Gst.SECOND, Gst.MessageType.EOS | Gst.MessageType.ERROR)
-        pipe.set_state(Gst.State.NULL)
-        if msg is None or msg.type == Gst.MessageType.ERROR:
-            sys.exit(f"capture failed: {msg.parse_error() if msg else 'timeout'}")
-    finally:
-        call(name, session, name + ".Session", "Stop")
-    frames = sorted(glob.glob(out + ".*"), key=lambda p: int(p.rsplit(".", 1)[1]))
-    os.replace(frames[-1], out)
-    for f in frames[:-1]:
-        os.remove(f)
+def windows():
+    """Each app's top-level windows: GTK gives a window's size and state to the AT-SPI bus,
+    where GNOME gives no client another's windows. Pending bus events are taken in before each
+    answer, so an app that started since the last is listed."""
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+    context = GLib.MainContext.default()
+    for line in sys.stdin:
+        while context.iteration(False):
+            pass
+        pids = {int(p) for p in line.split()}
+        out = []
+        desktop = Atspi.get_desktop(0)
+        for i in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(i)
+            try:
+                pid = app.get_process_id() if app else None
+                if pid not in pids:
+                    continue
+                for n in range(app.get_child_count()):
+                    w = app.get_child_at_index(n)
+                    e = w.get_extents(Atspi.CoordType.WINDOW)
+                    state = w.get_state_set()
+                    out.append({"pid": pid, "n": n, "w": e.width, "h": e.height,
+                                "showing": state.contains(Atspi.StateType.SHOWING),
+                                "active": state.contains(Atspi.StateType.ACTIVE)})
+            except GLib.Error:
+                continue
+        print(json.dumps(out), flush=True)
 
 
 if sys.argv[1] == "display":
     print(json.dumps(primary()))
-elif sys.argv[1] == "shot":
-    shot(sys.argv[2], primary()["connector"])
+elif sys.argv[1] == "windows":
+    windows()

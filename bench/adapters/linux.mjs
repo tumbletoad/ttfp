@@ -2,18 +2,20 @@
 // observe the screen, read the costs, all as a normal user.
 //
 // On Wayland no client sees another's windows, and GNOME refuses its window list to all but
-// its own portals. So each window the run opens reports itself: the adapter starts Ghostty
-// and Chrome with libwayland's protocol log (WAYLAND_DEBUG=client) on their stderr, and
-// reads from it the window (xdg_toplevel and its geometry) and every present the compositor
-// reported for the window's surface (wp_presentation feedback). The log is written by the
-// app's own process, so its cost falls in the app's host; TTFP_BENCH_WAYLAND_LOG=off starts
-// the apps without it, to measure that cost, and leaves the runs without a window.
+// its own portals. So each window the run opens reports itself. Its size and state come from
+// the app: Ghostty's accessibility tree (AT-SPI), Chrome's DevTools. Its presents come, when
+// the screen is observed, from libwayland's protocol log (WAYLAND_DEBUG=client) that the app
+// writes to its stderr: every present the compositor reported for the window's surface
+// (wp_presentation feedback). The log costs the app's own process, so a run that does not
+// observe the screen starts the app without it.
 
 import { execFileSync, spawn } from 'node:child_process';
-import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connect } from '../lib/cdp.mjs';
+import { loadConfig } from '../lib/config.mjs';
 import { mean, median, round } from '../lib/stats.mjs';
 
 export const name = 'linux';
@@ -21,18 +23,30 @@ export const name = 'linux';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const read = (file) => { try { return readFileSync(file, 'utf8').trim(); } catch { return null; } };
-const LOG = process.env.TTFP_BENCH_WAYLAND_LOG !== 'off';
 
-// A shell over SSH lacks the graphical session's variables; the user manager has them.
-if (process.platform === 'linux' && !process.env.WAYLAND_DISPLAY) {
+/** `root` and every descendant in `procs`. */
+function treeOf(procs, root) {
+  const out = [root];
+  for (let i = 0; i < out.length; i++) for (const [p, x] of procs) if (x.ppid === out[i] && !out.includes(p)) out.push(p);
+  return out;
+}
+
+/**
+ * The graphical session's variables, taken from the user manager the first time a graphical
+ * step needs them: a shell over SSH lacks them.
+ */
+let joined = false;
+function session() {
+  if (joined || process.env.WAYLAND_DISPLAY) return;
   for (const line of sh('systemctl', ['--user', 'show-environment']).split('\n')) {
     const m = line.match(/^(WAYLAND_DISPLAY|DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|XDG_SESSION_TYPE|XDG_CURRENT_DESKTOP)=(.*)$/);
     if (m && !process.env[m[1]]) process.env[m[1]] = m[2];
   }
+  joined = true;
 }
 
-const helper = (...args) => sh('python3', [join(HERE, 'linux.py'), ...args]);
-const gdbus = (dest, path, method, ...args) => sh('gdbus', ['call', '--session', '--dest', dest, '--object-path', path, '--method', method, ...args]);
+const helper = (...args) => { session(); return sh('python3', [join(HERE, 'linux.py'), ...args]); };
+const gdbus = (dest, path, method, ...args) => { session(); return sh('gdbus', ['call', '--session', '--dest', dest, '--object-path', path, '--method', method, ...args]); };
 
 // ---------------------------------------------------------------- display and session
 
@@ -46,6 +60,7 @@ export function display() {
  * the screen shield (blank or lock) is up or Mutter has the display powered down.
  */
 export function keepAwake() {
+  session();
   const hold = spawn('gnome-session-inhibit', ['--app-id', 'ttfp-bench', '--reason', 'benchmark run', '--inhibit', 'idle:suspend',
     'tail', `--pid=${process.pid}`, '-f', '/dev/null'], { stdio: 'ignore' });
   return {
@@ -55,9 +70,15 @@ export function keepAwake() {
   };
 }
 
-/** The whole monitor: a Wayland client cannot learn where its window is placed. */
+/**
+ * The window alone: Chrome's page, from Chrome itself, without the window's title bar. A
+ * Wayland client cannot learn where its window is or what is above it, and the monitor's
+ * picture would hold the rest of the desktop, so a terminal window has no picture.
+ */
 export async function screenshot(windowId, file) {
-  helper('shot', file);
+  const [pid, n] = windowId.split('.').map(Number);
+  if (debuggingPort(pid)) return pageShot(pid, n, file);
+  process.stderr.write('no screenshot: Wayland gives no picture of a terminal window alone\n');
 }
 
 // ---------------------------------------------------------------- launching, with the protocol log
@@ -75,9 +96,9 @@ function logDir() {
   return logs;
 }
 
-/** [path, args] that start `bin args` with the protocol log; `exec` keeps the pid the app's. */
-function logged(bin, args) {
-  if (!LOG) return [bin, args];
+/** [path, args] that start `bin args`, with the protocol log if `screen`; `exec` keeps the pid the app's. */
+function logged(bin, args, screen) {
+  if (!screen) return [bin, args];
   return ['/bin/sh', ['-c', `export WAYLAND_DEBUG=client; exec "$@" 2>>'${logDir()}'/$$.log`, basename(bin), bin, ...args]];
 }
 
@@ -86,7 +107,8 @@ function logged(bin, args) {
  * user's configuration. Without decorations, because Ghostty's docs say GTK sizes the grid
  * right only then: with them, 120x40 asked gave 118x37.
  */
-export function launchTerminal({ command, cells, title, ghostty = 'ghostty' }) {
+export function launchTerminal({ command, cells, title, ghostty = 'ghostty', screen = true }) {
+  session();
   const size = cells ? ['--window-decoration=none', `--window-width=${cells[0]}`, `--window-height=${cells[1]}`] : ['--fullscreen=true'];
   const [bin, args] = logged(ghostty, [
     '--config-default-files=false',
@@ -97,14 +119,15 @@ export function launchTerminal({ command, cells, title, ghostty = 'ghostty' }) {
     '--confirm-close-surface=false',
     '--resize-overlay=never',
     '-e', ...command,
-  ]);
+  ], screen);
   const child = spawn(bin, args, { stdio: 'ignore', detached: true });
   return { pid: child.pid, exited: new Promise((r) => child.on('exit', r)), kill: () => child.kill() };
 }
 
 /** Chrome on Wayland; WebGPU on this platform's AMD driver needs Vulkan. */
-export function chrome(config) {
-  const [path, flags] = logged(config.chrome ?? '/usr/bin/google-chrome', ['--ozone-platform=wayland', '--enable-features=Vulkan']);
+export function chrome(config, { screen = true } = {}) {
+  session();
+  const [path, flags] = logged(config.chrome ?? '/usr/bin/google-chrome', ['--ozone-platform=wayland', '--enable-features=Vulkan'], screen);
   return { path, flags };
 }
 
@@ -122,9 +145,8 @@ export function parseLog(file) {
   const s = {
     clockId: null, firstAt: null, lastAt: null,
     surfaceOf: new Map(), // xdg_surface -> wl_surface
-    geometry: new Map(), // xdg_surface -> [w, h]
     toplevels: new Map(), // live xdg_toplevel -> window
-    windows: [], // every window: {n, xdg, surface, from, to, configured}
+    windows: [], // every window: {n, surface, from, to}
     feedback: new Map(), // wp_presentation_feedback -> wl_surface
     presents: [], // {t, surface, refreshNs, flags}
     discarded: 0,
@@ -147,11 +169,10 @@ export function parseLog(file) {
     if (request) {
       if (iface === 'xdg_wm_base' && msg === 'get_xdg_surface') s.surfaceOf.set(id(args[0]), id(args[1]));
       else if (iface === 'xdg_surface' && msg === 'get_toplevel') {
-        const w = { n: s.windows.length + 1, xdg: obj, surface: s.surfaceOf.get(obj), from: at, to: null, configured: null };
+        const w = { n: s.windows.length + 1, surface: s.surfaceOf.get(obj), from: at, to: null };
         s.windows.push(w);
         s.toplevels.set(id(args[0]), w);
-      } else if (iface === 'xdg_surface' && msg === 'set_window_geometry') s.geometry.set(obj, [Number(args[2]), Number(args[3])]);
-      else if (iface === 'xdg_toplevel' && msg === 'destroy') {
+      } else if (iface === 'xdg_toplevel' && msg === 'destroy') {
         const w = s.toplevels.get(obj);
         if (w) w.to = at;
         s.toplevels.delete(obj);
@@ -159,10 +180,7 @@ export function parseLog(file) {
       return;
     }
     if (iface === 'wp_presentation' && msg === 'clock_id') s.clockId = Number(args[0]);
-    else if (iface === 'xdg_toplevel' && msg === 'configure') {
-      const w = s.toplevels.get(obj);
-      if (w && Number(args[0]) > 0) w.configured = [Number(args[0]), Number(args[1])];
-    } else if (iface === 'wp_presentation_feedback' && msg === 'presented') {
+    else if (iface === 'wp_presentation_feedback' && msg === 'presented') {
       const [hi, lo, nsec, refresh, , , flags] = args.map(Number);
       s.presents.push({ mono: (hi * 2 ** 32 + lo) * 1000 + nsec / 1e6, surface: s.feedback.get(obj), refreshNs: refresh, flags });
       s.feedback.delete(obj);
@@ -200,20 +218,90 @@ function logOf(pid) {
   return parsers.get(pid).update();
 }
 
-/** Each window's size: the geometry it set, else the size the compositor gave it. */
-const sizeOf = (s, w) => s.geometry.get(w.xdg) ?? w.configured;
+// ---------------------------------------------------------------- windows, as the apps report them
 
 /**
- * The windows of `pid` open now, largest first, from its own protocol log: in logical
- * pixels (points), the title bar included, without client-side shadows. A Wayland client
- * knows neither where its window is nor what covers it, so x and y are 0 and `covered` and
- * `foreground` are left out.
+ * The DevTools port of the Chrome that `pid` is, from its profile; null for any other process.
+ * Chrome rewrites its command line as one line, so the arguments are found in that line.
+ */
+function debuggingPort(pid) {
+  const line = (read(`/proc/${pid}/cmdline`) ?? '').replaceAll('\0', ' ');
+  const profile = line.match(/--user-data-dir=(\S+)/)?.[1];
+  if (!profile || !/--remote-debugging-port=0\b/.test(line)) return null;
+  return Number(read(join(profile, 'DevToolsActivePort'))?.split('\n')[0]) || null;
+}
+
+const browsers = new Map(); // pid -> {cdp, sessions: Map(targetId -> sessionId)}
+async function browser(pid) {
+  if (!browsers.has(pid)) browsers.set(pid, connect(debuggingPort(pid)).then((cdp) => ({ cdp, sessions: new Map() })));
+  return browsers.get(pid);
+}
+
+/** Each page target's window, from Chrome: [{windowId, targetId, bounds}]. */
+async function chromeWindows(pid) {
+  const { cdp } = await browser(pid);
+  const { targetInfos } = await cdp.send('Target.getTargets');
+  const out = new Map();
+  for (const t of targetInfos.filter((x) => x.type === 'page')) {
+    const { windowId, bounds } = await cdp.send('Browser.getWindowForTarget', { targetId: t.targetId });
+    if (!out.has(windowId)) out.set(windowId, { windowId, targetId: t.targetId, bounds });
+  }
+  return [...out.values()];
+}
+
+/** Runs `expression` in the page `targetId`, attached once, without enabling any domain. */
+async function inPage(pid, targetId, method, params) {
+  const b = await browser(pid);
+  if (!b.sessions.has(targetId)) b.sessions.set(targetId, (await b.cdp.send('Target.attachToTarget', { targetId, flatten: true })).sessionId);
+  return b.cdp.send(method, params, b.sessions.get(targetId));
+}
+
+async function pageShot(pid, windowId, file) {
+  const win = (await chromeWindows(pid)).find((w) => w.windowId === windowId);
+  if (!win) return void process.stderr.write(`no screenshot: Chrome has no window ${windowId}\n`);
+  const { data } = await inPage(pid, win.targetId, 'Page.captureScreenshot', { format: 'png' });
+  writeFileSync(file, Buffer.from(data, 'base64'));
+}
+
+let a11y = null;
+/** The AT-SPI helper, started once: it answers each line of pids with those processes' windows. */
+function accessible(pids) {
+  if (!a11y) {
+    session();
+    const child = spawn('python3', [join(HERE, 'linux.py'), 'windows'], { stdio: ['pipe', 'pipe', 'ignore'] });
+    a11y = { child, waiting: [], rest: '' };
+    child.stdout.on('data', (d) => {
+      const lines = (a11y.rest + d).split('\n');
+      a11y.rest = lines.pop();
+      for (const l of lines) a11y.waiting.shift()?.(JSON.parse(l));
+      if (!a11y.waiting.length) { child.unref(); child.stdin.unref(); child.stdout.unref(); }
+    });
+    child.on('exit', () => { for (const r of a11y.waiting) r([]); a11y = null; });
+  }
+  const { child } = a11y;
+  child.ref(); child.stdin.ref(); child.stdout.ref();
+  return new Promise((r) => { a11y.waiting.push(r); child.stdin.write(pids.join(' ') + '\n'); });
+}
+
+/**
+ * The windows of `pid` open now, largest first, in logical pixels (points), the title bar
+ * included, as the app itself reports them: Chrome through its DevTools (its outer size,
+ * which on Wayland includes the shadow it draws), any other app through its accessibility tree. A Wayland client knows neither where its window is nor what
+ * covers it, so x and y are 0 and `covered` is left out; a minimized or hidden one is not listed.
  */
 export async function windowsOf(pid) {
-  const s = logOf(pid);
-  if (!s) return [];
-  return [...s.toplevels.values()].map((w) => ({ w, size: sizeOf(s, w) })).filter((x) => x.size)
-    .map(({ w, size }) => ({ id: `${pid}.${w.n}`, x: 0, y: 0, w: size[0], h: size[1] }))
+  if (debuggingPort(pid)) {
+    const out = [];
+    for (const w of await chromeWindows(pid)) {
+      if (w.bounds.windowState === 'minimized') continue;
+      const { result } = await inPage(pid, w.targetId, 'Runtime.evaluate', { expression: '[document.visibilityState, document.hasFocus()]', returnByValue: true });
+      const [visibility, focus] = result.value;
+      if (visibility === 'visible') out.push({ id: `${pid}.${w.windowId}`, x: 0, y: 0, w: w.bounds.width, h: w.bounds.height, foreground: focus });
+    }
+    return out.sort((a, b) => b.w * b.h - a.w * a.h);
+  }
+  return (await accessible(treeOf(processes(), pid))).filter((w) => w.showing)
+    .map((w) => ({ id: `${pid}.${w.pid}-${w.n}`, x: 0, y: 0, w: w.w, h: w.h, foreground: w.active }))
     .sort((a, b) => b.w * b.h - a.w * a.h);
 }
 
@@ -232,7 +320,7 @@ export function startScreen() {
     pid: undefined,
     kill() {},
     async stop() {
-      if (!LOG) return { unavailable: 'the apps ran without their protocol log (TTFP_BENCH_WAYLAND_LOG=off)' };
+      if (!logs) return { unavailable: 'no app ran with its protocol log' };
       const procs = processes();
       const stoppedAt = Date.now();
       const offset = monoToWall();
@@ -241,10 +329,8 @@ export function startScreen() {
         const pid = Number(f.replace(/\.log$/, ''));
         const s = logOf(pid);
         if (!s) continue;
-        const tree = [pid];
-        for (let i = 0; i < tree.length; i++) for (const [p, x] of procs) if (x.ppid === tree[i] && !tree.includes(p)) tree.push(p);
         out.push({
-          pid, tree, alive: procs.has(pid), clockId: s.clockId, firstAt: s.firstAt, lastAt: s.lastAt, discarded: s.discarded,
+          pid, tree: treeOf(procs, pid), alive: procs.has(pid), clockId: s.clockId, firstAt: s.firstAt, lastAt: s.lastAt, discarded: s.discarded,
           windows: s.windows.map((w) => ({ n: w.n, surface: w.surface, from: w.from, to: w.to })),
           presents: s.presents.map((p) => ({ t: p.mono + offset, surface: p.surface, refreshNs: p.refreshNs, flags: p.flags })),
         });
@@ -258,9 +344,11 @@ const ZERO_COPY = 0x8;
 
 /**
  * Every present of the measured window, from the log of the app that drew it: the
- * compositor's wp_presentation feedback for the window's surface. The window must be the
- * only one the app had open in the span, and no other surface of the app may have been
- * presented in it, or the presents are not the window's alone.
+ * compositor's wp_presentation feedback for the window's surface. The log must cover the
+ * span [from, to), the window must be the only one the app had open in it, and no other
+ * surface of the app may have been presented in it, or the presents are not the window's
+ * alone. A window with working feedback that presented nothing in the span stood still:
+ * that is a measured zero.
  */
 export function screenFrames(trace, pids, from, to) {
   if (trace.unavailable) return trace;
@@ -269,15 +357,17 @@ export function screenFrames(trace, pids, from, to) {
   const log = mine[0];
   if (log.clockId !== 1) return { unavailable: `the compositor's presentation clock is ${log.clockId}, not CLOCK_MONOTONIC` };
   if (log.firstAt === null || log.firstAt > from) return { unavailable: 'the protocol log began after the span' };
+  if (trace.stoppedAt < to) return { unavailable: `the log was read ${Math.round(to - trace.stoppedAt)} ms before the span ended` };
   if (!log.alive && log.lastAt < to) return { unavailable: `the app's protocol log ended ${Math.round(to - log.lastAt)} ms before the span did` };
-  const open = log.windows.filter((w) => w.from <= to && (w.to ?? Infinity) >= from);
+  const open = log.windows.filter((w) => w.from < to && (w.to ?? Infinity) > from);
   if (open.length !== 1) return { unavailable: `the app had ${open.length} windows open in the span, not one` };
   const surface = open[0].surface;
-  const inside = (p) => p.t >= from && p.t <= to;
+  if (surface === undefined) return { unavailable: 'the window\'s surface is not in the log' };
+  const inside = (p) => p.t >= from && p.t < to;
   const others = new Set(log.presents.filter((p) => p.surface !== surface && inside(p)).map((p) => p.surface));
   if (others.size) return { unavailable: `the app presented ${others.size} other surfaces in the span, so the window's presents cannot be told apart` };
   const presents = log.presents.filter((p) => p.surface === surface);
-  if (!presents.some(inside)) return { unavailable: 'the window was never presented in the span' };
+  if (!presents.length) return { unavailable: 'the window was never presented, so its feedback is not known to work' };
   const direct = presents.filter((p) => p.flags & ZERO_COPY).length;
   return {
     source: 'linux:wayland-presentation-feedback',
@@ -336,17 +426,13 @@ export const resume = (pid) => process.kill(pid, 'SIGCONT');
 /** Kills `pid` and every descendant. Ghostty's command runs in a session of its own, outside Ghostty's group. */
 export function killTree(pid) {
   const procs = processes();
-  const tree = [pid];
-  for (let i = 0; i < tree.length; i++) for (const [p, x] of procs) if (x.ppid === tree[i] && !tree.includes(p)) tree.push(p);
-  for (const p of tree) { try { process.kill(p, 'SIGKILL'); } catch {} }
+  for (const p of treeOf(procs, pid)) { try { process.kill(p, 'SIGKILL'); } catch {} }
 }
 
 /** The process under the terminal whose executable is command[0]'s and whose arguments name command[2]. */
 export function appPid(procs, terminalPid, command) {
-  const tree = [terminalPid];
-  for (let i = 0; i < tree.length; i++) for (const [pid, p] of procs) if (p.ppid === tree[i] && !tree.includes(pid)) tree.push(pid);
   const exe = basename(command[0]);
-  return tree.find((pid) => procs.get(pid)?.name === exe && procs.get(pid).command.includes(command[2])) ?? null;
+  return treeOf(procs, terminalPid).find((pid) => procs.get(pid)?.name === exe && procs.get(pid).command.includes(command[2])) ?? null;
 }
 
 /** GNOME's compositor, Mutter, runs inside gnome-shell. */
@@ -400,29 +486,35 @@ function hwmon(chip) {
   return d && `${dir}/${d}`;
 }
 
-// Tctl at which the label says hot. The 7840U's limit is 100 °C, and firmware throttles near it.
-const HOT_C = 95;
+/** The Tctl at which this machine counts as hot, from local/bench.json's `hotC`; null if it names none. */
+function hotC() {
+  try { return loadConfig().hotC ?? null; } catch { return null; }
+}
 
 /**
  * Samples power, GPU load, temperatures and clocks four times a second. Power is amdgpu's
  * PPT, the SMU's estimate for the whole APU package (CPU and GPU), the one power reading a
- * user may read here: RAPL's energy counters are root's. `thermal` is ['Nominal'], or hot
- * when Tctl reached HOT_C; the SMU's own throttle flags are not readable as a user.
+ * user may read here: RAPL's energy counters are root's. A reading that fails stays missing,
+ * never a zero. `thermal` is ['Nominal'], or hot once Tctl reached the machine's `hotC`;
+ * empty, an unknown state, when the machine names no limit or no temperature was read. The
+ * sensors report no limit of their own, and the SMU's throttle flags are not a user's to read.
  */
 export function startPower() {
   const gpu = hwmon('amdgpu');
   const cpu = hwmon('k10temp');
-  if (!gpu) return { stop: async () => ({ error: 'no amdgpu hwmon: this adapter reads power only from an AMD APU', source: 'amdgpu hwmon' }) };
+  const source = 'amdgpu hwmon power1_average (PPT, the whole APU package; RAPL is root-only)';
+  if (!gpu) return { stop: async () => ({ error: 'no amdgpu hwmon: this adapter reads power only from an AMD APU', source }) };
   const freqs = readdirSync('/sys/devices/system/cpu').filter((d) => /^cpu\d+$/.test(d)).map((d) => `/sys/devices/system/cpu/${d}/cpufreq/scaling_cur_freq`);
-  const num = (f) => { const v = read(f); return v === null ? null : Number(v); };
+  // A sensor file's value in `unit`s of it, or null when it cannot be read.
+  const num = (f, unit = 1) => { const v = Number(read(f) ?? NaN); return Number.isFinite(v) ? v / unit : null; };
   const samples = [];
   const sample = () => samples.push({
-    w: num(`${gpu}/power1_average`) / 1e6,
+    w: num(`${gpu}/power1_average`, 1e6),
     busy: num(`${gpu}/device/gpu_busy_percent`),
-    sclk: num(`${gpu}/freq1_input`) / 1e6,
-    edge: num(`${gpu}/temp1_input`) / 1000,
-    tctl: cpu ? num(`${cpu}/temp1_input`) / 1000 : null,
-    mhz: mean(freqs.map(num).filter((v) => v !== null)) / 1000,
+    sclk: num(`${gpu}/freq1_input`, 1e6),
+    edge: num(`${gpu}/temp1_input`, 1000),
+    tctl: cpu ? num(`${cpu}/temp1_input`, 1000) : null,
+    mhz: mean(freqs.map((f) => num(f, 1000)).filter((v) => v !== null)),
   });
   const first = jiffies();
   sample();
@@ -432,19 +524,23 @@ export function startPower() {
       clearInterval(timer);
       sample();
       const last = jiffies();
-      const col = (k) => samples.map((s) => s[k]).filter((v) => v !== null && Number.isFinite(v));
+      const col = (k) => samples.map((s) => s[k]).filter((v) => v !== null);
       const max = (k) => (col(k).length ? round(Math.max(...col(k)), 1) : null);
-      const hot = max('tctl') >= HOT_C;
+      const avg = (k, f = (v) => round(v, 1)) => (col(k).length ? f(mean(col(k))) : null);
+      if (!col('w').length) return { error: `no power reading succeeded in ${samples.length} samples`, source };
+      const limit = hotC();
+      const thermal = limit === null || max('tctl') === null ? [] : max('tctl') >= limit ? [`hot: Tctl reached ${max('tctl')} °C, at or above ${limit}`] : ['Nominal'];
       return {
         powerW: mean(col('w')),
         samples: samples.length,
-        gpuBusyPct: mean(col('busy')),
-        thermal: hot ? [`hot: Tctl reached ${max('tctl')} °C`] : ['Nominal'],
+        powerSamples: col('w').length,
+        gpuBusyPct: avg('busy', (v) => v),
+        thermal,
         clusters: {
-          cpu: { activePct: round((100 * (last.busy - first.busy)) / (last.total - first.total), 1), mhz: Math.round(mean(col('mhz'))), tempC: max('tctl') },
-          gpu: { activePct: round(mean(col('busy')), 1), mhz: Math.round(mean(col('sclk'))), tempC: max('edge') },
+          cpu: { activePct: round((100 * (last.busy - first.busy)) / (last.total - first.total), 1), mhz: avg('mhz', Math.round), tempC: max('tctl') },
+          gpu: { activePct: avg('busy'), mhz: avg('sclk', Math.round), tempC: max('edge') },
         },
-        source: 'amdgpu hwmon power1_average (PPT, the whole APU package; RAPL is root-only)',
+        source,
       };
     },
   };

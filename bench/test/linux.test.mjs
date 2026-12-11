@@ -20,7 +20,7 @@ const MORE = `[10:00:00.020000] wp_presentation_feedback#46.presented(0, 100, 50
 [10:00:00.050000]  -> xdg_toplevel#42.destroy()
 `;
 
-test('the protocol log gives the window, its geometry and each present of its surface, as the log grows', () => {
+test('the protocol log gives the window, its surface and each present of it, as the log grows', () => {
   const dir = mkdtempSync(join(tmpdir(), 'ttfp-linux-test-'));
   try {
     const file = join(dir, '1.log');
@@ -28,7 +28,7 @@ test('the protocol log gives the window, its geometry and each present of its su
     const log = parseLog(file);
     let s = log.update();
     assert.equal(s.clockId, 1);
-    assert.deepEqual([...s.toplevels.values()].map((w) => [w.surface, s.geometry.get(w.xdg)]), [[23, [780, 577]]]);
+    assert.deepEqual([...s.toplevels.values()].map((w) => w.surface), [23]);
     assert.equal(s.presents.length, 0);
     appendFileSync(file, MORE.slice(30));
     s = log.update();
@@ -43,6 +43,7 @@ test('the protocol log gives the window, its geometry and each present of its su
 
 const trace = (windows, presents) => ({
   logs: [{ pid: 10, tree: [10, 11], alive: true, clockId: 1, firstAt: 0, lastAt: 900, windows, presents }],
+  stoppedAt: 1000,
 });
 const one = [{ n: 1, surface: 23, from: 0, to: null }];
 const at = (ts, surface = 23, flags = 7) => ts.map((t) => ({ t, surface, refreshNs: 16666049, flags }));
@@ -62,4 +63,14 @@ test('presents that cannot be bound to the one window make the screen unavailabl
   assert.match(screenFrames(trace(one, popup), [10], 110, 140).unavailable, /other surfaces/);
   assert.match(screenFrames(trace(one, at([100])), [99], 110, 140).unavailable, /0 protocol logs/);
   assert.match(screenFrames(trace(one, at([100, 117])), [10], -5, 140).unavailable, /began after/);
+  assert.match(screenFrames(trace(one, at([100, 117])), [10], 110, 1200).unavailable, /read 200 ms before/);
+  assert.match(screenFrames(trace(one, []), [10], 110, 140).unavailable, /never presented/);
+});
+
+test('the span is [from, to): a window that opens at its end is outside it, and a still window is a measured zero', () => {
+  const later = [...one, { n: 2, surface: 50, from: 140, to: null }];
+  assert.deepEqual(screenFrames(trace(later, at([100, 117, 133])), [10], 110, 140).all, [100, 117, 133]);
+  assert.match(screenFrames(trace(later, at([100, 117, 133])), [10], 110, 141).unavailable, /2 windows/);
+  const still = screenFrames(trace(one, at([100, 117])), [10], 200, 500);
+  assert.deepEqual(still.all.filter((t) => t >= 200 && t < 500), []);
 });
