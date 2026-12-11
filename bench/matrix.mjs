@@ -111,6 +111,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         console.error(`cell ${c} run ${r} ${pass}${attempt ? ` retry ${attempt}` : ''}: ${record.valid ? 'valid' : `invalid: ${record.invalidReasons.join('; ')}`}`);
         writeFileSync(planFile, JSON.stringify(plan, null, 2) + '\n');
         if (record.valid) break;
+        // A recorder that missed its deadline held the slot for minutes; the cell is topped up
+        // later with --into rather than retried now.
+        if (record.invalidReasons.some((r) => r.includes('had not ended by its deadline'))) break;
         // Other load passes; give it a minute before the next attempt.
         if (attempt < Number(values.retries)) await new Promise((res) => setTimeout(res, 60000));
       }

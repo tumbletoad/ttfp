@@ -2,7 +2,7 @@
 
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, renameSync, rmSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { cpus, tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -105,6 +105,18 @@ export function launchTerminal({ command, cells, title, ghostty = '/Applications
 
 export function chrome(config) {
   return { path: config.chrome ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', flags: [] };
+}
+
+/** xctrace's GPU scratch files in the user's temporary folder, by recording address. */
+let userTemp = null;
+function gpuScratch() {
+  userTemp ??= sh('getconf', ['DARWIN_USER_TEMP_DIR']).trim();
+  const out = new Map();
+  for (const f of readdirSync(userTemp)) {
+    const a = f.match(/^xrgpu_aps_(0x[0-9a-f]+)_\d+$/)?.[1];
+    if (a) out.set(a, [...(out.get(a) ?? []), join(userTemp, f)]);
+  }
+  return out;
 }
 
 /** `pid` and its descendants, parents first, from `ps -axo pid=,ppid=` output. */
@@ -223,6 +235,7 @@ export function startPower(seconds) {
  */
 export function startScreen({ dir, seconds }) {
   const trace = join(dir, 'screen.trace');
+  const gpuBefore = gpuScratch();
   const child = spawn('xcrun', ['xctrace', 'record', '--instrument', 'Display', '--all-processes',
     '--time-limit', `${Math.ceil(seconds)}s`, '--no-prompt', '--output', trace], { stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   // The leader of its own group, so the slot's killTree ends it. Its recording service
@@ -230,21 +243,31 @@ export function startScreen({ dir, seconds }) {
   let log = '';
   child.stdout.on('data', (d) => (log += d));
   child.stderr.on('data', (d) => (log += d));
-  // xctrace has hung past its time limit (once for 32 minutes); 30 s more is its deadline.
-  const deadline = Date.now() + (Math.ceil(seconds) + 30) * 1000;
+  // After its time limit xctrace processes the recording's GPU data before it exits: up to
+  // 76 s measured (web 3D max), so 180 s more is its deadline; it has hung for 32 minutes.
+  const deadline = Date.now() + (Math.ceil(seconds) + 180) * 1000;
   let ended = false;
   child.on('exit', () => { ended = true; });
-  // xctrace ignores TMPDIR: its recording service writes a scratch .ktrace of the whole
-  // recording into the user's temporary folder and leaves it there. Other agents' Instruments
-  // write theirs to the same folder, so it is found through this recording's own processes.
+  // xctrace ignores TMPDIR. Its recording service writes a scratch .ktrace of the whole
+  // recording into the user's temporary folder and leaves it there, found through this
+  // recording's own processes. It also writes the GPU data, 12 files of 1.3 to 2.2 GB in all,
+  // which it removes only if it ends on its own; no process holds them open, so they are this
+  // recording's if their address is the one new address of its first seconds. Other agents'
+  // Instruments write to the same folder: with two new addresses, neither is taken.
   const scratch = (async () => {
-    // Found in 1 to 2 s; a lookup that has found nothing by 10 s gives up.
-    for (const until = Date.now() + 10_000; !ended && Date.now() < until;) {
-      const [path] = await openFiles(child.pid, (p) => /\/instruments[^/]*\.ktrace$/.test(p)).catch(() => []);
-      if (path) { ownDir(path); return path; }
-      await new Promise((r) => setTimeout(r, 250));
+    let ktrace = null, gpu = null;
+    // Found in 1 to 2 s; a lookup that has not found both by 10 s gives up.
+    for (const until = Date.now() + 10_000; !ended && Date.now() < until && !(ktrace && gpu);) {
+      ktrace ??= (await openFiles(child.pid, (p) => /\/instruments[^/]*\.ktrace$/.test(p)).catch(() => []))[0] ?? null;
+      if (ktrace) ownDir(ktrace);
+      const fresh = [...gpuScratch().keys()].filter((a) => !gpuBefore.has(a));
+      if (fresh.length > 1) gpu = 'ambiguous';
+      else if (fresh.length === 1 && !gpu) gpu = fresh[0];
+      if (!(ktrace && gpu)) await new Promise((r) => setTimeout(r, 250));
     }
-    return null;
+    const mine = gpu && gpu !== 'ambiguous' ? gpu : null;
+    for (const path of mine ? gpuScratch().get(mine) ?? [] : []) ownDir(path);
+    return { ktrace, gpu: mine };
   })();
   return {
     pid: child.pid,
@@ -267,8 +290,8 @@ export function startScreen({ dir, seconds }) {
         const vsyncs = table(await exp(['--xpath', xp('display-vsyncs-interval')]));
         return { startedAt, surfaces, vsyncs, trace };
       } finally {
-        const path = await scratch;
-        if (path) rmSync(path, { force: true });
+        const { ktrace, gpu } = await scratch;
+        for (const path of [ktrace, ...(gpu ? gpuScratch().get(gpu) ?? [] : [])]) if (path) rmSync(path, { force: true });
       }
     },
   };
