@@ -1,6 +1,6 @@
 # TTFP for the browser
 
-The fireplace in a browser tab. The fire is simulated and lit on the GPU through WebGPU, at the canvas's own pixels. Everything ships as one `index.html` of about 138 KB, 48 KB gzipped. It has no runtime dependencies and needs no server setup.
+The fireplace in a browser tab. The fire is simulated and lit on the GPU through WebGPU, at the canvas's own pixels. Everything ships as one `index.html` of about 145 KB, 50 KB gzipped. It has no runtime dependencies and needs no server setup.
 
 `docs/planning/research/web.md` explains how it works and what it costs.
 
@@ -49,11 +49,14 @@ URL parameters, all optional:
 | `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1 |
 | `grid=ROWS` | rows of the simulation grid, a multiple of 64 |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
+| `fps=60`, `fps=uncapped` | frame rate for this visit, as the panel's 60 and "As the display"; not stored |
+| `quality=Q` | `auto`, `high`, `medium` or `low` for this visit; not stored |
+| `meter=on`, `meter=off` | the meter for this visit; not stored. With the meter on, a fixed quality times its passes too |
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |
 | `substeps=N` | solver steps of the front view per 1/60 s, default 2 |
 | `timing` | GPU timestamp queries, where the browser has them |
 
-`grid` or `scale` turns off the automatic quality steps.
+`grid` or `scale` turns off the automatic quality steps. A seed and all five knobs pin the fire, and `fps`, `quality` and `meter` the page, so two visits with the same address do the same work. One exception: after a lost device the page holds later visits at a lower level until one burns for a minute, and a `record` then says so among its errors.
 
 ## Host
 
@@ -67,6 +70,7 @@ These run the page in headless Chrome or Edge, with no visible window:
 npm run check:wgsl                       # compile every shader, print errors
 npm run check:batching                   # builds, then: the same steps give the same fire one, two or three to a frame
 node tools/capture.mjs --size 2560x1440 --seconds 14 --frames 6 --every 1 --out local-frames/run
+node tools/capture.mjs --loop 4 --record --seconds 10 --extra "&quality=high"  # the page's own loop first, recorded
 npm run bench                            # 60 s at 2560x1440: GPU and CPU time per frame and per pass
 node tools/repetition.mjs --seed 1 --seconds 60 --extra "&intensity=100"   # repeating patterns in the flames
 node tools/sheet.mjs --out sheet.png a.png b.png ...   # contact sheet of frames
@@ -74,3 +78,5 @@ node tools/crop.mjs in.png out.png X Y W H              # 1:1 crop
 ```
 
 `--chrome PATH` or `CHROME` picks the browser. `local-frames/` is not tracked.
+
+`npm run bench` replaces the page's loop: it draws every frame the browser offers, without the 60 cap or the quality steps. To measure the page as a user gets it, call `await ttfp.record(seconds)` in the page instead. It watches the loop from its next frame and changes nothing in it. It returns one object, shaped as `Recording` in `src/record.ts`: each display frame's time, whether it was drawn or skipped for the cap, its solver steps, its JavaScript milliseconds and its GPU milliseconds; the frame rate, the quality, the canvas, viewport, grid and side views at the start and end and at every change; each level the governor moved to; the fire's seed and knobs; with each change the index of the first frame that runs with it; how coarse the clocks were; errors; and the build. GPU times are there when the page times its passes: under Auto, with `budget`, with `timing`, or with the meter on. Chrome rounds them, to 2^16 ns in Chrome 159, unless it runs with `--enable-webgpu-developer-features`; `gpu.quantumNs` says how coarse they were.
