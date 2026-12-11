@@ -16,9 +16,9 @@ mod windows;
 pub use encode::{Encoder, Text};
 pub use keys::Key;
 #[cfg(unix)]
-pub use unix::{Terminal, interrupted, restore};
+pub use unix::{Terminal, hold, interrupted, restore};
 #[cfg(windows)]
-pub use windows::{Terminal, interrupted, restore};
+pub use windows::{Terminal, hold, interrupted, restore};
 
 /// The glyphs for the terminal: sextants, unless it is known not to draw them itself.
 pub fn glyphs() -> crate::frame::Glyphs {

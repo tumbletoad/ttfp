@@ -8,10 +8,12 @@ import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
 import { Cap } from './pace';
-import { Renderer, type PassDescriptors } from './render';
+import { cpu } from './profile';
+import { type RecordState, type Recording, Recorder } from './record';
+import { Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
 import { sootTable } from './spectrum';
-import { LABELS, type Label, Timing } from './timing';
+import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
 /** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
 const MOST_STEPS = 3;
@@ -37,8 +39,17 @@ const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const hint = document.getElementById('hint') as HTMLDivElement;
 const panel = document.getElementById('panel') as HTMLFormElement;
 
-type Fps = '60' | 'uncapped';
-type Quality = 'auto' | 'high' | 'medium' | 'low';
+const FPS = ['60', 'uncapped'] as const;
+type Fps = (typeof FPS)[number];
+const QUALITIES = ['auto', 'high', 'medium', 'low'] as const;
+type Quality = (typeof QUALITIES)[number];
+const METER = ['on', 'off'] as const;
+
+/** The address's value of `key` if it is one of `all`. */
+function chosen<T extends string>(key: string, all: readonly T[]): T | undefined {
+  const v = query.get(key);
+  return all.find((a) => a === v);
+}
 
 /** What a visit leaves for the next: how the page runs and shows. The fire starts from its defaults every time. */
 interface Stored {
@@ -132,15 +143,20 @@ async function start(): Promise<void> {
     return;
   }
   const timed = adapter.features.has('timestamp-query');
+  // `profile` times the stages inside each pass: by timestamps between them where the
+  // browser has those, unless `profile=split`, else by a pass for each.
+  const inside = timed && query.has('profile') && query.get('profile') !== 'split' && adapter.features.has(INSIDE);
+  const method: Method | undefined = timed && query.has('profile') ? (inside ? 'inside' : 'split') : undefined;
   const device = await adapter.requestDevice({
-    requiredFeatures: timed ? ['timestamp-query'] : [],
+    requiredFeatures: timed ? ['timestamp-query', ...(inside ? [INSIDE] : [])] : [],
     requiredLimits: {
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
       maxBufferSize: adapter.limits.maxBufferSize,
     },
   });
   const stored = load();
-  let seed: Key = query.has('seed') ? seedOf(Number(query.get('seed'))) : randomSeed();
+  let seedNumber = query.has('seed') ? Number(query.get('seed')) : null;
+  let seed: Key = seedNumber !== null ? seedOf(seedNumber) : randomSeed();
   // A visit starts at 60% and the default spread, with the rest drawn from the seed.
   const { draft, chimney, sparks } = drawn(seed);
   const params: Params = { ...defaults(), draft, chimney, sparks };
@@ -152,8 +168,9 @@ async function start(): Promise<void> {
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = (stored.losses ?? 0) > 0 ? Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1) : 0;
   let level = floor;
-  let fps: Fps = stored.fps ?? '60';
-  let quality: Quality = stored.quality ?? 'auto';
+  // The address's frame rate and quality hold for the visit, and are not stored.
+  let fps: Fps = chosen('fps', FPS) ?? stored.fps ?? '60';
+  let quality: Quality = chosen('quality', QUALITIES) ?? stored.quality ?? 'auto';
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
@@ -163,14 +180,22 @@ async function start(): Promise<void> {
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
   const rowsNow = (): number => pinnedRows ?? LEVELS[level].rows;
   const scaleNow = (): number => pinnedScale ?? LEVELS[level].scale;
+  // The same address then does less work than it asks for, which a record must say.
+  const asked = quality === 'auto' ? 0 : QUALITY_LEVEL[quality];
+  const lowered =
+    floor > asked && (pinnedRows === undefined || pinnedScale === undefined)
+      ? `a device lost on an earlier visit holds this visit to level ${floor} or worse (0 is the best), where the address asks for level ${asked}`
+      : undefined;
 
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
   context.configure({ device, format, alphaMode: 'opaque' });
+  cpu?.open('pipelines/solver');
   const kernels = new Kernels(device);
-  const timing = timed ? new Timing(device) : undefined;
+  cpu?.close();
+  const timing = timed ? new Timing(device, method) : undefined;
   const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
-  const timeAlways = query.has('timing') || __DEV__;
+  const timeAlways = query.has('timing') || query.has('profile') || __DEV__;
   const governor = new Governor(LEVELS, floor);
   (document.getElementById('untimed') as HTMLParagraphElement).hidden = timing !== undefined;
   // Passes are timed for the meter, when asked for, and for the governor while it
@@ -181,11 +206,17 @@ async function start(): Promise<void> {
     if (on && !timing.enabled) timing.forget();
     timing.enabled = on;
   };
+  // The record of the loop that `record` keeps, while one runs.
+  let rec: Recorder | undefined;
   const showMeter = (on: boolean): void => {
     meter.show(on);
     timeWhenWanted();
+    // The meter decides whether a fixed quality's frames are timed.
+    rec?.change({ kind: 'state', ...state() });
   };
-  showMeter(stored.meter ?? false);
+  // The address's meter holds for the visit, and is not stored.
+  const meterAsked = chosen('meter', METER);
+  showMeter(meterAsked ? meterAsked === 'on' : (stored.meter ?? false));
 
   // Pass descriptors made once, so a frame allocates nothing for them.
   const compute = new Map<Label, GPUComputePassDescriptor>();
@@ -194,21 +225,26 @@ async function start(): Promise<void> {
     compute.set(l, { label: l });
     renders.set(l, { label: l, colorAttachments: [{ view: undefined as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
   }
-  const passes: PassDescriptors = {
-    compute(label) {
+  const staged = method && timing;
+  const passes: Passes = {
+    compute(encoder, label) {
       const d = compute.get(label) as GPUComputePassDescriptor;
       d.timestampWrites = timing?.pass(label);
-      return d;
+      const pass = encoder.beginComputePass(d);
+      staged?.began(encoder, pass);
+      return pass;
     },
-    render(label, view, loadOp) {
+    render(encoder, label, view, loadOp) {
       const d = renders.get(label) as GPURenderPassDescriptor & { colorAttachments: GPURenderPassColorAttachment[] };
       d.colorAttachments[0].view = view;
       d.colorAttachments[0].loadOp = loadOp;
       d.timestampWrites = timing?.pass(label);
-      return d;
+      const pass = encoder.beginRenderPass(d);
+      staged?.began(encoder, pass, true);
+      return pass;
     },
+    stage: staged ? (pass, name) => staged.stage(pass, name) : (pass) => pass,
   };
-  const stepPasses = (encoder: GPUCommandEncoder, label: Label): GPUComputePassEncoder => encoder.beginComputePass(passes.compute(label));
 
   const size = (): [number, number] => {
     const dpr = window.devicePixelRatio || 1;
@@ -220,10 +256,19 @@ async function start(): Promise<void> {
   let [w, h] = size();
   canvas.width = w;
   canvas.height = h;
+  cpu?.open('pipelines/render');
   const renderer = new Renderer(device, format, (s) => fire.sceneBuffer(s));
+  cpu?.close();
+  // With `profile`, the GPU work of a change (a new size, spread, grid or chimney) is timed too.
+  if (staged) {
+    const event = (name: string): GPUComputePassTimestampWrites | undefined => staged.pass(`event/${name}`);
+    kernels.timeEvent = event;
+    renderer.timeEvent = event;
+  }
   renderer.resize(w, h);
   let fire!: Fire;
   const light = (): void => {
+    cpu?.open('light');
     governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, seed, w, h, rowsNow(), params);
@@ -233,6 +278,7 @@ async function start(): Promise<void> {
     renderer.setGrid(fire.front);
     renderer.setScene(fire.scene, false);
     renderer.bindSparks(fire.sparkBuffer);
+    cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
   // message, rather than leaving it to run without a picture.
@@ -242,9 +288,12 @@ async function start(): Promise<void> {
   if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
 
   let lost = false;
+  device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
   device.lost.then((info) => {
     lost = true;
     console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
+    rec?.change({ kind: 'error', message: `device lost: ${info.reason} ${info.message}` });
+    void rec?.close();
     if (info.reason === 'destroyed' || query.has('still')) return;
     // Start again one level lower, so a device that could not keep up gets a lighter
     // load, a few times at most, and not again from the lowest level.
@@ -295,9 +344,11 @@ async function start(): Promise<void> {
   // A fresh fire draws its intensity too, and keeps the spread.
   const relight = (): void => {
     seed = randomSeed();
+    seedNumber = null;
     Object.assign(params, drawn(seed));
     syncPanel();
     light();
+    rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
   const togglePanel = (open = panel.hidden || !panel.classList.contains('on')): void => {
     if (open) {
@@ -333,6 +384,7 @@ async function start(): Promise<void> {
       fps = t.value as Fps;
       save({ fps });
       governor.reset();
+      rec?.change({ kind: 'state', ...state() });
     } else if (t.name === 'quality') {
       quality = t.value as Quality;
       if (quality !== 'auto') level = QUALITY_LEVEL[quality];
@@ -452,9 +504,11 @@ async function start(): Promise<void> {
     reportAt = last + 1000;
     timing?.forget();
     governor.reset();
+    rec?.change({ kind: 'state', ...state() });
   });
 
   const apply = (nw: number, nh: number, rows: number): void => {
+    cpu?.open('rebuild');
     if (nw !== w || nh !== h) {
       w = nw;
       h = nh;
@@ -467,8 +521,15 @@ async function start(): Promise<void> {
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.
       lost = true;
-      fail(e instanceof Error ? e.message : String(e));
+      const why = e instanceof Error ? e.message : String(e);
+      fail(why);
+      rec?.change({ kind: 'error', message: why });
+      void rec?.close();
+      cpu?.close();
+      return;
     }
+    cpu?.close();
+    rec?.change({ kind: 'state', ...state() });
   };
 
   // The governor, once a second, as the GPU's times for that second come in.
@@ -476,6 +537,7 @@ async function start(): Promise<void> {
     if (!governed() || fire.age < 1) return;
     const next = governor.judge(level, gpu, budget);
     if (next === level) return;
+    rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;
     const [nw, nh] = size();
     apply(nw, nh, rowsNow());
@@ -489,14 +551,18 @@ async function start(): Promise<void> {
   let meterAt = performance.now() + 250;
   let meterFrames = 0;
   let meterStart = performance.now();
-  let cpu = 0;
+  let jsMs = 0;
+  let drawnOnce = false;
 
   const frame = (now: number): void => {
     if (lost) return;
     if (fps === '60' && running && !cap.take(now)) {
+      rec?.frame(now, false);
       requestAnimationFrame(frame);
       return;
     }
+    const i = rec ? rec.frame(now, true) : -1;
+    cpu?.open('frame');
     const t0 = performance.now();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
@@ -508,12 +574,26 @@ async function start(): Promise<void> {
         governor.reset();
       }
     }
-    if (running) fire.advance(dt, params, stepPasses, MOST_STEPS);
-    draw();
-    cpu += 0.1 * (performance.now() - t0 - cpu);
+    cpu?.open('advance');
+    const steps = running ? fire.advance(dt, params, passes, MOST_STEPS) : 0;
+    cpu?.close();
+    cpu?.open('draw');
+    draw(undefined, i);
+    cpu?.close();
+    const spans = cpu;
+    if (spans && !drawnOnce) {
+      drawnOnce = true;
+      // Its pipelines are built in the browser's GPU process, so their cost shows here.
+      void device.queue.onSubmittedWorkDone().then(() => spans.startup.push({ name: 'first frame done, since the page opened', ms: performance.now(), parent: null }));
+    }
+    const spent = performance.now() - t0;
+    jsMs += 0.1 * (spent - jsMs);
+    if (i >= 0) rec?.drew(i, steps, spent);
     meterFrames++;
     if (meter.shown && now > meterAt) {
-      meter.draw((meterFrames * 1000) / (now - meterStart), cpu, timing?.recent());
+      cpu?.open('meter');
+      meter.draw((meterFrames * 1000) / (now - meterStart), jsMs, timing?.recent());
+      cpu?.close();
       meterAt = now + 250;
       if (now - meterStart > 1000) {
         meterStart = now;
@@ -522,31 +602,74 @@ async function start(): Promise<void> {
     }
     if (now > reportAt) {
       reportAt = now + 1000;
+      cpu?.open('govern');
       govern(timing?.report()?.mean);
+      cpu?.close();
     }
+    cpu?.close();
     if (running) requestAnimationFrame(frame);
   };
 
-  const draw = (target?: GPUTextureView): void => {
+  /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
+  const draw = (target?: GPUTextureView, tag = -1): void => {
     // At a display as fast as the solver each frame shows its own step. Faster displays
     // blend toward the next.
+    cpu?.open('draw/view');
     renderer.update(fire.alpha, fire.fading, fire.reach());
     if (fire.fading === undefined) renderer.faded();
+    cpu?.close();
+    cpu?.open('draw/encode');
     const encoder = device.createCommandEncoder();
     renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
-    const read = timing?.finish(encoder);
+    cpu?.close();
+    cpu?.open('draw/resolve');
+    const read = timing?.finish(encoder, tag);
+    cpu?.close();
+    cpu?.open('draw/submit');
     device.queue.submit([encoder.finish()]);
+    cpu?.close();
+    cpu?.open('draw/readback');
     read?.();
+    cpu?.close();
   };
 
+  // What the CPU did before this is the page's start.
+  cpu?.started();
   requestAnimationFrame(frame);
+
+  const state = (): RecordState => {
+    const dpr = window.devicePixelRatio || 1;
+    return {
+      fps, quality, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)], dpr,
+      grid: [fire.front.nx, fire.front.ny], slices: fire.slices, visibility: document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
+    };
+  };
+  const recorded = {
+    state,
+    fire: (): Recording['fire'] => ({
+      seed: seedNumber,
+      key: [seed[0], seed[1]] as [number, number],
+      params: { intensity: params.intensity, spread: params.spread, draft: params.draft, chimney: params.chimney, sparks: params.sparks },
+      substeps: fire.front.substeps,
+      age: fire.age,
+    }),
+    timing,
+    cpu,
+    adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, description: adapter.info.description } : {},
+    version: __VERSION__,
+    dev: __DEV__,
+  };
 
   // ---- Hooks for the headless capture and benchmark in tools/ ----
   const hooks = {
     ready: true,
-    adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, description: adapter.info.description } : {},
+    adapter: recorded.adapter,
     get size() {
       return { w, h, grid: [fire.front.nx, fire.front.ny], slices: fire.slices, level, diffuse: fire.front.diffusePasses, bytes: fire.front.bytes + fire.sides.bytes };
+    },
+    /** Solver steps the fire has taken. */
+    get steps(): number {
+      return fire.steps;
     },
     stop(): void {
       running = false;
@@ -555,14 +678,30 @@ async function start(): Promise<void> {
       Object.assign(params, p);
     },
     relight(n: number): void {
+      seedNumber = n;
       seed = seedOf(n);
       light();
+    },
+    /**
+     * The loop as it runs, for `seconds` from its next frame: every frame drawn or skipped,
+     * its steps and times, and every change. It leaves the loop as it is.
+     */
+    record(seconds: number): Promise<Recording> {
+      if (rec) return Promise.reject(new Error('a record is already running'));
+      if (lost || !running) return Promise.reject(new Error('the loop is not running'));
+      return new Promise((resolve) => {
+        rec = new Recorder(recorded, seconds, (r) => {
+          rec = undefined;
+          resolve(r);
+        });
+        if (lowered) rec.change({ kind: 'error', message: lowered });
+      });
     },
     /** Steps the fire `steps` solver steps, handed to it `per` at a time as a display's frames would. */
     async batched(steps: number, per: number): Promise<void> {
       const end = fire.steps + steps;
       while (fire.steps < end) {
-        fire.advance(Math.min(per, end - fire.steps) / 60, params, stepPasses, per);
+        fire.advance(Math.min(per, end - fire.steps) / 60, params, passes, per);
         await device.queue.onSubmittedWorkDone();
       }
     },
@@ -645,13 +784,15 @@ async function start(): Promise<void> {
     async run(seconds: number): Promise<void> {
       const n = Math.round(seconds * 60);
       for (let i = 0; i < n; i++) {
-        fire.advance(1 / 60, params, stepPasses, 1);
+        fire.advance(1 / 60, params, passes, 1);
         if (i % 30 === 29) await device.queue.onSubmittedWorkDone();
       }
       await device.queue.onSubmittedWorkDone();
     },
-    /** The current frame as RGBA bytes, rendered into a texture of its own. */
-    async capture(alpha = 1): Promise<Uint8Array> {
+    /** The current frame as RGBA bytes at the canvas's backing size, rendered into a texture of its own. */
+    async capture(alpha = 1): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+      // The size as the frame is drawn: under Auto it may differ from the window's.
+      const [w, h] = [canvas.width, canvas.height];
       const texture = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
       const bpr = Math.ceil((4 * w) / 256) * 256;
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -683,7 +824,7 @@ async function start(): Promise<void> {
       buf.unmap();
       buf.destroy();
       texture.destroy();
-      return out;
+      return { width: w, height: h, rgba: out };
     },
     /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
     async bench(seconds: number): Promise<unknown> {
@@ -710,7 +851,7 @@ async function start(): Promise<void> {
           intervals.push(now - prev);
           prev = now;
           const c0 = performance.now();
-          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, stepPasses, MOST_STEPS);
+          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, passes, MOST_STEPS);
           last = now;
           draw();
           cpu.push(performance.now() - c0);
@@ -755,6 +896,7 @@ function flameLight(heat: number, soot: number): number {
 }
 
 declare const __DEV__: boolean;
+declare const __VERSION__: string;
 
 start().catch((e: unknown) => {
   console.error(e);

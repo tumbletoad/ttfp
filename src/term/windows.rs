@@ -48,6 +48,8 @@ static ORIGINAL: Mutex<Option<Saved>> = Mutex::new(None);
 /// Set by the console control handler. Holds 2, like SIGINT, so exit codes match Unix.
 static SIGNAL: AtomicI32 = AtomicI32::new(0);
 static RESTORED: AtomicBool = AtomicBool::new(false);
+/// Whether the program still has to finish something after the console is given back.
+static HELD: AtomicBool = AtomicBool::new(false);
 
 /// The terminal, taken over. Dropping it gives the terminal back.
 pub struct Terminal {
@@ -204,9 +206,9 @@ impl Terminal {
         Ok(())
     }
 
-    /// Writes all of `bytes`.
-    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
-        write_all(self.output, bytes)
+    /// Writes all of `bytes`, and returns how many: all of them.
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        write_all(self.output, bytes).map(|()| bytes.len())
     }
 }
 
@@ -259,6 +261,12 @@ pub fn restore() {
     RESTORED.store(true, Ordering::SeqCst);
 }
 
+/// Holds a closed window's exit after the console is given back, while `held`, so that a
+/// record still being written is not cut off. The exit waits as long as before at most.
+pub fn hold(held: bool) {
+    HELD.store(held, Ordering::SeqCst);
+}
+
 /// The signal that asked the program to quit, if one did.
 pub fn interrupted() -> Option<i32> {
     Some(SIGNAL.load(Ordering::SeqCst)).filter(|&s| s != 0)
@@ -269,7 +277,7 @@ pub fn interrupted() -> Option<i32> {
 unsafe extern "system" fn on_control(_event: u32) -> BOOL {
     SIGNAL.store(2, Ordering::SeqCst);
     for _ in 0..200 {
-        if RESTORED.load(Ordering::SeqCst) {
+        if RESTORED.load(Ordering::SeqCst) && !HELD.load(Ordering::SeqCst) {
             break;
         }
         unsafe { Sleep(10) };

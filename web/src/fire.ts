@@ -7,7 +7,8 @@ import { bindable, DT, DEPTH, Grid, Kernels, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { type Key, Rng, fbm } from './rng';
 import { MARGIN, Scene, VIEW_HEIGHT, burningLength } from './scene';
-import type { Label } from './timing';
+import { cpu } from './profile';
+import type { Passes } from './timing';
 
 const SPREAD_RATE = 0.15;
 const LAYING = 1;
@@ -100,9 +101,6 @@ function split(x: number, out: Float32Array, int: Int32Array, i: number, f: numb
   out[f] = x - n;
 }
 
-/** The pass a stage of the step runs in, so each can be timed. */
-export type Passes = (encoder: GPUCommandEncoder, label: Label) => GPUComputePassEncoder;
-
 export class Fire {
   readonly life: Life;
   readonly hearth: Key;
@@ -174,7 +172,7 @@ export class Fire {
 
   /** The side views' pressure weights, built once: their faces never change. */
   private weighSides(): void {
-    this.submit((pass) => this.sides.weights(pass, this.g2.none));
+    this.submit('side-weights', (pass) => this.sides.weights(pass, this.g2.none));
   }
 
   /** Lets go of the fire's buffers once the GPU is done with them. */
@@ -250,9 +248,10 @@ export class Fire {
     return first + (full - first) * caught(this.age);
   }
 
-  private submit(work: (pass: GPUComputePassEncoder) => void): void {
+  /** A change's work, in a pass of its own: `name` names it to the profile. */
+  private submit(name: string, work: (pass: GPUComputePassEncoder) => void): void {
     const encoder = this.k.device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
+    const pass = encoder.beginComputePass(this.k.timeEvent ? { label: name, timestampWrites: this.k.timeEvent(name) } : undefined);
     work(pass);
     pass.end();
     this.k.device.queue.submit([encoder.finish()]);
@@ -272,7 +271,7 @@ export class Fire {
     const f = this.front;
     const g = this.sceneGroup(scene);
     const sealFrom = f.lay[2];
-    this.submit((pass) => {
+    this.submit('ground', (pass) => {
       f.fire(pass, 'ground', g, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
       if (mode & 1) {
         f.fire(pass, 'seal_init', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
@@ -289,7 +288,7 @@ export class Fire {
   private setSolid(): void {
     const f = this.front;
     this.lay(0);
-    this.submit((pass) => {
+    this.submit('solid', (pass) => {
       f.fire(pass, 'apply_solid', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
       f.fire(pass, 'close_walls', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
     });
@@ -300,7 +299,7 @@ export class Fire {
   private draw(chimney: number): void {
     const f = this.front;
     this.lay(0, chimney);
-    this.submit((pass) => {
+    this.submit('draft-solve', (pass) => {
       f.fire(pass, 'inflow_sum', this.g2.none, 1);
       f.fire(pass, 'draft_setup', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
       f.weights(pass, this.g2.none, true);
@@ -311,7 +310,7 @@ export class Fire {
   private openTop(chimney: number): void {
     const f = this.front;
     this.lay(0, chimney);
-    this.submit((pass) => {
+    this.submit('open-top', (pass) => {
       f.fire(pass, 'open_top', this.g2.none, Math.ceil(f.nx / 64));
       f.weights(pass, this.g2.none);
     });
@@ -320,10 +319,11 @@ export class Fire {
 
   setChimney(chimney: number, atOnce: boolean): void {
     if (chimney === this.chimney && !atOnce) return;
+    cpu?.open('draft');
     this.chimney = chimney;
     if (!atOnce) {
       this.writeStep(0);
-      this.submit((pass) => this.front.fire(pass, 'draft_snapshot', this.g2.none, Math.ceil(Math.max(this.front.uf, this.front.vf) / 256)));
+      this.submit('draft-snapshot', (pass) => this.front.fire(pass, 'draft_snapshot', this.g2.none, Math.ceil(Math.max(this.front.uf, this.front.vf) / 256)));
     }
     this.draw(chimney);
     if (atOnce) {
@@ -335,19 +335,21 @@ export class Fire {
       this.easing = DRAFT_EASE;
       this.openTop(Math.max(chimney, this.opened));
     }
+    cpu?.close();
   }
 
   /** Puts the hearth into the grid. Gently, the wood that would fill cells of air waits. */
   private settle(gently: boolean): void {
+    cpu?.open('layout');
     const f = this.front;
     if (gently) {
       this.writeStep(0);
-      this.submit((pass) => f.fire(pass, 'snapshot_fuel', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
+      this.submit('fuel-snapshot', (pass) => f.fire(pass, 'snapshot_fuel', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
     }
     this.handover = gently ? 0 : 1;
     this.ground(this.scene, 1);
     if (gently) {
-      this.submit((pass) => f.fire(pass, 'mark_laying', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
+      this.submit('mark-laying', (pass) => f.fire(pass, 'mark_laying', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
       this.laidFor = 0;
       this.unlaid = true;
     } else {
@@ -355,9 +357,16 @@ export class Fire {
       this.unlaid = false;
       this.setSolid();
     }
-    this.fuelScene = this.aim !== this.scene.spread ? new Scene(this.hearth, this.w, this.h, this.aim) : this.scene;
+    if (this.aim !== this.scene.spread) {
+      cpu?.open('scene');
+      this.fuelScene = new Scene(this.hearth, this.w, this.h, this.aim);
+      cpu?.close();
+    } else {
+      this.fuelScene = this.scene;
+    }
     this.ground(this.fuelScene, 2);
     this.prune();
+    cpu?.close();
   }
 
   /** Lays out the hearth for the canvas and the spread asked for, as `Fire::fit`. */
@@ -371,7 +380,9 @@ export class Fire {
       const fade = !resized && this.steps > 0;
       this.w = w;
       this.h = h;
+      cpu?.open('scene');
       this.scene = new Scene(this.hearth, w, h, spread);
+      cpu?.close();
       this.fading = fade ? 0 : undefined;
       this.onScene(this.scene, fade);
       moved = true;
@@ -380,7 +391,9 @@ export class Fire {
       const [nx, ny] = this.gridFits(w, h, rows);
       this.rows = rows;
       if (nx !== this.front.nx || ny !== this.front.ny) {
+        cpu?.open('resample');
         this.resample(nx, ny);
+        cpu?.close();
         moved = true;
       }
     }
@@ -403,7 +416,7 @@ export class Fire {
     const old = this.front;
     const next = new Grid(this.k, { nx, ny, batch: 1, h: VIEW_HEIGHT / ny, front: true, substeps: SUBSTEPS });
     const g2 = this.k.group2(old.gridUniform, old.buffer, this.dummy2);
-    this.submit((pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
+    this.submit('resample', (pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
     this.front = next;
     this.g2 = this.groups();
     this.onGrid(next);
@@ -475,7 +488,9 @@ export class Fire {
       this.pending -= DT;
       // The hearth's layout follows the spread step by step, so that where it narrows
       // does not depend on how many steps a display's frame asks for.
+      cpu?.open('fit');
       this.fit(this.w, this.h, this.rows);
+      cpu?.close();
       this.stepOnce(params, passes);
       ran++;
     }
@@ -490,6 +505,7 @@ export class Fire {
   private stepOnce(params: Params, passes: Passes): void {
     // The opening's clock runs with the steps, so the same steps give the same fire
     // however many a display's frame asks for at once.
+    cpu?.open('weather');
     this.age += DT;
     if (this.easing > 0) {
       this.easing--;
@@ -514,40 +530,55 @@ export class Fire {
       else quench = Math.exp(-((LAYING_QUENCH * this.laidFor) / LAYING) * DT);
     }
     this.writeStep(quench);
+    cpu?.close();
 
+    cpu?.open('encode');
     const f = this.front;
     const s = this.sides;
     const encoder = this.k.device.createCommandEncoder();
-    let pass = passes(encoder, 'sources');
+    let pass = passes.compute(encoder, 'sources');
+    pass = passes.stage(pass, 'sources/eddies');
     f.fire(pass, 'eddies', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil(f.eddyTop / 8));
+    pass = passes.stage(pass, 'sources/gusts');
     f.fire(pass, 'gusts', this.g2.none, Math.ceil(f.nx / 64));
+    pass = passes.stage(pass, 'sources/release');
     f.fire(pass, 'sources', this.g2.none, f.nx);
+    pass = passes.stage(pass, 'sources/totals');
     f.fire(pass, 'totals', this.g2.none, 1);
     pass.end();
-    pass = passes(encoder, 'sides');
+    pass = passes.compute(encoder, 'sides');
+    pass = passes.stage(pass, 'sides/feed');
     s.fire(pass, 'feed_sides', this.g2.front, s.batch);
-    s.advance(pass, this.g2.none);
+    pass = s.advance(pass, this.g2.none, passes);
+    pass = passes.stage(pass, 'sides/stats');
     s.fire(pass, 'side_stats', this.g2.none, s.batch);
+    pass = passes.stage(pass, 'sides/puffing');
     f.fire(pass, 'puffing', this.g2.sides, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
     pass.end();
-    pass = passes(encoder, 'front');
-    f.advance(pass, this.g2.none);
-    if (quench < 1) f.fire(pass, 'quench', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
+    pass = passes.compute(encoder, 'front');
+    pass = f.advance(pass, this.g2.none, passes);
+    if (quench < 1) {
+      pass = passes.stage(pass, 'front/quench');
+      f.fire(pass, 'quench', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
+    }
     pass.end();
-    pass = passes(encoder, 'sparks');
+    pass = passes.compute(encoder, 'sparks');
     f.fire(pass, 'sparks', this.g2.sparks, 1);
     pass.end();
     this.onStep(encoder);
     this.k.device.queue.submit([encoder.finish()]);
+    cpu?.close();
 
     if (this.fading !== undefined) {
       this.fading += DT / LAYING;
       if (this.fading >= 1) this.fading = undefined;
     }
     if (this.unlaid && this.fading === undefined && this.laidFor < 0) {
+      cpu?.open('layout');
       this.unlaid = false;
       this.ground(this.scene, 1);
       this.setSolid();
+      cpu?.close();
     }
     this.steps++;
   }

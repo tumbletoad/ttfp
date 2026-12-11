@@ -8,6 +8,7 @@ import solverWgsl from './gpu/solver.wgsl';
 import sceneWgsl from './gpu/scene.wgsl';
 import fireWgsl from './gpu/fire.wgsl';
 import sparksWgsl from './gpu/sparks.wgsl';
+import type { Passes } from './timing';
 
 export const DT = 1 / 60;
 const DIFFUSIVITY = 2e-4;
@@ -69,6 +70,8 @@ export class Kernels {
   private readonly pipes = new Map<string, GPUComputePipeline>();
   readonly dummyUniform: GPUBuffer;
   readonly dummyStorage: GPUBuffer;
+  /** With `profile`: the timestamp writes for a pass of a change's work, by its name. */
+  timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
 
   constructor(readonly device: GPUDevice) {
     const uniform = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } });
@@ -231,6 +234,8 @@ export class Grid {
   readonly substeps: number;
   readonly eddyTop: number;
   bytes = 0;
+  /** The names `profile` times each substep's kernel groups under. */
+  private readonly stages: Record<'moving' | 'rim' | 'advect' | 'diffuse' | 'forces' | 'pressure' | 'neck', string>[];
 
   constructor(readonly k: Kernels, o: GridOptions) {
     const { nx, ny, batch, h, front } = o;
@@ -270,6 +275,10 @@ export class Grid {
     if (viscPasses % 2 === 0) viscPasses++;
     this.viscousPasses = viscPasses;
     this.eddyTop = front ? Math.min(Math.ceil(EDDY_REACH * ny), ny + 1) : 0;
+    this.stages = Array.from({ length: this.substeps }, (_, s) => {
+      const at = front ? `front/${s + 1}/` : 'sides/';
+      return { moving: `${at}moving`, rim: `${at}rim`, advect: `${at}advect`, diffuse: `${at}diffuse`, forces: `${at}forces`, pressure: `${at}pressure`, neck: `${at}neck` };
+    });
     const leak = front ? (Math.PI * h / DEPTH) ** 2 : 0;
     const values: Partial<Record<GridField, number>> = {
       nx, ny, batch, flags: front ? 3 : 0, h, leak, entrainment: front ? ENTRAINMENT : 0, expansion: front ? EXPANSION : 1,
@@ -436,31 +445,44 @@ export class Grid {
     this.run(pass, 'zero_q', set[0], g2, Math.ceil((this.dims[0].nx + 2) * (this.dims[0].ny + 2) / 256), z);
   }
 
-  /** One step of the fire: `substeps` steps of the solver, each as `Sim::step`. */
-  advance(pass: GPUComputePassEncoder, g2: GPUBindGroup): void {
-    for (let s = 0; s < this.substeps; s++) this.substep(pass, g2);
+  /** One step of the fire: `substeps` steps of the solver, each as `Sim::step`. Returns the pass it ended in. */
+  advance(pass: GPUComputePassEncoder, g2: GPUBindGroup, passes: Passes): GPUComputePassEncoder {
+    for (let s = 0; s < this.substeps; s++) pass = this.substep(pass, g2, passes, this.stages[s]);
+    return pass;
   }
 
-  private substep(pass: GPUComputePassEncoder, g2: GPUBindGroup): void {
+  private substep(pass: GPUComputePassEncoder, g2: GPUBindGroup, passes: Passes, stages: Grid['stages'][number]): GPUComputePassEncoder {
     const { nx, ny, batch } = this;
     const lv0 = this.levels[0];
+    pass = passes.stage(pass, stages.moving);
     this.run(pass, 'moving', lv0, g2, Math.ceil(Math.max(this.uf, this.vf) / 256), batch);
-    if (this.front) this.cellsDispatch(pass, 'rim', g2);
+    if (this.front) {
+      pass = passes.stage(pass, stages.rim);
+      this.cellsDispatch(pass, 'rim', g2);
+    }
+    pass = passes.stage(pass, stages.advect);
     this.cellsDispatch(pass, 'advect_u', g2, 1, 0);
     this.cellsDispatch(pass, 'advect_v', g2, 0, 1);
     this.cellsDispatch(pass, 'advect_c', g2);
+    pass = passes.stage(pass, stages.diffuse);
     for (let p = 0; p < this.viscousPasses; p++) {
       this.cellsDispatch(pass, p % 2 === 0 ? 'viscous0' : 'viscous1', g2, 1, 1);
     }
     for (let p = 0; p < this.diffusePasses; p++) {
       this.cellsDispatch(pass, p === 0 ? 'diffuse0' : p % 2 === 1 ? 'diffuse1' : 'diffuse2', g2);
     }
+    pass = passes.stage(pass, stages.forces);
     this.cellsDispatch(pass, 'react', g2);
     this.cellsDispatch(pass, 'lift', g2, 0, 1);
     this.cellsDispatch(pass, 'curl', g2);
     this.run(pass, 'finish_u', lv0, g2, ny, batch);
     this.cellsDispatch(pass, 'finish_v', g2, 0, 1);
+    pass = passes.stage(pass, stages.pressure);
     this.project(pass, g2);
-    if (this.front) this.run(pass, 'neck', lv0, g2, ceil8(nx), ceil8(ny));
+    if (this.front) {
+      pass = passes.stage(pass, stages.neck);
+      this.run(pass, 'neck', lv0, g2, ceil8(nx), ceil8(ny));
+    }
+    return pass;
   }
 }
