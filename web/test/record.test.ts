@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Cap } from '../src/pace';
 import { CpuSpans } from '../src/profile';
-import { type Page, type RecordState, type Recording, Recorder } from '../src/record';
+import { type Page, type RecordChange, type RecordState, type Recording, Recorder } from '../src/record';
 import type { Timing } from '../src/timing';
 
 Object.assign(globalThis, { location: { href: 'http://localhost/?seed=1' }, crossOriginIsolated: false });
 
 const state: RecordState = {
   fps: '60', quality: 'auto', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
-  grid: [832, 384], slices: 7, visibility: 'visible', meter: false, timed: true,
+  grid: [832, 384], slices: 7, visibility: 'visible', meter: false, timed: true, solver: '2d', volume: null,
 };
 
 /** A page whose timing hands each frame's GPU time back as the real one does, a few frames late. */
@@ -29,6 +29,7 @@ function page(
       adapter: {},
       version: 'test',
       dev: false,
+      dead: [],
     },
   };
 }
@@ -130,6 +131,33 @@ test('each change names the first frame that runs with it', async () => {
   const r = result as Recording;
   assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6]]);
   assert.deepEqual(r.errors, []);
+});
+
+test('a level change in 3D keeps each rebuild of the volume, on the frame it applies to, with its GPU wait once known', async () => {
+  const { page: p } = page({ ...state, solver: '3d', volume: [288, 128, 64] });
+  let result: Recording | undefined;
+  const rec = new Recorder(p, 1, (r) => (result = r));
+  for (let k = 0; rec.open; k++) {
+    const i = rec.frame(1000 + k * 20, true);
+    if (i < 0) break;
+    rec.drew(i, 1, 0.2);
+    if (k === 5) {
+      // Level 1 to 2 moves the grid and the volume's rows: the volume is built twice.
+      rec.change({ kind: 'level', from: 1, to: 2, gpuMs: 13 });
+      const first = rec.change<Extract<RecordChange, { kind: 'rebuild' }>>({ kind: 'rebuild', volume: [240, 128, 64], cpuMs: 4, doneMs: null });
+      rec.change({ kind: 'rebuild', volume: [192, 96, 48], cpuMs: 3, doneMs: null });
+      if (first) first.doneMs = 40;
+      rec.change({ kind: 'state', ...state, solver: '3d', volume: [192, 96, 48] });
+    }
+  }
+  await new Promise((r) => setTimeout(r, 0));
+  const r = result as Recording;
+  assert.equal(r.start.solver, '3d');
+  assert.deepEqual(r.start.volume, [288, 128, 64]);
+  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['level', 6], ['rebuild', 6], ['rebuild', 6], ['state', 6]]);
+  const rebuilds = r.events.filter((e) => e.kind === 'rebuild');
+  assert.deepEqual(rebuilds.map((e) => [e.volume, e.cpuMs]), [[[240, 128, 64], 4], [[192, 96, 48], 3]]);
+  assert.equal(rebuilds[0].doneMs, 40);
 });
 
 test('the end is the state at the last frame, not after the readbacks drain', async () => {

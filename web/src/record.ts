@@ -33,16 +33,26 @@ export interface RecordState {
   /** The front view's grid, and the side views' slices. */
   grid: [number, number];
   slices: number;
+  /** The solver: the front view with its side views, or the 3D one with its volume's cells across, up and in depth. */
+  solver: '2d' | '3d';
+  volume: [number, number, number] | null;
   visibility: DocumentVisibilityState;
   meter: boolean;
   /** Whether the page timed its passes: under Auto, with a budget, `timing`, or the meter. */
   timed: boolean;
 }
 
-/** What the loop changed: the governor's level, the state, a fresh fire, or an error. */
+/**
+ * What the loop changed: the governor's level, the state, a fresh fire, or an error. A
+ * `rebuild` is the 3D solver's move to a new volume, for a new grid or level: its cells,
+ * the milliseconds of JavaScript it took, and the milliseconds from its start until the
+ * GPU had done all work submitted by its end, the pipelines' builds included, or null if
+ * that came after the record's end.
+ */
 export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
   | ({ kind: 'state' } & RecordState)
+  | { kind: 'rebuild'; volume: [number, number, number]; cpuMs: number; doneMs: number | null }
   | { kind: 'relight'; key: [number, number] }
   | { kind: 'error'; message: string };
 /**
@@ -106,6 +116,8 @@ export interface Recording {
     queries: { count: number; ring: number } | null;
     /** Stages that could not be timed on their own, and the pass whose time holds theirs. */
     unavailable: Unavailable[];
+    /** Stages that do work nothing reads in this run, so their time holds some waste. */
+    dead: Dead[];
     cpu: CpuStage[];
     /** The CPU spans of the page's start, before its first frame. */
     startup: { name: string; ms: number; parent: string | null }[];
@@ -132,6 +144,13 @@ export interface GpuStage {
   maxMs: number;
 }
 
+/** Work a stage does that nothing reads: the stage, the work, and why. */
+export interface Dead {
+  name: string;
+  work: string;
+  why: string;
+}
+
 /** What the record needs from the page. */
 export interface Page {
   state(): RecordState;
@@ -139,6 +158,7 @@ export interface Page {
   timing: Timing | undefined;
   /** The CPU's stages, with `profile`. */
   cpu: CpuSpans | undefined;
+  dead: Dead[];
   adapter: Recording['adapter'];
   version: string;
   dev: boolean;
@@ -254,16 +274,20 @@ export class Recorder {
     f.cpuMs = cpuMs;
   }
 
-  change(e: RecordChange): void {
-    if (!this.open) return;
+  /** Keeps a change, and returns it as kept, for what is learnt of it later; undefined if it was not kept. */
+  change<C extends RecordChange>(e: C): ({ t: number; frame: number } & C) | undefined {
+    if (!this.open) return undefined;
     // Before the first frame only an error matters: the rest is in `start`.
+    let kept: { t: number; frame: number } & C;
     if (Number.isNaN(this.t0)) {
-      if (e.kind !== 'error') return;
-      this.events.push({ t: 0, frame: 0, ...e });
+      if (e.kind !== 'error') return undefined;
+      kept = { t: 0, frame: 0, ...e };
     } else {
-      this.events.push({ t: performance.now() - this.t0, frame: this.drawing >= 0 ? this.drawing : this.frames.length, ...e });
+      kept = { t: performance.now() - this.t0, frame: this.drawing >= 0 ? this.drawing : this.frames.length, ...e };
     }
+    this.events.push(kept);
     if (e.kind === 'error') this.errors.push(e.message);
+    return kept;
   }
 
   /** Ends the record now, as when the loop stops for good. */
@@ -323,6 +347,7 @@ export class Recorder {
               gpuUnavailable: method ? null : timing ? 'GPU timing is off' : 'this device has no timestamp queries',
               queries: method && timing ? timing.queries : null,
               unavailable: timing ? [...timing.unavailable.values()] : [],
+              dead: this.page.dead,
               cpu: cpuStages,
               startup: cpu.startup,
             },

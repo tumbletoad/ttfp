@@ -9,7 +9,7 @@ import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
 import { Cap } from './pace';
 import { cpu } from './profile';
-import { type RecordState, type Recording, Recorder } from './record';
+import { type RecordChange, type RecordState, type Recording, Recorder } from './record';
 import { Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
 import { sootTable } from './spectrum';
@@ -31,6 +31,7 @@ const LEVELS: Level[] = [
   { scale: 0.6, rows: 192, vox: 64 },
   { scale: 0.5, rows: 128, vox: 64 },
 ];
+type Rebuild = Extract<RecordChange, { kind: 'rebuild' }>;
 const STORE = 'ttfp-web';
 /** How long the gear stays after the mouse rests, and after a tap, milliseconds. */
 const GEAR_REST = 1200;
@@ -280,7 +281,13 @@ async function start(): Promise<void> {
     fire = new Fire(kernels, seed, w, h, rowsNow(), params, solver3d && { ...solver3d, rows: voxNow() });
     fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
     fire.onGrid = (grid) => renderer.setGrid(grid);
-    fire.onVolume = () => renderer.volumeChanged();
+    fire.onVolume = (since) => {
+      const cpuMs = performance.now() - since;
+      renderer.volumeChanged();
+      const v = fire.volume as Volume;
+      const e = rec?.change<Rebuild>({ kind: 'rebuild', volume: [v.nx, v.ny, v.nz], cpuMs, doneMs: null });
+      if (e) void device.queue.onSubmittedWorkDone().then(() => (e.doneMs = performance.now() - since));
+    };
     fire.onStep = (encoder) => renderer.step(encoder, passes, fire.reach());
     renderer.volume = fire.volume
       ? {
@@ -657,6 +664,7 @@ async function start(): Promise<void> {
     return {
       fps, quality, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)], dpr,
       grid: [fire.front.nx, fire.front.ny], slices: fire.slices, visibility: document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
+      solver: fire.volume ? '3d' : '2d', volume: fire.volume ? [fire.volume.nx, fire.volume.ny, fire.volume.nz] : null,
     };
   };
   const recorded = {
@@ -673,6 +681,7 @@ async function start(): Promise<void> {
     adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, description: adapter.info.description } : {},
     version: __VERSION__,
     dev: __DEV__,
+    dead: solver3d ? [{ name: 'light/emit', work: 'its write of the flames\' light', why: 'the march writes over it; only its write of what the hearth\'s heat answers to is read' }] : [],
   };
 
   // ---- Hooks for the headless capture and benchmark in tools/ ----
