@@ -48,13 +48,14 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
     rec.drew(i, 1, 0.2);
     late.push([i, 4]);
     if (k === 30) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
-    // The GPU's time for a frame comes in two frames later.
+    // The GPU's time for a frame comes in two frames later. Tone begins half a ms before
+    // the front ends: the spans sum to 4 ms, the frame took 3.5.
     if (late.length > 2) {
       const [tag, ms] = late.shift() as [number, number];
-      timing.onFrame?.(tag, ms, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1]);
+      timing.onFrame?.(tag, ms, 3.5, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1], [2.75, 0.75]);
     }
   }
-  for (const [tag, ms] of late) timing.onFrame?.(tag, ms, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1]);
+  for (const [tag, ms] of late) timing.onFrame?.(tag, ms, 3.5, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1], [2.75, 0.75]);
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
   assert.ok(r, 'the record ended');
@@ -62,11 +63,13 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
   const drawn = r.frames.filter((f) => f.drawn);
   assert.ok(Math.abs(drawn.length - 120) <= 1, `${drawn.length} drawn`);
   assert.ok(r.frames.every((f) => f.t < 2000));
-  assert.ok(drawn.every((f) => f.steps === 1 && f.gpuMs === 4));
-  assert.ok(r.frames.filter((f) => !f.drawn).every((f) => f.cpuMs === null && f.gpuMs === null));
+  assert.ok(drawn.every((f) => f.steps === 1 && f.gpuMs === 3.5 && f.gpuSumMs === 4));
+  assert.ok(r.frames.filter((f) => !f.drawn).every((f) => f.cpuMs === null && f.gpuMs === null && f.gpuSumMs === null));
   assert.equal(r.gpu.framesTimed, drawn.length);
   assert.equal(r.gpu.framesUntimed, 0);
   assert.deepEqual(r.gpu.passes, { front: 3, tone: 1 });
+  assert.deepEqual(r.gpu.own, { front: 2.75, tone: 0.75 });
+  assert.deepEqual(r.gpu.frame, { sumMs: 4, unionMs: 3.5, overlapMs: 0.5 });
   assert.equal(r.gpu.quantumNs, 100000);
   assert.deepEqual(r.events.map((e) => e.kind), ['level']);
   assert.equal(timing.onFrame, undefined);
@@ -88,9 +91,9 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
     if (i < 0) break;
     rec.drew(i, 3, 0.2);
     // Frame 3's readback found the ring busy; frame 5 missed one reading of three.
-    if (k === 3) timing.onFrame?.(i, NaN, stretches, [NaN, NaN, NaN, NaN]);
-    else if (k === 5) timing.onFrame?.(i, 9, stretches, [4, NaN, 4, 1]);
-    else timing.onFrame?.(i, 13, stretches, [4, 4, 4, 1]);
+    if (k === 3) timing.onFrame?.(i, NaN, NaN, stretches, [NaN, NaN, NaN, NaN], [NaN, NaN, NaN, NaN]);
+    else if (k === 5) timing.onFrame?.(i, 9, 9, stretches, [4, NaN, 4, 1], [4, NaN, 4, 1]);
+    else timing.onFrame?.(i, 13, 12, stretches, [4, 4, 4, 1], [3.5, 3.5, 4, 1]);
   }
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
@@ -100,7 +103,7 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
   assert.equal(r.gpu.framesUntimed, 1);
   assert.equal(r.frames[5].gpuMs, null, 'a partial frame has no frame time');
   assert.equal(r.frames[3].gpuMs, null);
-  assert.ok(r.frames.filter((f) => f.gpuMs !== null).every((f) => f.gpuMs === 13));
+  assert.ok(r.frames.filter((f) => f.gpuMs !== null).every((f) => f.gpuMs === 12 && f.gpuSumMs === 13));
   const by = Object.fromEntries(r.gpu.stages.map((s) => [s.name, s]));
   assert.deepEqual(Object.keys(by), ['front/1/pressure', 'tone']);
   assert.deepEqual(by['front/1/pressure'].frames, { complete: n - 2, partial: 1, skipped: 1 });
@@ -110,7 +113,11 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
   assert.equal(by.tone.method, 'pass');
   // The partial frame is out of the means and the step groups.
   assert.deepEqual(r.gpu.passes, { 'front/1/pressure': 12, tone: 1 });
-  assert.deepEqual(r.gpu.bySteps, [{ steps: 3, frames: n - 2, ms: { 'front/1/pressure': 12 * (n - 2), tone: n - 2 } }]);
+  assert.deepEqual(r.gpu.own, { 'front/1/pressure': 11, tone: 1 });
+  assert.deepEqual(by['front/1/pressure'].own.maxMs, 4);
+  assert.deepEqual(r.gpu.bySteps, [
+    { steps: 3, frames: n - 2, ms: { 'front/1/pressure': 12 * (n - 2), tone: n - 2 }, own: { 'front/1/pressure': 11 * (n - 2), tone: n - 2 }, sumMs: 13 * (n - 2), unionMs: 12 * (n - 2) },
+  ]);
 });
 
 test('each change names the first frame that runs with it', async () => {

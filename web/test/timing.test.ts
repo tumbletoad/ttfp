@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Timing } from '../src/timing';
+import { Timing, sweep } from '../src/timing';
 
 Object.assign(globalThis, { GPUBufferUsage: { QUERY_RESOLVE: 1, COPY_SRC: 2, MAP_READ: 4, COPY_DST: 8 }, GPUMapMode: { READ: 1 } });
 
@@ -36,4 +36,53 @@ test('without profile, a frame counts with the passes that were read, as on main
   await frame(timing);
   assert.equal(timing.recent(), 2);
   assert.deepEqual(timing.report()?.passes, { front: 2 });
+});
+
+/** Union and own times of intervals given as [begin, end] pairs, NaN for one not read. */
+function swept(iv: [number, number][]): { union: number; own: number[] } {
+  const own: number[] = [];
+  const union = sweep(
+    iv.map((i) => i[0]),
+    iv.map((i) => i[1]),
+    iv.length,
+    new Float64Array(2 * iv.length),
+    own,
+  );
+  return { union, own };
+}
+
+test('passes one after another: the union is their sum, each owns its span', () => {
+  assert.deepEqual(swept([[0, 2], [3, 4], [4, 7]]), { union: 6, own: [2, 1, 3] });
+});
+
+test('a pass inside another shares the time it runs with it', () => {
+  assert.deepEqual(swept([[0, 10], [2, 4]]), { union: 10, own: [9, 1] });
+});
+
+test('passes that partly overlap share the overlap', () => {
+  assert.deepEqual(swept([[0, 3], [2, 6], [5, 8]]), { union: 8, own: [2.5, 3, 2.5] });
+});
+
+test('identical passes share all of it', () => {
+  assert.deepEqual(swept([[1, 5], [1, 5], [1, 5]]), { union: 4, own: [4 / 3, 4 / 3, 4 / 3] });
+});
+
+test('a pass not read is left out, and the others own the union', () => {
+  const r = swept([[0, 4], [NaN, NaN], [3, 5]]);
+  assert.equal(r.union, 5);
+  assert.deepEqual(r.own, [3.5, NaN, 1.5]);
+});
+
+test("a frame's GPU time is the union of its passes, and the record gets each pass's own time", async () => {
+  // The front runs 0 to 3 ms, tone from 2.5 to 3.5.
+  const timing = new Timing(device([0n, 3_000_000n, 2_500_000n, 3_500_000n]));
+  const got: unknown[] = [];
+  timing.onFrame = (_tag, sum, union, _stretches, span, own) => got.push({ sum, union, span, own });
+  timing.pass('front');
+  timing.pass('tone');
+  timing.finish(encoder, 0)?.();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(timing.recent(), 3.5);
+  assert.deepEqual(timing.report()?.passes, { front: 3, tone: 1 });
+  assert.deepEqual(got, [{ sum: 4, union: 3.5, span: [3, 1], own: [2.75, 0.75] }]);
 });

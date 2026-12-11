@@ -15,8 +15,13 @@ export interface RecordFrame {
   steps: number;
   /** Milliseconds of JavaScript to step and draw, or null when skipped. */
   cpuMs: number | null;
-  /** GPU milliseconds of the passes the frame encoded, or null when they were not timed. */
+  /**
+   * GPU milliseconds of the passes the frame encoded, as the union of their spans: the
+   * time some pass of it ran. Null when they were not timed.
+   */
   gpuMs: number | null;
+  /** The sum of the same spans, more than `gpuMs` where the GPU runs passes side by side. */
+  gpuSumMs: number | null;
 }
 
 /** How the page runs and what it draws at a moment. */
@@ -54,7 +59,7 @@ export type RecordChange =
 export type RecordEvent = { t: number; frame: number } & RecordChange;
 
 export interface Recording {
-  schema: 1;
+  schema: 2;
   /** The build: its commit, with `-dirty` for uncommitted changes, and whether it is the dev build. */
   build: { version: string; dev: boolean };
   url: string;
@@ -91,10 +96,17 @@ export interface Recording {
     framesPartial: number;
     /** Drawn frames with no GPU time: timing off, or the readback ring still busy. */
     framesUntimed: number;
-    /** Mean GPU milliseconds per timed frame for each pass, or with `profile` each stage. */
+    /**
+     * Mean GPU milliseconds per timed frame: the sum of the spans, their union (`gpuMs`), and
+     * the difference, the time passes ran side by side. NaN with no timed frame.
+     */
+    frame: { sumMs: number; unionMs: number; overlapMs: number };
+    /** Mean milliseconds per timed frame of each pass's span, or with `profile` each stage's. */
     passes: Record<string, number>;
-    /** The timed frames by their solver steps, 0 to 3: how many, and the ms of each pass or stage summed over them. */
-    bySteps: { steps: number; frames: number; ms: Record<string, number> }[];
+    /** The same for their own times, which add up to `frame.unionMs`. See `GpuStage.own`. */
+    own: Record<string, number>;
+    /** The timed frames by their solver steps, 0 to 3: how many, the spans' and own ms of each pass or stage summed over them, and the frames' sum and union. */
+    bySteps: { steps: number; frames: number; ms: Record<string, number>; own: Record<string, number>; sumMs: number; unionMs: number }[];
     /** Each pass, or with `profile` each stage, as timed over the record. */
     stages: GpuStage[];
   };
@@ -125,11 +137,17 @@ export interface GpuStage {
   frames: { complete: number; partial: number; skipped: number };
   /** Its runs in the complete frames, and their times. */
   runs: number;
+  /** Its spans, from its begin to its end. */
   totalMs: number;
   meanMs: number;
   p50Ms: number;
   p95Ms: number;
   maxMs: number;
+  /**
+   * Its own times: each instant of the frame is shared evenly among the passes and stages
+   * running at it. Where it ran beside others, less than its span.
+   */
+  own: ReturnType<typeof spread>;
 }
 
 /** What the record needs from the page. */
@@ -164,8 +182,11 @@ export class Recorder {
   private readonly events: RecordEvent[] = [];
   private readonly errors: string[] = [];
   private readonly passes = new Map<string, number>();
-  private readonly stages = new Map<string, { ms: number[]; complete: number; partial: number; skipped: number; whole: boolean }>();
-  private readonly bySteps = new Map<number, { frames: number; ms: Map<string, number> }>();
+  private readonly own = new Map<string, number>();
+  private readonly stages = new Map<string, { ms: number[]; own: number[]; complete: number; partial: number; skipped: number; whole: boolean }>();
+  private readonly bySteps = new Map<number, { frames: number; ms: Map<string, number>; own: Map<string, number>; sumMs: number; unionMs: number }>();
+  private sumMs = 0;
+  private unionMs = 0;
   private framesTimed = 0;
   private framesPartial = 0;
   private t0 = NaN;
@@ -178,30 +199,34 @@ export class Recorder {
 
   constructor(private readonly page: Page, private readonly seconds: number, private readonly done: (r: Recording) => void) {
     if (page.timing) {
-      page.timing.onFrame = (tag, ms, stretches, each) => {
+      page.timing.onFrame = (tag, sum, union, stretches, span, own) => {
         const f = this.frames[tag];
         if (!f) return;
-        // Each stage's runs in this frame: timed, missed, and their ms.
-        const mine = new Map<string, { whole: boolean; ms: number[]; missed: number }>();
+        // Each stage's runs in this frame: timed, missed, and their spans and own ms.
+        const mine = new Map<string, { whole: boolean; ms: number[]; own: number[]; missed: number }>();
         stretches.forEach(({ name, whole }, i) => {
           let m = mine.get(name);
           if (!m) {
-            m = { whole, ms: [], missed: 0 };
+            m = { whole, ms: [], own: [], missed: 0 };
             mine.set(name, m);
           }
-          if (Number.isNaN(each[i])) m.missed++;
-          else m.ms.push(each[i]);
+          if (Number.isNaN(span[i])) m.missed++;
+          else {
+            m.ms.push(span[i]);
+            m.own.push(own[i]);
+          }
         });
         let complete = stretches.length > 0;
         for (const [name, m] of mine) {
           let st = this.stages.get(name);
           if (!st) {
-            st = { ms: [], complete: 0, partial: 0, skipped: 0, whole: m.whole };
+            st = { ms: [], own: [], complete: 0, partial: 0, skipped: 0, whole: m.whole };
             this.stages.set(name, st);
           }
           if (m.missed === 0) {
             st.complete++;
             st.ms.push(...m.ms);
+            st.own.push(...m.own);
           } else {
             complete = false;
             if (m.ms.length > 0) st.partial++;
@@ -209,21 +234,30 @@ export class Recorder {
           }
         }
         if (!complete) {
-          if (!Number.isNaN(ms)) this.framesPartial++;
+          if (!Number.isNaN(union)) this.framesPartial++;
           return;
         }
-        f.gpuMs = ms;
+        f.gpuMs = union;
+        f.gpuSumMs = sum;
         this.framesTimed++;
+        this.sumMs += sum;
+        this.unionMs += union;
         let group = this.bySteps.get(f.steps);
         if (!group) {
-          group = { frames: 0, ms: new Map() };
+          group = { frames: 0, ms: new Map(), own: new Map(), sumMs: 0, unionMs: 0 };
           this.bySteps.set(f.steps, group);
         }
         group.frames++;
+        group.sumMs += sum;
+        group.unionMs += union;
+        const add = (to: Map<string, number>, name: string, ms: number[]): void => {
+          to.set(name, (to.get(name) ?? 0) + ms.reduce((x, y) => x + y, 0));
+        };
         for (const [name, m] of mine) {
-          const sum = m.ms.reduce((x, y) => x + y, 0);
-          this.passes.set(name, (this.passes.get(name) ?? 0) + sum);
-          group.ms.set(name, (group.ms.get(name) ?? 0) + sum);
+          add(this.passes, name, m.ms);
+          add(group.ms, name, m.ms);
+          add(this.own, name, m.own);
+          add(group.own, name, m.own);
         }
       };
     }
@@ -240,7 +274,7 @@ export class Recorder {
       void this.close();
       return -1;
     }
-    this.frames.push({ t: now - this.t0, drawn, steps: 0, cpuMs: null, gpuMs: null });
+    this.frames.push({ t: now - this.t0, drawn, steps: 0, cpuMs: null, gpuMs: null, gpuSumMs: null });
     this.drawing = drawn ? this.frames.length - 1 : -1;
     return this.frames.length - 1;
   }
@@ -282,8 +316,7 @@ export class Recorder {
     }
     const frames = this.frames;
     const drawn = frames.filter((f) => f.drawn).length;
-    const passes: Record<string, number> = {};
-    for (const [k, v] of this.passes) passes[k] = v / Math.max(this.framesTimed, 1);
+    const perFrame = (m: Map<string, number>): Record<string, number> => Object.fromEntries([...m].map(([k, v]) => [k, v / Math.max(this.framesTimed, 1)]));
     const method = timing?.method;
     const stages = [...this.stages].map(([name, st]) => ({
       name,
@@ -291,10 +324,15 @@ export class Recorder {
       frames: { complete: st.complete, partial: st.partial, skipped: st.skipped },
       runs: st.ms.length,
       ...spread(st.ms),
+      own: spread(st.own),
     }));
-    const bySteps = [...this.bySteps].sort(([a], [b]) => a - b).map(([steps, g]) => ({ steps, frames: g.frames, ms: Object.fromEntries(g.ms) }));
+    const bySteps = [...this.bySteps]
+      .sort(([a], [b]) => a - b)
+      .map(([steps, g]) => ({ steps, frames: g.frames, ms: Object.fromEntries(g.ms), own: Object.fromEntries(g.own), sumMs: g.sumMs, unionMs: g.unionMs }));
+    const sumMs = this.sumMs / this.framesTimed;
+    const unionMs = this.unionMs / this.framesTimed;
     this.done({
-      schema: 1,
+      schema: 2,
       build: { version: this.page.version, dev: this.page.dev },
       url: location.href,
       userAgent: navigator.userAgent,
@@ -312,7 +350,9 @@ export class Recorder {
         framesTimed: this.framesTimed,
         framesPartial: this.framesPartial,
         framesUntimed: drawn - this.framesTimed - this.framesPartial,
-        passes,
+        frame: { sumMs, unionMs, overlapMs: sumMs - unionMs },
+        passes: perFrame(this.passes),
+        own: perFrame(this.own),
         bySteps,
         stages,
       },

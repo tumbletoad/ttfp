@@ -3,8 +3,11 @@
 // `profile`, the same fire and the same size each time, and records each with
 // `ttfp.record`. A frame's GPU work depends on its solver steps (0 to 3), so it compares
 // like with like: for each number of steps, each plain pass's time per frame with the
-// sum of its stages' under `profile`, over the frames whose every stage was timed. A
-// number of steps that only one side has is named, not compared. For every CPU stage it
+// sum of its stages' under `profile`, over the frames whose every stage was timed, both
+// as spans and as own times; and the frame's union of spans, its GPU time, on both
+// sides. Where the GPU runs passes side by side a span holds the work beside it, which
+// splitting a pass changes; own times share that work out. A number of steps that only
+// one side has is named, not compared. For every CPU stage it
 // compares the time of the stages inside it with its own. Never opens a window. Run it
 // under the machine's lock for timed work.
 //
@@ -66,21 +69,26 @@ async function record(query) {
 
 /**
  * For each number of steps a drawn frame had: the frames drawn, the fully timed ones, each
- * pass's GPU ms per timed frame (whole, or the sum of its stages), and the frame's whole
- * GPU ms per timed frame, the work of changes (`event/`) included.
+ * pass's GPU ms per timed frame (whole, or the sum of its stages) as spans and as own
+ * times, and the frame's sum of spans and their union per timed frame, the work of
+ * changes (`event/`) included.
  */
 function perPass(r) {
   const out = {};
-  for (const f of r.frames) if (f.drawn) (out[f.steps] ??= { drawn: 0, frames: 0, ms: {}, allMs: 0 }).drawn++;
+  const blank = () => ({ drawn: 0, frames: 0, ms: {}, own: {}, sumMs: 0, unionMs: 0 });
+  for (const f of r.frames) if (f.drawn) (out[f.steps] ??= blank()).drawn++;
   for (const g of r.gpu.bySteps) {
-    const o = (out[g.steps] ??= { drawn: 0, frames: 0, ms: {}, allMs: 0 });
+    const o = (out[g.steps] ??= blank());
     o.frames = g.frames;
-    for (const [name, total] of Object.entries(g.ms)) {
-      o.allMs += total / g.frames;
-      const pass = name.split('/')[0];
-      // The work of a change is in no pass of the step or the frame, and only the profiled side times it.
-      if (pass === 'event') continue;
-      o.ms[pass] = (o.ms[pass] ?? 0) + total / g.frames;
+    o.sumMs = g.sumMs / g.frames;
+    o.unionMs = g.unionMs / g.frames;
+    for (const key of ['ms', 'own']) {
+      for (const [name, total] of Object.entries(g[key])) {
+        const pass = name.split('/')[0];
+        // The work of a change is in no pass of the step or the frame, and only the profiled side times it.
+        if (pass === 'event') continue;
+        o[key][pass] = (o[key][pass] ?? 0) + total / g.frames;
+      }
     }
   }
   return out;
@@ -127,14 +135,13 @@ const gpu = allSteps.map((steps) => {
     const sides = [a.length ? '' : 'without profile', b.length ? '' : 'under profile'].filter(Boolean).join(' or ');
     return { ...group, matched: false, why: `no run ${sides} has ${FEWEST} fully timed frames of ${steps} steps` };
   }
-  const passes = Object.keys(a[0].ms).map((pass) => {
-    const pa = a.map((g) => g.ms[pass] ?? NaN);
-    const pb = b.map((g) => g.ms[pass] ?? NaN);
+  const compare = (pa, pb) => {
     const diff = median(pb) - median(pa);
-    return { pass, method: methodOf(pass), plainMs: range(pa), profiledMs: range(pb), diffMs: r4(diff), diffPct: Math.round((1000 * diff) / median(pa)) / 10 };
-  });
-  const sum = (g) => Object.values(g.ms).reduce((x, y) => x + y, 0);
-  const frameMs = { plain: range(a.map(sum)), profiled: range(b.map(sum)), profiledAll: range(b.map((g) => g.allMs)) };
+    return { plainMs: range(pa), profiledMs: range(pb), diffMs: r4(diff), diffPct: Math.round((1000 * diff) / median(pa)) / 10 };
+  };
+  const side = (key, pass) => [a.map((g) => g[key][pass] ?? NaN), b.map((g) => g[key][pass] ?? NaN)];
+  const passes = Object.keys(a[0].ms).map((pass) => ({ pass, method: methodOf(pass), span: compare(...side('ms', pass)), own: compare(...side('own', pass)) }));
+  const frameMs = { sum: compare(a.map((g) => g.sumMs), b.map((g) => g.sumMs)), union: compare(a.map((g) => g.unionMs), b.map((g) => g.unionMs)) };
   return { ...group, matched: true, runs: { plain: a.length, profiled: b.length }, frameMs, passes };
 });
 const coverage = (rs) => rs.map((r) => ({ timed: r.gpu.framesTimed, partial: r.gpu.framesPartial, untimed: r.gpu.framesUntimed }));
@@ -179,10 +186,10 @@ for (const g of gpu) {
     console.log(`not compared: ${g.why}`);
     continue;
   }
-  console.log(`frame, the passes both share: plain ${g.frameMs.plain.median} ms, profiled ${g.frameMs.profiled.median} ms; profiled with the work of changes: ${g.frameMs.profiledAll.median} ms`);
-  console.log('| pass | method | plain median [min–max] ms | profiled median [min–max] ms | diff |');
-  console.log('|---|---|---|---|---|');
-  for (const p of g.passes) {
-    console.log(`| ${p.pass} | ${p.method} | ${p.plainMs.median} [${p.plainMs.min}–${p.plainMs.max}] | ${p.profiledMs.median} [${p.profiledMs.min}–${p.profiledMs.max}] | ${p.diffMs >= 0 ? '+' : ''}${p.diffMs} ms, ${p.diffPct >= 0 ? '+' : ''}${p.diffPct}% |`);
-  }
+  const cell = (c) => `${c.plainMs.median} [${c.plainMs.min}–${c.plainMs.max}] | ${c.profiledMs.median} [${c.profiledMs.min}–${c.profiledMs.max}] | ${c.diffMs >= 0 ? '+' : ''}${c.diffMs} ms, ${c.diffPct >= 0 ? '+' : ''}${c.diffPct}%`;
+  const { sum, union } = g.frameMs;
+  console.log(`frame, median ms per timed frame, plain against profiled with the work of changes: union ${union.plainMs.median} against ${union.profiledMs.median} (${union.diffPct}%), sum of spans ${sum.plainMs.median} against ${sum.profiledMs.median}; the passes overlap by ${r4(sum.plainMs.median - union.plainMs.median)} ms plain, ${r4(sum.profiledMs.median - union.profiledMs.median)} ms profiled`);
+  console.log('| pass | method | span plain median [min–max] ms | span profiled | diff | own plain | own profiled | diff |');
+  console.log('|---|---|---|---|---|---|---|---|');
+  for (const p of g.passes) console.log(`| ${p.pass} | ${p.method} | ${cell(p.span)} | ${cell(p.own)} |`);
 }

@@ -62,9 +62,9 @@ const NONE: readonly Stretch[] = [];
 const WHOLE_RENDER = 'a render pass is not split: ending it and loading its target again changes its cost on a tiled GPU, and this browser cannot write timestamps inside a pass';
 
 export interface Report {
-  /** Mean milliseconds per frame for each label, over the last report window. */
+  /** Mean milliseconds per frame for each label's span, over the last report window. */
   passes: Record<string, number>;
-  /** GPU milliseconds per frame: mean, 99th percentile and most, and every frame's. */
+  /** GPU milliseconds per frame, the union of its timed spans: mean, 99th percentile and most, and every frame's. */
   all: number[];
   mean: number;
   p99: number;
@@ -73,11 +73,50 @@ export interface Report {
 }
 
 /**
- * A frame's times as read, for a frame a record asked for: its tag, its GPU ms, and each
- * stretch with its ms. Times that were not taken are NaN: past the frame's queries, a
- * busy readback ring, or a reading out of bounds. `ms` sums the stretches that were.
+ * A frame's times as read, for a frame a record asked for: its tag; the sum of its
+ * stretches' spans and the union of them, ms; and each stretch with its span and its own
+ * time (see `sweep`). Times that were not taken are NaN: past the frame's queries, a busy
+ * readback ring, or a reading out of bounds. The sum and the union cover the stretches
+ * that were.
  */
-export type FrameTimes = (tag: number, ms: number, stretches: readonly Stretch[], each: number[]) => void;
+export type FrameTimes = (tag: number, sum: number, union: number, stretches: readonly Stretch[], span: number[], own: number[]) => void;
+
+/**
+ * The length of the union of the intervals `[begin[i], end[i]]`, i < n, leaving out NaN
+ * ones. A GPU may run passes side by side, so their spans overlap and their sum is more
+ * than the time they took together. With `own`, also each interval's own time: every
+ * instant is shared evenly among the intervals running at it, so the own times add up to
+ * the union. NaN for an interval left out. `points` is scratch of at least 2n.
+ */
+export function sweep(begin: ArrayLike<number>, end: ArrayLike<number>, n: number, points: Float64Array, own?: number[]): number {
+  let k = 0;
+  for (let i = 0; i < n; i++) {
+    if (own) own[i] = Number.isNaN(begin[i]) || Number.isNaN(end[i]) ? NaN : 0;
+    if (!(end[i] > begin[i])) continue;
+    points[k++] = begin[i];
+    points[k++] = end[i];
+  }
+  for (let i = 1; i < k; i++) {
+    const x = points[i];
+    let j = i - 1;
+    for (; j >= 0 && points[j] > x; j--) points[j + 1] = points[j];
+    points[j + 1] = x;
+  }
+  let union = 0;
+  for (let p = 0; p + 1 < k; p++) {
+    const a = points[p];
+    const b = points[p + 1];
+    if (b <= a) continue;
+    let running = 0;
+    for (let i = 0; i < n; i++) if (begin[i] <= a && end[i] >= b) running++;
+    if (running === 0) continue;
+    union += b - a;
+    if (!own) continue;
+    const share = (b - a) / running;
+    for (let i = 0; i < n; i++) if (begin[i] <= a && end[i] >= b) own[i] += share;
+  }
+  return union;
+}
 
 export class Timing {
   private readonly set: GPUQuerySet;
@@ -100,6 +139,10 @@ export class Timing {
   private readonly reading = new Set<Promise<void>>();
   private gcd = 0n;
   private readonly wholes = new Map<string, Stretch>();
+  /** A frame's begins and ends, ns, and the sweep's scratch, made once so a frame allocates none. */
+  private begin: Float64Array;
+  private end: Float64Array;
+  private points: Float64Array;
   /** With `method`: the stages it could not time, by name. */
   readonly unavailable = new Map<string, Unavailable>();
   /** Called with the times of each frame a record asked for, and with NaN for one not read. */
@@ -120,6 +163,9 @@ export class Timing {
     for (let i = 0; i < this.count / 2; i++) {
       this.writes.push({ querySet: this.set, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 });
     }
+    this.begin = new Float64Array(this.count);
+    this.end = new Float64Array(this.count);
+    this.points = new Float64Array(2 * this.count);
   }
 
   /** Whether passes are timed now: for the meter, or when asked for. */
@@ -233,7 +279,7 @@ export class Timing {
     if (n === 0 && stretches.length === 0) return undefined;
     const slot = this.ring;
     if (n === 0 || this.busy[slot]) {
-      if (tagged) this.onFrame?.(tag, NaN, stretches, stretches.map(() => NaN));
+      if (tagged) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
       return undefined;
     }
     this.ring = (this.ring + 1) % this.reads.length;
@@ -250,12 +296,24 @@ export class Timing {
         const staged = this.method !== undefined;
         const each: number[] | undefined = tagged || staged ? [] : undefined;
         const count = staged ? spans.length : n / 2;
+        if (count > this.begin.length) {
+          this.begin = new Float64Array(count);
+          this.end = new Float64Array(count);
+          this.points = new Float64Array(2 * count);
+        }
         for (let i = 0; i < count; i++) {
           const s = staged ? spans[i] : undefined;
-          let ms = s ? (s.begin < 0 ? NaN : Number(t[s.end] - t[s.begin]) / 1e6) : Number(t[2 * i + 1] - t[2 * i]) / 1e6;
+          const b = s ? s.begin : 2 * i;
+          // A double holds a stamp to the nanosecond up to 2^53 ns, 104 days, and to a few ns long after.
+          this.begin[i] = b < 0 ? NaN : Number(t[b]);
+          this.end[i] = b < 0 ? NaN : Number(t[s ? s.end : 2 * i + 1]);
+          let ms = (this.end[i] - this.begin[i]) / 1e6;
           if (ms < 0 || ms > 1000) ms = NaN;
           each?.push(ms);
-          if (Number.isNaN(ms)) continue;
+          if (Number.isNaN(ms)) {
+            this.begin[i] = NaN;
+            continue;
+          }
           total += ms;
           valid++;
           if (!staged) {
@@ -263,6 +321,9 @@ export class Timing {
             this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
           }
         }
+        const own: number[] | undefined = tagged ? [] : undefined;
+        const union = sweep(this.begin, this.end, count, this.points, own) / 1e6;
+        if (own) for (let i = 0; i < count; i++) own[i] /= 1e6;
         if (tagged && this.gcd !== 1n) {
           for (let i = 0; i < n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
         }
@@ -272,14 +333,15 @@ export class Timing {
         // with it, only when every stretch was, so the meter and the governor see whole frames.
         const counted = staged ? count > 0 && valid === count : valid > 0;
         if (staged && counted) spans.forEach((s, i) => this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + (each as number[])[i]));
+        // The frame's GPU time is the union: the time some pass of it ran.
         if (counted) {
-          this.frames.push(total);
+          this.frames.push(union);
           this.framesInWindow++;
         }
-        if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, stretches, each as number[]);
+        if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, valid > 0 ? union : NaN, stretches, each as number[], own as number[]);
       }, () => {
         this.busy[slot] = false;
-        if (tagged) this.onFrame?.(tag, NaN, stretches, stretches.map(() => NaN));
+        if (tagged) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
       });
       if (tagged) {
         this.reading.add(read);
