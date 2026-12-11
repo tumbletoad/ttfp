@@ -88,8 +88,8 @@ impl Terminal {
     }
 
     /// Writes all of `bytes`, or stops early when a quit signal has arrived, so a terminal
-    /// that has stopped reading cannot hold up the exit.
-    pub fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+    /// that has stopped reading cannot hold up the exit. Returns how many were written.
+    pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         write_until(bytes, || interrupted().is_some())
     }
 }
@@ -116,6 +116,10 @@ pub fn interrupted() -> Option<i32> {
     Some(SIGNAL.load(Ordering::Relaxed)).filter(|&s| s != 0)
 }
 
+/// Does nothing: a quit signal does not end the process here, so the program finishes
+/// what it writes after the terminal is given back.
+pub fn hold(_: bool) {}
+
 extern "C" fn on_signal(signal: libc::c_int) {
     SIGNAL.store(signal, Ordering::Relaxed);
 }
@@ -125,13 +129,15 @@ fn saved() -> std::sync::MutexGuard<'static, Option<libc::termios>> {
 }
 
 fn write_all(bytes: &[u8]) -> io::Result<()> {
-    write_until(bytes, || false)
+    write_until(bytes, || false).map(drop)
 }
 
-/// Writes `bytes` until all are written or `stop` says to give up.
-fn write_until(mut bytes: &[u8], stop: impl Fn() -> bool) -> io::Result<()> {
-    while !bytes.is_empty() && !stop() {
-        let n = unsafe { libc::write(OUTPUT, bytes.as_ptr().cast(), bytes.len()) };
+/// Writes `bytes` until all are written or `stop` says to give up, and returns how many
+/// were written.
+fn write_until(bytes: &[u8], stop: impl Fn() -> bool) -> io::Result<usize> {
+    let mut rest = bytes;
+    while !rest.is_empty() && !stop() {
+        let n = unsafe { libc::write(OUTPUT, rest.as_ptr().cast(), rest.len()) };
         if n < 0 {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::Interrupted {
@@ -139,9 +145,9 @@ fn write_until(mut bytes: &[u8], stop: impl Fn() -> bool) -> io::Result<()> {
             }
             return Err(error);
         }
-        bytes = &bytes[n as usize..];
+        rest = &rest[n as usize..];
     }
-    Ok(())
+    Ok(bytes.len() - rest.len())
 }
 
 fn interrupted_is_ok(error: io::Error) -> io::Result<()> {

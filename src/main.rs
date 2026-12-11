@@ -69,7 +69,15 @@ fn run(options: &args::Options, file: Option<&Path>) -> ExitCode {
     let mut settings = options.settings;
     controls::start(&mut settings.params, seed, &options.set);
     let mut controls = Controls::new(settings, seed);
-    let mut record = options.record.as_ref().map(|_| Record::new(&controls));
+    // Room for every frame asked for, at the fastest rate.
+    let frames = [options.frames, options.seconds.map(|s| s * 60)];
+    let frames = frames.into_iter().flatten().min().unwrap_or(0) as usize;
+    let mut record = options
+        .record
+        .as_ref()
+        .map(|_| Record::new(&controls, frames));
+    // A closed window waits for the record, on systems where it would end the process.
+    term::hold(record.is_some());
     let ended = burn_out(options, &mut controls, file, record.as_mut());
     let mut code = match &ended {
         Ok(_) => match term::interrupted() {
@@ -91,6 +99,7 @@ fn run(options: &args::Options, file: Option<&Path>) -> ExitCode {
             code = ExitCode::FAILURE;
         }
     }
+    term::hold(false);
     code
 }
 
@@ -148,10 +157,11 @@ fn burn_out(
         let note = meter.note();
         let text = controls.overlay(now, &mut frame, note.as_deref(), pace.rate());
         encoder.encode(&frame, text.as_ref(), &mut bytes);
-        terminal.write(&bytes)?;
+        let sent = terminal.write(&bytes)?;
         let done = Instant::now();
         meter.sent(now);
-        if let Some(record) = record.as_deref_mut() {
+        // A write that a quit signal cut short did not show the frame.
+        if let Some(record) = record.as_deref_mut().filter(|_| sent == bytes.len()) {
             record.frame(Shown {
                 due: pace.due(),
                 woke: now,

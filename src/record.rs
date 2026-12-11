@@ -1,12 +1,11 @@
 //! `--record`: how a normal run went, frame by frame, written as one JSON file when the run
 //! ends. It only watches. The run burns, paces and draws as it does without it.
 //!
-//! A frame is late when its write ends after the next frame was due, as the pace counts it,
-//! and each whole period past its own due time is a frame dropped. The benchmark's slot
-//! rule, [`bench::missed`], is given beside them, and miscounts here: it lays its slots
-//! from the first frame, and frames that drift half a period off that grid fall into the
-//! next slot and back with a jitter far smaller than a period, which counts drops that
-//! never happened.
+//! Late and dropped frames follow the benchmark's slot rule, [`bench::missed`]: a frame
+//! that fills a later slot than the one after the frame before it is late, and the slots
+//! it skipped are dropped. The slots of an interval are those of the rate that scheduled
+//! it, the rate of the frame that begins it, and a run of intervals at one rate lays its
+//! slots from the frame that begins the run.
 
 use std::io;
 use std::time::{Duration, Instant, SystemTime};
@@ -82,8 +81,8 @@ pub struct Record {
 }
 
 impl Record {
-    /// Starts the record of a run from `controls`, now.
-    pub fn new(controls: &Controls) -> Record {
+    /// Starts the record of a run from `controls`, now, with room for `frames`.
+    pub fn new(controls: &Controls, frames: usize) -> Record {
         let unix_ms = SystemTime::now()
             .duration_since(SystemTime::UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
@@ -93,11 +92,11 @@ impl Record {
             cpu: Cpu::now(),
             setup: Setup::now(),
             start: settings(controls),
-            due: Vec::new(),
-            done: Vec::new(),
-            busy: Vec::new(),
-            rates: Vec::new(),
-            bytes: Vec::new(),
+            due: Vec::with_capacity(frames),
+            done: Vec::with_capacity(frames),
+            busy: Vec::with_capacity(frames),
+            rates: Vec::with_capacity(frames),
+            bytes: Vec::with_capacity(frames),
             sizes: Vec::new(),
         }
     }
@@ -153,10 +152,7 @@ impl Record {
                 pair(s.grid),
             )
         });
-        let missed = missed(&self.due, &self.done, &self.rates);
-        let slots = slot_missed(&self.done, &self.rates);
-        let late = |missed: &[usize]| missed.iter().filter(|&&m| m > 0).count().to_string();
-        let dropped = |missed: &[usize]| missed.iter().sum::<usize>().to_string();
+        let missed = missed(&self.done, &self.rates);
         let frames = [
             ("due_ms", list(self.due.iter().map(ms).collect())),
             ("done_ms", list(self.done.iter().map(ms).collect())),
@@ -202,10 +198,11 @@ impl Record {
                 "fps",
                 number((self.done.len() as f64 - 1.0) / span.as_secs_f64()),
             ),
-            ("late", late(&missed)),
-            ("dropped", dropped(&missed)),
-            ("slot_late", late(&slots)),
-            ("slot_dropped", dropped(&slots)),
+            (
+                "late",
+                missed.iter().filter(|&&m| m > 0).count().to_string(),
+            ),
+            ("dropped", missed.iter().sum::<usize>().to_string()),
             ("interval_ms", spread(intervals.collect())),
             (
                 "busy_ms",
@@ -270,50 +267,44 @@ fn object(fields: &[(&str, String)]) -> String {
 }
 
 /// The seed and the settings, as JSON. The seed is a string: a JSON reader may hold numbers
-/// as doubles, which do not keep every 64-bit seed.
+/// as doubles, which do not keep every 64-bit seed. A knob is written in the fewest digits
+/// that read back as the same `f32`, so a run can be repeated from its record.
 fn settings(controls: &Controls) -> String {
     let s = &controls.settings;
     let p = &s.params;
+    let knob = |v: f32| match v.is_finite() {
+        true => v.to_string(),
+        false => "null".into(),
+    };
     object(&[
         ("seed", text(&controls.seed.to_string())),
-        ("intensity", number(p.intensity.into())),
-        ("spread", number(p.spread.into())),
-        ("draft", number(p.draft.into())),
-        ("chimney", number(p.chimney.into())),
-        ("sparks", number(p.sparks.into())),
+        ("intensity", knob(p.intensity)),
+        ("spread", knob(p.spread)),
+        ("draft", knob(p.draft)),
+        ("chimney", knob(p.chimney)),
+        ("sparks", knob(p.sparks)),
         ("fps", text(fps_name(s.fps))),
         ("glyphs", text(glyphs_name(s.glyphs))),
         ("meter", text(s.meter.name())),
     ])
 }
 
-/// The frames each frame dropped: the whole periods at its rate from when it was due to the
-/// end of its write. The pace starts its schedule over from a late frame, so the frame
-/// after it does not count them again.
-fn missed(due: &[Duration], done: &[Duration], rates: &[Rate]) -> Vec<usize> {
-    let periods = |((due, done), rate): ((&Duration, &Duration), &Rate)| {
-        (done.saturating_sub(*due).as_nanos() / rate.period().as_nanos()) as usize
-    };
-    due.iter().zip(done).zip(rates).map(periods).collect()
-}
-
-/// The slots each frame left empty before it, by the benchmark's slot rule at its own
-/// rate. A run of frames at one rate counts from the frame before it.
-fn slot_missed(done: &[Duration], rates: &[Rate]) -> Vec<usize> {
+/// The slots each frame left empty before it, by the benchmark's slot rule. The interval
+/// before a frame counts in slots of the rate that scheduled it, the rate of the frame
+/// before, and a run of intervals at one rate counts from the frame that begins it.
+fn missed(done: &[Duration], rates: &[Rate]) -> Vec<usize> {
     let mut missed = vec![0; done.len()];
-    let mut start = 0;
-    while start < done.len() {
-        let rate = rates[start];
-        let end = (start..done.len())
+    let mut from = 0;
+    while from + 1 < done.len() {
+        let rate = rates[from];
+        let end = (from + 1..done.len() - 1)
             .find(|&i| rates[i] != rate)
-            .unwrap_or(done.len());
-        let from = start.saturating_sub(1);
-        let since: Vec<Duration> = done[from..end].iter().map(|&t| t - done[from]).collect();
-        let first = end - since.len() + 1;
+            .unwrap_or(done.len() - 1);
+        let since: Vec<Duration> = done[from..=end].iter().map(|&t| t - done[from]).collect();
         for (i, m) in bench::missed(&since, rate.fps()).enumerate() {
-            missed[first + i] = m;
+            missed[from + 1 + i] = m;
         }
-        start = end;
+        from = end;
     }
     missed
 }
@@ -321,64 +312,107 @@ fn slot_missed(done: &[Duration], rates: &[Rate]) -> Vec<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::args;
+    use crate::settings::Settings;
 
     fn at(ms: &[u64]) -> Vec<Duration> {
         ms.iter().map(|&ms| Duration::from_millis(ms)).collect()
-    }
-
-    /// A frame written after the next was due dropped one, and a stall as many as the
-    /// periods it lasted. The pace's schedule starts again from a late frame.
-    #[test]
-    fn a_frame_drops_the_periods_it_runs_past_its_due_time() {
-        let due = at(&[0, 17, 33, 50, 117, 133]);
-        let done = at(&[8, 25, 41, 117, 125, 141]);
-        let missed = missed(&due, &done, &[Rate::Sixty; 6]);
-        assert_eq!(missed, [0, 0, 0, 4, 0, 0]);
-    }
-
-    /// Frames that run a little past half a period count nothing, wherever they fall
-    /// against the slots of the first frame.
-    #[test]
-    fn jitter_short_of_a_period_drops_nothing() {
-        let due: Vec<Duration> = (0..60).map(|n| Duration::from_micros(16_667 * n)).collect();
-        // The first frame is quick, and the rest sit half a period after its slots.
-        let busy = |n: u64| match n {
-            0 => Duration::from_millis(1),
-            n if n % 2 == 0 => Duration::from_micros(8_500),
-            _ => Duration::from_micros(10_000),
-        };
-        let done: Vec<Duration> = (0..60).map(|n| due[n as usize] + busy(n)).collect();
-        let done_from_first: Vec<Duration> = done.iter().map(|&t| t - done[0]).collect();
-        assert_eq!(missed(&due, &done, &[Rate::Sixty; 60]), [0; 60]);
-        let slots = slot_missed(&done_from_first, &[Rate::Sixty; 60]);
-        assert!(
-            slots.iter().sum::<usize>() > 0,
-            "the slot rule counts drops here"
-        );
     }
 
     /// A frame late by more than half a period skips its slot, and a stall skips many.
     #[test]
     fn late_frames_skip_slots() {
         let done = at(&[0, 17, 33, 67, 83, 183]);
-        let missed = slot_missed(&done, &[Rate::Sixty; 6]);
-        assert_eq!(missed, [0, 0, 0, 1, 0, 5]);
+        assert_eq!(missed(&done, &[Rate::Sixty; 6]), [0, 0, 0, 1, 0, 5]);
     }
 
     /// After a change of rate the slots are those of the new rate, counted from the last
     /// frame at the old one.
     #[test]
     fn a_new_rate_counts_its_own_slots() {
-        let done = at(&[0, 17, 33, 67, 100, 167, 200]);
-        let rates = [
-            Rate::Sixty,
-            Rate::Sixty,
-            Rate::Sixty,
-            Rate::Thirty,
-            Rate::Thirty,
-            Rate::Thirty,
-            Rate::Thirty,
-        ];
-        assert_eq!(slot_missed(&done, &rates), [0, 0, 0, 0, 0, 1, 0]);
+        use Rate::{Sixty, Thirty};
+        let done = at(&[0, 17, 33, 50, 83, 150, 183]);
+        let rates = [Sixty, Sixty, Sixty, Thirty, Thirty, Thirty, Thirty];
+        assert_eq!(missed(&done, &rates), [0, 0, 0, 0, 0, 1, 0]);
+    }
+
+    /// The first frame at a faster rate comes one period of the slower rate after the
+    /// frame before, as the pace scheduled it, and drops nothing.
+    #[test]
+    fn a_frame_on_time_at_a_faster_rate_drops_nothing() {
+        use Rate::{Thirty, Twenty};
+        let done = at(&[0, 50, 100, 150, 183, 217]);
+        let rates = [Twenty, Twenty, Twenty, Thirty, Thirty, Thirty];
+        assert_eq!(missed(&done, &rates), [0; 6]);
+    }
+
+    /// The record's frames add up to its summary: the frames each dropped to the frames
+    /// dropped, and those that dropped any to the late ones.
+    #[test]
+    fn the_frames_add_up_to_the_summary() {
+        let controls = Controls::new(Settings::default(), 1);
+        let mut record = Record::new(&controls, 8);
+        let frame = Frame::new(8, 8);
+        let began = record.began;
+        let done = [0, 17, 33, 67, 83, 183, 200, 250];
+        let rates = [Rate::Sixty; 7].into_iter().chain([Rate::Thirty]);
+        for (&ms, rate) in done.iter().zip(rates) {
+            let done = began + Duration::from_millis(ms + 5);
+            record.frame(Shown {
+                due: done,
+                woke: done,
+                done,
+                rate,
+                bytes: 10,
+                frame: &frame,
+                grid: (4, 4),
+            });
+        }
+        let json = record.json(&controls, &Ok(Ended::Frames), (None, None));
+        let field = |key: &str| {
+            json.split(&format!("\"{key}\":"))
+                .nth(1)
+                .unwrap()
+                .to_string()
+        };
+        let missed = field("missed");
+        let missed: Vec<usize> = missed[1..missed.find(']').unwrap()]
+            .split(',')
+            .map(|m| m.parse().unwrap())
+            .collect();
+        let number = |key: &str| {
+            field(key)
+                .split(',')
+                .next()
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        };
+        assert_eq!(missed, [0, 0, 0, 1, 0, 5, 0, 2]);
+        assert_eq!(number("dropped"), missed.iter().sum::<usize>());
+        assert_eq!(number("late"), missed.iter().filter(|&&m| m > 0).count());
+    }
+
+    /// A knob a flag sets to more decimals than three is recorded as the value the fire
+    /// burns with.
+    #[test]
+    fn the_knobs_are_recorded_as_they_burn() {
+        let flags = ["--draft", "0.12345", "--chimney", "0.3333333"];
+        let Ok(args::Command::Run(options)) =
+            args::parse(flags.map(std::ffi::OsString::from), Settings::default())
+        else {
+            panic!("flags rejected");
+        };
+        let json = settings(&Controls::new(options.settings, 1));
+        let value = |key: &str| -> f32 {
+            let v = json.split(&format!("\"{key}\":")).nth(1).unwrap();
+            v[..v.find(',').unwrap()].parse().unwrap()
+        };
+        let p = options.settings.params;
+        assert_eq!(
+            (value("draft"), value("chimney")),
+            (p.draft, p.chimney),
+            "{json}"
+        );
     }
 }
