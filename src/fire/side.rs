@@ -10,6 +10,7 @@
 use super::life::Weather;
 use super::scene::{BED_TOP, Source};
 use super::sim::{DEPTH, DT, Sim};
+use crate::profile::{Stage, span, timed};
 
 /// Cell size of the side slices, meters: fine enough for the vortices to roll up. A
 /// slice spans this many cells from the front to the back, the room's air in front of
@@ -178,12 +179,15 @@ impl Sides {
                 *place = Some(Slice::new());
             }
             if let Some(slice) = place {
-                slice.burn(gas * h * h * DEPTH, heat / hot.max(1) as f32);
-                if slice.cold() {
+                timed(Stage::SideBurn, || {
+                    slice.burn(gas * h * h * DEPTH, heat / hot.max(1) as f32)
+                });
+                if timed(Stage::SideCold, || slice.cold()) {
                     *place = None;
                 }
             }
         }
+        let _t = span(Stage::SidePuff);
 
         if self.laid != (nx, h) || self.along.len() != nx {
             self.laid = (nx, h);

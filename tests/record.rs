@@ -71,6 +71,8 @@ fn a_recorded_run_sends_what_a_normal_run_sends() {
     ] {
         assert!(record.contains(field), "{field} in {record}");
     }
+    let profiled = record.contains("\"profile\":{\"frames\":39,\"stages\":[");
+    assert_eq!(profiled, cfg!(feature = "profile"), "{record}");
     let steps = record.split("\"steps\":[").nth(1).unwrap();
     let steps = steps.split(']').next().unwrap();
     assert_eq!(steps, vec!["2"; 40].join(","), "two steps a frame at 30");

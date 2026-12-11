@@ -78,6 +78,12 @@ pub struct Record {
     rates: Vec<Rate>,
     bytes: Vec<usize>,
     sizes: Vec<Size>,
+    /// Per frame, the time and calls of each stage since the frame before.
+    #[cfg(feature = "profile")]
+    stages: Vec<[ttfp::profile::Tally; ttfp::profile::COUNT]>,
+    /// Whether the record also holds each stage's time in every frame.
+    #[cfg(feature = "profile")]
+    trace: bool,
 }
 
 impl Record {
@@ -98,6 +104,10 @@ impl Record {
             rates: Vec::with_capacity(frames),
             bytes: Vec::with_capacity(frames),
             sizes: Vec::new(),
+            #[cfg(feature = "profile")]
+            stages: Vec::with_capacity(frames),
+            #[cfg(feature = "profile")]
+            trace: std::env::var_os("TTFP_TRACE").is_some(),
         }
     }
 
@@ -120,6 +130,8 @@ impl Record {
         self.busy.push(shown.done - shown.woke);
         self.rates.push(shown.rate);
         self.bytes.push(shown.bytes);
+        #[cfg(feature = "profile")]
+        self.stages.push(ttfp::profile::take());
     }
 
     /// The record as JSON, once the run has ended as `ended` says, with `controls` as they
@@ -229,7 +241,8 @@ impl Record {
             .version
             .split_once(' ')
             .unwrap_or((&setup.version, ""));
-        let fields = [
+        #[allow(unused_mut)]
+        let mut fields = vec![
             ("schema", text(SCHEMA)),
             ("version", text(version)),
             ("commit", text(commit)),
@@ -250,11 +263,97 @@ impl Record {
             ("frames", object(&frames)),
             ("summary", object(&summary)),
         ];
+        #[cfg(feature = "profile")]
+        fields.push(("profile", self.profile()));
         let lines: Vec<String> = fields
             .iter()
             .map(|(key, value)| format!("\"{key}\":{value}"))
             .collect();
         format!("{{\n{}\n}}\n", lines.join(",\n"))
+    }
+}
+
+#[cfg(feature = "profile")]
+impl Record {
+    /// Each stage's time per frame, how its stages add up to the span that encloses them,
+    /// and, if asked, each stage's time in every frame. Frames from the second on: the
+    /// first has no frame before it, and its tallies hold the start.
+    fn profile(&self) -> String {
+        use ttfp::profile::STAGES;
+        let frames = self.stages.len().saturating_sub(1);
+        let stages = self.stages.get(1..).unwrap_or_default();
+        let intervals: Vec<f64> = self
+            .done
+            .windows(2)
+            .map(|w| bench::ms(w[1] - w[0]))
+            .collect();
+        let wall: f64 = intervals.iter().sum();
+        let ms = |nanos: u64| nanos as f64 / 1e6;
+        let per_frame = |i: usize| -> Vec<f64> { stages.iter().map(|f| ms(f[i].nanos)).collect() };
+        let total = |i: usize| -> f64 { per_frame(i).iter().sum() };
+        let rows = STAGES.iter().enumerate().map(|(i, (name, parent))| {
+            let times = bench::sorted(per_frame(i));
+            let p = |q| number(bench::percentile(&times, q));
+            let calls: u64 = stages.iter().map(|f| f[i].calls).sum();
+            let sum: f64 = times.iter().sum();
+            format!(
+                "{{\"stage\":{},\"parent\":{},\"calls\":{calls},\"mean_ms\":{},\"p50_ms\":{},\"p95_ms\":{},\"p99_ms\":{},\"max_ms\":{},\"share\":{}}}",
+                text(name),
+                parent.map_or("null".into(), |p| text(STAGES[p as usize].0)),
+                number(sum / frames.max(1) as f64),
+                p(0.5),
+                p(0.95),
+                p(0.99),
+                p(1.0),
+                number(sum / wall),
+            )
+        });
+        // The frame encloses the stages with no parent; every other span is a stage.
+        let parents = std::iter::once(None).chain(
+            STAGES
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| {
+                    STAGES
+                        .iter()
+                        .any(|(_, p)| p.map(|p| p as usize) == Some(*i))
+                })
+                .map(|(i, _)| Some(i)),
+        );
+        let spans = parents.map(|parent| {
+            let (name, span) = match parent {
+                None => ("frame", wall),
+                Some(i) => (STAGES[i].0, total(i)),
+            };
+            let children: f64 = (0..STAGES.len())
+                .filter(|&c| STAGES[c].1.map(|p| p as usize) == parent)
+                .map(total)
+                .sum();
+            format!(
+                "{{\"span\":{},\"span_ms\":{},\"children_ms\":{},\"untimed\":{}}}",
+                text(name),
+                number(span),
+                number(children),
+                number((span - children) / span),
+            )
+        });
+        let trace = match self.trace {
+            true => {
+                let lists = STAGES.iter().enumerate().map(|(i, (name, _))| {
+                    let times: Vec<String> = per_frame(i).into_iter().map(number).collect();
+                    format!("{}:[{}]", text(name), times.join(","))
+                });
+                format!("{{{}}}", lists.collect::<Vec<_>>().join(","))
+            }
+            false => "null".into(),
+        };
+        let list = |items: Vec<String>| format!("[{}]", items.join(","));
+        object(&[
+            ("frames", frames.to_string()),
+            ("stages", list(rows.collect())),
+            ("spans", list(spans.collect())),
+            ("trace", trace),
+        ])
     }
 }
 

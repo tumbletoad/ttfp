@@ -14,6 +14,7 @@
 use super::life::Weather;
 use super::pressure::{self, Pressure};
 use super::spectrum::MAX_TEMP;
+use crate::profile::{self, span, timed};
 use std::ops::Range;
 
 /// Seconds per internal step. Fixed, so the fire does not depend on the frame rate.
@@ -435,6 +436,11 @@ impl Sim {
     }
 
     pub(crate) fn step(&mut self, weather: &Weather) {
+        let passes = match self.pressure.screens() {
+            true => &profile::FRONT,
+            false => &profile::SIDE,
+        };
+        let t = span(passes.easing);
         if self.easing > 0 {
             let share = 1.0 / self.easing as f32;
             for (now, aim) in self.draft.iter_mut().zip(&self.drawing) {
@@ -447,18 +453,22 @@ impl Sim {
                 self.open_top(self.chimney);
             }
         }
-        self.advect();
-        self.diffuse();
-        self.react();
-        self.lift();
-        self.confine(CONFINEMENT);
-        self.blow(weather.wind);
+        drop(t);
+        timed(passes.advect, || self.advect());
+        timed(passes.diffuse, || self.diffuse());
+        timed(passes.react, || self.react());
+        timed(passes.lift, || self.lift());
+        timed(passes.confine, || self.confine(CONFINEMENT));
+        timed(passes.blow, || self.blow(weather.wind));
+        let t = span(passes.drag);
         let keep = 1.0 - DRAG * DT;
         for x in self.u.iter_mut().chain(self.v.iter_mut()) {
             *x *= keep;
         }
-        self.stir();
-        self.close_walls();
+        drop(t);
+        timed(passes.stir, || self.stir());
+        timed(passes.walls, || self.close_walls());
+        let t = span(passes.pressure);
         self.pressure.project(
             &mut self.u,
             &mut self.v,
@@ -468,8 +478,9 @@ impl Sim {
             &self.open_v,
             pressure::CYCLES,
         );
+        drop(t);
         if self.pressure.screens() {
-            self.neck();
+            timed(passes.neck, || self.neck());
         }
     }
 

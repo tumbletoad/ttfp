@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use ttfp::fire::Fire;
 use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
+use ttfp::profile::{Stage, span, timed};
 use ttfp::term::{self, Encoder, Key, Terminal};
 
 use controls::{Controls, Press};
@@ -126,8 +127,9 @@ fn burn_out(
     let end = options.seconds.map(|s| pace.due() + Duration::from_secs(s));
 
     loop {
-        terminal.wait(pace.due(), &mut keys)?;
+        timed(Stage::Wait, || terminal.wait(pace.due(), &mut keys))?;
         let now = Instant::now();
+        let acting = span(Stage::Act);
         if act(keys.drain(..), controls, &mut fire, now, file) == Some(Press::Quit) {
             return Ok(Ended::Quit);
         }
@@ -141,23 +143,26 @@ fn burn_out(
         let Some(steps) = pace.frame(now) else {
             continue;
         };
+        drop(acting);
 
         let glyphs = controls.settings.glyphs.unwrap_or(drawn);
         let params = &controls.settings.params;
-        let (resized, step) = burn(
-            &mut fire,
-            &mut frame,
-            terminal.size()?,
-            glyphs,
-            steps,
-            params,
-        );
-        meter.draw(controls.settings.meter, now, &mut frame);
+        let cells = timed(Stage::Size, || terminal.size())?;
+        let (resized, step) = timed(Stage::Burn, || {
+            burn(&mut fire, &mut frame, cells, glyphs, steps, params)
+        });
+        let mode = controls.settings.meter;
+        timed(Stage::Meter, || meter.draw(mode, now, &mut frame));
         bytes.clear();
-        let note = meter.note();
-        let text = controls.overlay(now, &mut frame, note.as_deref(), pace.rate());
-        encoder.encode(&frame, text.as_ref(), &mut bytes);
-        let sent = terminal.write(&bytes)?;
+        let rate = pace.rate();
+        let text = timed(Stage::Overlay, || {
+            let note = meter.note();
+            controls.overlay(now, &mut frame, note.as_deref(), rate)
+        });
+        timed(Stage::Encode, || {
+            encoder.encode(&frame, text.as_ref(), &mut bytes)
+        });
+        let sent = timed(Stage::Write, || terminal.write(&bytes))?;
         let done = Instant::now();
         meter.sent(now);
         // A write that a quit signal cut short did not show the frame.
@@ -193,12 +198,14 @@ fn burn(
     params: &Params,
 ) -> (bool, Duration) {
     let was = (frame.cells(), frame.glyphs());
+    let laying = span(Stage::LayOut);
     frame.resize(columns, rows, glyphs);
     fire.lay_out(frame);
+    drop(laying);
     let start = Instant::now();
-    fire.steps(steps, params);
+    timed(Stage::Steps, || fire.steps(steps, params));
     let step = start.elapsed();
-    fire.render(frame);
+    timed(Stage::Render, || fire.render(frame));
     (was != (frame.cells(), frame.glyphs()), step)
 }
 

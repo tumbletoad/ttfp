@@ -7,6 +7,7 @@ use super::sim::{AMBIENT, Sim};
 use super::sparks::Sparks;
 use super::spectrum::{self, MAX_TEMP};
 use crate::frame::Frame;
+use crate::profile::{Stage, timed};
 
 const SOOT_TABLE_LEN: usize = 2048;
 /// Optical depth of the flame per unit of soot. Thin flame lets the dark through,
@@ -139,17 +140,21 @@ impl Renderer {
         fine: bool,
     ) {
         let (w, h) = (frame.width(), frame.height());
-        self.prepare(sim, w, h, frame.aspect(), fine);
-        self.emit(sim);
-        self.add_glow(sim.nx, sim.ny, fine);
+        timed(Stage::Prepare, || {
+            self.prepare(sim, w, h, frame.aspect(), fine)
+        });
+        timed(Stage::Emit, || self.emit(sim));
+        timed(Stage::AddGlow, || self.add_glow(sim.nx, sim.ny, fine));
         if fine {
-            self.fill_rim(sim);
+            timed(Stage::Rim, || self.fill_rim(sim));
         }
-        self.resample(sim.nx, w, h);
-        self.light_hearth(hearth, embers, w, h);
+        timed(Stage::Resample, || self.resample(sim.nx, w, h));
+        timed(Stage::Light, || self.light_hearth(hearth, embers, w, h));
         let pitch = self.layout.as_ref().expect("prepared").pitch;
-        sparks.draw(&mut self.light, w, h, pitch, &self.soot);
-        self.expose(frame);
+        timed(Stage::SparksDraw, || {
+            sparks.draw(&mut self.light, w, h, pitch, &self.soot)
+        });
+        timed(Stage::Expose, || self.expose(frame));
     }
 
     fn prepare(&mut self, sim: &Sim, w: usize, h: usize, aspect: f32, fine: bool) {

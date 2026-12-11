@@ -6,4 +6,5 @@
 pub mod fire;
 pub mod frame;
 pub mod params;
+pub mod profile;
 pub mod term;
