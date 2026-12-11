@@ -9,6 +9,7 @@ import { type Key, Rng, fbm } from './rng';
 import { MARGIN, Scene, VIEW_HEIGHT, burningLength } from './scene';
 import { cpu } from './profile';
 import type { Passes } from './timing';
+import { Volume, type VolumeOptions } from './volume';
 
 const SPREAD_RATE = 0.15;
 const LAYING = 1;
@@ -112,6 +113,8 @@ export class Fire {
   private fuelScene: Scene;
   front: Grid;
   sides: Grid;
+  /** The 3D solver, when the page asks for it: it steps in place of the front view's solver and the side views. */
+  volume?: Volume;
   readonly sparkBuffer: GPUBuffer;
   private readonly sceneBuffers = new Map<Scene, GPUBuffer>();
   private g2: {
@@ -141,12 +144,14 @@ export class Fire {
   private readonly opening: Params;
   /** Called whenever the hearth's picture changes, with whether it should fade in. */
   onScene: (scene: Scene, fade: boolean) => void = () => {};
+  /** Called when the 3D solver moves to a volume of another size, with `performance.now()` at the move's start. */
+  onVolume: (since: number) => void = () => {};
   /** Called when the front view moves to a grid of another size. */
   onGrid: (grid: Grid) => void = () => {};
   /** Called after each step, to draw its light. */
   onStep: (encoder: GPUCommandEncoder) => void = () => {};
 
-  constructor(private readonly k: Kernels, seed: Key, private w: number, private h: number, private rows: number, params: Params) {
+  constructor(private readonly k: Kernels, seed: Key, private w: number, private h: number, private rows: number, params: Params, private readonly volumeOptions?: VolumeOptions) {
     const rng = new Rng(seed);
     this.life = new Life(rng);
     this.hearth = rng.next();
@@ -168,6 +173,10 @@ export class Fire {
     this.g2 = this.groups();
     this.weighSides();
     this.settle(false);
+    if (volumeOptions) {
+      this.volume = this.newVolume(volumeOptions);
+      this.volume.layout(this.sceneBuffer(this.scene));
+    }
   }
 
   /** The side views' pressure weights, built once: their faces never change. */
@@ -177,6 +186,7 @@ export class Fire {
 
   /** Lets go of the fire's buffers once the GPU is done with them. */
   destroy(): void {
+    this.volume?.destroy();
     this.front.destroy();
     this.sides.destroy();
     const bufs = [this.sparkBuffer, this.dummy2, ...this.sceneBuffers.values()];
@@ -293,6 +303,7 @@ export class Fire {
       f.fire(pass, 'close_walls', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
     });
     this.setChimney(this.chimney, true);
+    this.volume?.layout(this.sceneBuffer(this.scene));
   }
 
   /** The draft of the chimney's throat, solved from nothing into the draft's target. */
@@ -334,6 +345,7 @@ export class Fire {
       this.draftF = 0;
       this.easing = DRAFT_EASE;
       this.openTop(Math.max(chimney, this.opened));
+      this.volume?.layout(this.sceneBuffer(this.scene));
     }
     cpu?.close();
   }
@@ -370,7 +382,7 @@ export class Fire {
   }
 
   /** Lays out the hearth for the canvas and the spread asked for, as `Fire::fit`. */
-  private fit(w: number, h: number, rows: number): void {
+  private fit(w: number, h: number, rows: number, vox?: number): void {
     const drawingBack = this.spread > this.aim + 1e-3;
     const spread = drawingBack ? Math.max(this.scene.spread, this.aim) : this.aim;
     let moved = this.fed !== this.aim;
@@ -397,6 +409,10 @@ export class Fire {
         moved = true;
       }
     }
+    if (this.volume && vox !== undefined && vox !== this.volume.asked) {
+      this.rebuildVolume(vox);
+      moved = true;
+    }
     if (resized && this.makeSidesCount() !== this.sides.batch) {
       const old = this.sides;
       this.sides = this.makeSides();
@@ -419,13 +435,36 @@ export class Fire {
     this.submit('resample', (pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
     this.front = next;
     this.g2 = this.groups();
+    if (this.volume) this.rebuildVolume(this.volume.asked);
     this.onGrid(next);
     old.destroy();
   }
 
-  /** The canvas changed size, or the quality asks for another grid. */
-  resize(w: number, h: number, rows: number): void {
-    this.fit(w, h, rows);
+  private newVolume(o: VolumeOptions): Volume {
+    cpu?.open('volume/build');
+    try {
+      return new Volume(this.k.device, this.k, this.front, o);
+    } finally {
+      cpu?.close();
+    }
+  }
+
+  /** The 3D solver on a volume of `vox` rows for the front view as it is now, burning on from the one before. */
+  private rebuildVolume(vox: number): void {
+    const since = performance.now();
+    cpu?.open('volume/rebuild');
+    const old = this.volume as Volume;
+    this.volume = this.newVolume({ ...(this.volumeOptions as VolumeOptions), rows: vox });
+    this.volume.adopt(old);
+    this.volume.layout(this.sceneBuffer(this.scene));
+    old.destroy();
+    cpu?.close();
+    this.onVolume(since);
+  }
+
+  /** The canvas changed size, or the quality asks for another grid or volume. */
+  resize(w: number, h: number, rows: number, vox?: number): void {
+    this.fit(w, h, rows, vox);
   }
 
   private writeStep(quench: number): void {
@@ -546,22 +585,28 @@ export class Fire {
     pass = passes.stage(pass, 'sources/totals');
     f.fire(pass, 'totals', this.g2.none, 1);
     pass.end();
-    pass = passes.compute(encoder, 'sides');
-    pass = passes.stage(pass, 'sides/feed');
-    s.fire(pass, 'feed_sides', this.g2.front, s.batch);
-    pass = s.advance(pass, this.g2.none, passes);
-    pass = passes.stage(pass, 'sides/stats');
-    s.fire(pass, 'side_stats', this.g2.none, s.batch);
-    pass = passes.stage(pass, 'sides/puffing');
-    f.fire(pass, 'puffing', this.g2.sides, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
-    pass.end();
-    pass = passes.compute(encoder, 'front');
-    pass = f.advance(pass, this.g2.none, passes);
-    if (quench < 1) {
-      pass = passes.stage(pass, 'front/quench');
-      f.fire(pass, 'quench', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
+    if (this.volume) {
+      cpu?.open('encode/volume');
+      this.volume.step(encoder, passes);
+      cpu?.close();
+    } else {
+      pass = passes.compute(encoder, 'sides');
+      pass = passes.stage(pass, 'sides/feed');
+      s.fire(pass, 'feed_sides', this.g2.front, s.batch);
+      pass = s.advance(pass, this.g2.none, passes);
+      pass = passes.stage(pass, 'sides/stats');
+      s.fire(pass, 'side_stats', this.g2.none, s.batch);
+      pass = passes.stage(pass, 'sides/puffing');
+      f.fire(pass, 'puffing', this.g2.sides, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
+      pass.end();
+      pass = passes.compute(encoder, 'front');
+      pass = f.advance(pass, this.g2.none, passes);
+      if (quench < 1) {
+        pass = passes.stage(pass, 'front/quench');
+        f.fire(pass, 'quench', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
+      }
+      pass.end();
     }
-    pass.end();
     pass = passes.compute(encoder, 'sparks');
     f.fire(pass, 'sparks', this.g2.sparks, 1);
     pass.end();

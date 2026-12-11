@@ -17,6 +17,9 @@
 @group(0) @binding(13) var old_b: texture_2d<f32>;
 @group(0) @binding(14) var old_c: texture_2d<f32>;
 @group(0) @binding(15) var<storage, read> SPARKS: array<f32>;
+@group(0) @binding(16) var flame_near: texture_2d<f32>;
+@group(0) @binding(17) var stops: texture_2d<f32>;
+@group(0) @binding(18) var surf_depth: texture_2d<f32>;
 
 const HAZE: f32 = 0.12;
 const NEAR_LIGHT: f32 = 1.5;
@@ -70,6 +73,47 @@ fn flame_at(g: vec2f) -> vec4f {
   return clamp(v, min(rows[1], rows[2]), max(rows[1], rows[2]));
 }
 
+// The 3D solver's flames between the cells. Where the depth at which its rays met the
+// hearth jumps among the four cells around the pixel, at a log's outline, each cell gives
+// the light that ends nearest this pixel's own surface, weighed by how near, so the
+// outline follows the hearth's pixels rather than the cells. Depths closer than
+// `SAME_SURFACE` count as one surface: a log's top, seen at a slant, changes its depth
+// by a centimeter a cell, and finer weights drew the cells on it.
+const DEPTH_JUMP: f32 = 0.03;
+const SAME_SURFACE: f32 = 0.02;
+
+fn flame_deep(g: vec2f, px: vec2i) -> vec4f {
+  let a = g - 0.5;
+  let base = vec2i(floor(a));
+  let f = a - floor(a);
+  let last = vec2i(i32(V.nx) - 1, i32(V.ny) - 1);
+  var st: array<vec4f, 4>;
+  var cell: array<vec2i, 4>;
+  var nearest = -1e9;
+  var farthest = 1e9;
+  for (var k = 0; k < 4; k++) {
+    cell[k] = clamp(base + vec2i(k & 1, k >> 1), vec2i(0), last);
+    st[k] = textureLoad(stops, cell[k], 0);
+    nearest = max(nearest, st[k].x);
+    farthest = min(farthest, st[k].y);
+  }
+  if (nearest - farthest < DEPTH_JUMP) { return flame_at(g); }
+  let z = textureLoad(surf_depth, px, 0).r;
+  var sum = vec4f(0.0);
+  var total = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let wx = select(1.0 - f.x, f.x, (k & 1) == 1);
+    let wy = select(1.0 - f.y, f.y, (k >> 1) == 1);
+    let dn = abs(z - st[k].x);
+    let df = abs(z - st[k].y);
+    let l = select(textureLoad(flame, cell[k], 0), textureLoad(flame_near, cell[k], 0), dn < df);
+    let w = wx * wy * min(SAME_SURFACE / max(min(dn, df), 1e-4), 1.0);
+    sum += w * l;
+    total += w;
+  }
+  return sum / total;
+}
+
 struct Surf { albedo: vec3f, normal: vec3f, front: f32, ember_light: f32, near: f32, far: f32, glow: f32, heat: f32, gas: f32 }
 
 fn decode(a: vec4f, b: vec4f, c: vec4f) -> Surf {
@@ -114,9 +158,15 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
   let i_near = light_at(near_tex, uv);
   let i_far = FAR_SHARE.x * light_at(far0, uv) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
-  let fl = flame_at(g);
-  let cover = s.gas * clamp(fl.a, 0.0, 1.0);
-  var rgb = s.gas * (fl.rgb + HAZE * V.tint.rgb * fl.a * i_far);
+  var fl: vec4f;
+  if (V.mode.x == 1u) {
+    fl = flame_deep(g, px);
+  } else {
+    fl = flame_at(g);
+  }
+  let gas = select(s.gas, 1.0, V.mode.x == 1u);
+  let cover = gas * clamp(fl.a, 0.0, 1.0);
+  var rgb = gas * (fl.rgb + HAZE * V.tint.rgb * fl.a * i_far);
 
   // The near light's gradient, per meter, points to where it comes from.
   let gx = (light_at(near_tex, uv + vec2f(V.near_du, 0.0)) - light_at(near_tex, uv - vec2f(V.near_du, 0.0))) / (2.0 * V.near_texel);

@@ -38,7 +38,7 @@ const TRAIL = 2;
 const VIEW_FLOATS = 36;
 
 const HDR: GPUTextureFormat = 'rgba16float';
-const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
+const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float', 'rg16float'];
 
 interface Blur {
   level: number;
@@ -109,6 +109,28 @@ export class Renderer {
   /** What is made for the grid shown and for the canvas's size, let go when either changes. */
   private perGrid: (GPUTexture | GPUBuffer)[] = [];
   private perSize: (GPUTexture | GPUBuffer)[] = [];
+  /**
+   * The 3D solver's part in the light, when it runs: it marches its flames into the step's
+   * light in place of the front view's, and gives the light only as far as the nearest
+   * surface each cell's rays meet, and those depths, so the flames' edges at the logs follow
+   * the hearth's pixels.
+   */
+  volume?: {
+    march(pass: GPUComputePassEncoder, flame: GPUTexture, view: GPUBuffer, soot: GPUBuffer): void;
+    near(): GPUTexture;
+    stops(): GPUTexture;
+    /** Finds where each cell's rays meet the hearth, from the depth the surfaces drew. */
+    layStops(pass: GPUComputePassEncoder, depth: GPUTexture, view: GPUBuffer): void;
+  };
+  /** Whether the depths where the march stops must be found again before the next step. */
+  private stopsStale = true;
+
+  /** The volume was built anew: its textures change. */
+  volumeChanged(): void {
+    this.stopsStale = true;
+    this.bindFrame();
+  }
+  private readonly blank: GPUTexture;
 
   constructor(private readonly device: GPUDevice, format: GPUTextureFormat, private readonly sceneBuffer: (s: Scene) => GPUBuffer) {
     this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -122,6 +144,7 @@ export class Renderer {
     this.adaptBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
     new Float32Array(this.adaptBuf.getMappedRange()).fill(1);
     this.adaptBuf.unmap();
+    this.blank = tex(device, 1, 1, 'rgba16float', GPUTextureUsage.TEXTURE_BINDING);
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
 
     const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
@@ -234,6 +257,7 @@ export class Renderer {
 
   /** The textures at the simulation's resolution, for a front view of this grid. */
   setGrid(grid: Grid): void {
+    this.stopsStale = true;
     const d = this.device;
     for (const r of this.perGrid) r.destroy();
     const owned: (GPUTexture | GPUBuffer)[] = [];
@@ -241,7 +265,8 @@ export class Renderer {
     this.grid = grid;
     const { nx, ny, h } = grid;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
-    this.flames = [tex(d, nx, ny, 'rgba16float', usage), tex(d, nx, ny, 'rgba16float', usage)];
+    const read = usage | GPUTextureUsage.COPY_SRC;
+    this.flames = [tex(d, nx, ny, 'rgba16float', read), tex(d, nx, ny, 'rgba16float', read)];
     this.flameMix = tex(d, nx, ny, 'rgba16float', usage);
     this.aux = tex(d, nx, ny, 'rgba16float', usage);
     // The wood starts cold and warms as the fire opens.
@@ -361,6 +386,7 @@ export class Renderer {
     pass.draw(3);
     pass.end();
     d.queue.submit([encoder.finish()]);
+    this.stopsStale = true;
     this.bindFrame();
     cpu?.close();
   }
@@ -378,7 +404,7 @@ export class Renderer {
     const d = this.device;
     const old = this.old ?? this.surfaces;
     const views = (ts: GPUTexture[]): GPUTextureView[] => ts.map((t) => t.createView());
-    const [a, b, c] = views(this.surfaces);
+    const [a, b, c, depth] = views(this.surfaces);
     const [oa, ob, oc] = views(old);
     this.blendGroups = [0, 1].map((cur) =>
       d.createBindGroup({
@@ -409,6 +435,9 @@ export class Renderer {
         { binding: 12, resource: oa },
         { binding: 13, resource: ob },
         { binding: 14, resource: oc },
+        { binding: 16, resource: (this.volume?.near() ?? this.blank).createView() },
+        { binding: 17, resource: (this.volume?.stops() ?? this.blank).createView() },
+        { binding: 18, resource: depth },
       ],
     });
     this.toneGroup = d.createBindGroup({
@@ -422,6 +451,11 @@ export class Renderer {
         { binding: 5, resource: { buffer: this.adaptBuf } },
       ],
     });
+  }
+
+  /** The light and cover of the newest step, for the tools. */
+  get flame(): GPUTexture {
+    return this.flames[this.cur];
   }
 
   bindSparks(sparks: GPUBuffer): void {
@@ -469,6 +503,7 @@ export class Renderer {
     const meanFade = (AFTERGLOW / exposure) * (1 - Math.exp(-exposure / AFTERGLOW));
     v[22] = (SPARK_LIGHT * SPARK_PITCH) / pitch / (TRAIL * meanFade);
     v[23] = Math.max(0.01 / pitch, 0.7);
+    u[32] = this.volume ? 1 : 0;
     this.write();
   }
 
@@ -488,6 +523,27 @@ export class Renderer {
     pass.setPipeline(this.pipes.emit);
     pass.setBindGroup(0, this.emitGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    if (this.volume) {
+      pass.end();
+      let marching = passes.compute(encoder, 'march');
+      if (this.stopsStale && this.surfaces.length) {
+        marching = passes.stage(marching, 'march/stops');
+        const u = this.viewU;
+        u[0] = this.w;
+        u[1] = this.h;
+        u[2] = g.nx;
+        u[3] = g.ny;
+        this.view[4] = 0.8 / this.h;
+        this.view[5] = g.h;
+        this.write();
+        this.volume.layStops(marching, this.surfaces[3], this.viewBuf);
+        this.stopsStale = false;
+      }
+      marching = passes.stage(marching, 'march/rays');
+      this.volume.march(marching, this.flames[this.cur], this.viewBuf, this.soot);
+      marching.end();
+      pass = passes.compute(encoder, 'light');
+    }
     pass = passes.stage(pass, 'light/aux');
     pass = this.runPyramid(pass, this.auxGroups, this.auxLevels, [this.auxBlur]);
     pass = passes.stage(pass, 'light/thermal');

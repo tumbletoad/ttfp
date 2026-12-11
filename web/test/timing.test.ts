@@ -96,3 +96,47 @@ test("a record gets the sum, the union, and each pass's span and own time", asyn
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(got, [{ sum: 4, union: 3.5, span: [3, 1], own: [2.75, 0.75] }]);
 });
+
+test('a 3D frame under profile: the rebuild, the transport beside the sources, the aux light beside the march', async () => {
+  // µs, shaped as the M6 runs them. The rebuild's passes come in their own submission, 2.3 ms before the frame's.
+  const passes: [string, number, number][] = [
+    ['event/volume-adopt', -3000, -2500],
+    ['event/volume-voxelize', -2500, -2400],
+    ['event/volume-flags', -2400, -2300],
+    ['sources/eddies', 0, 60],
+    ['sources/gusts', 60, 120],
+    ['sources/release', 120, 180],
+    ['sources/totals', 180, 237],
+    ['front/transport', 2, 1500],
+    ['front/gas', 1500, 2000],
+    ['front/pressure/0/smooth', 2000, 9000],
+    ['front/to-front', 9000, 9100],
+    ['sparks', 9100, 9150],
+    ['light/emit', 9101, 9300],
+    ['march/rays', 9300, 12900],
+    ['light/aux', 9300, 10600],
+    ['light/thermal', 12900, 13000],
+    ['composite', 13000, 13400],
+    ['tone', 13010, 13700],
+  ];
+  const stamps = passes.flatMap(([, b, e]) => [BigInt(10_000_000 + b * 1000), BigInt(10_000_000 + e * 1000)]);
+  const timing = new Timing(device(stamps), 'split');
+  let got: { sum: number; union: number; span: number[]; own: number[] } | undefined;
+  timing.onFrame = (_tag, sum, union, _stretches, span, own) => (got = { sum, union, span, own });
+  for (const [name] of passes) timing.pass(name);
+  timing.finish(encoder, 0)?.();
+  await new Promise((r) => setTimeout(r, 0));
+  const r = got as NonNullable<typeof got>;
+  const near = (a: number, b: number): void => assert.ok(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+  // The rebuild's 0.7 ms and the frame's 13.7 ms, without the gap between them.
+  near(r.union, 14.4);
+  near(r.sum, 16.374);
+  near(timing.recent() as number, 14.4);
+  near(r.own.reduce((x, y) => x + y, 0), r.union);
+  r.own.forEach((o, i) => assert.ok(o <= r.span[i] + 1e-12, passes[i][0]));
+  const own = (name: string): number => r.own[passes.findIndex(([n]) => n === name)];
+  near(own('light/aux'), 0.65);
+  near(own('march/rays'), 2.95);
+  near(own('sources/eddies'), 0.031);
+  near(own('event/volume-adopt'), 0.5);
+});

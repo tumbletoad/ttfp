@@ -867,6 +867,10 @@ fn shade(h: Hit, b: BedRow) -> Surface {
 // The pixel at (x, y), `px` meters wide: four rays through it, each surface they meet
 // shaded once and weighed by how many of them met it. The bed is shaded at every ray:
 // the rays graze it, and those through one pixel may meet different coals.
+// The depth and the kind of the surface most of the last pixel's rays met, for the 3D
+// solver's flames, which stop at the hearth.
+var<private> surface_hit: vec2f;
+
 fn surface(x: f32, y: f32, px: f32) -> Surface {
   let b = bed_row(x);
   var hits: array<Hit, 4>;
@@ -894,6 +898,7 @@ fn surface(x: f32, y: f32, px: f32) -> Surface {
     if (count > most) {
       most = count;
       mark = s.ember_light;
+      surface_hit = vec2f(hits[k].p.z, f32(hits[k].what));
     }
   }
   sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
