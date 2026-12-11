@@ -43,7 +43,7 @@ export function chromePresents({ events, sync }, { from, to }, judge) {
   const mark = events.find((e) => e.name === SYNC);
   if (!mark) return { unavailable: 'Chrome\'s trace has no sync mark' };
   const wall = (ts) => sync.timeOrigin + sync.at + (ts - mark.ts) / 1000;
-  const inside = (t) => t >= from && t <= to;
+  const inside = (t) => t >= from && t < to;
   const swaps = events.filter((e) => e.args?.chrome_graphics_pipeline?.step === 'STEP_DRAW_AND_SWAP')
     .map((e) => wall(e.ts)).filter(inside).sort((a, b) => a - b);
   // The sync mark shows the trace was recording, so no swap in the span is a count of 0.

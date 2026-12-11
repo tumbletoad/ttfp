@@ -35,6 +35,11 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: cargo build --release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: The benchmark harness's own tests
+        run: node --test "bench/test/*.test.mjs"
 
   msrv:
     runs-on: ubuntu-latest

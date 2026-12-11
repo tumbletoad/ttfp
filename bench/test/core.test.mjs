@@ -3,14 +3,17 @@ import { test } from 'node:test';
 import { terminalApp, webApp } from '../lib/app.mjs';
 import { freshEstimate } from '../lib/match.mjs';
 import { cadence, spread } from '../lib/stats.mjs';
-import { countersOf, groups } from '../run.mjs';
+import { countersOf, fillsDisplay, groups, measure, screenOf } from '../run.mjs';
+import { folderPlan } from '../matrix.mjs';
+import { configFile } from '../lib/config.mjs';
 import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
 import { lockFile } from '../lib/slot.mjs';
 import { deadline, sizeWindow } from '../lib/web.mjs';
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { check } from '../adapters/interface.mjs';
 import { table } from '../lib/xctrace.mjs';
 
@@ -539,6 +542,14 @@ while (!existsSync(join(dir, name + '.release'))) await new Promise((ok) => setT
 const ADAPTER = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform];
 const NO_ADAPTER = ADAPTER && existsSync(new URL(`../adapters/${ADAPTER}.mjs`, import.meta.url)) ? false : 'no adapter for this system';
 
+// First, with time to spare: an adapter may build a helper on its first call (macOS compiles one).
+test('this system\'s adapter tells a live process from a gone one', { timeout: 300_000, skip: NO_ADAPTER }, async () => {
+  const os = await import(`../adapters/${ADAPTER}.mjs`);
+  const ids = os.identify([process.pid, 2 ** 22 + 7]);
+  assert.equal(typeof ids[process.pid]?.start, 'string');
+  assert.equal(ids[2 ** 22 + 7], null);
+});
+
 for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : [])]) {
   test(`a run cancelled while it waits for the slot (${kind}) ends at once and never measures`, { timeout: 30_000, skip: NO_ADAPTER }, async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
@@ -578,4 +589,113 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
 
 test('the macOS adapter exports everything the interface asks', async () => {
   assert.deepEqual(check(await import('../adapters/macos.mjs')), []);
+});
+
+test('the cost reads stand at the page\'s own ends though its record starts late, and power and load end with them', { timeout: 10_000 }, async () => {
+  const busy = (ms) => { for (const t = Date.now() + ms; Date.now() < t;); };
+  const stops = [];
+  const os = {
+    // A read takes 4 ms; the app's process uses one whole core.
+    processes: () => { busy(4); return new Map([[1, { ppid: 0, cpuS: Date.now() / 1000 }]]); },
+    startPower: () => ({ stop: async () => { stops.push(Date.now()); return { powerW: 1 }; } }),
+    startLoad: () => ({ stop: async () => { stops.push(Date.now()); return 0; } }),
+    windowsOf: async () => [],
+  };
+  let page = null;
+  // The page's first frame comes 70 ms after the call and reports itself 20 ms later; its
+  // record covers 500 ms from that frame and is back 150 ms after it ends.
+  const record = () => {
+    const from = Date.now() + 70;
+    page = { from, to: from + 500 };
+    return { started: sleep(90).then(() => from), done: sleep(720).then(() => ({ result: 'rec', ...page })) };
+  };
+  const span = await measure({ measuredS: 0.5 }, os, { root: 1, record });
+  assert.equal(span.result, 'rec');
+  assert.ok(Math.abs(span.from - page.from) <= 15, `start ${span.from - page.from} ms off`);
+  assert.ok(Math.abs(span.to - page.to) <= 15, `end ${span.to - page.to} ms off`);
+  assert.equal(stops.length, 2);
+  for (const t of stops) assert.ok(t - page.to >= 0 && t - page.to < 60, `power or load ended ${t - page.to} ms after the span`);
+});
+
+test('a web viewport the size of the whole display takes the full-screen path', () => {
+  const laptop = { widthPx: 1920, heightPx: 1200 };
+  const mac = { widthPx: 6400, heightPx: 2666 };
+  assert.equal(fillsDisplay([1920, 1200], laptop), true);
+  assert.equal(fillsDisplay([1920, 1200], mac), false);
+  assert.equal(fillsDisplay([1280, 720], laptop), false);
+  assert.equal(fillsDisplay(null, mac), true);
+});
+
+test('the screen span is [from, to): a present exactly at its end belongs to the next', () => {
+  const os = { screenFrames: () => ({ source: 's', all: [990, 1000, 1500, 2000], refreshHz: 60, presentMode: 'composited' }) };
+  const s = screenOf(os, { pids: { screen: [] }, trace: {}, screenSpan: { from: 1000, to: 2000 } }, 60);
+  assert.equal(s.presents.count, 2);
+  const t = screenOf(os, { pids: { screen: [] }, trace: {}, screenSpan: { from: 1000, to: 2000 }, writes: [1000, 2000] }, 60);
+  assert.equal(t.writes, 1);
+});
+
+test('every batch of a matrix folder subtracts the one idle sample taken before the folder\'s first run', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
+  try {
+    let n = 0;
+    const sample = () => ({ powerW: 4 + 2 * n++, clean: true });
+    const first = folderPlan(dir, sample);
+    assert.equal(first.idle.powerW, 4);
+    first.batches.push({ order: [] });
+    writeFileSync(join(dir, 'matrix.json'), JSON.stringify(first));
+    // A later batch, on a warm machine, takes no sample of its own.
+    const later = folderPlan(dir, sample);
+    assert.equal(later.idle.powerW, 4);
+    assert.equal(later.batches.length, 1);
+    assert.equal(n, 1);
+    // A sample that fails is no baseline, and says why.
+    const failed = folderPlan(mkdtempSync(join(dir, 'f-')), () => { throw new Error('no powermetrics'); });
+    assert.equal(failed.idle.clean, false);
+    assert.match(failed.idle.error, /no powermetrics/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('counters the system will not give keep the system\'s own reason', () => {
+  const none = { unavailable: 'perf_event_paranoid is 4', at: 0, readMs: 0 };
+  assert.deepEqual(countersOf([none, none], [0, 1000], { app: [4], host: [] }, 10), { unavailable: 'perf_event_paranoid is 4' });
+});
+
+test('the config is found in the main checkout\'s local/ from a worktree, unless named or the worktree has its own', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
+  try {
+    const main = join(dir, 'main'), wt = join(dir, 'wt');
+    const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { cwd: main, stdio: 'ignore' });
+    mkdirSync(join(main, 'local'), { recursive: true });
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'x');
+    git('worktree', 'add', '-q', '--detach', wt);
+    writeFileSync(join(main, 'local/bench.json'), '{}');
+    assert.equal(realpathSync.native(configFile({}, wt)), realpathSync.native(join(main, 'local/bench.json')));
+    assert.equal(configFile({ TTFP_BENCH_CONFIG: '/elsewhere.json' }, wt), '/elsewhere.json');
+    mkdirSync(join(wt, 'local'));
+    writeFileSync(join(wt, 'local/bench.json'), '{}');
+    assert.equal(configFile({}, wt), join(wt, 'local/bench.json'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an adapter can import the slot at the top of its file', { timeout: 60_000, skip: NO_ADAPTER }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
+  try {
+    const bench = join(dir, 'bench');
+    cpSync(new URL('..', import.meta.url), bench, { recursive: true });
+    const file = join(bench, `adapters/${ADAPTER}.mjs`);
+    writeFileSync(file, `import { own } from '../lib/slot.mjs';\n${readFileSync(file, 'utf8')}`);
+    writeFileSync(join(dir, 'bench.json'), JSON.stringify({ machine: 'test', pause: [], lockFile: join(dir, 'lock') }));
+    writeFileSync(join(dir, 'worker.mjs'), `import { holdSlot } from ${JSON.stringify(pathToFileURL(join(bench, 'lib/slot.mjs')).href)};
+import { loadConfig } from ${JSON.stringify(pathToFileURL(join(bench, 'lib/config.mjs')).href)};
+await holdSlot(loadConfig());
+process.stdout.write('measured');`);
+    const child = spawn(process.execPath, [join(dir, 'worker.mjs')], { env: { ...process.env, TTFP_BENCH_CONFIG: join(dir, 'bench.json') }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (out += d));
+    const code = await new Promise((ok) => child.on('exit', ok));
+    assert.equal(out.trim(), 'measured');
+    assert.equal(code, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

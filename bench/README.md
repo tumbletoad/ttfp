@@ -4,7 +4,7 @@ Measures what a user with TTFP's window open gets: the real app in a real window
 
 ## Set up a machine
 
-Copy `bench/bench.example.json` to `local/bench.json` and fill it in:
+Copy `bench/bench.example.json` to `local/bench.json` in the machine's main checkout and fill it in. `local/` is git-ignored, so the file stays on the machine and a worktree has none of its own: the harness looks in `TTFP_BENCH_CONFIG` if set, then in its own checkout's `local/bench.json`, then in the main checkout's. Run it from the main checkout, or a worktree, and point `--checkout` at the build to measure. A matrix writes its records to `bench/` beside the file it found.
 
 | Key | Meaning |
 |---|---|
@@ -21,19 +21,23 @@ Every run holds the slot from before launch to after cleanup, and re-runs itself
 
 ```
 node bench/run.mjs --version terminal|web2d|web3d --size low|common|max [options]   # one record
-node bench/matrix.mjs --cell "terminal low" --cell "web2d max --quality high" --runs 5  # many, under local/bench/<time>/, two passes each
-node bench/tables.mjs local/bench/<time>                                                 # median, range and runs per cell
+node bench/matrix.mjs --cell "terminal low" --cell "web2d max --quality high" --runs 5  # many, under local/bench/<time>-<machine>/, two passes each
+node bench/tables.mjs local/bench/<folder>                                               # median, range and runs per cell
 node bench/validate.mjs --target terminal|web                                            # the screen observer against a known cadence
-node --test bench/test/core.test.mjs                                                      # the harness's own tests (a file, which every Node and OS takes)
+node --test "bench/test/*.test.mjs"                                                       # the harness's own tests, as CI runs them on every OS (Node 22)
 ```
 
 `node bench/run.mjs --help` lists the options. `--checkout PATH` measures another checkout; the 3D version is the branch `t3/web-3d-spike`. The harness builds that checkout in release mode first.
 
 A run: builds; measures idle power (or takes `--idle-power` from the matrix); opens the window at the size; warms up (10 s); measures (20 s); closes what it opened. A run that fails still writes a record, invalid, with the reason.
 
+A matrix folder has one idle sample, taken before anything of it launches, and every run in it subtracts that one: an idle taken right after a batch reads a warm machine. `--into FOLDER` adds a batch, more cells or runs to replace invalid ones, to a folder and reuses its sample. When the sample had other load above `maxOtherCores`, no run gets an idle and `powerW.aboveIdle` is null; a run's own idle in the middle of a matrix would be warm. A folder begun after another batch on the same machine is still measured warm; continue the folder instead.
+
 The screen observer costs WindowServer about 5 points of CPU and the GPU about 5 points of busy time. So the matrix runs each cell in two passes, with the observer (`--screen on`) and without it (`--screen off`), and the tables take the screen numbers from the first and the app and cost numbers from the second. `--passes screen` or `--passes cost` runs one. The fire is pinned by seed and intensity. The terminal runs `ttfp --record FILE --seconds N` in a Ghostty of its own with Ghostty's defaults. The web page is served by the harness with the isolation headers that give `performance.now()` 5 µs steps, in a Chrome with a fresh profile, `--enable-webgpu-developer-features`, and `--app`, and recorded with `window.ttfp.record(seconds)`. Neither uses `--bench` or `bench()`, which replace the normal loop.
 
 ## Sizes
+
+A web size whose viewport is the whole display (`common` on a 1920x1200 display) takes the full-screen path, as `max` does, since a normal window with its title bar cannot show it.
 
 | Size | Web (page, device pixels) | Terminal (cells) |
 |---|---|---|
@@ -50,7 +54,7 @@ The size is checked from the app: cells from the terminal's reply in ttfp's reco
   case:   { size, widthPx, heightPx, cells? | canvasPx?, windowPx, fullscreen },
   mode:   { fps, quality, solver, glyphs, seed, intensity, flags },          // as asked
   timing: { startedAt, warmupS, measuredS, startupMs,
-            spansMs: { cost: [0, end], app: [start, end], screen: [start, end] }, slackMs },
+            spansMs: { cost: [0, end], app: [start, end], screen: [start, end] }, skewMs: [start, end], guardMs, reads },
   windows: { samples, content: [count...], decorations: [count...], foreground: samples | null, coveredBy: [app...] } | null,
   app:    { recorder, frames, fps, frameMs: {p50, p95, p99, max}, late, dropped, errors,
             work: { ..., signature: {...} } },                              // as the app recorded
@@ -82,9 +86,9 @@ The size is checked from the app: cells from the terminal's reply in ttfp's reco
   - `late` is the intervals longer than the longest a perfect run at R shows, plus a tolerance: ceil(P/V) vsyncs plus half a vsync when snapped (2.5 vsyncs for 60 on 75 Hz), 1.5 periods when not; and a first frame that late after the span begins.
   - `dropped` is the slots a perfect run at R must have shown in the span [from, to), less the frames that came, never below zero. Between the first and the last frame: floor(N V / P) slots over N vsyncs when snapped, the stretch over P rounded when not. Before the first frame and after the last: up to 8 frames at that edge bound where its slot lies (a frame is shown less than a vsync after its slot when snapped, less than P/4 when not), and each further slot counts when it must be shown inside the span. It is a count over the whole span, so a steady rate below the target drops what it never drew. What it can miss: between the first and the last frame a snapped count can be one short, where a perfect run cannot be told from one with a frame fewer; at the edges a snapped count is exact up to timestamp noise, and an unsnapped one can be one short at an edge when a slot lies within P/4 of it (plus, at the end, the lag the last frames share). It never counts what a perfect run would show.
   - For the terminal, the write that begins a new rate was scheduled at the old one (`src/record.rs`), so it ends the old tier's run and begins the new one's.
-- `timing.spansMs` are the cost reads', the app's own record's and the screen's spans, in ms from the first cost read. A run whose app span is more than `slackMs` (50) from the cost span at either end is invalid.
+- `timing.spansMs` are the cost reads', the app's own record's and the screen's spans, in ms from the opening cost read. The cost reads are taken at the app's own ends, so CPU, counters and the app's frames cover the same time. The terminal's record is cut to the reads. A page starts its record at its next frame, which a busy page reaches late, so the harness reads back to back from the call until the page reports that frame, and again around the span's end until the record is back, `reads` in all, and keeps the reads nearest the page's own start and end. `skewMs` is what is left at each end, app less cost, a few ms. A run with a skew above `guardMs` (100) is invalid: a read went wrong. Power and the machine's load are stopped with the closing reads.
 - `cpuPct` is percent of one core from the OS's own CPU time between two timestamped reads at the span's ends. `app` is null, and the run invalid, when the adapter cannot identify the app's process.
-- `counters` are the instructions and cycles each group retired over the span, from the OS's per-process counters (macOS `proc_pid_rusage`), read like the CPU times, without changing how the run behaves. Instructions per frame do not move with the CPU's clock, which CPU share does. Each read is timed and must stand within 50 ms of the CPU snapshot at its end; a process counts only when both ends read it under the same start time, and a group with any process unread is unavailable, with the reason, never zero. An adapter that cannot read them leaves the reason.
+- `counters` are the instructions and cycles each group retired over the span, from the OS's per-process counters (macOS `proc_pid_rusage`), read like the CPU times, without changing how the run behaves. Instructions per frame do not move with the CPU's clock, which CPU share does. Each read is timed and must stand within 50 ms of the CPU snapshot at its end; a process counts only when both ends read it under the same start time, and a group with any process unread is unavailable, with the reason, never zero. An adapter that cannot read them returns `{ unavailable: reason }` in the system's words, which the record keeps.
 - The CPU groups are disjoint: `app` is ttfp, or Chrome's renderer; `host` the rest of the terminal's or the browser's process tree; `compositor` the window server; `harness` the slot's owner and everything under it, and the observer's helpers, less those three.
 - A run is invalid when the app reported errors, ended early, did other work than asked (above), or changed size in the span; when a browser wait passed its deadline, each a wall-clock limit on the whole wait, whatever call is pending (Chrome's debugging port 10 s, its page 5 s, its first page complete 5 s, the window sized 10 s, the page loaded 30 s and ready 35 s), with the step it was on; when the window was not at the asked size; when the measured process did not show exactly one window of at least 64 points a side through the span (a full-screen window's title strip is a decoration); when the spans disagree; when the display slept; when the screen observer cannot bind its frames to the window; or when other processes used more than `maxOtherCores`, from the whole machine's busy time less ours. A throttled run stays valid and has `env.throttled`; the tables give hot and cool runs a row each, and records of different recorder schemas too. The tables take screen numbers only from the screen pass and app and cost numbers only from the cost pass, and show the quality levels (web) or rates (terminal) each pass attained.
 - `powerW.aboveIdle` is null when the idle sample had other load above `maxOtherCores`.

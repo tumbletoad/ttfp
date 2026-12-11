@@ -241,8 +241,10 @@ async function owner(argv) {
   process.exit(code);
 }
 
+// Not awaited at the top level: an adapter that imports this module would otherwise wait
+// for this module's evaluation, which waits for the adapter.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, ...rest] = process.argv.slice(2);
-  if (mode === 'guard') await guard(rest);
-  else if (mode === 'owner') await owner(rest);
+  const main = { guard, owner }[mode];
+  main?.(rest).catch((e) => { console.error(e); process.exit(1); });
 }

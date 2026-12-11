@@ -70,8 +70,11 @@ export function display() {
  * awake() is false when the session reports the display asleep, as it does while it sleeps.
  */
 export function keepAwake() {
+  // The hold first, then the wake. A display woken while no display assertion was held went
+  // off again 12 s later, though the hold was taken 2 s after the wake (pmset -g log).
+  const hold = spawn('caffeinate', ['-d', '-i', '-w', String(process.pid)], { stdio: 'ignore' });
+  for (let i = 0; i < 40 && !sh('pmset', ['-g', 'assertions']).includes(`pid ${hold.pid}(caffeinate)`); i++) sh('sleep', ['0.05']);
   sh('caffeinate', ['-u', '-t', '2']);
-  const hold = spawn('caffeinate', ['-d', '-i', '-u', '-w', String(process.pid)], { stdio: 'ignore' });
   return {
     awake: () => helper('locked') === 0,
     stop: () => hold.kill(),
@@ -247,7 +250,7 @@ export function screenFrames(trace, pids, from, to) {
     const frames = [...label.matchAll(mine)];
     if (!frames.length) continue;
     const at = trace.startedAt + Number(r.start.text) / 1e6;
-    if (frames.length > 1 && at >= from && at <= to) return { unavailable: `a display frame at ${Math.round(at - from)} ms into the span took ${frames.length} surfaces from processes ${pids.join(', ')}, so the window's presents cannot be told apart` };
+    if (frames.length > 1 && at >= from && at < to) return { unavailable: `a display frame at ${Math.round(at - from)} ms into the span took ${frames.length} surfaces from processes ${pids.join(', ')}, so the window's presents cannot be told apart` };
     for (const f of frames) surfaces.add(f[2]);
     all.push(at);
     if (/yes/i.test(r['direct-to-display']?.fmt ?? '')) direct++;
@@ -255,7 +258,7 @@ export function screenFrames(trace, pids, from, to) {
   const lastAt = trace.startedAt + ticks.at(-1);
   if (lastAt < to) return { unavailable: `the screen trace ended ${Math.round(to - lastAt)} ms before the span did` };
   all.sort((a, b) => a - b);
-  if (!all.some((t) => t >= from && t <= to)) return { unavailable: `no frame of processes ${pids.join(', ')} reached the display in the span` };
+  if (!all.some((t) => t >= from && t < to)) return { unavailable: `no frame of processes ${pids.join(', ')} reached the display in the span` };
   return {
     source: 'macos:xctrace-display',
     all,
