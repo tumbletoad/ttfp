@@ -107,7 +107,14 @@ async function owner(argv) {
     stdio: 'inherit',
     env: { ...process.env, [OWNER]: String(process.pid), [REGISTRY]: file, [PAUSED]: JSON.stringify(paused) },
   });
+  // The worker is stopped too if the owner dies first, so it never measures without the slot.
+  appendFileSync(file, JSON.stringify({ launched: worker.pid }) + '\n');
+  // The slot command holds the lock; if it dies the lock is gone, so the run stops.
+  const parent = process.ppid;
+  const guard = setInterval(() => { if (process.ppid !== parent) worker.kill('SIGKILL'); }, 500);
   const code = await new Promise((r) => worker.on('exit', (c, s) => r(c ?? (s ? 1 : 0))));
+  clearInterval(guard);
+  appendFileSync(file, JSON.stringify({ ended: worker.pid }) + '\n');
   await cleanup(os, file);
   try { process.kill(watchdog.pid); } catch {}
   rmSync(dir, { recursive: true, force: true });
