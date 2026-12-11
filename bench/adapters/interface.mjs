@@ -81,8 +81,10 @@ export const FUNCTIONS = {
 // What an adapter may export. A missing one leaves its field out of the record, with the reason.
 export const OPTIONAL = {
   // ([pid...]) each process's own instruction and cycle counts since it started, read
-  // without changing how the run behaves: { source, byPid: { pid: { instructions, cycles } | null } }.
-  // They do not move with the CPU's clock, as CPU share does.
+  // without changing how the run behaves: { source, byPid: { pid: { instructions, cycles,
+  // start } | null } }, `start` as identify() gives it, so the two ends of the span match
+  // one process. null for a pid it could not read. They do not move with the CPU's clock,
+  // as CPU share does. The core times each call itself.
   counters: 'function',
 };
 

@@ -74,7 +74,12 @@ export async function launchChrome({ chrome, url }) {
     for (let i = 0; i < 100 && !pg; i++) pg = await attach(cdp).catch(() => sleep(50).then(() => null));
     if (!pg) throw new Error('Chrome showed no page');
     // The app window may still be committing its first page, with no context to run script in.
-    for (let i = 0; i < 100 && (await pg.eval('document.readyState').catch(() => null)) !== 'complete'; i++) await sleep(50);
+    let ready = null;
+    for (let i = 0; i < 100 && ready !== 'complete'; i++) {
+      ready = await pg.eval('document.readyState').catch(() => null);
+      if (ready !== 'complete') await sleep(50);
+    }
+    if (ready !== 'complete') throw new Error(`Chrome's first page was not complete in 5 s (${ready ?? 'no context'})`);
     return { cdp, page: pg, pid: child.pid, profile, close };
   } catch (e) {
     await close();
@@ -104,6 +109,7 @@ export async function sizeWindow({ cdp, page }, px) {
     if (v.ow > 0 && v.oh > 0) break;
     await sleep(50);
   }
+  if (!(v.ow > 0 && v.oh > 0)) throw new Error(`Chrome's window was not shown in 5 s (outer size ${v.ow ?? '?'}x${v.oh ?? '?'})`);
   for (let i = 0; i < 4; i++) {
     const want = [px[0] / v.dpr, px[1] / v.dpr];
     if (v.w === want[0] && v.h === want[1]) break;

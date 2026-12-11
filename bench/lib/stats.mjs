@@ -42,46 +42,45 @@ export function mode(values) {
 }
 
 /**
- * Frames judged against the cadence the app aims for, counting elapsed target slots
- * cumulatively over the whole span. `times` are the frames' times (ms) on a display at `hz`,
- * the display's own rate; `from` and `to` bound the span, so a frozen start or end counts.
+ * Late and dropped frames of one run of frames at one target rate. The definition:
  *
- * Each interval is a whole number of vsyncs, and a display at `hz` shows an app at `fps`
- * below it unevenly by design (60 on 75 Hz shows 1, 1, 1, 2 vsyncs), so a frame on time sits
- * up to one vsync behind its slot. A frame's lag is the slots elapsed since the span began
- * less the frames shown; the least lag of the span is on time, and every whole slot by which
- * the lag ever grows past it is a dropped frame. A frame that makes it grow is late. So a
- * steady rate below the target drops what it never drew, however slowly the deficit builds.
+ * - The target rate is R frames a second, its period P = 1000 / R ms. `times` are when the
+ *   frames happened, sorted ms. `quantum` is the display's vsync period V when the times are
+ *   snapped to vsyncs (presents, swaps, a page's frame callbacks), or 0 for an app's own
+ *   unsnapped times.
+ * - The late limit L is the longest interval a perfect run at R shows, plus a tolerance:
+ *   with a quantum, ceil(P / V) vsyncs plus half a vsync (timestamp noise, since real
+ *   lateness comes in whole vsyncs); without one, P plus half a period (a frame later than
+ *   that lands in the next slot). For 60 on a 75 Hz display L is 2.5 vsyncs, 33.3 ms.
+ * - `late` is the number of intervals between frames longer than L, plus one when the
+ *   first frame comes more than L after the span begins.
+ * - `dropped` is the shortfall of frames against the target slots that elapsed, never below
+ *   zero, counted from the timestamps over the whole span so no grid can hide it:
+ *   - between the first and the last frame, the slots that elapsed are the fewest
+ *     intervals a perfect run at R must have delivered by then, from any phase, less the
+ *     intervals that came. With a quantum the display only delays a frame, by less than a
+ *     vsync, so over N = round(stretch / V) vsyncs that is floor(N V / P); without one,
+ *     stretch / P rounded;
+ *   - a gap longer than L before the first frame or after the last (a frozen screen at an
+ *     edge of the span) adds ceil((gap - L) / P) slots, as does a span with no frame at all.
+ *
+ * Over a stretch a snapped run cannot be told from a perfect one with one interval fewer,
+ * so `dropped` can be one short; it never counts what a perfect run would deliver.
+ * Returns {late, dropped}.
  */
-export function cadence(times, hz, fps, from, to) {
-  if (!times.length) return { late: 0, dropped: to > from ? Math.floor(((to - from) * Math.min(fps, hz)) / 1000) : 0 };
-  if (from === undefined || from > times[0]) from = times[0];
-  if (to === undefined) to = times.at(-1);
-  const period = 1000 / Math.min(fps, hz);
-  const perVsync = Math.min(fps, hz) / hz;
-  const vsync = 1000 / hz;
-  // A frozen start: the first frame comes within a slot and a vsync of the span's start.
-  let dropped = Math.max(0, Math.floor((times[0] - from - vsync) / period + 1e-9));
-  let late = dropped ? 1 : 0;
-  // From the first frame on, the lag is the slots elapsed less the frames shown.
-  let vsyncs = 0, prev = times[0], least = 0;
-  const lag = (t, k) => {
-    vsyncs += Math.max(0, Math.round((t - prev) / vsync));
-    prev = t;
-    return vsyncs * perVsync - k;
-  };
-  const lags = times.slice(1).map((t, i) => lag(t, i + 1));
-  for (const l of lags) least = Math.min(least, l);
-  // The end of the span is where the next frame would be; it only adds what it missed.
-  if (to > prev) lags.push(lag(to, times.length));
-  let grown = 0;
-  lags.forEach((l, i) => {
-    const total = Math.max(0, Math.floor(l - least + 1e-9));
-    if (total > grown) {
-      if (i < times.length - 1) late++;
-      dropped += total - grown;
-      grown = total;
-    }
-  });
+export function cadence(times, { rate, quantum = 0, from, to }) {
+  const P = 1000 / rate;
+  const V = quantum;
+  const L = V ? Math.ceil(P / V - 1e-9) * V + V / 2 : 1.5 * P;
+  const edge = (gap) => (gap > L ? Math.ceil((gap - L) / P - 1e-9) : 0);
+  if (!times.length) return { late: 0, dropped: from !== undefined && to !== undefined ? edge(to - from) : 0 };
+  let late = 0;
+  for (let i = 1; i < times.length; i++) if (times[i] - times[i - 1] > L) late++;
+  const stretch = times.at(-1) - times[0];
+  const n = times.length - 1;
+  const slots = V ? Math.floor((Math.round(stretch / V) * V) / P + 1e-9) : Math.round(stretch / P);
+  let dropped = Math.max(0, slots - n);
+  if (from !== undefined && times[0] - from > L) { late++; dropped += edge(times[0] - from); }
+  if (to !== undefined) dropped += edge(to - times.at(-1));
   return { late, dropped };
 }

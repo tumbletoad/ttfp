@@ -53,7 +53,7 @@ export function appPid(procs, terminalPid, command) {
   return tree.find((pid) => procs.get(pid)?.name.replace(/^-/, '') === exe && procs.get(pid).command.includes(command[2])) ?? null;
 }
 
-/** Instructions, cycles and energy each process has used so far, from proc_pid_rusage. */
+/** Instructions, cycles and energy each process has used so far, from proc_pid_rusage, with its start time. */
 export function counters(pids) {
   const out = helper('rusage', ...pids);
   return { source: 'macos:proc_pid_rusage', byPid: Object.fromEntries(pids.map((pid) => [pid, out[pid] ?? null])) };

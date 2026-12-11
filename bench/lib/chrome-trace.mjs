@@ -3,7 +3,7 @@
 // marks each frame it draws and swaps to the window as STEP_DRAW_AND_SWAP, and its frame
 // reporter gives each display frame's fate.
 
-import { spread, round } from './stats.mjs';
+import { cadence, spread, round } from './stats.mjs';
 
 const CATEGORIES = ['graphics.pipeline', 'disabled-by-default-devtools.timeline.frame', 'blink.user_timing'];
 const SYNC = 'ttfp-bench-sync';
@@ -35,10 +35,11 @@ export async function startChromeTrace({ cdp, page }) {
 
 /**
  * The frames Chrome drew and swapped within the wall-clock span {from, to}, and how its
- * frame reporter judged the display frames there. Returns {source, presented, fps,
- * intervalMs, reporter: {state: count}} or {unavailable}.
+ * frame reporter judged the display frames there; with `judge` {rate, hz}, also its late and
+ * dropped swaps by `cadence`, the swaps being paced by the display's vsync. Returns {source,
+ * presented, fps, intervalMs, late?, dropped?, reporter: {state: count}} or {unavailable}.
  */
-export function chromePresents({ events, sync }, { from, to }) {
+export function chromePresents({ events, sync }, { from, to }, judge) {
   const mark = events.find((e) => e.name === SYNC);
   if (!mark) return { unavailable: 'Chrome\'s trace has no sync mark' };
   const wall = (ts) => sync.timeOrigin + sync.at + (ts - mark.ts) / 1000;
@@ -58,6 +59,7 @@ export function chromePresents({ events, sync }, { from, to }) {
     presented: swaps.length,
     fps: round(swaps.length / ((to - from) / 1000), 2),
     intervalMs: spread(edges.slice(1).map((t, i) => t - edges[i])),
+    ...(judge?.hz > 0 && cadence(swaps, { rate: Math.min(judge.rate, judge.hz), quantum: 1000 / judge.hz, from, to })),
     reporter,
   };
 }

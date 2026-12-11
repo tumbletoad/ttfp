@@ -3,8 +3,8 @@ import { test } from 'node:test';
 import { terminalApp, webApp } from '../lib/app.mjs';
 import { freshEstimate } from '../lib/match.mjs';
 import { cadence, spread } from '../lib/stats.mjs';
-import { groups } from '../run.mjs';
-import { cellOf, summarize } from '../tables.mjs';
+import { countersOf, groups } from '../run.mjs';
+import { cellOf, summarize, workNotes } from '../tables.mjs';
 import { lockFile } from '../lib/slot.mjs';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,43 +18,95 @@ const V = 1000 / 75;
 const at = (vsyncs) => vsyncs.reduce((t, q) => [...t, t.at(-1) + q * V], [0]);
 const repeat = (pattern, n) => Array.from({ length: n }, (_, i) => pattern[i % pattern.length]);
 
-test('60 on a 75 Hz display: its own 1, 1, 1, 2 vsync rhythm is neither late nor dropped, from any phase', () => {
-  assert.deepEqual(cadence(at(repeat([1, 1, 1, 2], 400)), 75, 60), { late: 0, dropped: 0 });
-  assert.deepEqual(cadence(at(repeat([2, 1, 1, 1], 400)), 75, 60), { late: 0, dropped: 0 });
+/** Unsnapped times: `n` frames every `period` ms from `start`. */
+const even = (n, period, start = 0) => Array.from({ length: n }, (_, i) => start + i * period);
+const P60 = 1000 / 60;
+
+// The cadence table: each case with the value its definition gives, worked out by hand.
+// Snapped cases are on a 75 Hz display (vsync V = 13.33 ms); a perfect 60 there shows
+// intervals of 1 and 2 vsyncs, so the late limit is 2.5 vsyncs.
+const CASES = [
+  // 1,200 even 60 fps app times over 20 s: no slot of 60 is missed. At 75 the 19,983 ms
+  // from first to last hold 1,499 slots and 1,199 intervals came: 300 dropped, and no
+  // single interval passes 1.5 periods (20 ms), so none is late.
+  ['even 60 against 60', even(1200, P60), { rate: 60 }, { late: 0, dropped: 0 }],
+  ['even 60 against 75', even(1200, P60), { rate: 75 }, { late: 0, dropped: 300 }],
+  // The display's own 4-of-5 rhythm for 60, from either phase.
+  ['1,1,1,2 against 60', at(repeat([1, 1, 1, 2], 400)), { rate: 60, quantum: V }, { late: 0, dropped: 0 }],
+  ['2,1,1,1 against 60', at(repeat([2, 1, 1, 1], 400)), { rate: 60, quantum: V }, { late: 0, dropped: 0 }],
+  // 600 intervals over 800 vsyncs, 10,667 ms: 640 slots of 60.
+  ['1,1,2 x 600 against 60', at(repeat([1, 1, 2], 600)), { rate: 60, quantum: V }, { late: 0, dropped: 40 }],
+  // Every second vsync for 2 s: 74 intervals over 148 vsyncs, 1,973 ms, 118 slots of 60:
+  // 44 dropped, 22 a second against 22.5 (a snapped stretch can be one short).
+  ['steady 37.5 against 60', at(repeat([2], 74)), { rate: 60, quantum: V, from: 0, to: 2000 }, { late: 0, dropped: 44 }],
+  // A perfect 60 with one 100 ms interval: six periods where one was due, 5 dropped, 1 late.
+  ['one 100 ms stall in 60', [...even(300, P60), ...even(300, P60, 299 * P60 + 100)], { rate: 60 }, { late: 1, dropped: 5 }],
+  ['30 on 75 Hz, 2 and 3 vsyncs', at(repeat([2, 3], 400)), { rate: 30, quantum: V }, { late: 0, dropped: 0 }],
+  ['75 at 75 with 1, 2, 4 vsyncs', at([1, 2, 4]), { rate: 75, quantum: V }, { late: 2, dropped: 4 }],
+  // Frozen for 300 ms before the first frame: slots due from L (33.3 ms) on, 16 of them.
+  ['frozen start', at(repeat([1, 1, 1, 2], 80)).map((t) => t + 300), { rate: 60, quantum: V, from: 0 }, { late: 1, dropped: 16 }],
+  // Frozen for 300 ms after the last frame.
+  ['frozen end', at(repeat([1, 1, 1, 2], 80)), { rate: 60, quantum: V, to: 100 * V + 300 }, { late: 0, dropped: 16 }],
+  ['no frame in a second', [], { rate: 60, from: 0, to: 1000 }, { late: 0, dropped: 59 }],
+];
+
+for (const [name, times, opts, want] of CASES) {
+  test(`cadence: ${name}`, () => assert.deepEqual(cadence(times, opts), want));
+}
+
+/**
+ * The fewest intervals a perfect run at period P, shown on a display of vsync V, has
+ * delivered N vsyncs after one of its frames, over every phase and starting frame.
+ */
+function bruteFewest(N, V, P) {
+  let best = Infinity;
+  for (let phase = 0; phase < P; phase += P / 211) {
+    const shown = Array.from({ length: Math.ceil((N + 4) * V / P) + 6 }, (_, k) => Math.ceil((phase + k * P) / V - 1e-9));
+    for (let a = 0; a + 1 < shown.length && shown.at(-1) - shown[a] > N; a++) {
+      let k = 0;
+      while (shown[a + k + 1] - shown[a] <= N) k++;
+      best = Math.min(best, k);
+    }
+  }
+  return best;
+}
+
+test('cadence agrees with a brute-force count on random frame sequences', () => {
+  let seed = 7;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  for (const [rate, hz] of [[60, 75], [30, 75], [60, 120], [50, 60], [60, 60]]) {
+    const Vq = 1000 / hz, P = 1000 / rate;
+    for (let k = 0; k < 60; k++) {
+      // Intervals of 1 to 4 vsyncs, mostly the display's own rhythm.
+      const n = 5 + Math.floor(rand() * 60);
+      const steps = Array.from({ length: n }, () => (rand() < 0.8 ? Math.ceil(P / Vq - 1e-9) - (rand() < 0.5 && P / Vq % 1 ? 1 : 0) : 1 + Math.floor(rand() * 4)));
+      const times = steps.reduce((t, q) => [...t, t.at(-1) + q * Vq], [0]);
+      const N = steps.reduce((a, b) => a + b, 0);
+      const want = Math.max(0, bruteFewest(N, Vq, P) - n);
+      assert.equal(cadence(times, { rate, quantum: Vq }).dropped, want, `${rate} on ${hz} Hz, ${steps.join(',')}`);
+      assert.equal(cadence(times, { rate, quantum: Vq }).late, steps.filter((q) => q * Vq > Math.ceil(P / Vq - 1e-9) * Vq + Vq / 2).length);
+    }
+  }
 });
 
-test('a gap of three vsyncs at 60 on 75 Hz is one late frame and one dropped', () => {
-  assert.deepEqual(cadence(at([1, 1, 3, 1]), 75, 60), { late: 1, dropped: 1 });
-});
-
-test('a display-rate app misses a frame for every extra vsync', () => {
-  assert.deepEqual(cadence(at([1, 2, 4]), 75, 75), { late: 2, dropped: 4 });
-});
-
-test('30 on 75 Hz alternates 2 and 3 vsyncs without a late frame', () => {
-  assert.deepEqual(cadence(at(repeat([2, 3], 400)), 75, 30), { late: 0, dropped: 0 });
-});
-
-test('a steady 37.5 against a 60 target on 75 Hz drops what it never drew', () => {
-  // Every interval is two vsyncs, which the 60 cadence allows one at a time; over a second
-  // 60 slots pass and 37.5 frames come.
-  const times = at(repeat([2], 75));
-  const { late, dropped } = cadence(times, 75, 60, 0, 2000);
-  assert.ok(Math.abs(dropped - (120 - 76)) <= 1, `${dropped} dropped`);
-  assert.ok(late > 30, `${late} late`);
-});
-
-test('a screen frozen at either edge of the span counts its missed slots', () => {
-  const times = at(repeat([1, 1, 1, 2], 80)).map((t) => t + 300);
-  const end = times.at(-1);
-  assert.ok(cadence(times, 75, 60, 0, end + 5).dropped >= 17, 'frozen start');
-  assert.ok(cadence(times, 75, 60, 295, end + 300).dropped >= 17, 'frozen end');
-  assert.equal(cadence(times, 75, 60, 295, end + 5).dropped, 0);
-});
-
-test('a steady 1, 1, 2 vsync rhythm at 75 Hz is 56.25 fps and loses a 60 slot in every 16', () => {
-  // 600 intervals span 800 vsyncs, 640 slots of 60: 40 never drawn, though no one gap is long.
-  assert.deepEqual(cadence(at(repeat([1, 1, 2], 600)), 75, 60), { late: 40, dropped: 40 });
+test('cadence finds the frames taken out of a perfect run', () => {
+  let seed = 11;
+  const rand = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+  for (let k = 0; k < 300; k++) {
+    const rate = [60, 30, 75][k % 3], P = 1000 / rate, hz = 75, Vq = 1000 / hz;
+    const phase = rand() * P;
+    const all = even(200, P, phase);
+    // Take out up to 20 frames, never the first or the last.
+    const gone = new Set(Array.from({ length: Math.floor(rand() * 21) }, () => 1 + Math.floor(rand() * 198)));
+    const kept = all.filter((_, i) => !gone.has(i));
+    // Unsnapped, with up to a quarter period of jitter: exact.
+    const jittered = kept.map((t, i) => (i === 0 || i === kept.length - 1 ? t : t + (rand() - 0.5) * P / 2));
+    assert.equal(cadence(jittered, { rate }).dropped, gone.size);
+    // Snapped to the display: exact, or one short where a perfect run cannot be told apart.
+    const snapped = kept.map((t) => Math.ceil(t / Vq - 1e-9) * Vq);
+    const d = cadence(snapped, { rate, quantum: Vq }).dropped;
+    assert.ok(d === gone.size || d === gone.size - 1, `${d} for ${gone.size}`);
+  }
 });
 
 test('percentiles take the nearest rank', () => {
@@ -91,11 +143,14 @@ test('xctrace tables resolve values written once and referred to after', () => {
 });
 
 /** A ttfp-record-1 file: frames every 16.67 ms from `began`, at 60. */
-function ttfpRecord({ n = 300, sizes = [{ frame: 0, cells: [120, 40], glyphs: 'sextant', pixels: [240, 120], grid: [160, 80] }], missedAt = {}, fps = () => 60 } = {}) {
-  const done = Array.from({ length: n }, (_, i) => 50 + i * (1000 / 60));
+const SETTINGS = { seed: '1', intensity: 0.6, spread: 0.5, draft: 0.4, chimney: 0.3, sparks: 0.7, fps: 'auto', glyphs: 'sextant', meter: 'off' };
+const TERMINAL_ASKED = { glyphs: 'sextant', fps: 'auto', seed: '1', intensity: 60 };
+/** A ttfp-record-1 file: frames every 16.67 ms from `began` at 60, with a 100 ms stall after frame `stallAt`. */
+function ttfpRecord({ n = 300, sizes = [{ frame: 0, cells: [120, 40], glyphs: 'sextant', pixels: [240, 120], grid: [160, 80] }], missedAt = {}, fps = () => 60, stallAt = Infinity, start = SETTINGS, end = start } = {}) {
+  const done = Array.from({ length: n }, (_, i) => 50 + i * (1000 / 60) + (i > stallAt ? 100 - 1000 / 60 : 0));
   return {
     schema: 'ttfp-record-1', started_unix_ms: 1_000_000, ended: 'seconds', errors: [], sizes,
-    start: { seed: '1' },
+    start, end,
     frames: {
       done_ms: done, busy_ms: done.map(() => 3), fps: done.map((_, i) => fps(i)), steps: done.map(() => 1),
       bytes: done.map(() => 1000), missed: done.map((_, i) => missedAt[i] ?? 0),
@@ -103,13 +158,28 @@ function ttfpRecord({ n = 300, sizes = [{ frame: 0, cells: [120, 40], glyphs: 's
   };
 }
 
-test('the terminal record is cut to the measured span', () => {
-  const r = terminalApp(ttfpRecord({ missedAt: { 10: 2, 150: 1 } }), 1_001_000, 1_003_000);
-  assert.ok(Math.abs(r.app.frames - 120) <= 1, `${r.app.frames} frames in 2 s at 60`);
+test('the terminal record is cut to the measured span and judged by the shared cadence', () => {
+  // A 100 ms stall after frame 100, inside the span: 1 late, 5 dropped. ttfp's own count
+  // (missed) is kept beside it.
+  const r = terminalApp(ttfpRecord({ stallAt: 100, missedAt: { 101: 5 } }), 1_001_000, 1_003_000, TERMINAL_ASKED);
+  assert.ok(Math.abs(r.app.frames - 115) <= 1, `${r.app.frames} frames in 2 s at 60 with a stall`);
   assert.equal(r.app.late, 1);
-  assert.equal(r.app.dropped, 1);
+  assert.equal(r.app.dropped, 5);
+  assert.equal(r.app.work.missedByApp, 5);
   assert.deepEqual(r.cells, [120, 40]);
   assert.deepEqual(r.problems, []);
+  assert.equal(r.app.work.signature.stepsPerS, r.app.frames / 2);
+});
+
+test('a terminal run that did other work than asked is a problem', () => {
+  const half = [{ frame: 0, cells: [120, 40], glyphs: 'half', pixels: [120, 80], grid: [120, 80] }];
+  const problems = (over, asked = TERMINAL_ASKED) => terminalApp(ttfpRecord(over), 1_001_000, 1_003_000, asked).problems.join();
+  assert.match(problems({ sizes: half, start: { ...SETTINGS, glyphs: 'half' } }), /half glyphs, not sextant/);
+  assert.match(problems({ start: { ...SETTINGS, fps: '30' } }), /frame rate 30, not auto/);
+  assert.match(problems({ start: { ...SETTINGS, seed: '2' } }), /seed 2, not 1/);
+  assert.match(problems({ start: { ...SETTINGS, intensity: 0.3 } }), /intensity 0.3, not 0.6/);
+  assert.match(problems({ end: { ...SETTINGS, draft: 0.1 } }), /draft changed/);
+  assert.match(problems({ start: { ...SETTINGS, meter: 'on' }, end: { ...SETTINGS, meter: 'on' } }), /meter/);
 });
 
 test('the terminal\'s tiers are its own record\'s, each from the write that began it', () => {
@@ -125,25 +195,28 @@ test('a terminal that changed size inside the span is reported', () => {
     { frame: 0, cells: [49, 18], glyphs: 'sextant', pixels: [98, 54], grid: [64, 36] },
     { frame: 100, cells: [120, 40], glyphs: 'sextant', pixels: [240, 120], grid: [160, 80] },
   ];
-  assert.match(terminalApp(ttfpRecord({ sizes }), 1_001_000, 1_003_000).problems.join(), /changed size/);
-  assert.deepEqual(terminalApp(ttfpRecord({ sizes }), 1_002_000, 1_004_000).problems, []);
+  assert.match(terminalApp(ttfpRecord({ sizes }), 1_001_000, 1_003_000, TERMINAL_ASKED).problems.join(), /changed size/);
+  assert.deepEqual(terminalApp(ttfpRecord({ sizes }), 1_002_000, 1_004_000, TERMINAL_ASKED).problems, []);
 });
 
 const STATE = { fps: '60', quality: 'high', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 2, grid: [832, 384], slices: 7, visibility: 'visible', meter: false, timed: true };
-function pageRecord({ start = STATE, end = start, events = [], frames, gpuMs = 2, gpuSumMs = 2 } = {}) {
-  // Display frames at 75 Hz; the cap skips every fifth, and one drawn frame is missing.
-  frames ??= Array.from({ length: 150 }, (_, i) => ({ t: i * V, drawn: i % 5 !== 4 && i !== 50, steps: 1, cpuMs: 0.1, gpuMs, gpuSumMs }));
+function pageRecord({ start = STATE, end = start, events = [], frames, gpuMs = 2, gpuSumMs = 2, fire = FIRE } = {}) {
+  // Display frames at 75 Hz; the cap skips every fifth, and three drawn frames are missing.
+  frames ??= Array.from({ length: 150 }, (_, i) => ({ t: i * V, drawn: i % 5 !== 4 && (i < 50 || i > 52), steps: 1, cpuMs: 0.1, gpuMs, gpuSumMs }));
   const frame = { sumMs: gpuSumMs, unionMs: gpuMs, overlapMs: gpuSumMs - gpuMs };
-  return { schema: 2, seconds: 2, duration: 149 * V, startedAt: 10, frames, events, errors: [], clock: { isolated: true }, gpu: { quantumNs: 1, framesPartial: 0, frame }, start, end, fire: {} };
+  return { schema: 2, seconds: 2, duration: 149 * V, startedAt: 10, frames, events, errors: [], clock: { isolated: true }, gpu: { quantumNs: 1, framesPartial: 0, frame }, start, end, fire };
 }
+const FIRE = { seed: 1, key: [1, 2], params: { intensity: 0.6, spread: 0.5, draft: 0.4, chimney: 0.3, sparks: 0.7 }, substeps: 2, age: 0 };
 // `hz` is the display's refresh rate as the adapter measured it.
-const ASKED = { viewport: [1280, 720], solver: '2d', hz: 75 };
+const ASKED = { viewport: [1280, 720], solver: '2d', hz: 75, quality: 'high', fps: '60', seed: '1', intensity: 60 };
 
 test('the web record counts drawn frames and judges them against the cap', () => {
+  // Frames 50 to 52 missing: one gap of 5 vsyncs, late; 3 taken out, and over the snapped
+  // stretch the count is one short of that, as the cadence's definition allows.
   const r = webApp(pageRecord(), 0, ASKED);
-  assert.equal(r.app.frames, 119);
+  assert.equal(r.app.frames, 117);
   assert.equal(r.app.late, 1);
-  assert.equal(r.app.dropped, 1);
+  assert.equal(r.app.dropped, 2);
   assert.equal(r.gpuMs.mean, 2);
   assert.deepEqual(r.span, { from: 10, to: 2010 });
   assert.deepEqual(r.problems, []);
@@ -153,6 +226,25 @@ test('a web record without the display\'s refresh rate counts no late frames, an
   const r = webApp(pageRecord(), 0, { ...ASKED, hz: null });
   assert.equal(r.app.dropped, null);
   assert.match(r.problems.join(), /refresh rate is unknown/);
+});
+
+test('a lighter web workload cannot pass as the pinned quality, cap, seed or intensity asked', () => {
+  const problems = (over, asked = ASKED) => webApp(pageRecord(over), 0, asked).problems.join();
+  // The page reports Low (level 4) for a High request.
+  const low = { ...STATE, quality: 'low', level: 4, scale: 0.6, grid: [544, 256] };
+  assert.match(problems({ start: low }), /quality low, then high, not high|quality low/);
+  assert.match(problems({ start: low }), /level 4/);
+  // High asked and reported, but the governor stepped down within the span.
+  const down = [{ t: 500, frame: 37, kind: 'level', from: 0, to: 1, gpuMs: 20 }, { t: 500, frame: 37, kind: 'state', ...STATE, level: 1, scale: 0.85 }];
+  assert.match(problems({ events: down }), /level 0, then 1, not the high quality's level 0 throughout/);
+  assert.match(problems({ start: { ...STATE, fps: 'uncapped' }, end: { ...STATE, fps: 'uncapped' } }), /frame rate uncapped, not 60/);
+  assert.match(problems({ fire: { ...FIRE, seed: 2 } }), /seed 2, not 1/);
+  assert.match(problems({ fire: { ...FIRE, params: { ...FIRE.params, intensity: 0.3 } } }), /intensity 0.3, not 0.6/);
+  // The same run at Auto is fine, and its signature leaves out what the governor chose.
+  const auto = webApp(pageRecord({ start: { ...STATE, quality: 'auto' }, events: down.slice(0, 1), end: { ...STATE, quality: 'auto', level: 1 } }), 0, { ...ASKED, quality: 'auto' });
+  assert.deepEqual(auto.problems, []);
+  assert.equal(auto.app.work.signature.grid, undefined);
+  assert.deepEqual(webApp(pageRecord(), 0, ASKED).app.work.signature.grid, [[832, 384]]);
 });
 
 test('a web record from another solver than the one asked is a problem', () => {
@@ -193,13 +285,34 @@ test('with overlapping passes the GPU time is the union, and the sum keeps its o
 });
 
 test('the web cadence is set by the display, not by the page\'s own callbacks', () => {
-  // Auto (no 60 cap) at 75 Hz, but the page's callbacks come every 1, 1, 2 vsyncs: 56.25 Hz.
+  // Uncapped at 75 Hz, but the page's callbacks come every 1, 1, 2 vsyncs: 56.25 Hz.
   const times = at(repeat([1, 1, 2], 112)).filter((t) => t < 2000);
   const frames = times.map((t) => ({ t, drawn: true, steps: 1, cpuMs: 0.1, gpuMs: 2, gpuSumMs: 2 }));
-  const r = webApp(pageRecord({ start: { ...STATE, fps: 'auto' }, frames }), 0, ASKED);
+  const uncapped = { ...STATE, fps: 'uncapped' };
+  const r = webApp(pageRecord({ start: uncapped, frames }), 0, { ...ASKED, fps: 'uncapped' });
   assert.ok(r.app.work.rafHz < 57, `${r.app.work.rafHz}`);
-  // 150 slots of 75 Hz in 2 s, about 113 frames.
-  assert.ok(Math.abs(r.app.dropped - (150 - frames.length)) <= 2, `${r.app.dropped} dropped`);
+  // 113 frames over 149 vsyncs, 149 slots of 75: 37 dropped.
+  assert.equal(frames.length, 113);
+  assert.equal(r.app.dropped, 37);
+});
+
+test('instruction counters: a missing read, another process or a skewed read is unavailable, never zero', () => {
+  const read = (at, byPid) => ({ source: 's', at, readMs: 5, byPid });
+  const one = (instructions, start = 'a') => ({ instructions, cycles: instructions / 2, start });
+  const g = { app: [4], host: [3, 5] };
+  const ok = countersOf([read(10, { 4: one(100), 3: one(10), 5: one(20) }), read(1010, { 4: one(1100), 3: one(40), 5: one(50) })], [0, 1000], g, 10);
+  assert.deepEqual(ok.app, { instructions: 1000, cycles: 500, processes: 1, perFrame: { instructions: 100, cycles: 50 } });
+  assert.equal(ok.host.instructions, 60);
+  // The app's pid unread at the end.
+  const gone = countersOf([read(10, { 4: one(100), 3: one(10), 5: one(20) }), read(1010, { 4: null, 3: one(40), 5: one(50) })], [0, 1000], g, 10);
+  assert.match(gone.app.unavailable, /pid 4 at the end/);
+  assert.equal(gone.host.instructions, 60);
+  // The pid names another process at the end.
+  assert.match(countersOf([read(10, { 4: one(100) }), read(1010, { 4: one(5, 'b') })], [0, 1000], { app: [4], host: [] }, 10).app.unavailable, /another process/);
+  // No app process identified.
+  assert.match(countersOf([read(10, {}), read(1010, {})], [0, 1000], { app: [], host: [] }, 10).app.unavailable, /no process/);
+  // A read 80 ms from its CPU snapshot.
+  assert.match(countersOf([read(80, { 4: one(1) }), read(1010, { 4: one(2) })], [0, 1000], { app: [4], host: [] }, 10).unavailable, /80 ms/);
 });
 
 test('the CPU groups are disjoint: the app and its host are not charged to the harness too', () => {
@@ -233,6 +346,23 @@ test('tables leave a missing pass empty, and show the levels each pass attained'
   assert.equal(rows.length, 2);
   assert.equal(rows[0].invalid, 1);
   assert.ok(rows.every((r) => r.numbers['screen.presents.fps'].n === 1));
+});
+
+test('tables name a build that recorded less work than another for the same case', () => {
+  const sig = { solver: '2d', quality: 'high', fps: '60', viewport: [[1280, 720]], level: [0], grid: [[832, 384]], seed: 1, stepsPerS: 60 };
+  const rec = (commit, over = {}) => ({
+    schema: 'ttfp-bench-1', machine: 'm', version: 'web2d', commit, dirty: false, case: { size: 'low' },
+    mode: { fps: '60', quality: 'high', solver: '2d', glyphs: null, seed: '1', intensity: 60, flags: ['no-screen', 'timing'] },
+    app: { recorder: 'web-record-2', fps: 60, work: { signature: { ...sig, ...over } } }, screen: {}, cost: {}, env: { throttled: false }, valid: true, invalidReasons: [],
+  });
+  const rows = summarize([rec('aaaaaaaa'), rec('bbbbbbbb', { grid: [[544, 256]] })]);
+  assert.equal(rows.length, 2);
+  const notes = workNotes(rows);
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /bbbbbbbb.*did other work than.*aaaaaaaa.*grid \[\[832,384\]\] vs \[\[544,256\]\]/);
+  // Steps a second a little apart are the same work; 5 % apart is named.
+  assert.deepEqual(workNotes(summarize([rec('aaaaaaaa'), rec('aaaaaaaa', { stepsPerS: 60.3 })])), []);
+  assert.match(workNotes(summarize([rec('aaaaaaaa'), rec('bbbbbbbb', { stepsPerS: 57 })])).join(), /steps a second range 57 to 60/);
 });
 
 test('tables keep workloads and thermal states apart, and count runs that failed', () => {

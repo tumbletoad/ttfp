@@ -194,7 +194,7 @@ async function runTerminal(o, config, os, { bin }, dir, display) {
     if (!ended) return { error: 'ttfp did not end by itself' };
     if (!existsSync(file)) return { error: 'ttfp wrote no record' };
     const rec = JSON.parse(readFileSync(file, 'utf8'));
-    const app = terminalApp(rec, span.from, span.to);
+    const app = terminalApp(rec, span.from, span.to, { glyphs: o.glyphs, fps: o.fps, seed: o.seed, intensity: o.intensity });
     const tree = descendants(span.before, term.pid);
     const trace = screen ? await screen.stop() : null;
     disown(screen?.pid);
@@ -250,7 +250,10 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
     const trace = screen ? await screen.stop() : null;
     disown(screen?.pid);
     if (span.error) return { span, windows, error: `the page's record failed: ${span.error}` };
-    const app = webApp(span.result, timeOrigin, { viewport: asked, solver: o.version === 'web3d' ? '3d' : '2d', hz: display.refreshHz });
+    const app = webApp(span.result, timeOrigin, {
+      viewport: asked, solver: o.version === 'web3d' ? '3d' : '2d', hz: display.refreshHz,
+      quality: o.quality, fps: o.fps, seed: o.seed, intensity: o.intensity,
+    });
     const tree = descendants(span.before, chrome.pid);
     return {
       span, windows, trace,
@@ -262,7 +265,7 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
       pids: { app: kinds.renderer, host: tree.filter((pid) => !kinds.renderer.includes(pid)), screen: kinds.gpu },
       screenSpan: app.span,
       appSpan: app.span,
-      chrome: presented && app.span ? chromePresents(presented, app.span) : null,
+      chrome: presented && app.span ? chromePresents(presented, app.span, { rate: o.fps === '60' ? 60 : display.refreshHz, hz: display.refreshHz }) : null,
     };
   } finally {
     await chromeTrace?.stop().catch(() => {});
@@ -282,7 +285,13 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
 async function measure(o, os, { root, record } = {}) {
   const power = os.startPower(o.measuredS);
   const load = os.startLoad(o.measuredS);
-  const counters = (procs) => (os.counters ? os.counters(descendants(procs, root)) : { unavailable: 'this adapter reads no instruction counters' });
+  // Each read timed, to check it against the CPU snapshot it stands beside.
+  const counters = (procs) => {
+    if (!os.counters) return { unavailable: 'this adapter reads no instruction counters' };
+    const t0 = Date.now();
+    const c = os.counters(descendants(procs, root));
+    return { ...c, at: (t0 + Date.now()) / 2, readMs: Date.now() - t0 };
+  };
   const before = snapshot(os);
   const countersBefore = counters(before.procs);
   const pending = record?.();
@@ -372,7 +381,7 @@ function screenOf(os, run, expectedFps) {
     ...out,
     frames: {
       count: presents.length, fps: round(presents.length / seconds, 2),
-      expectedFps: round(expected, 2), ...cadence(presents, seen.refreshHz, expected, from, to),
+      expectedFps: round(expected, 2), ...cadence(presents, { rate: expected, quantum: 1000 / seen.refreshHz, from, to }),
       basis: 'one present per drawn frame (validate.mjs)',
     },
     ...(run.chrome && { chrome: run.chrome }),
@@ -478,7 +487,7 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
         harness: cpuPct(before, after, g.harness, seconds),
       } : null,
       ...(run.gpuMs && { gpuMsPerFrame: run.gpuMs }),
-      counters: g ? countersOf(span.counters, g, run.app?.frames) : null,
+      counters: g ? countersOf(span.counters, [span.from, span.to], g, run.app?.frames) : null,
       gpuBusyPct: round(power.gpuBusyPct, 1),
       memMB: g ? {
         app: round(sum(g.app.map((pid) => after.get(pid)?.rssMB ?? 0)), 0),
@@ -515,19 +524,33 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
 
 const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 
-/** The two ends' instruction and cycle reads cut to the app and its host, also per frame. */
-function countersOf([a, b], g, frames) {
+/** How far a counter read may stand from the CPU snapshot at its end of the span. */
+const COUNTER_SKEW_MS = 50;
+
+/**
+ * The two ends' instruction and cycle reads cut to the app and its host, also per frame.
+ * A process counts only when both ends read it and name the same start time; a group with
+ * any process unread, or none, is unavailable with the reason, never a zero.
+ */
+export function countersOf([a, b], [from, to], g, frames) {
   if (a.unavailable || b.unavailable) return { unavailable: a.unavailable ?? b.unavailable };
+  const skewMs = [round(a.at - from, 1), round(b.at - to, 1)];
+  const out = { source: a.source, skewMs, readMs: [a.readMs, b.readMs] };
+  if (skewMs.some((s) => Math.abs(s) > COUNTER_SKEW_MS)) return { ...out, unavailable: `a counter read stood ${Math.max(...skewMs.map(Math.abs))} ms from its CPU snapshot, above ${COUNTER_SKEW_MS}` };
   const group = (pids) => {
-    const d = (k) => sum(pids.map((pid) => (a.byPid[pid] && b.byPid[pid] ? b.byPid[pid][k] - a.byPid[pid][k] : 0)));
-    const read = pids.filter((pid) => a.byPid[pid] && b.byPid[pid]).length;
+    if (!pids.length) return { unavailable: 'no process of this group was identified' };
+    const unread = pids.filter((pid) => !a.byPid[pid] || !b.byPid[pid]);
+    if (unread.length) return { unavailable: `no counter read of pid ${unread.join(', ')} at ${unread.map((pid) => (a.byPid[pid] ? 'the end' : 'the start')).join(', ')}` };
+    const other = pids.filter((pid) => a.byPid[pid].start !== b.byPid[pid].start);
+    if (other.length) return { unavailable: `pid ${other.join(', ')} named another process at the end` };
+    const d = (k) => sum(pids.map((pid) => b.byPid[pid][k] - a.byPid[pid][k]));
     const instructions = d('instructions'), cycles = d('cycles');
     return {
-      instructions, cycles, processes: read,
+      instructions, cycles, processes: pids.length,
       ...(frames && { perFrame: { instructions: Math.round(instructions / frames), cycles: Math.round(cycles / frames) } }),
     };
   };
-  return { source: a.source, app: group(g.app), host: group(g.host) };
+  return { ...out, app: group(g.app), host: group(g.host) };
 }
 function osName() {
   if (process.platform !== 'darwin') return process.platform;

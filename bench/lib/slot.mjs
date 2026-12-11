@@ -11,8 +11,13 @@
 // The lock is released only when the guardian exits, and the guardian exits only after the
 // owner has ended and everything the run launched is confirmed gone and everything it paused
 // is resumed. So killing the owner or the worker cannot hand the slot to a waiter early.
-// Killing the guardian or the slot command itself releases the lock at once; the owner then
-// stops the worker and cleans up within half a second.
+//
+// The chain runs in a session of its own, outside the caller's process group: a lane that
+// cancels its group (Ctrl+C, a SIGTERM or SIGKILL to the group) reaches only the caller,
+// never the lock's holder. The caller passes a signal on to the guardian, which stops the
+// worker through the owner and cleans up; if the caller dies, the guardian sees it and
+// does the same. Killing the guardian or the slot command itself, by pid, still releases
+// the lock at once; the owner then stops the worker and cleans up within half a second.
 //
 // Every process the run tracks is known by its pid and its start time, so a pid the system
 // has reused for another process is never signalled. With `lockFile` in place of `slot` the
@@ -28,6 +33,8 @@ const SELF = fileURLToPath(import.meta.url);
 const OWNER = 'TTFP_BENCH_OWNER';
 const REGISTRY = 'TTFP_BENCH_REGISTRY';
 const PAUSED = 'TTFP_BENCH_PAUSED';
+const CALLER = 'TTFP_BENCH_CALLER';
+const GUARD_FILE = 'TTFP_BENCH_GUARD_FILE';
 const SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 
 let os = null;
@@ -43,10 +50,20 @@ export async function holdSlot(config) {
   }
   const guard = [process.execPath, SELF, 'guard', ...process.execArgv, ...process.argv.slice(1)];
   const [cmd, ...args] = config.slot ? [...config.slot, ...guard] : guard;
-  const child = spawn(cmd, args, { stdio: 'inherit', env: { ...process.env, [OWNER]: '' } });
-  // Ctrl+C reaches the whole group; the chain ends the run and cleans up, so wait for it.
-  for (const sig of SIGNALS) process.on(sig, () => {});
-  process.exit(await exited(child));
+  const guardFile = join(tmpdir(), `ttfp-bench-guard-${process.pid}`);
+  const child = spawn(cmd, args, {
+    stdio: 'inherit', detached: true,
+    env: { ...process.env, [OWNER]: '', [CALLER]: String(process.pid), [GUARD_FILE]: guardFile },
+  });
+  // A cancellation goes to the guardian, which ends the run and cleans up; wait for that.
+  const cancel = () => {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    try { process.kill(Number(readFileSync(guardFile, 'utf8')), 'SIGTERM'); } catch {}
+  };
+  for (const sig of SIGNALS) process.on(sig, cancel);
+  const code = await exited(child);
+  rmSync(guardFile, { force: true });
+  process.exit(code);
 }
 
 /** Notes, right after the spawn, a process the worker launched, so the slot stops it if need be. */
@@ -141,15 +158,26 @@ async function guard(argv) {
   const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-slot-'));
   const file = join(dir, 'registry.jsonl');
   writeFileSync(file, '');
-  for (const sig of SIGNALS) process.on(sig, () => {});
   const owner = spawn(process.execPath, [SELF, 'owner', ...argv], { stdio: 'inherit', env: { ...process.env, [REGISTRY]: file } });
-  // The slot command holds the lock; if it dies the lock is gone, so the run stops.
+  if (process.env[GUARD_FILE]) writeFileSync(process.env[GUARD_FILE], String(process.pid));
+  // A cancellation from the caller, or the caller gone: the owner stops the worker.
+  let cancelled = false;
+  const cancel = () => { if (!cancelled) { cancelled = true; owner.kill('SIGTERM'); } };
+  for (const sig of SIGNALS) process.on(sig, cancel);
+  const caller = Number(process.env[CALLER]);
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+  // The slot command holds the lock; if it dies the lock is gone, so the run stops at once.
   const parent = process.ppid;
-  const watch = setInterval(() => { if (process.ppid !== parent) owner.kill('SIGKILL'); }, 500);
+  const watch = setInterval(() => {
+    if (process.ppid !== parent) owner.kill('SIGKILL');
+    else if (caller && !alive(caller)) cancel();
+  }, 250);
   const code = await exited(owner);
   clearInterval(watch);
   await cleanup(adapter, file);
   rmSync(dir, { recursive: true, force: true });
+  // The caller removes it too, unless it was killed.
+  if (process.env[GUARD_FILE]) rmSync(process.env[GUARD_FILE], { force: true });
   release();
   process.exit(code);
 }
@@ -160,7 +188,9 @@ async function owner(argv) {
   const adapter = await (await import('../adapters/index.mjs')).adapter();
   const config = loadConfig();
   const file = process.env[REGISTRY];
-  for (const sig of SIGNALS) process.on(sig, () => {});
+  let worker = null, stopping = false;
+  // Only the guardian signals the owner: it stops the run.
+  for (const sig of SIGNALS) process.on(sig, () => { stopping = true; worker?.kill('SIGKILL'); });
   // Pause only what is running now, and note each before the signal, with its start time.
   const paused = [];
   const named = [...adapter.processes()].filter(([pid, p]) => config.pause?.includes(p.name) && pid !== process.pid);
@@ -171,7 +201,8 @@ async function owner(argv) {
     note(file, { pausing: pid, start: id.start });
     try { adapter.pause(pid); paused.push({ pid, name: p.name }); } catch {}
   }
-  const worker = spawn(process.execPath, argv, {
+  if (stopping) { await cleanup(adapter, file); process.exit(1); }
+  worker = spawn(process.execPath, argv, {
     stdio: 'inherit',
     env: { ...process.env, [OWNER]: String(process.pid), [PAUSED]: JSON.stringify(paused) },
   });

@@ -4,9 +4,13 @@
 // A cell is what was asked: build, size, settings and workload, so a run that failed counts
 // against the cell it was asked for. Screen numbers come only from the pass with the observer,
 // app and cost numbers only from the pass without it; a missing pass leaves its columns empty.
-// A cell gets a row per recorder schema (a schema-1 GPU sum is never pooled with a schema-2
-// union) and per thermal state where its runs have more than one.
+// A cell gets a row per work its runs recorded (the recorder's schema, so a schema-1 GPU sum
+// is never pooled with a schema-2 union, and `app.work.signature`, the settings that define
+// the work as the app itself recorded them) and per thermal state where its runs have more
+// than one. Cases asked alike whose recorded work differs, across builds or within one, are
+// named in the notes: a build that does less work than another is not compared with it.
 
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -34,11 +38,19 @@ export const COLUMNS = {
   ] },
 };
 
-/** Runs that measured the same thing: machine, version, build, size, settings and workload. */
-export const cellOf = (r) => [r.machine, r.version, (r.commit?.slice(0, 8) ?? 'unbuilt') + (r.dirty ? '+' : ''), r.case.size,
+/** What was asked, on which machine, whatever the build. */
+export const caseOf = (r) => [r.machine, r.version, r.case.size,
   `fps ${r.mode.fps}`, r.mode.quality && `quality ${r.mode.quality}`, r.mode.solver && `solver ${r.mode.solver}`, r.mode.glyphs,
   `seed ${r.mode.seed}`, `intensity ${r.mode.intensity}`, ...r.mode.flags.filter((f) => f !== 'screen' && f !== 'no-screen')]
   .filter(Boolean).join(' ');
+/** Runs that measured the same thing: machine, version, build, size, settings and workload. */
+export const cellOf = (r) => caseOf(r).replace(`${r.machine} ${r.version} `, `${r.machine} ${r.version} ${(r.commit?.slice(0, 8) ?? 'unbuilt') + (r.dirty ? '+' : '')} `);
+/** The work a run recorded: its recorder and its signature, less the steps a second, which vary a little from run to run. */
+export function workOf(r) {
+  const { stepsPerS, ...sig } = r.app?.work?.signature ?? {};
+  return { recorder: r.app?.recorder ?? null, ...sig };
+}
+const hashOf = (work) => createHash('sha1').update(JSON.stringify(work)).digest('hex').slice(0, 8);
 export const passOf = (r) => (r.mode.flags.includes('screen') ? 'screen' : 'cost');
 const get = (r, path) => {
   // Millions of instructions read better than raw counts.
@@ -60,19 +72,24 @@ export function summarize(records) {
   const out = [];
   for (const [cell, rs] of cells) {
     const valid = rs.filter((r) => r.valid);
-    const recorders = [...new Set(valid.map((r) => r.app?.recorder ?? null))];
+    const works = [...new Set(valid.map((r) => hashOf(workOf(r))))];
     const states = [...new Set(valid.map((r) => !!r.env.throttled))].sort();
-    const parts = (recorders.length ? recorders : [null]).flatMap((rec) => (states.length > 1 ? states : [null]).map((hot) => [
-      [recorders.length > 1 && rec, hot !== null && (hot ? 'throttled' : 'nominal')].filter(Boolean).join(', '),
-      (r) => (r.app?.recorder ?? null) === rec && (hot === null || !!r.env.throttled === hot),
+    const parts = (works.length ? works : [null]).flatMap((w) => (states.length > 1 ? states : [null]).map((hot) => [
+      [works.length > 1 && `work ${w}`, hot !== null && (hot ? 'throttled' : 'nominal')].filter(Boolean).join(', '),
+      (r) => (w === null || hashOf(workOf(r)) === w) && (hot === null || !!r.env.throttled === hot),
     ]));
     for (const [i, [label, keep]] of parts.entries()) {
       const mine = valid.filter(keep);
       if (i && !mine.length) continue;
       const invalid = i === 0 ? rs.filter((r) => !r.valid) : [];
       const byPass = { screen: mine.filter((r) => passOf(r) === 'screen'), cost: mine.filter((r) => passOf(r) === 'cost') };
+      const steps = mine.map((r) => r.app?.work?.signature?.stepsPerS).filter((x) => typeof x === 'number');
       out.push({
         cell: label ? `${cell} [${label}]` : cell,
+        case: caseOf(rs[0]),
+        work: mine.length ? hashOf(workOf(mine[0])) : null,
+        signature: mine.length ? workOf(mine[0]) : null,
+        stepsPerS: steps.length ? { min: Math.min(...steps), max: Math.max(...steps) } : null,
         runs: { screen: byPass.screen.length, cost: byPass.cost.length },
         invalid: invalid.length,
         throttled: states.length > 1 ? 0 : mine.filter((r) => r.env.throttled).length,
@@ -87,6 +104,31 @@ export function summarize(records) {
     }
   }
   return out;
+}
+
+/**
+ * Where cases asked alike recorded different work: per case, each other work's differing
+ * settings against the first, and steps a second that spread by more than 1 % in a row.
+ */
+export function workNotes(summary) {
+  const notes = [];
+  const byCase = new Map();
+  for (const s of summary) if (s.work) byCase.set(s.case, [...(byCase.get(s.case) ?? []), s]);
+  for (const [c, rows] of byCase) {
+    const first = rows[0];
+    for (const s of rows.slice(1)) {
+      if (s.work === first.work) continue;
+      const keys = [...new Set([...Object.keys(first.signature), ...Object.keys(s.signature)])];
+      const diff = keys.filter((k) => JSON.stringify(first.signature[k]) !== JSON.stringify(s.signature[k]))
+        .map((k) => `${k} ${JSON.stringify(first.signature[k])} vs ${JSON.stringify(s.signature[k])}`);
+      notes.push(`${c}: ${s.cell} did other work than ${first.cell}: ${diff.join('; ')}`);
+    }
+  }
+  for (const [c, rows] of byCase) {
+    const steps = rows.filter((s) => s.stepsPerS).flatMap((s) => [s.stepsPerS.min, s.stepsPerS.max]);
+    if (steps.length && Math.max(...steps) > Math.min(...steps) * 1.01) notes.push(`${c}: solver steps a second range ${Math.min(...steps)} to ${Math.max(...steps)}, more than 1 % apart`);
+  }
+  return notes;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
@@ -111,8 +153,10 @@ function main() {
     }
   }
   const notes = summary.filter((s) => s.reasons.length || s.throttled || s.screenUnavailable.length);
-  if (notes.length) {
+  const work = workNotes(summary);
+  if (notes.length || work.length) {
     console.log('\n### notes\n');
+    for (const x of work) console.log(`- ${x}`);
     for (const s of notes) {
       if (s.throttled) console.log(`- ${s.cell}: ${s.throttled} valid runs throttled`);
       for (const x of s.screenUnavailable) console.log(`- ${s.cell}: screen unavailable: ${x}`);
