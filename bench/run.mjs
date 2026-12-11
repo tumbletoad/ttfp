@@ -278,7 +278,10 @@ function assemble({ o, config, os, display, idle, commit, dirty, startedAt, run,
       // that showed a new app frame (lib/match.mjs).
       const fresh = run.appTimes && newContent(run.appTimes, seen.times, 1000 / seen.refreshHz);
       if (fresh) seen.times = fresh.times;
-      const intervals = seen.times.slice(1).map((t, i) => t - seen.times[i]);
+      // The gaps from the span's start to the first frame and from the last to its end count
+      // too, so a screen that froze at either edge shows as late frames.
+      const edges = [run.span.from, ...seen.times, run.span.to];
+      const intervals = edges.slice(1).map((t, i) => t - edges[i]);
       const expected = Math.min(run.expectedFps ?? seen.refreshHz, seen.refreshHz);
       screen = {
         source: `${os.name}:xctrace-display`,

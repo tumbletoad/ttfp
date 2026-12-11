@@ -10,12 +10,19 @@
  * new content, those without, and app frames replaced before any screen frame showed them.
  */
 export function newContent(app, shown, vsyncMs) {
-  let best = null;
-  for (let lag = -vsyncMs; lag <= 3 * vsyncMs; lag += 0.25) {
-    const r = groups(app, shown, lag);
-    if (!best || r.single > best.single) best = { ...r, lagMs: lag };
+  const tried = [];
+  for (let lag = -vsyncMs; lag <= 3 * vsyncMs; lag += 0.25) tried.push({ lag, single: groups(app, shown, lag).single });
+  // Many lags pair the frames alike; the middle of the longest run of best lags is the one
+  // farthest from pairing an update with the repeat a vsync after it.
+  const top = Math.max(...tried.map((t) => t.single));
+  let run = [], longest = [];
+  for (const t of tried) {
+    run = t.single === top ? [...run, t.lag] : [];
+    if (run.length > longest.length) longest = run;
   }
-  return { times: best.times, duplicates: best.duplicates, coalesced: best.coalesced, lagMs: Math.round(best.lagMs * 100) / 100 };
+  const lag = longest[longest.length >> 1];
+  const best = groups(app, shown, lag);
+  return { times: best.times, duplicates: best.duplicates, coalesced: best.coalesced, lagMs: Math.round(lag * 100) / 100 };
 }
 
 function groups(app, shown, lag) {
