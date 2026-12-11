@@ -252,22 +252,22 @@ export function startScreen({ dir, seconds }) {
   // recording into the user's temporary folder and leaves it there, found through this
   // recording's own processes. It also writes the GPU data, 12 files of 1.3 to 2.2 GB in all,
   // which it removes only if it ends on its own; no process holds them open, so they are this
-  // recording's if their address is the one new address of its first seconds. Other agents'
-  // Instruments write to the same folder: with two new addresses, neither is taken.
+  // recording's if their address is the one new address of its first 10 s, listed once at
+  // the end of that window. Other agents' Instruments write to the same folder: with two new
+  // addresses, neither is taken.
   const scratch = (async () => {
-    let ktrace = null, gpu = null;
-    // Found in 1 to 2 s; a lookup that has not found both by 10 s gives up.
-    for (const until = Date.now() + 10_000; !ended && Date.now() < until && !(ktrace && gpu);) {
-      ktrace ??= (await openFiles(child.pid, (p) => /\/instruments[^/]*\.ktrace$/.test(p)).catch(() => []))[0] ?? null;
+    const until = Date.now() + 10_000;
+    let ktrace = null;
+    while (!ktrace && !ended && Date.now() < until) {
+      ktrace = (await openFiles(child.pid, (p) => /\/instruments[^/]*\.ktrace$/.test(p)).catch(() => []))[0] ?? null;
       if (ktrace) ownDir(ktrace);
-      const fresh = [...gpuScratch().keys()].filter((a) => !gpuBefore.has(a));
-      if (fresh.length > 1) gpu = 'ambiguous';
-      else if (fresh.length === 1 && !gpu) gpu = fresh[0];
-      if (!(ktrace && gpu)) await new Promise((r) => setTimeout(r, 250));
+      else await new Promise((r) => setTimeout(r, 250));
     }
-    const mine = gpu && gpu !== 'ambiguous' ? gpu : null;
-    for (const path of mine ? gpuScratch().get(mine) ?? [] : []) ownDir(path);
-    return { ktrace, gpu: mine };
+    if (!ended) await new Promise((r) => setTimeout(r, Math.max(0, until - Date.now())));
+    const fresh = [...gpuScratch()].filter(([a]) => !gpuBefore.has(a));
+    const gpu = fresh.length === 1 ? fresh[0][0] : null;
+    for (const path of gpu ? fresh[0][1] : []) ownDir(path);
+    return { ktrace, gpu };
   })();
   return {
     pid: child.pid,
