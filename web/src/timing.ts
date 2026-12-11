@@ -50,6 +50,17 @@ interface Open {
   render: boolean;
 }
 
+/** A stage `profile` cannot time on its own, the pass its time is part of, and why. */
+export interface Unavailable {
+  name: string;
+  within: string;
+  reason: string;
+}
+
+const NONE: readonly Stretch[] = [];
+
+const WHOLE_RENDER = 'a render pass is not split: ending it and loading its target again changes its cost on a tiled GPU, and this browser cannot write timestamps inside a pass';
+
 export interface Report {
   /** Mean milliseconds per frame for each label, over the last report window. */
   passes: Record<string, number>;
@@ -62,9 +73,9 @@ export interface Report {
 }
 
 /**
- * A frame's times as read: its tag, its GPU ms, and each stretch with its ms. Times that
- * were not taken are NaN: past the frame's queries, a busy readback ring, or a reading
- * out of bounds.
+ * A frame's times as read, for a frame a record asked for: its tag, its GPU ms, and each
+ * stretch with its ms. Times that were not taken are NaN: past the frame's queries, a
+ * busy readback ring, or a reading out of bounds. `ms` sums the stretches that were.
  */
 export type FrameTimes = (tag: number, ms: number, stretches: readonly Stretch[], each: number[]) => void;
 
@@ -75,6 +86,10 @@ export class Timing {
   private readonly reads: GPUBuffer[] = [];
   private readonly busy: boolean[] = [];
   private used = 0;
+  /** Without `method`: each pass's label, two queries each, as the page has always timed. */
+  private current: string[] = [];
+  private readonly labels: string[][] = [];
+  /** With `method`: the stretches between the frame's timestamps. */
   private spans: Span[] = [];
   private open: Open | undefined;
   private ring = 0;
@@ -84,12 +99,15 @@ export class Timing {
   private readonly writes: GPUComputePassTimestampWrites[] = [];
   private readonly reading = new Set<Promise<void>>();
   private gcd = 0n;
-  /** Called with each frame's times as they are read, and with NaN for a frame not read. */
+  private readonly wholes = new Map<string, Stretch>();
+  /** With `method`: the stages it could not time, by name. */
+  readonly unavailable = new Map<string, Unavailable>();
+  /** Called with the times of each frame a record asked for, and with NaN for one not read. */
   onFrame: FrameTimes | undefined;
 
   /** `method` times the stages inside the passes too, with queries and readbacks to match. */
   constructor(device: GPUDevice, readonly method?: Method) {
-    // Up to 3 steps of 27 stages and a frame's 7, 2 queries each, with room to spare.
+    // Up to 3 steps of about 35 stages, a frame's 8 and a few passes for changes, 2 queries each.
     this.count = method ? 1024 : 64;
     const ring = method ? 8 : 4;
     this.set = device.createQuerySet({ type: 'timestamp', count: this.count });
@@ -97,6 +115,7 @@ export class Timing {
     for (let i = 0; i < ring; i++) {
       this.reads.push(device.createBuffer({ size: 8 * this.count, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }));
       this.busy.push(false);
+      this.labels.push([]);
     }
     for (let i = 0; i < this.count / 2; i++) {
       this.writes.push({ querySet: this.set, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 });
@@ -114,6 +133,13 @@ export class Timing {
   /** The timestamp writes for the next pass, or none once the frame's queries are used. */
   pass(label: string): GPUComputePassTimestampWrites | undefined {
     if (!this.enabled) return undefined;
+    if (!this.method) {
+      if (this.used + 2 > this.count) return undefined;
+      this.current.push(label);
+      const writes = this.writes[this.used / 2];
+      this.used += 2;
+      return writes;
+    }
     if (this.used + 2 > this.count) {
       this.spans.push({ name: label, begin: -1, end: -1, whole: true });
       return undefined;
@@ -134,7 +160,11 @@ export class Timing {
   /** With `method`: where the stage `name` begins in the open pass. See `Passes.stage`. */
   stage<P extends GPUComputePassEncoder | GPURenderPassEncoder>(pass: P, name: string): P {
     const o = this.open;
-    if (!o || o.pass !== pass || (o.render && this.method === 'split')) return pass;
+    if (!o || o.pass !== pass) return pass;
+    if (o.render && this.method === 'split') {
+      if (!this.unavailable.has(name)) this.unavailable.set(name, { name, within: o.span.name, reason: WHOLE_RENDER });
+      return pass;
+    }
     if (!o.staged) {
       o.staged = true;
       o.span.name = name;
@@ -174,25 +204,42 @@ export class Timing {
     return this.gcd === 0n ? null : Number(this.gcd);
   }
 
+  /** The same stretch object for a whole pass each time, so a frame without `profile` makes none. */
+  private whole(name: string): Stretch {
+    let s = this.wholes.get(name);
+    if (!s) {
+      s = { name, whole: true };
+      this.wholes.set(name, s);
+    }
+    return s;
+  }
+
   /** Resolves this frame's timestamps at the end of its last encoder. `tag` comes back with its times. */
   finish(encoder: GPUCommandEncoder, tag = -1): (() => void) | undefined {
     const n = this.used;
-    const spans = this.spans;
     this.used = 0;
-    this.spans = [];
-    this.open = undefined;
-    if (spans.length === 0) return undefined;
+    const labels = this.current;
+    const spans = this.spans;
+    if (this.method) {
+      this.spans = [];
+      this.open = undefined;
+    } else {
+      this.current = [];
+    }
     // Only a frame a record asked for gets its passes' times one by one and a wait at the
     // record's end, so the page costs what it did when nobody records.
     const tagged = tag >= 0 && this.onFrame !== undefined;
+    const stretches: readonly Stretch[] = this.method ? spans : tagged ? labels.map((l) => this.whole(l)) : NONE;
+    if (n === 0 && stretches.length === 0) return undefined;
     const slot = this.ring;
     if (n === 0 || this.busy[slot]) {
-      if (tagged) this.onFrame?.(tag, NaN, spans, spans.map(() => NaN));
+      if (tagged) this.onFrame?.(tag, NaN, stretches, stretches.map(() => NaN));
       return undefined;
     }
     this.ring = (this.ring + 1) % this.reads.length;
     encoder.resolveQuerySet(this.set, 0, n, this.resolve, 0);
     encoder.copyBufferToBuffer(this.resolve, 0, this.reads[slot], 0, 8 * n);
+    this.labels[slot] = labels;
     this.busy[slot] = true;
     return () => {
       const buf = this.reads[slot];
@@ -201,14 +248,17 @@ export class Timing {
         let total = 0;
         let valid = 0;
         const each: number[] | undefined = tagged ? [] : undefined;
-        for (const s of spans) {
-          let ms = s.begin < 0 ? NaN : Number(t[s.end] - t[s.begin]) / 1e6;
+        const count = this.method ? spans.length : n / 2;
+        for (let i = 0; i < count; i++) {
+          const s = this.method ? spans[i] : undefined;
+          let ms = s ? (s.begin < 0 ? NaN : Number(t[s.end] - t[s.begin]) / 1e6) : Number(t[2 * i + 1] - t[2 * i]) / 1e6;
           if (ms < 0 || ms > 1000) ms = NaN;
           each?.push(ms);
           if (Number.isNaN(ms)) continue;
           total += ms;
           valid++;
-          this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + ms);
+          const l = s ? s.name : this.labels[slot][i];
+          this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
         }
         if (tagged && this.gcd !== 1n) {
           for (let i = 0; i < n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
@@ -220,10 +270,10 @@ export class Timing {
           this.frames.push(total);
           this.framesInWindow++;
         }
-        if (each) this.onFrame?.(tag, valid > 0 ? total : NaN, spans, each);
+        if (each) this.onFrame?.(tag, valid > 0 ? total : NaN, stretches, each);
       }, () => {
         this.busy[slot] = false;
-        if (tagged) this.onFrame?.(tag, NaN, spans, spans.map(() => NaN));
+        if (tagged) this.onFrame?.(tag, NaN, stretches, stretches.map(() => NaN));
       });
       if (tagged) {
         this.reading.add(read);

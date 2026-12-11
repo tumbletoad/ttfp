@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Cap } from '../src/pace';
+import { CpuSpans } from '../src/profile';
 import { type Page, type RecordState, type Recording, Recorder } from '../src/record';
 import type { Timing } from '../src/timing';
 
@@ -12,14 +13,19 @@ const state: RecordState = {
 };
 
 /** A page whose timing hands each frame's GPU time back as the real one does, a few frames late. */
-function page(now: RecordState = state, method?: Timing['method']): { page: Page; timing: { onFrame: Timing['onFrame']; drain(): Promise<void>; quantumNs: number } } {
-  const timing = { onFrame: undefined as Timing['onFrame'], drain: async () => {}, quantumNs: 100000, method, queries: { count: 1024, ring: 8 } };
+function page(
+  now: RecordState = state,
+  method?: Timing['method'],
+  cpu?: CpuSpans,
+): { page: Page; timing: { onFrame: Timing['onFrame']; drain(): Promise<void>; quantumNs: number } } {
+  const timing = { onFrame: undefined as Timing['onFrame'], drain: async () => {}, quantumNs: 100000, method, queries: { count: 1024, ring: 8 }, unavailable: new Map() };
   return {
     timing,
     page: {
       state: () => ({ ...now }),
       fire: () => ({ seed: 1, key: [1, 0], params: { intensity: 0.6, spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5 }, substeps: 2, age: 0 }),
       timing: timing as unknown as Timing,
+      cpu,
       adapter: {},
       version: 'test',
       dev: false,
@@ -66,35 +72,45 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
   assert.equal(timing.onFrame, undefined);
 });
 
-test('a profiled record counts, for each stage, the runs it timed and the runs it skipped', async () => {
+test('a profiled record counts, for each stage, its complete, partial and skipped frames', async () => {
   const { page: p, timing } = page(state, 'split');
   let result: Recording | undefined;
   const rec = new Recorder(p, 1, (r) => (result = r));
+  // Three steps a frame: the pressure stage runs three times, tone once.
   const stretches = [
-    { name: 'front/1/transport', whole: false },
+    { name: 'front/1/pressure', whole: false },
+    { name: 'front/1/pressure', whole: false },
     { name: 'front/1/pressure', whole: false },
     { name: 'tone', whole: true },
   ];
   for (let k = 0; rec.open; k++) {
     const i = rec.frame(5000 + (k * 1000) / 60, true);
     if (i < 0) break;
-    rec.drew(i, 1, 0.2);
-    // Frame 3's readback found the ring busy; frame 5 ran out of queries for its last stage.
-    if (k === 3) timing.onFrame?.(i, NaN, stretches, [NaN, NaN, NaN]);
-    else if (k === 5) timing.onFrame?.(i, 2, stretches, [1, NaN, 1]);
-    else timing.onFrame?.(i, 6, stretches, [1, 4, 1]);
+    rec.drew(i, 3, 0.2);
+    // Frame 3's readback found the ring busy; frame 5 missed one reading of three.
+    if (k === 3) timing.onFrame?.(i, NaN, stretches, [NaN, NaN, NaN, NaN]);
+    else if (k === 5) timing.onFrame?.(i, 9, stretches, [4, NaN, 4, 1]);
+    else timing.onFrame?.(i, 13, stretches, [4, 4, 4, 1]);
   }
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
   const n = r.frames.length;
-  assert.equal(r.gpu.framesTimed, n - 1);
+  assert.equal(r.gpu.framesTimed, n - 2);
+  assert.equal(r.gpu.framesPartial, 1);
   assert.equal(r.gpu.framesUntimed, 1);
+  assert.equal(r.frames[5].gpuMs, null, 'a partial frame has no frame time');
+  assert.equal(r.frames[3].gpuMs, null);
+  assert.ok(r.frames.filter((f) => f.gpuMs !== null).every((f) => f.gpuMs === 13));
   const by = Object.fromEntries(r.gpu.stages.map((s) => [s.name, s]));
-  assert.deepEqual(Object.keys(by), ['front/1/transport', 'front/1/pressure', 'tone']);
-  assert.deepEqual([by['front/1/transport'].method, by['front/1/transport'].runs, by['front/1/transport'].skipped], ['split', n - 1, 1]);
-  assert.deepEqual([by['front/1/pressure'].method, by['front/1/pressure'].runs, by['front/1/pressure'].skipped], ['split', n - 2, 2]);
-  assert.deepEqual([by.tone.method, by.tone.runs, by.tone.skipped], ['pass', n - 1, 1]);
-  assert.equal(by['front/1/pressure'].meanMs, 4);
+  assert.deepEqual(Object.keys(by), ['front/1/pressure', 'tone']);
+  assert.deepEqual(by['front/1/pressure'].frames, { complete: n - 2, partial: 1, skipped: 1 });
+  assert.equal(by['front/1/pressure'].runs, 3 * (n - 2));
+  assert.equal(by['front/1/pressure'].method, 'split');
+  assert.deepEqual(by.tone.frames, { complete: n - 1, partial: 0, skipped: 1 });
+  assert.equal(by.tone.method, 'pass');
+  // The partial frame is out of the means and the step groups.
+  assert.deepEqual(r.gpu.passes, { 'front/1/pressure': 12, tone: 1 });
+  assert.deepEqual(r.gpu.bySteps, [{ steps: 3, frames: n - 2, ms: { 'front/1/pressure': 12 * (n - 2), tone: n - 2 } }]);
 });
 
 test('each change names the first frame that runs with it', async () => {
@@ -140,4 +156,52 @@ test('a device lost before the first frame is in the record', async () => {
   assert.deepEqual(r.frames, []);
   assert.deepEqual(r.errors, ['device lost: unknown']);
   assert.deepEqual(r.events, [{ t: 0, frame: 0, kind: 'error', message: 'device lost: unknown' }]);
+});
+
+test('the CPU stages count only inside the record, and freeze when it closes', async () => {
+  const spans = new CpuSpans();
+  const { page: p, timing } = page(state, 'split', spans);
+  spans.open('pipelines');
+  spans.close();
+  spans.started();
+  // Between the start and the record: not counted.
+  spans.open('frame');
+  spans.close();
+  let result: Recording | undefined;
+  const rec = new Recorder(p, 1, (r) => (result = r));
+  // The next frame draws while the readbacks drain: not counted either.
+  timing.drain = async () => {
+    spans.open('frame');
+    spans.close();
+  };
+  rec.frame(1000, true);
+  spans.open('frame');
+  spans.open('advance');
+  spans.close();
+  spans.close();
+  rec.drew(0, 1, 0.1);
+  await rec.close();
+  const r = result as Recording;
+  const cpu = Object.fromEntries((r.profile?.cpu ?? []).map((s) => [s.name, s]));
+  assert.equal(cpu.frame.runs, 1);
+  assert.deepEqual(cpu.advance.parents, ['frame']);
+  assert.deepEqual(r.profile?.startup.map((s) => s.name), ['pipelines']);
+});
+
+test('without timestamp queries a profiled record still has its CPU stages', async () => {
+  const spans = new CpuSpans();
+  spans.started();
+  const p: Page = { ...page(state, undefined, spans).page, timing: undefined };
+  let result: Recording | undefined;
+  const rec = new Recorder(p, 1, (r) => (result = r));
+  rec.frame(1000, true);
+  spans.open('frame');
+  spans.close();
+  rec.drew(0, 1, 0.1);
+  await rec.close();
+  const r = result as Recording;
+  assert.equal(r.gpu.available, false);
+  assert.equal(r.profile?.method, null);
+  assert.equal(r.profile?.gpuUnavailable, 'this device has no timestamp queries');
+  assert.equal(r.profile?.cpu[0].name, 'frame');
 });

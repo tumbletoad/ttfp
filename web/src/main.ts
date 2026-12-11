@@ -259,6 +259,12 @@ async function start(): Promise<void> {
   cpu?.open('pipelines/render');
   const renderer = new Renderer(device, format, (s) => fire.sceneBuffer(s));
   cpu?.close();
+  // With `profile`, the GPU work of a change (a new size, spread, grid or chimney) is timed too.
+  if (staged) {
+    const event = (name: string): GPUComputePassTimestampWrites | undefined => staged.pass(`event/${name}`);
+    kernels.timeEvent = event;
+    renderer.timeEvent = event;
+  }
   renderer.resize(w, h);
   let fire!: Fire;
   const light = (): void => {
@@ -608,17 +614,27 @@ async function start(): Promise<void> {
   const draw = (target?: GPUTextureView, tag = -1): void => {
     // At a display as fast as the solver each frame shows its own step. Faster displays
     // blend toward the next.
+    cpu?.open('draw/view');
     renderer.update(fire.alpha, fire.fading, fire.reach());
     if (fire.fading === undefined) renderer.faded();
+    cpu?.close();
+    cpu?.open('draw/encode');
     const encoder = device.createCommandEncoder();
     renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
+    cpu?.close();
+    cpu?.open('draw/resolve');
     const read = timing?.finish(encoder, tag);
+    cpu?.close();
+    cpu?.open('draw/submit');
     device.queue.submit([encoder.finish()]);
+    cpu?.close();
+    cpu?.open('draw/readback');
     read?.();
+    cpu?.close();
   };
 
   // What the CPU did before this is the page's start.
-  cpu?.reset();
+  cpu?.started();
   requestAnimationFrame(frame);
 
   const state = (): RecordState => {
@@ -638,6 +654,7 @@ async function start(): Promise<void> {
       age: fire.age,
     }),
     timing,
+    cpu,
     adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, description: adapter.info.description } : {},
     version: __VERSION__,
     dev: __DEV__,

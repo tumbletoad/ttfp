@@ -98,6 +98,8 @@ export class Renderer {
   private streakGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
   private sceneBuf!: GPUBuffer;
+  /** With `profile`: the timestamp writes for a pass of a change's work, by its name. */
+  timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
   private aux!: GPUTexture;
   private auxLevels: GPUTexture[] = [];
   private auxGroups: GPUBindGroup[] = [];
@@ -352,6 +354,7 @@ export class Renderer {
     const encoder = d.createCommandEncoder();
     const pass = encoder.beginRenderPass({
       colorAttachments: this.surfaces.map((t) => ({ view: t.createView(), loadOp: 'clear' as const, storeOp: 'store' as const })),
+      ...(this.timeEvent ? { timestampWrites: this.timeEvent('surfaces') } : {}),
     });
     pass.setPipeline(this.pipes.surfaces);
     pass.setBindGroup(0, d.createBindGroup({ layout: this.pipes.surfaces.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.sceneBuf } }] }));
@@ -506,14 +509,15 @@ export class Renderer {
     groups: GPUBindGroup[],
     levels: GPUTexture[],
     blurs: Blur[],
-    blurStage?: [Passes, string],
+    passes?: Passes,
+    blurStage?: string,
   ): GPUComputePassEncoder {
     groups.forEach((group, l) => {
       pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : this.pipes.halve);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(levels[l].width / 8), Math.ceil(levels[l].height / 8));
     });
-    if (blurStage) pass = blurStage[0].stage(pass, blurStage[1]);
+    if (passes && blurStage) pass = passes.stage(pass, blurStage);
     pass.setPipeline(this.pipes.blur);
     for (const b of blurs) {
       for (const group of b.groups) {
@@ -544,7 +548,7 @@ export class Renderer {
     rp.end();
     pass = passes.compute(encoder, 'bloom');
     pass = passes.stage(pass, 'bloom/halve');
-    pass = this.runPyramid(pass, this.bloomGroups, this.bloom, this.glows, [passes, 'bloom/glow']);
+    pass = this.runPyramid(pass, this.bloomGroups, this.bloom, this.glows, passes, 'bloom/glow');
     pass = passes.stage(pass, 'bloom/adapt');
     pass.setPipeline(this.pipes.adapt);
     pass.setBindGroup(0, this.adaptGroup);

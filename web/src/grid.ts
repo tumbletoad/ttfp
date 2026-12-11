@@ -70,6 +70,8 @@ export class Kernels {
   private readonly pipes = new Map<string, GPUComputePipeline>();
   readonly dummyUniform: GPUBuffer;
   readonly dummyStorage: GPUBuffer;
+  /** With `profile`: the timestamp writes for a pass of a change's work, by its name. */
+  timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
 
   constructor(readonly device: GPUDevice) {
     const uniform = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.COMPUTE, buffer: { type: 'uniform' } });
@@ -233,7 +235,7 @@ export class Grid {
   readonly eddyTop: number;
   bytes = 0;
   /** The names `profile` times each substep's kernel groups under. */
-  private readonly stages: Record<'transport' | 'diffuse' | 'forces' | 'pressure' | 'neck', string>[];
+  private readonly stages: Record<'moving' | 'rim' | 'advect' | 'diffuse' | 'forces' | 'pressure' | 'neck', string>[];
 
   constructor(readonly k: Kernels, o: GridOptions) {
     const { nx, ny, batch, h, front } = o;
@@ -275,7 +277,7 @@ export class Grid {
     this.eddyTop = front ? Math.min(Math.ceil(EDDY_REACH * ny), ny + 1) : 0;
     this.stages = Array.from({ length: this.substeps }, (_, s) => {
       const at = front ? `front/${s + 1}/` : 'sides/';
-      return { transport: `${at}transport`, diffuse: `${at}diffuse`, forces: `${at}forces`, pressure: `${at}pressure`, neck: `${at}neck` };
+      return { moving: `${at}moving`, rim: `${at}rim`, advect: `${at}advect`, diffuse: `${at}diffuse`, forces: `${at}forces`, pressure: `${at}pressure`, neck: `${at}neck` };
     });
     const leak = front ? (Math.PI * h / DEPTH) ** 2 : 0;
     const values: Partial<Record<GridField, number>> = {
@@ -452,9 +454,13 @@ export class Grid {
   private substep(pass: GPUComputePassEncoder, g2: GPUBindGroup, passes: Passes, stages: Grid['stages'][number]): GPUComputePassEncoder {
     const { nx, ny, batch } = this;
     const lv0 = this.levels[0];
-    pass = passes.stage(pass, stages.transport);
+    pass = passes.stage(pass, stages.moving);
     this.run(pass, 'moving', lv0, g2, Math.ceil(Math.max(this.uf, this.vf) / 256), batch);
-    if (this.front) this.cellsDispatch(pass, 'rim', g2);
+    if (this.front) {
+      pass = passes.stage(pass, stages.rim);
+      this.cellsDispatch(pass, 'rim', g2);
+    }
+    pass = passes.stage(pass, stages.advect);
     this.cellsDispatch(pass, 'advect_u', g2, 1, 0);
     this.cellsDispatch(pass, 'advect_v', g2, 0, 1);
     this.cellsDispatch(pass, 'advect_c', g2);

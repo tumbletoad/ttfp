@@ -172,7 +172,7 @@ export class Fire {
 
   /** The side views' pressure weights, built once: their faces never change. */
   private weighSides(): void {
-    this.submit((pass) => this.sides.weights(pass, this.g2.none));
+    this.submit('side-weights', (pass) => this.sides.weights(pass, this.g2.none));
   }
 
   /** Lets go of the fire's buffers once the GPU is done with them. */
@@ -248,9 +248,10 @@ export class Fire {
     return first + (full - first) * caught(this.age);
   }
 
-  private submit(work: (pass: GPUComputePassEncoder) => void): void {
+  /** A change's work, in a pass of its own: `name` names it to the profile. */
+  private submit(name: string, work: (pass: GPUComputePassEncoder) => void): void {
     const encoder = this.k.device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
+    const pass = encoder.beginComputePass(this.k.timeEvent ? { label: name, timestampWrites: this.k.timeEvent(name) } : undefined);
     work(pass);
     pass.end();
     this.k.device.queue.submit([encoder.finish()]);
@@ -270,7 +271,7 @@ export class Fire {
     const f = this.front;
     const g = this.sceneGroup(scene);
     const sealFrom = f.lay[2];
-    this.submit((pass) => {
+    this.submit('ground', (pass) => {
       f.fire(pass, 'ground', g, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
       if (mode & 1) {
         f.fire(pass, 'seal_init', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8));
@@ -287,7 +288,7 @@ export class Fire {
   private setSolid(): void {
     const f = this.front;
     this.lay(0);
-    this.submit((pass) => {
+    this.submit('solid', (pass) => {
       f.fire(pass, 'apply_solid', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
       f.fire(pass, 'close_walls', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
     });
@@ -298,7 +299,7 @@ export class Fire {
   private draw(chimney: number): void {
     const f = this.front;
     this.lay(0, chimney);
-    this.submit((pass) => {
+    this.submit('draft-solve', (pass) => {
       f.fire(pass, 'inflow_sum', this.g2.none, 1);
       f.fire(pass, 'draft_setup', this.g2.none, Math.ceil((f.nx + 1) / 8), Math.ceil((f.ny + 1) / 8));
       f.weights(pass, this.g2.none, true);
@@ -309,7 +310,7 @@ export class Fire {
   private openTop(chimney: number): void {
     const f = this.front;
     this.lay(0, chimney);
-    this.submit((pass) => {
+    this.submit('open-top', (pass) => {
       f.fire(pass, 'open_top', this.g2.none, Math.ceil(f.nx / 64));
       f.weights(pass, this.g2.none);
     });
@@ -322,7 +323,7 @@ export class Fire {
     this.chimney = chimney;
     if (!atOnce) {
       this.writeStep(0);
-      this.submit((pass) => this.front.fire(pass, 'draft_snapshot', this.g2.none, Math.ceil(Math.max(this.front.uf, this.front.vf) / 256)));
+      this.submit('draft-snapshot', (pass) => this.front.fire(pass, 'draft_snapshot', this.g2.none, Math.ceil(Math.max(this.front.uf, this.front.vf) / 256)));
     }
     this.draw(chimney);
     if (atOnce) {
@@ -343,12 +344,12 @@ export class Fire {
     const f = this.front;
     if (gently) {
       this.writeStep(0);
-      this.submit((pass) => f.fire(pass, 'snapshot_fuel', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
+      this.submit('fuel-snapshot', (pass) => f.fire(pass, 'snapshot_fuel', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
     }
     this.handover = gently ? 0 : 1;
     this.ground(this.scene, 1);
     if (gently) {
-      this.submit((pass) => f.fire(pass, 'mark_laying', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
+      this.submit('mark-laying', (pass) => f.fire(pass, 'mark_laying', this.g2.none, Math.ceil(f.nx / 8), Math.ceil(f.ny / 8)));
       this.laidFor = 0;
       this.unlaid = true;
     } else {
@@ -415,7 +416,7 @@ export class Fire {
     const old = this.front;
     const next = new Grid(this.k, { nx, ny, batch: 1, h: VIEW_HEIGHT / ny, front: true, substeps: SUBSTEPS });
     const g2 = this.k.group2(old.gridUniform, old.buffer, this.dummy2);
-    this.submit((pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
+    this.submit('resample', (pass) => next.fire(pass, 'resample', g2, Math.ceil((nx + 1) / 8), Math.ceil((ny + 1) / 8)));
     this.front = next;
     this.g2 = this.groups();
     this.onGrid(next);

@@ -30,7 +30,8 @@ export class CpuSpans {
   private readonly stats = new Map<string, Stats>();
   /** Spans closed before the first frame, as `name`, ms and the span it ran in, and when the first frame's GPU work was done. */
   readonly startup: { name: string; ms: number; parent: string | null }[] = [];
-  private started = false;
+  /** Before the first frame, spans go to `startup`; after it, to the stats only while a record runs. */
+  private phase: 'startup' | 'idle' | 'recording' = 'startup';
 
   open(name: string): void {
     this.stack.push({ name, t: performance.now(), child: 0 });
@@ -42,10 +43,11 @@ export class CpuSpans {
     const ms = performance.now() - s.t;
     const parent = this.stack[this.stack.length - 1];
     if (parent) parent.child += ms;
-    if (!this.started) {
+    if (this.phase === 'startup') {
       this.startup.push({ name: s.name, ms, parent: parent?.name ?? null });
       return;
     }
+    if (this.phase === 'idle') return;
     let st = this.stats.get(s.name);
     if (!st) {
       st = { ms: [], child: 0, over: 0, parents: new Set() };
@@ -57,13 +59,26 @@ export class CpuSpans {
     st.parents.add(parent?.name ?? null);
   }
 
-  /** Starts counting afresh: at the first frame, and at a record's. */
-  reset(): void {
-    this.started = true;
+  /** The page's start is over: spans from now on count only inside a record. */
+  started(): void {
+    if (this.phase === 'startup') this.phase = 'idle';
+  }
+
+  /** A record's first frame: counts afresh. */
+  begin(): void {
+    this.phase = 'recording';
     this.stats.clear();
   }
 
-  summary(): CpuStage[] {
+  /** A record's end: the stages as they stand, and no more counting until the next. */
+  end(): CpuStage[] {
+    const stages = this.summary();
+    this.phase = 'idle';
+    this.stats.clear();
+    return stages;
+  }
+
+  private summary(): CpuStage[] {
     return [...this.stats].map(([name, st]) => ({ name, parents: [...st.parents], runs: st.ms.length, childMs: st.child, over: st.over, ...spread(st.ms) }));
   }
 }
