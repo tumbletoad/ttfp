@@ -30,7 +30,8 @@ const sources = Object.fromEntries(
 
 const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<p>check</p>')).listen(0, '127.0.0.1');
 await new Promise((r) => server.on('listening', r));
-const { executablePath, args } = chrome();
+const asked = process.argv.indexOf('--chrome');
+const { executablePath, args } = chrome(asked > 0 ? process.argv[asked + 1] : undefined);
 const browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu'] });
 try {
   const page = await browser.newPage();

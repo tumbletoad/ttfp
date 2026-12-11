@@ -79,7 +79,7 @@ node tools/sheet.mjs --out sheet.png a.png b.png ...   # contact sheet of frames
 node tools/crop.mjs in.png out.png X Y W H              # 1:1 crop
 ```
 
-`--chrome PATH` or `CHROME` picks the browser; `tools/chrome.mjs` holds where Chrome usually is and the flags a system needs to give WebGPU its GPU (on Linux, Vulkan). `local-frames/` is not tracked.
+`--chrome PATH` picks the browser, else `CHROME`, else Chrome where it usually is, and on Windows Edge after it, the same order for every tool; `tools/chrome.mjs` holds those places and the flags a system needs to give WebGPU its GPU (on Linux, Vulkan). `local-frames/` is not tracked.
 
 `npm run bench` replaces the page's loop: it draws every frame the browser offers, without the 60 cap or the quality steps. To measure the page as a user gets it, call `await ttfp.record(seconds)` in the page instead. It watches the loop from its next frame and changes nothing in it. It returns one object, shaped as `Recording` in `src/record.ts`: each display frame's time, whether it was drawn or skipped for the cap, its solver steps, its JavaScript milliseconds and its GPU milliseconds (`gpuMs`, below); the frame rate, the quality, the canvas, viewport, grid and side views at the start and end and at every change; each level the governor moved to; the fire's seed and knobs; with each change the index of the first frame that runs with it; how coarse the clocks were; errors; and the build. GPU times are there when the page times its passes: under Auto, with `budget`, with `timing`, or with the meter on. Chrome rounds them, to 2^16 ns in Chrome 159, unless it runs with `--enable-webgpu-developer-features`; `gpu.quantumNs` says how coarse they were.
 
