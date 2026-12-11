@@ -7,14 +7,19 @@
  */
 export async function exitBy(child, at, what, kill = () => child.kill('SIGKILL')) {
   const exited = new Promise((r) => (child.exitCode !== null || child.signalCode !== null ? r() : child.once('exit', () => r())));
-  const late = (ms) => new Promise((r) => setTimeout(() => r('late'), Math.max(0, ms)));
-  if (await Promise.race([exited, late(at - Date.now())]) !== 'late') return child.exitCode;
+  // Each wait clears its timer, which would otherwise hold a process that ends without process.exit.
+  const within = async (ms) => {
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(() => r('late'), Math.max(0, ms)); });
+    try { return (await Promise.race([exited, late])) !== 'late'; } finally { clearTimeout(timer); }
+  };
+  if (await within(at - Date.now())) return child.exitCode;
   child.kill('SIGINT');
   let how = 'interrupted';
-  if (await Promise.race([exited, late(5000)]) === 'late') {
+  if (!(await within(5000))) {
     how = 'killed';
     kill();
-    await Promise.race([exited, late(2000)]);
+    await within(2000);
   }
   throw new Error(`${what} had not ended by its deadline, so it was ${how}`);
 }

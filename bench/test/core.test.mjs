@@ -752,7 +752,7 @@ test('no run starts with less free space than the floor', () => {
 });
 
 test('a recorder that never exits is ended at its deadline, and the wait fails', async () => {
-  const child = spawn(process.execPath, ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
+  const child = spawn(process.execPath, ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore', windowsHide: true });
   await assert.rejects(exitBy(child, Date.now() + 200, 'the recorder'), /the recorder had not ended by its deadline, so it was (interrupted|killed)/);
   assert.ok(child.exitCode !== null || child.signalCode !== null, 'the recorder is gone');
 });
