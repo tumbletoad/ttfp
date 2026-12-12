@@ -1,6 +1,7 @@
 // GPU time per pass from timestamp queries, where the device has them. Each frame
-// writes its passes' timestamps, resolves them once, and reads them back a few frames
-// later, so nothing waits on the GPU. With `profile` it also times the stages inside
+// writes its passes' timestamps, resolves them in a command buffer of their own just
+// before the next frame's first pass, and reads them back a few frames later, so
+// nothing waits on the GPU. With `profile` it also times the stages inside
 // each pass: by timestamps written between them where the browser allows it, else by
 // giving each stage a pass of its own.
 
@@ -152,6 +153,8 @@ export class Timing {
   private readonly reads: GPUBuffer[] = [];
   private readonly busy: boolean[] = [];
   private used = 0;
+  /** The tag of the frame that ended, until its timestamps are resolved. */
+  private ended: number | undefined;
   /** Without `method`: each pass's label, two queries each, as the page has always timed. */
   private current: string[] = [];
   private readonly labels: string[][] = [];
@@ -176,7 +179,7 @@ export class Timing {
   onFrame: FrameTimes | undefined;
 
   /** `method` times the stages inside the passes too, with queries and readbacks to match. */
-  constructor(device: GPUDevice, readonly method?: Method) {
+  constructor(private readonly device: GPUDevice, readonly method?: Method) {
     // Allow for three solver steps, a draw and any layout changes, two queries per span.
     this.count = method ? 1024 : 64;
     const ring = method ? 8 : 4;
@@ -205,6 +208,7 @@ export class Timing {
 
   /** The timestamp writes for the next pass, or none once the frame's queries are used. */
   pass(label: string): GPUComputePassTimestampWrites | undefined {
+    this.flush();
     if (!this.enabled) return undefined;
     if (!this.method) {
       if (this.used + 2 > this.count) return undefined;
@@ -287,8 +291,20 @@ export class Timing {
     return s;
   }
 
-  /** Resolves this frame's timestamps at the end of its last encoder. `tag` comes back with its times. */
-  finish(encoder: GPUCommandEncoder, tag = -1): (() => void) | undefined {
+  /** Ends this frame's timestamps. `tag` comes back with its times, once `flush` has resolved them. */
+  finish(tag = -1): void {
+    this.ended = tag;
+  }
+
+  /**
+   * Resolves the timestamps of the frame that ended, in a command buffer of its own that is
+   * submitted at once, and reads them: before the next frame's first pass, or where no
+   * frame may follow.
+   */
+  flush(): void {
+    const tag = this.ended;
+    if (tag === undefined) return;
+    this.ended = undefined;
     const n = this.used;
     this.used = 0;
     const labels = this.current;
@@ -303,82 +319,83 @@ export class Timing {
     // record's end, so the page costs what it did when nobody records.
     const tagged = tag >= 0 && this.onFrame !== undefined;
     const stretches: readonly Stretch[] = this.method ? spans : tagged ? labels.map((l) => this.whole(l)) : NONE;
-    if (n === 0 && stretches.length === 0) return undefined;
+    if (n === 0 && stretches.length === 0) return;
     const slot = this.ring;
     if (n === 0 || this.busy[slot]) {
       if (tagged) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
-      return undefined;
+      return;
     }
     this.ring = (this.ring + 1) % this.reads.length;
+    const encoder = this.device.createCommandEncoder();
     encoder.resolveQuerySet(this.set, 0, n, this.resolve, 0);
     encoder.copyBufferToBuffer(this.resolve, 0, this.reads[slot], 0, 8 * n);
+    this.device.queue.submit([encoder.finish()]);
     this.labels[slot] = labels;
     this.busy[slot] = true;
-    return () => {
-      const buf = this.reads[slot];
-      const read = buf.mapAsync(GPUMapMode.READ).then(() => {
-        const t = new BigInt64Array(buf.getMappedRange(0, 8 * n));
-        let total = 0;
-        let valid = 0;
-        const staged = this.method !== undefined;
-        const each: number[] | undefined = tagged || staged ? [] : undefined;
-        const count = staged ? spans.length : n / 2;
-        if (count > this.begin.length) {
-          this.begin = new Float64Array(count);
-          this.end = new Float64Array(count);
-          this.points = new Float64Array(2 * count);
-        }
-        for (let i = 0; i < count; i++) {
-          const s = staged ? spans[i] : undefined;
-          const b = s ? s.begin : 2 * i;
-          // A double holds a stamp to the nanosecond up to 2^53 ns, 104 days, and to a few ns long after.
-          this.begin[i] = b < 0 ? NaN : Number(t[b]);
-          this.end[i] = b < 0 ? NaN : Number(t[s ? s.end : 2 * i + 1]);
-          let ms = (this.end[i] - this.begin[i]) / 1e6;
-          if (ms < 0 || ms > 1000) ms = NaN;
-          each?.push(ms);
-          if (Number.isNaN(ms)) {
-            this.begin[i] = NaN;
-            continue;
-          }
-          total += ms;
-          valid++;
-          if (!staged) {
-            const l = this.labels[slot][i];
-            this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
-          }
-        }
-        const own: number[] | undefined = tagged ? [] : undefined;
-        const union = sweep(this.begin, this.end, count, this.points, own) / 1e6;
-        if (own) for (let i = 0; i < count; i++) own[i] /= 1e6;
-        if (tagged && this.gcd !== 1n) {
-          for (let i = 0; i < n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
-        }
-        buf.unmap();
-        this.busy[slot] = false;
-        // Without `profile` a frame counts with the passes that were read, as it always has;
-        // with it, only when every stretch was, so the meter and the governor see whole frames.
-        const counted = staged ? count > 0 && valid === count : valid > 0;
-        if (staged && counted) spans.forEach((s, i) => this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + (each as number[])[i]));
-        // The frame's GPU time is the union: the time some pass of it ran.
-        if (counted) {
-          this.frames.push(union);
-          this.framesInWindow++;
-        }
-        if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, valid > 0 ? union : NaN, stretches, each as number[], own as number[]);
-      }, () => {
-        this.busy[slot] = false;
-        if (tagged) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
-      });
-      if (tagged) {
-        this.reading.add(read);
-        void read.finally(() => this.reading.delete(read));
+    const buf = this.reads[slot];
+    const read = buf.mapAsync(GPUMapMode.READ).then(() => {
+      const t = new BigInt64Array(buf.getMappedRange(0, 8 * n));
+      let total = 0;
+      let valid = 0;
+      const staged = this.method !== undefined;
+      const each: number[] | undefined = tagged || staged ? [] : undefined;
+      const count = staged ? spans.length : n / 2;
+      if (count > this.begin.length) {
+        this.begin = new Float64Array(count);
+        this.end = new Float64Array(count);
+        this.points = new Float64Array(2 * count);
       }
-    };
+      for (let i = 0; i < count; i++) {
+        const s = staged ? spans[i] : undefined;
+        const b = s ? s.begin : 2 * i;
+        // A double holds a stamp to the nanosecond up to 2^53 ns, 104 days, and to a few ns long after.
+        this.begin[i] = b < 0 ? NaN : Number(t[b]);
+        this.end[i] = b < 0 ? NaN : Number(t[s ? s.end : 2 * i + 1]);
+        let ms = (this.end[i] - this.begin[i]) / 1e6;
+        if (ms < 0 || ms > 1000) ms = NaN;
+        each?.push(ms);
+        if (Number.isNaN(ms)) {
+          this.begin[i] = NaN;
+          continue;
+        }
+        total += ms;
+        valid++;
+        if (!staged) {
+          const l = this.labels[slot][i];
+          this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
+        }
+      }
+      const own: number[] | undefined = tagged ? [] : undefined;
+      const union = sweep(this.begin, this.end, count, this.points, own) / 1e6;
+      if (own) for (let i = 0; i < count; i++) own[i] /= 1e6;
+      if (tagged && this.gcd !== 1n) {
+        for (let i = 0; i < n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
+      }
+      buf.unmap();
+      this.busy[slot] = false;
+      // Without `profile` a frame counts with the passes that were read, as it always has;
+      // with it, only when every stretch was, so the meter and the governor see whole frames.
+      const counted = staged ? count > 0 && valid === count : valid > 0;
+      if (staged && counted) spans.forEach((s, i) => this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + (each as number[])[i]));
+      // The frame's GPU time is the union: the time some pass of it ran.
+      if (counted) {
+        this.frames.push(union);
+        this.framesInWindow++;
+      }
+      if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, valid > 0 ? union : NaN, stretches, each as number[], own as number[]);
+    }, () => {
+      this.busy[slot] = false;
+      if (tagged) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
+    });
+    if (tagged) {
+      this.reading.add(read);
+      void read.finally(() => this.reading.delete(read));
+    }
   }
 
-  /** Waits for the times still being read of every frame a record asked for. */
+  /** Waits for the times of every frame a record asked for: the one that ended, and those still being read. */
   async drain(): Promise<void> {
+    this.flush();
     await Promise.all(this.reading);
   }
 

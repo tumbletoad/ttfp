@@ -542,6 +542,10 @@ async function start(): Promise<void> {
     const i = rec ? rec.frame(now, true) : -1;
     cpu?.open('frame');
     const t0 = performance.now();
+    // The frame before is resolved and read here, where the profile can name that work.
+    cpu?.open('draw/resolve');
+    timing?.flush();
+    cpu?.close();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
     if (now >= resizeAt) {
@@ -588,6 +592,8 @@ async function start(): Promise<void> {
     }
     cpu?.close();
     if (running) requestAnimationFrame(frame);
+    // The loop's last frame has no next one to read its times.
+    else timing?.flush();
   };
 
   /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
@@ -600,14 +606,9 @@ async function start(): Promise<void> {
     cpu?.open('draw/encode');
     renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
     cpu?.close();
-    cpu?.open('draw/resolve');
-    const read = timing?.finish(encoder, tag);
-    cpu?.close();
+    timing?.finish(tag);
     cpu?.open('draw/submit');
     device.queue.submit([encoder.finish()]);
-    cpu?.close();
-    cpu?.open('draw/readback');
-    read?.();
     cpu?.close();
   };
 
@@ -801,6 +802,7 @@ async function start(): Promise<void> {
     /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
     async bench(seconds: number): Promise<unknown> {
       running = false;
+      timing?.flush();
       await device.queue.onSubmittedWorkDone();
       timing?.report();
       const frameGpu: number[] = [];
@@ -837,6 +839,7 @@ async function start(): Promise<void> {
         last = performance.now();
         requestAnimationFrame(tick);
       });
+      timing?.flush();
       await device.queue.onSubmittedWorkDone();
       await new Promise((r) => setTimeout(r, 200));
       collect();

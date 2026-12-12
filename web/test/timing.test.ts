@@ -11,15 +11,16 @@ function device(stamps: bigint[]): GPUDevice {
     getMappedRange: (_: number, size: number) => new BigInt64Array(stamps.concat(Array(size / 8).fill(0n)).slice(0, size / 8)).buffer,
     unmap: () => {},
   });
-  return { createQuerySet: () => ({}), createBuffer: buffer } as unknown as GPUDevice;
+  return { createQuerySet: () => ({}), createBuffer: buffer, createCommandEncoder: () => encoder, queue: { submit: () => {} } } as unknown as GPUDevice;
 }
-const encoder = { resolveQuerySet: () => {}, copyBufferToBuffer: () => {} } as unknown as GPUCommandEncoder;
+const encoder = { resolveQuerySet: () => {}, copyBufferToBuffer: () => {}, finish: () => ({}) } as unknown as GPUCommandEncoder;
 
 /** One frame of two passes: 2 ms, then one whose end is before its start. */
 async function frame(timing: Timing): Promise<void> {
   timing.pass('front');
   timing.pass('tone');
-  timing.finish(encoder)?.();
+  timing.finish();
+  timing.flush();
   await new Promise((r) => setTimeout(r, 0));
 }
 const stamps = [0n, 2_000_000n, 5_000_000n, 4_000_000n];
@@ -78,7 +79,8 @@ test("the meter and the governor get a frame's GPU time as the union of its pass
   const timing = new Timing(device(overlapping));
   timing.pass('front');
   timing.pass('tone');
-  timing.finish(encoder)?.();
+  timing.finish();
+  timing.flush();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(timing.recent(), 3.5);
   const report = timing.report();
@@ -92,7 +94,73 @@ test("a record gets the sum, the union, and each pass's span and own time", asyn
   timing.onFrame = (_tag, sum, union, _stretches, span, own) => got.push({ sum, union, span, own });
   timing.pass('front');
   timing.pass('tone');
-  timing.finish(encoder, 0)?.();
+  timing.finish(0);
+  timing.flush();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(got, [{ sum: 4, union: 3.5, span: [3, 1], own: [2.75, 0.75] }]);
+});
+
+/** A timer of frames of one 2 ms pass, and what its device was asked for, in order. */
+function logged(buffer?: object): { timing: Timing; log: string[] } {
+  const log: string[] = [];
+  const own = { resolveQuerySet: (_set: unknown, first: number, n: number) => log.push('resolve ' + first + ' ' + n), copyBufferToBuffer: () => log.push('copy'), finish: () => ({}) };
+  const dev = device([0n, 2_000_000n]) as unknown as Record<string, unknown>;
+  if (buffer) dev.createBuffer = () => buffer;
+  dev.createCommandEncoder = () => (log.push('encoder'), own);
+  dev.queue = { submit: () => log.push('submit') };
+  return { timing: new Timing(dev as unknown as GPUDevice), log };
+}
+
+test("a frame is resolved in a command buffer of its own, submitted before the next frame's first pass", async () => {
+  const { timing, log } = logged();
+  timing.pass('front');
+  timing.finish();
+  assert.deepEqual(log, []);
+  timing.pass('front');
+  timing.pass('tone');
+  assert.deepEqual(log, ['encoder', 'resolve 0 2', 'copy', 'submit']);
+  timing.finish();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(timing.report()?.all, [2]);
+  timing.flush();
+  timing.flush();
+  assert.deepEqual(log.slice(4), ['encoder', 'resolve 0 4', 'copy', 'submit']);
+});
+
+test('with timing switched off, the frame that ended is still read, and an untimed one asks for nothing', async () => {
+  const { timing, log } = logged();
+  timing.pass('front');
+  timing.finish();
+  timing.enabled = false;
+  assert.equal(timing.pass('front'), undefined);
+  timing.finish();
+  timing.pass('front');
+  timing.finish();
+  timing.flush();
+  assert.deepEqual(log, ['encoder', 'resolve 0 2', 'copy', 'submit']);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(timing.recent(), 2);
+});
+
+test("a record's last frame is read when the record drains, with no frame after it", async () => {
+  const { timing } = logged();
+  const got: number[] = [];
+  timing.onFrame = (tag, _sum, union) => got.push(tag, union);
+  timing.pass('front');
+  timing.finish(7);
+  await timing.drain();
+  assert.deepEqual(got, [7, 2]);
+});
+
+test('with every readback still out, a frame is dropped without an encoder, and a record is told', () => {
+  const { timing, log } = logged({ mapAsync: () => new Promise<void>(() => {}), getMappedRange: () => new ArrayBuffer(0), unmap: () => {} });
+  const got: number[] = [];
+  timing.onFrame = (tag, _sum, union) => got.push(tag, union);
+  for (let f = 0; f < 5; f++) {
+    timing.pass('front');
+    timing.finish(f);
+  }
+  timing.flush();
+  assert.equal(log.filter((x) => x === 'encoder').length, 4);
+  assert.deepEqual(got, [4, NaN]);
 });
