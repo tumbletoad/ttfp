@@ -21,8 +21,8 @@ const BACK_RAMP = 0.05;
 const LOG_SLOT = 0.3;
 const SINK = 0.36;
 const BALANCE = 0.0005;
-// The r8uint picking tile reserves zero for the bed. The back row reaches slot MAX_LOGS + 1.
-const MAX_LOGS = 255;
+// The r8uint visibility tile reserves zero for the hearth. The back row reaches slot MAX_LOGS + 1.
+export const MAX_LOGS = 255;
 const FIRST_FRESH = 4 * (MAX_LOGS + 2);
 
 const LOGS_AT = 16;

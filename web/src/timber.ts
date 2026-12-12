@@ -3,7 +3,7 @@ import noise from './gpu/noise.wgsl';
 import scene from './gpu/scene.wgsl';
 import surfaces from './gpu/surfaces.wgsl';
 import { compile } from './pipelines';
-import type { Scene } from './scene';
+import { MAX_LOGS, type Scene } from './scene';
 import { bound, type Poses } from './poses';
 
 const angles = 96;
@@ -115,7 +115,7 @@ export class Timber {
     const grow = !this.vertices || this.vertices.size < 16 * count * logs.length;
     if (grow) {
       // Grow by four pieces at a time so arrivals and splits share the reserve.
-      const size = 16 * count * Math.min(255, logs.length + 4);
+      const size = 16 * count * Math.min(MAX_LOGS, logs.length + 4);
       this.vertices?.destroy();
       this.vertices = this.d.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     }

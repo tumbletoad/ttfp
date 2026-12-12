@@ -159,7 +159,8 @@ export class Renderer {
     device.queue.writeBuffer(this.soot, 0, table);
     this.view.set([...flameFront(), 0], 24);
     this.view.set([...tint(table), 0], 28);
-    this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });  }
+    this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  }
 
   private blur(src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], pipe = this.pipes.blur): Blur {
     const d = this.device;

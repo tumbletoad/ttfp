@@ -1,8 +1,5 @@
-import type { Log, Scene } from './scene';
+import { type Log, MAX_LOGS, type Scene } from './scene';
 import type { Wood } from './wood';
-
-// IDs in the visibility tile are r8uint. Zero is the room.
-const MAX_LOGS = 255;
 
 type Slot = { rest: Log; now: Log; index: number; basis: Float64Array };
 
