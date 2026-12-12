@@ -21,6 +21,10 @@
 @group(0) @binding(16) var flame_near: texture_2d<f32>;
 @group(0) @binding(17) var stops: texture_2d<f32>;
 
+struct BedLight { floor: vec3f, room: vec3f }
+@group(0) @binding(18) var<storage, read_write> bed_out: array<BedLight>;
+@group(0) @binding(19) var<storage, read> bed: array<BedLight>;
+
 const HAZE: f32 = 0.12;
 const NEAR_LIGHT: f32 = 1.5;
 const FAR_LIGHT: f32 = 1.5;
@@ -50,26 +54,31 @@ fn cubic(t: f32) -> vec4f {
   return 0.5 * vec4f(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2);
 }
 
-// The flames between the cells: a Catmull-Rom cubic, kept between the two nearest
-// cells along each axis so it neither rings nor overshoots.
+// The cubic is clamped between the inner two samples on each axis. Where they
+// agree (in particular, empty air), the outer samples cannot affect the result.
+fn flame_row(x: vec4i, y: i32, w: vec4f) -> vec4f {
+  let b = textureLoad(flame, vec2i(x.y, y), 0);
+  let c = textureLoad(flame, vec2i(x.z, y), 0);
+  if (all(b == c)) { return b; }
+  let a = textureLoad(flame, vec2i(x.x, y), 0);
+  let d = textureLoad(flame, vec2i(x.w, y), 0);
+  return clamp(w.x * a + w.y * b + w.z * c + w.w * d, min(b, c), max(b, c));
+}
+
 fn flame_at(g: vec2f) -> vec4f {
   let a = g - 0.5;
   let base = floor(a);
+  let offsets = vec4i(-1, 0, 1, 2);
+  let x = clamp(vec4i(i32(base.x)) + offsets, vec4i(0), vec4i(i32(V.nx) - 1));
+  let y = clamp(vec4i(i32(base.y)) + offsets, vec4i(0), vec4i(i32(V.ny) - 1));
   let wx = cubic(a.x - base.x);
+  let b = flame_row(x, y.y, wx);
+  let c = flame_row(x, y.z, wx);
+  if (all(b == c)) { return b; }
+  let first = flame_row(x, y.x, wx);
+  let last = flame_row(x, y.w, wx);
   let wy = cubic(a.y - base.y);
-  let last = vec2i(i32(V.nx) - 1, i32(V.ny) - 1);
-  var rows: array<vec4f, 4>;
-  for (var r = 0; r < 4; r++) {
-    let y = clamp(i32(base.y) + r - 1, 0, last.y);
-    let c0 = textureLoad(flame, vec2i(clamp(i32(base.x) - 1, 0, last.x), y), 0);
-    let c1 = textureLoad(flame, vec2i(clamp(i32(base.x), 0, last.x), y), 0);
-    let c2 = textureLoad(flame, vec2i(clamp(i32(base.x) + 1, 0, last.x), y), 0);
-    let c3 = textureLoad(flame, vec2i(clamp(i32(base.x) + 2, 0, last.x), y), 0);
-    let v = wx.x * c0 + wx.y * c1 + wx.z * c2 + wx.w * c3;
-    rows[r] = clamp(v, min(c1, c2), max(c1, c2));
-  }
-  let v = wy.x * rows[0] + wy.y * rows[1] + wy.z * rows[2] + wy.w * rows[3];
-  return clamp(v, min(rows[1], rows[2]), max(rows[1], rows[2]));
+  return clamp(wy.x * first + wy.y * b + wy.z * c + wy.w * last, min(b, c), max(b, c));
 }
 
 // Match the depth sampled by each surface pixel across a silhouette.
@@ -139,6 +148,26 @@ fn therm_at(g: vec2f) -> f32 {
   return mix(low, high, f.y);
 }
 
+fn grid_x(pixel: f32) -> f32 {
+  return (pixel - 0.5 * f32(V.w)) * V.pitch / V.cell + 0.5 * f32(V.nx);
+}
+
+// Each column sees the same strip of embers at every height. Keep the floor's
+// direct light and the room's wider bounce at exact pixel centers.
+@compute @workgroup_size(64)
+fn bed_light(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= V.w) { return; }
+  let x = grid_x(f32(id.x) + 0.5);
+  var light: BedLight;
+  for (var k = -4; k <= 4; k++) {
+    let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
+    let color = soot_color(&SOOT, therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
+    if (k == 0) { light.floor = color; }
+    light.room += w * color;
+  }
+  bed_out[id.x] = light;
+}
+
 fn light_at(t: texture_2d<f32>, uv: vec2f) -> f32 {
   return max(textureSampleLevel(t, lin, uv, 0.0).r, 0.0);
 }
@@ -146,13 +175,11 @@ fn light_at(t: texture_2d<f32>, uv: vec2f) -> f32 {
 @fragment
 fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let px = vec2i(pos.xy);
-  let x = (pos.x - 0.5 * f32(V.w)) * V.pitch;
   let y = (f32(V.h) - pos.y) * V.pitch;
-  let g = vec2f(x / V.cell + 0.5 * f32(V.nx), y / V.cell);
+  let g = vec2f(grid_x(pos.x), y / V.cell);
   let uv = g / vec2f(f32(V.nx), f32(V.ny));
   let s = surface_at(px, g);
 
-  let i_near = light_at(near_tex, uv);
   let i_far = FAR_SHARE.x * light_at(far0, uv) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;
   if (s.depth > 0.0) { fl = flame_deep(g, s.depth); }
@@ -160,30 +187,23 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let cover = clamp(fl.a, 0.0, 1.0);
   var rgb = fl.rgb + HAZE * V.tint.rgb * fl.a * i_far;
 
-  // The near light's gradient, per meter, points to where it comes from.
-  let gx = (light_at(near_tex, uv + vec2f(V.near_du, 0.0)) - light_at(near_tex, uv - vec2f(V.near_du, 0.0))) / (2.0 * V.near_texel);
-  let gy = (light_at(near_tex, uv + vec2f(0.0, V.near_dv)) - light_at(near_tex, uv - vec2f(0.0, V.near_dv))) / (2.0 * V.near_texel);
   let n = s.normal;
-  let span = max(length(vec2f(gx, gy)), i_near / LIGHT_SPAN) + 1e-9;
-  let toward = max(n.x * gx + n.y * gy, 0.0) / span;
-  let lit = s.near * NEAR_LIGHT * i_near * (s.front * n.z + toward) + s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
-  var ember = vec3f(0.0);
-  if (s.floor_light > 0.0) {
-    ember = soot_color(&SOOT, therm_at(vec2f(g.x, BED_MIDDLE / V.cell))) * s.floor_light;
+  var lit = s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
+  if (s.near > 0.0) {
+    // The near light's gradient, per meter, points to where it comes from.
+    let i_near = light_at(near_tex, uv);
+    let gx = (light_at(near_tex, uv + vec2f(V.near_du, 0.0)) - light_at(near_tex, uv - vec2f(V.near_du, 0.0))) / (2.0 * V.near_texel);
+    let gy = (light_at(near_tex, uv + vec2f(0.0, V.near_dv)) - light_at(near_tex, uv - vec2f(0.0, V.near_dv))) / (2.0 * V.near_texel);
+    let span = max(length(vec2f(gx, gy)), i_near / LIGHT_SPAN) + 1e-9;
+    let toward = max(n.x * gx + n.y * gy, 0.0) / span;
+    lit += s.near * NEAR_LIGHT * i_near * (s.front * n.z + toward);
   }
   // The bed's own glow lights what stands over it and the wall behind: a strip of embers
   // as deep as the bed, seen from `h` above it, fills this share of the view below.
   let h = max(y - BED_TOP, 0.0);
   let seen = 0.5 * (1.0 - h / sqrt(h * h + BED_SPAN * BED_SPAN));
   let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
-  if (facing > 0.0) {
-    var bed = vec3f(0.0);
-    for (var k = -4; k <= 4; k++) {
-      let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
-      bed += w * soot_color(&SOOT, therm_at(vec2f(g.x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
-    }
-    ember += BED_EMISSIVITY * 2.5 * bed * seen * facing;
-  }
+  let ember = bed[px.x].floor * s.floor_light + BED_EMISSIVITY * 2.5 * bed[px.x].room * seen * facing;
   rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + s.glow);
   return vec4f(rgb, 1.0);
 }
