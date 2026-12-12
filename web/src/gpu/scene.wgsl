@@ -15,7 +15,6 @@ const BACK_RAMP: f32 = 0.05;
 const WARMTH: f32 = 0.045;
 const EMISSIVITY: f32 = 0.8;
 const CHAR: vec3f = vec3f(0.028, 0.026, 0.025);
-const ASH: vec3f = vec3f(0.11, 0.1, 0.095);
 /** Fine ash and dust between the lumps of charcoal. */
 const DUST: vec3f = vec3f(0.17, 0.155, 0.14);
 const STONE: vec3f = vec3f(0.18, 0.15, 0.12);
@@ -29,6 +28,7 @@ fn scn_key(i: u32) -> vec2u { return vec2u(bitcast<u32>(scn(i)), bitcast<u32>(sc
 fn bed_half() -> f32 { return scn(0u); }
 fn bed_slope() -> f32 { return scn(1u); }
 fn log_count() -> u32 { return u32(scn(2u)); }
+fn log_slot(n: u32) -> u32 { return u32(scn(LOGS_AT + n * LOG_LEN + 14u)); }
 fn pitch() -> f32 { return scn(3u); }
 fn pieces_key() -> vec2u { return scn_key(6u); }
 fn blocks_key() -> vec2u { return scn_key(8u); }
@@ -36,7 +36,15 @@ fn bricks_key() -> vec2u { return scn_key(10u); }
 
 struct Log { a: vec3f, b: vec3f, ra: f32, rb: f32, girth: vec4f, kind: u32, grain: i32 }
 
+struct Pose { rotation: mat3x3f, offset: vec3f, moved: f32 }
+struct Capsule { a: vec3f, radius: f32, b: vec3f, fit: f32 }
+struct Sweep { count: vec4f, pieces: array<Capsule> }
+@group(0) @binding(7) var<storage, read> sweep: Sweep;
+@group(0) @binding(9) var<storage, read> poses: array<Pose>;
+
 const SPLIT: u32 = 2u;
+const BROKEN_A: u32 = 4u;
+const BROKEN_B: u32 = 8u;
 
 fn log_at(n: u32) -> Log {
   let o = LOGS_AT + n * LOG_LEN;
@@ -101,7 +109,7 @@ fn timber(l: Log) -> Timber {
   let roll = 2.4 * (f32(seed & 1023u) / 1024.0 - 0.42);
   let side = normalize(cross(axis, vec3f(0.0, 1.0, 0.0)));
   let across = side * cos(roll) + cross(side, axis) * sin(roll);
-  let split = select(0.8, 0.28, l.kind == SPLIT) + 0.17 * f32(seed >> 22u) / 1024.0;
+  let split = select(0.8, 0.28, (l.kind & SPLIT) != 0u) + 0.17 * f32(seed >> 22u) / 1024.0;
   return Timber(mat3x3f(axis, across, cross(across, axis)), length(ab), seed, split);
 }
 
@@ -125,7 +133,13 @@ fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
     let lip = smooth01((c.x + 0.4 * c.y + 0.32 * jag) * 5.0);
     let cleft = lip * max(0.0, fhash(seed, 0, 0) - 0.5);
     let rim = max(length(c) - 0.78, 0.0);
-    cut += min(r, 0.35 * f.len) * (0.16 + 0.09 * jag + cleft + 0.55 * rim + 0.07 * coal_noise(seed, 8.0 * c));
+    let chip = coal_noise(seed, 8.0 * c);
+    var bevel = 0.16 + 0.09 * jag + cleft + 0.55 * rim + 0.07 * chip;
+    if ((l.kind & select(BROKEN_A, BROKEN_B, q.x > 0.5 * f.len)) != 0u) {
+      // Recess torn bundles of fibres inside the original end.
+      bevel = 0.12 + 0.54 * smoothstep(-0.38, 0.43, jag + 0.48 * chip - 0.36 * c.x) + 0.84 * rim;
+    }
+    cut += min(r, 0.35 * f.len) * bevel;
   }
   return vec3f(r * bark, r * plane, cut);
 }
@@ -329,11 +343,14 @@ fn exposure(p: vec3f, own: u32) -> f32 {
   for (var n = 0u; n < log_count(); n++) {
     if (n == own) { continue; }
     let l = log_at(n);
+    let pose = poses[n];
+    var point = p;
+    if (pose.moved > 0.0) { point = (p - pose.offset) * pose.rotation; }
     let ab = l.b - l.a;
-    let u = clamp(dot(p - l.a, ab) / dot(ab, ab), 0.0, 1.0);
-    if (length(p - l.a - u * ab) > nearest + log_bound(l)) { continue; }
+    let u = clamp(dot(point - l.a, ab) / dot(ab, ab), 0.0, 1.0);
+    if (length(point - l.a - u * ab) > nearest + log_bound(l)) { continue; }
     let f = timber(l);
-    nearest = min(nearest, max(outside(l, f, (p - l.a) * f.basis), 0.0));
+    nearest = min(nearest, max(outside(l, f, (point - l.a) * f.basis), 0.0));
   }
   return exp(-nearest / WARMTH);
 }
@@ -409,9 +426,6 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glow, heat, -1.0 - coal.y, 0.0);
 }
 
-const BARK: vec3f = vec3f(0.077, 0.06, 0.046);
-const SPLIT_WOOD: vec3f = vec3f(0.125, 0.08, 0.042);
-
 // Long rifts follow the fibres. Shorter checks break the char across them.
 fn char_relief(seed: u32, uv: vec2f) -> vec3f {
   let fibre = coal_noise(seed + 6u, uv / vec2f(0.012, 0.002));
@@ -421,7 +435,7 @@ fn char_relief(seed: u32, uv: vec2f) -> vec3f {
   return vec3f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre, edge, fibre);
 }
 
-fn wood(n: u32, l: Log, p: vec3f) -> Surface {
+fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
   let f = timber(l);
   let seed = f.seed;
   var q = (p - l.a) * f.basis;
@@ -433,30 +447,32 @@ fn wood(n: u32, l: Log, p: vec3f) -> Surface {
   }
   // Correct the triangle's small error on the chipped surface. Limit
   // the step at grazing angles where the slope along the ray vanishes.
-  let ray = vec3f(0.0, SLANT, 1.0) * f.basis;
+  let ray = view * f.basis;
   q -= ray * clamp(0.002 * outside(l, f, q) / max(dot(slope, ray), 0.0004), -0.0015, 0.0015);
   let d = section(l, f, q);
   let face = f.basis * normalize(slope);
-  let hot = exposure(p, n);
+  let hot = exposure(world, n);
   let end = d.z >= max(d.x, d.y);
   let rim = smoothstep(-0.012, 0.0, min(d.z, max(d.x, d.y)));
   // Keep the seam under the log whichever way the grain runs.
-  let up = vec2f(f.basis[1].y, f.basis[2].y);
+  let up = normalize(vec2f(f.basis[1].y, f.basis[2].y));
   let angle = atan2(up.x * q.z - up.y * q.y, dot(up, q.yz));
-  let uv = select(vec2f(q.x, angle * 0.5 * (l.ra + l.rb)), q.yz, end);
+  let along = q.x + scn(LOGS_AT + n * LOG_LEN + 15u);
+  let uv = select(vec2f(along, angle * 0.045), q.yz, end);
+  let r = radius_at(l, q.x / f.len);
+  let crown = dot(up, q.yz) / r;
   let dust = coal_fbm(seed + 2u, uv / 0.00185, 2);
   var normal = face;
   var depth = 0.0;
   var tone: f32;
   var weathering: f32;
-  var raw: vec3f;
+  var raw: f32;
   if (end) {
-    let r = radius_at(l, q.x / f.len);
     let grain = q.yz - 0.68 * (vec2f(fhash(seed, 1, 0), fhash(seed, 2, 0)) - 0.5) * r;
     let dir = grain / max(length(grain), 1e-6);
     let wobble = coal_noise(seed + 3u, grain / 0.012);
-    let ring = length(grain) / mix(0.0028, 0.0048, fhash(seed, 3, 0)) + 0.85 * wobble + 0.19 * dust;
-    let late = smoothstep(0.2, 0.48, abs(fract(ring) - 0.5));
+    let ring = length(grain) / mix(0.0031, 0.0049, fhash(seed, 3, 0)) + 0.38 * wobble + 0.085 * dust;
+    let late = smoothstep(0.22, 0.49, abs(fract(ring) - 0.5));
     let out = length(grain) / r;
     for (var k = 0; k < 6; k++) {
       let turn = TAU * fhash(seed, k, 1);
@@ -469,7 +485,9 @@ fn wood(n: u32, l: Log, p: vec3f) -> Surface {
     normal = normalize(normal + f.basis * vec3f(0.0, dir * (0.19 * late + 0.27 * dust)));
     weathering = wobble;
     tone = 0.9 - 0.26 * late + 0.42 * wobble;
-    raw = SPLIT_WOOD * (0.85 - 0.45 * rim);
+    let sap = smoothstep(0.52, 0.84, out + 0.14 * wobble);
+    let bark = smoothstep(0.84, 0.98, length(q.yz) / r + 0.04 * dust);
+    raw = (0.47 + 0.16 * sap - 0.24 * late + 0.12 * dust + 0.09 * wobble) * (1.0 - 0.72 * bark) * (1.0 - 0.85 * depth);
   } else {
     let warp = coal_fbm(seed + 4u, uv / vec2f(0.052, 0.021), 3);
     let curl = coal_fbm(seed + 9u, uv / vec2f(0.018, 0.008), 2);
@@ -484,29 +502,40 @@ fn wood(n: u32, l: Log, p: vec3f) -> Surface {
     let scale = grain_uv / vec2f(0.024, 0.012);
     let c = chunks(seed + 10u, scale);
     let ridge = smoothstep(0.0, 0.23, c.next - c.near);
-    let broken = smoothstep(-0.25, 0.65, weathering + hot + 0.18 * curl);
+    let broken = smoothstep(-0.42, 0.46, weathering + 0.18 * curl - 0.27 * crown);
     let tilt = (scale - c.at) * broken * (0.78 - 0.53 * ridge);
-    let relief = tilt - 0.85 * vec2f(sx, sy);
+    let relief = tilt - 0.68 * vec2f(sx, sy);
     normal = normalize(face + relief.x * f.basis[0] + relief.y * tangent);
     let crack = 1.0 - smoothstep(0.0, 0.19, h.y);
     let open = smoothstep(-0.42, 0.5, curl + 0.34 * h.z + 0.25 * dust);
-    depth = max(crack * smoothstep(-0.46, 0.49, warp), broken * (1.0 - ridge) * open);
+    depth = max(crack * smoothstep(-0.52, 0.38, warp), broken * (1.0 - ridge) * open * 0.78);
     tone = (0.41 + 0.67 * h.x) * (1.0 + 0.33 * h.z) * mix(1.0, (0.52 + 0.56 * ridge) * (0.55 + 0.94 * c.id), broken);
-    let fibres = coal_noise(seed + 13u, grain_uv / vec2f(0.055, 0.0017));
-    raw = select(BARK * (0.65 + 0.48 * h.x), SPLIT_WOOD * (0.92 + 0.47 * fibres), d.y > d.x);
+    let fibres = coal_noise(seed + 13u, vec2f(along, uv.y + 0.0024 * warp + 0.0004 * curl) / vec2f(0.055, 0.0016));
+    let bark = (0.205 + 0.1 * curl + 0.084 * fibres + 0.079 * dust) * (0.36 + 0.67 * h.x);
+    let split = (0.49 + 0.21 * fibres + 0.22 * warp + 0.09 * dust) * (0.82 + 0.18 * h.x);
+    let peel = d.y - d.x + 0.013 * warp + 0.006 * curl + 0.002 * fibres;
+    raw = mix(bark, split, smoothstep(-0.008, 0.009, peel)) * (1.0 - 0.28 * rim);
+    weathering += 0.24 * fibres + 0.21 * curl;
   }
 
   let below = smoothstep(-0.2, 0.8, -face.y);
-  let charred = smooth01(0.75 + hot + 0.3 * below + 0.3 * rim - 0.39 * face.y + 0.54 * weathering);
   let ash = smoothstep(0.45, 1.05, 0.56 * normal.y + 0.8 * weathering + 0.4 * dust) * (1.0 - hot);
-  let albedo = mix(raw, mix(1.4 * CHAR, 1.4 * ASH, ash), charred);
-  let shadow = (1.0 - 0.68 * pow(hot, 4.0)) * (1.0 - 0.8 * depth);
+  let crumb = 1.0 - smoothstep(0.16, 0.48, r / mix(l.ra, l.rb, q.x / f.len));
+  // A piece can pass well in front of the fire. Its cached depth will clamp at the near plane.
+  let beyond = max(world.z - (WALL + SPAN_Z), 0.0) / LIGHT_HEIGHT;
+  let shadow = (1.0 - 0.86 * hot * hot) / (1.0 + beyond * beyond);
+  let crust = mix(0.043, 0.165, ash) * (tone + 0.33 * dust) * (1.0 - 0.84 * depth);
+  // Two reflectances and a fixed threshold in the grain. The fire advances
+  // across this field in decode(), without painting the surface again.
+  let threshold = clamp(0.35 + 0.14 * crown - 0.42 * weathering - 0.19 * rim - 0.13 * depth + 0.05 * dust, 0.07, 0.84);
+  let albedo = vec3f(raw * shadow * (1.0 - 0.37 * below), crust * shadow * (1.0 - 0.58 * crumb), threshold);
   let core = max(depth, rim * smoothstep(0.0, 0.8, weathering + 0.45 * dust) * 0.7);
-  let glow = charred * (core * core + 0.055 * below * hot);
+  let torn = end && (l.kind & select(BROKEN_A, BROKEN_B, q.x > 0.5 * f.len)) != 0u;
+  let glow = (core * core + 0.026 * below * hot + select(0.0, 0.22 * rim, torn)) * (1.0 - 0.66 * crumb);
   // Low wood reads the hotter bed through the same marker as a coal.
-  let low = p.y < BED_TOP + 0.03 && hot > 0.47;
-  let heat = 138.0 * core + 88.0 * weathering - 70.0 * (1.0 - hot) - select(65.0, 244.0, low);
-  return Surface(albedo * max(0.0, tone + 0.33 * dust) * shadow, normal, 0.87, 1.25, 0.47,
+  let low = world.y < BED_TOP + 0.03 && hot > 0.47;
+  let heat = 126.0 * core + 94.0 * weathering - 40.0 * (1.0 - hot) - select(86.0, 276.0, low);
+  return Surface(albedo, normal, 0.87, 1.25, clamp(q.x / f.len, 0.0, 1.0),
     EMISSIVITY * glow, heat, select(0.25 * hot + 0.26 * below, -1.5, low), 1.0);
 }
 
@@ -551,7 +580,15 @@ fn shade(h: Hit, b: BedRow) -> Surface {
     }
   } else {
     let n = h.what - 3u;
-    s = wood(n, log_at(n), h.p);
+    let pose = poses[n];
+    var p = h.p;
+    var view = vec3f(0.0, SLANT, 1.0);
+    if (pose.moved > 0.0) {
+      p = (p - pose.offset) * pose.rotation;
+      view = view * pose.rotation;
+    }
+    s = wood(n, log_at(n), p, view, h.p);
+    if (pose.moved > 0.0) { s.normal = pose.rotation * s.normal; }
   }
   return s;
 }

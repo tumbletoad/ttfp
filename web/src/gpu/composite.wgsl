@@ -21,6 +21,7 @@
 struct BedLight { floor: vec3f, pool: f32, room: vec3f, shadow: f32 }
 @group(0) @binding(18) var<storage, read_write> bed_out: array<BedLight>;
 @group(0) @binding(19) var<storage, read> bed: array<BedLight>;
+@group(0) @binding(20) var<storage, read> wood: array<vec4f>;
 
 const HAZE: f32 = 0.12;
 const NEAR_LIGHT: f32 = 1.5;
@@ -104,7 +105,7 @@ fn flame_deep(g: vec2f, z: f32) -> vec4f {
 
 struct Surf {
   albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, depth: f32,
-  floor_light: f32, glow: vec3f, stone: f32,
+  floor_light: f32, glow: vec3f, stone: f32, timber: f32,
 }
 
 fn decode(p: vec2i, g: vec2f) -> Surf {
@@ -119,11 +120,28 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
     at = vec2f(g.x + (-mark - 1.5) * COAL_SPREAD / V.cell, BED_MIDDLE / V.cell);
   }
   var glow = vec3f(0.0);
-  if (c.z > 0.0) {
+  let log_hit = c.y < 0.0;
+  var albedo = a.rgb;
+  if (log_hit) {
+    let u = clamp(3.0 * b.z - 0.5, 0.0, 2.0);
+    let i = min(u32(u), 1u);
+    let k = 1u + 3u * u32(-c.y - 1.0) + i;
+    let state = mix(wood[k].xw, wood[k + 1u].xw, u - f32(i));
+    let toast = smoothstep(0.0, max(0.04, a.b), state.y);
+    let charred = smoothstep(-0.066, 0.11, state.y - a.b);
+    let fibre = a.r * mix(vec3f(1.0, 0.95, 0.74), vec3f(0.32, 0.135, 0.053), toast);
+    albedo = mix(fibre, a.g * vec3f(1.0, 0.94, 0.91), charred);
+    let warm = smoothstep(600.0, 950.0, state.x);
+    let temp = mix(state.x, therm_at(at), warm) + 0.4 * (state.x - 1100.0);
+    // Lifted char keeps a little heat in the grain as it leaves the flame.
+    glow = charred * (soot_color(&SOOT, max(temp + c.w, 0.0)) * c.z
+      + vec3f(0.09, 0.008, 0.0) * warm * albedo);
+  } else if (c.z > 0.0) {
     glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * c.z;
   }
-  return Surf(a.rgb, vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0))), b.z, b.w, c.y, a.a,
-    max(mark, 0.0), glow, select(0.0, 1.0, b.y == 1.0 && c.w == 0.0));
+  let z = select(sqrt(max(1.0 - dot(n, n), 0.0)), b.w * 2.0 - 1.0, log_hit);
+  return Surf(albedo, vec3f(n, z), select(b.z, 0.47, log_hit), select(b.w, 0.87, log_hit), select(c.y, 1.25, log_hit), a.a,
+    max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit));
 }
 
 // The surface's heat between the cells, see `thermal` in emit.wgsl.
@@ -177,6 +195,16 @@ fn light_at(t: texture_2d<f32>, uv: vec2f) -> f32 {
   return max(textureSampleLevel(t, lin, uv, 0.0).r, 0.0);
 }
 
+// Sample an arc of fire above the split. Keep the lobes separate so the
+// two sides of a ridge can each catch a different tongue.
+fn incident(uv: vec2f, n: vec3f, offset: vec2f, dz: f32) -> f32 {
+  let at = uv + offset * vec2f(V.near_du, V.near_dv) / V.near_texel;
+  let gas = max(0.0, textureSampleLevel(near_tex, lin, at, 0.0).g);
+  let dir = normalize(vec3f(offset.x, offset.y + SLANT * dz, dz));
+  let facing = max(dot(n, dir), 0.0);
+  return gas * (gas / (gas + 0.09)) * facing * facing;
+}
+
 @fragment
 fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let px = vec2i(pos.xy);
@@ -195,16 +223,17 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   var rgb = fl.rgb + core * vec3f(0.0, 0.16, 0.08) + HAZE * V.tint.rgb * fl.a * i_far;
 
   let n = s.normal;
-  let indirect = s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
+  let front = s.front * max(0.0, n.z);
+  let indirect = s.far * FAR_LIGHT * i_far * (front + max(n.y, 0.0));
   var lit = indirect;
-  if (s.near > 0.0 && s.stone < 1.0) {
+  if (s.timber < 1.0 && s.near > 0.0 && s.stone < 1.0) {
     // The near light's gradient, per meter, points to where it comes from.
     let i_near = light_at(near_tex, uv);
     let gx = (light_at(near_tex, uv + vec2f(V.near_du, 0.0)) - light_at(near_tex, uv - vec2f(V.near_du, 0.0))) / (2.0 * V.near_texel);
     let gy = (light_at(near_tex, uv + vec2f(0.0, V.near_dv)) - light_at(near_tex, uv - vec2f(0.0, V.near_dv))) / (2.0 * V.near_texel);
     let span = max(length(vec2f(gx, gy)), i_near / LIGHT_SPAN) + 1e-9;
     let toward = max(n.x * gx + n.y * gy, 0.0) / span;
-    lit += s.near * NEAR_LIGHT * i_near * (s.front * n.z + toward);
+    lit += s.near * NEAR_LIGHT * i_near * (front + toward);
   }
   // The bed's own glow lights what stands over it and the wall behind: a strip of embers
   // as deep as the bed, seen from `h` above it, fills this share of the view below.
@@ -215,6 +244,28 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let b = bed[px.x];
   let ember = b.floor * s.floor_light + BED_EMISSIVITY * 2.5 * b.room * seen * facing;
   var light = V.tint.rgb * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * ember;
+  if (s.timber > 0.0) {
+    // The projected light has no depth. Aim partway back toward the
+    // middle of the fire, within reach of the adjacent flame.
+    let z = WALL + SPAN_Z * s.depth;
+    let dz = clamp(-0.43 * z, -0.035, 0.012);
+    let direct = incident(uv, n, vec2f(-0.048, 0.042), dz)
+      + incident(uv, n, vec2f(0.0, 0.056), dz)
+      + incident(uv, n, vec2f(0.048, 0.042), dz);
+    // The nearest point on a ray through the fire below lies along
+    // (0, -1, SLANT). Only the open gaps return much flame light.
+    let below = textureSampleLevel(near_tex, lin, uv - vec2f(0.0, 0.045 / VIEW_HEIGHT), 0.0).rg;
+    let under = max(SLANT * n.z - n.y, 0.0);
+    let fill = 0.45 * i_far + 0.20 * below.r * max(0.0, n.z) + 0.27 * under * below.g / (0.13 + below.g);
+    // Across the bed the coals come into view as a piece lifts,
+    // then cover less of its view as it rises farther.
+    let lift = max(y + SLANT * z - BED_TOP, 0.0) / BED_SPAN;
+    let bank = lift / (1.0 + lift * lift + 6.0 * b.room.r);
+    let bounce = V.tint.rgb * fill + 0.56 * ember + b.room * bank * (0.30 + 0.46 * under);
+    // Keep detail in the split when several bright tongues overlap.
+    let reflection = direct * inverseSqrt(1.0 + 36.0 * direct * direct);
+    light = mix(light, bounce + vec3f(11.4, 4.6, 0.65) * reflection, s.timber);
+  }
   if (s.stone > 0.0) {
     let z = (FLOOR - y) / SLANT;
     let direct = b.pool * s.far * (0.18 + s.floor_light * 5.0);

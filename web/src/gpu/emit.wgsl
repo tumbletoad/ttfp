@@ -31,7 +31,7 @@ fn stops_at(uv: vec2f) -> vec4f {
   }
   let center = clamp(vec2i(p), vec2i(0), vec2i(dims) - 1);
   let surface = textureLoad(material, center, 0);
-  let bed = select(0.0, surface.z, surface.x < 0.0);
+  let bed = select(0.0, surface.z, surface.x < 0.0 && surface.y >= 0.0);
   return vec4f(near, far, textureLoad(hearth, center, 0).a, bed);
 }
 

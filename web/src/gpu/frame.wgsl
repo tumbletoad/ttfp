@@ -7,6 +7,12 @@
 @group(0) @binding(7) var lin: sampler;
 @group(0) @binding(8) var<storage, read> F: array<f32>;
 @group(0) @binding(9) var stops: texture_2d<f32>;
+@group(0) @binding(10) var previous_stops: texture_2d<f32>;
+
+fn crossed(uv: vec2f, source: texture_2d<f32>, other: texture_2d<f32>) -> bool {
+  let depth = textureSampleLevel(source, lin, uv, 0.0).x;
+  return depth > 0.0 && depth != textureSampleLevel(other, lin, uv, 0.0).x;
+}
 
 // Align both steps with the moving gas. At a solid silhouette the light
 // stops at the wood, so interpolate there without moving the boundary.
@@ -14,7 +20,8 @@
 fn blend(@builtin(global_invocation_id) id: vec3u) {
   let k = id.y * V.nx + id.x;
   let p = vec2i(id.xy);
-  if (V.alpha >= 1.0) {
+  if (V.alpha >= 1.0 || (V.moving != 0u &&
+      any(textureLoad(previous_stops, p, 0).xy != textureLoad(stops, p, 0).xy))) {
     textureStore(dst, id.xy, textureLoad(cur, p, 0));
     textureStore(near_dst, id.xy, textureLoad(near_cur, p, 0));
     return;
@@ -33,8 +40,14 @@ fn blend(@builtin(global_invocation_id) id: vec3u) {
     let ahead = textureSampleLevel(stops, lin, uv + 0.5 * shift, 0.0).x;
     if (max(back, ahead) == 0.0) { d = shift; }
   }
-  let a = uv - V.alpha * d;
-  let b = uv + (1.0 - V.alpha) * d;
+  var a = uv - V.alpha * d;
+  var b = uv + (1.0 - V.alpha) * d;
+  // A displaced tap can still reach a moving silhouette from open air.
+  if (V.moving != 0u && any(d != vec2f(0.0)) &&
+      (crossed(a, previous_stops, stops) || crossed(b, stops, previous_stops))) {
+    a = uv;
+    b = uv;
+  }
   let far = mix(textureSampleLevel(prev, lin, a, 0.0), textureSampleLevel(cur, lin, b, 0.0), V.alpha);
   textureStore(dst, id.xy, far);
   textureStore(near_dst, id.xy, mix(textureLoad(near_prev, p, 0), textureLoad(near_cur, p, 0), V.alpha));
