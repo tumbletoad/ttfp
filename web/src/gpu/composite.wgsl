@@ -197,12 +197,12 @@ fn light_at(t: texture_2d<f32>, uv: vec2f) -> f32 {
 
 // Sample an arc of fire above the split. Keep the lobes separate so the
 // two sides of a ridge can each catch a different tongue.
-fn incident(uv: vec2f, n: vec3f, offset: vec2f, dz: f32) -> f32 {
+fn incident(uv: vec2f, n: vec3f, offset: vec2f, dz: f32, surround: f32) -> f32 {
   let at = uv + offset * vec2f(V.near_du, V.near_dv) / V.near_texel;
-  let gas = max(0.0, textureSampleLevel(near_tex, lin, at, 0.0).g);
+  let gas = max(0.0, textureSampleLevel(near_tex, lin, at, 0.0).g - surround);
   let dir = normalize(vec3f(offset.x, offset.y + SLANT * dz, dz));
   let facing = max(dot(n, dir), 0.0);
-  return gas * (gas / (gas + 0.09)) * facing * facing;
+  return gas * (gas / (gas + 0.045)) * facing * facing;
 }
 
 @fragment
@@ -213,7 +213,8 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let uv = g / vec2f(f32(V.nx), f32(V.ny));
   let s = decode(px, g);
 
-  let i_far = FAR_SHARE.x * light_at(far0, uv) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
+  let broad = textureSampleLevel(far0, lin, uv, 0.0).rg;
+  let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;
   if (s.depth > 0.0) { fl = flame_deep(g, s.depth); }
   else { fl = flame_at(g); }
@@ -249,14 +250,14 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     // middle of the fire, within reach of the adjacent flame.
     let z = WALL + SPAN_Z * s.depth;
     let dz = clamp(-0.43 * z, -0.035, 0.012);
-    let direct = incident(uv, n, vec2f(-0.048, 0.042), dz)
-      + incident(uv, n, vec2f(0.0, 0.056), dz)
-      + incident(uv, n, vec2f(0.048, 0.042), dz);
-    // The nearest point on a ray through the fire below lies along
-    // (0, -1, SLANT). Only the open gaps return much flame light.
-    let below = textureSampleLevel(near_tex, lin, uv - vec2f(0.0, 0.045 / VIEW_HEIGHT), 0.0).rg;
-    let under = max(SLANT * n.z - n.y, 0.0);
-    let fill = 0.45 * i_far + 0.20 * below.r * max(0.0, n.z) + 0.27 * under * below.g / (0.13 + below.g);
+    // Only the local excess over the wider flame field picks out a ridge.
+    let direct = incident(uv, n, vec2f(-0.048, 0.042), dz, broad.g)
+      + incident(uv, n, vec2f(0.0, 0.056), dz, broad.g)
+      + incident(uv, n, vec2f(0.048, 0.042), dz, broad.g);
+    // The open gaps light the underside. A face looking up sees little of the bed.
+    let below = textureSampleLevel(near_tex, lin, uv - vec2f(0.0, 0.045 / VIEW_HEIGHT), 0.0).g;
+    let under = max(-n.y, 0.0);
+    let fill = facing * i_far + 0.27 * under * below / (0.13 + below);
     // Across the bed the coals come into view as a piece lifts,
     // then cover less of its view as it rises farther.
     let lift = max(y + SLANT * z - BED_TOP, 0.0) / BED_SPAN;
