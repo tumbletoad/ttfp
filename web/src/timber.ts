@@ -1,4 +1,8 @@
-import { SLANT } from './camera';
+import { cameraWgsl, SLANT } from './camera';
+import noise from './gpu/noise.wgsl';
+import scene from './gpu/scene.wgsl';
+import surfaces from './gpu/surfaces.wgsl';
+import { compile } from './pipelines';
 import type { Scene } from './scene';
 
 const angles = 96;
@@ -7,39 +11,52 @@ const body = 120;
 const count = angles * (2 * cap + body + 1);
 const tile_w = 1024;
 const tile_h = 512;
+export const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
 
 type Timer = (name: string) => GPUComputePassTimestampWrites | undefined;
 
 /** Fit the log sections and resolve the four hearth samples at each pixel. */
 export class Timber {
-  private readonly fit: GPUComputePipeline;
-  private readonly project: GPURenderPipeline;
-  private readonly shade: GPURenderPipeline;
-  private readonly indices: GPUBuffer;
-
-  constructor(private readonly d: GPUDevice, module: GPUShaderModule, formats: GPUTextureFormat[]) {
-    this.fit = d.createComputePipeline({ layout: 'auto', compute: { module, entryPoint: 'fit', constants: { angles, cap, body } } });
-    this.project = d.createRenderPipeline({
-      layout: 'auto',
-      vertex: {
-        module, entryPoint: 'project', constants: { tile_w, tile_h },
-        buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+  static async create(d: GPUDevice): Promise<Timber> {
+    const module = d.createShaderModule({ code: cameraWgsl + noise + scene + surfaces });
+    const pipes = compile(d, {
+      shade: {
+        layout: 'auto',
+        vertex: { module, entryPoint: 'full' },
+        fragment: { module, entryPoint: 'surfaces', targets: SURFACE_FORMATS.map(format => ({ format })) },
       },
-      fragment: { module, entryPoint: 'identify', targets: [{ format: 'r8uint' }] },
-      depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'greater' },
+      fit: { layout: 'auto', compute: { module, entryPoint: 'fit', constants: { angles, cap, body } } },
+      project: {
+        layout: 'auto',
+        vertex: {
+          module, entryPoint: 'project', constants: { tile_w, tile_h },
+          buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+        },
+        fragment: { module, entryPoint: 'identify', targets: [{ format: 'r8uint' }] },
+        depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'greater' },
+      },
     });
-    this.shade = d.createRenderPipeline({
-      layout: 'auto',
-      vertex: { module, entryPoint: 'full' },
-      fragment: { module, entryPoint: 'surfaces', targets: formats.map(format => ({ format })) },
-    });
-    this.indices = d.createBuffer({ size: (count - angles) * 12, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
-    const indices = new Uint16Array(this.indices.getMappedRange());
+    const [p, indices] = await Promise.all([pipes, Promise.resolve().then(() => Timber.indices(d))]);
+    return new Timber(d, p.fit, p.project, p.shade, indices);
+  }
+
+  private constructor(
+    private readonly d: GPUDevice,
+    private readonly fit: GPUComputePipeline,
+    private readonly project: GPURenderPipeline,
+    private readonly shade: GPURenderPipeline,
+    private readonly indices: GPUBuffer,
+  ) {}
+
+  private static indices(d: GPUDevice): GPUBuffer {
+    const buffer = d.createBuffer({ size: (count - angles) * 12, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
+    const indices = new Uint16Array(buffer.getMappedRange());
     for (let i = 0; i < count - angles; i++) {
       const j = (i + 1) % angles === 0 ? i + 1 - angles : i + 1;
       indices.set([i, j, i + angles, j, j + angles, i + angles], i * 6);
     }
-    this.indices.unmap();
+    buffer.unmap();
+    return buffer;
   }
 
   draw(scene: Scene, packed: GPUBuffer, surfaces: GPUTexture[], time?: Timer): void {
