@@ -27,7 +27,7 @@ const sources = Object.fromEntries(
     for (const p of parts) {
       const source = p === 'camera' ? cameraWgsl : readFileSync(new URL(`../src/gpu/${p}.wgsl`, import.meta.url), 'utf8');
       code += source;
-      for (const [i] of source.trimEnd().split('\n').entries()) lines.push(p === 'camera' ? 'camera.ts' : `${p}.wgsl:${i + 1}`);
+      for (const [i] of source.split('\n').slice(0, -1).entries()) lines.push(p === 'camera' ? 'camera.ts' : `${p}.wgsl:${i + 1}`);
     }
     return [name, { code, lines }];
   }),
