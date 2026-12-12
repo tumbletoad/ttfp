@@ -513,11 +513,9 @@ async function start(): Promise<void> {
 
   // ---- Pacing ----
   let last = performance.now();
-  let pendingSize: [number, number] | undefined;
-  let resizeAt = 0;
+  let resizeAt = Infinity;
   const observer = new ResizeObserver(() => {
     stopStirring();
-    pendingSize = size();
     resizeAt = performance.now() + 100;
   });
   observer.observe(canvas);
@@ -599,9 +597,10 @@ async function start(): Promise<void> {
     const t0 = performance.now();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
-    if (pendingSize && now >= resizeAt) {
-      const [nw, nh] = pendingSize;
-      pendingSize = undefined;
+    if (now >= resizeAt) {
+      // Quality may have changed while the window was settling.
+      const [nw, nh] = size();
+      resizeAt = Infinity;
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
         refresh = new Refresh();
