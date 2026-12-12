@@ -137,7 +137,7 @@ const Z3 = vec3i(0, 0, 1);
 fn strength(q: vec3i) -> f32 { return textureLoad(extra, clamp(q, vec3i(0), vec3i(textureDimensions(extra)) - 1), 0).w; }
 fn psi(i: u32, j: u32) -> f32 {
   if (i > G.nx || j >= G.eddy_top) { return 0.0; }
-  return F[G.psi + j * (G.nx + 1u) + i];
+  return F[G.psi + j / 2u * (G.nx + 1u) + i];
 }
 
 // The wider flow grid carries momentum, buoyancy and expansion. Its z

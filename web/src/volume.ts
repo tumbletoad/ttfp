@@ -110,7 +110,7 @@ export class Volume {
 
     const { gridUniform: g, buffer: f, stepUniform: s } = this.grid;
     const { pipes, linear } = k;
-    const eddies = k.bind(pipes.eddies, { 0: g, 1: f, 2: s }, width / 8 + 1, height / 16);
+    const eddies = k.bind(pipes.eddies, { 0: g, 1: f, 2: s }, width / 8 + 1, height / 32);
     const gusts = k.bind(pipes.gusts, { 0: g, 1: f, 2: s }, width / 64);
     const feed = k.bind(pipes.feed, { 0: g, 2: s, 5: this.geometry, 10: source, 11: wood }, nx / 16, ny / 8, nz);
     const flow = (pipe: GPUComputePipeline, fields: Record<number, Resource>) => k.bind(pipe, fields, nx / 16, ny / 16, nz);
