@@ -28,16 +28,13 @@ fn luminance(@builtin(global_invocation_id) id: vec3u) {
   textureStore(dst, id.xy, vec4f(0.25 * l, 0.0, 0.0, 0.0));
 }
 
-fn box(p: vec2u) -> vec4f {
-  let s = textureLoad(src, p, 0) + textureLoad(src, p + vec2u(1u, 0u), 0)
-    + textureLoad(src, p + vec2u(0u, 1u), 0) + textureLoad(src, p + vec2u(1u, 1u), 0);
-  return 0.25 * s;
-}
-
 @compute @workgroup_size(8, 8)
 fn halve(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= B.w || id.y >= B.h) { return; }
-  textureStore(dst, id.xy, box(2u * id.xy));
+  let p = 2u * id.xy;
+  let s = textureLoad(src, p, 0) + textureLoad(src, p + vec2u(1u, 0u), 0)
+    + textureLoad(src, p + vec2u(0u, 1u), 0) + textureLoad(src, p + vec2u(1u, 1u), 0);
+  textureStore(dst, id.xy, 0.25 * s);
 }
 
 // Bloom alone can skip the half-size image. Sample the center of each 2x2
@@ -54,8 +51,6 @@ fn downsample(@builtin(global_invocation_id) id: vec3u) {
       + textureSampleLevel(src, lin, (p + vec2f(1, 3)) * inv, 0.0)
       + textureSampleLevel(src, lin, (p + vec2f(3, 3)) * inv, 0.0);
     textureStore(dst, id.xy, 0.25 * sum);
-  } else if (any(size < vec2u(2))) {
-    textureStore(dst, id.xy, box(2u * id.xy));
   } else {
     textureStore(dst, id.xy, textureSampleLevel(src, lin, (vec2f(2u * id.xy) + 1.0) * inv, 0.0));
   }
@@ -89,10 +84,10 @@ fn glow(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= B.w || id.y >= B.h) { return; }
   let horizontal = B.horizontal == 1u;
   let pos = select(id.y, id.x, horizontal);
-  let length = select(B.h, B.w, horizontal);
+  let extent = select(B.h, B.w, horizontal);
   let radius = u32(ceil(3.0 * B.sigma));
   // Outside the image is dark. A clamped sampler would extend the edge.
-  if (pos < radius || pos + radius >= length) {
+  if (pos < radius || pos + radius >= extent) {
     gaussian(id.xy);
     return;
   }

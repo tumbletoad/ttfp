@@ -208,7 +208,6 @@ export class Renderer {
     return { level, sigma, out, groups: [group(uniform(1), src, tmp), group(uniform(0), tmp, out)], size: [w, h] };
   }
 
-  /** Bloom can start at quarter size when neither glow needs the first level. */
   private halvings(
     base: GPUTexture,
     levels: number,
@@ -344,6 +343,7 @@ export class Renderer {
     const pitch = VIEW_HEIGHT / h;
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
+    // Skip the half-size image when neither glow needs it.
     const start = Math.min(2, ...wanted);
     const [bloom, groups] = this.halvings(this.hdr, Math.max(...wanted), owned, this.pipes.downsample, start);
     this.bloom = bloom;
