@@ -188,96 +188,64 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   return vec4f(rgb, 1.0);
 }
 
-// ---- Sparks: each a few segments of its path over the frame's exposure ----
+// ---- Sparks ----
 
 const MARKS: u32 = 7u;
 const SLOT: u32 = 48u;
 const HEAD: u32 = 16u;
-const TRAIL: f32 = 1.2;
-const PART: f32 = 1.0 / 120.0;
-const AFTERGLOW: f32 = 0.006;
-const SPARK_GLOW: f32 = 0.08;
-const SPARK_SIZE: f32 = 0.5e-3;
 
 struct Streak {
   @builtin(position) pos: vec4f,
-  @location(0) a: vec2f,
-  @location(1) b: vec2f,
-  @location(2) temp: vec2f,
-  @location(3) angle: vec2f,
-  @location(4) age: vec2f,
-  @location(5) light: vec2f,
+  @location(0) local: vec2f,
+  @location(1) light: vec3f,
 }
 
-fn mark(s: u32, p: f32) -> vec4f {
-  let m = clamp(p, 0.0, f32(MARKS - 1u));
-  let i = min(u32(m), MARKS - 2u);
-  let f = m - f32(i);
-  let at = HEAD + s * SLOT + 16u;
-  let lo = vec4f(SPARKS[at + 4u * i], SPARKS[at + 4u * i + 1u], SPARKS[at + 4u * i + 2u], SPARKS[at + 4u * i + 3u]);
-  let hi = vec4f(SPARKS[at + 4u * i + 4u], SPARKS[at + 4u * i + 5u], SPARKS[at + 4u * i + 6u], SPARKS[at + 4u * i + 7u]);
-  return mix(lo, hi, f);
-}
-
-fn to_pixel(p: vec2f) -> vec2f {
-  return vec2f(p.x / V.pitch + 0.5 * f32(V.w), f32(V.h) - p.y / V.pitch);
+fn mark(at: u32, p: f32) -> vec4f {
+  let i = min(u32(p), MARKS - 2u);
+  let k = at + 16u + 4u * i;
+  let lo = vec4f(SPARKS[k], SPARKS[k + 1u], SPARKS[k + 2u], SPARKS[k + 3u]);
+  let hi = vec4f(SPARKS[k + 4u], SPARKS[k + 5u], SPARKS[k + 6u], SPARKS[k + 7u]);
+  return mix(lo, hi, p - f32(i));
 }
 
 @vertex
-fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> Streak {
-  let s = ii / 2u;
-  let seg = f32(ii % 2u);
+fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) -> Streak {
+  let at = HEAD + s * SLOT;
   var out: Streak;
-  if (SPARKS[HEAD + s * SLOT + 14u] < 0.5) {
+  if (SPARKS[at + 14u] < 0.5) {
     out.pos = vec4f(2.0, 2.0, 0.0, 1.0);
     return out;
   }
-  // The trail ends a step behind the newest place, as far as the display has come
-  // toward the next step, so sparks move smoothly at any frame rate.
+
+  // Two intervals span a solver step. Expose only the last 2.5 ms of travel.
   let head = f32(MARKS - 1u) - 2.0 * (1.0 - V.alpha);
-  let p0 = head - TRAIL + seg;
-  let m0 = mark(s, p0);
-  let m1 = mark(s, p0 + 1.0);
-  let a = to_pixel(m0.xy);
-  let b = to_pixel(m1.xy);
-  let size = SPARKS[HEAD + s * SLOT + 4u];
-  let area = (size / SPARK_SIZE) * (size / SPARK_SIZE);
-  let flicker = SPARKS[HEAD + s * SLOT + 11u];
-  let reach = max(1.5, 3.0 * V.glow_sigma);
-  let d = b - a;
-  let len = length(d);
-  let dir = select(vec2f(1.0, 0.0), d / len, len > 1e-4);
-  let side = vec2f(-dir.y, dir.x);
-  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32((vi >> 1u) & 1u) * 2.0 - 1.0);
-  let ends = select(a - dir * reach, b + dir * reach, corner.x > 0.0);
-  let p = ends + side * reach * corner.y;
-  out.pos = vec4f(p.x / f32(V.w) * 2.0 - 1.0, 1.0 - p.y / f32(V.h) * 2.0, 0.0, 1.0);
-  out.a = a;
-  out.b = b;
-  out.temp = vec2f(m0.z, m1.z);
-  out.angle = vec2f(m0.w, m1.w);
-  out.age = vec2f(TRAIL - seg, TRAIL - seg - 1.0) * PART;
-  out.light = vec2f(V.spark_light * area, flicker);
+  let m = mark(at, head);
+  let travel = (m.xy - mark(at, head - 0.3).xy) / V.pitch;
+  let size = SPARKS[at + 4u] / V.pitch;
+  let axis = vec2f(cos(m.w), sin(m.w));
+  let face = mix(1.0, axis.x * axis.x, SPARKS[at + 11u]);
+
+  // Add the variances of the turning flake, its motion and the pixel filter.
+  // Factor the resulting ellipse into two vectors for a single soft quad.
+  let flake = 0.56 * size * axis;
+  let blur = travel / sqrt(12.0);
+  let variance = 0.19 + 0.026 * size * size + flake * flake + blur * blur;
+  let x = sqrt(variance.x);
+  let shear = (flake.x * flake.y + blur.x * blur.y) / x;
+  let y = sqrt(variance.y - shear * shear);
+  let q = 3.8 * (2.0 * vec2f(f32(vi & 1u), f32(vi >> 1u)) - 1.0);
+  let p = m.xy / V.pitch - 0.5 * travel + vec2f(x, shear) * q.x + vec2f(0.0, y) * q.y;
+  out.pos = vec4f(2.0 * p / vec2f(f32(V.w), f32(V.h)) - vec2f(0.0, 1.0), 0.0, 1.0);
+  out.local = q;
+  // Keep the smallest coals visible. Limit their radiance before the turn
+  // so even a hot flake dims edge-on and blooms only with the scene.
+  let color = soot_color(&SOOT, m.z);
+  let light = color * (14.0 * size * max(size, 1.0) / (x * y));
+  out.light = face * light / (1.0 + 0.055 * light.r);
   return out;
 }
 
 @fragment
 fn streak_fs(in: Streak) -> @location(0) vec4f {
-  let p = in.pos.xy;
-  let d = in.b - in.a;
-  let len2 = dot(d, d);
-  var t = 0.0;
-  if (len2 > 1e-8) { t = clamp(dot(p - in.a, d) / len2, 0.0, 1.0); }
-  let dist = length(p - (in.a + t * d));
-  let len = sqrt(len2);
-  let angle = mix(in.angle.x, in.angle.y, t);
-  let flicker = in.light.y;
-  let turn = 1.0 - flicker + flicker * 1.5707963 * abs(cos(angle));
-  let shine = turn * exp(-mix(in.age.x, in.age.y, t) / AFTERGLOW) * in.light.x;
-  let c = soot_color(&SOOT, mix(in.temp.x, in.temp.y, t)) * shine;
-  let core = max(1.0 - dist, 0.0) / max(len, 1.047);
-  let sg = max(V.glow_sigma, 0.7);
-  let wide = 2.5066283 * sg;
-  let halo = SPARK_GLOW * exp(-0.5 * dist * dist / (sg * sg)) / (wide * max(len, wide));
-  return vec4f(c * (core + halo), 0.0);
+  return vec4f(in.light * exp(-0.5 * dot(in.local, in.local)), 0.0);
 }
