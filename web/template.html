@@ -84,8 +84,8 @@ details[open] summary svg { transform: rotate(180deg); }
 }
 @media (prefers-reduced-motion: reduce) { #panel, #gear { transition: none; } }
 @media (forced-colors: active) { .choices label:has(:checked) { border: 2px solid Highlight; } }
-canvas:first-child[hidden] ~ button { display: none; }
-#message { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 2rem; }
+canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
+#message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
 #message h1 { font-size: 1.3rem; font-weight: 500; margin: 0 0 .6rem; }
 #message p { margin: .2rem 0; opacity: .75; }
 </style>

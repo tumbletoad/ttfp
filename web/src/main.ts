@@ -134,12 +134,12 @@ function randomSeed(): Key {
 
 async function start(): Promise<void> {
   if (!('gpu' in navigator)) {
-    fail('WebGPU is not available here.', 'Update your browser or try another one that supports WebGPU. On a website, WebGPU also needs an https address.');
+    fail('WebGPU is not available here.', 'Try the latest Chrome, Edge or Safari. If you opened a website, use its HTTPS address.');
     return;
   }
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) {
-    fail('WebGPU found no graphics adapter.', 'Turn on graphics acceleration in the browser settings and restart the browser. If it is already on, update the graphics driver.');
+    fail('WebGPU found no graphics adapter.', 'Update your browser. On a computer, check that graphics acceleration is on and your graphics driver is up to date.');
     return;
   }
   const timed = adapter.features.has('timestamp-query');
