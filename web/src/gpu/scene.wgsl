@@ -346,20 +346,24 @@ fn clearance(q: vec3f, ab: vec3f, r: f32) -> f32 {
   return length(max(d, vec2f(0.0)));
 }
 
+fn gap_to_wood(p: vec3f, n: u32, limit: f32) -> f32 {
+  let l = log_at(n);
+  let pose = poses[n];
+  var point = p;
+  if (pose.moved > 0.0) { point = (p - pose.offset) * pose.rotation; }
+  let gap = clearance(point - l.a, l.b - l.a, log_bound(l));
+  if (gap > limit) { return limit; }
+  let f = timber(l);
+  return min(limit, max(outside(l, f, (point - l.a) * f.basis), gap));
+}
+
 // How near a point lies to wood or embers other than log `own`, as 1 at a touch.
 fn exposure(p: vec3f, own: u32) -> f32 {
   let bed = max(p.y - bed_base(bed_row(p.x), p.z), 0.0);
   var nearest = min(bed, CONTACT);
   for (var n = 0u; n < log_count(); n++) {
     if (n == own) { continue; }
-    let l = log_at(n);
-    let pose = poses[n];
-    var point = p;
-    if (pose.moved > 0.0) { point = (p - pose.offset) * pose.rotation; }
-    let gap = clearance(point - l.a, l.b - l.a, log_bound(l));
-    if (gap > nearest) { continue; }
-    let f = timber(l);
-    nearest = min(nearest, max(outside(l, f, (point - l.a) * f.basis), gap));
+    nearest = gap_to_wood(p, n, nearest);
   }
   // Close contact shields the grain. Across a gap the bed dominates again.
   return mix(exp(-nearest / WARMTH), exp(-bed / WARMTH), smoothstep(WARMTH, CONTACT, nearest));
