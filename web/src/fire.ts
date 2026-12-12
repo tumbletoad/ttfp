@@ -203,7 +203,7 @@ export class Fire {
   /** One swept segment in picture meters per solver step, regardless of mouse polling rate. */
   stir(x: number, y: number): void {
     const p = this.stroke;
-    if (!p || Math.hypot(x - p.toX, y - p.toY) > 0.18 || Math.hypot(x - p.x, y - p.y) > 0.18) {
+    if (!p || Math.hypot(x - p.x, y - p.y) > 0.18) {
       this.stroke = { x, y, toX: x, toY: y };
     } else {
       p.toX = x;

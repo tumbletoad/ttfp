@@ -454,17 +454,15 @@ async function start(): Promise<void> {
     idleTimer = window.setTimeout(hideControls, ms);
   };
   const stopStirring = (): void => fire.stopStirring();
-  for (const event of ['pointerenter', 'pointerleave', 'gotpointercapture', 'lostpointercapture']) {
-    canvas.addEventListener(event, stopStirring);
-  }
-  for (const event of ['pointerdown', 'pointerup', 'pointercancel', 'blur', 'resize', 'keydown', 'wheel', 'focusin']) {
+  canvas.addEventListener('pointerleave', stopStirring);
+  for (const event of ['pointerdown', 'pointercancel', 'blur', 'keydown', 'wheel']) {
     window.addEventListener(event, stopStirring);
   }
   document.addEventListener('visibilitychange', stopStirring);
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'mouse') showControls(MOUSE_REST);
     if (e.pointerType !== 'mouse' || e.target !== canvas || e.buttons || canvas.hasPointerCapture(e.pointerId)) return stopStirring();
-    if (!panel.hidden || !document.hasFocus() || document.hidden) return stopStirring();
+    if (!panel.hidden || document.hidden) return stopStirring();
     const x = (2 * e.clientX / canvas.clientWidth - 1) * fire.scene.halfWidth;
     const y = (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT;
     fire.stir(x, y);
