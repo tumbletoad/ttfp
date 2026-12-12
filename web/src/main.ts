@@ -8,7 +8,7 @@ import { Governor } from './govern';
 import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
-import { Cap } from './pace';
+import { Cap, Refresh } from './pace';
 import { cpu } from './profile';
 import { type RecordState, type Recording, Recorder } from './record';
 import { Renderer } from './render';
@@ -169,7 +169,9 @@ async function start(): Promise<void> {
   const floor = (stored.losses ?? 0) > 0 ? Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1) : 0;
   let level = floor;
   // The address's frame rate and quality hold for the visit, and are not stored.
-  let fps: Fps = chosen('fps', FPS) ?? stored.fps ?? '60';
+  let refresh = new Refresh();
+  let override = chosen('fps', FPS) ?? stored.fps;
+  let fps: Fps = override ?? 'uncapped';
   let quality: Quality = chosen('quality', QUALITIES) ?? stored.quality ?? 'auto';
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
@@ -384,7 +386,9 @@ async function start(): Promise<void> {
     const t = e.target as HTMLInputElement & HTMLSelectElement;
     if (t.name === 'fps') {
       fps = t.value as Fps;
-      save({ fps });
+      override = fps === refresh.fps ? undefined : fps;
+      save({ fps: override });
+      cap.reset();
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
     } else if (t.name === 'quality') {
@@ -499,6 +503,7 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
     cap.reset();
+    refresh = new Refresh();
     // The GPU's times start afresh, without the frames before the tab was hidden.
     reportAt = last + 1000;
     timing?.forget();
@@ -534,7 +539,7 @@ async function start(): Promise<void> {
   // The governor, once a second, as the GPU's times for that second come in.
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
-    const next = governor.judge(level, gpu, budget);
+    const next = governor.judge(level, gpu, budget, fps === 'uncapped' ? refresh.period : undefined);
     if (next === level) return;
     rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;
@@ -555,6 +560,14 @@ async function start(): Promise<void> {
 
   const frame = (now: number): void => {
     if (lost) return;
+    refresh.tick(now);
+    if (!override && refresh.fps && fps !== refresh.fps) {
+      fps = refresh.fps;
+      cap.reset();
+      governor.reset();
+      field<HTMLSelectElement>('fps').value = fps;
+      rec?.change({ kind: 'state', ...state() });
+    }
     if (fps === '60' && running && !cap.take(now)) {
       rec?.frame(now, false);
       requestAnimationFrame(frame);
@@ -570,6 +583,7 @@ async function start(): Promise<void> {
       pendingSize = undefined;
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
+        refresh = new Refresh();
         governor.reset();
       }
     }

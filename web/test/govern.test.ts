@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Governor, type Level } from '../src/govern';
+import { Refresh } from '../src/pace';
 
 const LEVELS: Level[] = [
   { scale: 1, rows: 384 },
@@ -96,6 +97,30 @@ test('a budget is kept to', () => {
   const end = levels[levels.length - 1];
   assert.ok(gpu(end) <= 3 && gpu(end - 1) > 3, levels.join(' '));
   assert.ok(levels.slice(40).every((l) => l === end), levels.join(' '));
+});
+
+test('Auto keeps full detail with headroom, and missed callbacks cannot raise its budget', () => {
+  const g = new Governor(LEVELS, 0);
+  const refresh = new Refresh();
+  for (let k = 0; k < 75; k++) refresh.tick((k * 1000) / 75);
+  const judge = (ms: number) => g.judge(0, ms, undefined, refresh.period);
+  for (let i = 0; i < 10; i++) assert.equal(judge(8.7), 0);
+  assert.equal(judge(10), 0);
+  for (let k = 75; k < 150; k += 2) refresh.tick((k * 1000) / 75);
+  assert.equal(judge(10), 1);
+  g.reset();
+  for (let i = 0; i < 10; i++) assert.equal(g.judge(0, 10), 0);
+});
+
+test('Auto bounds the share of GPU time even at high refresh rates', () => {
+  for (const hz of [90, 144, 240]) {
+    const g = new Governor(LEVELS, 0);
+    const period = 1000 / hz;
+    for (let i = 0; i < 3; i++) assert.equal(g.judge(0, 0.65 * period, undefined, period), 0);
+    assert.equal(g.judge(0, 0.8 * period, 10, period), 0);
+    assert.equal(g.judge(0, 0.8 * period, undefined, period), 0);
+    assert.equal(g.judge(0, 0.8 * period, undefined, period), 1);
+  }
 });
 
 test('without the GPU timed it holds the level', () => {

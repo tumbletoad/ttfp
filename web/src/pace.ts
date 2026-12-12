@@ -1,4 +1,24 @@
-// Holding the frame rate to 60 on a faster display.
+/** Include callbacks the cap skips. Keep the shortest median so a run of
+ * missed callbacks cannot loosen the GPU budget. */
+export class Refresh {
+  private last?: number;
+  private gaps: number[] = [];
+  period = 1000 / 60;
+  fps?: '60' | 'uncapped';
+
+  tick(now: number): void {
+    if (this.last !== undefined && now > this.last) this.gaps.push(now - this.last);
+    this.last = now;
+    if (this.gaps.length < 24) return;
+    this.gaps.sort((a, b) => a - b);
+    this.period = Math.min(this.period, this.gaps[11]);
+    this.gaps.length = 0;
+    // At 120 or 240 Hz the cap gives an even stride. At 75, 90 or 144 it cannot.
+    const hz = 1000 / this.period;
+    const multiple = Math.round(hz / 60);
+    this.fps = multiple >= 2 && Math.abs(hz - multiple * 60) < 5 ? '60' : 'uncapped';
+  }
+}
 
 /**
  * Draws a display's frame once the time since the last frame drawn reaches `period`

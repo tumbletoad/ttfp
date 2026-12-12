@@ -1,4 +1,4 @@
-// Choosing the quality level from the GPU's time per frame, and from nothing else.
+// Choosing the quality level from GPU time and the draw period.
 
 /** The share of a frame's period the GPU may take. */
 const SHARE = 0.7;
@@ -12,12 +12,6 @@ const WAIT = 5;
 const FAILED = 10;
 /** The most windows a run of failed steps up makes the next one wait. */
 const LONGEST_WAIT = 300;
-/**
- * The frame's period the target is a share of: 60 Hz, capped or not. A display's own
- * period cannot be told from frames the GPU made it miss, so "as the display" draws
- * every frame it can at the quality that holds 60.
- */
-const PERIOD = 1000 / 60;
 
 /** A level's render scale and grid rows. */
 export interface Level {
@@ -42,7 +36,7 @@ export function costRatios(levels: Level[]): number[] {
  * two windows of about a second, and up when the time foreseen for the level above,
  * from the time measured now and that level's cost ratio, leaves a margin. A step up
  * that fails raises that ratio to what it cost, and doubles the wait before the next
- * try. The target is a share of 1/60 s, or the budget asked for. Without the GPU's
+ * try. The target is a share of the draw period, or the budget asked for. Without the GPU's
  * times it holds the level, and a window without them breaks a run.
  */
 export class Governor {
@@ -65,7 +59,7 @@ export class Governor {
    * The level for the next window, from the window just closed at `level`: the GPU's
    * mean milliseconds per frame if timed, and the budget asked for, if any.
    */
-  judge(level: number, gpu: number | undefined, budget?: number): number {
+  judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60): number {
     this.sinceUp++;
     if (gpu === undefined || !Number.isFinite(gpu) || gpu <= 0) {
       this.over = 0;
@@ -77,7 +71,7 @@ export class Governor {
       this.settling--;
       return level;
     }
-    const target = budget ?? SHARE * PERIOD;
+    const target = budget ?? SHARE * period;
     if (gpu > target) {
       this.room = 0;
       if (++this.over < OVER || level >= this.ratios.length - 1) return level;

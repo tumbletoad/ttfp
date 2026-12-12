@@ -38,7 +38,9 @@ You can also open `dist/index.html` from disk in a browser with WebGPU.
 
 The gear at the top right opens the settings panel. It shows while the mouse moves, and on a touch screen after a tap. The intensity runs from 0%, smouldering wood, to 100%, a roaring fire, and shows the wood's gas per meter of bed beside it, as `60% (81 l/s)`. Every visit starts at 60% and spread 0.9, with the draft, the chimney and the sparks drawn from the seed between 0.2 and 0.8. A fresh fire draws those and its intensity, from 20% to 80%, and keeps the spread. The browser keeps only the frame rate, the quality and the meter; Auto starts afresh at the best level each visit.
 
-The panel's frame rate is 60 by default. "As the display" draws every frame the display shows. Quality "Auto" times the GPU and keeps it within 70% of 1/60 s, capped or not, since a display's own rate cannot be told apart from frames a slow GPU made it miss: it lowers the render scale and the grid when the GPU takes longer, and raises them again when the level above is sure to fit. Where the browser cannot time the GPU, Auto keeps the level it starts at, and the panel says so; choose a lower quality by hand if the fire stutters. High, medium and low fix the level.
+By default the page draws every frame the browser offers. When the measured refresh rate is close to a multiple of 60 Hz, such as 120 or 240 Hz, it caps at 60 to save work. At 75, 90 or 144 Hz it keeps the even rhythm of the display. The solver still steps at 60 Hz and the renderer blends between steps. The panel shows the rate in use. Choose the other rate to save an override. Choosing the display's default again clears that override.
+
+Quality "Auto" targets a mean GPU time of 70% of the draw period, counting rates below 60 Hz as 60 Hz. The page measures intervals between callbacks before applying the cap and keeps the shortest median until a resize or pause, so missed callbacks cannot raise the budget. Where the browser cannot time the GPU, Auto keeps the level it starts at and the panel says so. High, medium and low fix the level.
 
 URL parameters, all optional:
 
