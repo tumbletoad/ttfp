@@ -350,6 +350,7 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
   gear.addEventListener('click', openPanel);
+  panel.addEventListener('close', () => canvas.focus());
   display.addEventListener('toggle', () => {
     if (display.open) display.scrollIntoView({ block: 'start' });
   });
