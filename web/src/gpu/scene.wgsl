@@ -337,22 +337,32 @@ fn surface_add(a: Surface, b: Surface, w: f32) -> Surface {
   );
 }
 
+// Distance to the solid cylinder containing a log, including its flat ends.
+fn clearance(q: vec3f, ab: vec3f, r: f32) -> f32 {
+  let span = length(ab);
+  let axis = ab / span;
+  let x = dot(q, axis);
+  let d = vec2f(length(q - x * axis) - r, max(-x, x - span));
+  return length(max(d, vec2f(0.0)));
+}
+
 // How near a point lies to wood or embers other than log `own`, as 1 at a touch.
 fn exposure(p: vec3f, own: u32) -> f32 {
-  var nearest = max(p.y - bed_base(bed_row(p.x), p.z), 0.0);
+  let bed = max(p.y - bed_base(bed_row(p.x), p.z), 0.0);
+  var nearest = min(bed, CONTACT);
   for (var n = 0u; n < log_count(); n++) {
     if (n == own) { continue; }
     let l = log_at(n);
     let pose = poses[n];
     var point = p;
     if (pose.moved > 0.0) { point = (p - pose.offset) * pose.rotation; }
-    let ab = l.b - l.a;
-    let u = clamp(dot(point - l.a, ab) / dot(ab, ab), 0.0, 1.0);
-    if (length(point - l.a - u * ab) > nearest + log_bound(l)) { continue; }
+    let gap = clearance(point - l.a, l.b - l.a, log_bound(l));
+    if (gap > nearest) { continue; }
     let f = timber(l);
-    nearest = min(nearest, max(outside(l, f, (point - l.a) * f.basis), 0.0));
+    nearest = min(nearest, max(outside(l, f, (point - l.a) * f.basis), gap));
   }
-  return exp(-nearest / WARMTH);
+  // Close contact shields the grain. Across a gap the bed dominates again.
+  return mix(exp(-nearest / WARMTH), exp(-bed / WARMTH), smoothstep(WARMTH, CONTACT, nearest));
 }
 
 // The worn lower edges of the bricks face the fire.

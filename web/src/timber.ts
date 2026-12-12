@@ -1,9 +1,9 @@
-import { cameraWgsl, FLOOR, SLANT } from './camera';
+import { cameraWgsl, CONTACT, SLANT } from './camera';
 import noise from './gpu/noise.wgsl';
 import scene from './gpu/scene.wgsl';
 import surfaces from './gpu/surfaces.wgsl';
 import { compile } from './pipelines';
-import { MAX_LOGS, type Scene } from './scene';
+import { type Log, MAX_LOGS, type Scene } from './scene';
 import { bound, type Poses } from './poses';
 
 const angles = 96;
@@ -14,14 +14,28 @@ const tile_w = 1024;
 const tile_h = 512;
 export const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
 
-type Box = { left: number; top: number; right: number; bottom: number };
+class Box {
+  log?: Log;
+  left = 0;
+  right = 0;
+  top = 0;
+  bottom = 0;
+  low = 0;
+  high = 0;
+}
 
 function project(box: Box, scene: Scene, ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): void {
   const { width, height, pitch } = scene;
   const a = ay - SLANT * az, b = by - SLANT * bz;
-  const ry = r * Math.hypot(1, SLANT);
-  box.left = width / 2 + (Math.min(ax, bx) - r) / pitch;
-  box.right = width / 2 + (Math.max(ax, bx) + r) / pitch;
+  // Widths of a circular end on screen and in the hearth.
+  const dx = bx - ax, dy = by - ay, dz = bz - az;
+  const k = r / Math.sqrt(dx * dx + dy * dy + dz * dz);
+  const rx = k * Math.sqrt(dy * dy + dz * dz);
+  const ry = k * Math.sqrt((1 + SLANT * SLANT) * dx * dx + (dz + SLANT * dy) ** 2);
+  box.low = Math.min(ay, by) - r;
+  box.high = Math.max(ay, by) + r;
+  box.left = width / 2 + (Math.min(ax, bx) - rx) / pitch;
+  box.right = width / 2 + (Math.max(ax, bx) + rx) / pitch;
   box.top = height - (Math.max(a, b) + ry) / pitch;
   box.bottom = height - (Math.min(a, b) - ry) / pitch;
 }
@@ -38,7 +52,7 @@ export class Timber {
   private mesh!: GPUBindGroup;
   private material!: GPUBindGroup;
   private readonly boxes: Box[] = [];
-  private readonly box: Box = { left: 0, top: 0, right: 0, bottom: 0 };
+  private readonly box = new Box();
 
   static async create(d: GPUDevice): Promise<Timber> {
     const module = d.createShaderModule({ code: cameraWgsl + noise + scene + surfaces });
@@ -93,6 +107,8 @@ export class Timber {
   }
 
   layout(scene: Scene, poses: Poses, surfaces: GPUTexture[], time?: Timer): void {
+    // A removed piece can return after a resize. Drop its old projection too.
+    this.boxes.length = poses.logs.length;
     const d = this.d;
     const scn = { binding: 0, resource: { buffer: poses.scene } };
     const transform = { binding: 9, resource: { buffer: poses.transforms } };
@@ -138,31 +154,35 @@ export class Timber {
     const { width, height } = scene;
     let left = 0, top = 0, right = width, bottom = height;
     const b = poses.bounds;
-    if (b[1]) {
-      left = width; top = height; right = bottom = 0;
-      for (let i = 4; i < 4 + 8 * b[1]; i += 8) {
-        project(this.box, scene, b[i], b[i + 1], b[i + 2], b[i + 4], b[i + 5], b[i + 6], b[i + 3]);
-        left = Math.min(left, Math.floor(this.box.left));
-        top = Math.min(top, Math.floor(this.box.top));
-        right = Math.max(right, Math.ceil(this.box.right));
-        bottom = Math.max(bottom, Math.ceil(this.box.bottom));
-      }
-    }
-    const x0 = left, y0 = top, x1 = right, y1 = bottom;
     for (let i = 0; i < logs.length; i++) {
       const l = logs[i];
-      const box = this.boxes[i] ??= { left: 0, top: 0, right: 0, bottom: 0 };
-      const r = bound(l);
-      project(box, scene, ...l.a, ...l.b, r);
-      if (!b[1]) continue;
-      // The floor bounds the distance at which a neighbour can change this log's exposure.
-      const reach = 1 + Math.max(0, Math.max(l.a[1], l.b[1]) + r - FLOOR) / scene.pitch;
-      const rise = reach * Math.hypot(1, SLANT);
-      if (box.left >= x1 + reach || box.right <= x0 - reach || box.top >= y1 + rise || box.bottom <= y0 - rise) continue;
-      left = Math.min(left, Math.max(box.left, x0 - reach));
-      right = Math.max(right, Math.min(box.right, x1 + reach));
-      top = Math.min(top, Math.max(box.top, y0 - rise));
-      bottom = Math.max(bottom, Math.min(box.bottom, y1 + rise));
+      const box = this.boxes[i] ??= new Box();
+      // Only a new layout changes the projection of an unchanged log.
+      if (b[1] && box.log === l) continue;
+      box.log = l;
+      project(box, scene, ...l.a, ...l.b, bound(l));
+    }
+    const reach = CONTACT + scene.pitch;
+    const margin = reach / scene.pitch;
+    const rise = margin * Math.sqrt(1 + SLANT * SLANT);
+    if (b[1]) { left = width; top = height; right = bottom = 0; }
+    for (let i = 4; i < 4 + 8 * b[1]; i += 8) {
+      project(this.box, scene, b[i], b[i + 1], b[i + 2], b[i + 4], b[i + 5], b[i + 6], b[i + 3]);
+      left = Math.min(left, this.box.left); top = Math.min(top, this.box.top);
+      right = Math.max(right, this.box.right); bottom = Math.max(bottom, this.box.bottom);
+      // Separation in height leaves less reach along the hearth.
+      const y0 = this.box.top - rise, y1 = this.box.bottom + rise;
+      for (let j = 0; j < logs.length; j++) {
+        const box = this.boxes[j];
+        if (box.top >= y1 || box.bottom <= y0) continue;
+        const dy = Math.max(0, box.low - this.box.high, this.box.low - box.high);
+        if (dy >= reach) continue;
+        const radius = dy ? Math.sqrt(reach * reach - dy * dy) / scene.pitch : margin;
+        const x0 = this.box.left - radius, x1 = this.box.right + radius;
+        if (box.left >= x1 || box.right <= x0) continue;
+        left = Math.min(left, Math.max(box.left, x0)); right = Math.max(right, Math.min(box.right, x1));
+        top = Math.min(top, Math.max(box.top, y0)); bottom = Math.max(bottom, Math.min(box.bottom, y1));
+      }
     }
     left = Math.max(0, Math.floor(left)); top = Math.max(0, Math.floor(top));
     right = Math.min(width, Math.ceil(right)); bottom = Math.min(height, Math.ceil(bottom));
