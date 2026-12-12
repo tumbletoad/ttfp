@@ -72,13 +72,12 @@ fn flame_at(g: vec2f) -> vec4f {
 
 struct Surf {
   albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, gas: f32,
-  floor_light: f32, room_light: f32, glow: vec3f,
+  floor_light: f32, glow: vec3f,
 }
 
 fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
   let n = b.xy * 2.0 - 1.0;
-  // A negative marker picks a spot along the bed (-1.5 directly below).
-  // Sample each layout there before fading between their glows.
+  // Sample each layout's bed position (-1.5 means no offset) before fading.
   let mark = c.x;
   var at = g;
   if (mark < 0.0) {
@@ -89,7 +88,7 @@ fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
     glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * c.z;
   }
   return Surf(a.rgb, vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0))), b.z, b.w, c.y, a.a,
-    max(mark, 0.0), select(1.0, 0.0, mark < 0.0), glow);
+    max(mark, 0.0), glow);
 }
 
 fn surface_at(p: vec2i, g: vec2f) -> Surf {
@@ -99,7 +98,7 @@ fn surface_at(p: vec2i, g: vec2f) -> Surf {
   let t = V.fading;
   return Surf(mix(was.albedo, now.albedo, t), mix(was.normal, now.normal, t), mix(was.front, now.front, t),
     mix(was.near, now.near, t), mix(was.far, now.far, t), mix(was.gas, now.gas, t),
-    mix(was.floor_light, now.floor_light, t), mix(was.room_light, now.room_light, t), mix(was.glow, now.glow, t));
+    mix(was.floor_light, now.floor_light, t), mix(was.glow, now.glow, t));
 }
 
 // The surface's heat between the cells, see `thermal` in emit.wgsl.
@@ -148,7 +147,7 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   // as deep as the bed, seen from `h` above it, fills this share of the view below.
   let h = max(y - BED_TOP, 0.0);
   let seen = 0.5 * (1.0 - h / sqrt(h * h + BED_SPAN * BED_SPAN));
-  let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0) * s.room_light;
+  let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
   if (facing > 0.0) {
     var bed = vec3f(0.0);
     for (var k = -4; k <= 4; k++) {
