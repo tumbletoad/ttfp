@@ -461,10 +461,19 @@ export class Scene {
       if (!fall) continue;
       const { from, distance, lift } = fall;
       const age = fall.age + dt;
-      const f = lift ? smooth((age - 0.78) / 0.44) : Math.min(1, 4.905 * age * age / distance);
-      // Finish the turn above the pile, then lower vertically into the gap.
-      const now = between(from, to, lift ? smooth((age - 0.15) / 0.65) : f);
-      if (lift) now.cy = from.cy + (lift - from.cy) * smooth(age / 0.54) + (to.cy - lift) * f;
+      const f = lift ? Math.min(1, age / 1.22) : Math.min(1, 4.905 * age * age / distance);
+      const turn = lift ? smooth(age / 0.94) : f;
+      const now = between(from, to, turn);
+      if (lift) {
+        // Lead with the inner end, completing the turn before the short drop.
+        const u = f * f * (2.5 - 1.5 * f);
+        const arc = 4 * u * (1 - u);
+        now.cy = from.cy + (to.cy - from.cy) * u + (lift - (from.cy + to.cy) / 2) * arc;
+        const swing = (to.cx < 0 ? 1 : -1) * smooth(age / 0.24) * (1 - smooth((age - 0.24) / 0.8));
+        now.cx -= 0.4 * to.length * swing;
+        now.sin += 0.2 * swing;
+        now.cos = Math.sqrt(1 - now.sin * now.sin);
+      }
       this.clear(now, i);
       // A support can hold a log up while it turns. When it slips out, only
       // the previous step's actual drop carries over.
