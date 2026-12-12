@@ -84,8 +84,8 @@ details[open] summary svg { transform: rotate(180deg); }
 }
 @media (prefers-reduced-motion: reduce) { #panel, #gear { transition: none; } }
 @media (forced-colors: active) { .choices label:has(:checked) { border: 2px solid Highlight; } }
-canvas:first-child[hidden] ~ button { display: none; }
-#message { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 2rem; }
+canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
+#message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
 #message h1 { font-size: 1.3rem; font-weight: 500; margin: 0 0 .6rem; }
 #message p { margin: .2rem 0; opacity: .75; }
 </style>
@@ -122,9 +122,9 @@ Light a fresh fire
 </form>
 </dialog>
 <div id="message" hidden>
-<h1>This fireplace needs WebGPU</h1>
+<h1>The fire is out</h1>
 <p class="why"></p>
-<p>It burns in a current Chrome or Edge on Windows, macOS, ChromeOS and Android, and on Linux from Chrome 144, in Safari 26 or newer on macOS, iOS and iPadOS, and in Firefox 141 or newer on Windows.</p>
+<p class="next">Reload the page to try again. If this keeps happening, restart the browser or update the graphics driver.</p>
 </div>
 <script>/*BUNDLE*/</script>
 </body>
