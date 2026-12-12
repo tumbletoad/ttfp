@@ -57,13 +57,17 @@ test('a replacement comes over the lip and settles without jumping through a sup
   const scene = new Scene(rng.next(), 2560, 1080, 0.9);
   const next = scene.place(scene.fresh()!)!;
   const incoming = () => next.logs.at(-1)!;
-  const height = () => incoming().a[1] - SLANT * incoming().a[2];
-  let y = height();
-  assert.ok(y < 0);
+  const heights = () => [incoming().a, incoming().b].map(([_, y, z]) => y - SLANT * z);
+  const length = () => Math.hypot(...incoming().b.map((x, i) => x - incoming().a[i]));
+  const size = length();
+  let y = heights();
+  assert.ok(Math.max(...y) < 0);
   for (let i = 0; i < 90; i++) {
     next.advance(DT);
-    assert.ok(Math.abs(height() - y) < 0.035);
-    y = height();
+    const h = heights();
+    assert.ok(h.every((v, j) => Math.abs(v - y[j]) < 0.035));
+    assert.ok(Math.abs(length() - size) < 1e-10);
+    y = h;
   }
   assert.equal(incoming(), next.landing(incoming().grain));
 });
