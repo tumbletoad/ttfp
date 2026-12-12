@@ -391,7 +391,7 @@ struct BedHit { z: f32, coal: vec3f, normal: vec3f, hit: bool }
 // Overlapping tilted faces with clipped corners. Keep the height, seed and
 // local coordinates of the highest face.
 fn flakes(seed: u32, p: vec2f, scale: f32) -> vec4f {
-  var best = vec4f(0.0);
+  var best = vec4f(0.0, 0.5, 0.0, 0.0);
   for (var j = -1; j <= 1; j++) {
     for (var i = -1; i <= 1; i++) {
       let cell = vec2i(floor(p)) + vec2i(i, j);
@@ -413,9 +413,8 @@ fn flakes(seed: u32, p: vec2f, scale: f32) -> vec4f {
 // voxelizer needs coal_at in plan.
 fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
   var miss: BedHit;
-  let bank = BED_DEPTH * b.lumps * b.edge;
   let rim = y + SLANT * b.front - FLOOR;
-  let rear = FLOOR + bank - SLANT * (b.back + BACK_RAMP);
+  let rear = FLOOR + BED_DEPTH * b.lumps - SLANT * (b.back + BACK_RAMP);
   if (b.outer <= 0.0 || rim < -SLANT * SPILL || y > rear + 0.016) { return miss; }
 
   let seed = pieces_key().x;
@@ -424,7 +423,7 @@ fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
   let grit = coal_noise(seed + 2u, (q + vec2f(0.44 * y, -0.44 * x)) / 0.0034);
   let p = q + vec2f(0.004 * warp + 0.001 * grit, 0.005 * warp + 0.0012 * grit);
   let big = flakes(seed, p / vec2f(0.064, 0.043), smoothstep(-0.006, 0.015, rim + 0.009 * warp) * b.edge);
-  let scatter = smooth01(0.64 + rim / (SLANT * SPILL) + 0.42 * warp) * b.outer * (0.18 + 0.82 * b.edge);
+  let scatter = smooth01(0.64 + rim / (SLANT * SPILL) + 0.42 * warp) * b.outer * (0.56 + 0.44 * b.edge);
   let chip = flakes(seed + 1u, p / vec2f(0.016, 0.0095), 0.55 * scatter);
   let c = select(chip, big, big.x > chip.x);
   let h = COAL_HIGH * c.x + 0.0018 * scatter * smoothstep(0.23, 0.69, grit + 0.25 * warp);
@@ -432,6 +431,7 @@ fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
   // Invert the projected front as a straight ramp, then correct for its
   // rounded profile. The same expression reaches the plateau and bare floor.
   let ramp = SLANT * FRONT_RAMP;
+  let bank = BED_DEPTH * b.lumps * bed_edge(x + 0.028 * warp);
   let t = clamp((rim - h) / (bank + ramp), 0.0, 1.0);
   let base = bank * mix(t, smooth01(t), ramp / (bank + ramp));
   let z = (FLOOR + base + h - y) / SLANT;
