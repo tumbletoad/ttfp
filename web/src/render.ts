@@ -67,9 +67,12 @@ export class Renderer {
     stops: GPUComputePipeline;
     luminance: GPUComputePipeline;
     halve: GPUComputePipeline;
+    downsample: GPUComputePipeline;
     blur: GPUComputePipeline;
+    glow: GPUComputePipeline;
     adapt: GPUComputePipeline;
     blend: GPUComputePipeline;
+    bedLight: GPUComputePipeline;
     thermal: GPUComputePipeline;
     carry: GPUComputePipeline;
     surfaces: GPURenderPipeline;
@@ -100,6 +103,8 @@ export class Renderer {
   private bloom: GPUTexture[] = [];
   private bloomGroups: GPUBindGroup[] = [];
   private glows: Blur[] = [];
+  private bedLight!: GPUBuffer;
+  private bedGroup!: GPUBindGroup;
   private compositeGroup!: GPUBindGroup;
   private streakGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
@@ -144,9 +149,12 @@ export class Renderer {
       stops: compute(light, 'lay_stops'),
       luminance: compute(pyramid, 'luminance'),
       halve: compute(pyramid, 'halve'),
+      downsample: compute(pyramid, 'downsample'),
       blur: compute(pyramid, 'blur'),
+      glow: compute(pyramid, 'glow'),
       adapt: compute(pyramid, 'adapt'),
       blend: compute(frame, 'blend'),
+      bedLight: compute(composite, 'bed_light'),
       thermal: compute(light, 'thermal'),
       carry: compute(light, 'carry_heat'),
       surfaces: device.createRenderPipeline({
@@ -173,8 +181,9 @@ export class Renderer {
     };
   }
 
-  private blur(src: GPUTexture, level: number, sigma: number, w: number, h: number, owned: (GPUTexture | GPUBuffer)[]): Blur {
+  private blur(src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], pipe = this.pipes.blur): Blur {
     const d = this.device;
+    const { width: w, height: h } = src;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     const tmp = tex(d, w, h, 'rgba16float', usage);
     const out = tex(d, w, h, 'rgba16float', usage);
@@ -190,39 +199,37 @@ export class Renderer {
     };
     const group = (u: GPUBuffer, a: GPUTexture, b: GPUTexture): GPUBindGroup =>
       d.createBindGroup({
-        layout: this.pipes.blur.getBindGroupLayout(0),
+        layout: pipe.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: u } },
           { binding: 1, resource: a.createView() },
           { binding: 2, resource: b.createView() },
+          ...(pipe === this.pipes.glow ? [{ binding: 5, resource: this.linear }] : []),
         ],
       });
     return { level, sigma, out, groups: [group(uniform(1), src, tmp), group(uniform(0), tmp, out)], size: [w, h] };
   }
 
-  /** A pyramid of halvings from `base`: the first by `first`, the rest by `halve`. */
   private halvings(
     base: GPUTexture,
-    w: number,
-    h: number,
     levels: number,
-    first: GPUComputePipeline,
     owned: (GPUTexture | GPUBuffer)[],
+    pipe = this.pipes.halve,
+    start = 1,
   ): [GPUTexture[], GPUBindGroup[], GPUBuffer[]] {
     const d = this.device;
     const textures: GPUTexture[] = [];
     const groups: GPUBindGroup[] = [];
     const uniforms: GPUBuffer[] = [];
     let src = base;
-    for (let l = 1; l <= levels; l++) {
-      const lw = Math.max(Math.floor(w / 2 ** l), 1);
-      const lh = Math.max(Math.floor(h / 2 ** l), 1);
+    for (let l = start; l <= levels; l++) {
+      const lw = Math.max(Math.floor(base.width / 2 ** l), 1);
+      const lh = Math.max(Math.floor(base.height / 2 ** l), 1);
       const t = tex(d, lw, lh, 'rgba16float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
       const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       d.queue.writeBuffer(u, 0, new Uint32Array([0, 0, lw, lh]));
       uniforms.push(u);
       owned.push(t, u);
-      const pipe = l === 1 ? first : this.pipes.halve;
       groups.push(
         d.createBindGroup({
           layout: pipe.getBindGroupLayout(0),
@@ -230,6 +237,7 @@ export class Renderer {
             { binding: 0, resource: { buffer: u } },
             { binding: 1, resource: src.createView() },
             { binding: 2, resource: t.createView() },
+            ...(pipe === this.pipes.downsample ? [{ binding: 5, resource: this.linear }] : []),
           ],
         }),
       );
@@ -288,8 +296,8 @@ export class Renderer {
     }
     for (const r of previous) r.destroy();
     owned.push(...this.flames, this.flameMix, this.aux, this.therm);
-    [this.auxLevels, this.auxGroups] = this.halvings(this.aux, nx, ny, 1, this.pipes.halve, owned);
-    this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), nx >> 1, ny >> 1, owned);
+    [this.auxLevels, this.auxGroups] = this.halvings(this.aux, 1, owned);
+    this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned);
     this.emitGroups = [];
     let levels = 0;
     while (levels < 6 && (nx >> (levels + 1)) << (levels + 1) === nx && (ny >> (levels + 1)) << (levels + 1) === ny) levels++;
@@ -297,7 +305,7 @@ export class Renderer {
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / (h * 2.5))), 1), levels);
     const wanted = [NEAR, ...FAR].map(levelFor);
     // The first level's groups come from `pyramidFirst`, one for each of the last two steps.
-    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], nx, ny, Math.max(...wanted), this.pipes.halve, owned);
+    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], Math.max(...wanted), owned);
     this.pyramid = pyramid;
     this.pyramidGroups = groups;
     this.pyramidFirst = this.flames.map((f) =>
@@ -313,7 +321,7 @@ export class Renderer {
     );
     this.lights = [NEAR, ...FAR].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), nx >> l, ny >> l, owned);
+      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned);
     });
     this.thermalGroup = d.createBindGroup({
       layout: this.pipes.thermal.getBindGroupLayout(0),
@@ -339,17 +347,20 @@ export class Renderer {
     this.w = w;
     this.h = h;
     this.hdr = tex(d, w, h, HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
-    owned.push(this.hdr);
+    this.bedLight = d.createBuffer({ size: w * 32, usage: GPUBufferUsage.STORAGE });
+    owned.push(this.hdr, this.bedLight);
     this.hdrView = this.hdr.createView();
     const pitch = VIEW_HEIGHT / h;
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
-    const [bloom, groups] = this.halvings(this.hdr, w, h, Math.max(...wanted), this.pipes.halve, owned);
+    // Skip the half-size image when neither glow needs it.
+    const start = Math.min(2, ...wanted);
+    const [bloom, groups] = this.halvings(this.hdr, Math.max(...wanted), owned, this.pipes.downsample, start);
     this.bloom = bloom;
     this.bloomGroups = groups;
     this.glows = [GLOW_NEAR, GLOW_WIDE].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(bloom[l - 1], l, sigma / pitch / 2 ** l, Math.max(Math.floor(w / 2 ** l), 1), Math.max(Math.floor(h / 2 ** l), 1), owned);
+      return this.blur(bloom[l - start], l, sigma / pitch / 2 ** l, owned, this.pipes.glow);
     });
     const smallest = bloom[bloom.length - 1];
     const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -423,6 +434,15 @@ export class Renderer {
         ],
       }),
     );
+    this.bedGroup = d.createBindGroup({
+      layout: this.pipes.bedLight.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 1, resource: { buffer: this.soot } },
+        { binding: 2, resource: { buffer: this.therm } },
+        { binding: 18, resource: { buffer: this.bedLight } },
+      ],
+    });
     this.compositeGroup = d.createBindGroup({
       layout: this.pipes.composite.getBindGroupLayout(0),
       entries: [
@@ -443,6 +463,7 @@ export class Renderer {
         { binding: 14, resource: oc },
         { binding: 16, resource: this.nearMix.createView() },
         { binding: 17, resource: this.stops.createView() },
+        { binding: 19, resource: { buffer: this.bedLight } },
       ],
     });
     this.toneGroup = d.createBindGroup({
@@ -573,13 +594,15 @@ export class Renderer {
     passes?: Passes,
     blurStage?: string,
   ): GPUComputePassEncoder {
+    const bloom = levels === this.bloom;
+    const reduce = bloom ? this.pipes.downsample : this.pipes.halve;
     groups.forEach((group, l) => {
-      pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : this.pipes.halve);
+      pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : reduce);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(levels[l].width / 8), Math.ceil(levels[l].height / 8));
     });
     if (passes && blurStage) pass = passes.stage(pass, blurStage);
-    pass.setPipeline(this.pipes.blur);
+    pass.setPipeline(bloom ? this.pipes.glow : this.pipes.blur);
     for (const b of blurs) {
       for (const group of b.groups) {
         pass.setBindGroup(0, group);
@@ -593,6 +616,9 @@ export class Renderer {
   frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes): void {
     const g = this.grid;
     let pass = passes.compute(encoder, 'frame');
+    pass.setPipeline(this.pipes.bedLight);
+    pass.setBindGroup(0, this.bedGroup);
+    pass.dispatchWorkgroups(Math.ceil(this.w / 64));
     pass.setPipeline(this.pipes.blend);
     pass.setBindGroup(0, this.blendGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
