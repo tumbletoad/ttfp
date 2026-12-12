@@ -91,11 +91,12 @@ function save(change: Stored): boolean {
   }
 }
 
-function fail(why: string): void {
+function fail(why: string, next?: string): void {
   const m = document.getElementById('message') as HTMLDivElement;
   m.hidden = false;
   const detail = m.querySelector('.why');
   if (detail) detail.textContent = why;
+  if (next) m.querySelector('.next')!.textContent = next;
   canvas.hidden = true;
   if (panel.open) panel.close();
 }
@@ -133,12 +134,12 @@ function randomSeed(): Key {
 
 async function start(): Promise<void> {
   if (!('gpu' in navigator)) {
-    fail('This browser has no WebGPU.');
+    fail('WebGPU is not available here.', 'Update your browser or try another one that supports WebGPU. On a website, WebGPU also needs an https address.');
     return;
   }
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) {
-    fail('WebGPU found no graphics adapter.');
+    fail('WebGPU found no graphics adapter.', 'Turn on graphics acceleration in the browser settings and restart the browser. If it is already on, update the graphics driver.');
     return;
   }
   const timed = adapter.features.has('timestamp-query');
@@ -268,12 +269,12 @@ async function start(): Promise<void> {
     const losses = (load().losses ?? 0) + 1;
     if (losses > MOST_RECOVERIES || level >= LEVELS.length - 1) {
       save({ losses: 0, level: undefined });
-      fail('The graphics device stopped, and the fire could not start again.');
+      fail('The graphics device stopped, and the fire could not restart by itself.');
       return;
     }
     // Without the count stored, every reload would look like the first.
     if (!save({ level: Math.min(level + 1, LEVELS.length - 1), losses })) {
-      fail('The graphics device stopped, and the fire could not start again.');
+      fail('The graphics device stopped, and the fire could not restart by itself.');
       return;
     }
     location.reload();
