@@ -148,7 +148,7 @@ function shape(log: Log, key: number) {
   const cx = log.a[0] - start * dx * cos, cz = log.a[2] - start * dz * cos;
   const bases: number[] = [];
   return { log, rim, radii, start, end, length, dx, dz, cx, cz, cy: log.a[1] - start * sin, sin, cos,
-    width: Math.max(...radii), bases };
+    width: Math.max(...radii), bases, precarious: false };
 }
 
 type Piece = ReturnType<typeof shape>;
@@ -293,6 +293,12 @@ export class Scene {
 
   landing(grain: number): Log | undefined {
     return this.pile.find(p => p.log.grain === grain)?.log;
+  }
+
+  /** The tender prefers a broad seat over a slightly lower perch. */
+  tenderHeight(): number {
+    const p = this.pile.at(-1)!;
+    return Math.max(p.log.a[1], p.log.b[1]) + (p.precarious ? p.width : 0);
   }
 
   /** Integers must pack exactly in f32. */
@@ -587,6 +593,9 @@ export class Scene {
         if (!settle && Math.abs(offset - center * width) > width * 0.28) return;
         if (left.base !== undefined) p.bases.push(left.base);
         if (right.base !== undefined) p.bases.push(right.base);
+        // A short lever invites tipping, a sideways offset invites rolling.
+        p.precarious = p.bases.length === 2 &&
+          (Math.abs(offset - center * width) > width * 0.4 || Math.min(-left.h, right.h) < width * 0.35);
         p.cy = settle ? Math.max(height, FLOOR - extreme(p, 0, -1, 0, true).y) : height;
         p.log = pose(p);
         return p;

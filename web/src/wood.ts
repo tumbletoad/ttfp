@@ -196,9 +196,8 @@ export class Wood {
     for (let i = 0; i < 5; i++) {
       const held = grip(log, [rng.uniform(-side, side), 0.18, rng.uniform(-0.055, 0.055)], rng.uniform(-0.4, 0.4));
       const pile = scene.place(held);
-      const rest = pile?.landing(log.grain);
-      if (!rest) continue;
-      const height = Math.max(rest.a[1], rest.b[1]);
+      if (!pile) continue;
+      const height = pile.tenderHeight();
       if (height < lowest) { lowest = height; best = pile; }
     }
     this.nextFeed = seconds + rng.uniform(MIN_FEED_GAP, 105);
