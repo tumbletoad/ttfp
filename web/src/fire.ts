@@ -79,6 +79,8 @@ export class Fire {
   private readonly wanderKey: Key;
   scene: Scene;
   private sceneBuffer: GPUBuffer;
+  private bedRadius = 0;
+  private bed!: Float32Array;
   volume: Volume;
   private readonly sparkBuffer: GPUBuffer;
   private spread: number;
@@ -131,9 +133,19 @@ export class Fire {
   }
 
   private packScene(): GPUBuffer {
+    // The hearth seed survives spread changes and resizes. Only a wider grid needs more samples.
+    if (this.scene.bedRadius > this.bedRadius) {
+      this.bedRadius = this.scene.bedRadius;
+      this.bed = new Float32Array(6 * (2 * this.bedRadius + 1));
+      this.scene.writeBed(this.bed, this.bedRadius);
+    }
     const data = this.scene.pack();
-    const buf = this.k.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
-    new Float32Array(buf.getMappedRange()).set(data);
+    data[12] = data.length + this.bedRadius;
+    data[13] = 2 * this.bedRadius + 1;
+    const buf = this.k.device.createBuffer({ size: data.byteLength + this.bed.byteLength, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
+    const out = new Float32Array(buf.getMappedRange());
+    out.set(data);
+    out.set(this.bed, data.length);
     buf.unmap();
     return buf;
   }

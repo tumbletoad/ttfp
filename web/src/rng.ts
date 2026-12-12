@@ -72,7 +72,7 @@ export function placeSeed(key: Key, m: number, row: number): Key {
   return [(key[0] ^ ml ^ lo) >>> 0, (key[1] ^ mh ^ hi) >>> 0];
 }
 
-function lattice(key: Key, x: number, y: number): number {
+export function lattice(key: Key, x: number, y: number): number {
   mix(y >>> 0, y < 0 ? 0xffffffff : 0);
   mix(((x >>> 0) ^ lo) >>> 0, ((x < 0 ? 0xffffffff : 0) ^ hi) >>> 0);
   mix((key[0] ^ lo) >>> 0, (key[1] ^ hi) >>> 0);
