@@ -21,10 +21,18 @@ fn blend(@builtin(global_invocation_id) id: vec3u) {
   }
   let size = vec2f(f32(V.nx), f32(V.ny));
   let uv = (vec2f(p) + 0.5) / size;
-  let v = vec2f(F[V.mu + k], F[V.mv + k]);
-  let open = textureLoad(stops, p, 0).x == 0.0;
-  let free = select(0.0, 1.0, open) / (1.0 + 2.0 * F[V.burn + k]);
-  let d = v * free * V.dt / (V.cell * size);
+  var d = vec2f(0.0);
+  if (textureLoad(stops, p, 0).x == 0.0) {
+    let v = vec2f(F[V.mu + k], F[V.mv + k]);
+    let free = 1.0 / (1.0 + 2.0 * F[V.burn + k]);
+    let shift = v * free * V.dt / (V.cell * size);
+    // When the two steps contribute equally, a displaced sample can land
+    // on wood and cut a dark line into open flame. Hold both taps in place
+    // for the whole interval if either midpoint footprint touches wood.
+    let back = textureSampleLevel(stops, lin, uv - 0.5 * shift, 0.0).x;
+    let ahead = textureSampleLevel(stops, lin, uv + 0.5 * shift, 0.0).x;
+    if (max(back, ahead) == 0.0) { d = shift; }
+  }
   let a = uv - V.alpha * d;
   let b = uv + (1.0 - V.alpha) * d;
   let far = mix(textureSampleLevel(prev, lin, a, 0.0), textureSampleLevel(cur, lin, b, 0.0), V.alpha);
