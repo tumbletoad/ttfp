@@ -141,10 +141,9 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
   let inflow = F[V.gust + i];
   let oxygen = sqrt(max(a.x, 0.0) / TOO_STILL) + FRONT_AIR * inflow;
   let burning = SMOULDER.x + SMOULDER.y * oxygen / (oxygen + 0.6);
-  // A bank of charcoal keeps smouldering in the draft. It takes light
-  // from flames just above it to replace all the heat it loses.
   let height = (f32(j) + 0.5) * V.cell;
   let bed = 1.0 - smoothstep(BED_TOP - 0.012, BED_SURFACE, height);
+  // Sample above the coals to limit how much their own glow reheats them.
   let above = uv + vec2f(0.0, bed * 0.075 / VIEW_HEIGHT);
   let rad = max(textureSampleLevel(near_tex, lin, above, 0.0).r, 0.0);
   let gas = AMBIENT + a.y;
