@@ -137,7 +137,10 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
     glow = charred * (soot_color(&SOOT, max(temp + c.w, 0.0)) * c.z
       + vec3f(0.09, 0.008, 0.0) * warm * albedo);
   } else if (c.z > 0.0) {
-    glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * c.z;
+    // The hot rim around a coal opening scales with its perimeter.
+    // Sparks still sample the open area in c.z.
+    let emissivity = select(c.z, sqrt(c.z * BED_EMISSIVITY), mark < 0.0);
+    glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * emissivity;
   }
   let z = select(sqrt(max(1.0 - dot(n, n), 0.0)), b.w * 2.0 - 1.0, log_hit);
   return Surf(albedo, vec3f(n, z), select(b.z, 0.47, log_hit), select(b.w, 0.87, log_hit), select(c.y, 1.25, log_hit), a.a,
