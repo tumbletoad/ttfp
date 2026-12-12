@@ -4,6 +4,8 @@ A fireplace for your terminal.
 
 TTFP fills your terminal window with a wood fire. The fire is a physical simulation, so it never repeats. Leave it burning in a corner of your screen on a cold evening.
 
+There is also a [browser version](web/README.md).
+
 **Status: in development.** There is no release yet. `VISION.md` describes where it is going and `docs/planning/STATUS.md` shows how far it is.
 
 ## Run it from source
