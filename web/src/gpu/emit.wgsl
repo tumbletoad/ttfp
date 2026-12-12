@@ -49,7 +49,7 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
   let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
   let stop = textureLoad(stop_in, id.xy, 0);
   let layers = i32(textureDimensions(gas3).z);
-  let path = length(vec2f(1.0, SLANT)) * SPAN_Z / f32(layers);
+  let distance = length(vec2f(1.0, SLANT)) * SPAN_Z / f32(layers);
   var rad = vec4f(0.0);
   var near = vec4f(0.0);
   var heat = 0.0;
@@ -74,9 +74,22 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
       weight += w;
     }
     if (s.x > 320.0) {
+      // Thin the optical path where gas escapes through the open top.
+      // Keep the full heat and flow for transport and ember lift.
+      let path = distance * smoothstep(0.0, 0.09, (1.0 - q.y) * VIEW_HEIGHT);
       let a = 1.0 - exp(-79.0 * path * thickness * s.z);
-      let color = soot_color(&SOOT, AMBIENT + s.x);
-      let light = a * color + FRONT_LIGHT * s.w * thickness * path / FUEL_DEPTH * V.front.rgb;
+      // The soot to fuel ratio picks out folds in the gas. Keep a minimum
+      // width in dilute tips and let optically thick cores keep their heat.
+      let balance = s.z - 0.43 * s.y;
+      let width = 0.008 + 0.06 * s.y;
+      let sheet = width * width / (width * width + balance * balance);
+      let rise = 120.0 * sheet - 62.0 * smoothstep(-0.09, -0.02, balance);
+      let color = soot_color(&SOOT, AMBIENT + s.x + rise * saturate(2.0 - 8.0 * a));
+      // Blue shows at the root of a fresh jet before much soot forms.
+      let clean = saturate((s.x - 730.0) / 140.0) * saturate(1.0 - 90.0 * s.z);
+      let jet = clean * smoothstep(BED_SURFACE + 0.055, BED_SURFACE + 0.095, q.y * VIEW_HEIGHT);
+      let front = (FRONT_LIGHT + 0.025 * jet) * s.w * thickness * path / FUEL_DEPTH;
+      let light = a * color + front * V.front.rgb;
       let part = (1.0 - rad.a) * vec4f(light, a);
       let visible = clamp(0.5 + (fraction - stop.x) * f32(layers), 0.0, 1.0);
       near += part * (visible / thickness);
