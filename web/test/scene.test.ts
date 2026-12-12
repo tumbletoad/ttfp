@@ -111,6 +111,27 @@ function finish(scene: Scene) {
   assert.fail('the pile did not come to rest');
 }
 
+test('a slipping log gains speed only as it falls', () => {
+  for (const [seed, base] of [[91, -1], [29, -2]]) {
+    const scene = hearth(seed, 1440, 900).remove(base);
+    const log = () => scene.logs.find(l => l.grain === 2)!;
+    const u = solid(log(), new Uint32Array(scene.pack().buffer)[8]).balance;
+    const center = ({ a, b }: Log) => a.map((v, i) => v + u * (b[i] - v));
+    const [x, y, z] = center(log()), dt = 1 / 60;
+    const tolerance = 0.0001; // The surface samples approximate the center of mass.
+    let height = y, drop = 0;
+    for (let i = 1; i <= 45 && scene.advance(dt); i++) {
+      const [cx, cy, cz] = center(log());
+      assert.ok(height - cy <= drop + 9.81 * dt * dt + tolerance, `seed ${seed}, step ${i} fell too far`);
+      assert.ok(Math.hypot(cx - x, cz - z) <= 4.905 * (i * dt) ** 2 + tolerance, `seed ${seed}, step ${i} slid too far`);
+      drop = Math.max(0, height - cy);
+      height = cy;
+    }
+    assert.ok(height < y);
+    assert.equal(scene.advance(dt), false);
+  }
+});
+
 test('removing a support tips only its load and leaves a clear, stable rest', () => {
   const scene = hearth(17, 1440, 900);
   const next = scene.remove(0);

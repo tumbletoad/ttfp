@@ -152,7 +152,7 @@ function shape(log: Log, key: number) {
 }
 
 type Piece = ReturnType<typeof shape>;
-type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number };
+type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number; drop: number };
 
 function pose(p: Piece): Log {
   const end = (s: number): V3 => [p.cx + s * p.dx * p.cos, p.cy + s * p.sin, p.cz + s * p.dz * p.cos];
@@ -432,10 +432,11 @@ export class Scene {
   }
 
   private move(i: number, from: Piece, to: Piece, lift = 0): number {
-    const distance = Math.max(0.012, from.cy - to.cy, to.length * Math.abs(from.sin - to.sin) / 2);
+    const slip = Math.hypot(from.cx - to.cx, from.cz - to.cz);
+    const distance = Math.max(0.012, from.cy - to.cy, slip, to.length * Math.abs(from.sin - to.sin) / 2);
     this.pile[i] = to;
     this.logs[i] = from.log;
-    this.falling.set(to.log.grain, { from, now: from, age: 0, distance, lift });
+    this.falling.set(to.log.grain, { from, now: from, age: 0, distance, lift, drop: 0 });
     return distance;
   }
 
@@ -465,13 +466,19 @@ export class Scene {
       const now = between(from, to, lift ? smooth((age - 0.15) / 0.65) : f);
       if (lift) now.cy = from.cy + (lift - from.cy) * smooth(age / 0.54) + (to.cy - lift) * f;
       this.clear(now, i);
-      if (f === 1 && (!to.bases.some(g => this.falling.has(g)) || now.cy < to.cy + 0.0001)) {
+      // A support can hold a log up while it turns. When it slips out, only
+      // the previous step's actual drop carries over.
+      const limit = fall.now.cy - fall.drop - 9.81 * dt * dt;
+      if (!lift) now.cy = Math.max(now.cy, limit);
+      if (f === 1 && (lift || limit <= to.cy) &&
+          (!to.bases.some(g => this.falling.has(g)) || now.cy < to.cy + 0.0001)) {
         this.falling.delete(grain);
         this.logs[i] = to.log;
       } else {
         now.log = pose(now);
         this.logs[i] = now.log;
-        this.falling.set(grain, { from, now, distance, age, lift });
+        const drop = Math.max(0, fall.now.cy - now.cy);
+        this.falling.set(grain, { from, now, distance, age, lift, drop });
       }
     }
     return true;
