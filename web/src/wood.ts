@@ -2,7 +2,7 @@ import { BED_DEPTH, FLOOR } from './camera';
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE } from './life';
 import { type Key, noise, placeSeed, Rng } from './rng';
-import { grip, half, type Log, type Scene, smooth } from './scene';
+import { FIRST_FRESH, grip, half, type Log, type Scene, smooth } from './scene';
 
 // Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
@@ -75,10 +75,11 @@ export class Wood {
     return (this.logs.get(grain)!.parts[0].owner - 1) / 3;
   }
 
-  layout(scene: Scene): void {
+  layout(scene: Scene, seconds = 0): void {
     this.active.length = 0;
     for (const log of scene.logs) {
       let fuel = this.logs.get(log.grain);
+      const opening = !fuel && seconds === 0 && log.grain < FIRST_FRESH;
       if (!fuel) {
         // Widening reveals more of the original pile, already partly spent.
         fuel = this.add(log, 1, new Rng(placeSeed(scene.key, log.grain, 7)).uniform(0.32, 0.92), 730);
@@ -93,6 +94,7 @@ export class Wood {
         s.z = log.a[2] + u * (log.b[2] - log.a[2]);
         const bed = scene.bedBase(s.x, s.z);
         s.bed = smooth((bed - FLOOR) / (0.5 * BED_DEPTH)) * Math.exp(-Math.max(0, s.y - s.radius - bed) / 0.055);
+        if (opening) s.kelvin += 270 * s.bed;
         this.active.push(s);
       });
     }
