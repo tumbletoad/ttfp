@@ -105,8 +105,8 @@ fn changed(p: vec2f, start: vec2i) -> bool {
     let cap = c.radius * abs(dot(normalize(axis), ray));
     if (length(d) <= c.radius + pitch() && abs(dot(d, ab)) <= length(ab) * (cap + pitch())) { return true; }
   }
-  // Outside the silhouette only wood can change. Test the same four
-  // world points and bed distance that bound the search in exposure.
+  // Outside the silhouette only wood can change. The floor gives
+  // an upper bound on the bed distance used by exposure.
   for (var k = 0u; k < 4u; k++) {
     let ij = vec2i(i32(k & 1u), i32(k >> 1u));
     let at = start + ij;
