@@ -70,21 +70,35 @@ fn flame_at(g: vec2f) -> vec4f {
   return clamp(v, min(rows[1], rows[2]), max(rows[1], rows[2]));
 }
 
-struct Surf { albedo: vec3f, normal: vec3f, front: f32, ember_light: f32, near: f32, far: f32, glow: f32, heat: f32, gas: f32 }
-
-fn decode(a: vec4f, b: vec4f, c: vec4f) -> Surf {
-  let n = b.xy * 2.0 - 1.0;
-  return Surf(a.rgb, vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0))), b.z, b.w, c.x, c.y, c.z, c.w, a.a);
+struct Surf {
+  albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, gas: f32,
+  floor_light: f32, glow: vec3f,
 }
 
-fn surface_at(p: vec2i) -> Surf {
-  let now = decode(textureLoad(surf_a, p, 0), textureLoad(surf_b, p, 0), textureLoad(surf_c, p, 0));
+fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
+  let n = b.xy * 2.0 - 1.0;
+  // Sample each layout's bed position (-1.5 means no offset) before fading.
+  let mark = c.x;
+  var at = g;
+  if (mark < 0.0) {
+    at = vec2f(g.x + (-mark - 1.5) * COAL_SPREAD / V.cell, BED_MIDDLE / V.cell);
+  }
+  var glow = vec3f(0.0);
+  if (c.z > 0.0) {
+    glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * c.z;
+  }
+  return Surf(a.rgb, vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0))), b.z, b.w, c.y, a.a,
+    max(mark, 0.0), glow);
+}
+
+fn surface_at(p: vec2i, g: vec2f) -> Surf {
+  let now = decode(textureLoad(surf_a, p, 0), textureLoad(surf_b, p, 0), textureLoad(surf_c, p, 0), g);
   if (V.fading >= 1.0) { return now; }
-  let was = decode(textureLoad(old_a, p, 0), textureLoad(old_b, p, 0), textureLoad(old_c, p, 0));
+  let was = decode(textureLoad(old_a, p, 0), textureLoad(old_b, p, 0), textureLoad(old_c, p, 0), g);
   let t = V.fading;
   return Surf(mix(was.albedo, now.albedo, t), mix(was.normal, now.normal, t), mix(was.front, now.front, t),
-    mix(was.ember_light, now.ember_light, t), mix(was.near, now.near, t), mix(was.far, now.far, t),
-    mix(was.glow, now.glow, t), mix(was.heat, now.heat, t), mix(was.gas, now.gas, t));
+    mix(was.near, now.near, t), mix(was.far, now.far, t), mix(was.gas, now.gas, t),
+    mix(was.floor_light, now.floor_light, t), mix(was.glow, now.glow, t));
 }
 
 // The surface's heat between the cells, see `thermal` in emit.wgsl.
@@ -110,7 +124,7 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let y = (f32(V.h) - pos.y) * V.pitch;
   let g = vec2f(x / V.cell + 0.5 * f32(V.nx), y / V.cell);
   let uv = g / vec2f(f32(V.nx), f32(V.ny));
-  let s = surface_at(px);
+  let s = surface_at(px, g);
 
   let i_near = light_at(near_tex, uv);
   let i_far = FAR_SHARE.x * light_at(far0, uv) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
@@ -126,25 +140,15 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let toward = max(n.x * gx + n.y * gy, 0.0) / span;
   let lit = s.near * NEAR_LIGHT * i_near * (s.front * n.z + toward) + s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
   var ember = vec3f(0.0);
-  if (s.ember_light > 0.0) {
-    ember = soot_color(&SOOT, therm_at(vec2f(g.x, BED_MIDDLE / V.cell))) * s.ember_light;
-  }
-  // The embers read the bed's heat, each coal a little along the bed from where it shows
-  // (`bed_surface` in scene.wgsl marks them), and the wood the heat where it shows.
-  var at = g;
-  if (s.ember_light < 0.0) {
-    at = vec2f(g.x + (fract(-s.ember_light) - 0.5) * COAL_SPREAD / V.cell, BED_MIDDLE / V.cell);
-  }
-  var glow = vec3f(0.0);
-  if (s.glow > 0.0) {
-    glow = soot_color(&SOOT, max(therm_at(at) + s.heat, 0.0)) * s.glow;
+  if (s.floor_light > 0.0) {
+    ember = soot_color(&SOOT, therm_at(vec2f(g.x, BED_MIDDLE / V.cell))) * s.floor_light;
   }
   // The bed's own glow lights what stands over it and the wall behind: a strip of embers
   // as deep as the bed, seen from `h` above it, fills this share of the view below.
   let h = max(y - BED_TOP, 0.0);
   let seen = 0.5 * (1.0 - h / sqrt(h * h + BED_SPAN * BED_SPAN));
   let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
-  if (facing > 0.0 && s.ember_light >= 0.0) {
+  if (facing > 0.0) {
     var bed = vec3f(0.0);
     for (var k = -4; k <= 4; k++) {
       let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
@@ -152,7 +156,7 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     }
     ember += BED_EMISSIVITY * 2.5 * bed * seen * facing;
   }
-  rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + glow);
+  rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + s.glow);
   return vec4f(rgb, 1.0);
 }
 
