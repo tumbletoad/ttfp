@@ -401,8 +401,6 @@ fn floor_surface(x: f32, z: f32, b: BedRow) -> Surface {
     EMISSIVITY * seen, 1.0);
 }
 
-// Ash bridges the upper faces. Only the low gaps and a few exposed splits
-// see the hot interior, hidden again at the far shoulder of the heap.
 fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) -> Surface {
   let q = vec2f(x, y - SLANT * z);
   let seed = pieces_key().y;
