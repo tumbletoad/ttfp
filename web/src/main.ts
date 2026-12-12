@@ -462,9 +462,11 @@ async function start(): Promise<void> {
   });
   document.addEventListener('visibilitychange', hideControls);
   gear.addEventListener('focus', () => showControls(MOUSE_REST));
-  // Revealing the gear on pointerup can send the same tap's click to it.
-  canvas.addEventListener('click', (e) => {
-    if (e.pointerType === 'mouse') return;
+  // A tap can produce a mouse click. Reveal the gear only after that click lands.
+  let tapped = false;
+  canvas.addEventListener('pointerdown', (e) => { tapped = e.pointerType !== 'mouse'; });
+  canvas.addEventListener('click', () => {
+    if (!tapped) return;
     if (panel.classList.contains('on')) togglePanel(false);
     else showControls(TAP_REST);
   });
