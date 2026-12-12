@@ -15,7 +15,6 @@ const FIRST_REACH = 0.15;
 const KNEE_SHARE = 0.7;
 const KNEE = 1.5;
 const CAUGHT = 4;
-const KINDLING = 3;
 const KINDLED = 8;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
@@ -41,12 +40,10 @@ function caught(age: number): number {
 
 /** The share of its intensity the fire burns at `age` seconds into the opening. */
 function kindled(age: number): number {
-  const top = 1 / (KINDLED - KINDLING);
-  const t = Math.min(Math.max(age, 0), KINDLED);
-  // Gas release grows exponentially with the knob. Catch early while the coals warm.
-  if (t < KINDLING) return t * Math.sqrt((0.5 * top) / KINDLING);
-  if (t < KINDLED - KINDLING) return Math.sqrt(top * (t - 0.5 * KINDLING));
-  return Math.sqrt(1 - (0.5 * top * (KINDLED - t) ** 2) / KINDLING);
+  // Gas release rises exponentially with intensity. Let the first vents catch
+  // early, then ease into the requested setting as the fire spreads.
+  const t = Math.min(Math.max(age / KINDLED, 0), 1);
+  return Math.sqrt(t * (2 - t));
 }
 
 /** The simulation grid for a canvas of `w` by `h` pixels with `rows` rows of cells. */
@@ -132,7 +129,7 @@ export class Fire {
   }
 
   private layout(): void {
-    this.wood.layout(this.scene);
+    this.wood.layout(this.scene, this.steps * DT);
     this.poses.update(this.scene, true);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
   }
@@ -284,7 +281,7 @@ export class Fire {
       moving = next !== this.scene;
       this.scene = next;
     }
-    if (moving) this.wood.layout(this.scene);
+    if (moving) this.wood.layout(this.scene, this.steps * DT);
     // The opening's clock runs with the steps, so the same steps give the same fire
     // however many a display's frame asks for at once.
     cpu?.open('weather');
