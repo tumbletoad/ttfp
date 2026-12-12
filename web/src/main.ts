@@ -7,8 +7,8 @@ import { Governor } from './govern';
 import { Kernels } from './grid';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
-import { Cap } from './pace';
-import { cpu } from './profile';
+import { Cap, Refresh } from './pace';
+import { cpu, spread } from './profile';
 import { type RecordState, type Recording, Recorder } from './record';
 import { Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
@@ -165,16 +165,20 @@ async function start(): Promise<void> {
     const v = q === null ? undefined : fromQuery(k, q);
     if (v !== undefined) params[k] = v;
   }
-  // Each visit starts at the best level, or after a lost device where the loss left it.
+  // After a lost device the page can only try lighter levels.
   const floor = (stored.losses ?? 0) > 0 ? Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1) : 0;
   let level = floor;
   // The address's frame rate and quality hold for the visit, and are not stored.
-  let fps: Fps = chosen('fps', FPS) ?? stored.fps ?? '60';
+  let chosenFps = chosen('fps', FPS) ?? stored.fps;
+  let refresh = new Refresh();
+  let fps: Fps = chosenFps ?? refresh.fps;
   let quality: Quality = chosen('quality', QUALITIES) ?? stored.quality ?? 'auto';
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
   const governed = (): boolean => pinnedRows === undefined && pinnedScale === undefined && !query.has('still') && quality === 'auto';
+  // Start live Auto light enough to measure without a backlog of GPU work.
+  if (timed && governed()) level = Math.max(3, floor);
   // A cap on the GPU's milliseconds per frame, below what the display's rate allows,
   // to keep a laptop cool: the quality steps down until the fire fits it.
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
@@ -269,7 +273,6 @@ async function start(): Promise<void> {
   let fire!: Fire;
   const light = (): void => {
     cpu?.open('light');
-    governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, seed, w, h, rowsNow(), params);
     fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
@@ -347,6 +350,7 @@ async function start(): Promise<void> {
     seedNumber = null;
     Object.assign(params, drawn(seed));
     syncPanel();
+    governor.reset();
     light();
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
@@ -382,6 +386,8 @@ async function start(): Promise<void> {
     const t = e.target as HTMLInputElement & HTMLSelectElement;
     if (t.name === 'fps') {
       fps = t.value as Fps;
+      chosenFps = fps;
+      cap.reset();
       save({ fps });
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
@@ -500,6 +506,7 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
     cap.reset();
+    refresh = new Refresh();
     // The GPU's times start afresh, without the frames before the tab was hidden.
     reportAt = last + 1000;
     timing?.forget();
@@ -532,10 +539,14 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'state', ...state() });
   };
 
-  // The governor, once a second, as the GPU's times for that second come in.
-  const govern = (gpu: number | undefined): void => {
-    if (!governed() || fire.age < 1) return;
-    const next = governor.judge(level, gpu, budget);
+  // Use the slow end of a typical run. Interpolated frames do no solver work
+  // and make the mean look cheaper than the frames that have to take a step.
+  const govern = (): void => {
+    const report = timing?.report();
+    if (!running || !governed()) return;
+    const gpu = report && spread(report.all).p95Ms;
+    const period = fps === '60' ? 1000 / 60 : refresh.period;
+    const next = governor.judge(level, gpu, budget, period);
     if (next === level) return;
     rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;
@@ -556,6 +567,13 @@ async function start(): Promise<void> {
 
   const frame = (now: number): void => {
     if (lost) return;
+    refresh.tick(now);
+    if (!chosenFps && fps !== refresh.fps) {
+      fps = refresh.fps;
+      cap.reset();
+      field<HTMLSelectElement>('fps').value = fps;
+      rec?.change({ kind: 'state', ...state() });
+    }
     if (fps === '60' && running && !cap.take(now)) {
       rec?.frame(now, false);
       requestAnimationFrame(frame);
@@ -571,6 +589,7 @@ async function start(): Promise<void> {
       pendingSize = undefined;
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
+        refresh = new Refresh();
         governor.reset();
       }
     }
@@ -603,7 +622,7 @@ async function start(): Promise<void> {
     if (now > reportAt) {
       reportAt = now + 1000;
       cpu?.open('govern');
-      govern(timing?.report()?.mean);
+      govern();
       cpu?.close();
     }
     cpu?.close();
@@ -829,6 +848,11 @@ async function start(): Promise<void> {
     /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
     async bench(seconds: number): Promise<unknown> {
       running = false;
+      // The fixed-work benchmark starts at full detail unless pinned.
+      if (governed() && level !== floor) {
+        level = floor;
+        apply(...size(), rowsNow());
+      }
       await device.queue.onSubmittedWorkDone();
       timing?.report();
       const frameGpu: number[] = [];

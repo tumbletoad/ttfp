@@ -1,4 +1,24 @@
-// Holding the frame rate to 60 on a faster display.
+/** Include callbacks the cap skips. Missed callbacks can only lengthen a gap,
+ * so keep the shortest median seen. A single early callback teaches nothing. */
+export class Refresh {
+  private last?: number;
+  private gaps: number[] = [];
+  period = 1000 / 60;
+
+  tick(now: number): void {
+    if (this.last !== undefined && now > this.last) this.gaps.push(now - this.last);
+    this.last = now;
+    if (this.gaps.length < 24) return;
+    this.gaps.sort((a, b) => a - b);
+    this.period = Math.min(this.period, this.gaps[11]);
+    this.gaps.length = 0;
+  }
+
+  get fps(): '60' | 'uncapped' {
+    // At 75 and 90 Hz, skipping refreshes regularly batches two solver steps.
+    return this.period < 1000 / 95 ? '60' : 'uncapped';
+  }
+}
 
 /**
  * Draws a display's frame once the time since the last frame drawn reaches `period`

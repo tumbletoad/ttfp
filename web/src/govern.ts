@@ -1,7 +1,7 @@
-// Choosing the quality level from the GPU's time per frame, and from nothing else.
+// Choosing the quality level from the GPU's time relative to the draw period.
 
-/** The share of a frame's period the GPU may take. */
-const SHARE = 0.7;
+/** Keep the 60 Hz budget and leave at least 15% of each faster frame free. */
+const BUDGET = 0.7 * (1000 / 60);
 /** A step up must be foreseen to take no more than this share of the target. */
 const MARGIN = 0.85;
 /** Windows in a row over the target before a step down. */
@@ -12,12 +12,6 @@ const WAIT = 5;
 const FAILED = 10;
 /** The most windows a run of failed steps up makes the next one wait. */
 const LONGEST_WAIT = 300;
-/**
- * The frame's period the target is a share of: 60 Hz, capped or not. A display's own
- * period cannot be told from frames the GPU made it miss, so "as the display" draws
- * every frame it can at the quality that holds 60.
- */
-const PERIOD = 1000 / 60;
 
 /** A level's render scale and grid rows. */
 export interface Level {
@@ -26,27 +20,25 @@ export interface Level {
 }
 
 /**
- * How much more each level may cost than the one below it: the larger of its ratios of
+ * How much more a higher level may cost: the larger of its ratios of
  * grid cells and of pixels, since the GPU's time is a sum of the two. A fixed cost the
  * levels share makes the true ratio smaller, never larger.
  */
-export function costRatios(levels: Level[]): number[] {
-  return levels.map((l, i) => {
-    const below = levels[i + 1];
-    return below ? Math.max((l.rows / below.rows) ** 2, (l.scale / below.scale) ** 2) : 1;
-  });
+function costRatio(above: Level, below: Level): number {
+  return Math.max((above.rows / below.rows) ** 2, (above.scale / below.scale) ** 2);
 }
 
 /**
- * Steps the quality down when the GPU's mean time per frame has been over its target for
+ * Steps the quality down when the GPU's p95 time per frame has been over its target for
  * two windows of about a second, and up when the time foreseen for the level above,
  * from the time measured now and that level's cost ratio, leaves a margin. A step up
  * that fails raises that ratio to what it cost, and doubles the wait before the next
- * try. The target is a share of 1/60 s, or the budget asked for. Without the GPU's
+ * try. The target is a share of the draw period, or the budget asked for. Without the GPU's
  * times it holds the level, and a window without them breaks a run.
  */
 export class Governor {
   private readonly ratios: number[];
+  private opening = true;
   private over = 0;
   private room = 0;
   private wait = WAIT;
@@ -57,15 +49,15 @@ export class Governor {
   private settling = 0;
 
   /** `best` is the highest level it may climb to: the first, or where a lost device left it. */
-  constructor(levels: Level[], private readonly best: number) {
-    this.ratios = costRatios(levels);
+  constructor(private readonly levels: Level[], private readonly best: number) {
+    this.ratios = levels.map((l, i) => costRatio(l, levels[i + 1] ?? l));
   }
 
   /**
    * The level for the next window, from the window just closed at `level`: the GPU's
-   * mean milliseconds per frame if timed, and the budget asked for, if any.
+   * p95 milliseconds per frame if timed, and the budget asked for, if any.
    */
-  judge(level: number, gpu: number | undefined, budget?: number): number {
+  judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60): number {
     this.sinceUp++;
     if (gpu === undefined || !Number.isFinite(gpu) || gpu <= 0) {
       this.over = 0;
@@ -77,7 +69,14 @@ export class Governor {
       this.settling--;
       return level;
     }
-    const target = budget ?? SHARE * PERIOD;
+    const target = budget ?? Math.min(BUDGET, 0.85 * period);
+    if (this.opening) {
+      this.opening = false;
+      // Take one rebuild on a fast GPU instead of climbing through every level.
+      if (level > this.best && gpu * costRatio(this.levels[this.best], this.levels[level]) <= MARGIN * target) {
+        return this.move(this.best);
+      }
+    }
     if (gpu > target) {
       this.room = 0;
       if (++this.over < OVER || level >= this.ratios.length - 1) return level;
@@ -106,6 +105,7 @@ export class Governor {
    * the quality or frame rate chosen by hand, a new size, a fresh fire, a hidden tab.
    */
   reset(): void {
+    this.opening = false;
     this.over = 0;
     this.room = 0;
     this.sinceUp = Infinity;

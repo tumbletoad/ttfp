@@ -119,6 +119,7 @@ test('windows without a time, or with none at all, break a run and teach nothing
 test('a change made by hand is not taken for a failed step up', () => {
   const g = new Governor(LEVELS, 0);
   const fast = gpuOf(4);
+  g.reset();
   // Auto steps up from 3 to 2.
   let level = 3;
   for (let i = 0; i < 20 && level === 3; i++) level = g.judge(level, fast(level));
@@ -131,4 +132,22 @@ test('a change made by hand is not taken for a failed step up', () => {
   // The scene lightens: Auto climbs back to 0, as its ratios were left alone.
   for (let i = 0; i < 60; i++) level = g.judge(level, fast(level) / 2);
   assert.equal(level, 0);
+});
+
+test('a fast GPU goes straight to full detail on opening, respecting a lost device', () => {
+  for (const best of [0, 1, 3]) {
+    const g = new Governor(LEVELS, best);
+    assert.equal(g.judge(3, 2, undefined, 1000 / 75), best);
+  }
+});
+
+test('a single costly window is ignored, but sustained pressure at 75 Hz lowers detail', () => {
+  const g = new Governor(LEVELS, 0);
+  const judge = (ms: number) => g.judge(3, ms, undefined, 1000 / 75);
+  assert.equal(judge(8), 3);
+  assert.equal(judge(18), 3);
+  assert.equal(judge(8), 3);
+  assert.equal(judge(11.5), 3);
+  assert.ok(judge(11.5) > 3);
+  assert.ok(run({ start: 3, gpu: () => 11.5 }).every((l) => l === 3));
 });

@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Cap } from '../src/pace';
+import { Cap, Refresh } from '../src/pace';
+
+test('the default uses every 75 Hz refresh and keeps its budget through missed callbacks', () => {
+  const refresh = new Refresh();
+  for (let k = 0; k < 150; k++) {
+    if (k > 75 && k % 2) continue;
+    refresh.tick(Math.round((k * 10000) / 75) / 10);
+    assert.equal(refresh.fps, 'uncapped');
+  }
+  assert.ok(Math.abs(refresh.period - 1000 / 75) < 0.1);
+});
+
+test('the default caps high rates even when some callbacks are missing', () => {
+  for (const hz of [100, 120, 144, 165, 240]) {
+    const refresh = new Refresh();
+    for (let k = 0; k < hz; k++) {
+      if (k % 3) refresh.tick((k * 1000) / hz);
+    }
+    assert.equal(refresh.fps, '60');
+  }
+});
 
 /** Frames a capped display draws in `seconds` at `hz`, with each timestamp moved by up to `jitter` ms. */
 function drawn(hz: number, seconds: number, jitter = 0): number {
