@@ -15,6 +15,7 @@ import toneWgsl from './gpu/tone.wgsl';
 import { DT, type Grid } from './grid';
 import { noise } from './rng';
 import { type Scene, smooth } from './scene';
+import { Timber } from './timber';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
 import type { Passes } from './timing';
@@ -58,6 +59,7 @@ export class Renderer {
   /** The eye's adaptation to the picture's brightness, a factor on the exposure. */
   private readonly adaptBuf: GPUBuffer;
   private adaptGroup!: GPUBindGroup;
+  private readonly timber: Timber;
   private readonly pipes: {
     emit: GPUComputePipeline;
     stops: GPUComputePipeline;
@@ -71,7 +73,6 @@ export class Renderer {
     bedLight: GPUComputePipeline;
     thermal: GPUComputePipeline;
     carry: GPUComputePipeline;
-    surfaces: GPURenderPipeline;
     composite: GPURenderPipeline;
     streak: GPURenderPipeline;
     tone: GPURenderPipeline;
@@ -136,6 +137,7 @@ export class Renderer {
     const frame = module(lightWgsl + frameWgsl);
     const composite = module(cameraWgsl + lightWgsl + compositeWgsl);
     const surfaces = module(cameraWgsl + noiseWgsl + sceneWgsl + surfacesWgsl);
+    this.timber = new Timber(device, surfaces, SURFACE_FORMATS);
     const tone = module(toneWgsl);
     const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipeline =>
       device.createComputePipeline({ layout: 'auto', compute: { module: m, entryPoint } });
@@ -153,11 +155,6 @@ export class Renderer {
       bedLight: compute(composite, 'bed_light'),
       thermal: compute(light, 'thermal'),
       carry: compute(light, 'carry_heat'),
-      surfaces: device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module: surfaces, entryPoint: 'full' },
-        fragment: { module: surfaces, entryPoint: 'surfaces', targets: SURFACE_FORMATS.map((format) => ({ format })) },
-      }),
       composite: device.createRenderPipeline({
         layout: 'auto',
         vertex: { module: composite, entryPoint: 'full' },
@@ -376,7 +373,7 @@ export class Renderer {
   }
 
   /** Draws the hearth of `scene` once, fading in from the one shown if `fade`. */
-  setScene(scene: GPUBuffer, fade: boolean): void {
+  setScene(scene: Scene, packed: GPUBuffer, fade: boolean): void {
     cpu?.open('surfaces');
     const d = this.device;
     if (this.old) for (const t of this.old) t.destroy();
@@ -384,16 +381,7 @@ export class Renderer {
     if (!fade) for (const t of this.surfaces) t.destroy();
     this.emitGroups = [];
     this.surfaces = SURFACE_FORMATS.map((f) => tex(d, this.w, this.h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING));
-    const encoder = d.createCommandEncoder();
-    const pass = encoder.beginRenderPass({
-      colorAttachments: this.surfaces.map((t) => ({ view: t.createView(), loadOp: 'clear' as const, storeOp: 'store' as const })),
-      ...(this.timeEvent ? { timestampWrites: this.timeEvent('surfaces') } : {}),
-    });
-    pass.setPipeline(this.pipes.surfaces);
-    pass.setBindGroup(0, d.createBindGroup({ layout: this.pipes.surfaces.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: scene } }] }));
-    pass.draw(3);
-    pass.end();
-    d.queue.submit([encoder.finish()]);
+    this.timber.draw(scene, packed, this.surfaces, this.timeEvent);
     this.bindFrame();
     cpu?.close();
   }
