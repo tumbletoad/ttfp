@@ -460,8 +460,6 @@ fn surface_add(a: Surface, b: Surface, w: f32) -> Surface {
   );
 }
 
-fn fill(d: f32) -> f32 { return clamp(d / pitch() + 0.5, 0.0, 1.0); }
-
 // How near a point lies to wood or embers other than log `own`, as 1 at a touch.
 fn exposure(p: vec3f, own: u32) -> f32 {
   var nearest = max(p.y - bed_base(bed_row(p.x), p.z), 0.0);
@@ -618,7 +616,10 @@ fn wood(n: u32, l: Log, p: vec3f) -> Surface {
   let hot = exposure(p, n);
   let end = d.z >= max(d.x, d.y);
   let rim = smoothstep(-0.012, 0.0, min(d.z, max(d.x, d.y)));
-  let uv = select(vec2f(q.x, atan2(q.z, q.y) * 0.5 * (l.ra + l.rb)), q.yz, end);
+  // Keep the seam under the log whichever way the grain runs.
+  let up = vec2f(f.basis[1].y, f.basis[2].y);
+  let angle = atan2(up.x * q.z - up.y * q.y, dot(up, q.yz));
+  let uv = select(vec2f(q.x, angle * 0.5 * (l.ra + l.rb)), q.yz, end);
   let dust = coal_fbm(seed + 2u, uv / 0.00185, 2);
   var normal = face;
   var depth = 0.0;
