@@ -26,6 +26,8 @@ npm run serve          # builds, then serves http://localhost:8080/
 
 You can also open `dist/index.html` from disk in a browser with WebGPU. It works offline.
 
+## Tend the fire
+
 Move the pointer or tap the hearth to show **Add wood** and **Settings**. Tab reaches both buttons. Sweep the mouse through a flame to bend it briefly.
 
 Click or tap **Add wood** to lay a log, or press Enter with the button focused. Drag from the button to place the log yourself.
@@ -41,7 +43,9 @@ Settings offers Calm, Gentle or Brisk airflow and an action to light a fresh fir
 | R | Light a fresh fire |
 | M | Toggle the meter |
 
-Each visit starts at 60% intensity and spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values and an intensity from 20% to 80%, keeping the spread. The browser remembers frame rate, quality and the meter. Airflow and changes to the wood last until a fresh fire or a reload. Auto starts at the best level each visit.
+The fire adds wood as logs burn down. If you remove every log, the hearth stays empty until you add wood or light a fresh fire.
+
+Each visit starts at 60% intensity and spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values and an intensity from 20% to 80%, keeping the spread. The browser remembers frame rate, quality and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 
@@ -65,7 +69,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. The seed, all five fire parameters, the quality and the window size together fix how a fire starts. To compare runs, also set `fps` and `meter`. Keep the pointer off the page. Stirring the flames or moving wood changes the fire, and a `record` does not note it. After a lost device the page holds later visits at a lower level until one burns for a minute. A `record` then says so among its errors.
+`grid` or `scale` turns off the automatic quality steps. The seed, all five fire parameters, the quality and the window size together fix how a fire starts. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. Stirring the flames or moving wood changes the fire, and a `record` does not note it. After a lost device the page holds later visits at a lower level until one burns for a minute. A `record` then says so among its errors.
 
 ## Grids and captures
 
