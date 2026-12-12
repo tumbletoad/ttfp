@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Governor, type Level } from '../src/govern';
+import { Refresh } from '../src/pace';
 
 const LEVELS: Level[] = [
   { scale: 1, rows: 384 },
@@ -98,6 +99,28 @@ test('a budget is kept to', () => {
   assert.ok(levels.slice(40).every((l) => l === end), levels.join(' '));
 });
 
+test('Auto keeps full detail with headroom, and missed callbacks cannot raise its budget', () => {
+  const g = new Governor(LEVELS, 0);
+  const refresh = new Refresh();
+  for (let k = 0; k < 75; k++) refresh.tick((k * 1000) / 75);
+  const judge = (ms: number) => g.judge(0, ms, undefined, refresh.period);
+  for (let i = 0; i < 10; i++) assert.equal(judge(8.7), 0);
+  assert.equal(judge(10), 0);
+  for (let k = 75; k < 150; k += 2) refresh.tick((k * 1000) / 75);
+  assert.equal(judge(10), 1);
+  g.reset();
+  for (let i = 0; i < 10; i++) assert.equal(g.judge(0, 10), 0);
+});
+
+test('very fast displays leave room for solver steps, unless a tighter budget is requested', () => {
+  for (const hz of [90, 144, 240]) {
+    const g = new Governor(LEVELS, 0);
+    for (let i = 0; i < 10; i++) assert.equal(g.judge(0, 7, undefined, 1000 / hz), 0);
+    assert.equal(g.judge(0, 7, 5, 1000 / hz), 0);
+    assert.equal(g.judge(0, 7, 5, 1000 / hz), 1);
+  }
+});
+
 test('without the GPU timed it holds the level', () => {
   for (const start of [0, 3, 6]) {
     const levels = run({ gpu: gpuOf(40), start, timed: false });
@@ -119,7 +142,6 @@ test('windows without a time, or with none at all, break a run and teach nothing
 test('a change made by hand is not taken for a failed step up', () => {
   const g = new Governor(LEVELS, 0);
   const fast = gpuOf(4);
-  g.reset();
   // Auto steps up from 3 to 2.
   let level = 3;
   for (let i = 0; i < 20 && level === 3; i++) level = g.judge(level, fast(level));
@@ -132,22 +154,4 @@ test('a change made by hand is not taken for a failed step up', () => {
   // The scene lightens: Auto climbs back to 0, as its ratios were left alone.
   for (let i = 0; i < 60; i++) level = g.judge(level, fast(level) / 2);
   assert.equal(level, 0);
-});
-
-test('a fast GPU goes straight to full detail on opening, respecting a lost device', () => {
-  for (const best of [0, 1, 3]) {
-    const g = new Governor(LEVELS, best);
-    assert.equal(g.judge(3, 2, undefined, 1000 / 75), best);
-  }
-});
-
-test('a single costly window is ignored, but sustained pressure at 75 Hz lowers detail', () => {
-  const g = new Governor(LEVELS, 0);
-  const judge = (ms: number) => g.judge(3, ms, undefined, 1000 / 75);
-  assert.equal(judge(8), 3);
-  assert.equal(judge(18), 3);
-  assert.equal(judge(8), 3);
-  assert.equal(judge(11.5), 3);
-  assert.ok(judge(11.5) > 3);
-  assert.ok(run({ start: 3, gpu: () => 11.5 }).every((l) => l === 3));
 });

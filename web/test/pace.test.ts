@@ -2,24 +2,29 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Cap, Refresh } from '../src/pace';
 
-test('the default uses every 75 Hz refresh and keeps its budget through missed callbacks', () => {
-  const refresh = new Refresh();
-  for (let k = 0; k < 150; k++) {
-    if (k > 75 && k % 2) continue;
-    refresh.tick(Math.round((k * 10000) / 75) / 10);
-    assert.equal(refresh.fps, 'uncapped');
+test('the default draws at even intervals, including on displays that cannot divide down to 60', () => {
+  for (const [hz, stride] of [[60, 1], [75, 1], [90, 1], [100, 1], [120, 2], [144, 1], [165, 1], [180, 3], [240, 4]]) {
+    const refresh = new Refresh();
+    const cap = new Cap(1000 / 60);
+    const draws: number[] = [];
+    for (let k = 0; k < 2 * hz; k++) {
+      const now = Math.round((k * 10000) / hz) / 10;
+      refresh.tick(now);
+      if (refresh.fps !== '60' || cap.take(now)) draws.push(k);
+    }
+    const settled = draws.filter((k) => k >= hz);
+    assert.equal(settled.length, hz / stride, `${hz} Hz`);
+    assert.ok(settled.slice(1).every((k, i) => k - settled[i] === stride), `${hz} Hz`);
   }
-  assert.ok(Math.abs(refresh.period - 1000 / 75) < 0.1);
 });
 
-test('the default caps high rates even when some callbacks are missing', () => {
-  for (const hz of [100, 120, 144, 165, 240]) {
-    const refresh = new Refresh();
-    for (let k = 0; k < hz; k++) {
-      if (k % 3) refresh.tick((k * 1000) / hz);
-    }
-    assert.equal(refresh.fps, '60');
+test('missing callbacks cannot change a known 120 Hz cadence into 60 Hz', () => {
+  const refresh = new Refresh();
+  for (let k = 0; k < 240; k++) {
+    if (k >= 120 && k % 2) continue;
+    refresh.tick((k * 1000) / 120);
   }
+  assert.equal(refresh.fps, '60');
 });
 
 /** Frames a capped display draws in `seconds` at `hz`, with each timestamp moved by up to `jitter` ms. */
