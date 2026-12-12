@@ -30,7 +30,6 @@ fn bed_half() -> f32 { return scn(0u); }
 fn bed_slope() -> f32 { return scn(1u); }
 fn log_count() -> u32 { return u32(scn(2u)); }
 fn pitch() -> f32 { return scn(3u); }
-fn lumps_key() -> vec2u { return scn_key(4u); }
 fn pieces_key() -> vec2u { return scn_key(6u); }
 fn blocks_key() -> vec2u { return scn_key(8u); }
 fn bricks_key() -> vec2u { return scn_key(10u); }
@@ -67,11 +66,21 @@ fn bed_edge(x: f32) -> f32 {
 // across the hearth, and where its front and back edges lie. As `bedBase` in scene.ts.
 struct BedRow { lumps: f32, edge: f32, front: f32, back: f32, outer: f32 }
 
+// All four slices lie halfway between rows. Interpolate x first, as in noise_at.
+fn bed_noise(x: f32, row: u32) -> f32 {
+  let stride = u32(scn(13u));
+  let i = u32(i32(scn(12u)) + i32(floor(x))) + row * stride;
+  let t = fade(x - floor(x));
+  let low = mix(scn(i), scn(i + 1u), t);
+  let high = mix(scn(i + stride), scn(i + stride + 1u), t);
+  return mix(low, high, 0.5);
+}
+
 fn bed_row(x: f32) -> BedRow {
   return BedRow(
-    0.7 + 0.3 * noise(lumps_key(), x / LUMP, 0.5), bed_edge(x),
-    BED_FRONT + FRONT_JAG * (0.7 * noise(lumps_key(), x / 0.09, 2.5) + 0.3 * noise(lumps_key(), x / 0.03, 3.5)),
-    -BED_BACK + 0.02 * noise(lumps_key(), x / 0.09, 4.5),
+    0.7 + 0.3 * bed_noise(x / LUMP, 0u), bed_edge(x),
+    BED_FRONT + FRONT_JAG * (0.7 * bed_noise(x / 0.09, 2u) + 0.3 * bed_noise(x / 0.03, 3u)),
+    -BED_BACK + 0.02 * bed_noise(x / 0.09, 4u),
     smooth01((bed_half() + END_SPILL - abs(x)) / END_SPILL),
   );
 }

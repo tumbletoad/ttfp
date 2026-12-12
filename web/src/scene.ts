@@ -5,7 +5,7 @@
 // little down, so a point `z` toward them shows `SLANT * z` lower in the picture.
 
 import { BED_DEPTH, FLOOR, VIEW_HEIGHT } from './camera';
-import { type Key, Rng, noise, placeSeed } from './rng';
+import { type Key, Rng, lattice, noise, placeSeed } from './rng';
 
 export const MARGIN = 0.15;
 const COMPACT_BED = 0.45;
@@ -351,6 +351,18 @@ export class Scene {
       }
     }
     return laid.map(p => p.log);
+  }
+
+  // The grid adds a margin and rounds up by at most 32 cells per side at 128 rows.
+  get bedRadius(): number {
+    return Math.ceil((this.halfWidth + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
+  }
+
+  writeBed(out: Float32Array, radius: number): void {
+    let i = 0;
+    for (let y = 0; y < 6; y++) {
+      for (let x = -radius; x <= radius; x++) out[i++] = lattice(this.keys[0], x, y);
+    }
   }
 
   /** The scene as scene.wgsl reads it. */
