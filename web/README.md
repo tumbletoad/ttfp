@@ -24,8 +24,9 @@ npm run serve          # builds, then serves http://localhost:8080/
 
 You can also open `dist/index.html` from disk in a browser with WebGPU.
 
-| Key | Does |
+| Input | Does |
 |---|---|
+| move the mouse over a flame | bend it briefly in the direction of travel |
 | Up, Down | intensity by 1% |
 | mouse wheel | intensity by 5% |
 | W, w | spread wider, narrower |
