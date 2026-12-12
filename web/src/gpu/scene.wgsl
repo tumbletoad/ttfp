@@ -484,9 +484,12 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
     }
     normal = normalize(normal + f.basis * vec3f(0.0, dir * (0.19 * late + 0.27 * dust)));
     weathering = wobble;
-    tone = 0.9 - 0.26 * late + 0.42 * wobble;
     let sap = smoothstep(0.52, 0.84, out + 0.14 * wobble);
     let bark = smoothstep(0.84, 0.98, length(q.yz) / r + 0.04 * dust);
+    // The bark stops where the cleave crosses the growth rings.
+    let shell = bark * smoothstep(-0.003, 0.005, d.x - d.y);
+    let early = (1.0 - late) * smoothstep(-0.52, 0.18, wobble);
+    tone = 0.68 + 0.25 * wobble + (1.0 - shell) * early * (0.68 + sap);
     raw = (0.47 + 0.16 * sap - 0.24 * late + 0.12 * dust + 0.09 * wobble) * (1.0 - 0.72 * bark) * (1.0 - 0.85 * depth);
   } else {
     let warp = coal_fbm(seed + 4u, uv / vec2f(0.052, 0.021), 3);
@@ -516,7 +519,10 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
     let bark = (0.205 + 0.1 * curl + 0.084 * fibres + 0.079 * dust) * (0.36 + 0.67 * h.x);
     let split = (0.49 + 0.21 * fibres + 0.22 * warp + 0.09 * dust) * (0.82 + 0.18 * h.x);
     let peel = d.y - d.x + 0.013 * warp + 0.006 * curl + 0.002 * fibres;
-    raw = mix(bark, split, smoothstep(-0.008, 0.009, peel)) * (1.0 - 0.28 * rim);
+    let cut = smoothstep(-0.008, 0.009, peel);
+    let exposed = smoothstep(0.0, 0.26, warp + 0.36 * curl + 0.16 * fibres);
+    tone *= 0.68 + cut * (0.18 + 0.34 * exposed);
+    raw = mix(bark, split, cut) * (1.0 - 0.28 * rim);
     weathering += 0.24 * fibres + 0.21 * curl;
   }
 
