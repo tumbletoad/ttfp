@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { type Log, Scene, timber } from '../src/scene';
+import { SLANT } from '../src/camera';
+import { grip, type Log, Scene, timber } from '../src/scene';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -132,6 +133,24 @@ test('a slipping log gains speed only as it falls', () => {
   }
 });
 
+test('picking finds the front surface on the ray, including while wood moves', () => {
+  const scene = hearth(17, 1440, 900);
+  const back = scene.logs.find(l => l.grain === 1)!;
+  const x = (back.a[0] + back.b[0]) / 2, z = (back.a[2] + back.b[2]) / 2;
+  const y = (back.a[1] + back.b[1]) / 2 - SLANT * z;
+  const hit = scene.pick(x, y)!;
+  assert.notEqual(hit.log, back);
+  assert.ok(hit.point[2] > z);
+  assert.ok(Math.abs(hit.point[1] - SLANT * hit.point[2] - y) < 1e-10);
+  const projection = hit.point.reduce((sum, v, i) => sum + (v - hit.log.a[i]) * (hit.log.b[i] - hit.log.a[i]), 0);
+  assert.ok(Math.abs(hit.u - projection / length(hit.log) ** 2) < 1e-10);
+  assert.equal(scene.pick(x, 0.85), undefined);
+  assert.equal(scene.pick(x, 0.02), undefined);
+  const moving = scene.place(grip(hit.log, 0.5, [0, 0.6, 0]))!;
+  moving.advance(1 / 60);
+  assert.equal(moving.pick(0, 0.6)?.log, moving.logs.at(-1));
+});
+
 test('removing a support tips only its load and leaves a clear, stable rest', () => {
   const scene = hearth(17, 1440, 900);
   const next = scene.remove(0);
@@ -155,6 +174,41 @@ test('removing a support tips only its load and leaves a clear, stable rest', ()
   assert.ok(clearance > -0.0005 && Math.min(air, clearance) < 0.002);
 });
 
+test('a grip starts on the picked wood and stops at the stone', () => {
+  const scene = hearth(17, 1440, 900), log = scene.logs[0];
+  const picked = scene.carry(log, 0).logs.find(l => l.grain === log.grain)!;
+  assert.ok(Math.abs(picked.a[1] - log.a[1]) < 1e-6);
+  const floor = scene.bedBase(scene.bedHalf, 0);
+  const pressed = grip(log, 0.5, [0.5, floor, 0.17]);
+  const held = scene.carry(pressed, 1).logs.find(l => l.grain === log.grain)!;
+  let low = Infinity;
+  solid(held, new Uint32Array(scene.pack().buffer)[8]).sample((_, y) => { low = Math.min(low, y); });
+  assert.ok(Math.abs(low - floor) < 0.0005);
+});
+
+test('a grip has leverage, a preview is reversible and a piece keeps its dimensions', () => {
+  const scene = hearth(17, 1440, 900), original = scene.pack();
+  const l = scene.logs.at(-1)!;
+  const hand: [number, number, number] = [0.25, 0.45, 0.03];
+  const held = grip(l, 0.75, hand, 0.06);
+  hand.forEach((v, k) => assert.ok(Math.abs(held.a[k] * 0.25 + held.b[k] * 0.75 - v) < 1e-10));
+  assert.ok(held.b[1] - held.a[1] > l.b[1] - l.a[1]);
+  const preview = scene.place(held)!;
+  const target = preview.landing(l.grain);
+  assert.deepEqual(finish(preview).logs.at(-1), target);
+  assert.deepEqual(scene.pack(), original);
+  let moved = finish(scene.nudge(l.grain, 0.8, 0.013));
+  assert.notDeepEqual(moved.logs.at(-1), l);
+  for (let i = 0; i < 8; i++) {
+    const piece = moved.logs.at(-1)!;
+    moved = finish(moved.place(grip(piece, 0.5, [i % 2 ? -0.25 : 0.25, 0.5, 0.03]))!);
+    const now = moved.logs.at(-1)!;
+    assert.ok(Math.abs(length(now) - length(l)) < 1e-10);
+    assert.deepEqual({ ...now, a: l.a, b: l.b }, l);
+    assert.deepEqual(moved.logs.slice(0, -1), scene.logs.slice(0, -1));
+  }
+});
+
 test('resize extends a tended bed once, remembers removals, and respects an empty fire', () => {
   const start = hearth(17, 1440, 900);
   const tended = finish(start.remove(0));
@@ -167,10 +221,31 @@ test('resize extends a tended bed once, remembers removals, and respects an empt
   assert.deepEqual(scene.fit(320, 1200).fit(3840, 1080).pack(), scene.pack());
   for (const l of scene.logs) scene = scene.remove(l.grain);
   assert.equal(scene.fit(5120, 1080).pack()[2], 0);
+  assert.equal(scene.pick(0, 0.2), undefined);
+  const fresh = scene.fresh()!;
+  const next = finish(scene.place(fresh)!);
+  assert.deepEqual(next.logs.map(l => l.grain), [fresh.grain]);
+  assert.notEqual(next.remove(fresh.grain).fresh()?.grain, fresh.grain);
+  assert.deepEqual(scene.fresh(), fresh);
   assert.deepEqual(hearth(17, 1440, 900).pack(), start.pack());
 });
 
-test('an empty opening can grow and a cleared bed stays empty on widening', () => {
+test('a blocked gesture keeps the original wood and a tight placement can use depth', () => {
+  const scene = hearth(17, 1440, 900);
+  const old = scene.pack(), spare = scene.fresh();
+  const log = scene.logs.find(l => l.grain === -4)!;
+  assert.equal(scene.place(grip(log, 0.5, [1.5, 0.5, 0])), undefined);
+  assert.deepEqual(scene.pack(), old);
+  assert.deepEqual(scene.fresh(), spare);
+  const nudged = finish(scene.nudge(log.grain, 0.75, 0.014));
+  assert.notDeepEqual(nudged.landing(log.grain), log);
+  const moved = finish(scene.place(grip(log, 0.85, [0, 0.5, 0.07], 0.18))!);
+  assert.equal(moved.logs.length, scene.logs.length);
+  assert.ok(Math.abs(length(moved.landing(log.grain)!) - length(log)) < 1e-10);
+  assert.deepEqual(scene.pack(), old);
+});
+
+test('an empty opening can grow and a cleared bed stays empty until wood is added', () => {
   const slit = hearth(8, 1, 1200);
   assert.equal(slit.logs.length, 0);
   const wide = slit.fit(1440, 900);
@@ -178,4 +253,72 @@ test('an empty opening can grow and a cleared bed stays empty on widening', () =
   let empty = wide;
   for (const log of wide.logs) empty = empty.remove(log.grain);
   assert.equal(empty.fit(1, 1200).fit(3840, 1080).logs.length, 0);
+  assert.equal(finish(empty.place(empty.fresh()!)!).logs.length, 1);
+});
+
+test('after a visitor clears the hearth, wider views show only the wood laid since', () => {
+  const start = hearth(17, 390, 844);
+  const relaid = (by?: 'hand') => {
+    let scene = start;
+    for (const l of start.logs) scene = finish(scene.remove(l.grain, by));
+    return finish(scene.place(scene.fresh()!)!);
+  };
+  const laid = relaid('hand'), wide = laid.fit(1920, 1200);
+  assert.deepEqual(wide.logs, laid.logs);
+  // The laid piece burns out and the tender brings another.
+  const spent = wide.remove(laid.logs[0].grain);
+  const next = spent.place(spent.fresh('tender')!, 'tender')!;
+  assert.equal(next.fit(3840, 1080).logs.length, 1);
+
+  // Wood that burned out by itself leaves the rest of the hearth to be revealed.
+  assert.ok(relaid().fit(1920, 1200).logs.length > 1);
+});
+
+test('successive additions in a tall window keep some of each new log in view', () => {
+  let scene = hearth(0, 320, 1200);
+  for (let i = 0; i < 6; i++) {
+    const next = finish(scene.place(scene.fresh()!)!);
+    assert.deepEqual(next.logs.slice(0, -1), scene.logs);
+    const { a, b } = next.logs.at(-1)!;
+    assert.ok(Math.min(a[0], b[0]) <= scene.halfWidth && Math.max(a[0], b[0]) >= -scene.halfWidth);
+    scene = next;
+  }
+});
+
+test('fresh grain survives a large expansion, release and removal across resizes', () => {
+  const narrow = hearth(17, 320, 1200);
+  const piece = narrow.fresh()!;
+  const wide = finish(narrow.place(piece)!).fit(320, 16);
+  assert.ok(wide.logs.length > 64);
+  const moved = finish(wide.place(grip(wide.landing(piece.grain)!, 0.5, [0.01, 0.5, 0.04], 0.06))!);
+  const picked = moved.pick(0, 0.2)!.log;
+  assert.notEqual(picked.grain, piece.grain);
+  const left = finish(moved.remove(picked.grain));
+  const back = left.fit(320, 1200).fit(320, 16);
+  assert.deepEqual(back.pack(), left.pack());
+  const full = back.fit(6400, 100);
+  assert.equal(full.landing(picked.grain), undefined);
+  assert.deepEqual(full.landing(piece.grain), left.landing(piece.grain));
+  assert.equal(new Set(full.logs.map(l => l.grain)).size, full.logs.length);
+  assert.ok(full.logs.length <= 255);
+});
+
+test('a freed piece tips down from a single end onto both bearings', () => {
+  const scene = hearth(9, 1440, 900), log = scene.logs.find(l => l.grain === 1)!;
+  const lifted = finish(scene.carry(grip(log, 0.5, [-0.078, 0.5, -0.052]), 1));
+  const held = lifted.carry(grip(log, 0.5, [-0.078, 0.24, -0.052]), 1);
+  const piece = held.logs.at(-1)!;
+  const released = held.place(piece)!;
+  assert.ok(released.logs.at(-1)!.a[1] <= piece.a[1] + 0.001);
+  const key = new Uint32Array(finish(released).pack().buffer)[8];
+  const body = solid(released.logs.at(-1)!, key);
+  const below = released.logs.slice(0, -1).map(l => solid(l, key));
+  let first = Infinity, last = -Infinity;
+  body.sample((x, y, z, t) => {
+    if (y < released.bedBase(x, z) + 0.002 || below.some(l => l.outside(x, y, z) < 0.002)) {
+      first = Math.min(first, t);
+      last = Math.max(last, t);
+    }
+  });
+  assert.ok(first < body.balance && last > body.balance);
 });

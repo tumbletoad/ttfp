@@ -20,21 +20,27 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
 body { font: 14px/1.4 system-ui, sans-serif; color: var(--cream); -webkit-tap-highlight-color: #ffba7033; }
 canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
 #meter { position: fixed; left: env(safe-area-inset-left); top: env(safe-area-inset-top); pointer-events: none; }
-body:not(.controls) canvas { cursor: none; }
+body:not(.controls, .carrying) canvas { cursor: none; }
+canvas.pick { cursor: grab; }
+body.carrying canvas, .carrying #add { cursor: grabbing; }
 button, select { font: inherit; color: inherit; cursor: pointer; }
 button { margin: 0; padding: 0; border: 0; background: none; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; width: 20px; height: 20px; flex: none; }
 button, summary, .choices label { display: flex; justify-content: center; align-items: center; gap: 9px; min-height: 44px; border-radius: 6px; touch-action: manipulation; user-select: none; }
 :focus-visible, .choices label:has(:focus-visible) { outline: 2px solid #ffd69d; outline-offset: 2px; }
 
-#gear {
-  right: var(--right); width: 44px;
+#add, #gear {
   position: fixed; top: var(--top); color: #ead4b9; background: #170f0a75;
   opacity: 0; pointer-events: none; transition: opacity .65s;
 }
-.controls #gear, #gear:focus-visible { opacity: 1; pointer-events: auto; transition-duration: .15s; }
-#gear:hover { background: #291a11ed; color: #ffe4c0; }
-body:has(dialog[open]) #gear { opacity: 0; pointer-events: none; }
+#gear { right: var(--right); width: 44px; }
+#add { right: calc(var(--right) + 48px); width: 112px; font-size: 13px; font-weight: 500; touch-action: none; }
+#add svg { width: 25px; }
+.controls #gear, .controls #add, body:has(#gear:focus-visible, #add:focus-visible) > button, .carrying #add { opacity: 1; pointer-events: auto; transition-duration: .15s; }
+#add:hover, #gear:hover, .carrying #add { background: #291a11ed; color: #ffe4c0; }
+.carrying #gear, body:has(dialog[open]) #add, body:has(dialog[open]) #gear { opacity: 0; pointer-events: none; }
+.carrying #add .plus { display: none; }
+#add.target { background: #78351b; box-shadow: inset 0 0 0 1px var(--gold); color: #fff3d6; }
 
 #panel {
   position: fixed; inset: var(--top) var(--right) auto auto; margin: 0; box-sizing: border-box;
@@ -82,7 +88,7 @@ details[open] summary svg { transform: rotate(180deg); }
   .choices label { flex-basis: 44px; }
   #panel details label { flex-wrap: wrap; }
 }
-@media (prefers-reduced-motion: reduce) { #panel, #gear { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #panel, #add, #gear { transition: none; } }
 @media (forced-colors: active) { .choices label:has(:checked) { border: 2px solid Highlight; } }
 canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
@@ -93,6 +99,12 @@ canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
 <body>
 <canvas tabindex="-1" aria-label="Fireplace"></canvas>
 <canvas id="meter" hidden></canvas>
+<button id="add" type="button" aria-description="Add a log or drag it into place">
+<svg viewBox="0 0 28 22" aria-hidden="true">
+<ellipse cx="6.5" cy="14" rx="4.7" ry="5.6"/><path d="M4.6 9 15 4.7M8.5 19.1 20 14.5Q22 13.6 22 11M6 12q2 0 1.4 3.6M11 10l5-2"/>
+<path d="M19 5h8"/><path class="plus" d="M23 1v8"/>
+</svg><span>Add wood</span>
+</button>
 <button id="gear" type="button" aria-label="Settings" aria-keyshortcuts="H ?" aria-haspopup="dialog">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
 </button>
@@ -112,6 +124,7 @@ canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire
 </button>
+<p>Tap a log to nudge it. Drag to move it.</p>
 <details>
 <summary>Display <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></summary>
 <label>Quality <select name="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>

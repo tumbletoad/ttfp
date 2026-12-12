@@ -5,7 +5,7 @@ type Slot = { rest: Log; now: Log; index: number; basis: Float64Array };
 
 export const bound = (l: Log) => 1.09 * Math.max(l.ra, l.rb) * Math.max(...l.girth);
 
-function axes(f: Float64Array, l: Log): void {
+export function axes(f: Float64Array, l: Log): void {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
   const span = Math.hypot(x, z), length = Math.hypot(span, y);
   const c = span ? x / span : 1, s = span ? z / span : 0;
@@ -23,7 +23,7 @@ function sameShape(a: Log, b: Log): boolean {
     a.girth.every((r, i) => r === b.girth[i]) && Math.abs(length(a) - length(b)) < 1e-6;
 }
 
-// Splitting can reorder a pile. Only close gaps in the mesh slots
+// Support order can change on release. Only close gaps in the mesh slots
 // when the inventory shrinks. Fuel owners are independent.
 export class Poses {
   scene!: GPUBuffer;
@@ -31,11 +31,12 @@ export class Poses {
   readonly wood: GPUBuffer;
   readonly transforms: GPUBuffer;
   readonly sweep: GPUBuffer;
-  readonly bounds = new Float32Array(4 + 16 * MAX_LOGS);
+  readonly bounds = new Float32Array(4 + 16 * MAX_LOGS + 8);
   private readonly data = new Float32Array(16 * MAX_LOGS);
   private readonly basis = new Float64Array(9);
   private readonly slots = new Map<number, Slot>();
   readonly logs: Log[] = [];
+  shown?: Log;
   refit = 0;
 
   constructor(private readonly d: GPUDevice, private readonly fuel: Wood) {
@@ -53,8 +54,24 @@ export class Poses {
     this.sweep.destroy();
   }
 
+  /** Draw the hand between ticks. Leave the slot and the obstacle sweep on the fixed clock. */
+  preview(log: Log): boolean {
+    const slot = this.slots.get(log.grain);
+    if (!slot || (this.shown && this.shown.grain !== log.grain)) return false;
+    this.refit = 0;
+    this.bounds[0] = this.bounds[1] = 0;
+    this.capsule(this.shown ?? slot.now);
+    this.capsule(log);
+    this.shown = log;
+    this.transform(slot, log);
+    this.d.queue.writeBuffer(this.transforms, 64 * slot.index, this.data, 16 * slot.index, 16);
+    this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 20);
+    return true;
+  }
+
   update(scene: Scene, layout = false): boolean {
     const logs = scene.logs;
+    let restored: Log | undefined;
     this.bounds[1] = 0;
     this.refit = 0;
     const inventory = logs.length !== this.slots.size || logs.some(l => !this.slots.has(l.grain));
@@ -76,6 +93,8 @@ export class Poses {
       if (slot?.now !== l) {
         if (slot) this.capsule(slot.now);
         this.capsule(l);
+      } else if (this.shown?.grain === l.grain) {
+        restored = l;
       } else if (slot.index < logs.length) continue;
 
       const same = slot && sameShape(slot.rest, l);
@@ -109,8 +128,14 @@ export class Poses {
       for (const [grain, slot] of this.slots) packed[16 + 16 * slot.index + 14] = this.fuel.slot(grain);
       this.d.queue.writeBuffer(this.scene, 0, packed);
     }
+    // The gas visits only physical footprints. The picture also clears the last preview.
     if (layout) this.bounds[1] = 0;
     this.bounds[0] = this.bounds[1];
+    if (!layout && this.shown) {
+      this.capsule(this.shown);
+      if (restored) this.capsule(restored);
+    }
+    this.shown = undefined;
     if (!layout && !this.bounds[1]) return false;
     if (logs.length) this.d.queue.writeBuffer(this.transforms, 0, this.data, 0, 16 * logs.length);
     this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 4 + 8 * Math.max(this.bounds[1], this.refit));
@@ -130,8 +155,7 @@ export class Poses {
     b.set(l.b, i + 4);
   }
 
-  private transform(slot: Slot): void {
-    const now = slot.now;
+  private transform(slot: Slot, now = slot.now): void {
     const { rest, index, basis: a } = slot;
     const m = this.data, i = 16 * index;
     m.fill(0, i, i + 16);

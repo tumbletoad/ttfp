@@ -387,6 +387,33 @@ export class Renderer {
     encoder.copyTextureToTexture({ texture: this.stops }, { texture: this.previousStops }, [this.grid.nx, this.grid.ny]);
   }
 
+  /** Refresh only the rays crossing the old and new silhouettes. */
+  preview(encoder: GPUCommandEncoder, scene: Scene, poses: Poses): void {
+    const box = this.timber.draw(encoder, scene, poses, this.timeEvent);
+    if (!box) return;
+    // All previews alter the same projection. Keep the other one's depths until the next tick.
+    if (this.sinceMove >= 2) this.saveStops(encoder);
+    this.sinceMove = 0;
+    const { nx, ny } = this.grid;
+    const scale = ny / scene.height;
+    const margin = (nx - scale * scene.width) / 2;
+    const pad = 1 + scale;
+    const x = Math.max(0, Math.floor((box.left * scale + margin - pad) / 8));
+    const y = Math.max(0, Math.floor((ny - box.bottom * scale - pad) / 8));
+    const w = Math.min(nx / 8, Math.ceil((box.right * scale + margin + pad) / 8)) - x;
+    const h = Math.min(ny / 8, Math.ceil((ny - box.top * scale + pad) / 8)) - y;
+    this.viewU[22] = x + 1;
+    this.viewU[23] = y + 1;
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.pipes.stops);
+    pass.setBindGroup(0, this.stopsGroup);
+    pass.dispatchWorkgroups(w, h);
+    pass.setPipeline(this.pipes.emit);
+    pass.setBindGroup(0, this.emitGroups[this.cur]);
+    pass.dispatchWorkgroups(w, h);
+    pass.end();
+  }
+
   bindFrame(): void {
     const d = this.device;
     const [a, b, c] = this.surfaces.map(t => t.createView());
@@ -504,6 +531,7 @@ export class Renderer {
     u[27] = this.sinceMove < 2 ? 1 : 0;
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
+    u[22] = u[23] = 0;
   }
 
   project(encoder: GPUCommandEncoder, passes: Passes, reach: number, volume: Volume, heat: boolean): void {

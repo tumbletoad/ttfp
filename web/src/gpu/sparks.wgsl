@@ -260,6 +260,14 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
         popped = u32(uniform_in(&r, POP_SPARKS.x, POP_SPARKS.y + 1.0));
       }
     }
+    if (X[2] > 0.0) {
+      let tap = vec2f(X[1], X[2]);
+      if (amount > 0.0 && gas_at(tap + vec2f(0.0, 0.04)).x > 80.0) {
+        pop_at = tap;
+        popped = 3u;
+      }
+      X[2] = 0.0;
+    }
     base = pcg(&r);
     X[0] = bitcast<f32>(r);
   }
