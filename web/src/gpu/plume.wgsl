@@ -246,6 +246,13 @@ fn adopt(@builtin(global_invocation_id) id: vec3u) {
   uv.x = 0.5 + (uv.x - 0.5) * ratio;
   // A new cell can fall inside wood even when its old neighbors held gas.
   let open = textureSampleLevel(geo, lin, center(id, d), 0.0).x;
-  let present = select(0.0, open, abs(uv.x - 0.5) < 0.5);
+  let edge = 0.5 - abs(uv.x - 0.5);
+  var present = select(0.0, open, edge > 0.0);
+  // gridFor rounds up by less than 32 gas cells. Fade the old hidden margin
+  // only when the picture has grown beyond that rounding allowance.
+  let grid = textureDimensions(geo);
+  if ((grid.x - 32u) * prev.y >= grid.y * prev.x) {
+    present *= smoothstep(0.0, 0.1, edge * VIEW_HEIGHT * f32(prev.x) / f32(prev.y));
+  }
   textureStore(out_a, id, present * textureSampleLevel(gas, lin, uv, 0.0));
 }

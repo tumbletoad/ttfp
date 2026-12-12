@@ -170,5 +170,8 @@ fn carry_heat(@builtin(global_invocation_id) id: vec3u) {
   if (p.x >= 0.0 && p.x < f32(old_size.x)) {
     temp = old_heat[u32(p.y) * old_size.x + u32(p.x)];
   }
-  THERM[id.y * new_size.x + id.x] = temp;
+  // Newly visible coals have room air but no flame history.
+  let k = id.y * new_size.x + id.x;
+  let bank = SMOULDER.x + SMOULDER.y * FRONT_AIR / (FRONT_AIR + 0.6) - 30.0;
+  THERM[k] = max(temp, min(bank, THERM[k]));
 }

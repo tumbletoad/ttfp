@@ -159,7 +159,7 @@ export class Fire {
       this.rows = rows;
       if (nx !== old.grid.nx || ny !== old.grid.ny) {
         this.volume = new Volume(this.k, nx, ny, this.sparkBuffer, this.poses.wood);
-        this.renderer.setGrid(this.volume.grid);
+        this.renderer.setGrid(this.volume.grid, this.scene, this.spread);
       }
     }
     cpu?.open('scene');
