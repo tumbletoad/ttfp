@@ -348,7 +348,7 @@ fn wall(x: f32, y: f32) -> Surface {
   let relief = 1.0 - 0.24 * joint + 0.145 * lip * sign(0.5 - fract(v));
   let soot = smoothstep(0.085, 0.54, p.y + 0.18 * plume + 0.07 * scorch);
   let tone = (0.65 + 0.25 * face + 0.14 * scorch + 0.115 * grain + 0.07 * grit) * relief;
-  let albedo = mix(vec3f(0.121, 0.092, 0.067), CHAR, soot) * tone * smoothstep(-0.02, 0.066, p.y + 0.018 * scorch);
+  let albedo = mix(vec3f(0.121, 0.092, 0.067), CHAR, soot) * tone * smoothstep(-0.017, 0.048, p.y + 0.005 * scorch);
   return Surface(albedo, vec3f(0.0, 0.0, 1.0), 0.0, WALL_LIGHT, 1.0, 0.0, 0.0, 0.0, 1.0);
 }
 
