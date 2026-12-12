@@ -666,9 +666,8 @@ export class Scene {
     return distance;
   }
 
-  private clear(now: Piece, index: number, fraction = 0): number {
+  private clear(now: Piece, index: number, fraction = 0): void {
     now.cy += Math.max(0, FLOOR - extreme(now, 0, -1, 0, true).y);
-    const minimum = now.cy;
     for (let j = 0; j < index; j++) {
       const q = this.pile[j];
       const moving = this.falling.get(q.log.grain);
@@ -677,7 +676,6 @@ export class Scene {
       if (hit && !Number.isFinite(hit.y)) hit = contact(base, now);
       if (hit && Number.isFinite(hit.y)) now.cy += Math.max(0, hit.y);
     }
-    return minimum;
   }
 
   /** Advance the moving poses in place. The settled pile and its support order stay fixed. */

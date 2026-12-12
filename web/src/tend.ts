@@ -214,7 +214,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (hand.down.pointerId !== e.pointerId || latest?.type === 'pointerup') return;
       if (e.type === 'pointermove' && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
       hand.last = e;
-      hand.dragged ||= moved(hand.down, e);
+      hand.dragged ||= moved(hand.down, e) && (!hand.fresh || !add.contains(document.elementFromPoint(e.clientX, e.clientY)));
       hand.proposal = undefined;
       latest = e;
     } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') latest = e;
