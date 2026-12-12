@@ -28,7 +28,7 @@ fn surfaces(@builtin(position) pos: vec4f) -> Out {
   let s = surface(x, y, pitch());
   // Only c can hold the negative bed markers and temperature offsets.
   return Out(
-    vec4f(s.albedo, s.gas),
+    vec4f(s.albedo, s.depth),
     vec4f(s.normal.xy * 0.5 + 0.5, s.front, s.near),
     vec4f(s.ember_light, s.far, s.glow, s.heat),
   );

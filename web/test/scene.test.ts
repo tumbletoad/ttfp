@@ -98,7 +98,7 @@ test('a wide fire has layered wood, room between core logs and repeatable placem
     const floor = scene.bedBase(bedHalf, 0);
     assert.ok(logs.some(l => Math.max(l.a[1], l.b[1]) > floor + 0.11));
     assert.ok(logs.some(l => Math.abs(l.a[2] - l.b[2]) > 0.12));
-    const core = logs.filter(l => l.solid);
+    const core = logs.filter(l => l.core);
     assert.ok(core.some(l => l.a[0] * l.b[0] < 0));
     assert.ok(core.reduce((sum, l) => sum + Math.abs(l.a[0] - l.b[0]), 0) < 1.8 * bedHalf);
   }

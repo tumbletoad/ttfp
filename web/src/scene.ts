@@ -4,7 +4,7 @@
 // the viewer from the middle of the fire's depth, all in meters. The viewer looks a
 // little down, so a point `z` toward them shows `SLANT * z` lower in the picture.
 
-import { BED_DEPTH, BED_TOP, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
+import { BED_DEPTH, FLOOR, VIEW_HEIGHT } from './camera';
 import { type Key, Rng, noise, placeSeed } from './rng';
 
 export const MARGIN = 0.15;
@@ -45,8 +45,7 @@ interface Log {
   girth: [number, number, number, number];
   kind: number;
   grain: number;
-  /** Whether the flow meets the log as a wall: it lies across the middle of the fire's depth. */
-  solid: boolean;
+  core: boolean;
 }
 
 const polar = (angle: number) => ({ x: Math.cos(angle), y: Math.sin(angle) });
@@ -168,9 +167,6 @@ export function bedHalf(width: number, spread: number): number {
   return within + (MARGIN + BED_SLOPE) * smooth((s - 1) / LAST_STEP + 1);
 }
 
-/** 1 where the fire burns at `x` with the fire reaching `reach` from the middle. */
-export const burning = (x: number, reach: number): number => smooth((reach - Math.abs(x)) / FIRE_EDGE);
-
 /** Length of bed where the fire burns as far as `reach`, each point counted by how much it burns. */
 export function burningLength(reach: number): number {
   const r = Math.max(reach / FIRE_EDGE, 0);
@@ -197,17 +193,13 @@ export class Scene {
     this.pitch = VIEW_HEIGHT / Math.max(height, 1);
     this.bedHalf = bedHalf(width * this.pitch, spread);
     this.bedSlope = Math.min(BED_SLOPE, 0.5 * this.bedHalf);
-    // lumps, pieces, blocks, bricks, breath
-    this.keys = [rng.next(), rng.next(), rng.next(), rng.next(), rng.next()];
+    // lumps, pieces, blocks, bricks
+    this.keys = [rng.next(), rng.next(), rng.next(), rng.next()];
     this.logs = this.stack();
   }
 
   get halfWidth(): number {
     return 0.5 * this.width * this.pitch;
-  }
-
-  get breathKey(): Key {
-    return this.keys[4];
   }
 
   /** How far from the middle the fire burns when it has spread as far as `spread`. */
@@ -229,16 +221,6 @@ export class Scene {
       depth *= smooth((z - back) / BACK_RAMP);
     }
     return FLOOR + depth;
-  }
-
-  /** The highest any wood or bed reaches in the picture, meters, for the flood that seals pockets. */
-  get highest(): number {
-    let y = BED_TOP;
-    for (const l of this.logs) {
-      const r = 1.3 * Math.max(l.ra, l.rb);
-      y = Math.max(y, l.a[1] - SLANT * l.a[2] + r, l.b[1] - SLANT * l.b[2] + r);
-    }
-    return y;
   }
 
   private drop(l: Log, laid: Piece[]): Piece | undefined {
@@ -311,7 +293,7 @@ export class Scene {
           ra: flip ? small : radius, rb: flip ? radius : small,
           // Keep the middle rings convex even at full taper.
           girth: [rng.uniform(0.86, 0.96), rng.uniform(1.06, 1.13), rng.uniform(1.06, 1.13), rng.uniform(0.86, 0.96)],
-          kind: rng.uniform(0, 1) < 0.25 ? SPLIT : ROUND, grain: 4 * i + row, solid: row === 0,
+          kind: rng.uniform(0, 1) < 0.25 ? SPLIT : ROUND, grain: 4 * i + row, core: row === 0,
         }, laid);
         if (log) laid.push(log);
         return log;
@@ -386,7 +368,7 @@ export class Scene {
     out[14] = this.width;
     out[15] = this.height;
     this.logs.forEach((l, n) => {
-      out.set([...l.a, ...l.b, l.ra, l.rb, ...l.girth, l.kind, l.grain, l.solid ? 1 : 0], LOGS_AT + n * LOG_LEN);
+      out.set([...l.a, ...l.b, l.ra, l.rb, ...l.girth, l.kind, l.grain], LOGS_AT + n * LOG_LEN);
     });
     return out;
   }

@@ -1,7 +1,7 @@
 // Checks that the fire does not depend on how a display's frames hand out its solver
 // steps: the same steps one at a time, two at a time and three at a time, each on a
 // fresh page with the same seed, must leave the front view's buffer the same to the bit.
-// Once for a fresh fire, and once across a change of spread, where the hearth narrows.
+// Check a fresh fire, a change of spread and a warm grid transfer between steps.
 // Builds the page first, then runs it in headless Chrome with WebGPU and never opens a
 // window.
 //
@@ -30,6 +30,7 @@ const page = readFileSync(new URL('../dist/index.html', import.meta.url));
 const cases = [
   { name: 'a fresh fire', size: [1280, 720], query: '', script: [steps] },
   { name: 'spread 0.9 to 0.8, 128 rows', size: [960, 360], query: '&grid=128&spread=0.9', script: [steps, { spread: 0.8 }, 42] },
+  { name: 'hot wood, 192 rows to 128', size: [720, 450], query: '&grid=192', script: [481, { grid: 128 }, 30] },
 ];
 const server = createServer((_, res) => {
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
@@ -51,9 +52,18 @@ try {
         async ([script, k]) => {
           for (const s of script) {
             if (typeof s === 'number') await window.ttfp.batched(s, k);
-            else window.ttfp.set(s);
+            else if ('grid' in s) {
+              const t = window.ttfp;
+              const step = t.steps;
+              t.grid(s.grid);
+              const { grid, volume, flow, solver } = t.size;
+              if (grid[1] !== s.grid || solver !== '3d' || volume[1] !== s.grid / 2 || flow[1] !== s.grid / 4) throw Error('wrong grid');
+              const { light } = await t.lightRows(0, s.grid);
+              if (t.steps !== step || !light.some(x => x > 0.1)) throw Error('fire went out between steps');
+            } else window.ttfp.set(s);
           }
           const { f, at } = await window.ttfp.readFront();
+          if (!f.every(Number.isFinite)) throw Error('non-finite projection');
           // A hash of each field, from its offset to the next field's.
           const bits = new Uint32Array(f.buffer);
           const starts = Object.entries(at).sort((x, y) => x[1] - y[1]);

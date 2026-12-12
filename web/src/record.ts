@@ -3,6 +3,7 @@
 // replaces the loop.
 
 import { type CpuSpans, type CpuStage, spread } from './profile';
+import type { Volume } from './volume';
 import type { Method, Timing, Unavailable } from './timing';
 
 /** One display frame: a `requestAnimationFrame` callback of the loop. */
@@ -25,7 +26,7 @@ export interface RecordFrame {
 }
 
 /** How the page runs and what it draws at a moment. */
-export interface RecordState {
+export type RecordState = Volume['size'] & {
   fps: '60' | 'uncapped';
   quality: 'auto' | 'high' | 'medium' | 'low';
   /** The quality level, 0 the best, and its render scale. */
@@ -35,14 +36,11 @@ export interface RecordState {
   canvas: [number, number];
   viewport: [number, number];
   dpr: number;
-  /** The front view's grid, and the side views' slices. */
-  grid: [number, number];
-  slices: number;
   visibility: DocumentVisibilityState;
   meter: boolean;
   /** Whether the page timed its passes: under Auto, with a budget, `timing`, or the meter. */
   timed: boolean;
-}
+};
 
 /** What the loop changed: the governor's level, the state, a fresh fire, or an error. */
 export type RecordChange =
@@ -131,7 +129,7 @@ export interface Recording {
  */
 export interface GpuStage {
   name: string;
-  /** A whole pass, or with `profile` a stage timed inside its pass or split into a pass of its own. `event/` names a pass for a change: a new size, spread, grid or chimney. */
+  /** A whole pass, or with `profile` a stage timed inside its pass or split into a pass of its own. `event/` names a pass for a change: a new size, spread or grid. */
   method: 'pass' | Method;
   /** Frames it ran in: every run timed, some, or none (past the frame's queries, a busy readback, a reading out of bounds). */
   frames: { complete: number; partial: number; skipped: number };

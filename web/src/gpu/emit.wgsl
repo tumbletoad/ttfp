@@ -1,71 +1,109 @@
-// Soot glows by its temperature and covers what is behind it by its density, and the
-// flame front adds the faint blue of burning gas. Solid cells next to the air take on
-// the light beside them, so the flames do not fade toward the wood between cells:
-// the hearth's own edges, drawn finer, hide them again.
-
-@group(0) @binding(1) var<storage, read> F: array<f32>;
+@group(0) @binding(1) var<storage, read_write> F: array<f32>;
 @group(0) @binding(2) var<storage, read> SOOT: array<vec4f>;
 @group(0) @binding(3) var flame: texture_storage_2d<rgba16float, write>;
-
-fn emission(k: u32) -> vec4f {
-  let t = AMBIENT + F[V.heat + k];
-  let cover = 1.0 - exp(-OPACITY * F[V.soot + k]);
-  let root = min(F[V.rel + k] * F[V.scalars] / ROOT_RELEASE, 1.0);
-  let front = FRONT_LIGHT * F[V.burn + k] * root * (1.0 - cover);
-  return vec4f(cover * soot_color(&SOOT, t) + front * V.front.rgb, cover);
-}
-
-const RIM: i32 = 3;
-/** Share of a glowing surface's light the hearth sees from a cell of embers or char. */
-const EMBER_SHARE: f32 = 1.5;
-
 @group(0) @binding(4) var aux: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(5) var<storage, read_write> THERM: array<f32>;
 @group(0) @binding(6) var aux_soft: texture_2d<f32>;
 @group(0) @binding(7) var near_tex: texture_2d<f32>;
 @group(0) @binding(8) var lin: sampler;
+@group(0) @binding(9) var gas3: texture_3d<f32>;
+@group(0) @binding(10) var flow3: texture_3d<f32>;
+@group(0) @binding(11) var hearth: texture_2d<f32>;
+@group(0) @binding(12) var near_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(13) var stop_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(14) var stop_in: texture_2d<f32>;
+@group(0) @binding(15) var material: texture_2d<f32>;
+
+// Each light cell overlaps several surface pixels. Keep the two depths at
+// silhouettes so the composite can select by the pixel's own surface.
+fn stops_at(uv: vec2f) -> vec4f {
+  let dims = vec2f(textureDimensions(hearth));
+  let p = vec2f((uv.x - 0.5) * f32(V.nx) / f32(V.ny), 1.0 - uv.y) * dims.y + vec2f(0.5 * dims.x, 0.0);
+  var near = 0.0;
+  var far = 1.0;
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let q = vec2i(p + vec2f(f32(i), f32(j)) * (0.62 * dims.y / f32(V.ny)));
+      let hit = textureLoad(hearth, clamp(q, vec2i(0), vec2i(dims) - 1), 0).a;
+      near = max(near, hit);
+      far = min(far, hit);
+    }
+  }
+  let center = clamp(vec2i(p), vec2i(0), vec2i(dims) - 1);
+  let surface = textureLoad(material, center, 0);
+  let bed = select(0.0, surface.z, surface.x < 0.0);
+  return vec4f(near, far, textureLoad(hearth, center, 0).a, bed);
+}
+
+@compute @workgroup_size(8, 8)
+fn lay_stops(@builtin(global_invocation_id) id: vec3u) {
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
+  textureStore(stop_out, id.xy, stops_at(uv));
+}
 
 @compute @workgroup_size(8, 8)
 fn emit(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
   let j = id.y;
-  let nx = V.nx;
-  if (i >= nx || j >= V.ny) { return; }
-  let k = j * nx + i;
-  var e = vec4f(0.0);
-  let open = F[V.air + k] > 0.0;
-  var near_air = open;
-  if (open) {
-    e = emission(k);
-  } else {
-    // The flames' edges are drawn from the hearth, finer than the cells, a little way
-    // over the wood. The cells of wood that close to the air take on its light.
-    var total = 0.0;
-    for (var dj = -RIM; dj <= RIM; dj++) {
-      for (var di = -RIM; di <= RIM; di++) {
-        let x = i32(i) + di;
-        let y = i32(j) + dj;
-        if (x < 0 || y < 0 || x >= i32(nx) || y >= i32(V.ny)) { continue; }
-        let n = u32(y) * nx + u32(x);
-        if (F[V.air + n] > 0.0) {
-          let w = 1.0 / f32(di * di + dj * dj);
-          e += w * emission(n);
-          total += w;
-          near_air = near_air || (abs(di) <= 2 && abs(dj) <= 2);
-        }
-      }
+  let k = j * V.nx + i;
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
+  let stop = textureLoad(stop_in, id.xy, 0);
+  let layers = i32(textureDimensions(gas3).z);
+  let path = length(vec2f(1.0, SLANT)) * SPAN_Z / f32(layers);
+  var rad = vec4f(0.0);
+  var near = vec4f(0.0);
+  var heat = 0.0;
+  var soot = 0.0;
+  var fuel = 0.0;
+  var burned = 0.0;
+  var flow = vec2f(0.0);
+  var weight = 0.0;
+  for (var layer = layers - 1; layer >= 0; layer--) {
+    let fraction = (f32(layer) + 0.5) / f32(layers);
+    let z = WALL + fraction * SPAN_Z;
+    let q = vec3f(uv.x, uv.y + SLANT * z / VIEW_HEIGHT, fraction);
+    let thickness = clamp(0.5 + (fraction - stop.y) * f32(layers), 0.0, 1.0);
+    if (thickness <= 0.0) { break; }
+    // The part of an oblique ray above the grid sees no more gas.
+    let inside = clamp((1.0 - q.y) * f32(textureDimensions(gas3).y) + 0.5, 0.0, 1.0);
+    let s = textureSampleLevel(gas3, lin, q, 0.0) * inside;
+    heat = max(heat, s.x);
+    soot = max(soot, s.z);
+    fuel = max(fuel, s.y);
+    burned += thickness * s.w;
+    if ((layer & 1) == 1) {
+      let w = thickness * (15.0 + s.x * s.x * 0.001);
+      let v = textureSampleLevel(flow3, lin, q, 0.0).xyz;
+      flow += w * vec2f(v.x, v.y - SLANT * v.z);
+      weight += w;
     }
-    e /= max(total, 1e-6);
+    if (s.x > 320.0) {
+      let a = 1.0 - exp(-79.0 * path * thickness * s.z);
+      let color = soot_color(&SOOT, AMBIENT + s.x);
+      let light = a * color + FRONT_LIGHT * s.w * thickness * path / FUEL_DEPTH * V.front.rgb;
+      let part = (1.0 - rad.a) * vec4f(light, a);
+      let visible = clamp(0.5 + (fraction - stop.x) * f32(layers), 0.0, 1.0);
+      near += part * (visible / thickness);
+      rad += part;
+    }
   }
-  textureStore(flame, vec2u(i, j), e);
-  // What the surface's heat answers to: the air passing it and the gas's heat, both
-  // only where there is air, and the light of glowing embers and char at the surface.
-  let mu = F[V.mu + j * (nx + 1u) + i] + F[V.mu + j * (nx + 1u) + i + 1u];
-  let mv = F[V.mv + j * nx + i] + F[V.mv + (j + 1u) * nx + i];
-  let a = select(0.0, 1.0, open);
-  var glow = 0.0;
-  if (!open && near_air) { glow = EMBER_SHARE * dot(soot_color(&SOOT, THERM[k]), LUMA); }
-  textureStore(aux, vec2u(i, j), vec4f(a * 0.5 * length(vec2f(mu, mv)), a * F[V.heat + k], a, glow));
+  flow /= max(weight, 1.0);
+  F[V.heat + k] = heat;
+  F[V.soot + k] = soot;
+  F[V.burn + k] = burned;
+  F[V.fuel + k] = fuel;
+  F[V.light + k] = dot(rad.rgb, LUMA);
+  F[V.mu + k] = flow.x;
+  F[V.mv + k] = flow.y;
+  textureStore(flame, id.xy, rad);
+  textureStore(near_out, id.xy, near);
+  // Sparks start where a flame takes hold or a visible coal glows.
+  let surface = stop.z > 0.0;
+  let lit = smooth01((V.reach - abs((uv.x - 0.5) * f32(V.nx) * V.cell)) / FIRE_EDGE);
+  F[V.emb + k] = stop.w * lit;
+  F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || heat > 320.0);
+  let glow = select(0.0, 0.17, surface) * dot(soot_color(&SOOT, THERM[k]), LUMA);
+  textureStore(aux, id.xy, vec4f(length(flow), heat, 1.0, glow));
 }
 
 // The heat of the wood, the char and the embers at their surface. It climbs toward the
@@ -93,16 +131,31 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
   if (i >= V.nx || j >= V.ny) { return; }
   let uv = (vec2f(f32(i), f32(j)) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
   let a = textureSampleLevel(aux_soft, lin, uv, 0.0);
-  let air = max(a.z, 0.02);
-  let inflow = F[V.gust + V.nx + i];
-  let oxygen = sqrt(max(a.x / air, 0.0) / TOO_STILL) + FRONT_AIR * inflow;
+  let inflow = F[V.gust + i];
+  let oxygen = sqrt(max(a.x, 0.0) / TOO_STILL) + FRONT_AIR * inflow;
   let burning = SMOULDER.x + SMOULDER.y * oxygen / (oxygen + 0.6);
   let rad = max(textureSampleLevel(near_tex, lin, uv, 0.0).r, 0.0);
-  let gas = AMBIENT + a.y / air;
+  let gas = AMBIENT + a.y;
   let wood = smooth01(((f32(j) + 0.5) * V.cell - BED_SURFACE) / 0.01);
   let fire = burning - WOOD_COOL * wood + LICK * min(rad, 1.0) + GAS_SHARE * max(gas - burning, 0.0);
   let x = (f32(i) + 0.5 - 0.5 * f32(V.nx)) * V.cell;
   let lit = smooth01((V.reach - abs(x)) / FIRE_EDGE);
   let k = j * V.nx + i;
   THERM[k] += (mix(COLD_CHAR, fire, lit) - THERM[k]) * V.therm_rate;
+}
+
+// A change of grid keeps the wood hot at the same physical positions.
+@group(0) @binding(16) var<uniform> old_size: vec2u;
+@group(0) @binding(17) var<uniform> new_size: vec2u;
+@group(0) @binding(18) var<storage, read> old_heat: array<f32>;
+
+@compute @workgroup_size(8, 8)
+fn carry_heat(@builtin(global_invocation_id) id: vec3u) {
+  let relative = vec2f(id.xy) + 0.5 - vec2f(0.5 * f32(new_size.x), 0.0);
+  let p = relative * (f32(old_size.y) / f32(new_size.y)) + vec2f(0.5 * f32(old_size.x), 0.0);
+  var temp = COLD_CHAR;
+  if (p.x >= 0.0 && p.x < f32(old_size.x)) {
+    temp = old_heat[u32(p.y) * old_size.x + u32(p.x)];
+  }
+  THERM[id.y * new_size.x + id.x] = temp;
 }

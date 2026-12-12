@@ -10,12 +10,13 @@ import { chrome } from './chrome.mjs';
 import { cameraWgsl } from '../src/camera.ts';
 
 const modules = {
-  solver: ['noise', 'grid', 'solver'],
-  fire: ['camera', 'noise', 'grid', 'scene', 'fire'],
+  plume: ['camera', 'noise', 'grid', 'plume'],
+  voxel: ['camera', 'noise', 'scene', 'voxel'],
+  fire: ['noise', 'grid', 'fire'],
   sparks: ['noise', 'grid', 'sparks'],
   emit: ['camera', 'noise', 'light', 'emit'],
   pyramid: ['pyramid'],
-  frame: ['noise', 'light', 'frame'],
+  frame: ['light', 'frame'],
   composite: ['camera', 'light', 'composite'],
   surfaces: ['camera', 'noise', 'scene', 'surfaces'],
   tone: ['tone'],

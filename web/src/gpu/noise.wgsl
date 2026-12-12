@@ -65,10 +65,6 @@ fn smooth01(x: f32) -> f32 {
   return t * t * (3.0 - 2.0 * t);
 }
 
-fn smoothstep2(lo: f32, hi: f32, x: f32) -> f32 {
-  return smooth01((x - lo) / (hi - lo));
-}
-
 // A small PCG generator for draws on the GPU: sparks, their eddies.
 fn pcg(state: ptr<function, u32>) -> u32 {
   let s = *state * 747796405u + 2891336453u;

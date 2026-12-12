@@ -6,7 +6,14 @@ export const BED_DEPTH = 0.035;
 export const BED_TOP = FLOOR + BED_DEPTH;
 export const BED_SURFACE = BED_TOP + 0.005;
 
-export const cameraWgsl = `const FLOOR: f32 = ${FLOOR};
+/** Equivalent bed depth used to convert a volume of fuel into a rate per vent. */
+export const FUEL_DEPTH = 0.25;
+
+export const cameraWgsl = `const VIEW_HEIGHT: f32 = ${VIEW_HEIGHT};
+const FUEL_DEPTH: f32 = ${FUEL_DEPTH};
+const WALL: f32 = -0.2;
+const SPAN_Z: f32 = 0.36;
+const FLOOR: f32 = ${FLOOR};
 const SLANT: f32 = ${SLANT};
 const BED_DEPTH: f32 = ${BED_DEPTH};
 const BED_TOP: f32 = ${BED_TOP};

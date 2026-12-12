@@ -1,8 +1,8 @@
 # TTFP for the browser
 
-The fireplace in a browser tab. The fire is simulated and lit on the GPU through WebGPU, at the canvas's own pixels. Everything ships as one `index.html` of about 145 KB, 50 KB gzipped. It has no runtime dependencies and needs no server setup.
+The fireplace in a browser tab. The fire runs on the GPU through WebGPU. Everything ships as one `index.html` of about 127 KB, 47 KB gzipped. It has no runtime dependencies and needs no server setup.
 
-`docs/planning/research/web.md` explains how it works and what it costs.
+Gas rises through the spaces between the logs in a shallow 3D volume. The wood and coals that feed the flames also block the flow. Each step the renderer looks through twelve layers of gas, stopping at the wood. It keeps two depths where a log cuts across a cell so individual pixels can see the flame in front of the log or behind its edge.
 
 ## Build
 
@@ -46,20 +46,33 @@ URL parameters, all optional:
 
 | Parameter | Does |
 |---|---|
-| `seed=N` | repeats a fire and its drawn settings. The middle row of logs lies about where `ttfp --seed N` lays it |
+| `seed=N` | repeats the fire, log placement and drawn settings at the same size and quality |
 | `intensity=P` | start intensity in percent, as `60` or `60%` |
 | `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1 |
-| `grid=ROWS` | rows of the simulation grid, a multiple of 64 |
+| `grid=ROWS` | rows of the light projection, rounded to a multiple of 64 with a minimum of 128. The page reduces this to fit device limits |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
 | `fps=60`, `fps=uncapped` | frame rate for this visit, as the panel's 60 and "As the display"; not stored |
 | `quality=Q` | `auto`, `high`, `medium` or `low` for this visit; not stored |
 | `meter=on`, `meter=off` | the meter for this visit; not stored. With the meter on, a fixed quality times its passes too |
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |
-| `substeps=N` | solver steps of the front view per 1/60 s, default 2 |
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
 `grid` or `scale` turns off the automatic quality steps. A seed and all five knobs pin the fire, and `fps`, `quality` and `meter` the page, so two visits with the same address do the same work. One exception: after a lost device the page holds later visits at a lower level until one burns for a minute, and a `record` then says so among its errors.
+
+## Grids and captures
+
+`ttfp.size` and the states in `ttfp.record(seconds)` report `solver: "3d"`. At 1440 × 900 pixels and high quality the grids have the following dimensions, including room for gas on either side of the picture.
+
+| Field | Size in cells | Contents |
+|---|---|---|
+| `grid` | 768 × 384 | Light, heat and motion projected toward the viewer |
+| `volume` | 384 × 192 × 12 | Heat, fuel, soot and combustion |
+| `flow` | 192 × 96 × 12 | Air velocity and pressure |
+
+`slices` counts layers through the depth. The solver advances once per 1/60 second, so the record's `fire.substeps` is 1. `ttfp.size.gas` also gives the dimensions of `volume`. Changing grids carries the gas, flow and wood heat to the new cells at the same physical positions.
+
+For a repeatable frame, open the file with `?seed=17&still=1`, wait for `window.ttfp?.ready`, then call `await ttfp.run(12)` and `await ttfp.capture()`. The capture returns the canvas width, height and RGBA bytes. Pass a fraction from 0 to 1 to `capture` to see the blend from the preceding step to the latest one. `readFront()`, `lightRows()` and `flameTop()` measure the projection.
 
 ## Host
 
@@ -83,10 +96,10 @@ node tools/crop.mjs in.png out.png X Y W H              # 1:1 crop
 
 `--chrome PATH` picks the browser, else `CHROME`, else Chrome where it usually is, and on Windows Edge after it, the same order for every tool; `tools/chrome.mjs` holds those places and the flags a system needs to give WebGPU its GPU (on Linux, Vulkan). `local-frames/` is not tracked.
 
-`npm run bench` replaces the page's loop: it draws every frame the browser offers, without the 60 cap or the quality steps. To measure the page as a user gets it, call `await ttfp.record(seconds)` in the page instead. It watches the loop from its next frame and changes nothing in it. It returns one object, shaped as `Recording` in `src/record.ts`: each display frame's time, whether it was drawn or skipped for the cap, its solver steps, its JavaScript milliseconds and its GPU milliseconds (`gpuMs`, below); the frame rate, the quality, the canvas, viewport, grid and side views at the start and end and at every change; each level the governor moved to; the fire's seed and knobs; with each change the index of the first frame that runs with it; how coarse the clocks were; errors; and the build. GPU times are there when the page times its passes: under Auto, with `budget`, with `timing`, or with the meter on. Chrome rounds them, to 2^16 ns in Chrome 159, unless it runs with `--enable-webgpu-developer-features`; `gpu.quantumNs` says how coarse they were.
+`npm run bench` replaces the page's loop: it draws every frame the browser offers, without the 60 cap or the quality steps. To measure the page as a user gets it, call `await ttfp.record(seconds)` in the page instead. It watches the loop from its next frame and changes nothing in it. It returns one object, shaped as `Recording` in `src/record.ts`: each display frame's time, whether it was drawn or skipped for the cap, its solver steps, its JavaScript milliseconds and its GPU milliseconds (`gpuMs`, below); the frame rate, the quality, the canvas, viewport and grids at the start and end and at every change; each level the governor moved to; the fire's seed and knobs; with each change the index of the first frame that runs with it; how coarse the clocks were; errors; and the build. GPU times are there when the page times its passes: under Auto, with `budget`, with `timing`, or with the meter on. Chrome rounds them, to 2^16 ns in Chrome 159, unless it runs with `--enable-webgpu-developer-features`; `gpu.quantumNs` says how coarse they were.
 
 A GPU may run a pass beside the one before it, where the second does not wait on the first, and a render pass may stamp its begin while the work ahead of it still runs, as the Apple M6 does. Each pass's span, from its begin to its end, then holds work that ran beside it, and the spans add up to more than the frame took. So a frame's GPU time, `gpuMs`, is the union of its spans: the time some pass of it ran. The meter shows it, and the governor judges it. `gpuSumMs` is the sum of the spans, and `gpu.frame` gives both as means and their difference, the time passes ran side by side. Each pass, and with `profile` each stage, has its span as before and its own time beside it (`own`): every instant of the frame is shared evenly among the passes running at it, so the own times add up to `gpuMs`. An own time is the fairer cost where passes overlap, and still an even share, not a measure of which pass used the GPU.
 
-With `profile` in the address, `record` times each stage on its own, and `gpu.stages` lists them: the step's sources, the side views' feed, moving, advection, diffusion, forces, pressure, stats and puffing, each of the front view's substeps in the same groups with the rim, the sparks and the light, and the frame's blend, composite, bloom and tone. The GPU work of a change (a new size, spread, grid or chimney) is timed too, as `event/` passes, in the frame that submits after it. Where the browser can write timestamps between the commands of a pass (`chromium-experimental-timestamp-query-inside-passes`, in Chrome with `--enable-unsafe-webgpu`), the passes stay as they are. Elsewhere, or with `profile=split`, each stage of a compute pass becomes a pass of its own; render passes stay whole, since ending one and loading it again changes its cost on a tiled GPU, and `profile.unavailable` names the draws whose time is then in their pass's. Each stage says which (`method`), and in how many frames every run of it, some, or none was timed (`frames`); its times come from the first only. A frame with any time missing has no `gpuMs`, and `gpu.bySteps` sums each stage over the fully timed frames with the same number of solver steps. `profile.cpu` holds the CPU's stages during the record, in the loop and at changes (the frame, stepping, drawing and its parts, layout, the draft, the hearth's surfaces, a rebuild for a new size or level), each with the stages inside it, and `profile.startup` the page's start, the pipeline builds among it. Where the GPU cannot be timed, `profile.gpuUnavailable` says why and the CPU's stages are still there. Without `profile` the page runs the same passes as before. Serve the page cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`) so its clock steps 5 µs, not 100; `clock.stepMs` says which.
+With `profile` in the address, `record` times each stage on its own. `gpu.stages` lists the eddies and gusts, then the volume solver's fuel supply (`front/feed`), combustion and transport (`front/gas`), air movement (`front/flow`) and pressure solve (`front/pressure`). Light and sparks follow each step. Each draw blends the last two steps, lights the hearth and applies bloom and the tone curve. Changes of size, spread and grid also appear as `event/` passes in the next frame. Where the browser can write timestamps between the commands of a pass (`chromium-experimental-timestamp-query-inside-passes`, in Chrome with `--enable-unsafe-webgpu`), the passes stay as they are. Elsewhere, or with `profile=split`, each stage of a compute pass becomes a pass of its own; render passes stay whole, since ending one and loading it again changes its cost on a tiled GPU, and `profile.unavailable` names the draws whose time is then in their pass's. Each stage says which (`method`), and in how many frames every run of it, some, or none was timed (`frames`); its times come from the first only. A frame with any time missing has no `gpuMs`, and `gpu.bySteps` sums each stage over the fully timed frames with the same number of solver steps. `profile.cpu` holds the CPU's stages during the record, in the loop and at changes (the frame, stepping, drawing and its parts, layout, the draft, the hearth's surfaces, a rebuild for a new size or level), each with the stages inside it, and `profile.startup` the page's start, the pipeline builds among it. Where the GPU cannot be timed, `profile.gpuUnavailable` says why and the CPU's stages are still there. Without `profile` the page runs the same passes as before. Serve the page cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`) so its clock steps 5 µs, not 100; `clock.stepMs` says which.
 
 `tools/profile-check.mjs` checks the profiler: it alternates plain runs and runs under `profile`, and for each number of solver steps compares each pass with the sum of its stages over the fully timed frames, as spans and as own times, and the frame's `gpuMs` on both sides. A number of steps that only one side has is named, not compared.

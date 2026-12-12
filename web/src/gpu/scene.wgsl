@@ -4,7 +4,6 @@
 // `z` toward them shows `SLANT * z` lower. The including module defines `scn(i)`, the
 // scene buffer the host lays out in scene.ts.
 
-const WALL: f32 = -0.2;
 const LIGHT_HEIGHT: f32 = 0.2;
 const BED_FRONT: f32 = 0.095;
 const FRONT_JAG: f32 = 0.035;
@@ -13,15 +12,7 @@ const LUMP: f32 = 0.11;
 const BED_BACK: f32 = 0.13;
 const FRONT_RAMP: f32 = 0.04;
 const BACK_RAMP: f32 = 0.05;
-const INSET: f32 = 0.005;
-const GAP: f32 = 0.04;
 const WARMTH: f32 = 0.045;
-const LAYER: f32 = 0.03;
-const GAP_GAS: f32 = 1.6;
-const WOOD_GAS: f32 = 0.02;
-const BED_GAS: f32 = 0.05;
-const EMBER_REACH: f32 = 0.025;
-const WOOD_HEAT: f32 = 0.0;
 const EMISSIVITY: f32 = 0.8;
 const CHAR: vec3f = vec3f(0.028, 0.026, 0.025);
 const ASH: vec3f = vec3f(0.11, 0.1, 0.095);
@@ -48,7 +39,7 @@ fn pieces_key() -> vec2u { return scn_key(6u); }
 fn blocks_key() -> vec2u { return scn_key(8u); }
 fn bricks_key() -> vec2u { return scn_key(10u); }
 
-struct Log { a: vec3f, b: vec3f, ra: f32, rb: f32, girth: vec4f, kind: u32, grain: i32, solid: bool }
+struct Log { a: vec3f, b: vec3f, ra: f32, rb: f32, girth: vec4f, kind: u32, grain: i32 }
 
 const SPLIT: u32 = 2u;
 
@@ -56,7 +47,7 @@ fn log_at(n: u32) -> Log {
   let o = LOGS_AT + n * LOG_LEN;
   return Log(
     vec3f(scn(o), scn(o + 1u), scn(o + 2u)), vec3f(scn(o + 3u), scn(o + 4u), scn(o + 5u)), scn(o + 6u), scn(o + 7u),
-    vec4f(scn(o + 8u), scn(o + 9u), scn(o + 10u), scn(o + 11u)), u32(scn(o + 12u)), i32(scn(o + 13u)), scn(o + 14u) > 0.5,
+    vec4f(scn(o + 8u), scn(o + 9u), scn(o + 10u), scn(o + 11u)), u32(scn(o + 12u)), i32(scn(o + 13u)),
   );
 }
 
@@ -92,9 +83,6 @@ fn bed_row(x: f32) -> BedRow {
 fn bed_base(b: BedRow, z: f32) -> f32 {
   return FLOOR + BED_DEPTH * b.lumps * b.edge * smooth01((b.front - z) / FRONT_RAMP) * smooth01((z - b.back) / BACK_RAMP);
 }
-
-// The bed's top where the flames rise from it, in the middle of the fire's depth.
-fn bed_top(x: f32) -> f32 { return bed_base(bed_row(x), 0.0); }
 
 // ---- The wood ----
 
@@ -147,91 +135,14 @@ fn log_bound(l: Log) -> f32 {
   return 1.09 * max(l.ra, l.rb) * max(max(l.girth.x, l.girth.y), max(l.girth.z, l.girth.w));
 }
 
-// Clip the ray to a box along the grain, padded for the fuel layer on the grid.
-fn log_span(f: Timber, o: vec3f, d: vec3f, r: f32, pad: f32) -> vec2f {
-  let half = vec3f(0.5 * f.len, r, r) + pad;
+// Clip the ray to a box along the grain.
+fn log_span(f: Timber, o: vec3f, d: vec3f, r: f32) -> vec2f {
+  let half = vec3f(0.5 * f.len, r, r);
   let inv = 1.0 / select(d, vec3f(1e-7), abs(d) < vec3f(1e-7));
   let t = (vec3f(0.5 * f.len, 0.0, 0.0) - o) * inv;
   let near = t - half * abs(inv);
   let far = t + half * abs(inv);
   return vec2f(max(max(near.x, near.y), near.z), min(min(far.x, far.y), far.z));
-}
-
-// ---- The hearth on the simulation grid ----
-
-// A cell takes the smallest distance along its ray. Only the narrow layer around
-// the log contributes fuel, so far away the distance to its envelope suffices.
-fn footprint(l: Log, p: vec2f) -> f32 {
-  let a = in_picture(l.a);
-  let ab = in_picture(l.b) - a;
-  let u = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
-  let r = log_bound(l);
-  let gap = length(p - a - u * ab) - length(vec2f(1.0, SLANT)) * r;
-  if (gap > 3.0 * LAYER) { return gap; }
-  let f = timber(l);
-  let o = (ray_from(p.x, p.y) - l.a) * f.basis;
-  let d = ray_dir() * f.basis;
-  let span = log_span(f, o, d, r, 2.0 * LAYER);
-  if (span.y < span.x) { return max(gap, 2.0 * LAYER); }
-  let step = (span.y - span.x) / 16.0;
-  var nearest = 1e9;
-  var at = span.x;
-  for (var k = 0; k <= 16; k++) {
-    let t = span.x + f32(k) * step;
-    let dist = outside(l, f, o + t * d);
-    if (dist < nearest) {
-      nearest = dist;
-      at = t;
-    }
-  }
-  let left = outside(l, f, o + (at - 0.5 * step) * d);
-  let right = outside(l, f, o + (at + 0.5 * step) * d);
-  return min(nearest, min(left, right));
-}
-
-fn log_below(l: Log, x: f32, y: f32) -> bool {
-  let a = in_picture(l.a);
-  let b = in_picture(l.b);
-  if (abs(b.x - a.x) < 1e-4) { return abs(x - a.x) < l.ra && y < min(a.y, b.y); }
-  if (x < min(a.x, b.x) || x > max(a.x, b.x)) { return false; }
-  return y < mix(a.y, b.y, (x - a.x) / (b.x - a.x));
-}
-
-struct Ground { solid: bool, gas: f32, heat: f32 }
-
-fn ground_at(x: f32, y: f32, h: f32) -> Ground {
-  let layer = max(LAYER, 1.5 * h);
-  let reach = max(EMBER_REACH, 1.5 * h);
-  let inset = max(INSET, h);
-  let top = bed_top(x);
-  let above_bed = y - top;
-  if (above_bed < 0.0) { return Ground(true, 0.0, 0.0); }
-  var first = vec3f(1e30, 0.0, 0.0);
-  var second = vec3f(1e30, 0.0, 0.0);
-  if (top > FLOOR) { first = vec3f(above_bed, bed_edge(x), 0.0); }
-  var under = false;
-  for (var n = 0u; n < log_count(); n++) {
-    let l = log_at(n);
-    let raw = footprint(l, vec2f(x, y)) + inset;
-    // The gas flows past the front and back rows. Only the middle row forms a wall.
-    if (l.solid && raw < 0.0) { return Ground(true, 0.0, 0.0); }
-    let d = max(raw, 0.0);
-    if (d < first.x) {
-      second = first;
-      first = vec3f(d, 1.0, 1.0);
-    } else if (d < second.x) {
-      second = vec3f(d, 1.0, 1.0);
-    }
-    if (l.solid) { under = under || log_below(l, x, y); }
-  }
-  let wood = first.z > 0.5;
-  let facing = second.y * exp(-second.x / GAP);
-  let base = select(BED_GAS, WOOD_GAS, wood);
-  let gas = select(1.0, 0.0, under) * max(1.0 - first.x / layer, 0.0) * (LAYER / layer)
-    * first.y * min(base + GAP_GAS * facing, 1.0);
-  let hot = select(first.y, min(WOOD_HEAT + (1.0 - WOOD_HEAT) * facing, 1.0), wood);
-  let heat = max(1.0 - first.x / reach, 0.0) * hot;
-  return Ground(false, gas, heat);
 }
 
 // ---- Rays from the viewer ----
@@ -252,7 +163,7 @@ fn log_meet(l: Log, ro: vec3f, rd: vec3f) -> f32 {
   let f = timber(l);
   let o = (ro - l.a) * f.basis;
   let d = rd * f.basis;
-  let span = log_span(f, o, d, r, 0.0);
+  let span = log_span(f, o, d, r);
   var t = span.x;
   var prev = t;
   // Even a grazing ray must make it through the box. Refine only its first crossing.
@@ -446,13 +357,13 @@ fn bed_normal(x: f32, z: f32, b: BedRow) -> vec3f {
 
 struct Surface {
   albedo: vec3f, normal: vec3f, near: f32, far: f32, front: f32,
-  glow: f32, heat: f32, ember_light: f32, gas: f32,
+  glow: f32, heat: f32, ember_light: f32, depth: f32,
 }
 
 fn surface_add(a: Surface, b: Surface, w: f32) -> Surface {
   return Surface(
     a.albedo + w * b.albedo, a.normal + w * b.normal, a.near + w * b.near, a.far + w * b.far,
-    a.front + w * b.front, a.glow + w * b.glow, a.heat + w * b.heat, a.ember_light + w * b.ember_light, a.gas + w * b.gas,
+    a.front + w * b.front, a.glow + w * b.glow, a.heat + w * b.heat, a.ember_light + w * b.ember_light, a.depth + w * b.depth,
   );
 }
 
@@ -735,10 +646,6 @@ fn shade(h: Hit, b: BedRow) -> Surface {
     let n = h.what - 3u;
     s = wood(n, log_at(n), h.p);
   }
-  // The flames burn in the middle of the fire's depth: what lies in front hides them,
-  // and so does all of a log the flow meets as a wall.
-  s.gas = 1.0 - smooth01((h.p.z + 0.02) / 0.04);
-  if (h.what >= 3u && log_at(h.what - 3u).solid) { s.gas = 0.0; }
   return s;
 }
 
@@ -757,6 +664,7 @@ fn surface(x: f32, y: f32, px: f32) -> Surface {
   // The embers mark themselves in `ember_light`, which does not blend: the pixel takes
   // the mark of the surface most of its rays met.
   var mark = 0.0;
+  var depth = WALL;
   var most = 0.0;
   for (var k = 0u; k < 4u; k++) {
     if (((done >> k) & 1u) != 0u) { continue; }
@@ -771,9 +679,12 @@ fn surface(x: f32, y: f32, px: f32) -> Surface {
     sum = surface_add(sum, s, 0.25 * count);
     if (count > most) {
       most = count;
+      depth = hits[k].p.z;
       mark = s.ember_light;
     }
   }
+  // Depth and ember position both follow the dominant ray.
+  sum.depth = clamp((depth - WALL) / SPAN_Z, 0.0, 1.0);
   sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
   sum.normal = select(vec3f(0.0, 0.0, 1.0), normalize(sum.normal), dot(sum.normal, sum.normal) > 1e-8);
   return sum;
