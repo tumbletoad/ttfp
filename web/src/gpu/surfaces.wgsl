@@ -5,12 +5,17 @@
 
 fn scn(i: u32) -> f32 { return SCN[i]; }
 
-struct Full { @builtin(position) pos: vec4f }
+struct Full {
+  @builtin(position) pos: vec4f,
+  @location(0) @interpolate(flat) origin: vec2u,
+}
+
+fn origin(tile: u32) -> vec2u { return vec2u(tile & 65535u, tile >> 16u); }
 
 @vertex
-fn full(@builtin(vertex_index) i: u32) -> Full {
+fn full(@builtin(vertex_index) i: u32, @builtin(instance_index) tile: u32) -> Full {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  return Full(vec4f(p * 2.0 - 1.0, 0.0, 1.0));
+  return Full(vec4f(p * 2.0 - 1.0, 0.0, 1.0), origin(tile));
 }
 
 struct Out {
@@ -19,17 +24,116 @@ struct Out {
   @location(2) c: vec4f,
 }
 
+override angles: u32;
+override cap: u32;
+override body: u32;
+
+@group(0) @binding(1) var<storage, read_write> vertices: array<vec4f>;
+
+// Each end closes onto the same ring as the bark. The split planes and chips
+// move both the radius and the end cut, so solve for them together.
+@compute @workgroup_size(64)
+fn fit(@builtin(global_invocation_id) id: vec3u) {
+  let ring = id.x / angles;
+  let last = 2u * cap + body;
+  if (ring > last) { return; }
+  let l = log_at(id.y);
+  let f = timber(l);
+  let t = f32(id.x % angles) * TAU / f32(angles);
+  let v = vec2f(cos(t), sin(t));
+  let m = min(1.0, f32(min(ring, last - ring)) / f32(cap));
+  let x0 = f.len * clamp((f32(ring) - f32(cap)) / f32(body), 0.0, 1.0);
+  let signx = select(1.0, -1.0, x0 > f.len * 0.5);
+  var x = x0;
+  var lo = 0.0;
+  var hi = log_bound(l);
+  for (var k = 0; k < 9; k++) {
+    let r = 0.5 * (lo + hi);
+    let d = section(l, f, vec3f(x, r * v));
+    if (max(d.x, d.y) > 0.0) { hi = r; } else { lo = r; }
+    var cut = d.z;
+    if (m < 1.0) { cut = section(l, f, vec3f(x, m * r * v)).z; }
+    x = x0 + signx * max((x - x0) * signx + cut, 0.0);
+  }
+  let q = vec3f(x, m * 0.5 * (lo + hi) * v);
+  vertices[id.y * (last + 1u) * angles + id.x] = vec4f(l.a + f.basis * q, f32(id.y + 1u));
+}
+
+struct Vertex {
+  @builtin(position) pos: vec4f,
+  @location(0) @interpolate(flat) piece: u32,
+}
+
+override tile_w: f32;
+override tile_h: f32;
+
+// Keep the front of the logs even beyond the gas volume. The surface cache
+// clamps to that volume only after wood, floor and coals have competed.
+const Z_RANGE: f32 = 0.8;
+
+@vertex
+fn project(@location(0) q: vec4f, @builtin(instance_index) tile: u32) -> Vertex {
+  let p = q.xyz;
+  let px = vec2f(0.5 * scn(14u), scn(15u)) + in_picture(p) * vec2f(1.0, -1.0) / pitch();
+  let uv = (px - vec2f(origin(tile))) / vec2f(tile_w, tile_h);
+  return Vertex(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), (p.z - WALL) / Z_RANGE, 1.0), u32(q.w));
+}
+
 @fragment
-fn surfaces(@builtin(position) pos: vec4f) -> Out {
-  let w = scn(14u);
-  let h = scn(15u);
-  let x = (pos.x - 0.5 * w) * pitch();
-  let y = (h - pos.y) * pitch();
-  let s = surface(x, y, pitch());
+fn identify(v: Vertex) -> @location(0) u32 { return v.piece; }
+
+@group(0) @binding(2) var ids: texture_2d<u32>;
+@group(0) @binding(3) var depths: texture_depth_2d;
+// The pixel at (x, y), `px` meters wide: four rays through it, each surface they meet
+// shaded once and weighed by how many of them met it. The rays share one bed sample.
+@fragment
+fn surfaces(f: Full) -> Out {
+  let px = pitch();
+  let x = (f.pos.x - 0.5 * scn(14u)) * px;
+  let y = (scn(15u) - f.pos.y) * px;
+  let start = 2 * (vec2i(f.pos.xy) - vec2i(f.origin));
+  let b = bed_row(x);
+  let bed = bed_hit(x, y, b);
+  var hits: array<Hit, 4>;
+  for (var k = 0u; k < 4u; k++) {
+    let o = (vec2f(f32(k & 1u), f32(k >> 1u)) - 0.5) * 0.5 * px;
+    let at = start + vec2i(i32(k & 1u), 1 - i32(k >> 1u));
+    let piece = textureLoad(ids, at, 0).r;
+    let z = WALL + Z_RANGE * textureLoad(depths, at, 0);
+    hits[k] = first_hit(x + o.x, y + o.y, bed, piece, z);
+  }
+  var sum = Surface(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+  var done = 0u;
+  // The embers mark themselves in `ember_light`, which does not blend: the pixel takes
+  // the mark of the surface most of its rays met.
+  var mark = 0.0;
+  var depth = WALL;
+  var most = 0.0;
+  for (var k = 0u; k < 4u; k++) {
+    if (((done >> k) & 1u) != 0u) { continue; }
+    var count = 0.0;
+    for (var m = k; m < 4u; m++) {
+      if (hits[m].what == hits[k].what) {
+        count += 1.0;
+        done |= 1u << m;
+      }
+    }
+    let s = shade(hits[k], b);
+    sum = surface_add(sum, s, 0.25 * count);
+    if (count > most) {
+      most = count;
+      depth = hits[k].p.z;
+      mark = s.ember_light;
+    }
+  }
+  // Depth and ember position both follow the dominant ray.
+  sum.depth = clamp((depth - WALL) / SPAN_Z, 0.0, 1.0);
+  sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
+  sum.normal = select(vec3f(0.0, 0.0, 1.0), normalize(sum.normal), dot(sum.normal, sum.normal) > 1e-8);
   // Only c can hold the negative bed markers and temperature offsets.
   return Out(
-    vec4f(s.albedo, s.depth),
-    vec4f(s.normal.xy * 0.5 + 0.5, s.front, s.near),
-    vec4f(s.ember_light, s.far, s.glow, s.heat),
+    vec4f(sum.albedo, sum.depth),
+    vec4f(sum.normal.xy * 0.5 + 0.5, sum.front, sum.near),
+    vec4f(sum.ember_light, sum.far, sum.glow, sum.heat),
   );
 }

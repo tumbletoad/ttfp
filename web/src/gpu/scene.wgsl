@@ -135,54 +135,6 @@ fn log_bound(l: Log) -> f32 {
   return 1.09 * max(l.ra, l.rb) * max(max(l.girth.x, l.girth.y), max(l.girth.z, l.girth.w));
 }
 
-// Clip the ray to a box along the grain.
-fn log_span(f: Timber, o: vec3f, d: vec3f, r: f32) -> vec2f {
-  let half = vec3f(0.5 * f.len, r, r);
-  let inv = 1.0 / select(d, vec3f(1e-7), abs(d) < vec3f(1e-7));
-  let t = (vec3f(0.5 * f.len, 0.0, 0.0) - o) * inv;
-  let near = t - half * abs(inv);
-  let far = t + half * abs(inv);
-  return vec2f(max(max(near.x, near.y), near.z), min(min(far.x, far.y), far.z));
-}
-
-// ---- Rays from the viewer ----
-
-// The ray through the picture's point (x, y): it starts in front of everything and runs
-// down and back, so `t` along it is distance from that start.
-const RAY_START: f32 = 0.6;
-fn ray_dir() -> vec3f { return normalize(vec3f(0.0, -SLANT, -1.0)); }
-fn ray_from(x: f32, y: f32) -> vec3f { return vec3f(x, y + SLANT * RAY_START, RAY_START); }
-
-fn log_meet(l: Log, ro: vec3f, rd: vec3f) -> f32 {
-  let r = log_bound(l);
-  let p = in_picture(ro);
-  let a = in_picture(l.a);
-  let b = in_picture(l.b);
-  if (any(abs(p - 0.5 * (a + b)) > 0.5 * abs(b - a) + length(vec2f(1.0, SLANT)) * r)) { return -1.0; }
-
-  let f = timber(l);
-  let o = (ro - l.a) * f.basis;
-  let d = rd * f.basis;
-  let span = log_span(f, o, d, r);
-  var t = span.x;
-  var prev = t;
-  // Even a grazing ray must make it through the box. Refine only its first crossing.
-  let step = (span.y - span.x) / 64.0;
-  for (var k = 0; k <= 64 && t <= span.y; k++) {
-    let dist = outside(l, f, o + t * d);
-    if (dist <= 0.0) {
-      for (var i = 0; i < 4; i++) {
-        let mid = 0.5 * (prev + t);
-        if (outside(l, f, o + mid * d) > 0.0) { prev = mid; } else { t = mid; }
-      }
-      return t;
-    }
-    prev = t;
-    t += max(step, 0.6 * dist);
-  }
-  return -1.0;
-}
-
 // PCG hash for the wood and coals.
 fn coal_hash(v: u32) -> u32 {
   let s = v * 747796405u + 2891336453u;
@@ -478,14 +430,18 @@ fn char_relief(seed: u32, uv: vec2f) -> vec3f {
 fn wood(n: u32, l: Log, p: vec3f) -> Surface {
   let f = timber(l);
   let seed = f.seed;
-  let q = (p - l.a) * f.basis;
-  let d = section(l, f, q);
+  var q = (p - l.a) * f.basis;
   var slope: vec3f;
   for (var i = 0; i < 3; i++) {
     var offset = vec3f(0.0);
     offset[i] = 0.001;
     slope[i] = outside(l, f, q + offset) - outside(l, f, q - offset);
   }
+  // Correct the triangle's small error on the chipped surface. Limit
+  // the step at grazing angles where the slope along the ray vanishes.
+  let ray = vec3f(0.0, SLANT, 1.0) * f.basis;
+  q -= ray * clamp(0.002 * outside(l, f, q) / max(dot(slope, ray), 0.0004), -0.0015, 0.0015);
+  let d = section(l, f, q);
   let face = f.basis * normalize(slope);
   let hot = exposure(p, n);
   let end = d.z >= max(d.x, d.y);
@@ -564,9 +520,7 @@ fn wood(n: u32, l: Log, p: vec3f) -> Surface {
 // bed, 3 and on a log; where, and its normal.
 struct Hit { what: u32, p: vec3f, normal: vec3f, coal: vec3f }
 
-fn first_hit(x: f32, y: f32, bh: BedHit) -> Hit {
-  let ro = ray_from(x, y);
-  let rd = ray_dir();
+fn first_hit(x: f32, y: f32, bh: BedHit, piece: u32, z: f32) -> Hit {
   var hit = Hit(0u, vec3f(x, y + SLANT * WALL, WALL), vec3f(0.0, 0.0, 1.0), vec3f(0.0));
   let floor_z = (FLOOR - y) / SLANT;
   if (floor_z > WALL) {
@@ -576,13 +530,8 @@ fn first_hit(x: f32, y: f32, bh: BedHit) -> Hit {
     let p = vec3f(x, y + SLANT * bh.z, bh.z);
     hit = Hit(2u, p, bh.normal, bh.coal);
   }
-  var best = (RAY_START - hit.p.z) * length(vec3f(0.0, SLANT, 1.0));
-  for (var n = 0u; n < log_count(); n++) {
-    let t = log_meet(log_at(n), ro, rd);
-    if (t > 0.0 && t < best) {
-      best = t;
-      hit = Hit(3u + n, ro + t * rd, vec3f(0.0), vec3f(0.0));
-    }
+  if (piece > 0u && z > hit.p.z) {
+    hit = Hit(2u + piece, vec3f(x, y + SLANT * z, z), vec3f(0.0), vec3f(0.0));
   }
   return hit;
 }
@@ -611,45 +560,4 @@ fn shade(h: Hit, b: BedRow) -> Surface {
     s = wood(n, log_at(n), h.p);
   }
   return s;
-}
-
-// The pixel at (x, y), `px` meters wide: four rays through it, each surface they meet
-// shaded once and weighed by how many of them met it. The rays share one bed sample.
-fn surface(x: f32, y: f32, px: f32) -> Surface {
-  let b = bed_row(x);
-  let bed = bed_hit(x, y, b);
-  var hits: array<Hit, 4>;
-  for (var k = 0u; k < 4u; k++) {
-    let o = (vec2f(f32(k & 1u), f32(k >> 1u)) - 0.5) * 0.5 * px;
-    hits[k] = first_hit(x + o.x, y + o.y, bed);
-  }
-  var sum = Surface(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-  var done = 0u;
-  // The embers mark themselves in `ember_light`, which does not blend: the pixel takes
-  // the mark of the surface most of its rays met.
-  var mark = 0.0;
-  var depth = WALL;
-  var most = 0.0;
-  for (var k = 0u; k < 4u; k++) {
-    if (((done >> k) & 1u) != 0u) { continue; }
-    var count = 0.0;
-    for (var m = k; m < 4u; m++) {
-      if (hits[m].what == hits[k].what) {
-        count += 1.0;
-        done |= 1u << m;
-      }
-    }
-    let s = shade(hits[k], b);
-    sum = surface_add(sum, s, 0.25 * count);
-    if (count > most) {
-      most = count;
-      depth = hits[k].p.z;
-      mark = s.ember_light;
-    }
-  }
-  // Depth and ember position both follow the dominant ray.
-  sum.depth = clamp((depth - WALL) / SPAN_Z, 0.0, 1.0);
-  sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
-  sum.normal = select(vec3f(0.0, 0.0, 1.0), normalize(sum.normal), dot(sum.normal, sum.normal) > 1e-8);
-  return sum;
 }

@@ -112,7 +112,7 @@ export class Fire {
     this.sceneBuffer = this.packScene();
     this.submit('ground', pass => this.volume.layout(pass, this.sceneBuffer));
     renderer.setGrid(this.volume.grid, this.scene);
-    renderer.setScene(this.sceneBuffer, false);
+    renderer.setScene(this.scene, this.sceneBuffer, false);
     renderer.bindSparks(this.sparkBuffer);
   }
 
@@ -173,7 +173,7 @@ export class Fire {
       this.sceneBuffer = this.packScene();
       cpu?.close();
       this.fading = fade ? 0 : undefined;
-      this.renderer.setScene(this.sceneBuffer, fade);
+      this.renderer.setScene(this.scene, this.sceneBuffer, fade);
     }
     if (!changed && old === this.volume) return false;
     this.submit('ground', pass => this.volume.layout(pass, this.sceneBuffer));
