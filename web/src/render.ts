@@ -26,9 +26,7 @@ const GLOW_NEAR = 0.01;
 const GLOW_WIDE = 0.045;
 /** Of the eye's glow around bright light: the shares of the near and the wide glow. */
 const GLOW_SHARE: [number, number] = [0.1, 0.03];
-const EXPOSURE = 2.5;
-/** The eye adapts to a darker picture over this many seconds. */
-const ADAPT_TAU = 2;
+const EXPOSURE = 3.5;
 const INSET = 0.08;
 /** The width the surface's heat takes the air and gas around it over, meters, and how fast it follows them. */
 const SURFACE_REACH = 0.01;
@@ -56,9 +54,6 @@ export class Renderer {
   private readonly toneBuf: GPUBuffer;
   private readonly soot: GPUBuffer;
   private readonly linear: GPUSampler;
-  /** The eye's adaptation to the picture's brightness, a factor on the exposure. */
-  private readonly adaptBuf: GPUBuffer;
-  private adaptGroup!: GPUBindGroup;
   private readonly timber: Timber;
   private readonly pipes: {
     emit: GPUComputePipeline;
@@ -68,7 +63,6 @@ export class Renderer {
     downsample: GPUComputePipeline;
     blur: GPUComputePipeline;
     glow: GPUComputePipeline;
-    adapt: GPUComputePipeline;
     blend: GPUComputePipeline;
     bedLight: GPUComputePipeline;
     thermal: GPUComputePipeline;
@@ -126,9 +120,6 @@ export class Renderer {
     device.queue.writeBuffer(this.soot, 0, table);
     this.view.set([...flameFront(), 0], 24);
     this.view.set([...tint(table), 0], 28);
-    this.adaptBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE, mappedAtCreation: true });
-    new Float32Array(this.adaptBuf.getMappedRange()).fill(1);
-    this.adaptBuf.unmap();
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
 
     const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
@@ -150,7 +141,6 @@ export class Renderer {
       downsample: compute(pyramid, 'downsample'),
       blur: compute(pyramid, 'blur'),
       glow: compute(pyramid, 'glow'),
-      adapt: compute(pyramid, 'adapt'),
       blend: compute(frame, 'blend'),
       bedLight: compute(composite, 'bed_light'),
       thermal: compute(light, 'thermal'),
@@ -355,21 +345,6 @@ export class Renderer {
       const l = wanted[i];
       return this.blur(bloom[l - start], l, sigma / pitch / 2 ** l, owned, this.pipes.glow);
     });
-    const smallest = bloom[bloom.length - 1];
-    const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    owned.push(u);
-    const data = new ArrayBuffer(16);
-    new Float32Array(data)[0] = 1 - Math.exp(-DT / ADAPT_TAU);
-    new Uint32Array(data).set([0, smallest.width, smallest.height], 1);
-    d.queue.writeBuffer(u, 0, data);
-    this.adaptGroup = d.createBindGroup({
-      layout: this.pipes.adapt.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: u } },
-        { binding: 1, resource: smallest.createView() },
-        { binding: 4, resource: { buffer: this.adaptBuf } },
-      ],
-    });
   }
 
   /** Draws the hearth of `scene` once, fading in from the one shown if `fade`. */
@@ -462,7 +437,6 @@ export class Renderer {
         { binding: 2, resource: this.glows[0].out.createView() },
         { binding: 3, resource: this.glows[1].out.createView() },
         { binding: 4, resource: this.linear },
-        { binding: 5, resource: { buffer: this.adaptBuf } },
       ],
     });
   }
@@ -619,10 +593,6 @@ export class Renderer {
     pass = passes.compute(encoder, 'bloom');
     pass = passes.stage(pass, 'bloom/halve');
     pass = this.runPyramid(pass, this.bloomGroups, this.bloom, this.glows, passes, 'bloom/glow');
-    pass = passes.stage(pass, 'bloom/adapt');
-    pass.setPipeline(this.pipes.adapt);
-    pass.setBindGroup(0, this.adaptGroup);
-    pass.dispatchWorkgroups(1);
     pass.end();
     const tp = passes.render(encoder, 'tone', target, 'clear');
     tp.setPipeline(this.pipes.tone);

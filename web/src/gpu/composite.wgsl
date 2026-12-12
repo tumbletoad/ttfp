@@ -157,9 +157,9 @@ fn grid_x(pixel: f32) -> f32 {
 fn blocks_light(t: texture_2d<f32>, x: f32) -> f32 {
   let lip = FLOOR - SLANT * 0.1;
   let low = textureSampleLevel(t, lin, vec2f(x, 1.0 - lip / VIEW_HEIGHT), 0.0).a;
-  let high = textureSampleLevel(t, lin, vec2f(x, 1.0 - FLOOR / VIEW_HEIGHT), 0.0).a;
+  let high = textureSampleLevel(t, lin, vec2f(x, 1.0 - (FLOOR - SLANT * 0.05) / VIEW_HEIGHT), 0.0).a;
   let z = WALL + SPAN_Z * vec2f(low, high);
-  return 0.74 * smoothstep(0.103, 0.15, z.x) + 0.26 * smoothstep(0.072, 0.15, z.y);
+  return 0.62 * smoothstep(0.11, 0.15, z.x) + 0.38 * smoothstep(0.09, 0.15, z.y);
 }
 
 // Each column sees the same strip of embers and the flames above it.
@@ -173,14 +173,15 @@ fn bed_light(@builtin(global_invocation_id) id: vec3u) {
     let color = soot_color(&SOOT, therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
     if (k == 0) { light.floor = color; }
     light.room += w * color;
-    let u = (f32(id.x) + 0.5 + f32(k) * 0.006 / V.pitch) / f32(V.w);
+    let u = (f32(id.x) + 0.5 + f32(k) * 0.007 / V.pitch) / f32(V.w);
     var occlusion = blocks_light(surf_a, u);
     if (V.fading < 1.0) { occlusion = mix(blocks_light(old_a, u), occlusion, V.fading); }
     light.shadow += w * occlusion;
-    let fx = (x + f32(k) * 0.024 / V.cell) / f32(V.nx);
-    light.pool += w * (0.6 * light_at(near_tex, vec2f(fx, 0.193 / VIEW_HEIGHT))
-                     + 0.4 * light_at(near_tex, vec2f(fx, 0.267 / VIEW_HEIGHT)));
+    let fx = (x + f32(k) * 0.04 / V.cell) / f32(V.nx);
+    light.pool += w * (0.5 * light_at(near_tex, vec2f(fx, 0.21 / VIEW_HEIGHT))
+                     + 0.5 * light_at(near_tex, vec2f(fx, 0.31 / VIEW_HEIGHT)));
   }
+  light.pool /= 1.0 + 5.0 * light.pool;
   bed_out[id.x] = light;
 }
 
@@ -201,7 +202,9 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   if (s.depth > 0.0) { fl = flame_deep(g, s.depth); }
   else { fl = flame_at(g); }
   let cover = clamp(fl.a, 0.0, 1.0);
-  var rgb = fl.rgb + HAZE * V.tint.rgb * fl.a * i_far;
+  // In the hottest folds the short wavelengths catch up with the red.
+  let core = smoothstep(0.08, 0.40, fl.g);
+  var rgb = fl.rgb + core * vec3f(0.0, 0.16, 0.08) + HAZE * V.tint.rgb * fl.a * i_far;
 
   let n = s.normal;
   let indirect = s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
@@ -217,17 +220,18 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   }
   // The bed's own glow lights what stands over it and the wall behind: a strip of embers
   // as deep as the bed, seen from `h` above it, fills this share of the view below.
-  let h = max(y - BED_TOP, 0.0);
+  let back = 1.0 - smoothstep(0.0, 0.12, s.depth);
+  let h = max(y + SLANT * WALL * back - BED_TOP, 0.0);
   let seen = 0.5 * (1.0 - h / sqrt(h * h + BED_SPAN * BED_SPAN));
   let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
   let b = bed[px.x];
   let ember = b.floor * s.floor_light + BED_EMISSIVITY * 2.5 * b.room * seen * facing;
-  var light = V.tint.rgb * lit + ember;
+  var light = V.tint.rgb * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * ember;
   if (s.stone > 0.0) {
     let z = (FLOOR - y) / SLANT;
-    let direct = b.pool * s.far * s.floor_light * 5.0;
+    let direct = b.pool * s.far * (0.18 + s.floor_light * 5.0);
     let bounce = (0.54 * b.room + 0.21 * b.floor) * s.floor_light + 0.058 * b.room * s.far;
-    let shade = 1.0 - 0.83 * b.shadow * smoothstep(0.0, 0.085, z) * (1.0 - smoothstep(0.132, 0.268, z));
+    let shade = 1.0 - 0.8 * b.shadow * smoothstep(0.0, 0.085, z) * (1.0 - smoothstep(0.16, 0.30, z));
     light = mix(light, (V.tint.rgb * (0.58 * indirect + direct) + bounce) * shade, s.stone);
   }
   rgb += (1.0 - cover) * (s.albedo * light + s.glow);

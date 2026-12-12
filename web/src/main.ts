@@ -814,12 +814,6 @@ async function start(): Promise<void> {
       const bpr = Math.ceil((4 * w) / 256) * 256;
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       renderer.update(alpha, fire.fading, fire.reach());
-      // The eye adapts frame by frame: a few seconds of frames first, as a viewer saw.
-      for (let n = 0; n < 240; n++) {
-        const warm = device.createCommandEncoder();
-        renderer.frame(warm, texture.createView(), passes);
-        device.queue.submit([warm.finish()]);
-      }
       const encoder = device.createCommandEncoder();
       renderer.frame(encoder, texture.createView(), passes);
       encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);

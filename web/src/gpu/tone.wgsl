@@ -10,7 +10,6 @@ struct Tone { glow_near: f32, glow_wide: f32, exposure: f32, inset: f32 }
 @group(0) @binding(2) var glow_near: texture_2d<f32>;
 @group(0) @binding(3) var glow_wide: texture_2d<f32>;
 @group(0) @binding(4) var lin: sampler;
-@group(0) @binding(5) var<storage, read> ADAPT: array<f32>;
 
 struct Full { @builtin(position) pos: vec4f }
 
@@ -36,7 +35,7 @@ fn tone(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   var c = textureLoad(hdr, vec2i(pos.xy), 0).rgb
     + T.glow_near * textureSampleLevel(glow_near, lin, uv, 0.0).rgb
     + T.glow_wide * textureSampleLevel(glow_wide, lin, uv, 0.0).rgb;
-  c = max(c, vec3f(0.0)) * T.exposure * ADAPT[0];
+  c = max(c, vec3f(0.0)) * T.exposure;
   let luma = dot(c, vec3f(0.2126, 0.7152, 0.0722));
   c += T.inset * (luma - c);
   let f = floor(pos.xy);
