@@ -70,6 +70,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     blur: compute(pyramid, 'blur'),
     glow: compute(pyramid, 'glow'),
     blend: compute(frame, 'blend'),
+    doubleFlame: compute(composite, 'double_flame'),
     bedLight: compute(composite, 'bed_light'),
     thermal: compute(light, 'thermal'),
     carry: compute(light, 'carry_heat'),
@@ -108,6 +109,8 @@ export class Renderer {
   private previousStops!: GPUTexture;
   private flames: GPUTexture[] = [];
   private flameMix!: GPUTexture;
+  private air?: GPUTexture;
+  private airGroup?: GPUBindGroup;
   private emitGroups: GPUBindGroup[] = [];
   private stopsGroup!: GPUBindGroup;
   private sinceMove = 0;
@@ -417,6 +420,24 @@ export class Renderer {
   bindFrame(): void {
     const d = this.device;
     const [a, b, c] = this.surfaces.map(t => t.createView());
+    // Keep the direct cubic below three canvas pixels per doubled-grid texel.
+    const { nx, ny } = this.grid;
+    const twice = this.w * this.h >= 12 * nx * ny;
+    if (this.air && (!twice || this.air.width !== 2 * nx || this.air.height !== 2 * ny)) {
+      this.air.destroy();
+      this.air = undefined;
+    }
+    if (twice) this.air ??= tex(d, 2 * nx, 2 * ny, HDR, GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
+    const flame = this.flameMix.createView();
+    const air = this.air?.createView();
+    this.airGroup = air && d.createBindGroup({
+      layout: this.pipes.doubleFlame.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 3, resource: flame },
+        { binding: 12, resource: air },
+      ],
+    });
     this.stopsGroup = d.createBindGroup({
       layout: this.pipes.stops.getBindGroupLayout(0),
       entries: [
@@ -433,7 +454,7 @@ export class Renderer {
           { binding: 0, resource: { buffer: this.viewBuf } },
           { binding: 1, resource: this.flames[1 - cur].createView() },
           { binding: 2, resource: this.flames[cur].createView() },
-          { binding: 3, resource: this.flameMix.createView() },
+          { binding: 3, resource: flame },
           { binding: 4, resource: this.near[1 - cur].createView() },
           { binding: 5, resource: this.near[cur].createView() },
           { binding: 6, resource: this.aux.createView() },
@@ -462,7 +483,7 @@ export class Renderer {
         { binding: 0, resource: { buffer: this.viewBuf } },
         { binding: 1, resource: { buffer: this.soot } },
         { binding: 2, resource: { buffer: this.therm } },
-        { binding: 3, resource: this.flameMix.createView() },
+        { binding: 3, resource: flame },
         { binding: 4, resource: this.lights[0].out.createView() },
         { binding: 5, resource: this.lights[1].out.createView() },
         { binding: 6, resource: this.lights[2].out.createView() },
@@ -471,6 +492,7 @@ export class Renderer {
         { binding: 9, resource: a },
         { binding: 10, resource: b },
         { binding: 11, resource: c },
+        { binding: 13, resource: air ?? flame },
         { binding: 16, resource: this.aux.createView() },
         { binding: 17, resource: this.stops.createView() },
         { binding: 19, resource: { buffer: this.bedLight } },
@@ -621,6 +643,11 @@ export class Renderer {
     pass.setPipeline(this.pipes.blend);
     pass.setBindGroup(0, this.blendGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    if (this.airGroup) {
+      pass.setPipeline(this.pipes.doubleFlame);
+      pass.setBindGroup(0, this.airGroup);
+      pass.dispatchWorkgroups(g.nx / 8, g.ny / 8);
+    }
     pass.end();
     let rp = passes.render(encoder, 'composite', this.hdrView, 'clear');
     rp = passes.stage(rp, 'composite/hearth');
