@@ -88,6 +88,20 @@ fn identify(v: Vertex) -> @location(0) u32 { return v.piece; }
 @group(0) @binding(2) var ids: texture_2d<u32>;
 @group(0) @binding(3) var depths: texture_depth_2d;
 
+@group(0) @binding(4) var<storage, read> feet: array<u32>;
+
+fn footing(p: vec3f, strip: u32) -> f32 {
+  var nearest = FOOTING;
+  for (var j = 0u; j < log_count(); j += 32u) {
+    var bits = feet[8u * strip + j / 32u];
+    while (bits != 0u) {
+      nearest = gap_to_wood(p, j + firstTrailingBit(bits), nearest);
+      bits &= bits - 1u;
+    }
+  }
+  return 0.82 * (1.0 - smoothstep(0.0, FOOTING, nearest));
+}
+
 // A long diagonal or two disjoint poses leave much of the scissor empty.
 fn changed(p: vec2f, start: vec2i) -> bool {
   if (sweep.count.y == 0.0) { return true; }
@@ -103,9 +117,12 @@ fn changed(p: vec2f, start: vec2i) -> bool {
     let u = clamp(dot(delta, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
     let d = delta - u * ab;
     let cap = c.radius * abs(dot(normalize(axis), ray));
-    if (length(d) <= c.radius + pitch() && abs(dot(d, ab)) <= length(ab) * (cap + pitch())) { return true; }
+    let low = min(c.a.y, c.b.y) - c.radius <= FLOOR + CONTACT;
+    let z = min(c.a.z, c.b.z) - c.radius - FOOTING;
+    let pad = pitch() + select(0.0, FOOTING, low && p.y + SLANT * z < FLOOR + CONTACT);
+    if (length(d) <= c.radius + pad && abs(dot(d, ab)) <= length(ab) * (cap + pad)) { return true; }
   }
-  // Outside the silhouette only wood can change. The floor gives
+  // Beyond the footprint only wood can change. The floor gives
   // an upper bound on the bed distance used by exposure.
   for (var k = 0u; k < 4u; k++) {
     let ij = vec2i(i32(k & 1u), i32(k >> 1u));
@@ -162,6 +179,9 @@ fn surfaces(f: Full) -> Out {
       }
     }
     var s = shade(hits[k], b);
+    if (hits[k].what == 1u || hits[k].what == 2u) {
+      fringe -= 0.25 * count * s.albedo * footing(hits[k].p, u32(32.0 * f.pos.x / scn(14u)));
+    }
     if (count > most) {
       most = count;
       depth = hits[k].p.z;
