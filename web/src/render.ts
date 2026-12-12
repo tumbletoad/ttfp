@@ -436,6 +436,10 @@ export class Renderer {
         { binding: 0, resource: { buffer: this.viewBuf } },
         { binding: 1, resource: { buffer: this.soot } },
         { binding: 2, resource: { buffer: this.therm } },
+        { binding: 4, resource: this.lights[0].out.createView() },
+        { binding: 8, resource: this.linear },
+        { binding: 9, resource: a },
+        { binding: 12, resource: oa },
         { binding: 18, resource: { buffer: this.bedLight } },
       ],
     });

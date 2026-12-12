@@ -21,7 +21,7 @@
 @group(0) @binding(16) var flame_near: texture_2d<f32>;
 @group(0) @binding(17) var stops: texture_2d<f32>;
 
-struct BedLight { floor: vec3f, room: vec3f }
+struct BedLight { floor: vec3f, pool: f32, room: vec3f, shadow: f32 }
 @group(0) @binding(18) var<storage, read_write> bed_out: array<BedLight>;
 @group(0) @binding(19) var<storage, read> bed: array<BedLight>;
 
@@ -107,7 +107,7 @@ fn flame_deep(g: vec2f, z: f32) -> vec4f {
 
 struct Surf {
   albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, depth: f32,
-  floor_light: f32, glow: vec3f,
+  floor_light: f32, glow: vec3f, stone: f32,
 }
 
 fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
@@ -123,7 +123,7 @@ fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
     glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * c.z;
   }
   return Surf(a.rgb, vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0))), b.z, b.w, c.y, a.a,
-    max(mark, 0.0), glow);
+    max(mark, 0.0), glow, select(0.0, 1.0, b.y == 1.0 && c.z == 0.0));
 }
 
 fn surface_at(p: vec2i, g: vec2f) -> Surf {
@@ -133,7 +133,7 @@ fn surface_at(p: vec2i, g: vec2f) -> Surf {
   let t = V.fading;
   return Surf(mix(was.albedo, now.albedo, t), mix(was.normal, now.normal, t), mix(was.front, now.front, t),
     mix(was.near, now.near, t), mix(was.far, now.far, t), mix(was.depth, now.depth, t),
-    mix(was.floor_light, now.floor_light, t), mix(was.glow, now.glow, t));
+    mix(was.floor_light, now.floor_light, t), mix(was.glow, now.glow, t), mix(was.stone, now.stone, t));
 }
 
 // The surface's heat between the cells, see `thermal` in emit.wgsl.
@@ -152,8 +152,17 @@ fn grid_x(pixel: f32) -> f32 {
   return (pixel - 0.5 * f32(V.w)) * V.pitch / V.cell + 0.5 * f32(V.nx);
 }
 
-// Each column sees the same strip of embers at every height. Keep the floor's
-// direct light and the room's wider bounce at exact pixel centers.
+// At the lip of the bed and a little higher, how far does the wood jut forward?
+// Sample visible depth so the shadow follows a log without repainting the stone.
+fn blocks_light(t: texture_2d<f32>, x: f32) -> f32 {
+  let lip = FLOOR - SLANT * 0.1;
+  let low = textureSampleLevel(t, lin, vec2f(x, 1.0 - lip / VIEW_HEIGHT), 0.0).a;
+  let high = textureSampleLevel(t, lin, vec2f(x, 1.0 - FLOOR / VIEW_HEIGHT), 0.0).a;
+  let z = WALL + SPAN_Z * vec2f(low, high);
+  return 0.74 * smoothstep(0.103, 0.15, z.x) + 0.26 * smoothstep(0.072, 0.15, z.y);
+}
+
+// Each column sees the same strip of embers and the flames above it.
 @compute @workgroup_size(64)
 fn bed_light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= V.w) { return; }
@@ -164,6 +173,13 @@ fn bed_light(@builtin(global_invocation_id) id: vec3u) {
     let color = soot_color(&SOOT, therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
     if (k == 0) { light.floor = color; }
     light.room += w * color;
+    let u = (f32(id.x) + 0.5 + f32(k) * 0.006 / V.pitch) / f32(V.w);
+    var occlusion = blocks_light(surf_a, u);
+    if (V.fading < 1.0) { occlusion = mix(blocks_light(old_a, u), occlusion, V.fading); }
+    light.shadow += w * occlusion;
+    let fx = (x + f32(k) * 0.024 / V.cell) / f32(V.nx);
+    light.pool += w * (0.6 * light_at(near_tex, vec2f(fx, 0.193 / VIEW_HEIGHT))
+                     + 0.4 * light_at(near_tex, vec2f(fx, 0.267 / VIEW_HEIGHT)));
   }
   bed_out[id.x] = light;
 }
@@ -188,8 +204,9 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   var rgb = fl.rgb + HAZE * V.tint.rgb * fl.a * i_far;
 
   let n = s.normal;
-  var lit = s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
-  if (s.near > 0.0) {
+  let indirect = s.far * FAR_LIGHT * i_far * (s.front * n.z + max(n.y, 0.0));
+  var lit = indirect;
+  if (s.near > 0.0 && s.stone < 1.0) {
     // The near light's gradient, per meter, points to where it comes from.
     let i_near = light_at(near_tex, uv);
     let gx = (light_at(near_tex, uv + vec2f(V.near_du, 0.0)) - light_at(near_tex, uv - vec2f(V.near_du, 0.0))) / (2.0 * V.near_texel);
@@ -203,8 +220,17 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let h = max(y - BED_TOP, 0.0);
   let seen = 0.5 * (1.0 - h / sqrt(h * h + BED_SPAN * BED_SPAN));
   let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
-  let ember = bed[px.x].floor * s.floor_light + BED_EMISSIVITY * 2.5 * bed[px.x].room * seen * facing;
-  rgb += (1.0 - cover) * (s.albedo * (V.tint.rgb * lit + ember) + s.glow);
+  let b = bed[px.x];
+  let ember = b.floor * s.floor_light + BED_EMISSIVITY * 2.5 * b.room * seen * facing;
+  var light = V.tint.rgb * lit + ember;
+  if (s.stone > 0.0) {
+    let z = (FLOOR - y) / SLANT;
+    let direct = b.pool * s.far * s.floor_light * 5.0;
+    let bounce = (0.54 * b.room + 0.21 * b.floor) * s.floor_light + 0.058 * b.room * s.far;
+    let shade = 1.0 - 0.83 * b.shadow * smoothstep(0.0, 0.085, z) * (1.0 - smoothstep(0.132, 0.268, z));
+    light = mix(light, (V.tint.rgb * (0.58 * indirect + direct) + bounce) * shade, s.stone);
+  }
+  rgb += (1.0 - cover) * (s.albedo * light + s.glow);
   return vec4f(rgb, 1.0);
 }
 
