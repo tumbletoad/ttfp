@@ -254,7 +254,7 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let direct = incident(uv, n, vec2f(-0.048, 0.042), dz, broad.g)
       + incident(uv, n, vec2f(0.0, 0.056), dz, broad.g)
       + incident(uv, n, vec2f(0.048, 0.042), dz, broad.g);
-    // The open gaps light the underside. A face looking up sees little of the bed.
+    // Let the broad fill come from below so upward faces follow individual flames.
     let below = textureSampleLevel(near_tex, lin, uv - vec2f(0.0, 0.045 / VIEW_HEIGHT), 0.0).g;
     let under = max(-n.y, 0.0);
     let fill = facing * i_far + 0.27 * under * below / (0.13 + below);
