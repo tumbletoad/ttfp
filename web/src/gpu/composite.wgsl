@@ -13,6 +13,8 @@
 @group(0) @binding(9) var surf_a: texture_2d<f32>;
 @group(0) @binding(10) var surf_b: texture_2d<f32>;
 @group(0) @binding(11) var surf_c: texture_2d<f32>;
+@group(0) @binding(12) var air_out: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(13) var air: texture_2d<f32>;
 @group(0) @binding(15) var<storage, read> SPARKS: array<f32>;
 
 @group(0) @binding(16) var flame_near: texture_2d<f32>;
@@ -52,31 +54,62 @@ fn cubic(t: f32) -> vec4f {
   return 0.5 * vec4f(-t3 + 2.0 * t2 - t, 3.0 * t3 - 5.0 * t2 + 2.0, -3.0 * t3 + 4.0 * t2 + t, t3 - t2);
 }
 
+fn flame_taps(i: i32, n: u32) -> vec4i {
+  return clamp(vec4i(i) + vec4i(-1, 0, 1, 2), vec4i(0), vec4i(i32(n) - 1));
+}
+
+fn clamped_cubic(a: vec4f, b: vec4f, c: vec4f, d: vec4f, w: vec4f) -> vec4f {
+  return clamp(w.x * a + w.y * b + w.z * c + w.w * d, min(b, c), max(b, c));
+}
+
+struct FlameRow { left: vec4f, value: vec4f }
+
 // The cubic is clamped between the inner two samples on each axis. Where they
 // agree (in particular, empty air), the outer samples cannot affect the result.
-fn flame_row(x: vec4i, y: i32, w: vec4f) -> vec4f {
+fn flame_row(x: vec4i, y: i32, w: vec4f) -> FlameRow {
   let b = textureLoad(flame, vec2i(x.y, y), 0);
   let c = textureLoad(flame, vec2i(x.z, y), 0);
-  if (all(b == c)) { return b; }
+  if (all(b == c)) { return FlameRow(b, b); }
   let a = textureLoad(flame, vec2i(x.x, y), 0);
   let d = textureLoad(flame, vec2i(x.w, y), 0);
-  return clamp(w.x * a + w.y * b + w.z * c + w.w * d, min(b, c), max(b, c));
+  return FlameRow(b, clamped_cubic(a, b, c, d, w));
 }
 
 fn flame_at(g: vec2f) -> vec4f {
   let a = g - 0.5;
   let base = floor(a);
-  let offsets = vec4i(-1, 0, 1, 2);
-  let x = clamp(vec4i(i32(base.x)) + offsets, vec4i(0), vec4i(i32(V.nx) - 1));
-  let y = clamp(vec4i(i32(base.y)) + offsets, vec4i(0), vec4i(i32(V.ny) - 1));
+  let x = flame_taps(i32(base.x), V.nx);
+  let y = flame_taps(i32(base.y), V.ny);
   let wx = cubic(a.x - base.x);
-  let b = flame_row(x, y.y, wx);
-  let c = flame_row(x, y.z, wx);
+  let b = flame_row(x, y.y, wx).value;
+  let c = flame_row(x, y.z, wx).value;
   if (all(b == c)) { return b; }
-  let first = flame_row(x, y.x, wx);
-  let last = flame_row(x, y.w, wx);
-  let wy = cubic(a.y - base.y);
-  return clamp(wy.x * first + wy.y * b + wy.z * c + wy.w * last, min(b, c), max(b, c));
+  let first = flame_row(x, y.x, wx).value;
+  let last = flame_row(x, y.w, wx).value;
+  return clamped_cubic(first, b, c, last, cubic(a.y - base.y));
+}
+
+// Keep the cell centres and fill in the three half steps from the same rows.
+// Then a linear sample never reaches across a cell centre into the next interval.
+@compute @workgroup_size(8, 8)
+fn double_flame(@builtin(global_invocation_id) id: vec3u) {
+  let x = flame_taps(i32(id.x), V.nx);
+  let y = flame_taps(i32(id.y), V.ny);
+  let w = cubic(0.5);
+  let b = flame_row(x, y.y, w);
+  let c = flame_row(x, y.z, w);
+  var mid = b;
+  if (any(b.left != c.left) || any(b.value != c.value)) {
+    let a = flame_row(x, y.x, w);
+    let d = flame_row(x, y.w, w);
+    mid.left = clamped_cubic(a.left, b.left, c.left, d.left, w);
+    mid.value = clamped_cubic(a.value, b.value, c.value, d.value, w);
+  }
+  let p = id.xy * 2u;
+  textureStore(air_out, p, b.left);
+  textureStore(air_out, p + vec2u(1, 0), b.value);
+  textureStore(air_out, p + vec2u(0, 1), mid.left);
+  textureStore(air_out, p + vec2u(1, 1), mid.value);
 }
 
 // Match the depth sampled by each surface pixel across a silhouette.
@@ -220,7 +253,10 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;
   if (s.depth > 0.0) { fl = flame_deep(g, s.depth); }
-  else { fl = flame_at(g); }
+  else if (textureDimensions(air).x > V.nx) {
+    // Texel zero sits at the first cell centre, a quarter cell past normal.
+    fl = textureSampleLevel(air, lin, (g - 0.25) / vec2f(f32(V.nx), f32(V.ny)), 0.0);
+  } else { fl = flame_at(g); }
   let cover = clamp(fl.a, 0.0, 1.0);
   // In the hottest folds the short wavelengths catch up with the red.
   let core = smoothstep(0.08, 0.40, fl.g);
