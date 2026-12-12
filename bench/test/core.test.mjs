@@ -192,6 +192,21 @@ test('xctrace tables resolve values written once and referred to after', () => {
   assert.equal(rows[1]['event-label'].fmt, 'Surface 1 (ghostty (42):Frame 1:Surface 9)');
 });
 
+test('xctrace attributes a shared frame whichever app comes first', async () => {
+  const { screenFrames } = await import('../adapters/macos.mjs');
+  const ns = (ms) => ({ text: String(ms * 1e6) });
+  const seen = (...labels) => screenFrames({
+    startedAt: 0, vsyncs: even(11, 10).map((ms) => ({ timestamp: ns(ms) })),
+    surfaces: labels.map((label, i) => ({ start: ns(i * 10), 'event-label': { fmt: `Surface 1 (${label})` } })),
+  }, [42], 0, 100);
+  const app = 'App (42):Frame 1.234:Surface 9';
+  const other = 'Other (142):Frame 2:Surface 3';
+  const result = seen(`${app}/${other}`, `${other}/${app}`, other, `${app}x/${other}`, 'App (42):Frame 3:Surface 9');
+  assert.deepEqual(result.all, [0, 10, 40]);
+  assert.equal(result.surfaces, 1);
+  assert.match(seen(`${app}/App (42):Frame 4:Surface 8`).unavailable, /2 surfaces/);
+});
+
 /** A ttfp-record-1 file: frames every 16.67 ms from `began`, at 60. */
 const SETTINGS = { seed: '1', intensity: 0.6, spread: 0.5, draft: 0.4, chimney: 0.3, sparks: 0.7, fps: 'auto', glyphs: 'sextant', meter: 'off' };
 const TERMINAL_ASKED = { glyphs: 'sextant', fps: 'auto', seed: '1', intensity: 60 };

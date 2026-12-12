@@ -315,7 +315,7 @@ export function screenFrames(trace, pids, from, to) {
   if (trace.startedAt > from) return { unavailable: `the screen trace began ${Math.round(trace.startedAt - from)} ms after the span` };
   const ticks = trace.vsyncs.map((r) => Number(r.timestamp.text) / 1e6).sort((a, b) => a - b);
   const vsyncMs = median(ticks.slice(1).map((t, i) => t - ticks[i]));
-  const mine = new RegExp(`\\((${pids.join('|')})\\):Frame [\\d.]+:Surface (\\d+)\\)`, 'g');
+  const mine = new RegExp(`\\((${pids.join('|')})\\):Frame [\\d.]+:Surface (\\d+)[/)]`, 'g');
   const all = [];
   const surfaces = new Set();
   let direct = 0;
