@@ -466,6 +466,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
   var depth = 0.0;
   var tone: f32;
   var weathering: f32;
+  var vent = 0.0;
   var raw: f32;
   if (end) {
     let grain = q.yz - 0.68 * (vec2f(fhash(seed, 1, 0), fhash(seed, 2, 0)) - 0.5) * r;
@@ -508,6 +509,8 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
     normal = normalize(face + relief.x * f.basis[0] + relief.y * tangent);
     let crack = 1.0 - smoothstep(0.0, 0.19, h.y);
     let open = smoothstep(-0.42, 0.5, curl + 0.34 * h.z + 0.25 * dust);
+    // The lip of each scale screens a different stretch of the rift.
+    vent = open - c.id;
     depth = max(crack * smoothstep(-0.52, 0.38, warp), broken * (1.0 - ridge) * open * 0.78);
     tone = (0.41 + 0.67 * h.x) * (1.0 + 0.33 * h.z) * mix(1.0, (0.52 + 0.56 * ridge) * (0.55 + 0.94 * c.id), broken);
     let fibres = coal_noise(seed + 13u, vec2f(along, uv.y + 0.0024 * warp + 0.0004 * curl) / vec2f(0.055, 0.0016));
@@ -534,7 +537,9 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
   let glow = (core * core + 0.026 * below * hot + select(0.0, 0.22 * rim, torn)) * (1.0 - 0.66 * crumb);
   // Low wood reads the hotter bed through the same marker as a coal.
   let low = world.y < BED_TOP + 0.03 && hot > 0.47;
-  let heat = 126.0 * core + 94.0 * weathering - 40.0 * (1.0 - hot) - select(86.0, 276.0, low);
+  // Close to the bed, only exposed gaps catch its full heat.
+  let opening = mix(core, vent, smoothstep(0.0, 0.47, hot));
+  let heat = 126.0 * select(opening, core, torn) + 94.0 * weathering - 40.0 * (1.0 - hot) - select(86.0, 276.0, low);
   return Surface(albedo, normal, 0.87, 1.25, clamp(q.x / f.len, 0.0, 1.0),
     EMISSIVITY * glow, heat, select(0.25 * hot + 0.26 * below, -1.5, low), 1.0);
 }
