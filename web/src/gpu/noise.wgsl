@@ -60,31 +60,6 @@ fn noise_t(key: vec2u, x: f32, ti: i32, tf: f32) -> f32 {
   return noise_at(key, i32(fx), x - fx, ti, tf);
 }
 
-// Cellular noise: distances to the nearest and next nearest of one random point per
-// unit cell, and a value that keys the nearest.
-fn cells(key: vec2u, x: f32, y: f32) -> vec3f {
-  let ix = i32(floor(x));
-  let iy = i32(floor(y));
-  var near = 3.0e38;
-  var next = 3.0e38;
-  var k = 0.0;
-  for (var cy = iy - 1; cy <= iy + 1; cy++) {
-    for (var cx = ix - 1; cx <= ix + 1; cx++) {
-      let px = f32(cx) + 0.5 + 0.45 * lattice(key, cx, 2 * cy);
-      let py = f32(cy) + 0.5 + 0.45 * lattice(key, cx, 2 * cy + 1);
-      let d = length(vec2f(x - px, y - py));
-      if (d < near) {
-        next = near;
-        near = d;
-        k = lattice(key, cx ^ 0x5bd1, cy);
-      } else if (d < next) {
-        next = d;
-      }
-    }
-  }
-  return vec3f(near, next, k);
-}
-
 fn smooth01(x: f32) -> f32 {
   let t = clamp(x, 0.0, 1.0);
   return t * t * (3.0 - 2.0 * t);
