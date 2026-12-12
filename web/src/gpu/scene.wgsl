@@ -422,7 +422,8 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   let tone = (0.74 + 0.17 * dust + 0.18 * coal.z) * (1.0 - 0.75 * max(gap, crack));
   let albedo = mix(CHAR * 0.52, 1.3 * DUST, ash) * tone;
   let glow = deep * (0.033 + 0.74 * raw) * (0.25 + 0.75 * hot);
-  let heat = -295.0 + 162.0 * deep + 64.0 * pocket + 127.0 * raw + 34.0 * flake + 13.0 * coal.z;
+  // A split exposes more char. Only a gap looks into the hotter interior.
+  let heat = 45.0 * gap - 110.0 * (1.0 - hot) - 180.0 * (1.0 - deep) - 120.0 * ash;
   return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glow, heat, -1.0 - coal.y, 0.0);
 }
 
