@@ -274,7 +274,7 @@ fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
   var miss: BedHit;
   let rim = y + SLANT * b.front - FLOOR;
   let rear = FLOOR + BED_DEPTH * b.lumps - SLANT * (b.back + BACK_RAMP);
-  if (b.outer <= 0.0 || rim < -SLANT * SPILL || y > rear + 0.016) { return miss; }
+  if (b.outer <= 0.0 || rim < -SLANT * SPILL || y > rear + 0.023) { return miss; }
 
   let seed = pieces_key().x;
   let q = vec2f(x, y);
@@ -283,9 +283,9 @@ fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
   let p = q + vec2f(0.004 * warp + 0.001 * grit, 0.005 * warp + 0.0012 * grit);
   let big = flakes(seed, p / vec2f(0.064, 0.043), smoothstep(-0.006, 0.015, rim + 0.009 * warp) * b.edge);
   let scatter = smooth01(0.64 + rim / (SLANT * SPILL) + 0.42 * warp) * b.outer * (0.56 + 0.44 * b.edge);
-  let chip = flakes(seed + 1u, p / vec2f(0.016, 0.0095), 0.55 * scatter);
+  let chip = flakes(seed + 1u, p / vec2f(0.018, 0.011), 0.54 * scatter);
   let c = select(chip, big, big.x > chip.x);
-  let h = COAL_HIGH * c.x + 0.0018 * scatter * smoothstep(0.23, 0.69, grit + 0.25 * warp);
+  let h = COAL_HIGH * c.x * (1.0 + 0.22 * c.y) + 0.0018 * scatter * smoothstep(0.23, 0.69, grit + 0.25 * warp);
 
   // Invert the projected front as a straight ramp, then correct for its
   // rounded profile. The same expression reaches the plateau and bare floor.
@@ -294,9 +294,9 @@ fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
   let t = clamp((rim - h) / (bank + ramp), 0.0, 1.0);
   let base = bank * mix(t, smooth01(t), ramp / (bank + ramp));
   let z = (FLOOR + base + h - y) / SLANT;
-  if (base + h < 0.00025 || z < b.back + BACK_RAMP - 0.006) { return miss; }
-  let up = smoothstep(0.01, 0.17, c.w + 0.06 * grit);
-  let n = normalize(vec3f(1.25 * c.z + c.y - 0.5, 0.14 + c.w + 0.57 * up + 0.13 * grit, 0.78));
+  if (base + h < 0.00025 || z < b.back + BACK_RAMP - 0.006 + 0.008 * warp) { return miss; }
+  let up = smoothstep(-0.05, 0.24, c.w + 0.04 * grit);
+  let n = normalize(vec3f(1.25 * c.z + c.y - 0.5, 0.02 + 0.8 * c.w + 0.4 * up + 0.08 * grit, 0.93));
   return BedHit(z, vec3f(c.x, c.y, grit), n, true);
 }
 
@@ -375,26 +375,28 @@ fn floor_surface(x: f32, z: f32, b: BedRow) -> Surface {
     EMISSIVITY * seen, 1.0);
 }
 
-// The low gaps and splits see the hot interior. Upward faces collect ash.
+// Ash bridges the upper faces. Only the low gaps and a few exposed splits
+// see the hot interior, hidden again at the far shoulder of the heap.
 fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) -> Surface {
   let q = vec2f(x, y - SLANT * z);
   let seed = pieces_key().y;
-  let dust = coal_noise(seed, (q + vec2f(0.38 * q.y, -0.38 * q.x)) / 0.00097);
-  let pocket = coal_noise(seed + 1u, q / vec2f(0.053, 0.033));
-  let p = vec2f(q.x, q.y + 0.4 * (coal.y - 0.5) * q.x) + 0.0012 * coal.z;
-  let flake = coal_noise(seed + 2u, p / vec2f(0.018, 0.007)) + 0.06 * dust;
-  let split = coal_noise(seed + 3u, p / vec2f(0.009, 0.024)) + 0.19 * flake;
-  let crack = 1.0 - smoothstep(0.005, 0.092, min(abs(flake), abs(split)));
-  let deep = smoothstep(-0.009, 0.032, b.front - z + 0.014 * pocket) * b.edge;
-  let hot = smoothstep(-0.49, 0.7, pocket + 0.55 * flake - 0.27 * split);
-  let gap = 1.0 - smoothstep(0.025, 0.51, coal.x + 0.14 * flake - 0.04 * dust);
-  let core = smoothstep(0.68, 0.9, coal.y) * smoothstep(-0.28, 0.58, flake - normal.y + 0.3);
-  let raw = max(0.87 * gap, max(core * 0.87, crack * smoothstep(-0.71, 0.06, flake - split)));
-  let ash = smoothstep(0.28, 0.92, normal.y + 0.34 * flake + 0.22 * coal.y + 0.095 * dust);
-  let tone = (0.72 + 0.19 * dust + 0.18 * coal.z) * (1.0 - 0.71 * max(gap, crack));
-  let albedo = mix(CHAR * 0.64, DUST, 0.81 * ash) * tone;
-  let glow = deep * (0.014 + 0.7 * raw) * (0.21 + 0.79 * hot);
-  let heat = mix(-356.0, -168.0, deep) + 58.0 * pocket + 131.0 * raw + 39.0 * flake + 24.0 * coal.z;
+  let dust = coal_noise(seed, (q + vec2f(0.38 * q.y, -0.38 * q.x)) / 0.0011);
+  let pocket = coal_noise(seed + 1u, q / vec2f(0.063, 0.04));
+  let p = vec2f(q.x, q.y + 0.4 * (coal.y - 0.5) * q.x) + 0.0009 * coal.z;
+  let flake = coal_noise(seed + 2u, p / vec2f(0.02, 0.0085)) + 0.07 * dust;
+  let split = coal_noise(seed + 3u, p / vec2f(0.01, 0.024)) + 0.21 * flake;
+  let crack = (1.0 - smoothstep(0.009, 0.1, min(abs(split), 1.25 * abs(flake)))) * smoothstep(-0.42, 0.25, flake - 0.45 * split);
+  let edge = min(b.front - z, z - b.back - BACK_RAMP);
+  let deep = smoothstep(-0.016, 0.041, edge + 0.022 * flake + 0.011 * pocket) * b.edge;
+  let hot = smoothstep(-0.39, 0.64, pocket + 0.21 * flake + 0.17 * coal.z);
+  let gap = 1.0 - smoothstep(0.045, 0.47, coal.x + 0.11 * flake - 0.03 * dust);
+  let core = smoothstep(0.69, 0.95, coal.y) * smoothstep(0.04, 0.81, flake - normal.y + 0.3);
+  let raw = max(0.84 * gap, max(core, crack));
+  let ash = smoothstep(0.15, 0.83, normal.y + 0.28 * flake + 0.21 * coal.y + 0.078 * dust);
+  let tone = (0.74 + 0.17 * dust + 0.18 * coal.z) * (1.0 - 0.75 * max(gap, crack));
+  let albedo = mix(CHAR * 0.52, vec3f(0.18, 0.275, 0.29), ash) * tone;
+  let glow = deep * (0.033 + 0.74 * raw) * (0.25 + 0.75 * hot);
+  let heat = -295.0 + 162.0 * deep + 64.0 * pocket + 127.0 * raw + 34.0 * flake + 13.0 * coal.z;
   return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glow, heat, -1.0 - coal.y, 0.0);
 }
 
