@@ -377,7 +377,7 @@ fn exposure(p: vec3f, own: u32) -> f32 {
   return exp(-nearest / WARMTH);
 }
 
-// Firebrick. The lower lips of the worn joints face the fire.
+// The worn lower edges of the bricks face the fire.
 fn wall(x: f32, y: f32) -> Surface {
   let seed = bricks_key().x;
   let p = vec2f(x, y - FLOOR);

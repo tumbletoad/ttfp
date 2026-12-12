@@ -123,7 +123,7 @@ fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
     glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * c.z;
   }
   return Surf(a.rgb, vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0))), b.z, b.w, c.y, a.a,
-    max(mark, 0.0), glow, select(0.0, 1.0, b.y == 1.0 && c.z == 0.0));
+    max(mark, 0.0), glow, select(0.0, 1.0, b.y == 1.0 && c.w == 0.0));
 }
 
 fn surface_at(p: vec2i, g: vec2f) -> Surf {
