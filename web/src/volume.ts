@@ -7,6 +7,7 @@ import sparks from './gpu/sparks.wgsl';
 import scene from './gpu/scene.wgsl';
 import voxel from './gpu/voxel.wgsl';
 import plume from './gpu/plume.wgsl';
+import type { Poses } from './poses';
 import { compile } from './pipelines';
 import type { Passes } from './timing';
 
@@ -20,12 +21,13 @@ function solverPipelines(device: GPUDevice) {
   };
   const room = shader(noise + grid + fire);
   const gas = shader(cameraWgsl + noise + grid + plume);
+  const hearth = shader(cameraWgsl + noise + scene + voxel);
   return compile(device, {
     feed: gas('feed'),
-    voxelize: shader(cameraWgsl + noise + scene + voxel)('voxelize'),
+    voxelize: hearth('voxelize'), refresh: hearth('refresh'), columns: hearth('columns'), affected: hearth('affected'),
     sparks: shader(noise + grid + sparks)('sparks'),
     eddies: room('eddies'), gusts: room('gusts'), sources: room('sources'), totals: room('totals'),
-    supply: gas('supply'), predict: gas('predict'), burn: gas('burn'),
+    predict: gas('predict'), burn: gas('burn'),
     transport: gas('transport'), divergence: gas('divergence'), relax: gas('relax'), project: gas('project'), adopt: gas('adopt'),
   });
 }
@@ -42,7 +44,7 @@ export class Kernels {
     this.linear = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   }
 
-  bind(pipe: GPUComputePipeline, resources: Record<number, Resource>, x = 1, y = 1, z = 1): Dispatch {
+  bind(pipe: GPUComputePipeline, resources: Record<number, Resource>, x: number | GPUBuffer = 1, y = 1, z = 1): Dispatch {
     const entries = Object.entries(resources).map(([id, v]) => ({
       binding: Number(id), resource: v instanceof GPUBuffer ? { buffer: v } : v instanceof GPUTexture ? v.createView() : v,
     }));
@@ -50,7 +52,8 @@ export class Kernels {
     return (pass) => {
       pass.setPipeline(pipe);
       pass.setBindGroup(0, group);
-      pass.dispatchWorkgroups(x, y, z);
+      if (typeof x === 'number') pass.dispatchWorkgroups(x, y, z);
+      else pass.dispatchWorkgroupsIndirect(x, 0);
     };
   }
 }
@@ -60,13 +63,21 @@ export class Volume {
   readonly velocity: GPUTexture;
   private readonly gas: GPUTexture[];
   private readonly geometry: GPUTexture;
+  private readonly source: GPUBuffer;
+  private readonly heights: GPUBuffer;
+  private readonly halo: GPUBuffer;
+  private readonly tiles: GPUBuffer;
+  private readonly dispatch: GPUBuffer;
+  private readonly counts = new Uint32Array([0, 1, 1]);
+  private mark!: Dispatch;
+  private refresh!: Dispatch[];
   private readonly owned: (GPUTexture | GPUBuffer)[] = [];
   private readonly advance: ((encoder: GPUCommandEncoder, passes: Passes) => void)[];
   readonly sparks: (encoder: GPUCommandEncoder, passes: Passes) => void;
   current = 0;
   bytes: number;
 
-  constructor(private readonly k: Kernels, width: number, height: number, sparkBuffer: GPUBuffer) {
+  constructor(private readonly k: Kernels, width: number, height: number, sparkBuffer: GPUBuffer, wood: GPUBuffer) {
     this.grid = new Grid(k.device, width, height);
     this.bytes = this.grid.bytes;
     const nx = width / 2, ny = height / 2, nz = DEPTH_CELLS;
@@ -79,8 +90,8 @@ export class Volume {
       this.bytes += 8 * t.width * t.height * t.depthOrArrayLayers;
       return t;
     };
-    const storage = (n: number): GPUBuffer => {
-      const b = k.device.createBuffer({ size: n * 4, usage: GPUBufferUsage.STORAGE });
+    const storage = (n: number, extra = 0): GPUBuffer => {
+      const b = k.device.createBuffer({ size: n * 4, usage: GPUBufferUsage.STORAGE | extra });
       this.owned.push(b);
       this.bytes += b.size;
       return b;
@@ -90,15 +101,18 @@ export class Volume {
     this.velocity = texture(2);
     const predicted = texture(1), advected = texture(2), curl = texture(2);
     const n = nx * ny * nz;
-    const source = storage(n), sums = storage(n / 128 + 1);
+    this.heights = storage(2 * nx * nz);
+    this.halo = storage(n / 64);
+    this.tiles = storage(n / 64);
+    this.dispatch = storage(3, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+    const source = this.source = storage(n);
     const p = storage(n / 4), q = storage(n / 4), rhs = storage(n / 4);
 
     const { gridUniform: g, buffer: f, stepUniform: s } = this.grid;
     const { pipes, linear } = k;
     const eddies = k.bind(pipes.eddies, { 0: g, 1: f, 2: s }, width / 8 + 1, height / 16);
     const gusts = k.bind(pipes.gusts, { 0: g, 1: f, 2: s }, width / 64);
-    const feed = k.bind(pipes.feed, { 0: g, 2: s, 5: this.geometry, 10: source, 11: sums }, nx / 16, ny / 8, nz);
-    const supply = k.bind(pipes.supply, { 2: s, 11: sums });
+    const feed = k.bind(pipes.feed, { 0: g, 2: s, 5: this.geometry, 10: source, 11: wood }, nx / 16, ny / 8, nz);
     const flow = (pipe: GPUComputePipeline, fields: Record<number, Resource>) => k.bind(pipe, fields, nx / 16, ny / 16, nz);
     const divergence = flow(pipes.divergence, { 0: g, 3: advected, 7: curl, 14: rhs });
     const relax = (a: GPUBuffer, b: GPUBuffer) => flow(pipes.relax, { 0: g, 2: s, 12: a, 13: b, 14: rhs });
@@ -109,7 +123,7 @@ export class Volume {
       const b = this.gas[1 - i];
       const input = { 0: g, 2: s, 3: this.velocity, 4: a, 9: linear };
       const predict = k.bind(pipes.predict, { ...input, 7: predicted }, nx / 8, ny / 8, nz);
-      const burn = k.bind(pipes.burn, { ...input, 5: this.geometry, 6: predicted, 7: b, 10: source, 11: sums }, nx / 8, ny / 8, nz);
+      const burn = k.bind(pipes.burn, { ...input, 5: this.geometry, 6: predicted, 7: b, 10: source, 15: wood }, nx / 8, ny / 8, nz);
       const transport = flow(pipes.transport, { ...input, 1: f, 4: b, 5: this.geometry, 6: curl, 7: advected });
       return (encoder, passes) => {
         let pass = passes.compute(encoder, 'sources');
@@ -121,7 +135,6 @@ export class Volume {
         pass = passes.compute(encoder, 'front');
         pass = passes.stage(pass, 'front/feed');
         feed(pass);
-        supply(pass);
         pass = passes.stage(pass, 'front/gas');
         predict(pass);
         burn(pass);
@@ -162,9 +175,23 @@ export class Volume {
 
   get heat(): GPUTexture { return this.gas[this.current]; }
 
-  layout(pass: GPUComputePassEncoder, scene: GPUBuffer): void {
+  layout(pass: GPUComputePassEncoder, poses: Poses): void {
     const t = this.geometry;
-    this.k.bind(this.k.pipes.voxelize, { 0: scene, 1: t }, t.width / 8, t.height / 8, t.depthOrArrayLayers)(pass);
+    const k = this.k;
+    const bed = { 0: poses.scene, 1: t, 8: this.heights };
+    const base = { ...bed, 2: this.source, 3: this.halo, 9: poses.transforms };
+    k.bind(k.pipes.columns, bed, Math.ceil(t.width * t.depthOrArrayLayers / 64))(pass);
+    k.bind(k.pipes.voxelize, { ...base, 4: this.heat }, t.width / 8, t.height / 8, t.depthOrArrayLayers)(pass);
+    this.mark = k.bind(k.pipes.affected, { 1: t, 3: this.halo, 5: this.tiles, 6: this.dispatch, 7: poses.sweep }, Math.ceil(this.halo.size / 256));
+    this.refresh = this.gas.map(gas => k.bind(k.pipes.refresh, { ...base, 4: gas, 5: this.tiles }, this.dispatch));
+  }
+
+  move(encoder: GPUCommandEncoder): void {
+    this.k.device.queue.writeBuffer(this.dispatch, 0, this.counts);
+    const pass = encoder.beginComputePass({ timestampWrites: this.k.timeEvent?.('obstacles') });
+    this.mark(pass);
+    this.refresh[this.current](pass);
+    pass.end();
   }
 
   adopt(pass: GPUComputePassEncoder, prev: Volume): void {

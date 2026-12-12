@@ -20,11 +20,15 @@ fn luminance(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= B.w || id.y >= B.h) { return; }
   let p = 2u * id.xy;
   var l = 0.0;
+  var gas = 0.0;
   for (var n = 0u; n < 4u; n++) {
     let q = p + vec2u(n & 1u, n >> 1u);
-    l += dot(textureLoad(src, q, 0).rgb, LUMA) + textureLoad(embers, q, 0).w;
+    let flame = dot(textureLoad(src, q, 0).rgb, LUMA);
+    l += flame + textureLoad(embers, q, 0).w;
+    gas += flame;
   }
-  textureStore(dst, id.xy, vec4f(0.25 * l, 0.0, 0.0, 0.0));
+  // Keep the flame alone for directional light on wood. Embers cannot shine from above.
+  textureStore(dst, id.xy, vec4f(0.25 * l, 0.25 * gas, 0.0, 0.0));
 }
 
 @compute @workgroup_size(8, 8)

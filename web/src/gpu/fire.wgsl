@@ -99,7 +99,7 @@ fn totals(@builtin(local_invocation_id) lid: vec3u) {
     F[cdf + 2u * i + 1u] = run.y;
   }
   if (t == 0u) {
-    F[G.scalars] = S.release * S.vents * G.h * G.h;
+    F[G.scalars] = S.flow;
     F[G.scalars + 1u] = total.x;
     F[G.scalars + 2u] = total.y;
   }

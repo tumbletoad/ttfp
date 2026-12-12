@@ -6,11 +6,13 @@
 @group(0) @binding(6) var extra: texture_3d<f32>;
 @group(0) @binding(7) var out_a: texture_storage_3d<rgba16float, write>;
 @group(0) @binding(9) var lin: sampler;
-@group(0) @binding(10) var<storage, read_write> source: array<f32>;
-@group(0) @binding(11) var<storage, read_write> sums: array<f32>;
+@group(0) @binding(10) var<storage, read_write> source: array<u32>;
+@group(0) @binding(11) var<storage, read_write> sums: array<atomic<u32>>;
 @group(0) @binding(12) var<storage, read_write> p_in: array<f32>;
 @group(0) @binding(13) var<storage, read_write> p_out: array<f32>;
 @group(0) @binding(14) var<storage, read_write> rhs: array<f32>;
+struct Section { kelvin: f32, rate: f32, vents: u32, dose: f32 }
+@group(0) @binding(15) var<storage, read> wood: array<Section>;
 
 fn span() -> vec3f { return vec3f(f32(G.nx) * G.h, VIEW_HEIGHT, SPAN_Z); }
 fn index3(q: vec3u, d: vec3u) -> u32 { return q.x + d.x * (q.y + d.y * q.z); }
@@ -25,51 +27,31 @@ fn noise3(k: vec2u, a: f32, b: f32, ti: i32, tf: f32) -> f32 {
   return mix(lo, hi, fade(tf));
 }
 
-// Release at the 3D surface, shared across the wood by its openings and
-// normalized to the weather's fuel supply, in cubic meters per second.
-var<workgroup> share: array<f32, 128>;
+// Only the thin shell of air against wood contributes. The high half of
+// source belongs to the layout, the low half to this step's moving vents.
 @compute @workgroup_size(16, 8)
-fn feed(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) li: u32,
-        @builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) nw: vec3u) {
+fn feed(@builtin(global_invocation_id) id: vec3u) {
   let d = textureDimensions(geo);
+  let k = index3(id, d);
+  let owner = source[k] >> 16u;
+  if (owner == 0u) { return; }
   let p = center(id, d) * span() + vec3f(-0.5 * span().x, 0.0, WALL);
   let material = textureLoad(geo, id, 0);
-  let lit = smooth01((S.reach - abs(p.x)) / 0.08);
-  var amount = 0.0;
-  if (material.y * lit > 0.0) {
-    let x = p.x + 0.55 * p.y + S.wander + 0.045 * noise_t(key(5u), p.x / 0.3, S.vent_ti, S.vent_tf);
-    let patchy = noise3(key(0u), x / 0.12, p.z / 0.12, S.patch_ti, S.patch_tf);
-    let vent = noise3(key(1u), x / 0.055 + S.drift, p.z / 0.065, S.vent_ti, S.vent_tf);
-    let puff = noise3(key(2u), x / 0.035, p.z / 0.045, S.puff_ti, S.puff_tf);
-    let opening = 0.04 + 0.96 * smooth01((vent + 0.54 * puff + 0.38) / 0.54);
-    // A smouldering log can keep only its hottest pockets alight.
-    let venting = material.y * opening * exp(0.72 * patchy);
-    amount = lit * mix(venting * venting * venting, venting, smoothstep(4.0, 30.0, S.release));
-  }
-  source[index3(id, d)] = amount;
-  share[li] = amount;
-  workgroupBarrier();
-  for (var n = 64u; n > 0u; n >>= 1u) {
-    if (li < n) { share[li] += share[li + n]; }
-    workgroupBarrier();
-  }
-  if (li == 0u) { sums[1u + index3(wid, nw)] = share[0]; }
-}
-
-@compute @workgroup_size(128)
-fn supply(@builtin(local_invocation_index) li: u32) {
-  var sum = 0.0;
-  for (var n = li + 1u; n < arrayLength(&sums); n += 128u) { sum += sums[n]; }
-  share[li] = sum;
-  workgroupBarrier();
-  for (var n = 64u; n > 0u; n >>= 1u) {
-    if (li < n) { share[li] += share[li + n]; }
-    workgroupBarrier();
-  }
-  if (li == 0u) {
-    let dz = SPAN_Z / f32(S.slices);
-    sums[0] = S.release * S.vents * FUEL_DEPTH / (4.0 * dz * max(share[0], 1e-4));
-  }
+  // Kindling already controls the section's rate. A second cutoff would
+  // squeeze a hot log's entire release into its last few lit vents.
+  let x = p.x + 0.55 * p.y + S.wander + 0.045 * noise_t(key(5u), p.x / 0.3, S.vent_ti, S.vent_tf);
+  let patchy = noise3(key(0u), x / 0.12, p.z / 0.12, S.patch_ti, S.patch_tf);
+  let vent = noise3(key(1u), x / 0.055 + S.drift, p.z / 0.065, S.vent_ti, S.vent_tf);
+  let puff = noise3(key(2u), x / 0.035, p.z / 0.045, S.puff_ti, S.puff_tf);
+  let opening = 0.04 + 0.96 * smooth01((vent + 0.54 * puff + 0.38) / 0.54);
+  // A smouldering log can keep only its hottest pockets alight.
+  let share = material.y * opening * exp(0.72 * patchy);
+  let amount = mix(share * share * share, share, smoothstep(4.0, 30.0, S.release));
+  // Even if all cells belonged to the same section its sum must fit in a u32.
+  let cap = min(65535u, 0xffffffffu / arrayLength(&source));
+  let weight = min(cap, u32(round(1024.0 * amount)));
+  source[k] = (owner << 16u) | weight;
+  if (weight > 0u) { atomicAdd(&sums[4u * owner + 2u], weight); }
 }
 
 fn trace(uv: vec3f, dt: f32) -> vec3f {
@@ -116,13 +98,20 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   var fu = a.y;
   var soot = a.z;
   let x = (uv.x - 0.5) * span().x;
-  let hot = 25.0 * material.z * smooth01((S.reach - abs(x)) / 0.08);
-  let release = source[index3(id, d)] * sums[0];
+  var hot = 700.0 * smooth01((S.reach - abs(x)) / 0.08);
+  var release = 0.0;
+  let vent = source[index3(id, d)];
+  if (vent != 0u) {
+    let s = wood[vent >> 16u];
+    let cell = 4.0 * G.h * G.h * SPAN_Z / f32(S.slices);
+    release = s.rate * f32(vent & 65535u) / (cell * f32(max(s.vents, 1u)));
+    hot = min(700.0, s.kelvin - AMBIENT);
+  }
   let fresh = release * DT / (1.0 + release * DT);
   fu += fresh * (1.0 - fu);
   soot *= 1.0 - fresh;
   th += fresh * max(700.0 - th, 0.0);
-  th += hot * DT * max(700.0 - th, 0.0);
+  th += 25.0 * material.z * DT * max(hot - th, 0.0);
   let rate = 5.9 * (1.0 - 0.58 * fu) * DT * smoothstep(530.0, 820.0, AMBIENT + th);
   let burned = fu * rate / (1.0 + rate);
   fu -= burned;

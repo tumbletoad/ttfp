@@ -15,6 +15,7 @@ import { noise } from './rng';
 import { type Scene, smooth } from './scene';
 import { compile } from './pipelines';
 import { SURFACE_FORMATS, type Timber } from './timber';
+import type { Poses } from './poses';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
 import type { Passes } from './timing';
@@ -98,11 +99,14 @@ export class Renderer {
   // At the simulation's resolution.
   private grid!: Grid;
   private near: GPUTexture[] = [];
-  private nearMix!: GPUTexture;
   private stops!: GPUTexture;
+  private previousStops!: GPUTexture;
   private flames: GPUTexture[] = [];
   private flameMix!: GPUTexture;
   private emitGroups: GPUBindGroup[] = [];
+  private stopsGroup!: GPUBindGroup;
+  private sinceMove = 0;
+  private projections = 0;
   private blendGroups: GPUBindGroup[] = [];
   private pyramid: GPUTexture[] = [];
   private pyramidGroups: GPUBindGroup[] = [];
@@ -129,6 +133,7 @@ export class Renderer {
   private auxGroups: GPUBindGroup[] = [];
   private auxBlur!: Blur;
   private therm!: GPUBuffer;
+  private wood!: GPUBuffer;
   private thermalGroup!: GPUBindGroup;
   /** What is made for the grid shown and for the canvas's size, let go when either changes. */
   private perGrid: (GPUTexture | GPUBuffer)[] = [];
@@ -236,11 +241,12 @@ export class Renderer {
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     this.flames = [tex(d, nx, ny, 'rgba16float', usage), tex(d, nx, ny, 'rgba16float', usage)];
     this.near = [tex(d, nx, ny, HDR, usage), tex(d, nx, ny, HDR, usage)];
-    this.nearMix = tex(d, nx, ny, HDR, usage);
-    this.stops = tex(d, nx, ny, HDR, usage);
-    owned.push(...this.near, this.nearMix, this.stops);
+    this.stops = tex(d, nx, ny, HDR, usage | GPUTextureUsage.COPY_SRC);
+    this.previousStops = tex(d, nx, ny, HDR, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST);
+    owned.push(...this.near, this.stops, this.previousStops);
     this.flameMix = tex(d, nx, ny, 'rgba16float', usage);
-    this.aux = tex(d, nx, ny, 'rgba16float', usage);
+    // The heat and light passes finish with this scratch image before the near-light blend.
+    this.aux = tex(d, nx, ny, HDR, usage);
     this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: fresh !== undefined });
     if (!fresh) {
       const encoder = d.createCommandEncoder();
@@ -275,6 +281,7 @@ export class Renderer {
     [this.auxLevels, this.auxGroups] = this.halvings(this.aux, 1, owned);
     this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned);
     this.emitGroups = [];
+    this.projections = this.sinceMove = 0;
     let levels = 0;
     while (levels < 6 && (nx >> (levels + 1)) << (levels + 1) === nx && (ny >> (levels + 1)) << (levels + 1) === ny) levels++;
     // Each light's Gaussian runs where it spans at least two and a half texels.
@@ -341,17 +348,36 @@ export class Renderer {
     });
   }
 
-  setScene(scene: Scene, packed: GPUBuffer): void {
+  setScene(scene: Scene, poses: Poses): void {
+    this.wood = poses.wood;
     cpu?.open('surfaces');
-    this.emitGroups = [];
-    this.timber.draw(scene, packed, this.surfaces, this.timeEvent);
+    this.projections = this.sinceMove = 0;
+    this.timber.layout(scene, poses, this.surfaces, this.timeEvent);
     this.bindFrame();
     cpu?.close();
+  }
+
+  move(encoder: GPUCommandEncoder, scene: Scene, poses: Poses): void {
+    this.timber.draw(encoder, scene, poses, this.timeEvent);
+    this.sinceMove = 0;
+  }
+
+  private saveStops(encoder: GPUCommandEncoder): void {
+    encoder.copyTextureToTexture({ texture: this.stops }, { texture: this.previousStops }, [this.grid.nx, this.grid.ny]);
   }
 
   private bindFrame(): void {
     const d = this.device;
     const [a, b, c] = this.surfaces.map(t => t.createView());
+    this.stopsGroup = d.createBindGroup({
+      layout: this.pipes.stops.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 11, resource: a },
+        { binding: 13, resource: this.stops.createView() },
+        { binding: 15, resource: c },
+      ],
+    });
     this.blendGroups = [0, 1].map((cur) =>
       d.createBindGroup({
         layout: this.pipes.blend.getBindGroupLayout(0),
@@ -362,10 +388,11 @@ export class Renderer {
           { binding: 3, resource: this.flameMix.createView() },
           { binding: 4, resource: this.near[1 - cur].createView() },
           { binding: 5, resource: this.near[cur].createView() },
-          { binding: 6, resource: this.nearMix.createView() },
+          { binding: 6, resource: this.aux.createView() },
           { binding: 7, resource: this.linear },
           { binding: 8, resource: { buffer: this.grid.buffer } },
           { binding: 9, resource: this.stops.createView() },
+          { binding: 10, resource: this.previousStops.createView() },
         ],
       }),
     );
@@ -396,9 +423,10 @@ export class Renderer {
         { binding: 9, resource: a },
         { binding: 10, resource: b },
         { binding: 11, resource: c },
-        { binding: 16, resource: this.nearMix.createView() },
+        { binding: 16, resource: this.aux.createView() },
         { binding: 17, resource: this.stops.createView() },
         { binding: 19, resource: { buffer: this.bedLight } },
+        { binding: 20, resource: { buffer: this.wood } },
       ],
     });
     this.toneGroup = d.createBindGroup({
@@ -436,7 +464,7 @@ export class Renderer {
     u[3] = g.ny;
     v[4] = pitch;
     v[5] = g.h;
-    v[6] = this.emitGroups[0] && this.emitGroups[1] ? alpha : 1;
+    v[6] = this.projections >= 2 ? alpha : 1;
     u[8] = g.at.mu;
     v[9] = reach;
     u[10] = g.at.mv;
@@ -452,6 +480,7 @@ export class Renderer {
     v[19] = g.h * 2 ** near.level;
     v[20] = 1 / near.size[0];
     v[21] = 1 / near.size[1];
+    u[27] = this.sinceMove < 2 ? 1 : 0;
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
   }
@@ -461,20 +490,13 @@ export class Renderer {
     // The wood's heat follows the fire's reach step by step, also between frames.
     this.update(1, reach);
     this.cur = volume.current;
+    if (!this.sinceMove && this.projections) this.saveStops(encoder);
+    this.projections++;
     let pass = passes.compute(encoder, 'light');
     pass = passes.stage(pass, 'light/emit');
-    if (this.emitGroups.length === 0) {
-      const pipe = this.pipes.stops;
-      pass.setPipeline(pipe);
-      pass.setBindGroup(0, this.device.createBindGroup({
-        layout: pipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.viewBuf } },
-          { binding: 11, resource: this.surfaces[0].createView() },
-          { binding: 13, resource: this.stops.createView() },
-          { binding: 15, resource: this.surfaces[2].createView() },
-        ],
-      }));
+    if (this.sinceMove++ === 0) {
+      pass.setPipeline(this.pipes.stops);
+      pass.setBindGroup(0, this.stopsGroup);
       pass.dispatchWorkgroups(g.nx / 8, g.ny / 8);
     }
     pass.setPipeline(this.pipes.emit);

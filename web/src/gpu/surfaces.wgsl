@@ -33,11 +33,12 @@ override body: u32;
 // Each end closes onto the same ring as the bark. The split planes and chips
 // move both the radius and the end cut, so solve for them together.
 @compute @workgroup_size(64)
-fn fit(@builtin(global_invocation_id) id: vec3u) {
+fn fit(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups: vec3u) {
   let ring = id.x / angles;
   let last = 2u * cap + body;
   if (ring > last) { return; }
-  let l = log_at(id.y);
+  let piece = select(u32(sweep.pieces[id.y].fit), id.y, groups.y == log_count());
+  let l = log_at(piece);
   let f = timber(l);
   let t = f32(id.x % angles) * TAU / f32(angles);
   let v = vec2f(cos(t), sin(t));
@@ -56,7 +57,7 @@ fn fit(@builtin(global_invocation_id) id: vec3u) {
     x = x0 + signx * max((x - x0) * signx + cut, 0.0);
   }
   let q = vec3f(x, m * 0.5 * (lo + hi) * v);
-  vertices[id.y * (last + 1u) * angles + id.x] = vec4f(l.a + f.basis * q, f32(id.y + 1u));
+  vertices[piece * (last + 1u) * angles + id.x] = vec4f(l.a + f.basis * q, f32(piece + 1u));
 }
 
 struct Vertex {
@@ -73,7 +74,9 @@ const Z_RANGE: f32 = 0.8;
 
 @vertex
 fn project(@location(0) q: vec4f, @builtin(instance_index) tile: u32) -> Vertex {
-  let p = q.xyz;
+  let pose = poses[u32(q.w) - 1u];
+  var p = q.xyz;
+  if (pose.moved > 0.0) { p = pose.rotation * p + pose.offset; }
   let px = vec2f(0.5 * scn(14u), scn(15u)) + in_picture(p) * vec2f(1.0, -1.0) / pitch();
   let uv = (px - vec2f(origin(tile))) / vec2f(tile_w, tile_h);
   return Vertex(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), (p.z - WALL) / Z_RANGE, 1.0), u32(q.w));
@@ -84,6 +87,44 @@ fn identify(v: Vertex) -> @location(0) u32 { return v.piece; }
 
 @group(0) @binding(2) var ids: texture_2d<u32>;
 @group(0) @binding(3) var depths: texture_depth_2d;
+
+// A long diagonal or two disjoint poses leave much of the scissor empty.
+fn changed(p: vec2f, start: vec2i) -> bool {
+  if (sweep.count.y == 0.0) { return true; }
+  // In the plane perpendicular to the ray, the section projects to an
+  // ellipse. Its width along the projected grain vanishes in a side view.
+  let ray = normalize(vec3f(0.0, SLANT, 1.0));
+  let scale = vec2f(1.0, ray.z);
+  for (var i = 0u; i < u32(sweep.count.y); i++) {
+    let c = sweep.pieces[i];
+    let axis = c.b - c.a;
+    let delta = (p - in_picture(c.a)) * scale;
+    let ab = in_picture(axis) * scale;
+    let u = clamp(dot(delta, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
+    let d = delta - u * ab;
+    let cap = c.radius * abs(dot(normalize(axis), ray));
+    if (length(d) <= c.radius + pitch() && abs(dot(d, ab)) <= length(ab) * (cap + pitch())) { return true; }
+  }
+  // Outside the silhouette only wood can change. Test the same four
+  // world points and bed distance that bound the search in exposure.
+  for (var k = 0u; k < 4u; k++) {
+    let ij = vec2i(i32(k & 1u), i32(k >> 1u));
+    let at = start + ij;
+    if (textureLoad(ids, at, 0).r == 0u) { continue; }
+    let z = WALL + Z_RANGE * textureLoad(depths, at, 0);
+    let xy = p + (vec2f(ij) - 0.5) * vec2f(0.5, -0.5) * pitch();
+    let q = vec3f(xy.x, xy.y + SLANT * z, z);
+    let reach = max(0.0, q.y - bed_base(bed_row(q.x), z)) + 1e-5;
+    for (var i = 0u; i < u32(sweep.count.y); i++) {
+      let c = sweep.pieces[i];
+      let ab = c.b - c.a;
+      let u = clamp(dot(q - c.a, ab) / dot(ab, ab), 0.0, 1.0);
+      if (length(q - c.a - u * ab) <= c.radius + reach) { return true; }
+    }
+  }
+  return false;
+}
+
 // The pixel at (x, y), `px` meters wide: four rays through it, each surface they meet
 // shaded once and weighed by how many of them met it. The rays share one bed sample.
 @fragment
@@ -92,6 +133,7 @@ fn surfaces(f: Full) -> Out {
   let x = (f.pos.x - 0.5 * scn(14u)) * px;
   let y = (scn(15u) - f.pos.y) * px;
   let start = 2 * (vec2i(f.pos.xy) - vec2i(f.origin));
+  if (!changed(vec2f(x, y), start)) { discard; }
   let b = bed_row(x);
   let bed = bed_hit(x, y, b);
   var hits: array<Hit, 4>;
@@ -107,6 +149,9 @@ fn surfaces(f: Full) -> Out {
   // The embers mark themselves in `ember_light`, which does not blend: the pixel takes
   // the mark of the surface most of its rays met.
   var mark = 0.0;
+  var slot = 0.0;
+  var axial = 0.0;
+  var fringe = vec3f(0.0);
   var depth = WALL;
   var most = 0.0;
   for (var k = 0u; k < 4u; k++) {
@@ -118,18 +163,39 @@ fn surfaces(f: Full) -> Out {
         done |= 1u << m;
       }
     }
-    let s = shade(hits[k], b);
-    sum = surface_add(sum, s, 0.25 * count);
+    var s = shade(hits[k], b);
     if (count > most) {
       most = count;
       depth = hits[k].p.z;
       mark = s.ember_light;
+      slot = 0.0;
+      if (hits[k].what >= 3u) {
+        slot = -f32(1u + log_slot(hits[k].what - 3u));
+        axial = s.front;
+      }
     }
+    if (hits[k].what >= 3u) {
+      s.front = 0.47;
+      // When the room wins, the last sliver of wood contributes its
+      // crust colour, never the material thresholds as RGB.
+      fringe += 0.25 * count * (s.albedo.ggg - s.albedo);
+    }
+    sum = surface_add(sum, s, 0.25 * count);
+  }
+  // Wood has constant front and far factors. Keep the winning sample's material there.
+  if (slot < 0.0) {
+    sum.far = slot;
+    sum.front = axial;
+  } else {
+    sum.albedo += fringe;
   }
   // Depth and ember position both follow the dominant ray.
   sum.depth = clamp((depth - WALL) / SPAN_Z, 0.0, 1.0);
   sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
   sum.normal = select(vec3f(0.0, 0.0, 1.0), normalize(sum.normal), dot(sum.normal, sum.normal) > 1e-8);
+  // Looking down, we can see the backs of ridges. Wood's constant near
+  // factor leaves room for the signed third component.
+  if (slot < 0.0) { sum.near = sum.normal.z * 0.5 + 0.5; }
   // Only c can hold the negative bed markers and temperature offsets.
   return Out(
     vec4f(sum.albedo, sum.depth),

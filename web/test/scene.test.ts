@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { Scene, timber } from '../src/scene';
+import { type Log, Scene, timber } from '../src/scene';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -104,12 +104,78 @@ test('a wide fire has layered wood, room between core logs and repeatable placem
   }
 });
 
-test('a wider view uncovers new logs once and the original pile stays put', () => {
-  const small = hearth(17, 540, 1200);
-  const wide = small.fit(2560, 1080);
-  assert.ok(wide.logs.length > small.logs.length);
-  assert.deepEqual(wide.logs.slice(0, small.logs.length), small.logs);
-  const again = wide.fit(540, 1200, 0).fit(2560, 1080, 0.9);
-  assert.deepEqual(again.logs, wide.logs);
-  assert.equal(new Set(again.logs.map(l => l.grain)).size, again.logs.length);
+const length = (l: Log) => Math.hypot(...l.b.map((x, i) => x - l.a[i]));
+
+function finish(scene: Scene) {
+  for (let i = 0; i < 45; i++) if (!scene.advance(1 / 60)) return scene;
+  assert.fail('the pile did not come to rest');
+}
+
+test('a slipping log gains speed only as it falls', () => {
+  for (const [seed, base] of [[91, -1], [29, -2]]) {
+    const scene = hearth(seed, 1440, 900).remove(base);
+    const log = () => scene.logs.find(l => l.grain === 2)!;
+    const u = solid(log(), new Uint32Array(scene.pack().buffer)[8]).balance;
+    const center = ({ a, b }: Log) => a.map((v, i) => v + u * (b[i] - v));
+    const [x, y, z] = center(log()), dt = 1 / 60;
+    const tolerance = 0.0001; // The surface samples approximate the center of mass.
+    let height = y, drop = 0;
+    for (let i = 1; i <= 45 && scene.advance(dt); i++) {
+      const [cx, cy, cz] = center(log());
+      assert.ok(height - cy <= drop + 9.81 * dt * dt + tolerance, `seed ${seed}, step ${i} fell too far`);
+      assert.ok(Math.hypot(cx - x, cz - z) <= 4.905 * (i * dt) ** 2 + tolerance, `seed ${seed}, step ${i} slid too far`);
+      drop = Math.max(0, height - cy);
+      height = cy;
+    }
+    assert.ok(height < y);
+    assert.equal(scene.advance(dt), false);
+  }
+});
+
+test('removing a support tips only its load and leaves a clear, stable rest', () => {
+  const scene = hearth(17, 1440, 900);
+  const next = scene.remove(0);
+  const before = scene.logs.filter(l => l.grain !== 0);
+  assert.deepEqual(next.logs, before);
+  const i = before.findIndex(l => l.grain === 3);
+  const end = next.landing(3)!;
+  next.advance(1 / 60);
+  assert.ok(next.logs[i].b[1] < before[i].b[1] && next.logs[i].b[1] > end.b[1]);
+  assert.ok(Math.abs(length(next.logs[i]) - length(before[i])) < 1e-10);
+  finish(next);
+  assert.deepEqual(next.logs, before.with(i, end));
+  assert.ok(end.b[1] < before[i].b[1] - 0.05);
+  const key = new Uint32Array(next.pack().buffer)[8];
+  const others = next.logs.filter(l => l !== end).map(l => solid(l, key));
+  let clearance = Infinity, air = Infinity;
+  solid(end, key).sample((x, y, z) => {
+    for (const q of others) clearance = Math.min(clearance, q.outside(x, y, z));
+    air = Math.min(air, y - next.bedBase(x, z));
+  });
+  assert.ok(clearance > -0.0005 && Math.min(air, clearance) < 0.002);
+});
+
+test('resize extends a tended bed once, remembers removals, and respects an empty fire', () => {
+  const start = hearth(17, 1440, 900);
+  const tended = finish(start.remove(0));
+  assert.deepEqual(tended.fit(2880, 1800).logs, tended.logs);
+  let scene = tended.fit(3840, 1080);
+  assert.ok(scene.logs.length > tended.logs.length);
+  assert.deepEqual(scene.logs.slice(0, tended.logs.length), tended.logs);
+  assert.equal(scene.landing(0), undefined);
+  assert.equal(new Set(scene.logs.map(l => l.grain)).size, scene.logs.length);
+  assert.deepEqual(scene.fit(320, 1200).fit(3840, 1080).pack(), scene.pack());
+  for (const l of scene.logs) scene = scene.remove(l.grain);
+  assert.equal(scene.fit(5120, 1080).pack()[2], 0);
+  assert.deepEqual(hearth(17, 1440, 900).pack(), start.pack());
+});
+
+test('an empty opening can grow and a cleared bed stays empty on widening', () => {
+  const slit = hearth(8, 1, 1200);
+  assert.equal(slit.logs.length, 0);
+  const wide = slit.fit(1440, 900);
+  assert.ok(wide.logs.length > 1);
+  let empty = wide;
+  for (const log of wide.logs) empty = empty.remove(log.grain);
+  assert.equal(empty.fit(1, 1200).fit(3840, 1080).logs.length, 0);
 });

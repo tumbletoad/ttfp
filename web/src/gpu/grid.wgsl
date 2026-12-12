@@ -9,7 +9,7 @@ struct Step {
   wind0: f32, wind1: f32, chimney: f32, eddy_amp: f32,
   eddy_left: f32, eddy_step: f32, eddy_ti: i32, eddy_tf: f32,
   eddy_reach: f32, release: f32, reach: f32, drift: f32,
-  vents: f32, slices: u32, sparks: f32, _pad: u32,
+  flow: f32, slices: u32, sparks: f32, _pad: u32,
   patch_ti: i32, patch_tf: f32, vent_ti: i32, vent_tf: f32,
   puff_ti: i32, puff_tf: f32, gust0_i: i32, gust0_f: f32,
   gust1_i: i32, gust1_f: f32, gust2_i: i32, gust2_f: f32,
