@@ -112,12 +112,14 @@ test('Auto keeps full detail with headroom, and missed callbacks cannot raise it
   for (let i = 0; i < 10; i++) assert.equal(g.judge(0, 10), 0);
 });
 
-test('very fast displays leave room for solver steps, unless a tighter budget is requested', () => {
+test('Auto bounds the share of GPU time even at high refresh rates', () => {
   for (const hz of [90, 144, 240]) {
     const g = new Governor(LEVELS, 0);
-    for (let i = 0; i < 10; i++) assert.equal(g.judge(0, 7, undefined, 1000 / hz), 0);
-    assert.equal(g.judge(0, 7, 5, 1000 / hz), 0);
-    assert.equal(g.judge(0, 7, 5, 1000 / hz), 1);
+    const period = 1000 / hz;
+    for (let i = 0; i < 3; i++) assert.equal(g.judge(0, 0.65 * period, undefined, period), 0);
+    assert.equal(g.judge(0, 0.8 * period, 10, period), 0);
+    assert.equal(g.judge(0, 0.8 * period, undefined, period), 0);
+    assert.equal(g.judge(0, 0.8 * period, undefined, period), 1);
   }
 });
 

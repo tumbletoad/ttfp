@@ -71,9 +71,7 @@ export class Governor {
       this.settling--;
       return level;
     }
-    // At higher rates more draws are just blends. Limit how far they can
-    // tighten the budget for frames that also take a solver step.
-    const target = budget ?? SHARE * Math.max(period, 1000 / 90);
+    const target = budget ?? SHARE * period;
     if (gpu > target) {
       this.room = 0;
       if (++this.over < OVER || level >= this.ratios.length - 1) return level;

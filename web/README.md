@@ -40,7 +40,7 @@ The gear at the top right opens the settings panel. It shows while the mouse mov
 
 By default the page draws every frame the browser offers. When the measured refresh rate is close to a multiple of 60 Hz, such as 120 or 240 Hz, it caps at 60 to save work. At 75, 90 or 144 Hz it keeps the even rhythm of the display. The solver still steps at 60 Hz and the renderer blends between steps. The panel shows the rate in use. Choose the other rate to save an override. Choosing the display's default again clears that override.
 
-Quality "Auto" uses the mean GPU time per draw. Its target is 70% of the draw period, counting rates below 60 as 60 Hz and above 90 as 90 Hz. This leaves room for solver steps even when many draws only interpolate. The page measures intervals between callbacks before applying the cap and keeps the shortest median until a resize or pause, so missed callbacks cannot raise the budget. Where the browser cannot time the GPU, Auto keeps the level it starts at and the panel says so. High, medium and low fix the level.
+Quality "Auto" targets a mean GPU time of 70% of the draw period, counting rates below 60 Hz as 60 Hz. The page measures intervals between callbacks before applying the cap and keeps the shortest median until a resize or pause, so missed callbacks cannot raise the budget. Where the browser cannot time the GPU, Auto keeps the level it starts at and the panel says so. High, medium and low fix the level.
 
 URL parameters, all optional:
 
