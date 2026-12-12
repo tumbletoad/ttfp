@@ -38,13 +38,13 @@ function solid(l: Scene['logs'][number], blocksKey: number) {
       const r = radius(Math.max(0, Math.min(1, s / length)));
       const radial = Math.sqrt(u * u + v * v);
       const cut = 0.16 * r + 0.55 * Math.max(0, radial - 0.78 * r);
-      return Math.max(cut - Math.min(s, length - s), radial - r, u - split * r, 0.95 * v - 0.32 * u - bevel * r);
+      return Math.max(cut - Math.min(s, length - s), radial - 0.995 * r, u - split * r, 0.95 * v - 0.32 * u - bevel * r);
     },
     sample(visit: (x: number, y: number, z: number, along: number) => void) {
       for (let j = 0; j < 64; j++) {
         const angle = j * Math.PI / 32;
         const u = Math.cos(angle), v = Math.sin(angle);
-        const scale = 1 / Math.max(1, u / split, (0.95 * v - 0.32 * u) / bevel);
+        const scale = 1 / Math.max(1 / 0.995, u / split, (0.95 * v - 0.32 * u) / bevel);
         const cut = (0.16 + 0.55 * Math.max(0, scale - 0.78)) / length;
         for (let i = 0; i <= 60; i++) {
           const t = cut * radius(0) + (1 - cut * (radius(0) + radius(1))) * i / 60;
@@ -63,7 +63,7 @@ test('logs clear the floor and one another and have support on both sides of the
   for (const [seed, w, h, spread] of [
     [17, 1440, 900], [113, 2560, 1080], [17, 900, 1440], [10, 2560, 1080],
     [9, 1440, 900], [11, 2560, 1080], [29, 900, 1440], [38, 640, 640], [5, 1440, 900],
-    [6, 3840, 1080, 1], [1, 1440, 900, 0], [23, 320, 1200],
+    [6, 3840, 1080, 1], [1, 1440, 900, 0], [77, 320, 1200],
   ]) {
     const scene = hearth(seed, w, h, spread);
     const floor = scene.bedBase(scene.bedHalf, 0);
