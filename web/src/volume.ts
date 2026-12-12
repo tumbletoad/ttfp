@@ -7,30 +7,38 @@ import sparks from './gpu/sparks.wgsl';
 import scene from './gpu/scene.wgsl';
 import voxel from './gpu/voxel.wgsl';
 import plume from './gpu/plume.wgsl';
+import { compile } from './pipelines';
 import type { Passes } from './timing';
 
 type Resource = GPUTexture | GPUBuffer | GPUSampler;
 type Dispatch = (pass: GPUComputePassEncoder) => void;
 
+function solverPipelines(device: GPUDevice) {
+  const shader = (code: string) => {
+    const module = device.createShaderModule({ code });
+    return (entryPoint: string): GPUComputePipelineDescriptor => ({ layout: 'auto', compute: { module, entryPoint } });
+  };
+  const room = shader(noise + grid + fire);
+  const gas = shader(cameraWgsl + noise + grid + plume);
+  return compile(device, {
+    feed: gas('feed'),
+    voxelize: shader(cameraWgsl + noise + scene + voxel)('voxelize'),
+    sparks: shader(noise + grid + sparks)('sparks'),
+    eddies: room('eddies'), gusts: room('gusts'), sources: room('sources'), totals: room('totals'),
+    supply: gas('supply'), predict: gas('predict'), burn: gas('burn'),
+    transport: gas('transport'), divergence: gas('divergence'), relax: gas('relax'), project: gas('project'), adopt: gas('adopt'),
+  });
+}
+
 export class Kernels {
-  readonly pipes;
   readonly linear: GPUSampler;
   timeEvent?: (name: string) => GPUComputePassTimestampWrites | undefined;
 
-  constructor(readonly device: GPUDevice) {
-    const shader = (code: string) => {
-      const module = device.createShaderModule({ code });
-      return (entryPoint: string) => device.createComputePipeline({ layout: 'auto', compute: { module, entryPoint } });
-    };
-    const room = shader(noise + grid + fire);
-    const gas = shader(cameraWgsl + noise + grid + plume);
-    this.pipes = {
-      voxelize: shader(cameraWgsl + noise + scene + voxel)('voxelize'),
-      eddies: room('eddies'), gusts: room('gusts'), sources: room('sources'), totals: room('totals'),
-      sparks: shader(noise + grid + sparks)('sparks'),
-      feed: gas('feed'), supply: gas('supply'), predict: gas('predict'), burn: gas('burn'),
-      transport: gas('transport'), divergence: gas('divergence'), relax: gas('relax'), project: gas('project'), adopt: gas('adopt'),
-    };
+  static async create(device: GPUDevice): Promise<Kernels> {
+    return new Kernels(device, await solverPipelines(device));
+  }
+
+  private constructor(readonly device: GPUDevice, readonly pipes: Awaited<ReturnType<typeof solverPipelines>>) {
     this.linear = device.createSampler({ minFilter: 'linear', magFilter: 'linear' });
   }
 

@@ -4,18 +4,17 @@
 import { BED_TOP, cameraWgsl, FLOOR, VIEW_HEIGHT } from './camera';
 import type { Volume } from './volume';
 import noiseWgsl from './gpu/noise.wgsl';
-import sceneWgsl from './gpu/scene.wgsl';
 import lightWgsl from './gpu/light.wgsl';
 import emitWgsl from './gpu/emit.wgsl';
 import pyramidWgsl from './gpu/pyramid.wgsl';
 import frameWgsl from './gpu/frame.wgsl';
 import compositeWgsl from './gpu/composite.wgsl';
-import surfacesWgsl from './gpu/surfaces.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
 import { DT, type Grid } from './grid';
 import { noise } from './rng';
 import { type Scene, smooth } from './scene';
-import { Timber } from './timber';
+import { compile } from './pipelines';
+import { SURFACE_FORMATS, type Timber } from './timber';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
 import type { Passes } from './timing';
@@ -34,7 +33,6 @@ const SURFACE_TAU = 2;
 const VIEW_FLOATS = 32;
 
 const HDR: GPUTextureFormat = 'rgba16float';
-const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
 
 interface Blur {
   level: number;
@@ -47,6 +45,47 @@ interface Blur {
 const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, usage: number): GPUTexture =>
   device.createTexture({ size: [Math.max(w, 1), Math.max(h, 1)], format, usage });
 
+async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
+  const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
+  const light = module(cameraWgsl + noiseWgsl + lightWgsl + emitWgsl);
+  const pyramid = module(pyramidWgsl);
+  const frame = module(lightWgsl + frameWgsl);
+  const composite = module(cameraWgsl + lightWgsl + compositeWgsl);
+  const tone = module(toneWgsl);
+  const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
+    ({ layout: 'auto', compute: { module: m, entryPoint } });
+  const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
+  return compile(device, {
+    emit: compute(light, 'emit'),
+    stops: compute(light, 'lay_stops'),
+    luminance: compute(pyramid, 'luminance'),
+    halve: compute(pyramid, 'halve'),
+    downsample: compute(pyramid, 'downsample'),
+    blur: compute(pyramid, 'blur'),
+    glow: compute(pyramid, 'glow'),
+    blend: compute(frame, 'blend'),
+    bedLight: compute(composite, 'bed_light'),
+    thermal: compute(light, 'thermal'),
+    carry: compute(light, 'carry_heat'),
+    composite: {
+      layout: 'auto',
+      vertex: { module: composite, entryPoint: 'full' },
+      fragment: { module: composite, entryPoint: 'composite', targets: [{ format: HDR }] },
+    },
+    streak: {
+      layout: 'auto',
+      vertex: { module: composite, entryPoint: 'streak_vs' },
+      fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: HDR, blend: add }] },
+      primitive: { topology: 'triangle-strip' },
+    },
+    tone: {
+      layout: 'auto',
+      vertex: { module: tone, entryPoint: 'full' },
+      fragment: { module: tone, entryPoint: 'tone', targets: [{ format }] },
+    },
+  });
+}
+
 export class Renderer {
   private readonly view = new Float32Array(VIEW_FLOATS);
   private readonly viewU = new Uint32Array(this.view.buffer);
@@ -54,23 +93,8 @@ export class Renderer {
   private readonly toneBuf: GPUBuffer;
   private readonly soot: GPUBuffer;
   private readonly linear: GPUSampler;
-  private readonly timber: Timber;
-  private readonly pipes: {
-    emit: GPUComputePipeline;
-    stops: GPUComputePipeline;
-    luminance: GPUComputePipeline;
-    halve: GPUComputePipeline;
-    downsample: GPUComputePipeline;
-    blur: GPUComputePipeline;
-    glow: GPUComputePipeline;
-    blend: GPUComputePipeline;
-    bedLight: GPUComputePipeline;
-    thermal: GPUComputePipeline;
-    carry: GPUComputePipeline;
-    composite: GPURenderPipeline;
-    streak: GPURenderPipeline;
-    tone: GPURenderPipeline;
-  };
+  private timber!: Timber;
+  private pipes!: Awaited<ReturnType<typeof renderPipelines>>;
   // At the simulation's resolution.
   private grid!: Grid;
   private near: GPUTexture[] = [];
@@ -111,7 +135,18 @@ export class Renderer {
   private perGrid: (GPUTexture | GPUBuffer)[] = [];
   private perSize: (GPUTexture | GPUBuffer)[] = [];
 
-  constructor(private readonly device: GPUDevice, format: GPUTextureFormat) {
+  static async create(device: GPUDevice, format: GPUTextureFormat, wood: Promise<Timber>): Promise<Renderer> {
+    const [timber, pipes, renderer] = await Promise.all([
+      wood,
+      renderPipelines(device, format),
+      Promise.resolve().then(() => new Renderer(device)),
+    ]);
+    renderer.timber = timber;
+    renderer.pipes = pipes;
+    return renderer;
+  }
+
+  private constructor(private readonly device: GPUDevice) {
     this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.toneBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.toneBuf, 0, new Float32Array([GLOW_SHARE[0], GLOW_SHARE[1], EXPOSURE, INSET]));
@@ -121,47 +156,6 @@ export class Renderer {
     this.view.set([...flameFront(), 0], 24);
     this.view.set([...tint(table), 0], 28);
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
-
-    const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
-    const light = module(cameraWgsl + noiseWgsl + lightWgsl + emitWgsl);
-    const pyramid = module(pyramidWgsl);
-    const frame = module(lightWgsl + frameWgsl);
-    const composite = module(cameraWgsl + lightWgsl + compositeWgsl);
-    const surfaces = module(cameraWgsl + noiseWgsl + sceneWgsl + surfacesWgsl);
-    this.timber = new Timber(device, surfaces, SURFACE_FORMATS);
-    const tone = module(toneWgsl);
-    const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipeline =>
-      device.createComputePipeline({ layout: 'auto', compute: { module: m, entryPoint } });
-    const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
-    this.pipes = {
-      emit: compute(light, 'emit'),
-      stops: compute(light, 'lay_stops'),
-      luminance: compute(pyramid, 'luminance'),
-      halve: compute(pyramid, 'halve'),
-      downsample: compute(pyramid, 'downsample'),
-      blur: compute(pyramid, 'blur'),
-      glow: compute(pyramid, 'glow'),
-      blend: compute(frame, 'blend'),
-      bedLight: compute(composite, 'bed_light'),
-      thermal: compute(light, 'thermal'),
-      carry: compute(light, 'carry_heat'),
-      composite: device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module: composite, entryPoint: 'full' },
-        fragment: { module: composite, entryPoint: 'composite', targets: [{ format: HDR }] },
-      }),
-      streak: device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module: composite, entryPoint: 'streak_vs' },
-        fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: HDR, blend: add }] },
-        primitive: { topology: 'triangle-strip' },
-      }),
-      tone: device.createRenderPipeline({
-        layout: 'auto',
-        vertex: { module: tone, entryPoint: 'full' },
-        fragment: { module: tone, entryPoint: 'tone', targets: [{ format }] },
-      }),
-    };
   }
 
   private blur(src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], pipe = this.pipes.blur): Blur {

@@ -13,6 +13,7 @@ import { cpu } from './profile';
 import { type RecordState, type Recording, Recorder } from './record';
 import { Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
+import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
 /** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
@@ -191,9 +192,6 @@ async function start(): Promise<void> {
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
   context.configure({ device, format, alphaMode: 'opaque' });
-  cpu?.open('pipelines/solver');
-  const kernels = new Kernels(device);
-  cpu?.close();
   const timing = timed ? new Timing(device, method) : undefined;
   const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
   const timeAlways = query.has('timing') || query.has('profile') || __DEV__;
@@ -254,12 +252,51 @@ async function start(): Promise<void> {
     const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
     return [Math.min(w, 7680), Math.min(h, 4320)];
   };
+
+  let lost = false;
+  device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
+  device.lost.then((info) => {
+    lost = true;
+    console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
+    rec?.change({ kind: 'error', message: `device lost: ${info.reason} ${info.message}` });
+    void rec?.close();
+    if (info.reason === 'destroyed' || query.has('still')) {
+      fail('The graphics device stopped.');
+      return;
+    }
+    // Start again one level lower, so a device that could not keep up gets a lighter
+    // load, a few times at most, and not again from the lowest level.
+    const losses = (load().losses ?? 0) + 1;
+    if (losses > MOST_RECOVERIES || level >= LEVELS.length - 1) {
+      save({ losses: 0, level: undefined });
+      fail('The graphics device stopped, and the fire could not start again.');
+      return;
+    }
+    // Without the count stored, every reload would look like the first.
+    if (!save({ level: Math.min(level + 1, LEVELS.length - 1), losses })) {
+      fail('The graphics device stopped, and the fire could not start again.');
+      return;
+    }
+    location.reload();
+  });
+
+  cpu?.open('pipelines/wood');
+  const wood = Timber.create(device);
+  cpu?.close();
+  cpu?.open('pipelines/solver');
+  const solve = Kernels.create(device);
+  cpu?.close();
+  cpu?.open('pipelines/render');
+  const render = Renderer.create(device, format, wood);
+  cpu?.close();
+  cpu?.open('pipelines/wait');
+  const [renderer, kernels] = await Promise.all([render, solve]);
+  cpu?.close();
+  if (lost) return;
+
   let [w, h] = size();
   canvas.width = w;
   canvas.height = h;
-  cpu?.open('pipelines/render');
-  const renderer = new Renderer(device, format);
-  cpu?.close();
   // With `profile`, the GPU work of a change (a new size, spread or grid) is timed too.
   if (staged) {
     const event = (name: string): GPUComputePassTimestampWrites | undefined => staged.pass(`event/${name}`);
@@ -280,31 +317,9 @@ async function start(): Promise<void> {
   device.pushErrorScope('validation');
   light();
   const refused = await device.popErrorScope();
+  if (lost) return;
   if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
 
-  let lost = false;
-  device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
-  device.lost.then((info) => {
-    lost = true;
-    console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
-    rec?.change({ kind: 'error', message: `device lost: ${info.reason} ${info.message}` });
-    void rec?.close();
-    if (info.reason === 'destroyed' || query.has('still')) return;
-    // Start again one level lower, so a device that could not keep up gets a lighter
-    // load, a few times at most, and not again from the lowest level.
-    const losses = (load().losses ?? 0) + 1;
-    if (losses > MOST_RECOVERIES || level >= LEVELS.length - 1) {
-      save({ losses: 0, level: undefined });
-      fail('The graphics device stopped, and the fire could not start again.');
-      return;
-    }
-    // Without the count stored, every reload would look like the first.
-    if (!save({ level: Math.min(level + 1, LEVELS.length - 1), losses })) {
-      fail('The graphics device stopped, and the fire could not start again.');
-      return;
-    }
-    location.reload();
-  });
   if ((stored.losses ?? 0) > 0) {
     window.setTimeout(() => {
       if (!lost) save({ losses: 0, level: undefined });
