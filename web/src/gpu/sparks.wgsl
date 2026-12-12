@@ -3,6 +3,8 @@
 // it goes out. One workgroup holds every slot, one spark per invocation. `X` holds the
 // sparks, `F` the front view they fly through.
 
+@group(0) @binding(3) var<storage, read_write> X: array<f32>;
+
 const MOST: u32 = 256u;
 const SLOT: u32 = 48u;
 const HEAD: u32 = 16u;
@@ -41,9 +43,9 @@ const FLUTTER: f32 = 9.0;
 const TAU_S: f32 = 6.2831853;
 
 // Totals and running sums written by `totals` in fire.wgsl.
-const FLOW_AT: u32 = 3u;
-const TOTAL_SHARE_AT: u32 = 8u;
-const TOTAL_EMBERS_AT: u32 = 9u;
+const FLOW_AT: u32 = 0u;
+const TOTAL_SHARE_AT: u32 = 1u;
+const TOTAL_EMBERS_AT: u32 = 2u;
 
 fn sx(s: u32, f: u32) -> u32 { return HEAD + s * SLOT + f; }
 
@@ -51,9 +53,8 @@ fn gas_at(p: vec2f) -> vec3f {
   // Heat, and the gas's own flow with the draft, at a point in meters.
   let c = vec2f(p.x / G.h + 0.5 * f32(G.nx), p.y / G.h);
   let heat = sample_c(G.heat, c);
-  let f = S.draft_f;
-  let u = sample_u(G.u, c) + mix(sample_u(G.du0, c), sample_u(G.du1, c), f);
-  let v = sample_v(G.v, c) + mix(sample_v(G.dv0, c), sample_v(G.dv1, c), f);
+  let u = sample_c(G.mu, c);
+  let v = sample_c(G.mv, c);
   return vec3f(heat, u, v);
 }
 
@@ -78,7 +79,7 @@ fn uniform_in(r: ptr<function, u32>, lo: f32, hi: f32) -> f32 {
 // sums, then a row within it.
 fn pick(r: ptr<function, u32>, embers: bool) -> vec2f {
   let nx = G.nx;
-  let cdf = G.colsum + 4u * nx;
+  let cdf = G.colsum + 2u * nx;
   let o = select(0u, 1u, embers);
   let total = F[G.scalars + select(TOTAL_SHARE_AT, TOTAL_EMBERS_AT, embers)];
   let want = uniform01(r) * total;
@@ -91,9 +92,9 @@ fn pick(r: ptr<function, u32>, embers: bool) -> vec2f {
   let i = lo;
   var left = want;
   if (i > 0u) { left -= F[cdf + 2u * (i - 1u) + o]; }
-  let field = select(G.rel, G.emb, embers);
+  let field = select(G.burn, G.emb, embers);
   var row = 0u;
-  for (var j = 0u; j < G.band; j++) {
+  for (var j = 0u; j < G.ny; j++) {
     let w = F[field + j * nx + i];
     if (w > 0.0) {
       row = j;
@@ -252,7 +253,7 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     let flow = F[G.scalars + FLOW_AT];
     born = 0u;
     popped = 0u;
-    if (amount > 0.0 && flow > 0.0) {
+    if (amount > 0.0 && flow > 0.0 && F[G.scalars + TOTAL_SHARE_AT] > 0.0) {
       born = poisson(&r, RATE * amount * amount * flow * DT);
       if (uniform01(&r) < POP_RATE * amount * flow * DT) {
         pop_at = pick(&r, false);
@@ -279,7 +280,7 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     var r = base ^ (n * 0x9E3779B9u + 0x7F4A7C15u);
     _ = pcg(&r);
     if (n < wanted) {
-      let at = pick(&r, uniform01(&r) < FROM_EMBERS);
+      let at = pick(&r, uniform01(&r) < FROM_EMBERS && F[G.scalars + TOTAL_EMBERS_AT] > 0.0);
       throw_spark(s, at, uniform_in(&r, THROW.x, THROW.y), 1.0, pcg(&r));
     } else {
       throw_spark(s, pop_at, uniform_in(&r, POP_THROW.x, POP_THROW.y), POP_SIZE, pcg(&r));

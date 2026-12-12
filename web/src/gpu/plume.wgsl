@@ -1,0 +1,253 @@
+// Cells store gas (excess K, fuel, soot, active front) at twice the flow
+// resolution in x and y. All distances and velocities are in meters and seconds.
+@group(0) @binding(3) var vel: texture_3d<f32>;
+@group(0) @binding(4) var gas: texture_3d<f32>;
+@group(0) @binding(5) var geo: texture_3d<f32>;
+@group(0) @binding(6) var extra: texture_3d<f32>;
+@group(0) @binding(7) var out_a: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(9) var lin: sampler;
+@group(0) @binding(10) var<storage, read_write> source: array<f32>;
+@group(0) @binding(11) var<storage, read_write> sums: array<f32>;
+@group(0) @binding(12) var<storage, read_write> p_in: array<f32>;
+@group(0) @binding(13) var<storage, read_write> p_out: array<f32>;
+@group(0) @binding(14) var<storage, read_write> rhs: array<f32>;
+
+fn span() -> vec3f { return vec3f(f32(G.nx) * G.h, VIEW_HEIGHT, SPAN_Z); }
+fn index3(q: vec3u, d: vec3u) -> u32 { return q.x + d.x * (q.y + d.y * q.z); }
+fn velocity(uv: vec3f) -> vec3f { return textureSampleLevel(vel, lin, uv, 0.0).xyz; }
+fn center(id: vec3u, dims: vec3u) -> vec3f { return (vec3f(id) + 0.5) / vec3f(dims); }
+
+fn noise3(k: vec2u, a: f32, b: f32, ti: i32, tf: f32) -> f32 {
+  let fa = floor(a);
+  let fb = floor(b);
+  let lo = noise_at(k, i32(fa), a - fa, i32(fb) + 7919 * ti, b - fb);
+  let hi = noise_at(k, i32(fa), a - fa, i32(fb) + 7919 * (ti + 1), b - fb);
+  return mix(lo, hi, fade(tf));
+}
+
+// Release at the 3D surface, shared across the wood by its openings and
+// normalized to the weather's fuel supply, in cubic meters per second.
+var<workgroup> share: array<f32, 128>;
+@compute @workgroup_size(16, 8)
+fn feed(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) li: u32,
+        @builtin(workgroup_id) wid: vec3u, @builtin(num_workgroups) nw: vec3u) {
+  let d = textureDimensions(geo);
+  let p = center(id, d) * span() + vec3f(-0.5 * span().x, 0.0, WALL);
+  let material = textureLoad(geo, id, 0);
+  let lit = smooth01((S.reach - abs(p.x)) / 0.08);
+  var amount = 0.0;
+  if (material.y * lit > 0.0) {
+    let x = p.x + 0.55 * p.y + S.wander + 0.045 * noise_t(key(5u), p.x / 0.3, S.vent_ti, S.vent_tf);
+    let patchy = noise3(key(0u), x / 0.12, p.z / 0.12, S.patch_ti, S.patch_tf);
+    let vent = noise3(key(1u), x / 0.055 + S.drift, p.z / 0.065, S.vent_ti, S.vent_tf);
+    let puff = noise3(key(2u), x / 0.035, p.z / 0.045, S.puff_ti, S.puff_tf);
+    let opening = 0.04 + 0.96 * smooth01((vent + 0.54 * puff + 0.38) / 0.54);
+    // A smouldering log can keep only its hottest pockets alight.
+    let venting = material.y * opening * exp(0.72 * patchy);
+    amount = lit * mix(venting * venting * venting, venting, smoothstep(4.0, 30.0, S.release));
+  }
+  source[index3(id, d)] = amount;
+  share[li] = amount;
+  workgroupBarrier();
+  for (var n = 64u; n > 0u; n >>= 1u) {
+    if (li < n) { share[li] += share[li + n]; }
+    workgroupBarrier();
+  }
+  if (li == 0u) { sums[1u + index3(wid, nw)] = share[0]; }
+}
+
+@compute @workgroup_size(128)
+fn supply(@builtin(local_invocation_index) li: u32) {
+  var sum = 0.0;
+  for (var n = li + 1u; n < arrayLength(&sums); n += 128u) { sum += sums[n]; }
+  share[li] = sum;
+  workgroupBarrier();
+  for (var n = 64u; n > 0u; n >>= 1u) {
+    if (li < n) { share[li] += share[li + n]; }
+    workgroupBarrier();
+  }
+  if (li == 0u) {
+    let dz = SPAN_Z / f32(S.slices);
+    sums[0] = S.release * S.vents * FUEL_DEPTH / (4.0 * dz * max(share[0], 1e-4));
+  }
+}
+
+fn trace(uv: vec3f, dt: f32) -> vec3f {
+  let t = dt / span();
+  let v0 = velocity(uv);
+  let vm = velocity(uv - 0.5 * t * v0);
+  return uv - t * vm;
+}
+
+@compute @workgroup_size(8, 8)
+fn predict(@builtin(global_invocation_id) id: vec3u) {
+  let uv = center(id, textureDimensions(gas));
+  let prev = trace(uv, DT);
+  let s = textureSampleLevel(gas, lin, prev, 0.0);
+  let air = clamp((1.0 - prev.z) * f32(S.slices) + 0.5, 0.0, 1.0);
+  textureStore(out_a, id, air * s);
+}
+
+@compute @workgroup_size(8, 8)
+fn burn(@builtin(global_invocation_id) id: vec3u) {
+  let d = textureDimensions(gas);
+  let uv = center(id, d);
+  let material = textureLoad(geo, id, 0);
+  if (material.x < 0.5) {
+    textureStore(out_a, id, vec4f(0.0));
+    return;
+  }
+  // Estimate transport loss by moving the prediction back. Bound the
+  // correction where a foot of the trace straddles a flame front.
+  let predicted = textureLoad(extra, id, 0).xyz;
+  let ahead = trace(uv, -DT);
+  let error = textureLoad(gas, id, 0).xyz - textureSampleLevel(extra, lin, ahead, 0.0).xyz;
+  let bound = min(0.25 * predicted, vec3f(85.0, 0.055, 0.025));
+  let c = vec3i(id);
+  let edge = vec3i(d) - 1;
+  let lateral = textureLoad(extra, max(c - X3, vec3i(0)), 0).xyz + textureLoad(extra, min(c + X3, edge), 0).xyz;
+  let vertical = textureLoad(extra, max(c - Y3, vec3i(0)), 0).xyz + textureLoad(extra, min(c + Y3, edge), 0).xyz;
+  // A fast trace covers several cells. Returning its full error leaves
+  // horizontal ripples in the wake of a thin rising tongue.
+  let speed = length(velocity(uv));
+  let correction = mix(0.38, 0.23, smoothstep(0.6, 2.1, speed));
+  let a = predicted + clamp(correction * error, -bound, bound) + 0.027 * (lateral + vertical - 4.0 * predicted);
+  var th = a.x;
+  var fu = a.y;
+  var soot = a.z;
+  let x = (uv.x - 0.5) * span().x;
+  let hot = 25.0 * material.z * smooth01((S.reach - abs(x)) / 0.08);
+  let release = source[index3(id, d)] * sums[0];
+  let fresh = release * DT / (1.0 + release * DT);
+  fu += fresh * (1.0 - fu);
+  soot *= 1.0 - fresh;
+  th += fresh * max(700.0 - th, 0.0);
+  th += hot * DT * max(700.0 - th, 0.0);
+  let rate = 5.9 * (1.0 - 0.58 * fu) * DT * smoothstep(530.0, 820.0, AMBIENT + th);
+  let burned = fu * rate / (1.0 + rate);
+  fu -= burned;
+  let near = min(th / 1390.0, 1.0);
+  let heat = 4000.0 * burned * (1.0 - near * near * near);
+  th += heat;
+  let temp = AMBIENT + th;
+  let formed = fu * 3.0 * DT * smoothstep(1100.0, 1500.0, temp);
+  fu -= formed;
+  soot += formed;
+  soot -= soot * 6.0 * DT * (1.0 - fu) * smoothstep(1100.0, 1450.0, temp);
+  let glow = (temp * 0.001) * (temp * 0.001);
+  th -= 1500.0 * DT * soot * (glow * glow - 0.0081);
+  let keep = 1.0 - min((1.19 * speed + 0.20) * DT, 0.5);
+  let result = clamp(mix(0.945, 1.0, material.w) * keep * vec3f(th, fu, soot), vec3f(0.0), vec3f(1390.0, 1.0, 1.0));
+  textureStore(out_a, id, vec4f(result, burned / DT * min(release / 30.0, 1.0)));
+}
+
+const X3 = vec3i(1, 0, 0);
+const Y3 = vec3i(0, 1, 0);
+const Z3 = vec3i(0, 0, 1);
+
+fn strength(q: vec3i) -> f32 { return textureLoad(extra, clamp(q, vec3i(0), vec3i(textureDimensions(extra)) - 1), 0).w; }
+fn psi(i: u32, j: u32) -> f32 {
+  if (i > G.nx || j >= G.eddy_top) { return 0.0; }
+  return F[G.psi + j * (G.nx + 1u) + i];
+}
+
+// The wider flow grid carries momentum, buoyancy and expansion. Its z
+// spacing is shared with the gas, and enters the pressure stencil separately.
+@compute @workgroup_size(8, 8)
+fn transport(@builtin(global_invocation_id) id: vec3u) {
+  let d = textureDimensions(vel);
+  let uv = center(id, d);
+  let h = span() / vec3f(d);
+  let c = vec3i(id);
+  let p = trace(uv, DT);
+  var v = velocity(p);
+  let mat = textureSampleLevel(geo, lin, uv, 0.0);
+  let air = mat.x * (0.8 + 0.2 * mat.w);
+  let s = textureSampleLevel(gas, lin, uv, 0.0);
+  let hot = s.x / (s.x + 190.0);
+  let omega = textureLoad(extra, c, 0).xyz;
+  let grad = vec3f(strength(c + X3) - strength(c - X3), strength(c + Y3) - strength(c - Y3), strength(c + Z3) - strength(c - Z3)) / h;
+  let vort = cross(grad / (length(grad) + 1e-5), omega);
+  // Confine the edges of a roll without amplifying unresolved shear.
+  v += DT * 19.0 * h.x * hot * vort / (1.0 + 0.006 * length(omega));
+  let xy = id.xy * 4u + vec2u((3u * id.z) % 17u, 0u);
+  let wind = mix(S.wind0, S.wind1, uv.y);
+  // Air on either side of a rising plume is drawn inward. Sample across a
+  // few flow cells, so a hot filament pulls fresh air into the larger fold.
+  let side = vec3f(2.0 / f32(d.x), 0.0, 0.0);
+  let pull = textureSampleLevel(gas, lin, uv + side, 0.0).x - textureSampleLevel(gas, lin, uv - side, 0.0).x;
+  v.x += DT * 0.0045 * pull;
+  let gust = F[G.gust + id.x * 4u + 2u];
+  let draw = 1.0 - S.chimney;
+  let to_center = clamp((0.5 - uv.x) * span().x, -0.5, 0.5);
+  v.x += DT * (1.65 * wind + 3.0 * draw * uv.y * to_center);
+  v.y += DT * (9.81 * s.x / (570.0 + 0.49 * s.x) + 0.23 + 0.8 * draw);
+  v.z -= DT * gust * (0.115 + draw * 0.11) * (1.0 - uv.y);
+  v += 3.65 * DT / h.x * vec3f(psi(xy.x + 2u, xy.y + 4u) - psi(xy.x + 2u, xy.y),
+    psi(xy.x, xy.y + 2u) - psi(xy.x + 4u, xy.y + 2u), 0.0);
+  v /= 1.0 + DT * (0.75 + 0.91 * length(v));
+  if (id.z == 0u) { v.z = max(0.0, v.z); }
+  if (id.z + 1u == d.z) { v.z = -gust * (0.085 + 0.11 * draw) * (1.0 - uv.y); }
+  if (id.x == 0u || id.x + 1u == d.x) { v.x = 0.0; }
+  let expansion = air * h.x * (2.85 * s.w + 2.1 * s.y * hot);
+  textureStore(out_a, id, vec4f(air * v, expansion));
+}
+
+fn at(q: vec3i) -> vec3f {
+  return textureLoad(vel, clamp(q, vec3i(0), vec3i(textureDimensions(vel)) - 1), 0).xyz;
+}
+
+@compute @workgroup_size(8, 8)
+fn divergence(@builtin(global_invocation_id) id: vec3u) {
+  let d = textureDimensions(vel);
+  let h = span() / vec3f(d);
+  let c = vec3i(id);
+  let dx = 0.5 * (at(c + X3) - at(c - X3));
+  let dy = 0.5 * (at(c + Y3) - at(c - Y3));
+  let dz = 0.5 * h.x / h.z * (at(c + Z3) - at(c - Z3));
+  let w = vec3f(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / h.x;
+  textureStore(out_a, id, vec4f(w, length(w)));
+  rhs[index3(id, d)] = textureLoad(vel, c, 0).w - (dx.x + dy.y + dz.z);
+}
+
+fn pressure(c: vec3i, d: vec3u) -> f32 {
+  return p_in[index3(vec3u(clamp(c, vec3i(0), vec3i(d) - 1)), d)];
+}
+
+@compute @workgroup_size(8, 8)
+fn relax(@builtin(global_invocation_id) id: vec3u) {
+  let d = vec3u(G.nx / 4u, G.ny / 4u, S.slices);
+  let h = span() / vec3f(d);
+  let wz = h.x * h.x / (h.z * h.z);
+  let c = vec3i(id);
+  let k = index3(id, d);
+  let xy = pressure(c - X3, d) + pressure(c + X3, d) + pressure(c - Y3, d) + pressure(c + Y3, d);
+  let z = pressure(c - Z3, d) + pressure(c + Z3, d);
+  let p = (rhs[k] + xy + wz * z) / (4.003 + 2.0 * wz);
+  p_out[k] = mix(p_in[k], p, 0.87);
+}
+
+@compute @workgroup_size(8, 8)
+fn project(@builtin(global_invocation_id) id: vec3u) {
+  let d = textureDimensions(vel);
+  let h = span() / vec3f(d);
+  let c = vec3i(id);
+  let grad = 0.5 * vec3f(pressure(c + X3, d) - pressure(c - X3, d), pressure(c + Y3, d) - pressure(c - Y3, d),
+    h.x / h.z * (pressure(c + Z3, d) - pressure(c - Z3, d)));
+  let open = textureSampleLevel(geo, lin, center(id, d), 0.0).x;
+  let v = textureLoad(vel, c, 0).xyz - grad;
+  textureStore(out_a, id, vec4f(clamp(v * open, vec3f(-1.8, -1.6, -0.75), vec3f(1.8, 3.5, 0.75)), 0.0));
+}
+
+@compute @workgroup_size(8, 8)
+fn adopt(@builtin(global_invocation_id) id: vec3u) {
+  let d = textureDimensions(out_a);
+  let prev = textureDimensions(gas);
+  var uv = center(id, d);
+  let ratio = f32(d.x * prev.y) / f32(d.y * prev.x);
+  uv.x = 0.5 + (uv.x - 0.5) * ratio;
+  // A new cell can fall inside wood even when its old neighbors held gas.
+  let open = textureSampleLevel(geo, lin, center(id, d), 0.0).x;
+  let present = select(0.0, open, abs(uv.x - 0.5) < 0.5);
+  textureStore(out_a, id, present * textureSampleLevel(gas, lin, uv, 0.0));
+}

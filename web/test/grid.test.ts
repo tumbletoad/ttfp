@@ -5,13 +5,25 @@ import { Grid } from '../src/grid';
 
 const MIB = 1024 * 1024;
 
-test('a wide window on a device that binds 128 MiB gets a grid that fits it', () => {
-  const asked = gridFor(1200, 300, 384);
-  assert.ok(Grid.bytes(...asked, 1, true) > 128 * MIB, 'the case needs a grid larger than the limit');
-  const fits = gridWithin(1200, 300, 384, 128 * MIB);
+test('a wide window on a device that binds 20 MiB gets a grid that fits it', () => {
+  const asked = gridFor(1440, 300, 384);
+  assert.ok(Grid.bytes(...asked) > 20 * MIB, 'the case needs a grid larger than the limit');
+  const fits = gridWithin(1440, 300, 384, 20 * MIB);
   assert.ok(fits, 'no grid fits');
-  assert.ok(Grid.bytes(...fits, 1, true) <= 128 * MIB);
+  assert.ok(Grid.bytes(...fits) <= 20 * MIB);
   assert.ok(fits[1] < asked[1] && fits[1] >= 256, `${fits[1]} rows`);
+});
+
+test('the 3D textures fit the default maximum width on a panoramic display', () => {
+  const fits = gridWithin(6000, 500, 384, 1024 * MIB);
+  assert.ok(fits && fits[0] / 2 <= 2048);
+});
+
+test('the device limit applies to gas textures in both directions', () => {
+  const fits = gridWithin(1440, 900, 384, 1024 * MIB, 256);
+  assert.ok(fits && fits[0] / 2 <= 256 && fits[1] < 384);
+  assert.deepEqual(gridWithin(200, 1000, 384, 1024 * MIB, 128), gridFor(200, 1000, 256));
+  assert.equal(gridWithin(1440, 900, 384, 1024 * MIB, 100), undefined);
 });
 
 test('a device with room keeps the rows asked for', () => {

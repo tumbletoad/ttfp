@@ -4,7 +4,7 @@
 // each pass: by timestamps written between them where the browser allows it, else by
 // giving each stage a pass of its own.
 
-export const LABELS = ['sources', 'sides', 'front', 'sparks', 'light', 'frame', 'composite', 'bloom', 'tone'] as const;
+export const LABELS = ['sources', 'front', 'sparks', 'light', 'frame', 'composite', 'bloom', 'tone'] as const;
 export type Label = (typeof LABELS)[number];
 
 /** How `profile` times the stages inside a pass: timestamps between them, or a pass each. */
@@ -177,7 +177,7 @@ export class Timing {
 
   /** `method` times the stages inside the passes too, with queries and readbacks to match. */
   constructor(device: GPUDevice, readonly method?: Method) {
-    // Up to 3 steps of about 35 stages, a frame's 8 and a few passes for changes, 2 queries each.
+    // Allow for three solver steps, a draw and any layout changes, two queries per span.
     this.count = method ? 1024 : 64;
     const ring = method ? 8 : 4;
     this.set = device.createQuerySet({ type: 'timestamp', count: this.count });

@@ -121,7 +121,7 @@ export const QUALITY_LEVEL = { high: 0, medium: 2, low: 4 };
  * measured it, so the page's own callbacks never set the cadence it is judged by. Every
  * setting that defines the work is read from the record at every state of the span and
  * compared with what was asked; a pinned quality must hold its level throughout. The rest
- * of the work (grid, slices, canvas, volume, knobs, steps) is in `app.work.signature`.
+ * of the work (grid, slices, canvas, volume, flow, knobs, steps) is in `app.work.signature`.
  * Returns {app, gpuMs, solver, volume, viewport, canvas, span: {from, to}, times, problems}.
  */
 export function webApp(rec, timeOrigin, asked) {
@@ -200,10 +200,12 @@ export function webApp(rec, timeOrigin, asked) {
           viewport: seen('viewport'),
           ...(pinned !== undefined && { level: seen('level'), scale: seen('scale'), canvas: seen('canvas'), grid: seen('grid'), slices: seen('slices') }),
           ...(rec.start.volume !== undefined && { volume: seen('volume') }),
+          ...(rec.start.flow !== undefined && { flow: seen('flow') }),
           seed: fire.seed ?? null, ...(fire.params ?? {}), substeps: fire.substeps ?? null,
           stepsPerS: round(drawn.reduce((a, f) => a + f.steps, 0) / rec.seconds, 1),
         },
         ...(rec.start.volume !== undefined && { volume: [rec.start.volume, rec.end.volume] }),
+        ...(rec.start.flow !== undefined && { flow: [rec.start.flow, rec.end.flow] }),
         ...(rec.events.some((e) => e.kind === 'rebuild') && { rebuilds: rec.events.filter((e) => e.kind === 'rebuild').length }),
       },
     },

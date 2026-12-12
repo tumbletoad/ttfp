@@ -351,6 +351,16 @@ test('a web record from another solver than the one asked is a problem', () => {
   assert.deepEqual(r.volume, [288, 128, 64]);
 });
 
+test('the web benchmark keeps the gas and flow grids distinct', () => {
+  const start = { ...STATE, solver: '3d', volume: [416, 192, 12], flow: [208, 96, 12], slices: 12 };
+  const rec = pageRecord({ start, fire: { ...FIRE, substeps: 1 } });
+  const { app, problems } = webApp(rec, 0, { ...ASKED, solver: '3d' });
+  assert.deepEqual(problems, []);
+  assert.deepEqual(app.work.signature.volume, [[416, 192, 12]]);
+  assert.deepEqual(app.work.signature.flow, [[208, 96, 12]]);
+  assert.deepEqual(app.work.flow, [start.flow, start.flow]);
+});
+
 test('a web page resized during the span is a problem, though it started and ended at the size', () => {
   const resized = { t: 500, frame: 37, kind: 'state', ...STATE, viewport: [1000, 600] };
   const back = { t: 900, frame: 67, kind: 'state', ...STATE };

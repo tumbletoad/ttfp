@@ -9,7 +9,7 @@ Object.assign(globalThis, { location: { href: 'http://localhost/?seed=1' }, cros
 
 const state: RecordState = {
   fps: '60', quality: 'auto', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
-  grid: [832, 384], slices: 7, visibility: 'visible', meter: false, timed: true,
+  solver: '3d', grid: [832, 384], slices: 12, volume: [416, 192, 12], flow: [208, 96, 12], visibility: 'visible', meter: false, timed: true,
 };
 
 /** A page whose timing hands each frame's GPU time back as the real one does, a few frames late. */
@@ -23,7 +23,7 @@ function page(
     timing,
     page: {
       state: () => ({ ...now }),
-      fire: () => ({ seed: 1, key: [1, 0], params: { intensity: 0.6, spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5 }, substeps: 2, age: 0 }),
+      fire: () => ({ seed: 1, key: [1, 0], params: { intensity: 0.6, spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5 }, substeps: 1, age: 0 }),
       timing: timing as unknown as Timing,
       cpu,
       adapter: {},
@@ -81,9 +81,9 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
   const rec = new Recorder(p, 1, (r) => (result = r));
   // Three steps a frame: the pressure stage runs three times, tone once.
   const stretches = [
-    { name: 'front/1/pressure', whole: false },
-    { name: 'front/1/pressure', whole: false },
-    { name: 'front/1/pressure', whole: false },
+    { name: 'front/pressure', whole: false },
+    { name: 'front/pressure', whole: false },
+    { name: 'front/pressure', whole: false },
     { name: 'tone', whole: true },
   ];
   for (let k = 0; rec.open; k++) {
@@ -106,20 +106,20 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
   assert.equal(r.frames[3].gpuMs, null);
   assert.ok(r.frames.filter((f) => f.gpuMs !== null).every((f) => f.gpuMs === 12 && f.gpuSumMs === 13));
   const by = Object.fromEntries(r.gpu.stages.map((s) => [s.name, s]));
-  assert.deepEqual(Object.keys(by), ['front/1/pressure', 'tone']);
-  assert.deepEqual(by['front/1/pressure'].frames, { complete: n - 2, partial: 1, skipped: 1 });
-  assert.equal(by['front/1/pressure'].runs, 3 * (n - 2));
-  assert.equal(by['front/1/pressure'].method, 'split');
+  assert.deepEqual(Object.keys(by), ['front/pressure', 'tone']);
+  assert.deepEqual(by['front/pressure'].frames, { complete: n - 2, partial: 1, skipped: 1 });
+  assert.equal(by['front/pressure'].runs, 3 * (n - 2));
+  assert.equal(by['front/pressure'].method, 'split');
   assert.deepEqual(by.tone.frames, { complete: n - 1, partial: 0, skipped: 1 });
   assert.equal(by.tone.method, 'pass');
   // The partial frame is out of the means and the step groups.
-  assert.deepEqual(r.gpu.passes, { 'front/1/pressure': 12, tone: 1 });
-  assert.deepEqual(r.gpu.own, { 'front/1/pressure': 11, tone: 1 });
-  assert.deepEqual(by['front/1/pressure'].own.maxMs, 4);
+  assert.deepEqual(r.gpu.passes, { 'front/pressure': 12, tone: 1 });
+  assert.deepEqual(r.gpu.own, { 'front/pressure': 11, tone: 1 });
+  assert.deepEqual(by['front/pressure'].own.maxMs, 4);
   assert.equal(by.tone.own.maxMs, 1, 'own times come from whole frames only');
   assert.equal(by.tone.maxMs, 1);
   assert.deepEqual(r.gpu.bySteps, [
-    { steps: 3, frames: n - 2, ms: { 'front/1/pressure': 12 * (n - 2), tone: n - 2 }, own: { 'front/1/pressure': 11 * (n - 2), tone: n - 2 }, sumMs: 13 * (n - 2), unionMs: 12 * (n - 2) },
+    { steps: 3, frames: n - 2, ms: { 'front/pressure': 12 * (n - 2), tone: n - 2 }, own: { 'front/pressure': 11 * (n - 2), tone: n - 2 }, sumMs: 13 * (n - 2), unionMs: 12 * (n - 2) },
   ]);
 });
 

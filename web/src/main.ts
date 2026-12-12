@@ -5,7 +5,7 @@
 import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire } from './fire';
 import { Governor } from './govern';
-import { Kernels } from './grid';
+import { Kernels } from './volume';
 import { type Params, defaults, intensityLabel } from './life';
 import { Meter, drawGear } from './meter';
 import { Cap, Refresh } from './pace';
@@ -13,7 +13,6 @@ import { cpu } from './profile';
 import { type RecordState, type Recording, Recorder } from './record';
 import { Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
-import { sootTable } from './spectrum';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
 /** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
@@ -259,9 +258,9 @@ async function start(): Promise<void> {
   canvas.width = w;
   canvas.height = h;
   cpu?.open('pipelines/render');
-  const renderer = new Renderer(device, format, (s) => fire.sceneBuffer(s));
+  const renderer = new Renderer(device, format);
   cpu?.close();
-  // With `profile`, the GPU work of a change (a new size, spread, grid or chimney) is timed too.
+  // With `profile`, the GPU work of a change (a new size, spread or grid) is timed too.
   if (staged) {
     const event = (name: string): GPUComputePassTimestampWrites | undefined => staged.pass(`event/${name}`);
     kernels.timeEvent = event;
@@ -273,13 +272,7 @@ async function start(): Promise<void> {
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
-    fire = new Fire(kernels, seed, w, h, rowsNow(), params);
-    fire.onScene = (scene, fade) => renderer.setScene(scene, fade);
-    fire.onGrid = (grid) => renderer.setGrid(grid);
-    fire.onStep = (encoder) => renderer.step(encoder, passes, fire.reach());
-    renderer.setGrid(fire.front);
-    renderer.setScene(fire.scene, false);
-    renderer.bindSparks(fire.sparkBuffer);
+    fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params);
     cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
@@ -588,7 +581,7 @@ async function start(): Promise<void> {
       }
     }
     cpu?.open('advance');
-    const steps = running ? fire.advance(dt, params, passes, MOST_STEPS) : 0;
+    const steps = running ? fire.advance(dt, params, MOST_STEPS) : 0;
     cpu?.close();
     cpu?.open('draw');
     draw(undefined, i);
@@ -625,8 +618,6 @@ async function start(): Promise<void> {
 
   /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
   const draw = (target?: GPUTextureView, tag = -1): void => {
-    // At a display as fast as the solver each frame shows its own step. Faster displays
-    // blend toward the next.
     cpu?.open('draw/view');
     renderer.update(fire.alpha, fire.fading, fire.reach());
     if (fire.fading === undefined) renderer.faded();
@@ -654,7 +645,7 @@ async function start(): Promise<void> {
     const dpr = window.devicePixelRatio || 1;
     return {
       fps, quality, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)], dpr,
-      grid: [fire.front.nx, fire.front.ny], slices: fire.slices, visibility: document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
+      ...fire.volume.size, visibility: document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
     };
   };
   const recorded = {
@@ -663,7 +654,7 @@ async function start(): Promise<void> {
       seed: seedNumber,
       key: [seed[0], seed[1]] as [number, number],
       params: { intensity: params.intensity, spread: params.spread, draft: params.draft, chimney: params.chimney, sparks: params.sparks },
-      substeps: fire.front.substeps,
+      substeps: 1,
       age: fire.age,
     }),
     timing,
@@ -678,7 +669,8 @@ async function start(): Promise<void> {
     ready: true,
     adapter: recorded.adapter,
     get size() {
-      return { w, h, grid: [fire.front.nx, fire.front.ny], slices: fire.slices, level, diffuse: fire.front.diffusePasses, bytes: fire.front.bytes + fire.sides.bytes };
+      const size = fire.volume.size;
+      return { w, h, ...size, gas: size.volume, level, bytes: fire.volume.bytes };
     },
     /** Solver steps the fire has taken. */
     get steps(): number {
@@ -714,13 +706,13 @@ async function start(): Promise<void> {
     async batched(steps: number, per: number): Promise<void> {
       const end = fire.steps + steps;
       while (fire.steps < end) {
-        fire.advance(Math.min(per, end - fire.steps) / 60, params, passes, per);
+        fire.advance(Math.min(per, end - fire.steps) / 60, params, per);
         await device.queue.onSubmittedWorkDone();
       }
     },
-    /** The front view's whole buffer and where each field lies, for measuring the fire. */
+    /** The projected field buffer and where each field lies, for measuring the fire. */
     async readFront(): Promise<{ f: Float32Array; at: Record<string, number>; nx: number; ny: number; h: number }> {
-      const g = fire.front;
+      const g = fire.volume.grid;
       const buf = device.createBuffer({ size: g.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       const encoder = device.createCommandEncoder();
       encoder.copyBufferToBuffer(g.buffer, 0, buf, 0, g.bytes);
@@ -747,7 +739,7 @@ async function start(): Promise<void> {
           let top = 0;
           for (let j = ny - 1; j >= 0; j--) {
             const k = j * nx + i;
-            const light = flameLight(f[at.heat + k], f[at.soot + k]);
+            const light = 4 * f[at.light + k];
             if (light >= 0.05) {
               top = Math.max((j + 0.5) * cell - BED_TOP, 0);
               break;
@@ -766,12 +758,11 @@ async function start(): Promise<void> {
     },
     /** The flames' light, as the dump measures it, in rows `j0` to `j1` of the columns in sight. */
     async lightRows(j0: number, j1: number): Promise<{ light: Float32Array; cols: number; rows: number; cell: number; bedSurface: number }> {
-      const g = fire.front;
+      const g = fire.volume.grid;
       const n = (j1 - j0) * g.nx;
-      const buf = device.createBuffer({ size: 8 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+      const buf = device.createBuffer({ size: 4 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(g.buffer, 4 * (g.at.heat + j0 * g.nx), buf, 0, 4 * n);
-      encoder.copyBufferToBuffer(g.buffer, 4 * (g.at.soot + j0 * g.nx), buf, 4 * n, 4 * n);
+      encoder.copyBufferToBuffer(g.buffer, 4 * (g.at.light + j0 * g.nx), buf, 0, 4 * n);
       device.queue.submit([encoder.finish()]);
       await buf.mapAsync(GPUMapMode.READ);
       const f = new Float32Array(buf.getMappedRange().slice(0));
@@ -785,19 +776,19 @@ async function start(): Promise<void> {
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const k = r * g.nx + i0 + c;
-          light[r * cols + c] = flameLight(f[k], f[n + k]);
+          light[r * cols + c] = 4 * f[k];
         }
       }
       return { light, cols, rows, cell: g.h, bedSurface: BED_SURFACE };
     },
     grid(rows: number): void {
-      fire.resize(w, h, rows);
+      apply(w, h, rows);
     },
     /** Steps the fire `seconds` without the clock, waiting on the GPU now and then. */
     async run(seconds: number): Promise<void> {
       const n = Math.round(seconds * 60);
       for (let i = 0; i < n; i++) {
-        fire.advance(1 / 60, params, passes, 1);
+        fire.advance(1 / 60, params, 1);
         if (i % 30 === 29) await device.queue.onSubmittedWorkDone();
       }
       await device.queue.onSubmittedWorkDone();
@@ -864,7 +855,7 @@ async function start(): Promise<void> {
           intervals.push(now - prev);
           prev = now;
           const c0 = performance.now();
-          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, passes, MOST_STEPS);
+          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, MOST_STEPS);
           last = now;
           draw();
           cpu.push(performance.now() - c0);
@@ -893,19 +884,6 @@ async function start(): Promise<void> {
     },
   };
   (window as unknown as { ttfp: typeof hooks }).ttfp = hooks;
-}
-
-let lumTable: Float32Array | undefined;
-
-/** The flame's light after the dump's exposure: 1 shows as display white. */
-function flameLight(heat: number, soot: number): number {
-  lumTable ??= sootTable();
-  const t = lumTable;
-  const x = Math.min(Math.max(((300 + heat) * 2047) / 2600, 0), 2046);
-  const i = Math.floor(x);
-  const a = 0.2126 * t[4 * i] + 0.7152 * t[4 * i + 1] + 0.0722 * t[4 * i + 2];
-  const b = 0.2126 * t[4 * i + 4] + 0.7152 * t[4 * i + 5] + 0.0722 * t[4 * i + 6];
-  return 4 * (1 - Math.exp(-20 * soot)) * (a + (b - a) * (x - i));
 }
 
 declare const __DEV__: boolean;

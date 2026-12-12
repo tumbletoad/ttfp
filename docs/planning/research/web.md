@@ -1,5 +1,7 @@
 # The web version
 
+This report covers the original 2D solver. See the [web README](../../../web/README.md) for the current 3D fire.
+
 Research for step 5a. It records how the browser fireplace is built, where it departs from the terminal's fire and why, what it costs, how it was checked, and what is open. The terminal's fire in `src/fire/` is the starting point for the model. The web version is its own reading of `VISION.md` on its own stack.
 
 **[measured]** means run on the final build of the pull request, in headless Chrome 158 on an RTX 3090 (driver 610.88) under Windows 11, at a device pixel ratio of 1. A number marked "earlier build" ran on the second round's build, before the intensity in percent, the trace in parts and the pile in three dimensions. **[read]** links a source. **[derived]** is arithmetic on measured numbers. **[guess]** is a judgment not yet measured.

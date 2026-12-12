@@ -1,58 +1,34 @@
-// The bindings every compute kernel takes: the grid it steps, the step's inputs, and
-// an optional second grid and buffer for kernels that join two of them.
-
 struct Grid {
-  nx: u32, ny: u32, batch: u32, flags: u32,
-  h: f32, leak: f32, entrainment: f32, expansion: f32,
-  cells: u32, uf: u32, vf: u32, pf: u32,
-  heat: u32, fuel: u32, soot: u32, thin: u32,
-  burn: u32, rel: u32, emb: u32, air: u32,
-  puff: u32, swell: u32, s0: u32, s1: u32,
-  s2: u32, s3: u32, u: u32, v: u32,
-  mu: u32, mv: u32, su: u32, sv: u32,
-  open_u: u32, open_v: u32, du0: u32, dv0: u32,
-  du1: u32, dv1: u32, psi: u32, scalars: u32,
-  diff_rate: f32, eddy_top: u32, src_gas: u32, src_heat: u32,
-  was_gas: u32, was_heat: u32, solid: u32, laying: u32,
-  colsum: u32, stats: u32, band: u32, visc_rate: f32,
-  dt: f32, gust: u32, _g0: u32, _g1: u32,
+  nx: u32, ny: u32, h: f32, eddy_top: u32,
+  heat: u32, burn: u32, light: u32, emb: u32,
+  air: u32, mu: u32, mv: u32, psi: u32,
+  scalars: u32, colsum: u32, gust: u32,
 }
 
-// What changes from one step to the next. The sides take a still copy.
 struct Step {
-  wind0: f32, wind1: f32, draft_f: f32, eddy_amp: f32,
+  wind0: f32, wind1: f32, chimney: f32, eddy_amp: f32,
   eddy_left: f32, eddy_step: f32, eddy_ti: i32, eddy_tf: f32,
-  eddy_reach: f32, release: f32, flaming: f32, reach: f32,
-  handover: f32, drift: f32, vents: f32, quench: f32,
+  eddy_reach: f32, release: f32, reach: f32, drift: f32,
+  vents: f32, slices: u32, sparks: f32, _pad: u32,
   patch_ti: i32, patch_tf: f32, vent_ti: i32, vent_tf: f32,
-  puff_ti: i32, puff_tf: f32, sparks: f32, step: u32,
-  slices: u32, first: i32, frame_half: f32, seed: u32,
-  gust0_i: i32, gust0_f: f32, gust1_i: i32, gust1_f: f32,
-  gust2_i: i32, gust2_f: f32, wander: f32, gust_amp: f32,
-  keys: array<vec4u, 4>,
-}
-
-struct Level {
-  nx: u32, ny: u32, stride: u32, pc: u32,
-  w: u32, e: u32, s: u32, n: u32,
-  diag: u32, inv: u32, q: u32, b: u32,
-  scr: u32, r: u32, leak: f32, coarse: u32,
-  cnx: u32, cny: u32, cstride: u32, cpc: u32,
-  cq: u32, cb: u32, cw: u32, ce: u32,
-  cs: u32, cn: u32, u: u32, v: u32,
-  swell: u32, open_u: u32, open_v: u32, sweeps: u32,
+  puff_ti: i32, puff_tf: f32, gust0_i: i32, gust0_f: f32,
+  gust1_i: i32, gust1_f: f32, gust2_i: i32, gust2_f: f32,
+  wander: f32, gust_amp: f32, _pad1: vec2u,
+  keys: array<vec4u, 3>,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;
 @group(0) @binding(1) var<storage, read_write> F: array<f32>;
 @group(0) @binding(2) var<uniform> S: Step;
-@group(2) @binding(0) var<uniform> G2: Grid;
-@group(2) @binding(1) var<storage, read_write> F2: array<f32>;
-@group(2) @binding(2) var<storage, read_write> X: array<f32>;
 
 const DT: f32 = 1.0 / 60.0;
 const AMBIENT: f32 = 300.0;
 
+// The same seed pairs drive the vents, eddies and gusts at both resolutions.
+fn key(n: u32) -> vec2u {
+  let v = S.keys[n / 2u];
+  return select(v.xy, v.zw, n % 2u != 0u);
+}
 
 // Bilinear lookup of a field of `w` by `h` points at (gx, gy) in point units, as
 // `Taps` in sim.rs: beyond the sides and the top every field is 0, below the floor it
@@ -85,7 +61,4 @@ fn taps(base: u32, gx: f32, gy: f32, w: u32, h: u32) -> f32 {
     + wx0 * wy1 * F[base + r1 + c0] + wx1 * wy1 * F[base + r1 + c1];
 }
 
-fn sample_u(base: u32, p: vec2f) -> f32 { return taps(base, p.x, p.y - 0.5, G.nx + 1u, G.ny); }
-fn sample_v(base: u32, p: vec2f) -> f32 { return taps(base, p.x - 0.5, p.y, G.nx, G.ny + 1u); }
 fn sample_c(base: u32, p: vec2f) -> f32 { return taps(base, p.x - 0.5, p.y - 0.5, G.nx, G.ny); }
-
