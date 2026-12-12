@@ -34,7 +34,7 @@ const SPARK_LIGHT = 4;
 const SPARK_PITCH = 0.01;
 const AFTERGLOW = 0.006;
 const TRAIL = 2;
-const VIEW_FLOATS = 36;
+const VIEW_FLOATS = 32;
 
 const HDR: GPUTextureFormat = 'rgba16float';
 const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
@@ -476,16 +476,14 @@ export class Renderer {
     u[8] = g.at.mu;
     v[9] = reach;
     u[10] = g.at.mv;
-    u[12] = g.at.gust;
     v[11] = 1 - Math.exp(-DT / SURFACE_TAU);
+    u[12] = g.at.gust;
     u[13] = g.at.heat;
-    u[14] = g.at.soot;
+    v[14] = DT;
     u[15] = g.at.light;
     u[16] = g.at.burn;
     u[17] = g.at.air;
     u[18] = g.at.emb;
-    u[32] = g.at.fuel;
-    v[33] = DT;
     const near = this.lights[0];
     v[19] = g.h * 2 ** near.level;
     v[20] = 1 / near.size[0];

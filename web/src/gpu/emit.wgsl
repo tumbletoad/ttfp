@@ -53,8 +53,6 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
   var rad = vec4f(0.0);
   var near = vec4f(0.0);
   var heat = 0.0;
-  var soot = 0.0;
-  var fuel = 0.0;
   var burned = 0.0;
   var flow = vec2f(0.0);
   var weight = 0.0;
@@ -68,8 +66,6 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
     let inside = clamp((1.0 - q.y) * f32(textureDimensions(gas3).y) + 0.5, 0.0, 1.0);
     let s = textureSampleLevel(gas3, lin, q, 0.0) * inside;
     heat = max(heat, s.x);
-    soot = max(soot, s.z);
-    fuel = max(fuel, s.y);
     burned += thickness * s.w;
     if ((layer & 1) == 1) {
       let w = thickness * (15.0 + s.x * s.x * 0.001);
@@ -89,9 +85,7 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
   }
   flow /= max(weight, 1.0);
   F[V.heat + k] = heat;
-  F[V.soot + k] = soot;
   F[V.burn + k] = burned;
-  F[V.fuel + k] = fuel;
   F[V.light + k] = dot(rad.rgb, LUMA);
   F[V.mu + k] = flow.x;
   F[V.mv + k] = flow.y;

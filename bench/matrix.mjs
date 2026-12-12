@@ -1,7 +1,7 @@
 // Runs a list of cells N times each, alternating them so drift favors none, and writes every
 // record under local/bench/<timestamp>-<machine>[-<name>]/, beside the config. Each run takes
 // the slot itself, so other lanes get their turn between runs.
-//   node bench/matrix.mjs --cell "terminal low" --cell "web2d max --quality high" [--runs 5]
+//   node bench/matrix.mjs --cell "terminal low" --cell "web3d max --quality high" [--runs 5]
 //                         [--passes both|screen|cost] [--retries 2] [--name NAME] [--into DIR]
 //                         [-- run.mjs options for every cell]
 // Idle power is measured once per folder, before anything of it launches, and every run of

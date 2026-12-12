@@ -24,7 +24,7 @@ function layout(nx: number, ny: number) {
   const n = nx * ny;
   // Offsets in floats, in the order of the Grid uniform in grid.wgsl.
   const at = {
-    heat: alloc(n), fuel: alloc(n), soot: alloc(n), burn: alloc(n),
+    heat: alloc(n), burn: alloc(n),
     light: alloc(n), emb: alloc(n), air: alloc(n), mu: alloc(n), mv: alloc(n),
     psi: alloc((nx + 1) * (ny / 2)), scalars: alloc(3), colsum: alloc(4 * nx), gust: alloc(nx),
   };

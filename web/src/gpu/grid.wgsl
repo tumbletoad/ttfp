@@ -1,9 +1,8 @@
 struct Grid {
   nx: u32, ny: u32, h: f32, eddy_top: u32,
-  heat: u32, fuel: u32, soot: u32, burn: u32,
-  light: u32, emb: u32, air: u32, mu: u32,
-  mv: u32, psi: u32, scalars: u32, colsum: u32,
-  gust: u32,
+  heat: u32, burn: u32, light: u32, emb: u32,
+  air: u32, mu: u32, mv: u32, psi: u32,
+  scalars: u32, colsum: u32, gust: u32,
 }
 
 struct Step {

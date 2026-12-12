@@ -6,9 +6,9 @@ import { Grid } from '../src/grid';
 const MIB = 1024 * 1024;
 
 test('a wide window on a device that binds 20 MiB gets a grid that fits it', () => {
-  const asked = gridFor(1200, 300, 384);
+  const asked = gridFor(1440, 300, 384);
   assert.ok(Grid.bytes(...asked) > 20 * MIB, 'the case needs a grid larger than the limit');
-  const fits = gridWithin(1200, 300, 384, 20 * MIB);
+  const fits = gridWithin(1440, 300, 384, 20 * MIB);
   assert.ok(fits, 'no grid fits');
   assert.ok(Grid.bytes(...fits) <= 20 * MIB);
   assert.ok(fits[1] < asked[1] && fits[1] >= 256, `${fits[1]} rows`);

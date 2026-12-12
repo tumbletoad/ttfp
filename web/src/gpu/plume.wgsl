@@ -43,8 +43,8 @@ fn feed(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_inde
     let puff = noise3(key(2u), x / 0.035, p.z / 0.045, S.puff_ti, S.puff_tf);
     let opening = 0.04 + 0.96 * smooth01((vent + 0.54 * puff + 0.38) / 0.54);
     // A smouldering log can keep only its hottest pockets alight.
-    let share = material.y * opening * exp(0.72 * patchy);
-    amount = lit * mix(share * share * share, share, smoothstep(4.0, 30.0, S.release));
+    let venting = material.y * opening * exp(0.72 * patchy);
+    amount = lit * mix(venting * venting * venting, venting, smoothstep(4.0, 30.0, S.release));
   }
   source[index3(id, d)] = amount;
   share[li] = amount;
