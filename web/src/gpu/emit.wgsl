@@ -31,7 +31,8 @@ fn stops_at(uv: vec2f) -> vec4f {
   }
   let center = clamp(vec2i(p), vec2i(0), vec2i(dims) - 1);
   let surface = textureLoad(material, center, 0);
-  let bed = select(0.0, surface.z, surface.x < 0.0 && surface.y >= 0.0);
+  // Wood is -1, a coal its glowing share, anything else 0.
+  let bed = select(select(0.0, surface.z, surface.x < 0.0), -1.0, surface.y < 0.0);
   return vec4f(near, far, textureLoad(hearth, center, 0).a, bed);
 }
 
@@ -115,8 +116,9 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   // Sparks start where a flame takes hold or a visible coal glows.
   let surface = stop.z > 0.0;
   let lit = smooth01((V.reach - abs((uv.x - 0.5) * f32(V.nx) * V.cell)) / FIRE_EDGE);
-  F[V.emb + k] = stop.w * lit;
-  F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || heat > 320.0);
+  F[V.emb + k] = max(stop.w, 0.0) * lit;
+  // Near coals and stone catch a spark. It is drawn in front of wood, so there it flies on.
+  F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || stop.w < 0.0 || heat > 320.0);
   let glow = select(0.0, 0.17, surface) * dot(soot_color(&SOOT, THERM[k]), LUMA);
   textureStore(aux, id.xy, vec4f(length(flow), heat, 1.0, glow));
 }
