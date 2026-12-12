@@ -18,9 +18,6 @@ const BED_BACK: f32 = 0.13;
 const FRONT_RAMP: f32 = 0.04;
 const BACK_RAMP: f32 = 0.05;
 const INSET: f32 = 0.005;
-const BLOCK: vec2f = vec2f(0.022, 0.017);
-const CRACK: f32 = 0.0025;
-const RING: f32 = 0.004;
 const GAP: f32 = 0.04;
 const WARMTH: f32 = 0.045;
 const LAYER: f32 = 0.03;
@@ -31,8 +28,6 @@ const EMBER_REACH: f32 = 0.025;
 const WOOD_HEAT: f32 = 0.0;
 const EMISSIVITY: f32 = 0.8;
 const CHAR: vec3f = vec3f(0.028, 0.026, 0.025);
-const END_GRAIN: vec3f = vec3f(0.075, 0.055, 0.04);
-const ASHEN: f32 = 0.35;
 const ASH: vec3f = vec3f(0.11, 0.1, 0.095);
 /** Fine ash and dust between the lumps of charcoal. */
 const DUST: vec3f = vec3f(0.17, 0.155, 0.14);
@@ -42,8 +37,6 @@ const MORTAR: vec3f = vec3f(0.14, 0.12, 0.1);
 const BRICK_SIZE: vec2f = vec2f(0.23, 0.07);
 const JOINT: f32 = 0.008;
 const WALL_LIGHT: f32 = 0.8;
-const LOG_FAR_LIGHT: f32 = 0.4;
-const PI: f32 = 3.14159265;
 const TAU: f32 = 6.2831853;
 
 const LOGS_AT: u32 = 16u;
@@ -107,28 +100,97 @@ fn bed_base(b: BedRow, z: f32) -> f32 {
 // The bed's top where the flames rise from it, in the middle of the fire's depth.
 fn bed_top(x: f32) -> f32 { return bed_base(bed_row(x), 0.0); }
 
+// ---- The wood ----
+
+// Local x follows the grain. The split faces roll with the section in yz.
+struct Timber { basis: mat3x3f, len: f32, seed: u32, split: f32 }
+
+fn timber(l: Log) -> Timber {
+  let ab = l.b - l.a;
+  let axis = normalize(ab);
+  let seed = coal_hash(bitcast<u32>(l.grain) ^ blocks_key().x);
+  let roll = 2.4 * (f32(seed & 1023u) / 1024.0 - 0.42);
+  let side = normalize(cross(axis, vec3f(0.0, 1.0, 0.0)));
+  let across = side * cos(roll) + cross(side, axis) * sin(roll);
+  let split = select(0.8, 0.28, l.kind == SPLIT) + 0.17 * f32(seed >> 22u) / 1024.0;
+  return Timber(mat3x3f(axis, across, cross(across, axis)), length(ab), seed, split);
+}
+
+// Signed distances to the bark, split planes and end, in meters. The same chipped
+// section sets the visible outline, contact and the layer of fuel around the wood.
+fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
+  let r = radius_at(l, q.x / f.len);
+  let c = q.yz / r;
+  let flank = vec2f(q.x, q.z + 0.34 * q.y);
+  let ridge = coal_noise(f.seed, flank / vec2f(0.035, 0.009));
+  let chips = coal_noise(f.seed + 1u, flank / vec2f(0.009, 0.004));
+  let rough = 0.063 * ridge + 0.031 * chips;
+  let bark = length(c) - 0.995 + rough;
+  let plane = max(c.x - f.split, dot(c, vec2f(-0.32, 0.95)) - (0.45 + 0.4 * f.split)) + 0.6 * rough;
+
+  let along = min(q.x, f.len - q.x);
+  var cut = -along;
+  if (along < r) {
+    let seed = f.seed + select(3u, 4u, q.x > 0.5 * f.len);
+    let jag = coal_noise(seed, c * 2.0);
+    let lip = smooth01((c.x + 0.4 * c.y + 0.32 * jag) * 5.0);
+    let cleft = lip * max(0.0, fhash(seed, 0, 0) - 0.5);
+    let rim = max(length(c) - 0.78, 0.0);
+    cut += min(r, 0.35 * f.len) * (0.16 + 0.09 * jag + cleft + 0.55 * rim + 0.07 * coal_noise(seed, 8.0 * c));
+  }
+  return vec3f(r * bark, r * plane, cut);
+}
+
+fn outside(l: Log, f: Timber, q: vec3f) -> f32 {
+  let d = section(l, f, q);
+  return max(max(d.x, d.y), d.z);
+}
+
+// Bark at its full relief reaches 0.995 + 0.063 + 0.031 times the local radius.
+fn log_bound(l: Log) -> f32 {
+  return 1.09 * max(l.ra, l.rb) * max(max(l.girth.x, l.girth.y), max(l.girth.z, l.girth.w));
+}
+
+// Clip the ray to a box along the grain, padded for the fuel layer on the grid.
+fn log_span(f: Timber, o: vec3f, d: vec3f, r: f32, pad: f32) -> vec2f {
+  let half = vec3f(0.5 * f.len, r, r) + pad;
+  let inv = 1.0 / select(d, vec3f(1e-7), abs(d) < vec3f(1e-7));
+  let t = (vec3f(0.5 * f.len, 0.0, 0.0) - o) * inv;
+  let near = t - half * abs(inv);
+  let far = t + half * abs(inv);
+  return vec2f(max(max(near.x, near.y), near.z), min(min(far.x, far.y), far.z));
+}
+
 // ---- The hearth on the simulation grid ----
 
-// A log as the picture shows it: along its axis from `a`, across it, and outside its
-// outline, meters. Its side shows as a band as wide as the log, and each cut end as an
-// ellipse, rounder the more it faces the viewer.
-fn footprint(l: Log, p: vec2f) -> vec3f {
+// A cell takes the smallest distance along its ray. Only the narrow layer around
+// the log contributes fuel, so far away the distance to its envelope suffices.
+fn footprint(l: Log, p: vec2f) -> f32 {
   let a = in_picture(l.a);
-  let b = in_picture(l.b);
-  let ab = b - a;
-  let len = length(ab);
-  let dir = select(vec2f(1.0, 0.0), ab / len, len > 1e-5);
-  let d = p - a;
-  let along = dot(d, dir);
-  let across = d.y * dir.x - d.x * dir.y;
-  let u = clamp(along / max(len, 1e-5), 0.0, 1.0);
-  let r = radius_at(l, u);
-  let band = max(max(-along, along - len), abs(across) - r);
-  let axis = normalize(l.b - l.a);
-  let face = max(abs(dot(axis, normalize(vec3f(0.0, -SLANT, -1.0)))), 0.05);
-  let ea = (length(vec2f(along / (face * l.ra * l.girth.x), across / (l.ra * l.girth.x))) - 1.0) * face * l.ra;
-  let eb = (length(vec2f((along - len) / (face * l.rb * l.girth.w), across / (l.rb * l.girth.w))) - 1.0) * face * l.rb;
-  return vec3f(along, across, min(band, min(ea, eb)));
+  let ab = in_picture(l.b) - a;
+  let u = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+  let r = log_bound(l);
+  let gap = length(p - a - u * ab) - length(vec2f(1.0, SLANT)) * r;
+  if (gap > 3.0 * LAYER) { return gap; }
+  let f = timber(l);
+  let o = (ray_from(p.x, p.y) - l.a) * f.basis;
+  let d = ray_dir() * f.basis;
+  let span = log_span(f, o, d, r, 2.0 * LAYER);
+  if (span.y < span.x) { return max(gap, 2.0 * LAYER); }
+  let step = (span.y - span.x) / 16.0;
+  var nearest = 1e9;
+  var at = span.x;
+  for (var k = 0; k <= 16; k++) {
+    let t = span.x + f32(k) * step;
+    let dist = outside(l, f, o + t * d);
+    if (dist < nearest) {
+      nearest = dist;
+      at = t;
+    }
+  }
+  let left = outside(l, f, o + (at - 0.5 * step) * d);
+  let right = outside(l, f, o + (at + 0.5 * step) * d);
+  return min(nearest, min(left, right));
 }
 
 fn log_below(l: Log, x: f32, y: f32) -> bool {
@@ -140,11 +202,6 @@ fn log_below(l: Log, x: f32, y: f32) -> bool {
 }
 
 struct Ground { solid: bool, gas: f32, heat: f32 }
-
-// Whether the log shows at the picture's point (x, y), as its cylinder: the flow does not
-// need the shape of its broken ends, which the picture hides the flames behind anyway,
-// and marching them here made the flow's shader slow to build.
-fn covers(l: Log, x: f32, y: f32) -> bool { return log_hit(l, ray_from(x, y), ray_dir()).x > 0.0; }
 
 fn ground_at(x: f32, y: f32, h: f32) -> Ground {
   let layer = max(LAYER, 1.5 * h);
@@ -159,15 +216,9 @@ fn ground_at(x: f32, y: f32, h: f32) -> Ground {
   var under = false;
   for (var n = 0u; n < log_count(); n++) {
     let l = log_at(n);
-    let raw = footprint(l, vec2f(x, y)).z + inset;
-    // Only the middle row stands across the fire's depth. The gas passes in front of
-    // the logs before it and behind those behind it, and takes their gas along. The
-    // wall is the log as the picture shows it, shrunk by the inset, so the flames meet
-    // the wood where it is drawn.
-    if (l.solid && raw < 0.02 && covers(l, x, y) && covers(l, x - inset, y) && covers(l, x + inset, y)
-      && covers(l, x, y - inset) && covers(l, x, y + inset)) {
-      return Ground(true, 0.0, 0.0);
-    }
+    let raw = footprint(l, vec2f(x, y)) + inset;
+    // The gas flows past the front and back rows. Only the middle row forms a wall.
+    if (l.solid && raw < 0.0) { return Ground(true, 0.0, 0.0); }
     let d = max(raw, 0.0);
     if (d < first.x) {
       second = first;
@@ -195,143 +246,34 @@ const RAY_START: f32 = 0.6;
 fn ray_dir() -> vec3f { return normalize(vec3f(0.0, -SLANT, -1.0)); }
 fn ray_from(x: f32, y: f32) -> vec3f { return vec3f(x, y + SLANT * RAY_START, RAY_START); }
 
-// Where a ray first meets a capped cone from `pa`, radius `ra`, to `pb`, radius `rb`:
-// the distance and the outward normal, and a negative distance for none. After Inigo
-// Quilez's capped cone intersection.
-fn cone_hit(ro: vec3f, rd: vec3f, pa: vec3f, pb: vec3f, ra: f32, rb: f32) -> vec4f {
-  let ba = pb - pa;
-  let oa = ro - pa;
-  let ob = ro - pb;
-  let m0 = dot(ba, ba);
-  let m1 = dot(oa, ba);
-  let m2 = dot(rd, ba);
-  let m3 = dot(rd, oa);
-  let m5 = dot(oa, oa);
-  let m9 = dot(ob, ba);
-  if (m1 < 0.0) {
-    let q = oa * m2 - rd * m1;
-    if (dot(q, q) < ra * ra * m2 * m2) { return vec4f(-m1 / m2, -ba * inverseSqrt(m0)); }
-  } else if (m9 > 0.0) {
-    let t = -m9 / m2;
-    let q = ob + rd * t;
-    if (dot(q, q) < rb * rb) { return vec4f(t, ba * inverseSqrt(m0)); }
-  }
-  let rr = ra - rb;
-  let hy = m0 + rr * rr;
-  let k2 = m0 * m0 - m2 * m2 * hy;
-  let k1 = m0 * m0 * m3 - m1 * m2 * hy + m0 * ra * rr * m2;
-  let k0 = m0 * m0 * m5 - m1 * m1 * hy + m0 * ra * (rr * m1 * 2.0 - m0 * ra);
-  let h = k1 * k1 - k2 * k0;
-  if (h < 0.0) { return vec4f(-1.0); }
-  let t = (-k1 - sqrt(h)) / k2;
-  let y = m1 + t * m2;
-  if (y < 0.0 || y > m0) { return vec4f(-1.0); }
-  return vec4f(t, normalize(m0 * (m0 * (oa + t * rd) + rr * ba * ra) - ba * hy * y));
-}
+fn log_meet(l: Log, ro: vec3f, rd: vec3f) -> f32 {
+  let r = log_bound(l);
+  let p = in_picture(ro);
+  let a = in_picture(l.a);
+  let b = in_picture(l.b);
+  if (any(abs(p - 0.5 * (a + b)) > 0.5 * abs(b - a) + length(vec2f(1.0, SLANT)) * r)) { return -1.0; }
 
-// A log as three cones joined end to end, for its girth.
-fn log_hit(l: Log, ro: vec3f, rd: vec3f) -> vec4f {
-  var best = vec4f(-1.0);
-  for (var k = 0u; k < 3u; k++) {
-    let u0 = f32(k) / 3.0;
-    let u1 = f32(k + 1u) / 3.0;
-    let h = cone_hit(ro, rd, mix(l.a, l.b, u0), mix(l.a, l.b, u1), radius_at(l, u0), radius_at(l, u1));
-    if (h.x > 0.0 && (best.x < 0.0 || h.x < best.x)) { best = h; }
-  }
-  return best;
-}
-
-/** How far back from where it was cut a log's end may be broken or split, meters. */
-const END_DEPTH: f32 = 0.05;
-
-// The log's own directions: its axis, and two square to it, the first toward the viewer
-// for a log lying across, the second up.
-struct Axes { axis: vec3f, e1: vec3f, e2: vec3f, len: f32 }
-
-fn axes_of(l: Log) -> Axes {
-  let ab = l.b - l.a;
-  let len = length(ab);
-  let axis = ab / len;
-  var e1 = cross(axis, vec3f(0.0, 1.0, 0.0));
-  if (dot(e1, e1) < 1e-6) { e1 = vec3f(0.0, 0.0, 1.0); }
-  e1 = normalize(e1);
-  return Axes(axis, e1, cross(e1, axis), len);
-}
-
-// How far the end of log `l` at `side`, 0 for the end at `a` and 1 for the end at `b`, is
-// gone back along the axis at `c`, a point of its section in units of the radius `r`, and
-// which kind of end it is. Most ends are not clean cuts: a cut charred to a rounded rim, a
-// break with jagged splinters, or a split with one side gone, as the log's number has it.
-struct End { back: f32, kind: u32 }
-
-fn end_of(l: Log, side: u32, c: vec2f, r: f32) -> End {
-  let h = coal_hash(bitcast<u32>(l.grain) * 7919u + side * 104729u + 17u);
-  let pick = f32(h & 1023u) / 1024.0;
-  let out = min(length(c), 1.0);
-  let rim = 0.1 * r * pow(out, 4.0);
-  if (pick < 0.3) {
-    return End(rim + 0.0025 * (1.0 + coal_noise(h, 3.0 * c)), 0u);
-  }
-  if (pick < 0.7) {
-    let jag = 0.5 + 0.5 * coal_noise(h, 2.2 * c);
-    let splinter = 0.5 + 0.5 * coal_noise(h + 5u, 6.0 * c + 0.8 * coal_noise(h + 6u, 3.0 * c));
-    return End(0.6 * rim + END_DEPTH * (0.15 + 0.55 * jag) * (0.65 + 0.35 * splinter), 1u);
-  }
-  let way = TAU * f32((h >> 10u) & 1023u) / 1024.0;
-  let across = dot(c, vec2f(cos(way), sin(way))) + 0.18 * coal_noise(h + 9u, 3.5 * c);
-  let gone = smooth01((across + 0.1) / 0.1);
-  return End(0.6 * rim + END_DEPTH * (0.08 + 0.85 * gone) + 0.004 * coal_noise(h + 3u, 7.0 * c), 2u);
-}
-
-// How far `p` lies outside log `l`, meters: past its side, or past an end gone back.
-fn log_outside(l: Log, f: Axes, p: vec3f) -> f32 {
-  let d = p - l.a;
-  let along = dot(d, f.axis);
-  let radial = d - f.axis * along;
-  let r = radius_at(l, along / f.len);
-  let c = vec2f(dot(radial, f.e1), dot(radial, f.e2)) / r;
-  let s0 = end_of(l, 0u, c, r).back;
-  let s1 = end_of(l, 1u, c, r).back;
-  return max(length(radial) - r, max(s0 - along, along - (f.len - s1)));
-}
-
-// Where a ray first meets log `l`, and the normal there. Along its middle, where no end
-// reaches, the cones answer. Near an end the ray goes on through the log in short steps
-// to where its wood begins, then halves onto it; the normal is the slope of how far
-// outside the wood a point lies.
-fn log_meet(l: Log, ro: vec3f, rd: vec3f) -> vec4f {
-  let h = log_hit(l, ro, rd);
-  if (h.x < 0.0) { return h; }
-  let f = axes_of(l);
-  let along = dot(ro + h.x * rd - l.a, f.axis);
-  if (along > END_DEPTH && along < f.len - END_DEPTH) { return h; }
-  let far = h.x + 2.0 * (f.len + 3.0 * max(l.ra, l.rb));
-  let back = log_hit(l, ro + far * rd, -rd);
-  let t1 = select(h.x + 0.1, far - back.x, back.x > 0.0);
-  let steps = 48;
-  let dt = (t1 - h.x) / f32(steps);
-  var prev = h.x;
-  for (var k = 0; k <= steps; k++) {
-    let t = h.x + f32(k) * dt;
-    if (log_outside(l, f, ro + t * rd) <= 0.0) {
-      var lo = prev;
-      var hi = t;
-      for (var m = 0; m < 7; m++) {
-        let mid = 0.5 * (lo + hi);
-        if (log_outside(l, f, ro + mid * rd) <= 0.0) { hi = mid; } else { lo = mid; }
+  let f = timber(l);
+  let o = (ro - l.a) * f.basis;
+  let d = rd * f.basis;
+  let span = log_span(f, o, d, r, 0.0);
+  var t = span.x;
+  var prev = t;
+  // Even a grazing ray must make it through the box. Refine only its first crossing.
+  let step = (span.y - span.x) / 64.0;
+  for (var k = 0; k <= 64 && t <= span.y; k++) {
+    let dist = outside(l, f, o + t * d);
+    if (dist <= 0.0) {
+      for (var i = 0; i < 4; i++) {
+        let mid = 0.5 * (prev + t);
+        if (outside(l, f, o + mid * d) > 0.0) { prev = mid; } else { t = mid; }
       }
-      let p = ro + hi * rd;
-      let e = 0.002;
-      let g = vec3f(
-        log_outside(l, f, p + vec3f(e, 0.0, 0.0)) - log_outside(l, f, p - vec3f(e, 0.0, 0.0)),
-        log_outside(l, f, p + vec3f(0.0, e, 0.0)) - log_outside(l, f, p - vec3f(0.0, e, 0.0)),
-        log_outside(l, f, p + vec3f(0.0, 0.0, e)) - log_outside(l, f, p - vec3f(0.0, 0.0, e)),
-      );
-      return vec4f(hi, select(-rd, normalize(g), dot(g, g) > 1e-12));
+      return t;
     }
     prev = t;
+    t += max(step, 0.6 * dist);
   }
-  return vec4f(-1.0);
+  return -1.0;
 }
 
 // A cheap hash for the coals, which the bed's march asks for many times a pixel.
@@ -528,7 +470,9 @@ fn exposure(p: vec3f, own: u32) -> f32 {
     let l = log_at(n);
     let ab = l.b - l.a;
     let u = clamp(dot(p - l.a, ab) / dot(ab, ab), 0.0, 1.0);
-    nearest = min(nearest, max(length(p - l.a - u * ab) - radius_at(l, u), 0.0));
+    if (length(p - l.a - u * ab) > nearest + log_bound(l)) { continue; }
+    let f = timber(l);
+    nearest = min(nearest, max(outside(l, f, (p - l.a) * f.basis), 0.0));
   }
   return exp(-nearest / WARMTH);
 }
@@ -546,17 +490,6 @@ fn fbm2(key: vec2u, p: vec2f, octaves: i32) -> f32 {
     q *= 2.03;
   }
   return sum / total;
-}
-
-// How far a point lies inside its cell of cellular noise, 0 at the cell's edge, and
-// which way that grows: the relief of a convex block, as a slope.
-fn relief(key: vec2u, p: vec2f) -> vec3f {
-  let d = 0.05;
-  let c = cells(key, p.x, p.y);
-  let cx = cells(key, p.x + d, p.y);
-  let cy = cells(key, p.x, p.y + d);
-  let e = c.y - c.x;
-  return vec3f(e, ((cx.y - cx.x) - e) / d, ((cy.y - cy.x) - e) / d);
 }
 
 // The back wall at height `y` above the floor's level, seen from `x`.
@@ -658,150 +591,98 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glows, heat, -1.0 - along, 0.0);
 }
 
-// A log's end: charred black where it was cut, with its rings faint and checks across
-// it that glow when hot. A broken or split end shows its wood where it broke deepest,
-// fibrous and lighter, charred back toward its rim and splinters.
-fn end_grain(n: u32, l: Log, p: vec3f, r: f32, dx: f32, dy: f32, normal: vec3f, end: End) -> Surface {
-  let out = min(length(vec2f(dx, dy)) / r, 1.0);
-  let angle = atan2(dy, dx);
-  let lane = l.grain;
-  let wobble = 0.4 * noise(blocks_key(), 2.0 * cos(angle) + 7.0 * f32(lane), 2.0 * sin(angle));
-  let ring = abs(2.0 * (fract(out * r / RING + wobble) - 0.5));
-  var check = 0.0;
-  for (var k = 0; k < 4; k++) {
-    let at = TAU * fract(0.5 + 0.5 * lattice(blocks_key(), lane, 9000 + k) + 0.25 * f32(k));
-    let t = angle - at + PI;
-    let turn = t - TAU * floor(t / TAU) - PI;
-    let width = CRACK * (0.3 + 1.5 * out) * (0.6 + 0.4 * lattice(blocks_key(), lane, 9050 + k));
-    let open = max(1.0 - abs(turn) * out * r / max(pitch(), width), 0.0) * min(2.0 * width / pitch(), 1.0);
-    let start = 0.3 + 0.3 * fract(7.3 * lattice(blocks_key(), lane, 9070 + k));
-    check = max(check, open * smooth01((out - start) / 0.12));
+const BARK: vec3f = vec3f(0.077, 0.06, 0.046);
+const SPLIT_WOOD: vec3f = vec3f(0.125, 0.08, 0.042);
+
+// Long rifts follow the fibres. Shorter checks break the char across them.
+fn char_relief(seed: u32, uv: vec2f) -> vec3f {
+  let fibre = coal_noise(seed + 6u, uv / vec2f(0.012, 0.002));
+  let rift = coal_noise(seed + 7u, uv / vec2f(0.042, 0.009)) + 0.14 * fibre;
+  let check = coal_noise(seed + 8u, uv / vec2f(0.018, 0.032)) + 0.1 * fibre;
+  let edge = min(abs(rift), 1.8 * abs(check));
+  return vec3f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre, edge, fibre);
+}
+
+fn wood(n: u32, l: Log, p: vec3f) -> Surface {
+  let f = timber(l);
+  let seed = f.seed;
+  let q = (p - l.a) * f.basis;
+  let d = section(l, f, q);
+  var slope: vec3f;
+  for (var i = 0; i < 3; i++) {
+    var offset = vec3f(0.0);
+    offset[i] = 0.001;
+    slope[i] = outside(l, f, q + offset) - outside(l, f, q - offset);
   }
+  let face = f.basis * normalize(slope);
   let hot = exposure(p, n);
-  let fibre = 0.5 + 0.5 * coal_noise(coal_hash(bitcast<u32>(lane) + 3u), 7.0 * vec2f(dx, dy) / r);
-  let tone = (0.85 + 0.08 * ring + 0.2 * fibre) * (1.0 - 0.6 * check);
-  // A clean cut chars all over; a break or split shows fresh wood where it went deepest.
-  var fresh = 0.0;
-  if (end.kind != 0u) { fresh = 0.75 * smooth01(end.back / 0.035 - 0.3) * (1.0 - smooth01((out - 0.7) / 0.25)) * (1.0 - hot); }
-  return Surface(
-    // An end turned to the viewer looks away from the flames behind it: little of
-    // their light falls on it from the front.
-    tone * mix(CHAR, END_GRAIN, fresh), normal,
-    1.0, LOG_FAR_LIGHT, 0.15,
-    EMISSIVITY * max(check, 0.3 * (1.0 - fresh) * smooth01((out - 0.75) / 0.2)) * hot,
-    -CHAR_COOL * (1.0 - hot) - 100.0 * (1.0 - check), 0.0, 1.0,
-  );
-}
-
-const BARK: vec3f = vec3f(0.085, 0.066, 0.052);
-const SPLIT_WOOD: vec3f = vec3f(0.13, 0.085, 0.05);
-/** How much cooler than the bed char is where nothing else is near it, K. */
-const CHAR_COOL: f32 = 280.0;
-/** Fissures in the char glow this much cooler than the faces around them are hot, K. */
-const FISSURE_COOL: f32 = 60.0;
-
-// Wood that the fire has not charred yet: bark in long ridges with fissures between,
-// lighter on their crests.
-fn bark_ridge(l: Log, along: f32, around: f32) -> f32 {
-  let lane = f32(l.grain) * 37.0;
-  let wander = 1.2 * noise(blocks_key(), along / 0.06 + lane, around / 0.015);
-  let spacing = 0.007 + 0.005 * fract(0.37 * lane);
-  let ridge = smooth01(2.5 * abs(fract(around / spacing + wander) - 0.5) - 0.2);
-  // Ridges break off along their length into plates.
-  let plates = smooth01(2.5 * noise(blocks_key(), along / 0.035 + lane, around / 0.012 + 3.0) + 0.4);
-  return ridge * plates;
-}
-
-fn bark(l: Log, along: f32, around: f32) -> vec3f {
-  let lane = f32(l.grain) * 37.0;
-  let tone = (0.8 + 0.3 * noise(blocks_key(), along / 0.03 + lane, around / 0.01 + 7.0)) * (0.35 + 0.65 * bark_ridge(l, along, around));
-  return BARK * tone;
-}
-
-// The face of a split log: long grain, a few darker lines of late wood.
-fn split_face(l: Log, along: f32, around: f32) -> vec3f {
-  let lane = f32(l.grain) * 37.0;
-  let lines = fbm2(blocks_key(), vec2f(along / 0.09 + lane, around / 0.0022), 3);
-  let late = smooth01(abs(fract(around / 0.006 + 0.3 * lines) - 0.5) * 6.0 - 1.5);
-  return SPLIT_WOOD * (0.7 + 0.35 * lines) * (1.0 - 0.35 * late);
-}
-
-// Wood: bark where the fire has not reached, black char where it has, split into blocks
-// by fissures. A fissure is a fine crack of uneven width that opens and closes along the
-// block's edge, so the net breaks into pieces rather than outlining every block. The
-// fissures and the faces near the embers glow, only as hot as the char there is: the
-// bed's heat, less where nothing else burns near. A log's cut ends show its end grain.
-fn wood(n: u32, l: Log, p: vec3f, normal_in: vec3f) -> Surface {
-  let f = axes_of(l);
-  let axis = f.axis;
-  let len = f.len;
-  let along = dot(p - l.a, axis);
-  let radial = p - l.a - axis * along;
-  let e1 = f.e1;
-  let e2 = f.e2;
-  let r = radius_at(l, along / len);
-  let c = vec2f(dot(radial, e1), dot(radial, e2));
-  // The end's own faces, broken ones included, turn more along the log than across it.
-  if (abs(dot(normal_in, axis)) > 0.55 && (along < END_DEPTH + 0.01 || along > len - END_DEPTH - 0.01)) {
-    let side = select(0u, 1u, along > 0.5 * len);
-    return end_grain(n, l, p, r, c.x, c.y, normal_in, end_of(l, side, c / r, r));
-  }
-  var normal = normal_in;
-  let around = atan2(dot(radial, e2), dot(radial, e1)) * r;
-  if (l.kind == SPLIT) {
-    // The split face looks at the viewer; only its edges turn away.
-    let facing = smooth01((normal.z - 0.55) / 0.2);
-    normal = normalize(mix(normal, vec3f(0.0, 0.2, 1.0), facing));
+  let end = d.z >= max(d.x, d.y);
+  let rim = smoothstep(-0.012, 0.0, min(d.z, max(d.x, d.y)));
+  let uv = select(vec2f(q.x, atan2(q.z, q.y) * 0.5 * (l.ra + l.rb)), q.yz, end);
+  let dust = coal_fbm(seed + 2u, uv / 0.00185, 2);
+  var normal = face;
+  var depth = 0.0;
+  var tone: f32;
+  var weathering: f32;
+  var raw: vec3f;
+  if (end) {
+    let r = radius_at(l, q.x / f.len);
+    let grain = q.yz - 0.68 * (vec2f(fhash(seed, 1, 0), fhash(seed, 2, 0)) - 0.5) * r;
+    let dir = grain / max(length(grain), 1e-6);
+    let wobble = coal_noise(seed + 3u, grain / 0.012);
+    let ring = length(grain) / mix(0.0028, 0.0048, fhash(seed, 3, 0)) + 0.85 * wobble + 0.19 * dust;
+    let late = smoothstep(0.2, 0.48, abs(fract(ring) - 0.5));
+    let out = length(grain) / r;
+    for (var k = 0; k < 6; k++) {
+      let turn = TAU * fhash(seed, k, 1);
+      let way = vec2f(cos(turn), sin(turn));
+      let side = dot(grain, vec2f(-way.y, way.x)) + 0.0026 * wobble + 0.0012 * dust;
+      let start = fhash(seed, k, 2) * 0.75;
+      let open = smoothstep(start, start + 0.22, dot(grain, way) / r);
+      depth = max(depth, open * (1.0 - smoothstep(0.0, 0.0009 + 0.0021 * out, abs(side))));
+    }
+    normal = normalize(normal + f.basis * vec3f(0.0, dir * (0.19 * late + 0.27 * dust)));
+    weathering = wobble;
+    tone = 0.9 - 0.26 * late + 0.42 * wobble;
+    raw = SPLIT_WOOD * (0.85 - 0.45 * rim);
+  } else {
+    let warp = coal_fbm(seed + 4u, uv / vec2f(0.052, 0.021), 3);
+    let curl = coal_fbm(seed + 9u, uv / vec2f(0.018, 0.008), 2);
+    let grain_uv = uv + vec2f(0.0026 * curl + 0.00052 * dust, 0.0045 * warp + 0.0008 * curl + 0.00026 * dust);
+    weathering = coal_noise(seed + 5u, grain_uv / vec2f(0.05, 0.029));
+    let h = char_relief(seed, grain_uv);
+    let e = vec2f(0.0008, 0.0);
+    let sx = char_relief(seed, grain_uv + e.xy).x - h.x;
+    let sy = char_relief(seed, grain_uv + e.yx).x - h.x;
+    let tangent = cross(normal, f.basis[0]);
+    // Only the most charred patches break into separate scales.
+    let scale = grain_uv / vec2f(0.024, 0.012);
+    let c = chunks(seed + 10u, scale);
+    let ridge = smoothstep(0.0, 0.23, c.next - c.near);
+    let broken = smoothstep(-0.25, 0.65, weathering + hot + 0.18 * curl);
+    let tilt = (scale - c.at) * broken * (0.78 - 0.53 * ridge);
+    let relief = tilt - 0.85 * vec2f(sx, sy);
+    normal = normalize(face + relief.x * f.basis[0] + relief.y * tangent);
+    let crack = 1.0 - smoothstep(0.0, 0.19, h.y);
+    let open = smoothstep(-0.42, 0.5, curl + 0.34 * h.z + 0.25 * dust);
+    depth = max(crack * smoothstep(-0.46, 0.49, warp), broken * (1.0 - ridge) * open);
+    tone = (0.41 + 0.67 * h.x) * (1.0 + 0.33 * h.z) * mix(1.0, (0.52 + 0.56 * ridge) * (0.55 + 0.94 * c.id), broken);
+    let fibres = coal_noise(seed + 13u, grain_uv / vec2f(0.055, 0.0017));
+    raw = select(BARK * (0.65 + 0.48 * h.x), SPLIT_WOOD * (0.92 + 0.47 * fibres), d.y > d.x);
   }
 
-  let lane = f32(l.grain) * 37.0;
-  let q = vec2f(along / BLOCK.x + lane, around / BLOCK.y);
-  let cl = cells(blocks_key(), q.x, q.y);
-  let apart = 0.5 * (cl.y - cl.x) * BLOCK.y;
-  // A fissure opens along part of a block's edge and closes along the rest.
-  let open = smooth01(2.2 * noise(blocks_key(), q.x * 2.3 + 40.0, q.y * 2.3) - 0.35);
-  let width = CRACK * open * (0.4 + 0.9 * smooth01(noise(blocks_key(), q.x * 5.0, q.y * 5.0 + 9.0) + 0.5));
-  let crack = max(1.0 - apart / max(pitch(), width), 0.0) * min(2.0 * width / pitch(), 1.0);
-
-  let hot = exposure(p, n);
-  let grain = fbm2(blocks_key(), vec2f(along / 0.012, around / 0.003) + lane, 3);
-  let below = smooth01(0.5 - 2.0 * normal.y);
-  // A log in the fire is charred nearly all over. Bark is left in ragged patches only
-  // on its top, away from the embers and the other logs.
-  let top_side = smooth01(2.0 * normal.y - 0.4);
-  let charred = smooth01(0.9 + 2.0 * hot + below - 1.9 * top_side + 0.9 * grain);
-  // The bark's ridges stand out from its fissures and catch the light.
-  let round = cross(axis, normal);
-  if (charred < 1.0 && l.kind != SPLIT && dot(round, round) > 1e-6) {
-    let slope = (bark_ridge(l, along, around + 0.0008) - bark_ridge(l, along, around - 0.0008)) / 0.0016;
-    normal = normalize(normal - normalize(round) * 0.0025 * slope * (1.0 - charred));
-  }
-  let ash = ASHEN * smooth01(2.0 * normal.y) * smooth01(2.0 * cl.z + 1.4 * grain + 0.2) * (1.0 - hot);
-  let tone = (0.82 + 0.1 * cl.z + 0.1 * grain) * (1.0 - 0.8 * crack);
-  let char_albedo = tone * (CHAR * 0.85 + (ASH - CHAR * 0.85) * ash);
-  var raw = bark(l, along, around);
-  if (l.kind == SPLIT) { raw = split_face(l, along, around); }
-  // The faces themselves glow faintly where they face the embers, the fissures more.
-  // Where a log lies in the coals its underside is as hot as they are, and reads the
-  // bed's heat, as the coals do.
-  let faces = 0.5 * below * hot * (0.6 + 0.4 * grain);
-  let in_bed = below * (1.0 - smooth01((p.y - bed_base(bed_row(p.x), p.z)) / 0.035));
-  var s = Surface(
-    mix(raw, char_albedo, charred), normal, 1.0, LOG_FAR_LIGHT, 0.4,
-    EMISSIVITY * charred * max(crack, faces),
-    -CHAR_COOL * (1.0 - hot) + 50.0 * (cl.z + grain) - FISSURE_COOL * (1.0 - crack), 0.0, 1.0,
-  );
-  if (in_bed > 0.25) {
-    s.glow = EMISSIVITY * charred * max(max(crack, 0.6 * in_bed), faces);
-    s.heat = -120.0 - 260.0 * (1.0 - in_bed) - FISSURE_COOL * (1.0 - crack);
-    s.ember_light = -1.5;
-  } else if (crack > 0.3 && below * hot > 0.3) {
-    // A fissure low on a log near the embers glows with their heat, even when the fire rests.
-    s.glow = EMISSIVITY * charred * crack;
-    s.heat = -180.0 - 250.0 * (1.0 - below * hot);
-    s.ember_light = -1.5;
-  }
-  return s;
+  let below = smoothstep(-0.2, 0.8, -face.y);
+  let charred = smooth01(0.75 + hot + 0.3 * below + 0.3 * rim - 0.39 * face.y + 0.54 * weathering);
+  let ash = smoothstep(0.45, 1.05, 0.56 * normal.y + 0.8 * weathering + 0.4 * dust) * (1.0 - hot);
+  let albedo = mix(raw, mix(1.4 * CHAR, 1.4 * ASH, ash), charred);
+  let shadow = (1.0 - 0.68 * pow(hot, 4.0)) * (1.0 - 0.8 * depth);
+  let core = max(depth, rim * smoothstep(0.0, 0.8, weathering + 0.45 * dust) * 0.7);
+  let glow = charred * (core * core + 0.055 * below * hot);
+  // Low wood reads the hotter bed through the same marker as a coal.
+  let low = p.y < BED_TOP + 0.03 && hot > 0.47;
+  let heat = 138.0 * core + 88.0 * weathering - 70.0 * (1.0 - hot) - select(65.0, 244.0, low);
+  return Surface(albedo * max(0.0, tone + 0.33 * dust) * shadow, normal, 0.87, 1.25, 0.47,
+    EMISSIVITY * glow, heat, select(0.25 * hot + 0.26 * below, -1.5, low), 1.0);
 }
 
 // What the ray at the picture's point (x, y) meets first: 0 the wall, 1 the floor, 2 the
@@ -827,10 +708,10 @@ fn first_hit(x: f32, y: f32, b: BedRow) -> Hit {
     }
   }
   for (var n = 0u; n < log_count(); n++) {
-    let h = log_meet(log_at(n), ro, rd);
-    if (h.x > 0.0 && h.x < best) {
-      best = h.x;
-      hit = Hit(3u + n, ro + h.x * rd, h.yzw, vec3f(0.0));
+    let t = log_meet(log_at(n), ro, rd);
+    if (t > 0.0 && t < best) {
+      best = t;
+      hit = Hit(3u + n, ro + t * rd, vec3f(0.0), vec3f(0.0));
     }
   }
   return hit;
@@ -855,7 +736,7 @@ fn shade(h: Hit, b: BedRow) -> Surface {
     }
   } else {
     let n = h.what - 3u;
-    s = wood(n, log_at(n), h.p, h.normal);
+    s = wood(n, log_at(n), h.p);
   }
   // The flames burn in the middle of the fire's depth: what lies in front hides them,
   // and so does all of a log the flow meets as a wall.
