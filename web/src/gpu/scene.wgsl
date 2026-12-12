@@ -4,12 +4,8 @@
 // `z` toward them shows `SLANT * z` lower. The including module defines `scn(i)`, the
 // scene buffer the host lays out in scene.ts.
 
-const FLOOR: f32 = 0.06;
-const SLANT: f32 = 0.25;
 const WALL: f32 = -0.2;
 const LIGHT_HEIGHT: f32 = 0.2;
-const BED_DEPTH: f32 = 0.035;
-const BED_TOP: f32 = FLOOR + BED_DEPTH;
 const BED_FRONT: f32 = 0.095;
 const FRONT_JAG: f32 = 0.035;
 /** How far apart the bed's lumps and hollows lie, meters. */

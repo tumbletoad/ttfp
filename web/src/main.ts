@@ -2,6 +2,7 @@
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
+import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire } from './fire';
 import { Governor } from './govern';
 import { Kernels } from './grid';
@@ -728,7 +729,7 @@ async function start(): Promise<void> {
       for (let s = 0; s < seconds; s += every) {
         await hooks.run(every);
         const { f, at, nx, ny, h: cell } = await hooks.readFront();
-        const half = (0.5 * w * (0.8 / h)) / cell;
+        const half = fire.scene.halfWidth / cell;
         const tops: number[] = [];
         for (let i = Math.ceil(0.5 * nx - half); i < Math.floor(0.5 * nx + half); i++) {
           let top = 0;
@@ -736,7 +737,7 @@ async function start(): Promise<void> {
             const k = j * nx + i;
             const light = flameLight(f[at.heat + k], f[at.soot + k]);
             if (light >= 0.05) {
-              top = Math.max((j + 0.5) * cell - 0.095, 0);
+              top = Math.max((j + 0.5) * cell - BED_TOP, 0);
               break;
             }
           }
@@ -752,7 +753,7 @@ async function start(): Promise<void> {
       return { mean: tops.reduce((a, b) => a + b, 0) / tops.length, half: reached(0.5), tenth: reached(0.1) };
     },
     /** The flames' light, as the dump measures it, in rows `j0` to `j1` of the columns in sight. */
-    async lightRows(j0: number, j1: number): Promise<{ light: Float32Array; cols: number; rows: number; cell: number }> {
+    async lightRows(j0: number, j1: number): Promise<{ light: Float32Array; cols: number; rows: number; cell: number; bedSurface: number }> {
       const g = fire.front;
       const n = (j1 - j0) * g.nx;
       const buf = device.createBuffer({ size: 8 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
@@ -764,7 +765,7 @@ async function start(): Promise<void> {
       const f = new Float32Array(buf.getMappedRange().slice(0));
       buf.unmap();
       buf.destroy();
-      const half = Math.floor((0.5 * w * (0.8 / h)) / g.h);
+      const half = Math.floor(fire.scene.halfWidth / g.h);
       const i0 = Math.ceil(0.5 * g.nx - half);
       const cols = 2 * half;
       const rows = j1 - j0;
@@ -775,7 +776,7 @@ async function start(): Promise<void> {
           light[r * cols + c] = flameLight(f[k], f[n + k]);
         }
       }
-      return { light, cols, rows, cell: g.h };
+      return { light, cols, rows, cell: g.h, bedSurface: BED_SURFACE };
     },
     grid(rows: number): void {
       fire.resize(w, h, rows);

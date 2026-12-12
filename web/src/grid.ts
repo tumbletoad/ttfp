@@ -2,6 +2,7 @@
 // equal grids, the uniforms that say where each field lies, and the kernels that step
 // it. The front view is a batch of one, the side views a batch of slices.
 
+import { cameraWgsl } from './camera';
 import noiseWgsl from './gpu/noise.wgsl';
 import gridWgsl from './gpu/grid.wgsl';
 import solverWgsl from './gpu/solver.wgsl';
@@ -84,7 +85,7 @@ export class Kernels {
     this.layout = device.createPipelineLayout({ bindGroupLayouts: this.groups });
     const modules = {
       solver: device.createShaderModule({ code: noiseWgsl + gridWgsl + solverWgsl }),
-      fire: device.createShaderModule({ code: noiseWgsl + gridWgsl + sceneWgsl + fireWgsl }),
+      fire: device.createShaderModule({ code: cameraWgsl + noiseWgsl + gridWgsl + sceneWgsl + fireWgsl }),
       sparks: device.createShaderModule({ code: noiseWgsl + gridWgsl + sparksWgsl }),
     };
     const make = (name: string, module: GPUShaderModule, entryPoint: string, constants?: Record<string, number>): void => {

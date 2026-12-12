@@ -24,11 +24,10 @@ const FAR_LIGHT: f32 = 1.5;
 const FAR_SHARE: vec3f = vec3f(0.38, 0.33, 0.18);
 const LIGHT_SPAN: f32 = 0.05;
 /** Height of the middle of the bed of embers, meters: the floor sees its front face glow. */
-const BED_MIDDLE: f32 = 0.075;
+const BED_MIDDLE: f32 = FLOOR + 0.015;
 /** How far along the bed the coals read its heat, meters, so neighbours glow out of step. */
 const COAL_SPREAD: f32 = 0.08;
-/** The bed's top, how deep the strip of embers lies, meters, and how much of their heat's light its surface gives. */
-const BED_TOP: f32 = 0.095;
+/** How deep the strip of embers lies, meters, and how much of their heat's light its surface gives. */
 const BED_SPAN: f32 = 0.2;
 const BED_EMISSIVITY: f32 = 0.5;
 /** Where along the bed the light on a surface is gathered from, meters apart. */
