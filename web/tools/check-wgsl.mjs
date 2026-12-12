@@ -7,24 +7,29 @@ import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { chrome } from './chrome.mjs';
+import { cameraWgsl } from '../src/camera.ts';
 
-const read = (f) => readFileSync(new URL(`../src/gpu/${f}.wgsl`, import.meta.url), 'utf8');
 const modules = {
   solver: ['noise', 'grid', 'solver'],
-  fire: ['noise', 'grid', 'scene', 'fire'],
+  fire: ['camera', 'noise', 'grid', 'scene', 'fire'],
   sparks: ['noise', 'grid', 'sparks'],
-  emit: ['noise', 'light', 'emit'],
+  emit: ['camera', 'noise', 'light', 'emit'],
   pyramid: ['pyramid'],
   frame: ['noise', 'light', 'frame'],
-  composite: ['light', 'composite'],
-  surfaces: ['noise', 'scene', 'surfaces'],
+  composite: ['camera', 'light', 'composite'],
+  surfaces: ['camera', 'noise', 'scene', 'surfaces'],
   tone: ['tone'],
 };
 const sources = Object.fromEntries(
   Object.entries(modules).map(([name, parts]) => {
     const lines = [];
-    for (const p of parts) for (const [i] of read(p).split('\n').entries()) lines.push(`${p}.wgsl:${i + 1}`);
-    return [name, { code: parts.map(read).join(''), lines }];
+    let code = '';
+    for (const p of parts) {
+      const source = p === 'camera' ? cameraWgsl : readFileSync(new URL(`../src/gpu/${p}.wgsl`, import.meta.url), 'utf8');
+      code += source;
+      for (const [i] of source.split('\n').slice(0, -1).entries()) lines.push(p === 'camera' ? 'camera.ts' : `${p}.wgsl:${i + 1}`);
+    }
+    return [name, { code, lines }];
   }),
 );
 

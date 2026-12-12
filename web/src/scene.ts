@@ -8,14 +8,10 @@
 // the viewer from the middle of the fire's depth, all in meters. The viewer looks a
 // little down, so a point `z` toward them shows `SLANT * z` lower in the picture.
 
+import { BED_DEPTH, BED_TOP, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
 import { type Key, Rng, noise, placeSeed } from './rng';
 
-export const VIEW_HEIGHT = 0.8;
-export const FLOOR = 0.06;
-export const BED_DEPTH = 0.035;
-export const BED_TOP = FLOOR + BED_DEPTH;
 export const MARGIN = 0.15;
-export const SLANT = 0.25;
 const COMPACT_BED = 0.45;
 const LAST_STEP = 0.1;
 const BED_SLOPE = 0.1;

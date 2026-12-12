@@ -4,7 +4,7 @@
 //   wiggle around a running mean is autocorrelated over vertical lags; the score is the
 //   height of the strongest repeat beyond the first dip, 0 for none and 1 for a perfect
 //   chain. Averaged over columns and frames.
-// - replay: at fixed points 0.15, 0.25 and 0.35 m up, every sixth column in sight, the
+// - replay: at fixed points 5, 15 and 25 cm above the surface, every sixth column in sight, the
 //   light's autocorrelation at lags of 1.5 to 25 s, after a 4 s running mean is taken
 //   off: how far a spot replays what it did before. Each point counts by how much its
 //   light moves, so points the flames rarely reach count little.
@@ -68,15 +68,17 @@ try {
   await tab.goto(`http://127.0.0.1:${server.address().port}/?${query}`);
   await tab.waitForFunction(() => window.ttfp?.ready);
   await tab.evaluate(() => window.ttfp.run(12));
-  const cell = await tab.evaluate(() => 0.8 / window.ttfp.size.grid[1]);
+  // Older --page builds used a fixed surface 10 cm up.
+  const { cell, bedSurface = 0.1 } = await tab.evaluate(() => window.ttfp.lightRows(0, 1));
   const at = (m) => Math.round(m / cell);
+  const above = (m) => at(bedSurface + m);
 
   // Beads, over 40 frames 0.1 s apart.
   let beadSum = 0;
   let beadN = 0;
   const lags = [];
-  const j0 = at(0.1);
-  const j1 = at(0.7);
+  const j0 = above(0);
+  const j1 = above(0.6);
   for (let f = 0; f < 40; f++) {
     await tab.evaluate(() => window.ttfp.run(0.1));
     const { light, cols, rows: nr } = await rows(tab, j0, j1);
@@ -114,7 +116,7 @@ try {
   }
 
   // Replay and peaks, at three heights, sampled 15 times a second.
-  const heights = [0.15, 0.25, 0.35].map(at);
+  const heights = [0.05, 0.15, 0.25].map(above);
   const series = [];
   const steps = Math.round(seconds * 15);
   for (let s = 0; s < steps; s++) {

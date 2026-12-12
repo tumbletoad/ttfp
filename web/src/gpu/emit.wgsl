@@ -84,7 +84,6 @@ const GAS_SHARE: f32 = 0.15;
 const COLD_CHAR: f32 = 750.0;
 /** Wood above the bed burns cooler than the embers: its char glows where the flames heat it. */
 const WOOD_COOL: f32 = 220.0;
-const BED_SURFACE: f32 = 0.1;
 const FIRE_EDGE: f32 = 0.08;
 
 @compute @workgroup_size(8, 8)

@@ -3,10 +3,11 @@
 // 60 Hz. All of it runs on the GPU. This side keeps the clock, the slow weather, and
 // the changes of layout.
 
+import { VIEW_HEIGHT } from './camera';
 import { bindable, DT, DEPTH, Grid, Kernels, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { type Key, Rng, fbm } from './rng';
-import { MARGIN, Scene, VIEW_HEIGHT, burningLength } from './scene';
+import { MARGIN, Scene, burningLength } from './scene';
 import { cpu } from './profile';
 import type { Passes } from './timing';
 

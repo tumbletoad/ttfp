@@ -3,6 +3,7 @@
 // the hearth, and each frame the hearth, the flames, the sparks, the eye's glow and the
 // tone curve.
 
+import { cameraWgsl, VIEW_HEIGHT } from './camera';
 import noiseWgsl from './gpu/noise.wgsl';
 import sceneWgsl from './gpu/scene.wgsl';
 import lightWgsl from './gpu/light.wgsl';
@@ -125,11 +126,11 @@ export class Renderer {
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
 
     const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
-    const light = module(noiseWgsl + lightWgsl + emitWgsl);
+    const light = module(cameraWgsl + noiseWgsl + lightWgsl + emitWgsl);
     const pyramid = module(pyramidWgsl);
     const frame = module(noiseWgsl + lightWgsl + frameWgsl);
-    const composite = module(lightWgsl + compositeWgsl);
-    const surfaces = module(noiseWgsl + sceneWgsl + surfacesWgsl);
+    const composite = module(cameraWgsl + lightWgsl + compositeWgsl);
+    const surfaces = module(cameraWgsl + noiseWgsl + sceneWgsl + surfacesWgsl);
     const tone = module(toneWgsl);
     const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipeline =>
       device.createComputePipeline({ layout: 'auto', compute: { module: m, entryPoint } });
@@ -315,7 +316,7 @@ export class Renderer {
     this.hdr = tex(d, w, h, HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
     owned.push(this.hdr);
     this.hdrView = this.hdr.createView();
-    const pitch = 0.8 / h;
+    const pitch = VIEW_HEIGHT / h;
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
     const [bloom, groups] = this.halvings(this.hdr, w, h, Math.max(...wanted), this.pipes.halve, owned);
@@ -440,7 +441,7 @@ export class Renderer {
     const v = this.view;
     const u = this.viewU;
     const g = this.grid;
-    const pitch = 0.8 / this.h;
+    const pitch = VIEW_HEIGHT / this.h;
     u[0] = this.w;
     u[1] = this.h;
     u[2] = g.nx;
