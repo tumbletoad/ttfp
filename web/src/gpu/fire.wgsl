@@ -1,10 +1,11 @@
 // Room air and the distribution of spark origins in the projected view.
 
-// The stream function of the eddies of restless air near the bed.
+// The stream function of the eddies of restless air near the bed. Transport reads
+// only its even rows, so only those are stored.
 @compute @workgroup_size(8, 8)
 fn eddies(@builtin(global_invocation_id) id: vec3u) {
   let i = id.x;
-  let j = id.y;
+  let j = 2u * id.y;
   if (i > G.nx || j >= G.eddy_top) { return; }
   let up = f32(j) / S.eddy_reach;
   let gain = S.eddy_amp * (1.0 - up) * min(8.0 * up, 1.0);
@@ -18,7 +19,7 @@ fn eddies(@builtin(global_invocation_id) id: vec3u) {
   let rise = min(up, 1.0);
   let sway = SWAY * S.gust_amp * noise_t(key(4u), xm / 0.4 + 31.0, S.gust1_i, S.gust1_f) * sin(3.14159265 * rise);
   let fine = noise(key(3u), x * 2.3 + 73.0, y * 2.3 - 2.3 * f32(S.eddy_ti));
-  F[G.psi + j * (G.nx + 1u) + i] = gain * (n + 0.21 * fine) + sway;
+  F[G.psi + id.y * (G.nx + 1u) + i] = gain * (n + 0.21 * fine) + sway;
 }
 
 // The room air the chimney draws in through the open front is never steady: gusts of

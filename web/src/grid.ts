@@ -27,7 +27,7 @@ function layout(nx: number, ny: number) {
   const at = {
     heat: alloc(n), burn: alloc(n),
     light: alloc(n), emb: alloc(n), air: alloc(n), mu: alloc(n), mv: alloc(n),
-    psi: alloc((nx + 1) * (ny / 2)), scalars: alloc(3), colsum: alloc(4 * nx), gust: alloc(nx),
+    psi: alloc((nx + 1) * (ny / 4)), scalars: alloc(3), colsum: alloc(4 * nx), gust: alloc(nx),
   };
   return { at, bytes: 4 * top };
 }
