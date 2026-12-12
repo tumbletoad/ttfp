@@ -86,6 +86,7 @@ export class Fire {
   age = 0;
   steps = 0;
   private pending = 0;
+  private stroke?: { x: number; y: number; toX: number; toY: number };
   /** Seconds the picture has faded from the hearth shown before the layout changed, or none. */
   fading: number | undefined;
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
@@ -187,10 +188,26 @@ export class Fire {
 
   /** A resize can land between solver steps. Light the new grid before its first draw. */
   resize(w: number, h: number, rows: number): void {
+    this.stopStirring();
     if (this.fit(w, h, rows) && this.steps) {
       const encoder = this.k.device.createCommandEncoder();
       this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
       this.k.device.queue.submit([encoder.finish()]);
+    }
+  }
+
+  stopStirring(): void {
+    this.stroke = undefined;
+  }
+
+  /** One swept segment in picture meters per solver step, regardless of mouse polling rate. */
+  stir(x: number, y: number): void {
+    const p = this.stroke;
+    if (!p || Math.hypot(x - p.toX, y - p.toY) > 0.18 || Math.hypot(x - p.x, y - p.y) > 0.18) {
+      this.stroke = { x, y, toX: x, toY: y };
+    } else {
+      p.toX = x;
+      p.toY = y;
     }
   }
 
@@ -229,6 +246,14 @@ export class Fire {
     for (let i = 0; i < keys.length; i++) {
       su[STEP.keys + 2 * i] = keys[i][0];
       su[STEP.keys + 2 * i + 1] = keys[i][1];
+    }
+    const p = this.stroke;
+    if (p && (p.x !== p.toX || p.y !== p.toY)) {
+      s.set([p.x, p.y, p.toX - p.x, p.toY - p.y], STEP.stroke);
+      p.x = p.toX;
+      p.y = p.toY;
+    } else {
+      s[STEP.stroke + 2] = s[STEP.stroke + 3] = 0;
     }
   }
 

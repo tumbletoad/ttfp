@@ -2,7 +2,7 @@
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
-import { BED_SURFACE, BED_TOP } from './camera';
+import { BED_SURFACE, BED_TOP, VIEW_HEIGHT } from './camera';
 import { Fire } from './fire';
 import { Governor } from './govern';
 import { Kernels } from './volume';
@@ -346,6 +346,7 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
   const togglePanel = (open = panel.hidden || !panel.classList.contains('on')): void => {
+    fire.stopStirring();
     if (open) {
       panel.hidden = false;
       // A layout first, so the panel fades in rather than appearing.
@@ -452,8 +453,21 @@ async function start(): Promise<void> {
     clearTimeout(idleTimer);
     idleTimer = window.setTimeout(hideControls, ms);
   };
+  const stopStirring = (): void => fire.stopStirring();
+  for (const event of ['pointerenter', 'pointerleave', 'gotpointercapture', 'lostpointercapture']) {
+    canvas.addEventListener(event, stopStirring);
+  }
+  for (const event of ['pointerdown', 'pointerup', 'pointercancel', 'blur', 'resize', 'keydown', 'wheel', 'focusin']) {
+    window.addEventListener(event, stopStirring);
+  }
+  document.addEventListener('visibilitychange', stopStirring);
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'mouse') showControls(MOUSE_REST);
+    if (e.pointerType !== 'mouse' || e.target !== canvas || e.buttons || canvas.hasPointerCapture(e.pointerId)) return stopStirring();
+    if (!panel.hidden || !document.hasFocus() || document.hidden) return stopStirring();
+    const x = (2 * e.clientX / canvas.clientWidth - 1) * fire.scene.halfWidth;
+    const y = (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT;
+    fire.stir(x, y);
   });
   document.addEventListener('mouseout', (e) => {
     if (!e.relatedTarget) hideControls();
@@ -489,6 +503,7 @@ async function start(): Promise<void> {
   let pendingSize: [number, number] | undefined;
   let resizeAt = 0;
   const observer = new ResizeObserver(() => {
+    stopStirring();
     pendingSize = size();
     resizeAt = performance.now() + 100;
   });

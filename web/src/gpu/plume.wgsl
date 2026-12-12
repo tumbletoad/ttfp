@@ -185,6 +185,15 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
   v.z -= DT * gust * (0.115 + draw * 0.11) * (1.0 - uv.y);
   v += 3.65 * DT / h.x * vec3f(psi(xy.x + 2u, xy.y + 4u) - psi(xy.x + 2u, xy.y),
     psi(xy.x, xy.y + 2u) - psi(xy.x + 4u, xy.y + 2u), 0.0);
+  let delta = S.stroke.zw;
+  if (any(delta != vec2f(0.0))) {
+    let z = WALL + uv.z * SPAN_Z;
+    let offset = vec2f((uv.x - 0.5) * span().x, uv.y * VIEW_HEIGHT - SLANT * z) - S.stroke.xy;
+    let nearest = delta * clamp(dot(offset, delta) / dot(delta, delta), 0.0, 1.0);
+    let wake = 1.0 - smoothstep(0.0, 0.065, length(offset - nearest));
+    let push = delta * min(11.0, 0.32 / length(delta));
+    v += vec3f(push * wake * hot, 0.0);
+  }
   v /= 1.0 + DT * (0.75 + 0.91 * length(v));
   if (id.z == 0u) { v.z = max(0.0, v.z); }
   if (id.z + 1u == d.z) { v.z = -gust * (0.085 + 0.11 * draw) * (1.0 - uv.y); }

@@ -15,6 +15,7 @@ struct Step {
   gust1_i: i32, gust1_f: f32, gust2_i: i32, gust2_f: f32,
   wander: f32, gust_amp: f32, _pad1: vec2u,
   keys: array<vec4u, 3>,
+  stroke: vec4f,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;
