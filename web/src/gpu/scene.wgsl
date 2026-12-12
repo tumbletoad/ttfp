@@ -272,7 +272,7 @@ fn log_meet(l: Log, ro: vec3f, rd: vec3f) -> f32 {
   return -1.0;
 }
 
-// A cheap hash for the coals, which the bed's march asks for many times a pixel.
+// PCG hash for the wood and coals.
 fn coal_hash(v: u32) -> u32 {
   let s = v * 747796405u + 2891336453u;
   let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
@@ -345,8 +345,6 @@ const COAL_HIGH: f32 = 0.01;
 /** How far beyond the bed's front edge and its ends loose coals lie on the floor, meters. */
 const SPILL: f32 = 0.05;
 const END_SPILL: f32 = 0.06;
-/** The march's step through the layer the coals stand in, meters. */
-const FINE_STEP: f32 = 0.001;
 
 // Where coals lie: 1 in the bed, fewer and fewer on the floor in front of it.
 fn coal_cover(b: BedRow, z: f32) -> f32 {
@@ -388,58 +386,59 @@ fn coal_at(x: f32, z: f32, b: BedRow) -> vec3f {
   return vec3f(COAL_HIGH * hs, 4.0 + small.y, small.z);
 }
 
-struct BedHit { z: f32, coal: vec3f, hit: bool }
+struct BedHit { z: f32, coal: vec3f, normal: vec3f, hit: bool }
 
-// Marches the ray at (x, y) back through the bed, from where it could first meet a coal
-// to where it meets the floor: steps of a few millimeters over the bed's top plus its
-// highest coal, then within that layer steps as long as the ray's height above the
-// coals allows without passing over a coal's top, whose sides rise no steeper than
-// `STEEPEST_COAL`, then halving onto the surface. A ray that grazes a coal's top is
-// still caught, so the coals' outlines do not break into pixels.
-const STEEPEST_COAL: f32 = 6.0;
-
-fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
-  var miss = BedHit(0.0, vec3f(0.0), false);
-  let floor_z = (FLOOR - y) / SLANT;
-  var z = min(b.front + SPILL, (FLOOR + BED_DEPTH + COAL_HIGH - y) / SLANT);
-  let stop = max(floor_z, max(b.back, WALL));
-  if (z <= stop) { return miss; }
-  let step = 0.003;
-  var last = z;
-  for (var n = 0; n < 400 && z > stop; n++) {
-    let ry = y + SLANT * z;
-    let base = bed_base(b, z);
-    let coals = COAL_HIGH * select(0.0, 1.0, b.outer > 0.0 && z < b.front + SPILL + BIG_COAL);
-    var next = step;
-    if (ry <= base + coals) {
-      let c = coal_at(x, z, b);
-      let top = base + c.x;
-      // Bare floor between loose coals is the floor's, not the bed's.
-      if (ry <= top && top > FLOOR + 2e-4) {
-        var hi = last;
-        var lo = z;
-        for (var k = 0; k < 8; k++) {
-          let m = 0.5 * (hi + lo);
-          let cm = coal_at(x, m, b);
-          if (y + SLANT * m <= bed_base(b, m) + cm.x) { lo = m; } else { hi = m; }
-        }
-        let zc = 0.5 * (hi + lo);
-        return BedHit(zc, coal_at(x, zc, b), true);
-      }
-      next = clamp((ry - top) / (SLANT + STEEPEST_COAL), 1.5e-4, FINE_STEP);
+// Overlapping tilted faces with clipped corners. Keep the height, seed and
+// local coordinates of the highest face.
+fn flakes(seed: u32, p: vec2f, scale: f32) -> vec4f {
+  var best = vec4f(0.0);
+  for (var j = -1; j <= 1; j++) {
+    for (var i = -1; i <= 1; i++) {
+      let cell = vec2i(floor(p)) + vec2i(i, j);
+      let h = coal_hash(seed ^ (u32(cell.x) * 0x9e3779b9u) ^ (u32(cell.y) * 0x85ebca6bu));
+      let r = unpack4x8unorm(h);
+      let d = p - vec2f(cell) - 0.1 - 0.8 * r.xy;
+      let v = d.y + (r.z - 0.5) * 1.75 * d.x;
+      let u = d.x + (r.w - 0.5) * 0.85 * v;
+      let edge = max(max(abs(u) + 0.21 * v, abs(v) - 0.24 * u), 0.68 * (abs(u) + abs(v)));
+      let side = (0.29 + 0.35 * fract(7.21 * r.z) - edge) * 4.75;
+      let rise = scale * min(side, 0.59 + 0.37 * fract(3.83 * r.w) - 0.28 * v + 0.25 * u);
+      if (rise > best.x) { best = vec4f(rise, r.w, u, v + 0.24 * (r.z - 0.5)); }
     }
-    last = z;
-    z -= next;
   }
-  return miss;
+  return best;
 }
 
-fn bed_normal(x: f32, z: f32, b: BedRow) -> vec3f {
-  let e = 0.0015;
-  let hz = bed_base(b, z) + coal_at(x, z, b).x;
-  let hx = bed_base(b, z) + coal_at(x + e, z, b).x;
-  let hz2 = bed_base(b, z + e) + coal_at(x, z + e, b).x;
-  return normalize(vec3f(-(hx - hz) / e, 1.0, -(hz2 - hz) / e));
+// With a fixed camera we can shape the broken faces in projection. Only the
+// voxelizer needs coal_at in plan.
+fn bed_hit(x: f32, y: f32, b: BedRow) -> BedHit {
+  var miss: BedHit;
+  let bank = BED_DEPTH * b.lumps * b.edge;
+  let rim = y + SLANT * b.front - FLOOR;
+  let rear = FLOOR + bank - SLANT * (b.back + BACK_RAMP);
+  if (b.outer <= 0.0 || rim < -SLANT * SPILL || y > rear + 0.016) { return miss; }
+
+  let seed = pieces_key().x;
+  let q = vec2f(x, y);
+  let warp = coal_noise(seed, q / 0.026);
+  let grit = coal_noise(seed + 2u, (q + vec2f(0.44 * y, -0.44 * x)) / 0.0034);
+  let p = q + vec2f(0.004 * warp + 0.001 * grit, 0.005 * warp + 0.0012 * grit);
+  let big = flakes(seed, p / vec2f(0.064, 0.043), smoothstep(-0.006, 0.015, rim + 0.009 * warp) * b.edge);
+  let scatter = smooth01(0.64 + rim / (SLANT * SPILL) + 0.42 * warp) * b.outer * (0.18 + 0.82 * b.edge);
+  let chip = flakes(seed + 1u, p / vec2f(0.016, 0.0095), 0.55 * scatter);
+  let c = select(chip, big, big.x > chip.x);
+  let h = COAL_HIGH * c.x + 0.0018 * scatter * smoothstep(0.23, 0.69, grit + 0.25 * warp);
+
+  // Invert the projected front as a straight ramp, then correct for its
+  // rounded profile. The same expression reaches the plateau and bare floor.
+  let ramp = SLANT * FRONT_RAMP;
+  let t = clamp((rim - h) / (bank + ramp), 0.0, 1.0);
+  let base = bank * mix(t, smooth01(t), ramp / (bank + ramp));
+  let z = (FLOOR + base + h - y) / SLANT;
+  if (base + h < 0.00025 || z < b.back + BACK_RAMP - 0.006) { return miss; }
+  let up = smoothstep(0.01, 0.17, c.w + 0.06 * grit);
+  let n = normalize(vec3f(1.25 * c.z + c.y - 0.5, 0.14 + c.w + 0.57 * up + 0.13 * grit, 0.78));
+  return BedHit(z, vec3f(c.x, c.y, grit), n, true);
 }
 
 // ---- What each pixel of the hearth shows, before the flames ----
@@ -530,59 +529,27 @@ fn floor_surface(x: f32, z: f32) -> Surface {
     EMISSIVITY * seen, 1.0);
 }
 
-/** Embers at the bed's front edge meet the room's air and lie under no flame: this much cooler, K. */
-const FRONT_COOL: f32 = 260.0;
-const BACK_COOL: f32 = 90.0;
-/** The share of lumps that glow all over, and of the rest those whose cracks glow. */
-const HOT_COALS: f32 = 0.07;
-const CRACKED_COALS: f32 = 0.22;
-
-// The bed of embers: broken charcoal of three sizes, heaped thicker in the middle, with
-// loose lumps on the floor before it and fine ash and dust between. Most lumps are black,
-// cracked across, and wear grey ash on their tops where they lie cooler, toward the front.
-// Some glow along their cracks, and a few all over. How brightly comes from the bed's
-// heat, see `thermal` in emit.wgsl, which composite.wgsl reads at the bed for these
-// pixels, a little along it for each lump, so they pulse unevenly.
+// The low gaps and splits see the hot interior. Upward faces collect ash.
 fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) -> Surface {
-  let id = fract(coal.y);
-  let small = coal.y >= 4.0;
-  let front = smooth01((z - (b.front - 0.03)) / 0.05);
-  let loose = smooth01((z - b.front) / 0.01);
-  // Fine texture lies on the lumps' faces, which look at the viewer: in the picture's
-  // own plane, so it does not streak where the bed recedes.
-  let q = vec2f(x, y - SLANT * z) + 3.0 * id;
+  let q = vec2f(x, y - SLANT * z);
   let seed = pieces_key().y;
-  let speck = coal_fbm(seed, q / 0.002, 2);
-  let dust = coal_fbm(seed + 7u, q / 0.0035, 3);
-  let cool = -FRONT_COOL * front - 0.6 * FRONT_COOL * loose - BACK_COOL * smooth01((-0.06 - z) / 0.05);
-  // Where along the bed the lump reads the bed's heat: a few centimeters either way.
-  let along = fract(13.7 * id);
-  if (coal.x < 2e-4) {
-    // Ash and dust between the lumps, with a little glow where the bed is hot beneath.
-    let albedo = DUST * (0.6 + 0.5 * dust) * (0.8 + 0.4 * speck);
-    return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * 0.1 * (1.0 - front) * (0.5 + 0.5 * dust),
-      -200.0 + cool, -1.0 - along, 0.0);
-  }
-  // Cracks across each lump: wandering lines, open along part of their length.
-  let line = coal_fbm(seed + 11u, q / 0.007, 2);
-  let open = smooth01(2.0 * coal_noise(seed + 13u, q / 0.012) - 0.1);
-  let crack = (1.0 - smooth01(abs(line) / 0.07)) * open;
-  let pick = fract(5.9 * id);
-  let hot = pick < HOT_COALS * (1.0 - 0.8 * front);
-  let cracked = pick < (HOT_COALS + CRACKED_COALS) * (1.0 - 0.5 * front);
-  let ashy = 0.8 * smooth01(1.8 * (front + 0.35 * normal.y + 0.4 * dust - 0.5));
-  let albedo = mix(CHAR * (0.7 + 0.6 * speck) * (1.0 - 0.5 * crack), ASH * (0.8 + 0.4 * dust), ashy);
-  var glows = 0.08 * crack * (1.0 - front);
-  var heat = -160.0;
-  if (hot) {
-    glows = (0.6 + 0.4 * crack) * (1.0 - 0.7 * ashy);
-    heat = -70.0 + 60.0 * crack;
-  } else if (cracked) {
-    glows = 0.9 * crack * (1.0 - 0.5 * ashy) + 0.05;
-    heat = -20.0 + 50.0 * crack;
-  }
-  heat += 100.0 * (fract(9.1 * id) - 0.5) + cool - select(0.0, 30.0, small);
-  return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glows, heat, -1.0 - along, 0.0);
+  let dust = coal_noise(seed, (q + vec2f(0.38 * q.y, -0.38 * q.x)) / 0.00097);
+  let pocket = coal_noise(seed + 1u, q / vec2f(0.053, 0.033));
+  let p = vec2f(q.x, q.y + 0.4 * (coal.y - 0.5) * q.x) + 0.0012 * coal.z;
+  let flake = coal_noise(seed + 2u, p / vec2f(0.018, 0.007)) + 0.06 * dust;
+  let split = coal_noise(seed + 3u, p / vec2f(0.009, 0.024)) + 0.19 * flake;
+  let crack = 1.0 - smoothstep(0.005, 0.092, min(abs(flake), abs(split)));
+  let deep = smoothstep(-0.009, 0.032, b.front - z + 0.014 * pocket) * b.edge;
+  let hot = smoothstep(-0.49, 0.7, pocket + 0.55 * flake - 0.27 * split);
+  let gap = 1.0 - smoothstep(0.025, 0.51, coal.x + 0.14 * flake - 0.04 * dust);
+  let core = smoothstep(0.68, 0.9, coal.y) * smoothstep(-0.28, 0.58, flake - normal.y + 0.3);
+  let raw = max(0.87 * gap, max(core * 0.87, crack * smoothstep(-0.71, 0.06, flake - split)));
+  let ash = smoothstep(0.28, 0.92, normal.y + 0.34 * flake + 0.22 * coal.y + 0.095 * dust);
+  let tone = (0.72 + 0.19 * dust + 0.18 * coal.z) * (1.0 - 0.71 * max(gap, crack));
+  let albedo = mix(CHAR * 0.64, DUST, 0.81 * ash) * tone;
+  let glow = deep * (0.014 + 0.7 * raw) * (0.21 + 0.79 * hot);
+  let heat = mix(-356.0, -168.0, deep) + 58.0 * pocket + 131.0 * raw + 39.0 * flake + 24.0 * coal.z;
+  return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glow, heat, -1.0 - coal.y, 0.0);
 }
 
 const BARK: vec3f = vec3f(0.077, 0.06, 0.046);
@@ -686,24 +653,19 @@ fn wood(n: u32, l: Log, p: vec3f) -> Surface {
 // bed, 3 and on a log; where, and its normal.
 struct Hit { what: u32, p: vec3f, normal: vec3f, coal: vec3f }
 
-fn first_hit(x: f32, y: f32, b: BedRow) -> Hit {
+fn first_hit(x: f32, y: f32, bh: BedHit) -> Hit {
   let ro = ray_from(x, y);
   let rd = ray_dir();
-  var best = 1e9;
   var hit = Hit(0u, vec3f(x, y + SLANT * WALL, WALL), vec3f(0.0, 0.0, 1.0), vec3f(0.0));
   let floor_z = (FLOOR - y) / SLANT;
   if (floor_z > WALL) {
     hit = Hit(1u, vec3f(x, FLOOR, floor_z), vec3f(0.0, 1.0, 0.0), vec3f(0.0));
   }
-  best = (RAY_START - hit.p.z) * length(vec3f(0.0, SLANT, 1.0));
-  if (b.outer > 0.0) {
-    let bh = bed_hit(x, y, b);
-    if (bh.hit) {
-      let p = vec3f(x, y + SLANT * bh.z, bh.z);
-      hit = Hit(2u, p, bed_normal(x, bh.z, b), bh.coal);
-      best = (RAY_START - bh.z) * length(vec3f(0.0, SLANT, 1.0));
-    }
+  if (bh.hit) {
+    let p = vec3f(x, y + SLANT * bh.z, bh.z);
+    hit = Hit(2u, p, bh.normal, bh.coal);
   }
+  var best = (RAY_START - hit.p.z) * length(vec3f(0.0, SLANT, 1.0));
   for (var n = 0u; n < log_count(); n++) {
     let t = log_meet(log_at(n), ro, rd);
     if (t > 0.0 && t < best) {
@@ -725,7 +687,9 @@ fn shade(h: Hit, b: BedRow) -> Surface {
     // Where the bed thins out to nothing it goes over into the floor it lies on.
     let thin = smooth01((h.p.y - FLOOR) / 0.004);
     if (thin < 1.0) {
-      let f = floor_surface(h.p.x, h.p.z);
+      var f = floor_surface(h.p.x, h.p.z);
+      // Contact shadow extends into the thin fringe of each fragment.
+      f.albedo *= 1.0 - 0.78 * smoothstep(0.0, 0.5, thin);
       let mark = select(s.ember_light, f.ember_light, thin < 0.5);
       s = surface_add(surface_add(Surface(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), s, thin), f, 1.0 - thin);
       s.normal = normalize(s.normal);
@@ -743,14 +707,14 @@ fn shade(h: Hit, b: BedRow) -> Surface {
 }
 
 // The pixel at (x, y), `px` meters wide: four rays through it, each surface they meet
-// shaded once and weighed by how many of them met it. The bed is shaded at every ray:
-// the rays graze it, and those through one pixel may meet different coals.
+// shaded once and weighed by how many of them met it. The rays share one bed sample.
 fn surface(x: f32, y: f32, px: f32) -> Surface {
   let b = bed_row(x);
+  let bed = bed_hit(x, y, b);
   var hits: array<Hit, 4>;
   for (var k = 0u; k < 4u; k++) {
     let o = (vec2f(f32(k & 1u), f32(k >> 1u)) - 0.5) * 0.5 * px;
-    hits[k] = first_hit(x + o.x, y + o.y, b);
+    hits[k] = first_hit(x + o.x, y + o.y, bed);
   }
   var sum = Surface(vec3f(0.0), vec3f(0.0), 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
   var done = 0u;
@@ -762,7 +726,7 @@ fn surface(x: f32, y: f32, px: f32) -> Surface {
     if (((done >> k) & 1u) != 0u) { continue; }
     var count = 0.0;
     for (var m = k; m < 4u; m++) {
-      if (hits[m].what == hits[k].what && (m == k || hits[k].what != 2u)) {
+      if (hits[m].what == hits[k].what) {
         count += 1.0;
         done |= 1u << m;
       }
