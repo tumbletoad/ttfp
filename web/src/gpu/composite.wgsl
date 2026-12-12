@@ -240,7 +240,7 @@ fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) ->
   // Keep the smallest coals visible. Limit their radiance before the turn
   // so even a hot flake dims edge-on and blooms only with the scene.
   let color = soot_color(&SOOT, m.z);
-  let light = color * (14.0 * size * max(size, 1.0) / (x * y));
+  let light = color * (14.0 * max(size, 0.5) * max(size, 1.0) / (x * y));
   out.light = face * light / (1.0 + 0.055 * light.r);
   return out;
 }
