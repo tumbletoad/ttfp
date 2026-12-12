@@ -113,8 +113,7 @@ export class Renderer {
   h = 0;
   private hdr!: GPUTexture;
   private hdrView!: GPUTextureView;
-  private surfaces: GPUTexture[] = [];
-  private old: GPUTexture[] | undefined;
+  private surfaces!: GPUTexture[];
   private bloom: GPUTexture[] = [];
   private bloomGroups: GPUBindGroup[] = [];
   private glows: Blur[] = [];
@@ -312,7 +311,7 @@ export class Renderer {
       ],
     });
     this.cur = 0;
-    this.bindFrame();
+    if (!fresh) this.bindFrame();
   }
 
   /** The textures at the canvas's resolution. */
@@ -325,7 +324,8 @@ export class Renderer {
     this.h = h;
     this.hdr = tex(d, w, h, HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
     this.bedLight = d.createBuffer({ size: w * 32, usage: GPUBufferUsage.STORAGE });
-    owned.push(this.hdr, this.bedLight);
+    this.surfaces = SURFACE_FORMATS.map(f => tex(d, w, h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING));
+    owned.push(this.hdr, this.bedLight, ...this.surfaces);
     this.hdrView = this.hdr.createView();
     const pitch = VIEW_HEIGHT / h;
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
@@ -341,35 +341,17 @@ export class Renderer {
     });
   }
 
-  /** Draws the hearth of `scene` once, fading in from the one shown if `fade`. */
-  setScene(scene: Scene, packed: GPUBuffer, fade: boolean): void {
+  setScene(scene: Scene, packed: GPUBuffer): void {
     cpu?.open('surfaces');
-    const d = this.device;
-    if (this.old) for (const t of this.old) t.destroy();
-    this.old = fade && this.surfaces.length ? this.surfaces : undefined;
-    if (!fade) for (const t of this.surfaces) t.destroy();
     this.emitGroups = [];
-    this.surfaces = SURFACE_FORMATS.map((f) => tex(d, this.w, this.h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING));
     this.timber.draw(scene, packed, this.surfaces, this.timeEvent);
     this.bindFrame();
     cpu?.close();
   }
 
-  /** Lets go of the hearth the picture faded from. */
-  faded(): void {
-    if (!this.old) return;
-    for (const t of this.old) t.destroy();
-    this.old = undefined;
-    this.bindFrame();
-  }
-
   private bindFrame(): void {
-    if (!this.grid || !this.hdr || !this.surfaces.length) return;
     const d = this.device;
-    const old = this.old ?? this.surfaces;
-    const views = (ts: GPUTexture[]): GPUTextureView[] => ts.map((t) => t.createView());
-    const [a, b, c] = views(this.surfaces);
-    const [oa, ob, oc] = views(old);
+    const [a, b, c] = this.surfaces.map(t => t.createView());
     this.blendGroups = [0, 1].map((cur) =>
       d.createBindGroup({
         layout: this.pipes.blend.getBindGroupLayout(0),
@@ -396,7 +378,6 @@ export class Renderer {
         { binding: 4, resource: this.lights[0].out.createView() },
         { binding: 8, resource: this.linear },
         { binding: 9, resource: a },
-        { binding: 12, resource: oa },
         { binding: 18, resource: { buffer: this.bedLight } },
       ],
     });
@@ -415,9 +396,6 @@ export class Renderer {
         { binding: 9, resource: a },
         { binding: 10, resource: b },
         { binding: 11, resource: c },
-        { binding: 12, resource: oa },
-        { binding: 13, resource: ob },
-        { binding: 14, resource: oc },
         { binding: 16, resource: this.nearMix.createView() },
         { binding: 17, resource: this.stops.createView() },
         { binding: 19, resource: { buffer: this.bedLight } },
@@ -447,7 +425,7 @@ export class Renderer {
   }
 
   /** Fills the view uniform for the state of the fire now. */
-  update(alpha: number, fading: number | undefined, reach: number): void {
+  update(alpha: number, reach: number): void {
     const v = this.view;
     const u = this.viewU;
     const g = this.grid;
@@ -459,7 +437,6 @@ export class Renderer {
     v[4] = pitch;
     v[5] = g.h;
     v[6] = this.emitGroups[0] && this.emitGroups[1] ? alpha : 1;
-    v[7] = fading ?? 1;
     u[8] = g.at.mu;
     v[9] = reach;
     u[10] = g.at.mv;
@@ -482,7 +459,7 @@ export class Renderer {
   project(encoder: GPUCommandEncoder, passes: Passes, reach: number, volume: Volume, heat: boolean): void {
     const g = this.grid;
     // The wood's heat follows the fire's reach step by step, also between frames.
-    this.update(1, undefined, reach);
+    this.update(1, reach);
     this.cur = volume.current;
     let pass = passes.compute(encoder, 'light');
     pass = passes.stage(pass, 'light/emit');
