@@ -169,7 +169,8 @@ export class Fire {
     }
     cpu?.close();
     if (redraw) this.renderer.setScene(this.scene, this.poses);
-    if (!redraw && old === this.volume) return false;
+    else if (old !== this.volume) this.renderer.bindFrame();
+    else return false;
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
     if (old !== this.volume) {
       this.submit('resample', pass => this.volume.adopt(pass, old));

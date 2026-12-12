@@ -258,18 +258,27 @@ export class Renderer {
     this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: seed });
     if (seed) {
       const temp = new Float32Array(this.therm.getMappedRange());
-      if (fresh) temp.fill(700);
+      const hot = new Float64Array(nx);
       for (let i = 0; i < nx; i++) {
         const x = (i + 0.5 - 0.5 * nx) * h;
         // The old grid extends beyond the picture. Meet its edge gradually.
         const outer = fresh ? 1 : smooth((Math.abs(x) - scene.halfWidth) / 0.09);
-        if (!outer) continue;
-        const hot = outer * smooth((reach - Math.abs(x)) / 0.09) * (650 + 115 * noise(scene.key, x / 0.07, 0.5));
-        for (let j = 0; (j + 0.5) * h < BED_TOP + 0.18; j++) {
-          const y = (j + 0.5) * h;
-          temp[j * nx + i] = 700 + hot * smooth(1 - (y - BED_TOP) / 0.18) * smooth(1 + (y - FLOOR) / 0.05);
-        }
+        hot[i] = outer
+          ? outer * smooth((reach - Math.abs(x)) / 0.09) * (650 + 115 * noise(scene.key, x / 0.07, 0.5))
+          : -1;
       }
+      let at = 0;
+      for (let j = 0; (j + 0.5) * h < BED_TOP + 0.18; j++) {
+        const y = (j + 0.5) * h;
+        const top = smooth(1 - (y - BED_TOP) / 0.18);
+        const bottom = smooth(1 + (y - FLOOR) / 0.05);
+        // Keep the overlap at zero for carry_heat, including columns colder than the seed.
+        for (let i = 0; i < nx; i++) {
+          if (hot[i] >= 0) temp[at + i] = 700 + hot[i] * top * bottom;
+        }
+        at += nx;
+      }
+      if (fresh) temp.fill(700, at);
       this.therm.unmap();
     }
     if (!fresh) {
@@ -331,7 +340,6 @@ export class Renderer {
       ],
     });
     this.cur = 0;
-    if (!fresh) this.bindFrame();
   }
 
   /** The textures at the canvas's resolution. */
@@ -379,7 +387,7 @@ export class Renderer {
     encoder.copyTextureToTexture({ texture: this.stops }, { texture: this.previousStops }, [this.grid.nx, this.grid.ny]);
   }
 
-  private bindFrame(): void {
+  bindFrame(): void {
     const d = this.device;
     const [a, b, c] = this.surfaces.map(t => t.createView());
     this.stopsGroup = d.createBindGroup({
