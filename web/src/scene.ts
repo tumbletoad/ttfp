@@ -54,7 +54,41 @@ interface Log {
   solid: boolean;
 }
 
-/** The three frusta in log_hit, measured from their common center of mass. */
+const polar = (angle: number) => ({ x: Math.cos(angle), y: Math.sin(angle) });
+const circle = Array.from({ length: 64 }, (_, i) => polar(i * Math.PI / 32));
+
+/** Seed and orient the cuts as in timber in scene.wgsl. */
+export function timber(l: Log, blocksKey: number) {
+  const state = (Math.imul(l.grain ^ blocksKey, 747796405) + 2891336453) >>> 0;
+  const w = Math.imul((state >>> ((state >>> 28) + 4)) ^ state, 277803737);
+  const seed = (w >>> 22) ^ w;
+  const roll = 2.4 * ((seed & 1023) / 1024 - 0.42);
+  const split = (l.kind === SPLIT ? 0.28 : 0.8) + 0.17 * (seed >>> 22) / 1024;
+  return { roll, split };
+}
+
+function section(l: Log, key: number) {
+  const { roll, split } = timber(l, key);
+  const c = Math.cos(roll), s = Math.sin(roll);
+  const bevel = 0.45 + 0.4 * split;
+  const planes = [{ x: c, y: s, d: split }, { x: -0.32 * c - 0.95 * s, y: 0.95 * c - 0.32 * s, d: bevel }];
+  const edge = Math.sqrt(1 - split * split);
+  const angle = Math.atan2(0.95, -0.32), arc = Math.acos(bevel / Math.hypot(0.95, 0.32));
+  const corners = [{ x: split, y: edge }, { x: split, y: -edge }, polar(angle - arc), polar(angle + arc)];
+  const rim = circle.concat(corners).map(p => {
+    const x = Math.min(p.x, split), y = Math.min(p.y, (bevel + 0.32 * x) / 0.95);
+    const up = s * x + c * y;
+    const normal = y < p.y ? planes[1].y : x < p.x ? s : up;
+    return { side: c * x - s * y, up, normal };
+  });
+  const foot = rim.reduce((a, b) => a.up < b.up ? a : b);
+  const inset = 0.16 + 0.55 * Math.max(0, Math.hypot(foot.side, foot.up) - 0.78);
+  const sides = rim.map(p => p.side);
+  const center = (Math.min(...sides) + Math.max(...sides)) / 2;
+  return { planes, rim, foot, inset, center };
+}
+
+/** Axial distances from the center of mass of the three joined frusta. */
 function profile(l: Log) {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
   const span = Math.hypot(x, z);
@@ -72,30 +106,30 @@ function profile(l: Log) {
   return { rings, length, dx: x / span, dz: z / span, sin: y / length, cos: span / length };
 }
 
+type Placed = ReturnType<typeof profile> & { log: Log; rim: ReturnType<typeof section>['rim'] };
 type Support = { along: number; across: number; y: number; log?: Log };
 const CUT = 0.023; // A broken rim can block a fall but cannot carry the weight.
 const SAMPLE = 0.005;
 const CLEARANCE = 0.00025; // Between samples the curved surface rises a fraction of a millimeter.
 
 /** Sample the wood underneath in the falling piece's horizontal frame. */
-function supports(laid: Log[], cx: number, cz: number, dx: number, dz: number, reach: number, width: number) {
+function supports(laid: Placed[], cx: number, cz: number, dx: number, dz: number, reach: number, width: number) {
   const points: Support[] = [];
-  for (const log of laid) {
-    const p = profile(log);
+  for (const p of laid) {
+    const { log, rim } = p;
     const x = log.a[0] - cx, z = log.a[2] - cz;
     const h = x * dx + z * dz, w = z * dx - x * dz;
     const forward = p.dx * dx + p.dz * dz, sideways = p.dz * dx - p.dx * dz;
     const ring = (s: number, r: number, cap: boolean) => {
       const along = h + forward * s * p.cos, across = w + sideways * s * p.cos;
       if (Math.abs(along) > reach + r || Math.abs(across) > width + r) return;
-      const arc = cap ? 32 : 16;
-      for (let j = -arc; j <= arc; j++) {
-        const up = r * Math.cos(j * Math.PI / 32);
-        const side = r * Math.sin(j * Math.PI / 32);
+      for (const point of rim) {
+        if (!cap && point.up < 0 && point.normal < 0) continue;
+        const up = r * point.up, side = r * point.side;
         const u = along - forward * up * p.sin - sideways * side;
         const v = across - sideways * up * p.sin + forward * side;
         if (Math.abs(u) > reach || Math.abs(v) > width) continue;
-        const firm = Math.min(s, p.length - s) > CUT && up > 0.7 * r;
+        const firm = Math.min(s, p.length - s) > CUT && point.normal > 0.7;
         points.push({ along: u, across: v, y: log.a[1] + s * p.sin + up * p.cos, log: firm ? log : undefined });
       }
     };
@@ -188,11 +222,13 @@ export class Scene {
   }
 
   /** Tilt a piece about its center of mass until gravity loads both sides. */
-  private drop(l: Log, laid: Log[]): Log | undefined {
-    const { rings, dx, dz, cos: initial } = profile(l);
+  private drop(l: Log, laid: Placed[]): Placed | undefined {
+    const shape = profile(l);
+    const { rings, dx, dz, cos: initial } = shape;
     const a = rings[0].s, b = rings[3].s;
     const cx = l.a[0] - dx * a * initial, cz = l.a[2] - dz * a * initial;
     const width = Math.max(...rings.map(p => p.r));
+    const { planes, rim, foot, inset, center } = section(l, this.keys[2][0]);
     const samples = supports(laid, cx, cz, dx, dz, Math.max(-a, b) + width, width);
     let low = -0.5, high = 0.5;
     for (let step = 0; step < 12; step++) {
@@ -200,28 +236,31 @@ export class Scene {
       let height = -Infinity, pivot = 0;
       const left: Support = { along: 0, across: 0, y: -Infinity };
       const right: Support = { ...left };
-      const bear = (h: number, y: number, support: number, p?: Support) => {
+      const bear = (h: number, y: number, support: number, across: number, log?: Log) => {
         if (y > height) { height = y; pivot = h; }
         if (h > a * 0.28 && h < b * 0.28) return;
         const seat = h < 0 ? left : right;
         if (support > seat.y) {
           seat.y = support;
           seat.along = h;
-          seat.across = p?.across ?? 0;
-          seat.log = p?.log;
+          seat.across = across;
+          seat.log = log;
         }
       };
       for (let k = 0; k < 3; k++) {
         const { s, r } = rings[k], end = rings[k + 1];
         const slope = (end.r - r) / (end.s - s);
+        // The chipped rim stops short of the nominal end on the floor.
+        const from = k === 0 ? s + inset * r : s;
+        const to = k === 2 ? end.s - inset * end.r : end.s;
         for (let j = 0; j <= 12; j++) {
-          const u = s + (end.s - s) * j / 12;
+          const u = from + (to - from) * j / 12;
           const radius = r + slope * (u - s);
-          const h = u * cos + radius * sin;
-          const bed = this.bedBase(cx + h * dx, cz + h * dz);
+          const h = u * cos - radius * foot.up * sin, side = radius * foot.side;
+          const bed = this.bedBase(cx + h * dx - side * dz, cz + h * dz + side * dx);
           const base = Math.max(FLOOR, bed - SINK * radius);
-          const y = base + radius * cos - u * sin;
-          bear(h, y, y + Math.min(0.004, bed - base));
+          const y = base - radius * foot.up * cos - u * sin;
+          bear(h, y, y + Math.min(0.004, bed - base), base > FLOOR ? center * radius : side);
         }
         // Intersect a vertical line through each support with this capped
         // cone. v runs down, perpendicular to the tilted axis. Along that
@@ -238,21 +277,29 @@ export class Scene {
           const disc = R * R - q * p.across * p.across;
           if (disc < 0) continue;
           const root = Math.sqrt(disc);
-          let v = (R * m + root) / q;
+          let v = (R * m + root) / q, top = (R * m - root) / q;
+          let firm = v > 0.7 * R;
+          // Keep the part of the ray inside each split face: x*across - y*v <= d*(R + m*v).
+          for (const { x, y, d } of planes) {
+            const rate = y + d * m;
+            const cut = (x * p.across - d * R) / rate;
+            if (rate >= 0) top = Math.max(top, cut);
+            else if (cut < v) { v = cut; firm = y < -0.7; }
+          }
           if (tan !== 0) v = Math.min(v, (u - (tan > 0 ? start : finish)) / tan);
           const along = u - tan * v;
-          if (along < start - 1e-8 || along > finish + 1e-8 || v < (R * m - root) / q) continue;
+          if (along < start - 1e-8 || along > finish + 1e-8 || v < top) continue;
           const y = p.y - tan * h + v / cos + CLEARANCE;
-          const firm = p.log && v > 0.7 * R && Math.min(along - a, b - along) > CUT;
-          bear(h, y, firm ? y : -Infinity, p);
+          const seat = p.log && firm && Math.min(along - a, b - along) > CUT;
+          bear(h, y, seat ? y : -Infinity, p.across, p.log);
         }
       }
       if (height - Math.min(left.y, right.y) < 0.001) {
         // The line between the two patches of contact must pass under the center of mass.
         const offset = (left.across * right.along - right.across * left.along) / (right.along - left.along);
-        if (Math.abs(offset) > width * 0.28 || (left.log && left.log === right.log)) return;
+        if (Math.abs(offset - center * width) > width * 0.28 || (left.log && left.log === right.log)) return;
         const point = (s: number): V3 => [cx + s * dx * cos, height + s * sin, cz + s * dz * cos];
-        return { ...l, a: point(a), b: point(b) };
+        return { ...shape, sin, cos, rim, log: { ...l, a: point(a), b: point(b) } };
       }
       if (pivot < 0) high = sin;
       else low = sin;
@@ -260,7 +307,7 @@ export class Scene {
   }
 
   private stack(): Log[] {
-    const laid: Log[] = [];
+    const laid: Placed[] = [];
     const place = (i: number, row: number) => {
       const rng = new Rng(placeSeed(this.key, i, row));
       const lay = (x: number, z: number, span: number, depth: number, radius: number) => {
@@ -290,7 +337,7 @@ export class Scene {
         slot * (across ? rng.uniform(0.19, 0.45) : rng.uniform(0.62, 0.86)), depth,
         Math.min(0.22 * slot, rng.uniform(0.036, 0.059)));
     }
-    if (this.bedHalf < 0.16) return laid;
+    if (this.bedHalf < 0.16) return laid.map(p => p.log);
 
     // The flow has room in front of the back pieces and behind the leaning ones.
     for (let i = -half; i <= half + 1; i++) {
@@ -325,7 +372,7 @@ export class Scene {
           slot + rng.uniform(0.105, 0.21), rng.uniform(-0.155, 0.155), rng.uniform(0.037, 0.055))) break;
       }
     }
-    return laid;
+    return laid.map(p => p.log);
   }
 
   /** The scene as scene.wgsl reads it. */
