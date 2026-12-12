@@ -19,10 +19,6 @@ const ASH: vec3f = vec3f(0.11, 0.1, 0.095);
 /** Fine ash and dust between the lumps of charcoal. */
 const DUST: vec3f = vec3f(0.17, 0.155, 0.14);
 const STONE: vec3f = vec3f(0.18, 0.15, 0.12);
-const BRICK: vec3f = vec3f(0.2, 0.11, 0.07);
-const MORTAR: vec3f = vec3f(0.14, 0.12, 0.1);
-const BRICK_SIZE: vec2f = vec2f(0.23, 0.07);
-const JOINT: f32 = 0.008;
 const WALL_LIGHT: f32 = 0.8;
 const TAU: f32 = 6.2831853;
 
@@ -333,61 +329,48 @@ fn exposure(p: vec3f, own: u32) -> f32 {
   return exp(-nearest / WARMTH);
 }
 
-// Smooth noise in octaves, each half the size and half the weight of the last.
-fn fbm2(key: vec2u, p: vec2f, octaves: i32) -> f32 {
-  var sum = 0.0;
-  var weight = 0.5;
-  var total = 0.0;
-  var q = p;
-  for (var o = 0; o < octaves; o++) {
-    sum += weight * noise(key, q.x, q.y + f32(o) * 31.7);
-    total += weight;
-    weight *= 0.5;
-    q *= 2.03;
-  }
-  return sum / total;
-}
-
-// The back wall at height `y` above the floor's level, seen from `x`.
+// The worn lower edges of the bricks face the fire.
 fn wall(x: f32, y: f32) -> Surface {
-  let v = (y - FLOOR) / BRICK_SIZE.y;
-  let course = floor(v);
-  let u = x / BRICK_SIZE.x + 0.5 * (course - 2.0 * floor(course / 2.0));
-  let brick = floor(u);
-  let fu = u - brick;
-  let fv = v - course;
-  let edge = min(min(fu, 1.0 - fu) * BRICK_SIZE.x, min(fv, 1.0 - fv) * BRICK_SIZE.y);
-  let worn = 0.0015 * fbm2(bricks_key(), vec2f(x, y) / 0.01, 2);
-  let joint = clamp(1.0 - (edge + worn - 0.5 * JOINT) / pitch(), 0.0, 1.0);
-  let grain = fbm2(bricks_key(), vec2f(x, y) / 0.012 + 40.0, 3);
-  let tone = (0.82 + 0.14 * lattice(bricks_key(), i32(brick), i32(course))) * (0.88 + 0.24 * grain);
-  let q = x / max(bed_half(), 0.05);
-  let soot = 1.0 - 0.6 * exp(-q * q) * (0.8 + 0.4 * fbm2(bricks_key(), vec2f(x / 0.08, y / 0.2), 2));
-  let albedo = soot * (BRICK * tone + (MORTAR * (0.9 + 0.2 * grain) - BRICK * tone) * joint);
+  let seed = bricks_key().x;
+  let p = vec2f(x, y - FLOOR);
+  let plume = coal_noise(seed, (p + vec2f(0.13 * p.y, 0.0)) / vec2f(0.118, 0.245));
+  let scorch = coal_noise(seed + 1u, p / vec2f(0.038, 0.067));
+  let grain = coal_noise(seed + 2u, (p + vec2f(p.y, -p.x) * 0.45) / 0.007);
+  let grit = coal_noise(seed + 3u, p / 0.0018);
+  let worn = 0.0025 * scorch + 0.0013 * grain + 0.0007 * grit;
+  let v = (p.y + worn) / 0.096;
+  let row = i32(floor(v));
+  let u = (x + 0.009 * plume + worn) / 0.285 + 0.48 * f32(row) + 0.27 * fhash(seed, row, 0);
+  let face = fhash(seed, i32(floor(u)), row);
+  let edge = (0.5 - abs(fract(vec2f(u, v)) - 0.5)) * vec2f(0.285, 0.096);
+  let joint = 1.0 - smoothstep(0.001, 0.006 + pitch(), min(edge.x, edge.y));
+  let lip = smoothstep(0.0, 0.004, edge.y) * (1.0 - smoothstep(0.004, 0.009, edge.y));
+  let relief = 1.0 - 0.24 * joint + 0.145 * lip * sign(0.5 - fract(v));
+  let soot = smoothstep(0.085, 0.54, p.y + 0.18 * plume + 0.07 * scorch);
+  let tone = (0.65 + 0.25 * face + 0.14 * scorch + 0.115 * grain + 0.07 * grit) * relief;
+  let albedo = mix(vec3f(0.121, 0.092, 0.067), CHAR, soot) * tone * smoothstep(-0.02, 0.066, p.y + 0.018 * scorch);
   return Surface(albedo, vec3f(0.0, 0.0, 1.0), 0.0, WALL_LIGHT, 1.0, 0.0, 0.0, 0.0, 1.0);
 }
 
-const SLAB: f32 = 0.3;
-const SLAB_EDGE: f32 = 0.17;
-// The viewer stands this far from the bed, meters: the hearth stones' joints spread
-// toward the bottom edge as the floor comes nearer.
-const VIEWER: f32 = 1.5;
-
-// The hearth's floor at `x`, `z`: stone slabs, lit less the farther they lie from the
-// fire, and the front face of the bed glowing onto them.
-fn floor_surface(x: f32, z: f32) -> Surface {
-  let d = max(z, 0.0);
-  let near = VIEWER / (VIEWER - d);
-  let u = x / near / SLAB;
-  let slab = lattice(bricks_key(), i32(floor(u)), select(-7, -8, z > SLAB_EDGE));
-  let edge = min(min(fract(u), 1.0 - fract(u)) * SLAB * near, abs(z - SLAB_EDGE) * SLANT);
-  let joint = clamp(1.0 - (edge - 0.4 * JOINT * near) / pitch(), 0.0, 1.0);
+// A single course of flags. Loose ash drifts out from the broken edge of the bed.
+fn floor_surface(x: f32, z: f32, b: BedRow) -> Surface {
+  let seed = bricks_key().y;
+  let p = vec2f(x * (1.0 - z / 1.5), z);
+  let wear = coal_noise(seed, p / vec2f(0.059, 0.047));
+  let chip = coal_noise(seed + 1u, (p + vec2f(0.21 * z, -0.21 * x)) / 0.013);
+  let grit = coal_noise(seed + 2u, (p + vec2f(z, -x) * 0.38) / vec2f(0.0015, 0.0022));
+  let u = (p.x + 0.0028 * wear + 0.0017 * chip + 0.0008 * grit) / 0.49 + 0.35;
+  let slab = fhash(seed, i32(floor(u)), 0);
+  let edge = (0.5 - abs(fract(u) - 0.5)) * 0.49;
+  let joint = 1.0 - smoothstep(0.0007, 0.004 + pitch(), edge);
+  let stone = (0.62 + 0.19 * slab + 0.115 * wear + 0.13 * chip + 0.095 * grit) * (1.0 - 0.43 * joint);
+  let drift = b.outer * smoothstep(-0.145, 0.038, b.front - z + 0.071 * wear + 0.038 * chip) * smoothstep(0.0, 0.09, z);
+  let ash = drift * smoothstep(0.09, 0.79, 0.32 * wear + 0.44 * chip + 0.58 * grit);
+  let albedo = mix(STONE * stone, DUST * (1.04 + 0.31 * grit), ash) * smoothstep(WALL - 0.02, WALL + 0.074, z + 0.018 * wear);
   let out = max(z - BED_FRONT, 0.0);
   let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + out * out);
   let beyond = max(abs(x) - bed_half(), 0.0);
   let seen = 0.4 * BED_DEPTH / (BED_DEPTH + out) * smooth01(z / 0.03) * LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + beyond * beyond);
-  let stone = 0.8 + 0.3 * fbm2(bricks_key(), vec2f(x / near / 0.02, z / 0.02) + 90.0, 4);
-  let albedo = mix(STONE * (0.85 + 0.15 * slab) * stone, MORTAR * 0.6, joint);
   return Surface(albedo, vec3f(0.0, 1.0, 0.0), lit, lit, 0.5, 0.0, 0.0,
     EMISSIVITY * seen, 1.0);
 }
@@ -541,13 +524,13 @@ fn shade(h: Hit, b: BedRow) -> Surface {
   if (h.what == 0u) {
     s = wall(h.p.x, h.p.y);
   } else if (h.what == 1u) {
-    s = floor_surface(h.p.x, h.p.z);
+    s = floor_surface(h.p.x, h.p.z, b);
   } else if (h.what == 2u) {
     s = bed_surface(h.p.x, h.p.y, h.p.z, h.coal, h.normal, b);
     // Where the bed thins out to nothing it goes over into the floor it lies on.
     let thin = smooth01((h.p.y - FLOOR) / 0.004);
     if (thin < 1.0) {
-      var f = floor_surface(h.p.x, h.p.z);
+      var f = floor_surface(h.p.x, h.p.z, b);
       // Contact shadow extends into the thin fringe of each fragment.
       f.albedo *= 1.0 - 0.78 * smoothstep(0.0, 0.5, thin);
       let mark = select(s.ember_light, f.ember_light, thin < 0.5);
