@@ -96,6 +96,7 @@ function fail(why: string): void {
   const detail = m.querySelector('.why');
   if (detail) detail.textContent = why;
   canvas.hidden = true;
+  if (panel.open) panel.close();
 }
 
 const clamp01 = (x: number): number => Math.min(Math.max(x, 0), 1);
@@ -386,7 +387,7 @@ async function start(): Promise<void> {
     }
   });
   window.addEventListener('keydown', (e) => {
-    if (panel.open || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (lost || panel.open || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const key = e.key.toLowerCase();
     if (key === 'r') relight();
     else if (key === 'm') {
