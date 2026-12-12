@@ -110,7 +110,7 @@ export class Fire {
     this.scene = new Scene(this.hearth, w, h, this.spread);
     this.sceneBuffer = this.packScene();
     this.submit('ground', pass => this.volume.layout(pass, this.sceneBuffer));
-    renderer.setGrid(this.volume.grid);
+    renderer.setGrid(this.volume.grid, this.scene);
     renderer.setScene(this.sceneBuffer, false);
     renderer.bindSparks(this.sparkBuffer);
   }
@@ -137,11 +137,9 @@ export class Fire {
     return buf;
   }
 
-  /** How far from the middle the fire burns now, meters. */
+  /** The full bed smoulders before the flames have caught across it. */
   reach(): number {
-    const full = this.scene.reach(this.spread);
-    const first = Math.min(FIRST_REACH, full);
-    return first + (full - first) * caught(this.age);
+    return this.scene.reach(this.spread);
   }
 
   /** A change's work, in a pass of its own: `name` names it to the profile. */
@@ -163,7 +161,7 @@ export class Fire {
       this.rows = rows;
       if (nx !== old.grid.nx || ny !== old.grid.ny) {
         this.volume = new Volume(this.k, nx, ny, this.sparkBuffer);
-        this.renderer.setGrid(this.volume.grid, true);
+        this.renderer.setGrid(this.volume.grid);
       }
     }
     if (changed) {
@@ -210,7 +208,9 @@ export class Fire {
     split((t * EDDY_RISE) / EDDY_SIZE, s, si, STEP.eddyTi, STEP.eddyTf);
     s[STEP.eddyReach] = EDDY_REACH * f.ny;
     s[STEP.release] = w.release;
-    const reach = this.reach();
+    const full = this.reach();
+    const first = Math.min(FIRST_REACH, full);
+    const reach = first + (full - first) * caught(this.age);
     s[STEP.reach] = reach;
     s[STEP.drift] = w.drift;
     const half = 0.5 * f.nx * f.h;

@@ -1,7 +1,7 @@
 // Project the volume once per step. At display time, blend its last two
 // projections and light the hearth at the canvas's own resolution.
 
-import { cameraWgsl, VIEW_HEIGHT } from './camera';
+import { BED_TOP, cameraWgsl, FLOOR, VIEW_HEIGHT } from './camera';
 import type { Volume } from './volume';
 import noiseWgsl from './gpu/noise.wgsl';
 import sceneWgsl from './gpu/scene.wgsl';
@@ -13,6 +13,8 @@ import compositeWgsl from './gpu/composite.wgsl';
 import surfacesWgsl from './gpu/surfaces.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
 import { DT, type Grid } from './grid';
+import { noise } from './rng';
+import { type Scene, smooth } from './scene';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
 import type { Passes } from './timing';
@@ -237,8 +239,8 @@ export class Renderer {
     return [textures, groups, uniforms];
   }
 
-  /** Keep the wood's heat across a change of grid. A fresh fire starts cold. */
-  setGrid(grid: Grid, carryHeat = false): void {
+  /** A fresh bed starts hot under the ash. A resize keeps the existing heat. */
+  setGrid(grid: Grid, fresh?: Scene): void {
     const d = this.device;
     const previous = this.perGrid;
     const old = this.grid;
@@ -255,8 +257,8 @@ export class Renderer {
     owned.push(...this.near, this.nearMix, this.stops);
     this.flameMix = tex(d, nx, ny, 'rgba16float', usage);
     this.aux = tex(d, nx, ny, 'rgba16float', usage);
-    this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: !carryHeat });
-    if (carryHeat) {
+    this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: fresh !== undefined });
+    if (!fresh) {
       const encoder = d.createCommandEncoder();
       const pass = encoder.beginComputePass({ timestampWrites: this.timeEvent?.('carry-heat') });
       pass.setPipeline(this.pipes.carry);
@@ -273,7 +275,15 @@ export class Renderer {
       pass.end();
       d.queue.submit([encoder.finish()]);
     } else {
-      new Float32Array(this.therm.getMappedRange()).fill(700);
+      const temp = new Float32Array(this.therm.getMappedRange()).fill(700);
+      for (let i = 0; i < nx; i++) {
+        const x = (i + 0.5 - 0.5 * nx) * h;
+        const hot = smooth((fresh.bedHalf - Math.abs(x)) / 0.09) * (650 + 115 * noise(fresh.key, x / 0.07, 0.5));
+        for (let j = 0; (j + 0.5) * h < BED_TOP + 0.18; j++) {
+          const y = (j + 0.5) * h;
+          temp[j * nx + i] += hot * smooth(1 - (y - BED_TOP) / 0.18) * smooth(1 + (y - FLOOR) / 0.05);
+        }
+      }
       this.therm.unmap();
     }
     for (const r of previous) r.destroy();
