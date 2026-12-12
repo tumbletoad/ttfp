@@ -51,6 +51,7 @@ class Section {
 export class Wood {
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
+  private preview?: number;
   private wanted = 0;
   private nextFeed = 0;
   /** Gas-equivalent stock locked in the coals, no longer volatile. */
@@ -75,15 +76,34 @@ export class Wood {
     return (this.logs.get(grain)!.parts[0].owner - 1) / 3;
   }
 
-  layout(scene: Scene, seconds = 0): void {
+  /** A cancelled addition can reuse the same grain before another step runs. */
+  release(scene: Scene): void {
+    if (this.preview === undefined) return;
+    if (scene.logs.some(l => l.grain === this.preview)) this.wanted++;
+    else this.logs.delete(this.preview);
+    this.preview = undefined;
+  }
+
+  layout(scene: Scene, holding = false, seconds = 0): void {
     this.active.length = 0;
+    // Natural entries and retirements already changed the ledger in tend.
+    const live = new Set(scene.logs.map(l => l.grain));
+    for (const [grain, fuel] of this.logs) if (!holding && !live.has(grain)) {
+      this.logs.delete(grain);
+      this.wanted = live.size ? Math.max(1, this.wanted - fuel.share) : 0;
+      // Give a deliberate removal the same breathing room as a fresh split.
+      this.nextFeed = Math.max(this.nextFeed, seconds + MIN_FEED_GAP);
+    }
     for (const log of scene.logs) {
       let fuel = this.logs.get(log.grain);
       const opening = !fuel && seconds === 0 && log.grain < FIRST_FRESH;
       if (!fuel) {
         // Widening reveals more of the original pile, already partly spent.
-        fuel = this.add(log, 1, new Rng(placeSeed(scene.key, log.grain, 7)).uniform(0.32, 0.92), 730);
-        this.wanted++;
+        fuel = log.grain < FIRST_FRESH
+          ? this.add(log, 1, new Rng(placeSeed(scene.key, log.grain, 7)).uniform(0.32, 0.92), 730)
+          : this.add(log);
+        if (scene.isFresh(log)) this.preview = log.grain;
+        else this.wanted++;
       }
       const { parts } = fuel;
       parts.forEach((s, i) => {
@@ -150,7 +170,7 @@ export class Wood {
     this.logs.delete(parent.dry.grain);
   }
 
-  /** Once a simulated second. Let each change settle before the next. */
+  /** Once a simulated second, between gestures. Let each change settle before the next. */
   tend(scene: Scene, seconds: number): Scene {
     let live = 0;
     for (const [i, log] of scene.logs.entries()) {
@@ -190,14 +210,17 @@ export class Wood {
   }
 
   private feed(scene: Scene, seconds: number): Scene {
-    const log = scene.fresh();
+    const log = scene.fresh('tender');
     if (!log) return scene;
     const rng = new Rng(placeSeed(scene.key, log.grain, seconds));
-    const side = Math.max(0, scene.bedHalf - 0.14);
+    // Keep the whole pile spread out, but replace a dying fire over the live coals.
+    const reach = scene.reach(scene.spread);
+    const stocked = this.active.some(s => Math.abs(s.x) < reach && s.kelvin > 570 && s.left >= 0.25 * s.capacity);
+    const side = Math.max(0, (stocked ? scene.bedHalf : reach) - 0.14);
     let lowest = Infinity, best: Scene | undefined;
     for (let i = 0; i < 5; i++) {
-      const held = grip(log, [rng.uniform(-side, side), 0.18, rng.uniform(-0.055, 0.055)], rng.uniform(-0.4, 0.4));
-      const pile = scene.place(held);
+      const held = grip(log, 0.5, [rng.uniform(-side, side), 0.18, rng.uniform(-0.055, 0.055)], rng.uniform(-0.4, 0.4));
+      const pile = scene.place(held, 'tender');
       if (!pile) continue;
       const height = pile.tenderHeight();
       if (height < lowest) { lowest = height; best = pile; }

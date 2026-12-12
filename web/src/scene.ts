@@ -4,7 +4,7 @@
 // the viewer from the middle of the fire's depth, all in meters. The viewer looks a
 // little down, so a point `z` toward them shows `SLANT * z` lower in the picture.
 
-import { BED_DEPTH, BED_TOP, FLOOR, VIEW_HEIGHT } from './camera';
+import { BED_DEPTH, BED_TOP, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
 import { type Key, Rng, lattice, noise, placeSeed } from './rng';
 
 export const MARGIN = 0.15;
@@ -23,6 +23,7 @@ const SINK = 0.36;
 const BALANCE = 0.0005;
 // The r8uint visibility tile reserves zero for the hearth. The back row reaches slot MAX_LOGS + 1.
 export const MAX_LOGS = 255;
+const ADD_LIMIT = 64;
 export const FIRST_FRESH = 4 * (MAX_LOGS + 2);
 
 const LOGS_AT = 16;
@@ -87,12 +88,15 @@ function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span
   };
 }
 
-/** Position a fresh piece by its midpoint, turning it in plan. */
-export function grip(l: Log, center: V3, turn: number): Log {
-  const x = l.b[0] - l.a[0], z = l.b[2] - l.a[2];
-  const span = Math.hypot(x, z), yaw = Math.atan2(z, x) + turn;
-  const end = (t: number): V3 => [center[0] + t * span * Math.cos(yaw), center[1], center[2] + t * span * Math.sin(yaw)];
-  return { ...l, a: end(-0.5), b: end(0.5) };
+/** Lift the point u of the way along the grain to the hand, turning about it in plan. */
+export function grip(l: Log, u: number, hand: V3, turn = 0): Log {
+  const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
+  const length = Math.hypot(x, y, z), yaw = Math.atan2(z, x) + turn;
+  const lift = hand[1] - (l.a[1] + u * y);
+  const dy = Math.max(-0.7 * length, Math.min(0.7 * length, y + (2 * u - 1) * lift));
+  const span = Math.sqrt(length * length - dy * dy);
+  const end = (t: number): V3 => [hand[0] + t * span * Math.cos(yaw), hand[1] + t * dy, hand[2] + t * span * Math.sin(yaw)];
+  return { ...l, a: end(-u), b: end(1 - u) };
 }
 
 const polar = (angle: number) => ({ x: Math.cos(angle), y: Math.sin(angle) });
@@ -147,12 +151,13 @@ function shape(log: Log, key: number) {
   const start = -length * moment / (3 * mass), end = start + length;
   const cx = log.a[0] - start * dx * cos, cz = log.a[2] - start * dz * cos;
   const bases: number[] = [];
-  return { log, rim, radii, start, end, length, dx, dz, cx, cz, cy: log.a[1] - start * sin, sin, cos,
+  return { log, rim, radii, start, end, length, dx, dz, cx, cz, cy: log.a[1] - start * sin, sin, cos, c, s, cut,
     width: Math.max(...radii), bases, precarious: false };
 }
 
 type Piece = ReturnType<typeof shape>;
 type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number; drop: number };
+export type Hit = { log: Log; u: number; point: V3 };
 
 function pose(p: Piece): Log {
   const end = (s: number): V3 => [p.cx + s * p.dx * p.cos, p.cy + s * p.sin, p.cz + s * p.dz * p.cos];
@@ -264,6 +269,8 @@ export class Scene {
   private readonly falling: Map<number, Fall>;
   private nextGrain: number;
   private emptied: boolean;
+  /** The visitor took the last piece. Wider views reveal no more wood until a fresh fire. */
+  private cleared: boolean;
   readonly logs: Log[];
 
   constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene) {
@@ -282,8 +289,9 @@ export class Scene {
     this.falling = new Map(previous?.falling);
     this.pile = previous?.pile.slice() ?? [];
     this.emptied = previous?.emptied ?? false;
+    this.cleared = previous?.cleared ?? false;
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
-    if (!previous || (!this.emptied && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
+    if (!previous || (!this.emptied && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
     this.logs = this.pile.map(p => this.falling.get(p.log.grain)?.now.log ?? p.log);
   }
 
@@ -301,21 +309,58 @@ export class Scene {
     return Math.max(p.log.a[1], p.log.b[1]) + (p.precarious ? p.width : 0);
   }
 
-  /** Integers must pack exactly in f32. */
-  fresh(): Log | undefined {
-    if (this.pile.length >= MAX_LOGS || this.nextGrain > 2 ** 24) return;
-    const rng = new Rng(placeSeed(this.key, this.nextGrain, 4));
-    const side = 0.8 * Math.min(this.halfWidth, this.reach(this.spread));
-    return wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075), rng.uniform(0.23, 0.36),
-      rng.uniform(-0.15, 0.15), rng.uniform(0.035, 0.05));
+  /** Nearest smooth wood on the camera ray, in picture metres. Ignore individual bark chips. */
+  pick(x: number, y: number): Hit | undefined {
+    let hit: Hit | undefined;
+    for (const rest of this.pile) {
+      const p = this.falling.get(rest.log.grain)?.now ?? rest;
+      const { log, width } = p, { a, b } = log;
+      if (x < Math.min(a[0], b[0]) - width || x > Math.max(a[0], b[0]) + width) continue;
+      let z = Math.max(a[2], b[2]) + width;
+      const back = Math.max(Math.min(a[2], b[2]) - width, hit?.point[2] ?? -Infinity);
+      for (let i = 0; i < 64 && z > back; i++) {
+        const h = y + SLANT * z;
+        if (h < this.bedBase(x, z)) break;
+        const along = (x - a[0]) * p.dx + (z - a[2]) * p.dz;
+        const s = along * p.cos + (h - a[1]) * p.sin;
+        const side = (z - a[2]) * p.dx - (x - a[0]) * p.dz, up = (h - a[1]) * p.cos - along * p.sin;
+        const u = Math.max(0, Math.min(1, s / p.length)), k = Math.min(2, Math.floor(3 * u));
+        const r = p.radii[k] + (3 * u - k) * (p.radii[k + 1] - p.radii[k]);
+        const v = p.c * side + p.s * up, w = p.c * up - p.s * side, radius = Math.hypot(v, w);
+        const cut = 0.16 * r + 0.55 * Math.max(0, radius - 0.78 * r);
+        const d = Math.max(cut - Math.min(s, p.length - s), radius - 0.995 * r,
+          v - p.cut * r, 0.95 * w - 0.32 * v - (0.45 + 0.4 * p.cut) * r);
+        if (d < 0.00005) {
+          hit = { log, u, point: [x, h, z] };
+          break;
+        }
+        z -= 0.65 * d;
+      }
+    }
+    return hit;
   }
 
-  remove(grain: number): Scene {
+  /** A preview consumes no grain until the piece is laid. Integers must pack exactly in f32. */
+  fresh(by: 'hand' | 'tender' = 'hand'): Log | undefined {
+    if (this.pile.length >= (by === 'hand' ? ADD_LIMIT : MAX_LOGS) || this.nextGrain > 2 ** 24) return;
+    const rng = new Rng(placeSeed(this.key, this.nextGrain, 4));
+    const side = 0.8 * Math.min(this.halfWidth, this.reach(this.spread));
+    const l = wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075), rng.uniform(0.23, 0.36),
+      rng.uniform(-0.15, 0.15), rng.uniform(0.035, 0.05));
+    let height = 0.48;
+    for (const q of this.logs) height = Math.max(height, q.a[1] + 0.12, q.b[1] + 0.12);
+    l.a[1] = l.b[1] = height;
+    return l;
+  }
+
+  /** Keep the original scene through a gesture. Discarding the proposal cancels it. */
+  remove(grain: number, by?: 'hand'): Scene {
     const next = this.fit(this.width, this.height);
     const index = next.pile.findIndex(p => p.log.grain === grain);
     if (index >= 0) {
       next.pile.splice(index, 1);
       next.emptied = !next.pile.length;
+      next.cleared ||= by === 'hand' && next.emptied;
       next.logs.splice(index, 1);
       next.falling.delete(grain);
       next.settle(index, new Set([grain]));
@@ -323,30 +368,187 @@ export class Scene {
     return next;
   }
 
-  place(held: Log): Scene | undefined {
-    const next = this.fit(this.width, this.height);
+  private now(p: Piece) {
+    return this.falling.get(p.log.grain)?.now ?? p;
+  }
+
+  private above(index: number) {
+    return this.pile.slice(index + 1).map(l => this.now(l));
+  }
+
+  /** Pull toward the viewer unless the load catches the front face. */
+  draw(log: Log): number {
+    const i = this.logs.indexOf(log), p = this.now(this.pile[i]);
+    const q = this.above(i).find(l => (contact(l, p, true)?.y ?? 0) > 0.0001);
+    if (!q) return 0;
+    const hit = contact(p, q, true);
+    return hit && q.cz + q.dz * hit.h + q.dx * hit.w > p.cz + p.width * 0.6 ? -1 : 1;
+  }
+
+  /** Draw a trapped piece toward the viewer. Keep the weight on it while the contact lasts. */
+  carry(held: Log, stride: number, origin: Scene = this, shove = 0): Scene {
+    const i = this.logs.findIndex(l => l.grain === held.grain);
+    let p = shape(held, this.keys[2][0]);
+    if (i >= 0 && !this.isFresh(held)) {
+      const current = this.now(this.pile[i]);
+      const above = this.above(i);
+      const covered = (q: Piece) => above.some(o => (contact(o, q, true)?.y ?? 0) > 0.0001);
+      const first = origin.pile.find(q => q.log.grain === held.grain) ?? current;
+      const under = above.length > 0 && (covered(first) || covered(current));
+      // On the way back into the pile, let depth yield before losing the picked point.
+      if (!above.length && current.cz > p.cz && current.cz > first.cz) {
+        for (const dz of [0, 0.02, 0.04, 0.06, 0.08]) {
+          const y = p.cy + SLANT * dz;
+          const q = { ...p, cy: y, cz: p.cz + dz };
+          this.clear(q, i);
+          if (q.cy <= y + BALANCE) { p = q; break; }
+        }
+      }
+      const travel = Math.hypot(p.cx - current.cx, under ? 0 : p.cy - current.cy, p.cz - current.cz,
+        0.5 * p.length * (p.dz - current.dz), 0.5 * p.length * (p.sin - current.sin));
+      const fit = (q: Piece) => {
+        q.cy = Math.min(q.cy, current.cy + stride);
+        let ceiling = Infinity;
+        if (covered(q)) for (const other of above) {
+          let hit = contact(q, other, true);
+          if (hit && !Number.isFinite(hit.y)) hit = contact(q, other);
+          if (hit && Number.isFinite(hit.y)) {
+            const start = origin.pile.find(l => l.log.grain === other.log.grain);
+            const give = start?.bases.includes(held.grain) ? Math.min(0.003, Math.max(0, start.cy + 0.016 - other.cy)) : 0;
+            ceiling = Math.min(ceiling, q.cy - hit.y + give);
+          }
+        }
+        q.cy = Math.min(q.cy, ceiling);
+        this.clear(q, i);
+        if (!above.length && this.falling.size) this.clear(q, i, 1);
+        return q.cy <= ceiling + 0.0001 && Math.abs(q.cy - current.cy) < stride + 0.001;
+      };
+      const limit = travel > stride ? stride / travel : 1;
+      for (let f = limit;; f /= 2) {
+        const q = between(current, p, f);
+        if (fit(q)) { p = q; break; }
+        if (f === limit && p.cy > current.cy + 0.005 && !covered(current)) {
+          const lift = { ...current, cy: current.cy + Math.min(stride, p.cy - current.cy) };
+          if (fit(lift)) { p = lift; break; }
+        }
+        // A blocked end can still slide along its load as it comes out.
+        if (under && p.cz > current.cz + 0.002 && p.cy - first.cy > SLANT * (p.cz - first.cz)) {
+          const step = Math.min(f * travel, 0.012, p.cz - current.cz);
+          const dx = (Math.sign(shove) || 1) * step;
+          const slide = { ...current, cx: current.cx + dx, cz: current.cz + step / 2 };
+          if (fit(slide)) { p = slide; break; }
+          slide.cx = current.cx - step;
+          slide.cy = current.cy;
+          if (!shove && fit(slide)) { p = slide; break; }
+        }
+        // Keep deliberate small movements. Stop backtracking when only creep is possible.
+        if (f * travel * 0.5 < 0.002) {
+          const slide = { ...current, cx: current.cx + Math.max(-stride, Math.min(stride, shove)) };
+          p = shove && fit(slide) ? slide : { ...current };
+          break;
+        }
+      }
+      if (covered(p) || (under && above.some(q => q.cy + q.width + p.width > p.cy))) {
+        const next = this.fit(this.width, this.height);
+        next.logs[i] = p.log = pose(p);
+        next.pile[i] = p;
+        next.falling.delete(held.grain);
+        next.settle(i + 1, new Set([held.grain]), true);
+        return next;
+      }
+    }
+    const next = this.remove(held.grain);
+    next.clear(p, next.pile.length);
+    p.log = pose(p);
+    next.pile.push(p);
+    next.logs.push(p.log);
+    return next;
+  }
+
+  isFresh(log: Log): boolean {
+    return log.grain === this.nextGrain;
+  }
+
+  /** A click on an empty hearth aims for the coals. Dragging picks its own spot. */
+  add(log: Log): Scene | undefined {
+    if (!this.logs.length) {
+      const { a, b } = log;
+      log = grip(log, 0.5, [(a[0] + b[0]) / 4, a[1], (a[2] + b[2]) / 4]);
+    }
+    return this.place(log);
+  }
+
+  place(held: Log, by: 'hand' | 'tender' = 'hand'): Scene | undefined {
+    const fresh = this.isFresh(held);
+    const limit = by === 'hand' ? ADD_LIMIT : MAX_LOGS;
+    if (fresh ? this.pile.length >= limit : !this.logs.some(l => l.grain === held.grain)) return;
+    const index = this.logs.indexOf(held);
+    const heldHere = !fresh && index >= 0;
+    if (heldHere && index < this.logs.length - 1) {
+      const from = this.pile[index], above = this.above(index);
+      const under = above.some(q => (contact(q, from, true)?.y ?? 0) > 0.0001);
+      if (under || !above.some(q => (contact(from, q, true)?.y ?? 0) > 0)) {
+        const target = this.rest(from, index, this.halfWidth, true);
+        if (target && Math.max(target.log.a[2], target.log.b[2]) <= 0.1901) {
+          const next = this.fit(this.width, this.height);
+          const distance = next.move(index, from, target);
+          next.settle(index + 1, new Set([held.grain, ...next.falling.keys()]), false, distance);
+          return next;
+        }
+      }
+    }
+    const next = this.remove(held.grain);
     const from = shape(held, this.keys[2][0]);
-    const rest = next.rest(from, next.pile.length);
+    const rest = next.rest(from, next.pile.length, by === 'hand' ? this.halfWidth : this.bedHalf, heldHere);
     if (!rest) return;
     next.emptied = false;
-    next.nextGrain++;
-    // Bring wood over the front lip, initially below the picture and outside the gas.
-    from.cx = rest.cx;
-    from.cz = 0.54;
-    from.cy = FLOOR + from.width;
-    from.dx = from.cos = 1;
-    from.dz = from.sin = 0;
-    let lift = rest.cy + 0.08;
-    const span = Math.max(rest.end, -rest.start) + rest.width;
-    for (const q of next.pile) {
-      const { a, b } = q.log;
-      if (Math.min(a[0], b[0]) > rest.cx + span + q.width ||
-          Math.max(a[0], b[0]) < rest.cx - span - q.width) continue;
-      lift = Math.max(lift, Math.max(a[1], b[1]) + q.width + rest.width + 0.03);
+    if (fresh) next.nextGrain++;
+    let lift = 0;
+    if (by === 'tender') {
+      // Bring wood over the front lip, initially below the picture and outside the gas.
+      from.cx = rest.cx;
+      from.cz = 0.54;
+      from.cy = FLOOR + from.width;
+      from.dx = from.cos = 1;
+      from.dz = from.sin = 0;
+      lift = rest.cy + 0.08;
+      const span = Math.max(rest.end, -rest.start) + rest.width;
+      for (const q of next.pile) {
+        const { a, b } = q.log;
+        if (Math.min(a[0], b[0]) > rest.cx + span + q.width ||
+            Math.max(a[0], b[0]) < rest.cx - span - q.width) continue;
+        lift = Math.max(lift, Math.max(a[1], b[1]) + q.width + rest.width + 0.03);
+      }
+    } else if (heldHere) {
+      // The grip was already visible. A new landing must be reachable without lifting it.
+      const check = { ...from };
+      next.clear(check, next.pile.length);
+      if (check.cy > from.cy + 0.001) return;
+    } else {
+      from.cy = Math.max(from.cy, rest.cy);
+      next.clear(from, next.pile.length);
     }
     from.log = pose(from);
     next.move(next.pile.length, from, rest, lift);
     return next;
+  }
+
+  nudge(grain: number, u: number, distance: number): Scene {
+    const i = this.logs.findIndex(l => l.grain === grain);
+    const p = this.pile[i];
+    if (!p) return this;
+    const below = this.pile.slice(0, i);
+    for (const shift of [distance, distance / 2, distance / 4]) {
+      const turn = (2 * u - 1) * shift / p.length;
+      const moved = grip(p.log, -p.start / p.length, [p.cx + shift, p.cy, p.cz], turn);
+      const rest = this.drop(shape(moved, this.keys[2][0]), below, 'rest');
+      if (!rest || rest.cy > p.cy + 0.01 || this.blocked(rest, i)) continue;
+      const next = this.fit(this.width, this.height);
+      next.move(i, shape(this.logs[i], this.keys[2][0]), rest);
+      next.settle(i + 1, new Set([grain]));
+      return next;
+    }
+    return this;
   }
 
   /** Lose material in place. A weak span can snap under its load or its own weight. */
@@ -383,32 +585,40 @@ export class Scene {
   }
 
   /** Try the old footprint first, then let an unbalanced piece slip a little. */
-  private rest(p: Piece, index: number): Piece | undefined {
+  private rest(p: Piece, index: number, within = this.halfWidth, held = false): Piece | undefined {
     const laid = this.pile.slice(0, index);
     const release = index === this.pile.length;
-    const steps = release ? [0, 0.02, 0.04, 0.07, 0.1, 0.13, 0.16, 0.2, 0.25]
+    const steps = release || held ? [0, 0.02, 0.04, 0.07, 0.1, 0.13, 0.16, 0.2, 0.25]
       : [0, 0.012, 0.03, 0.055, 0.085, 0.12];
+    // Let depth absorb a missed contact before sliding away from the hand.
+    const lateral = p.log.grain === this.nextGrain ? 1 : 0.5;
     const bearing = Math.atan2(p.dz, p.dx);
     for (const step of steps) {
       for (let i = 0; i < (step ? 8 : 1); i++) {
         const a = i * Math.PI / 4;
-        const cx = p.cx + step * (release ? Math.sin(a) : Math.cos(a));
+        const cx = p.cx + step * (release ? lateral * Math.sin(a) : Math.cos(a));
         const yaw = release ? bearing + 4 * step * (Math.sin(2 * a) - p.dz) : bearing;
         const dz = Math.sin(yaw);
         let cz = p.cz + step * (release ? Math.cos(a) : Math.sin(a));
+        if (held && !release) cz = Math.min(cz, 0.19 - Math.max(p.start * dz, p.end * dz));
         if (release && step) {
           const left = dz * p.start, right = dz * p.end;
           cz = Math.max(-0.18 - Math.min(left, right), Math.min(0.19 - Math.max(left, right), cz));
         }
-        const q = this.drop({ ...p, cx, cz, dx: Math.cos(yaw), dz, sin: 0, cos: 1, bases: [] }, laid, 'rest');
+        const direct = held && !step;
+        const q = this.drop(direct ? { ...p, cz, bases: [] } :
+          { ...p, cx, cz, dx: Math.cos(yaw), dz, sin: 0, cos: 1, bases: [] }, laid, 'rest');
         if (!q) continue;
         if (release) {
-          if (Math.min(q.log.a[0], q.log.b[0]) > this.bedHalf || Math.max(q.log.a[0], q.log.b[0]) < -this.bedHalf) continue;
+          if (Math.min(q.log.a[0], q.log.b[0]) > within || Math.max(q.log.a[0], q.log.b[0]) < -within) continue;
           if (Math.min(q.log.a[2], q.log.b[2]) < -0.18 || Math.max(q.log.a[2], q.log.b[2]) > 0.19) continue;
           if (Math.max(q.log.a[1], q.log.b[1]) > VIEW_HEIGHT - 0.12) continue;
-          return q;
+          // A freed piece must be able to tip onto both bearings from the hand.
+          if (!held) return q;
         }
-        if (q.cy > p.cy + 0.0001 || this.blocked(q, index)) continue;
+        // Ash gives under the hand. It cannot lift a piece already resting evenly on it.
+        if (direct && cz === p.cz && !q.bases.length && q.sin === p.sin && q.cy > p.cy) return { ...p, bases: [] };
+        if (q.cy > p.cy + (direct ? BALANCE : 0.0001) || this.blocked(q, index)) continue;
         if ([0.25, 0.5, 0.75].every(f => {
           const mid = between(p, q, f);
           this.clear(mid, index, f);
@@ -417,16 +627,26 @@ export class Scene {
       }
     }
     // A trapped piece cannot slip. Let it come down on the first obstruction.
-    if (!release) return this.drop({ ...p, bases: [] }, laid, 'stop');
+    if (!release && (!held || this.above(index).some(q => (contact(q, p, true)?.y ?? 0) > 0.0001))) {
+      return this.drop({ ...p, bases: [] }, laid, 'stop');
+    }
   }
 
-  private settle(start: number, changed: Set<number>): void {
-    let distance = 0;
+  private settle(start: number, changed: Set<number>, straight = false, distance = 0): void {
     for (let i = start; i < this.pile.length; i++) {
       const p = this.pile[i];
       if (!changed.has(p.log.grain) && !p.bases.some(g => changed.has(g))) continue;
-      const rest = this.rest(p, i);
+      const rest = straight ? this.drop({ ...p, bases: [] }, this.pile.slice(0, i), 'stop') : this.rest(p, i);
       if (!rest) continue;
+      if (straight) {
+        const prior = this.now(p);
+        if (rest.cy > prior.cy + 0.0031) {
+          this.falling.delete(p.log.grain);
+          this.pile[i] = prior;
+          continue;
+        }
+        rest.bases = p.bases;
+      }
       distance = Math.max(distance, this.move(i, shape(this.logs[i], this.keys[2][0]), rest));
       changed.add(p.log.grain);
     }

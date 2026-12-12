@@ -35,14 +35,21 @@ fn stops_at(uv: vec2f) -> vec4f {
   return vec4f(near, far, textureLoad(hearth, center, 0).a, bed);
 }
 
+// One-based tile origin for an intervening draw. Zero means the full fixed step.
+fn cell_at(local: vec3u) -> vec3u {
+  return local + vec3u(8u * (max(V.preview, vec2u(1u)) - 1u), 0u);
+}
+
 @compute @workgroup_size(8, 8)
-fn lay_stops(@builtin(global_invocation_id) id: vec3u) {
+fn lay_stops(@builtin(global_invocation_id) local: vec3u) {
+  let id = cell_at(local);
   let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
   textureStore(stop_out, id.xy, stops_at(uv));
 }
 
 @compute @workgroup_size(8, 8)
-fn emit(@builtin(global_invocation_id) id: vec3u) {
+fn emit(@builtin(global_invocation_id) local: vec3u) {
+  let id = cell_at(local);
   let i = id.x;
   let j = id.y;
   let k = j * V.nx + i;
@@ -96,14 +103,15 @@ fn emit(@builtin(global_invocation_id) id: vec3u) {
       rad += part;
     }
   }
+  textureStore(flame, id.xy, rad);
+  textureStore(near_out, id.xy, near);
+  if (V.preview.x != 0u) { return; }
   flow /= max(weight, 1.0);
   F[V.heat + k] = heat;
   F[V.burn + k] = burned;
   F[V.light + k] = dot(rad.rgb, LUMA);
   F[V.mu + k] = flow.x;
   F[V.mv + k] = flow.y;
-  textureStore(flame, id.xy, rad);
-  textureStore(near_out, id.xy, near);
   // Sparks start where a flame takes hold or a visible coal glows.
   let surface = stop.z > 0.0;
   let lit = smooth01((V.reach - abs((uv.x - 0.5) * f32(V.nx) * V.cell)) / FIRE_EDGE);

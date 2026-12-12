@@ -2,7 +2,7 @@
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
-import { BED_SURFACE, BED_TOP, VIEW_HEIGHT } from './camera';
+import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire } from './fire';
 import { Governor } from './govern';
 import { Kernels } from './volume';
@@ -10,6 +10,7 @@ import { type Params, defaults } from './life';
 import { Meter } from './meter';
 import { Cap, Refresh } from './pace';
 import { cpu } from './profile';
+import { tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { PACKED_HDR, Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
@@ -309,11 +310,15 @@ async function start(): Promise<void> {
   }
   renderer.resize(w, h);
   let fire!: Fire;
+  const add = document.querySelector<HTMLButtonElement>('#add')!;
+  const hands = tending(canvas, add, () => fire, () => !panel.open);
   const light = (): void => {
+    hands.cancel();
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params);
+    fire.beforeStep = hands.sample;
     cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
@@ -330,7 +335,7 @@ async function start(): Promise<void> {
     }, RECOVERED * 1000);
   }
 
-  // ---- Settings and display ----
+  // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
   const fpsChoice = panel.querySelector<HTMLSelectElement>('[name=fps]')!;
   const qualityChoice = panel.querySelector<HTMLSelectElement>('[name=quality]')!;
@@ -339,6 +344,7 @@ async function start(): Promise<void> {
   const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
 
   let idleTimer = 0;
+  let restsAt = 0;
   const hideControls = (): void => {
     clearTimeout(idleTimer);
     document.body.classList.remove('controls');
@@ -347,9 +353,12 @@ async function start(): Promise<void> {
     if (panel.open) return;
     document.body.classList.add('controls');
     clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(hideControls, ms);
+    // Motion after a press must not cut its longer rest short.
+    restsAt = Math.max(restsAt, performance.now() + ms);
+    idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
   };
   const openPanel = (): void => {
+    if (hands.busy) return;
     fire.stopStirring();
     hideControls();
     // Opening the panel must leave a seeded or URL draft exactly as it was.
@@ -409,17 +418,21 @@ async function start(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (lost || panel.open || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const key = e.key.toLowerCase();
-    if (key === 'r') relight();
+    if (key === 'escape') hands.cancel();
+    else if (key === 'r') relight();
+    else if (hands.busy) return;
     else if (key === 'm') {
       showMeter(!meter.shown);
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel();
   });
+  let air = false;
   canvas.addEventListener('click', e => {
     // Let the tap land before revealing any button underneath it.
     if (e.pointerType !== 'mouse') wake(TAP_REST);
+    air = (e.detail === 1 || air) && !hands.touchedWood;
   });
-  canvas.addEventListener('dblclick', openPanel);
+  canvas.addEventListener('dblclick', () => { if (air) openPanel(); });
 
   const stopStirring = (): void => fire.stopStirring();
   canvas.addEventListener('pointerleave', stopStirring);
@@ -433,13 +446,14 @@ async function start(): Promise<void> {
   });
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'touch') wake(MOUSE_REST);
-    if (e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
+    if (hands.busy || e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
         canvas.hasPointerCapture(e.pointerId) || panel.open || document.hidden) return stopStirring();
-    const x = (2 * e.clientX / canvas.clientWidth - 1) * fire.scene.halfWidth;
-    const y = (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT;
+    const { x, y } = hands.picture(e);
     fire.stir(x, y);
   });
-  document.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') hideControls(); });
+  // A used Add wood stays in reach for the next piece.
+  add.addEventListener('pointerup', () => wake(TAP_REST));
+  document.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideControls(); });
   document.addEventListener('visibilitychange', hideControls);
   window.addEventListener('blur', hideControls);
 
@@ -473,6 +487,7 @@ async function start(): Promise<void> {
     }
     try {
       fire.resize(w, h, rows);
+      hands.invalidate();
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.
       lost = true;
@@ -578,10 +593,11 @@ async function start(): Promise<void> {
   /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
   const draw = (target?: GPUTextureView, tag = -1): void => {
     cpu?.open('draw/view');
+    const encoder = device.createCommandEncoder();
+    if (hands.busy) hands.preview(encoder);
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
-    const encoder = device.createCommandEncoder();
     renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
     cpu?.close();
     cpu?.open('draw/resolve');

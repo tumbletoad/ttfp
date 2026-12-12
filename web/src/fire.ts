@@ -3,7 +3,7 @@ import { DEPTH_CELLS, DT, Grid, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm } from './rng';
-import { MARGIN, Scene } from './scene';
+import { type Log, MARGIN, Scene } from './scene';
 import { Wood } from './wood';
 import { Poses } from './poses';
 import { cpu } from './profile';
@@ -78,6 +78,9 @@ export class Fire {
   scene: Scene;
   private readonly poses: Poses;
   private readonly wood: Wood;
+  private holding = false;
+  private changed = false;
+  beforeStep?: () => void;
   volume: Volume;
   private readonly sparkBuffer: GPUBuffer;
   private spread: number;
@@ -128,8 +131,22 @@ export class Fire {
     return fits;
   }
 
+  /** Accept the last proposal before the next fixed step. */
+  tend(scene: Scene, holding = false): void {
+    if (this.holding && !holding) this.wood.release(scene);
+    this.holding = holding;
+    const { width, height, spread } = this.scene;
+    this.scene = scene.width === width && scene.height === height && scene.spread === spread
+      ? scene : scene.fit(width, height, spread);
+    this.changed = true;
+  }
+
+  preview(encoder: GPUCommandEncoder, log: Log): void {
+    if (this.steps && this.poses.preview(log)) this.renderer.preview(encoder, this.scene, this.poses);
+  }
+
   private layout(): void {
-    this.wood.layout(this.scene, this.steps * DT);
+    this.wood.layout(this.scene, this.holding, this.steps * DT);
     this.poses.update(this.scene, true);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
   }
@@ -163,9 +180,10 @@ export class Fire {
     const before = this.scene;
     if (resized || before.spread !== spread) this.scene = before.fit(w, h, spread);
     // Narrowing the fire leaves the bed and its wood in place.
-    const redraw = resized || this.scene.bedHalf > before.bedHalf;
+    const redraw = resized || this.scene.bedHalf > before.bedHalf || (old !== this.volume && !!this.poses.shown);
     if (redraw) {
       this.layout();
+      this.changed = false;
     }
     cpu?.close();
     if (redraw) this.renderer.setScene(this.scene, this.poses);
@@ -191,6 +209,10 @@ export class Fire {
 
   stopStirring(): void {
     this.stroke = undefined;
+  }
+
+  tap(x: number, y: number): void {
+    this.k.device.queue.writeBuffer(this.sparkBuffer, 4, new Float32Array([x, y]));
   }
 
   /** One swept segment in picture meters per solver step, regardless of mouse polling rate. */
@@ -259,7 +281,9 @@ export class Fire {
     let ran = 0;
     while (this.pending >= DT) {
       this.pending -= DT;
-      if (this.scene.spread !== aim) {
+      this.beforeStep?.();
+      // Keep the widest layout for cancellation while the flame reach still follows aim.
+      if (this.scene.spread !== aim && (!this.holding || aim > this.scene.spread)) {
         cpu?.open('fit');
         this.fit(this.scene.width, this.scene.height, this.rows, aim);
         cpu?.close();
@@ -276,13 +300,14 @@ export class Fire {
   }
 
   private stepOnce(params: Params, aim: number): void {
-    let moving = this.scene.advance(DT);
-    if (!moving && this.steps && this.steps % 60 === 0) {
+    let moving = this.scene.advance(DT) || this.changed;
+    if (!moving && !this.holding && this.steps && this.steps % 60 === 0) {
       const next = this.wood.tend(this.scene, this.steps * DT);
       moving = next !== this.scene;
       this.scene = next;
     }
-    if (moving) this.wood.layout(this.scene, this.steps * DT);
+    if (moving) this.wood.layout(this.scene, this.holding, this.steps * DT);
+    this.changed = false;
     // The opening's clock runs with the steps, so the same steps give the same fire
     // however many a display's frame asks for at once.
     cpu?.open('weather');
@@ -296,7 +321,7 @@ export class Fire {
     cpu?.open('encode');
     const encoder = this.k.device.createCommandEncoder();
     if (moving && this.poses.update(this.scene)) {
-      this.volume.move(encoder);
+      if (this.poses.bounds[0]) this.volume.move(encoder);
       this.renderer.move(encoder, this.scene, this.poses);
     }
     this.volume.step(encoder, this.passes);

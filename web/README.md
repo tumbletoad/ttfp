@@ -24,14 +24,18 @@ npm run serve          # builds, then serves http://localhost:8080/
 
 You can also open `dist/index.html` from disk in a browser with WebGPU.
 
-Move the pointer or tap the hearth to reveal Settings. Sweep the mouse across a flame to bend it briefly in the direction of travel. Tab reaches Settings.
+Move the pointer or tap the hearth to show **Add wood** and **Settings**. Tab reaches both buttons. Sweep the mouse through a flame to bend it briefly.
 
-Settings offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate and the meter. You can also double-click the hearth to reach settings.
+Click or tap **Add wood** to lay a log, or press Enter with the button focused. Drag from the button to place the log yourself.
+
+Tap a log to nudge it. Drag near one end to turn it. A piece wedged under another may need a sideways pull. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out, or press Escape to cancel.
+
+Settings offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate and the meter. You can also double-click open air to reach settings.
 
 | Key | Action |
 |---|---|
 | ? or H | Open settings |
-| Escape | Close settings |
+| Escape | Close settings or cancel a drag |
 | R | Light a fresh fire |
 | M | Toggle the meter |
 

@@ -129,7 +129,7 @@ export class Timber {
     d.queue.submit([encoder.finish()]);
   }
 
-  draw(encoder: GPUCommandEncoder, scene: Scene, poses: Poses, time?: Timer): void {
+  draw(encoder: GPUCommandEncoder, scene: Scene, poses: Poses, time?: Timer): Box | undefined {
     const logs = poses.logs;
     const grow = !this.vertices || this.vertices.size < 16 * count * logs.length;
     if (grow) {
@@ -158,7 +158,7 @@ export class Timber {
     let left = 0, top = 0, right = width, bottom = height;
     const b = poses.bounds;
     for (let i = 0; i < logs.length; i++) {
-      const l = logs[i];
+      const l = poses.shown?.grain === logs[i].grain ? poses.shown : logs[i];
       const box = this.boxes[i] ??= new Box();
       // Only a new layout changes the projection of an unchanged log.
       if (b[1] && box.log === l) continue;
@@ -232,5 +232,10 @@ export class Timber {
         color.end();
       }
     }
+    this.box.left = left;
+    this.box.top = top;
+    this.box.right = right;
+    this.box.bottom = bottom;
+    return this.box;
   }
 }
