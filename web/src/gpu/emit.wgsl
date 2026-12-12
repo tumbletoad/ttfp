@@ -141,10 +141,16 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
   let inflow = F[V.gust + i];
   let oxygen = sqrt(max(a.x, 0.0) / TOO_STILL) + FRONT_AIR * inflow;
   let burning = SMOULDER.x + SMOULDER.y * oxygen / (oxygen + 0.6);
-  let rad = max(textureSampleLevel(near_tex, lin, uv, 0.0).r, 0.0);
+  let height = (f32(j) + 0.5) * V.cell;
+  let bed = 1.0 - smoothstep(BED_TOP - 0.012, BED_SURFACE, height);
+  // Sample above the coals to limit how much their own glow reheats them.
+  let above = uv + vec2f(0.0, bed * 0.075 / VIEW_HEIGHT);
+  let rad = max(textureSampleLevel(near_tex, lin, above, 0.0).r, 0.0);
   let gas = AMBIENT + a.y;
-  let wood = smooth01(((f32(j) + 0.5) * V.cell - BED_SURFACE) / 0.01);
-  let fire = burning - WOOD_COOL * wood + LICK * min(rad, 1.0) + GAS_SHARE * max(gas - burning, 0.0);
+  let wood = smooth01((height - BED_SURFACE) / 0.01);
+  let coal = -30.0 + 72.0 * smoothstep(0.003, 0.034, rad) + 55.0 * (inflow - 1.0);
+  let flame = burning - WOOD_COOL * wood + LICK * min(rad, 1.0) + GAS_SHARE * max(gas - burning, 0.0);
+  let fire = mix(flame, burning + coal, bed);
   let x = (f32(i) + 0.5 - 0.5 * f32(V.nx)) * V.cell;
   let lit = smooth01((V.reach - abs(x)) / FIRE_EDGE);
   let k = j * V.nx + i;
