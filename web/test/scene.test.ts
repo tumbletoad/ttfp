@@ -103,3 +103,13 @@ test('a wide fire has layered wood, room between core logs and repeatable placem
     assert.ok(core.reduce((sum, l) => sum + Math.abs(l.a[0] - l.b[0]), 0) < 1.8 * bedHalf);
   }
 });
+
+test('a wider view uncovers new logs once and the original pile stays put', () => {
+  const small = hearth(17, 540, 1200);
+  const wide = small.fit(2560, 1080);
+  assert.ok(wide.logs.length > small.logs.length);
+  assert.deepEqual(wide.logs.slice(0, small.logs.length), small.logs);
+  const again = wide.fit(540, 1200, 0).fit(2560, 1080, 0.9);
+  assert.deepEqual(again.logs, wide.logs);
+  assert.equal(new Set(again.logs.map(l => l.grain)).size, again.logs.length);
+});

@@ -9,7 +9,6 @@ import type { Passes } from './timing';
 import { Kernels, Volume } from './volume';
 
 const SPREAD_RATE = 0.15;
-const LAYING = 1;
 const FIRST_REACH = 0.15;
 const KNEE_SHARE = 0.7;
 const KNEE = 1.5;
@@ -84,13 +83,10 @@ export class Fire {
   volume: Volume;
   private readonly sparkBuffer: GPUBuffer;
   private spread: number;
-  private aim: number;
   age = 0;
   steps = 0;
   private pending = 0;
   private stroke?: { x: number; y: number; toX: number; toY: number };
-  /** Seconds the picture has faded from the hearth shown before the layout changed, or none. */
-  fading: number | undefined;
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
 
   constructor(
@@ -104,7 +100,7 @@ export class Fire {
     const sparksSeed = rng.next()[0];
     this.gustKey = [(this.life.eddies[0] ^ 0x85ebca6b) >>> 0, (this.life.eddies[1] ^ 0xc2b2ae35) >>> 0];
     this.wanderKey = [(this.life.patches[0] ^ 0x27d4eb2f) >>> 0, (this.life.patches[1] ^ 0x165667b1) >>> 0];
-    this.spread = this.aim = Math.min(Math.max(params.spread, 0), 1);
+    this.spread = Math.min(Math.max(params.spread, 0), 1);
     const [nx, ny] = this.gridFits(w, h, rows);
     const device = k.device;
     this.sparkBuffer = device.createBuffer({ size: 4 * SPARK_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -114,7 +110,7 @@ export class Fire {
     this.sceneBuffer = this.packScene();
     this.submit('ground', pass => this.volume.layout(pass, this.sceneBuffer));
     renderer.setGrid(this.volume.grid, this.scene);
-    renderer.setScene(this.scene, this.sceneBuffer, false);
+    renderer.setScene(this.scene, this.sceneBuffer);
     renderer.bindSparks(this.sparkBuffer);
   }
 
@@ -164,10 +160,8 @@ export class Fire {
     this.k.device.queue.submit([encoder.finish()]);
   }
 
-  private fit(w: number, h: number, rows: number): boolean {
+  private fit(w: number, h: number, rows: number, spread = this.scene.spread): boolean {
     const resized = this.scene.width !== w || this.scene.height !== h;
-    const spread = this.spread > this.aim + 1e-3 ? Math.max(this.scene.spread, this.aim) : this.aim;
-    const changed = resized || this.scene.spread !== spread;
     const old = this.volume;
     if (resized || rows !== this.rows) {
       const [nx, ny] = this.gridFits(w, h, rows);
@@ -177,17 +171,17 @@ export class Fire {
         this.renderer.setGrid(this.volume.grid);
       }
     }
-    if (changed) {
-      const fade = !resized && this.steps > 0;
-      cpu?.open('scene');
-      this.scene = new Scene(this.hearth, w, h, spread);
+    cpu?.open('scene');
+    const before = this.scene;
+    if (resized || before.spread !== spread) this.scene = before.fit(w, h, spread);
+    const redraw = resized || this.scene.bedHalf > before.bedHalf;
+    if (redraw) {
       this.sceneBuffer.destroy();
       this.sceneBuffer = this.packScene();
-      cpu?.close();
-      this.fading = fade ? 0 : undefined;
-      this.renderer.setScene(this.scene, this.sceneBuffer, fade);
     }
-    if (!changed && old === this.volume) return false;
+    cpu?.close();
+    if (redraw) this.renderer.setScene(this.scene, this.sceneBuffer);
+    if (!redraw && old === this.volume) return false;
     this.submit('ground', pass => this.volume.layout(pass, this.sceneBuffer));
     if (old !== this.volume) {
       this.submit('resample', pass => this.volume.adopt(pass, old));
@@ -273,17 +267,16 @@ export class Fire {
   advance(dt: number, params: Params, most: number): number {
     const aim = Math.min(Math.max(params.spread, 0), 1);
     if (this.steps === 0) this.spread = aim;
-    this.aim = aim;
     this.pending = Math.min(this.pending + Math.max(dt, 0), most * DT);
     let ran = 0;
     while (this.pending >= DT) {
       this.pending -= DT;
-      // The hearth's layout follows the spread step by step, so that where it narrows
-      // does not depend on how many steps a display's frame asks for.
-      cpu?.open('fit');
-      this.fit(this.scene.width, this.scene.height, this.rows);
-      cpu?.close();
-      this.stepOnce(params);
+      if (this.scene.spread !== aim) {
+        cpu?.open('fit');
+        this.fit(this.scene.width, this.scene.height, this.rows, aim);
+        cpu?.close();
+      }
+      this.stepOnce(params, aim);
       ran++;
     }
     return ran;
@@ -294,13 +287,13 @@ export class Fire {
     return Math.min(this.pending / DT, 1);
   }
 
-  private stepOnce(params: Params): void {
+  private stepOnce(params: Params, aim: number): void {
     // The opening's clock runs with the steps, so the same steps give the same fire
     // however many a display's frame asks for at once.
     cpu?.open('weather');
     this.age += DT;
     const t = this.steps * DT;
-    this.spread += Math.min(Math.max(this.aim - this.spread, -SPREAD_RATE * DT), SPREAD_RATE * DT);
+    this.spread += Math.min(Math.max(aim - this.spread, -SPREAD_RATE * DT), SPREAD_RATE * DT);
     this.life.weather(t, params.intensity * kindled(this.age), params.draft, this.weather);
     this.writeStep(params);
     cpu?.close();
@@ -313,10 +306,6 @@ export class Fire {
     this.k.device.queue.submit([encoder.finish()]);
     cpu?.close();
 
-    if (this.fading !== undefined) {
-      this.fading += DT / LAYING;
-      if (this.fading >= 1) this.fading = undefined;
-    }
     this.steps++;
   }
 }

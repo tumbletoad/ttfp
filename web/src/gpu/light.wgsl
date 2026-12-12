@@ -1,6 +1,6 @@
 struct View {
   w: u32, h: u32, nx: u32, ny: u32,
-  pitch: f32, cell: f32, alpha: f32, fading: f32,
+  pitch: f32, cell: f32, alpha: f32, pad: f32,
   mu: u32, reach: f32, mv: u32, therm_rate: f32,
   gust: u32, heat: u32, dt: f32, light: u32,
   burn: u32, air: u32, emb: u32, near_texel: f32,

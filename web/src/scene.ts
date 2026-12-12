@@ -19,6 +19,8 @@ const LUMP = 0.11;
 const BED_BACK = 0.13;
 const FRONT_RAMP = 0.04;
 const BACK_RAMP = 0.05;
+// The visibility tile uses r8uint with zero reserved for the room.
+const MAX_LOGS = 255;
 const LOG_SLOT = 0.3;
 const SINK = 0.36;
 
@@ -46,6 +48,18 @@ interface Log {
   kind: number;
   grain: number;
   core: boolean;
+}
+
+function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span: number, depth: number, radius: number): Log {
+  const small = radius * rng.uniform(0.7, 1);
+  const flip = rng.uniform(-1, 1) < 0;
+  return {
+    a: [x - span / 2, 0, z - depth / 2], b: [x + span / 2, 0, z + depth / 2],
+    ra: flip ? small : radius, rb: flip ? radius : small,
+    // Keep the middle rings convex even at full taper.
+    girth: [rng.uniform(0.86, 0.96), rng.uniform(1.06, 1.13), rng.uniform(1.06, 1.13), rng.uniform(0.86, 0.96)],
+    kind: rng.uniform(0, 1) < 0.25 ? SPLIT : ROUND, grain, core,
+  };
 }
 
 const polar = (angle: number) => ({ x: Math.cos(angle), y: Math.sin(angle) });
@@ -184,18 +198,26 @@ export class Scene {
   private readonly bedSlope: number;
   private readonly keys: Key[];
   readonly logs: Log[];
+  private readonly pile: Piece[];
 
-  constructor(readonly key: Key, width: number, height: number, spread: number) {
+  constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene) {
     const rng = new Rng(key);
     this.width = width;
     this.height = height;
     this.spread = spread;
     this.pitch = VIEW_HEIGHT / Math.max(height, 1);
-    this.bedHalf = bedHalf(width * this.pitch, spread);
+    const old = previous?.bedHalf ?? 0;
+    this.bedHalf = Math.max(old, bedHalf(width * this.pitch, spread));
     this.bedSlope = Math.min(BED_SLOPE, 0.5 * this.bedHalf);
     // lumps, pieces, blocks, bricks
     this.keys = [rng.next(), rng.next(), rng.next(), rng.next()];
-    this.logs = this.stack();
+    this.pile = previous?.pile.slice() ?? [];
+    if (!previous || this.bedHalf > old) this.stack(this.pile.length ? old : 0);
+    this.logs = this.pile.map(p => p.log);
+  }
+
+  fit(width: number, height: number, spread = this.spread): Scene {
+    return new Scene(this.key, width, height, spread, this);
   }
 
   get halfWidth(): number {
@@ -281,27 +303,23 @@ export class Scene {
     }
   }
 
-  private stack(): Log[] {
-    const laid: Piece[] = [];
+  private stack(old: number): void {
+    const laid = this.pile;
+    const slots = (r: number) => Math.min(MAX_LOGS, Math.floor((r + 0.045) / LOG_SLOT));
+    const before = slots(old);
     const place = (i: number, row: number) => {
       const rng = new Rng(placeSeed(this.key, i, row));
       const lay = (x: number, z: number, span: number, depth: number, radius: number) => {
-        const small = radius * rng.uniform(0.7, 1);
-        const flip = rng.uniform(-1, 1) < 0;
-        const log = this.drop({
-          a: [x - span / 2, 0, z - depth / 2], b: [x + span / 2, 0, z + depth / 2],
-          ra: flip ? small : radius, rb: flip ? radius : small,
-          // Keep the middle rings convex even at full taper.
-          girth: [rng.uniform(0.86, 0.96), rng.uniform(1.06, 1.13), rng.uniform(1.06, 1.13), rng.uniform(0.86, 0.96)],
-          kind: rng.uniform(0, 1) < 0.25 ? SPLIT : ROUND, grain: 4 * i + row, core: row === 0,
-        }, laid);
+        if (laid.length >= MAX_LOGS) return;
+        const l = wood(rng, 4 * i + row, row === 0, x, z, span, depth, radius);
+        const log = this.drop(l, laid);
         if (log) laid.push(log);
         return log;
       };
       return { rng, lay };
     };
 
-    const half = Math.floor((this.bedHalf + 0.045) / LOG_SLOT);
+    const half = slots(this.bedHalf);
     const slot = Math.min(LOG_SLOT, this.bedHalf / (half + 0.48));
     // Short, oblique pieces in the coals leave air between the long ones.
     const core = (i: number) => {
@@ -313,12 +331,13 @@ export class Scene {
         slot * (across ? rng.uniform(0.19, 0.45) : rng.uniform(0.62, 0.86)), depth,
         Math.min(0.22 * slot, rng.uniform(0.036, 0.059)));
     };
-    core(0);
-    for (let i = 1; i <= half; i++) { core(-i); core(i); }
-    if (this.bedHalf < 0.16) return laid.map(p => p.log);
+    if (!old) core(0);
+    for (let i = before + 1; i <= half && laid.length < MAX_LOGS; i++) { core(-i); core(i); }
+    if (this.bedHalf < 0.16) return;
 
     // The flow has room in front of the back pieces and behind the leaning ones.
-    for (let i = -half; i <= half + 1; i++) {
+    for (let i = -half; i <= half + 1 && laid.length < MAX_LOGS; i++) {
+      if (old >= 0.16 && i >= -before && i <= before + 1) continue;
       const { rng, lay } = place(i, 1);
       const x = (i - 0.5 + rng.uniform(-0.14, 0.14)) * slot;
       if (Math.abs(x) > this.bedHalf) continue;
@@ -328,7 +347,8 @@ export class Scene {
       }
     }
 
-    for (let i = -half; i <= half; i++) {
+    for (let i = -half; i <= half && laid.length < MAX_LOGS; i++) {
+      if (old >= 0.16 && Math.abs(i) <= before) continue;
       const { rng, lay } = place(i, 3);
       if (i !== 0 && rng.uniform(0, 1) < 0.24) continue;
       for (let trial = 0; trial < 7; trial++) {
@@ -342,7 +362,8 @@ export class Scene {
     }
 
     // Long pieces cross the gaps last so they can rest on the inclined wood.
-    for (let i = -half; i < half; i++) {
+    for (let i = -half; i < half && laid.length < MAX_LOGS; i++) {
+      if (i >= -before && i < before) continue;
       const { rng, lay } = place(i, 2);
       for (let trial = 0; trial < 4; trial++) {
         const x = (i + rng.uniform(0.27, 0.73)) * slot;
@@ -350,7 +371,6 @@ export class Scene {
           slot + rng.uniform(0.105, 0.21), rng.uniform(-0.155, 0.155), rng.uniform(0.037, 0.055))) break;
       }
     }
-    return laid.map(p => p.log);
   }
 
   // The grid adds a margin and rounds up by at most 32 cells per side at 128 rows.

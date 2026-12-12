@@ -13,9 +13,6 @@
 @group(0) @binding(9) var surf_a: texture_2d<f32>;
 @group(0) @binding(10) var surf_b: texture_2d<f32>;
 @group(0) @binding(11) var surf_c: texture_2d<f32>;
-@group(0) @binding(12) var old_a: texture_2d<f32>;
-@group(0) @binding(13) var old_b: texture_2d<f32>;
-@group(0) @binding(14) var old_c: texture_2d<f32>;
 @group(0) @binding(15) var<storage, read> SPARKS: array<f32>;
 
 @group(0) @binding(16) var flame_near: texture_2d<f32>;
@@ -110,9 +107,12 @@ struct Surf {
   floor_light: f32, glow: vec3f, stone: f32,
 }
 
-fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
+fn decode(p: vec2i, g: vec2f) -> Surf {
+  let a = textureLoad(surf_a, p, 0);
+  let b = textureLoad(surf_b, p, 0);
+  let c = textureLoad(surf_c, p, 0);
   let n = b.xy * 2.0 - 1.0;
-  // Sample each layout's bed position (-1.5 means no offset) before fading.
+  // A negative marker samples the bed, with -1.5 directly below.
   let mark = c.x;
   var at = g;
   if (mark < 0.0) {
@@ -124,16 +124,6 @@ fn decode(a: vec4f, b: vec4f, c: vec4f, g: vec2f) -> Surf {
   }
   return Surf(a.rgb, vec3f(n, sqrt(max(1.0 - dot(n, n), 0.0))), b.z, b.w, c.y, a.a,
     max(mark, 0.0), glow, select(0.0, 1.0, b.y == 1.0 && c.w == 0.0));
-}
-
-fn surface_at(p: vec2i, g: vec2f) -> Surf {
-  let now = decode(textureLoad(surf_a, p, 0), textureLoad(surf_b, p, 0), textureLoad(surf_c, p, 0), g);
-  if (V.fading >= 1.0) { return now; }
-  let was = decode(textureLoad(old_a, p, 0), textureLoad(old_b, p, 0), textureLoad(old_c, p, 0), g);
-  let t = V.fading;
-  return Surf(mix(was.albedo, now.albedo, t), mix(was.normal, now.normal, t), mix(was.front, now.front, t),
-    mix(was.near, now.near, t), mix(was.far, now.far, t), mix(was.depth, now.depth, t),
-    mix(was.floor_light, now.floor_light, t), mix(was.glow, now.glow, t), mix(was.stone, now.stone, t));
 }
 
 // The surface's heat between the cells, see `thermal` in emit.wgsl.
@@ -154,10 +144,10 @@ fn grid_x(pixel: f32) -> f32 {
 
 // At the lip of the bed and a little higher, how far does the wood jut forward?
 // Sample visible depth so the shadow follows a log without repainting the stone.
-fn blocks_light(t: texture_2d<f32>, x: f32) -> f32 {
+fn blocks_light(x: f32) -> f32 {
   let lip = FLOOR - SLANT * 0.1;
-  let low = textureSampleLevel(t, lin, vec2f(x, 1.0 - lip / VIEW_HEIGHT), 0.0).a;
-  let high = textureSampleLevel(t, lin, vec2f(x, 1.0 - (FLOOR - SLANT * 0.05) / VIEW_HEIGHT), 0.0).a;
+  let low = textureSampleLevel(surf_a, lin, vec2f(x, 1.0 - lip / VIEW_HEIGHT), 0.0).a;
+  let high = textureSampleLevel(surf_a, lin, vec2f(x, 1.0 - (FLOOR - SLANT * 0.05) / VIEW_HEIGHT), 0.0).a;
   let z = WALL + SPAN_Z * vec2f(low, high);
   return 0.62 * smoothstep(0.11, 0.15, z.x) + 0.38 * smoothstep(0.09, 0.15, z.y);
 }
@@ -174,9 +164,7 @@ fn bed_light(@builtin(global_invocation_id) id: vec3u) {
     if (k == 0) { light.floor = color; }
     light.room += w * color;
     let u = (f32(id.x) + 0.5 + f32(k) * 0.007 / V.pitch) / f32(V.w);
-    var occlusion = blocks_light(surf_a, u);
-    if (V.fading < 1.0) { occlusion = mix(blocks_light(old_a, u), occlusion, V.fading); }
-    light.shadow += w * occlusion;
+    light.shadow += w * blocks_light(u);
     let fx = (x + f32(k) * 0.04 / V.cell) / f32(V.nx);
     light.pool += w * (0.5 * light_at(near_tex, vec2f(fx, 0.21 / VIEW_HEIGHT))
                      + 0.5 * light_at(near_tex, vec2f(fx, 0.31 / VIEW_HEIGHT)));
@@ -195,7 +183,7 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let y = (f32(V.h) - pos.y) * V.pitch;
   let g = vec2f(grid_x(pos.x), y / V.cell);
   let uv = g / vec2f(f32(V.nx), f32(V.ny));
-  let s = surface_at(px, g);
+  let s = decode(px, g);
 
   let i_far = FAR_SHARE.x * light_at(far0, uv) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;

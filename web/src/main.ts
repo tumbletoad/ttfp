@@ -646,8 +646,7 @@ async function start(): Promise<void> {
   /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
   const draw = (target?: GPUTextureView, tag = -1): void => {
     cpu?.open('draw/view');
-    renderer.update(fire.alpha, fire.fading, fire.reach());
-    if (fire.fading === undefined) renderer.faded();
+    renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
     const encoder = device.createCommandEncoder();
@@ -827,7 +826,7 @@ async function start(): Promise<void> {
       const texture = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
       const bpr = Math.ceil((4 * w) / 256) * 256;
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      renderer.update(alpha, fire.fading, fire.reach());
+      renderer.update(alpha, fire.reach());
       const encoder = device.createCommandEncoder();
       renderer.frame(encoder, texture.createView(), passes);
       encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
