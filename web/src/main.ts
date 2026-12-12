@@ -29,9 +29,8 @@ const LEVELS: { scale: number; rows: number }[] = [
   { scale: 0.5, rows: 128 },
 ];
 const STORE = 'ttfp-web';
-/** How long the gear stays after the mouse rests, and after a tap, milliseconds. */
-const GEAR_REST = 1200;
-const GEAR_TAPPED = 4000;
+const MOUSE_REST = 1200;
+const TAP_REST = 4000;
 const KNOBS = ['intensity', 'spread', 'draft', 'chimney', 'sparks'] as const;
 type Knob = (typeof KNOBS)[number];
 
@@ -359,6 +358,8 @@ async function start(): Promise<void> {
       panel.classList.add('on');
     } else {
       panel.classList.remove('on');
+      // Closing before the first painted frame leaves no transitionend to hide it.
+      if (!panel.getAnimations().length) panel.hidden = true;
     }
   };
   panel.addEventListener('transitionend', () => {
@@ -440,40 +441,37 @@ async function start(): Promise<void> {
   });
   canvas.addEventListener('dblclick', () => togglePanel());
 
-  // The gear: shown while the mouse moves over the window, faded once it rests or
-  // leaves, and shown by a tap on a touch screen. It opens the settings.
   const gear = document.getElementById('gear') as HTMLButtonElement;
   drawGear(gear);
-  let gearTimer = 0;
-  const showGear = (ms: number): void => {
-    gear.classList.add('on');
-    clearTimeout(gearTimer);
-    gearTimer = window.setTimeout(() => {
-      if (!gear.matches(':hover')) gear.classList.remove('on');
-    }, ms);
+  gear.addEventListener('click', () => togglePanel());
+
+  let idleTimer = 0;
+  const hideControls = (): void => {
+    clearTimeout(idleTimer);
+    document.body.classList.remove('controls');
   };
-  const hideGear = (): void => {
-    clearTimeout(gearTimer);
-    gear.classList.remove('on');
+  const showControls = (ms: number): void => {
+    document.body.classList.add('controls');
+    clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(hideControls, ms);
   };
   window.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'mouse') showGear(GEAR_REST);
+    if (e.pointerType === 'mouse') showControls(MOUSE_REST);
   });
   document.addEventListener('mouseout', (e) => {
-    if (!e.relatedTarget) hideGear();
+    if (!e.relatedTarget) hideControls();
   });
-  canvas.addEventListener('pointerup', (e) => {
-    if (e.pointerType === 'mouse') return;
+  document.addEventListener('visibilitychange', hideControls);
+  gear.addEventListener('focus', () => showControls(MOUSE_REST));
+  // A tap can produce a mouse click. Reveal the gear only after that click lands.
+  let tapped = false;
+  canvas.addEventListener('pointerdown', (e) => { tapped = e.pointerType !== 'mouse'; });
+  canvas.addEventListener('click', () => {
+    if (!tapped) return;
     if (panel.classList.contains('on')) togglePanel(false);
-    else showGear(GEAR_TAPPED);
+    else showControls(TAP_REST);
   });
-  gear.addEventListener('click', () => togglePanel());
-  // Reached by the keyboard, it stays in sight while it has the focus.
-  gear.addEventListener('focus', () => {
-    clearTimeout(gearTimer);
-    gear.classList.add('on');
-  });
-  gear.addEventListener('blur', () => showGear(GEAR_REST));
+
   // A mouse's notch moves the intensity one step. A trackpad's small moves add up to one first.
   let wheel = 0;
   canvas.addEventListener(
