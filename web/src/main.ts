@@ -6,8 +6,8 @@ import { BED_SURFACE, BED_TOP, VIEW_HEIGHT } from './camera';
 import { Fire } from './fire';
 import { Governor } from './govern';
 import { Kernels } from './volume';
-import { type Params, defaults, intensityLabel } from './life';
-import { Meter, drawGear } from './meter';
+import { type Params, defaults } from './life';
+import { Meter } from './meter';
 import { Cap, Refresh } from './pace';
 import { cpu } from './profile';
 import { type RecordState, type Recording, Recorder } from './record';
@@ -35,8 +35,7 @@ type Knob = (typeof KNOBS)[number];
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
-const hint = document.getElementById('hint') as HTMLDivElement;
-const panel = document.getElementById('panel') as HTMLFormElement;
+const panel = document.querySelector<HTMLDialogElement>('#panel')!;
 
 const FPS = ['60', 'uncapped'] as const;
 type Fps = (typeof FPS)[number];
@@ -100,7 +99,6 @@ function fail(why: string): void {
 }
 
 const clamp01 = (x: number): number => Math.min(Math.max(x, 0), 1);
-const tenth = (x: number): number => Math.round(x * 10) / 10;
 
 /**
  * A start value from the address. The intensity is in percent, as `60` or `60%`, and a
@@ -311,81 +309,69 @@ async function start(): Promise<void> {
     }, RECOVERED * 1000);
   }
 
-  // ---- The keys of the terminal version, and a small panel for touch ----
-  let hintTimer = 0;
-  const show = (text: string): void => {
-    hint.textContent = text;
-    hint.classList.add('on');
-    clearTimeout(hintTimer);
-    hintTimer = window.setTimeout(() => hint.classList.remove('on'), 2000);
+  // ---- Settings and display ----
+  const gear = document.querySelector<HTMLButtonElement>('#gear')!;
+  const fpsChoice = panel.querySelector<HTMLSelectElement>('[name=fps]')!;
+  const qualityChoice = panel.querySelector<HTMLSelectElement>('[name=quality]')!;
+  const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
+  const display = panel.querySelector('details')!;
+  const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
+
+  let idleTimer = 0;
+  const hideControls = (): void => {
+    clearTimeout(idleTimer);
+    document.body.classList.remove('controls');
   };
-  const showKnob = (k: Knob): void => {
-    syncPanel();
-    show(`${k} ${k === 'intensity' ? intensityLabel(params[k]) : params[k].toFixed(1)}`);
+  const wake = (ms: number): void => {
+    if (panel.open) return;
+    document.body.classList.add('controls');
+    clearTimeout(idleTimer);
+    idleTimer = window.setTimeout(hideControls, ms);
   };
-  // The intensity steps a percent, the others a tenth.
-  const change = (k: Knob, up: boolean): void => {
-    const sign = up ? 1 : -1;
-    params[k] = k === 'intensity' ? clamp01(Math.round(params[k] * 100 + sign) / 100) : clamp01(tenth(params[k] + 0.1 * sign));
-    showKnob(k);
+  const openPanel = (): void => {
+    fire.stopStirring();
+    hideControls();
+    // Opening the panel must leave a seeded or URL draft exactly as it was.
+    const choice = drafts[params.draft < 0.3 ? 0 : params.draft < 0.7 ? 1 : 2];
+    choice.checked = true;
+    qualityChoice.value = quality;
+    fpsChoice.value = fps;
+    showStats.checked = meter.shown;
+    display.open = false;
+    panel.showModal();
+    choice.focus();
   };
-  // The wheel moves the intensity onto the next multiple of 5% up or down.
-  const wheelIntensity = (up: boolean): void => {
-    const percent = Math.round(params.intensity * 100);
-    const next = up ? Math.floor(percent / 5) * 5 + 5 : Math.ceil(percent / 5) * 5 - 5;
-    params.intensity = clamp01(next / 100);
-    showKnob('intensity');
-  };
-  // A fresh fire draws its intensity too, and keeps the spread.
   const relight = (): void => {
+    panel.close();
     seed = randomSeed();
     seedNumber = null;
     Object.assign(params, drawn(seed));
-    syncPanel();
     light();
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
-  const togglePanel = (open = panel.hidden || !panel.classList.contains('on')): void => {
-    fire.stopStirring();
-    if (open) {
-      panel.hidden = false;
-      // A layout first, so the panel fades in rather than appearing.
-      void panel.offsetWidth;
-      panel.classList.add('on');
-    } else {
-      panel.classList.remove('on');
-      // Closing before the first painted frame leaves no transitionend to hide it.
-      if (!panel.getAnimations().length) panel.hidden = true;
-    }
-  };
-  panel.addEventListener('transitionend', () => {
-    if (!panel.classList.contains('on')) panel.hidden = true;
+  gear.addEventListener('click', openPanel);
+  display.addEventListener('toggle', () => {
+    if (display.open) display.scrollIntoView({ block: 'start' });
   });
-  const field = <T extends HTMLElement>(name: string): T => panel.elements.namedItem(name) as T;
-  const syncPanel = (): void => {
-    for (const k of KNOBS) field<HTMLInputElement>(k).value = String(params[k]);
-    field<HTMLOutputElement>('intensityShown').value = intensityLabel(params.intensity);
-    field<HTMLSelectElement>('fps').value = fps;
-    field<HTMLSelectElement>('quality').value = quality;
-    field<HTMLInputElement>('meter').checked = meter.shown;
-  };
-  panel.addEventListener('input', (e) => {
-    const t = e.target as HTMLInputElement;
-    if ((KNOBS as readonly string[]).includes(t.name)) {
-      params[t.name as Knob] = clamp01(Number(t.value));
-      field<HTMLOutputElement>('intensityShown').value = intensityLabel(params.intensity);
-    }
+  panel.querySelector('#relight')!.addEventListener('click', relight);
+  let outside = false;
+  panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
+  panel.addEventListener('click', e => {
+    if (outside && e.target === panel) panel.close();
   });
   panel.addEventListener('change', (e) => {
-    const t = e.target as HTMLInputElement & HTMLSelectElement;
-    if (t.name === 'fps') {
+    const t = e.target;
+    if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
+    if (t.name === 'draft') {
+      params.draft = Number(t.value);
+    } else if (t === fpsChoice) {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
       save({ fps: override });
       cap.reset();
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
-    } else if (t.name === 'quality') {
+    } else if (t === qualityChoice) {
       quality = t.value as Quality;
       if (quality !== 'auto') level = QUALITY_LEVEL[quality];
       save({ quality });
@@ -393,108 +379,47 @@ async function start(): Promise<void> {
       timeWhenWanted();
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
-    } else if (t.name === 'meter') {
-      showMeter(t.checked);
-      save({ meter: t.checked });
+    } else if (t === showStats) {
+      showMeter(showStats.checked);
+      save({ meter: showStats.checked });
     }
   });
-  panel.addEventListener('submit', (e) => {
-    e.preventDefault();
-    relight();
-  });
-  syncPanel();
-  const keys: Record<string, [Knob, boolean]> = {
-    ArrowUp: ['intensity', true],
-    ArrowDown: ['intensity', false],
-    W: ['spread', true],
-    w: ['spread', false],
-    ArrowRight: ['draft', true],
-    ArrowLeft: ['draft', false],
-    C: ['chimney', true],
-    c: ['chimney', false],
-    S: ['sparks', true],
-    s: ['sparks', false],
-  };
   window.addEventListener('keydown', (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape') {
-      togglePanel(false);
-      return;
-    }
-    // Keys pressed in the settings are theirs: a list, a slider or a button.
-    if (e.target instanceof Node && panel.contains(e.target)) return;
-    const k = keys[e.key];
-    if (k) {
-      e.preventDefault();
-      change(k[0], k[1]);
-    } else if (e.key === 'r' || e.key === 'R') {
-      relight();
-    } else if (e.key === 'm' || e.key === 'M') {
+    if (panel.open || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    const key = e.key.toLowerCase();
+    if (key === 'r') relight();
+    else if (key === 'm') {
       showMeter(!meter.shown);
       save({ meter: meter.shown });
-      syncPanel();
-    } else if (e.key === '?' || e.key === 'h' || e.key === 'H') {
-      togglePanel();
-    }
+    } else if (key === '?' || key === 'h') openPanel();
   });
-  canvas.addEventListener('dblclick', () => togglePanel());
+  canvas.addEventListener('click', e => {
+    // Let the tap land before revealing any button underneath it.
+    if (e.pointerType !== 'mouse') wake(TAP_REST);
+  });
+  canvas.addEventListener('dblclick', openPanel);
 
-  const gear = document.getElementById('gear') as HTMLButtonElement;
-  drawGear(gear);
-  gear.addEventListener('click', () => togglePanel());
-
-  let idleTimer = 0;
-  const hideControls = (): void => {
-    clearTimeout(idleTimer);
-    document.body.classList.remove('controls');
-  };
-  const showControls = (ms: number): void => {
-    document.body.classList.add('controls');
-    clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(hideControls, ms);
-  };
   const stopStirring = (): void => fire.stopStirring();
   canvas.addEventListener('pointerleave', stopStirring);
-  for (const event of ['pointerdown', 'pointercancel', 'blur', 'keydown', 'wheel']) {
+  for (const event of ['pointercancel', 'blur', 'keydown', 'wheel']) {
     window.addEventListener(event, stopStirring);
   }
   document.addEventListener('visibilitychange', stopStirring);
+  window.addEventListener('pointerdown', (e) => {
+    stopStirring();
+    if (e.pointerType === 'mouse') wake(MOUSE_REST);
+  });
   window.addEventListener('pointermove', (e) => {
-    if (e.pointerType === 'mouse') showControls(MOUSE_REST);
-    if (e.pointerType !== 'mouse' || e.target !== canvas || e.buttons || canvas.hasPointerCapture(e.pointerId)) return stopStirring();
-    if (!panel.hidden || document.hidden) return stopStirring();
+    if (e.pointerType !== 'touch') wake(MOUSE_REST);
+    if (e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
+        canvas.hasPointerCapture(e.pointerId) || panel.open || document.hidden) return stopStirring();
     const x = (2 * e.clientX / canvas.clientWidth - 1) * fire.scene.halfWidth;
     const y = (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT;
     fire.stir(x, y);
   });
-  document.addEventListener('mouseout', (e) => {
-    if (!e.relatedTarget) hideControls();
-  });
+  document.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') hideControls(); });
   document.addEventListener('visibilitychange', hideControls);
-  gear.addEventListener('focus', () => showControls(MOUSE_REST));
-  // A tap can produce a mouse click. Reveal the gear only after that click lands.
-  let tapped = false;
-  canvas.addEventListener('pointerdown', (e) => { tapped = e.pointerType !== 'mouse'; });
-  canvas.addEventListener('click', () => {
-    if (!tapped) return;
-    if (panel.classList.contains('on')) togglePanel(false);
-    else showControls(TAP_REST);
-  });
-
-  // A mouse's notch moves the intensity one step. A trackpad's small moves add up to one first.
-  let wheel = 0;
-  canvas.addEventListener(
-    'wheel',
-    (e) => {
-      if (e.ctrlKey) return;
-      const px = e.deltaMode === 1 ? 40 * e.deltaY : e.deltaMode === 2 ? 800 * e.deltaY : e.deltaY;
-      wheel = Math.sign(wheel) === Math.sign(px) ? wheel + px : px;
-      if (Math.abs(wheel) < 40) return;
-      wheelIntensity(wheel < 0);
-      wheel = 0;
-    },
-    { passive: true },
-  );
+  window.addEventListener('blur', hideControls);
 
   // ---- Pacing ----
   let last = performance.now();
@@ -571,7 +496,7 @@ async function start(): Promise<void> {
       fps = refresh.fps;
       cap.reset();
       governor.reset();
-      field<HTMLSelectElement>('fps').value = fps;
+      fpsChoice.value = fps;
       rec?.change({ kind: 'state', ...state() });
     }
     if (fps === '60' && running && !cap.take(now)) {
