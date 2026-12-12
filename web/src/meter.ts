@@ -18,35 +18,6 @@ const SPACE = 4;
 
 type Point = [number, number];
 
-/**
- * Puts the settings gear into `button`: an outline of eight teeth around a hole, as
- * one path, so it is sharp at any pixel ratio. It leans and glows as the digits do,
- * and stands as tall, see `#gear` in template.html.
- */
-export function drawGear(button: HTMLButtonElement): void {
-  const teeth = 8;
-  const outer = 11;
-  const root = 8;
-  const hole = 3.6;
-  const at = (r: number, a: number): string => `${(12 + r * Math.sin(a)).toFixed(3)} ${(12 - r * Math.cos(a)).toFixed(3)}`;
-  let d = '';
-  for (let k = 0; k < teeth; k++) {
-    const a = (2 * Math.PI * k) / teeth;
-    const w = Math.PI / teeth;
-    d += `${k ? 'L' : 'M'}${at(root, a - 0.62 * w)}L${at(outer, a - 0.36 * w)}L${at(outer, a + 0.36 * w)}L${at(root, a + 0.62 * w)}`;
-    d += `A${root} ${root} 0 0 1 ${at(root, a + 1.38 * w)}`;
-  }
-  d += `ZM${12 + hole} 12A${hole} ${hole} 0 1 0 ${12 - hole} 12A${hole} ${hole} 0 1 0 ${12 + hole} 12Z`;
-  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('aria-hidden', 'true');
-  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', d);
-  path.setAttribute('fill-rule', 'evenodd');
-  svg.append(path);
-  button.replaceChildren(svg);
-}
-
 /** The six corners of a segment from `p` to `q`, bevelled to a point at both ends. */
 function segment(p: Point, q: Point): Point[] {
   const dx = q[0] - p[0];

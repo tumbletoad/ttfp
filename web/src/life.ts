@@ -49,13 +49,6 @@ export function gasPerMeter(intensity: number): number {
   return GAS_AT_0 + GAS_SCALE * (HALF_RISE ** (2 * i) - 1);
 }
 
-/** The intensity as the controls show it: `60% (81 l/s)`, the gas in tenths below 10 l/s. */
-export function intensityLabel(intensity: number): string {
-  const gas = gasPerMeter(intensity);
-  const shown = Math.round(gas * 10) / 10 < 10 ? gas.toFixed(1) : String(Math.round(gas));
-  return `${Math.round(intensity * 100)}% (${shown} l/s)`;
-}
-
 /** What the slow processes ask of the simulation for one step. */
 export interface Weather {
   release: number;

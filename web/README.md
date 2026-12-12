@@ -24,20 +24,18 @@ npm run serve          # builds, then serves http://localhost:8080/
 
 You can also open `dist/index.html` from disk in a browser with WebGPU.
 
-| Input | Does |
-|---|---|
-| move the mouse over a flame | bend it briefly in the direction of travel |
-| Up, Down | intensity by 1% |
-| mouse wheel | intensity by 5% |
-| W, w | spread wider, narrower |
-| Right, Left | draft |
-| C, c | chimney wider, narrower |
-| S, s | more, fewer sparks |
-| r | light a fresh fire |
-| m | meter: frames a second, milliseconds per frame, GPU milliseconds |
-| ?, h | settings panel; Esc closes it |
+Move the pointer or tap the hearth to reveal Settings. Sweep the mouse across a flame to bend it briefly in the direction of travel. Tab reaches Settings.
 
-The gear at the top right opens the settings panel. It shows while the mouse moves, and on a touch screen after a tap. The intensity runs from 0%, smouldering wood, to 100%, a roaring fire, and shows the wood's gas per meter of bed beside it, as `60% (81 l/s)`. Every visit starts at 60% and spread 0.9, with the draft, the chimney and the sparks drawn from the seed between 0.2 and 0.8. A fresh fire draws those and its intensity, from 20% to 80%, and keeps the spread. The browser keeps only the frame rate, the quality and the meter; Auto starts afresh at the best level each visit.
+Settings offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate and the meter. You can also double-click the hearth to reach settings.
+
+| Key | Action |
+|---|---|
+| ? or H | Open settings |
+| Escape | Close settings |
+| R | Light a fresh fire |
+| M | Toggle the meter |
+
+Each visit starts at 60% intensity and spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values and an intensity from 20% to 80%, keeping the spread. The browser remembers frame rate, quality and the meter. Auto starts at the best level each visit.
 
 By default the page draws every frame the browser offers. When the measured refresh rate is close to a multiple of 60 Hz, such as 120 or 240 Hz, it caps at 60 to save work. At 75, 90 or 144 Hz it keeps the even rhythm of the display. The solver still steps at 60 Hz and the renderer blends between steps. The panel shows the rate in use. Choose the other rate to save an override. Choosing the display's default again clears that override.
 
@@ -52,14 +50,14 @@ URL parameters, all optional:
 | `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1 |
 | `grid=ROWS` | rows of the light projection, rounded to a multiple of 64 with a minimum of 128. The page reduces this to fit device limits |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
-| `fps=60`, `fps=uncapped` | frame rate for this visit, as the panel's 60 and "As the display"; not stored |
+| `fps=60`, `fps=uncapped` | frame rate for this visit, as the panel's 60 and "Match display"; not stored |
 | `quality=Q` | `auto`, `high`, `medium` or `low` for this visit; not stored |
 | `meter=on`, `meter=off` | the meter for this visit; not stored. With the meter on, a fixed quality times its passes too |
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. A seed and all five knobs pin the fire, and `fps`, `quality` and `meter` the page, so two visits with the same address do the same work. One exception: after a lost device the page holds later visits at a lower level until one burns for a minute, and a `record` then says so among its errors.
+`grid` or `scale` turns off the automatic quality steps. A seed and all five fire parameters pin the fire, and `fps`, `quality` and `meter` the page, so two visits with the same address do the same work. One exception: after a lost device the page holds later visits at a lower level until one burns for a minute, and a `record` then says so among its errors.
 
 ## Grids and captures
 
