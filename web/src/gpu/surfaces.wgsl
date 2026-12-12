@@ -105,8 +105,8 @@ fn changed(p: vec2f, start: vec2i) -> bool {
     let cap = c.radius * abs(dot(normalize(axis), ray));
     if (length(d) <= c.radius + pitch() && abs(dot(d, ab)) <= length(ab) * (cap + pitch())) { return true; }
   }
-  // Outside the silhouette only wood can change. Test the same four
-  // world points and bed distance that bound the search in exposure.
+  // Outside the silhouette only wood can change. The floor gives
+  // an upper bound on the bed distance used by exposure.
   for (var k = 0u; k < 4u; k++) {
     let ij = vec2i(i32(k & 1u), i32(k >> 1u));
     let at = start + ij;
@@ -114,12 +114,10 @@ fn changed(p: vec2f, start: vec2i) -> bool {
     let z = WALL + Z_RANGE * textureLoad(depths, at, 0);
     let xy = p + (vec2f(ij) - 0.5) * vec2f(0.5, -0.5) * pitch();
     let q = vec3f(xy.x, xy.y + SLANT * z, z);
-    let reach = max(0.0, q.y - bed_base(bed_row(q.x), z)) + 1e-5;
+    let reach = min(CONTACT, max(0.0, q.y - FLOOR)) + 1e-5;
     for (var i = 0u; i < u32(sweep.count.y); i++) {
       let c = sweep.pieces[i];
-      let ab = c.b - c.a;
-      let u = clamp(dot(q - c.a, ab) / dot(ab, ab), 0.0, 1.0);
-      if (length(q - c.a - u * ab) <= c.radius + reach) { return true; }
+      if (clearance(q - c.a, c.b - c.a, c.radius) <= reach) { return true; }
     }
   }
   return false;
