@@ -11,7 +11,7 @@ import { Meter } from './meter';
 import { Cap, Refresh } from './pace';
 import { cpu } from './profile';
 import { type RecordState, type Recording, Recorder } from './record';
-import { Renderer } from './render';
+import { PACKED_HDR, Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
@@ -146,8 +146,12 @@ async function start(): Promise<void> {
   // browser has those, unless `profile=split`, else by a pass for each.
   const inside = timed && query.has('profile') && query.get('profile') !== 'split' && adapter.features.has(INSIDE);
   const method: Method | undefined = timed && query.has('profile') ? (inside ? 'inside' : 'split') : undefined;
+  const requiredFeatures: GPUFeatureName[] = [];
+  if (timed) requiredFeatures.push('timestamp-query');
+  if (inside) requiredFeatures.push(INSIDE);
+  if (adapter.features.has(PACKED_HDR)) requiredFeatures.push(PACKED_HDR);
   const device = await adapter.requestDevice({
-    requiredFeatures: timed ? ['timestamp-query', ...(inside ? [INSIDE] : [])] : [],
+    requiredFeatures,
     requiredLimits: {
       maxStorageBufferBindingSize: adapter.limits.maxStorageBufferBindingSize,
       maxBufferSize: adapter.limits.maxBufferSize,

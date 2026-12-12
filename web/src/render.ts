@@ -34,6 +34,10 @@ const SURFACE_TAU = 2;
 const VIEW_FLOATS = 32;
 
 const HDR: GPUTextureFormat = 'rgba16float';
+export const PACKED_HDR = 'rg11b10ufloat-renderable';
+
+// The final light is nonnegative RGB. Grid textures still need signed values and alpha.
+const lightFormat = (device: GPUDevice): GPUTextureFormat => device.features.has(PACKED_HDR) ? 'rg11b10ufloat' : HDR;
 
 interface Blur {
   level: number;
@@ -47,6 +51,7 @@ const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, 
   device.createTexture({ size: [Math.max(w, 1), Math.max(h, 1)], format, usage });
 
 async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
+  const lightTarget = lightFormat(device);
   const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
   const light = module(cameraWgsl + noiseWgsl + lightWgsl + emitWgsl);
   const pyramid = module(pyramidWgsl);
@@ -71,12 +76,12 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     composite: {
       layout: 'auto',
       vertex: { module: composite, entryPoint: 'full' },
-      fragment: { module: composite, entryPoint: 'composite', targets: [{ format: HDR }] },
+      fragment: { module: composite, entryPoint: 'composite', targets: [{ format: lightTarget }] },
     },
     streak: {
       layout: 'auto',
       vertex: { module: composite, entryPoint: 'streak_vs' },
-      fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: HDR, blend: add }] },
+      fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: lightTarget, blend: add }] },
       primitive: { topology: 'triangle-strip' },
     },
     tone: {
@@ -329,7 +334,7 @@ export class Renderer {
     this.perSize = owned;
     this.w = w;
     this.h = h;
-    this.hdr = tex(d, w, h, HDR, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
+    this.hdr = tex(d, w, h, lightFormat(d), GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
     this.bedLight = d.createBuffer({ size: w * 32, usage: GPUBufferUsage.STORAGE });
     this.surfaces = SURFACE_FORMATS.map(f => tex(d, w, h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING));
     owned.push(this.hdr, this.bedLight, ...this.surfaces);
