@@ -32,10 +32,6 @@ const INSET = 0.08;
 /** The width the surface's heat takes the air and gas around it over, meters, and how fast it follows them. */
 const SURFACE_REACH = 0.01;
 const SURFACE_TAU = 2;
-const SPARK_LIGHT = 4;
-const SPARK_PITCH = 0.01;
-const AFTERGLOW = 0.006;
-const TRAIL = 2;
 const VIEW_FLOATS = 32;
 
 const HDR: GPUTextureFormat = 'rgba16float';
@@ -519,11 +515,6 @@ export class Renderer {
     v[19] = g.h * 2 ** near.level;
     v[20] = 1 / near.size[0];
     v[21] = 1 / near.size[1];
-    const part = DT / 2;
-    const exposure = TRAIL * part;
-    const meanFade = (AFTERGLOW / exposure) * (1 - Math.exp(-exposure / AFTERGLOW));
-    v[22] = (SPARK_LIGHT * SPARK_PITCH) / pitch / (TRAIL * meanFade);
-    v[23] = Math.max(0.01 / pitch, 0.7);
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
   }
@@ -631,7 +622,7 @@ export class Renderer {
     rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);
     rp.setBindGroup(0, this.streakGroup);
-    rp.draw(4, 256 * TRAIL);
+    rp.draw(4, 256);
     rp.end();
     pass = passes.compute(encoder, 'bloom');
     pass = passes.stage(pass, 'bloom/halve');

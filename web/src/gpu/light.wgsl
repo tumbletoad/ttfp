@@ -4,7 +4,7 @@ struct View {
   mu: u32, reach: f32, mv: u32, therm_rate: f32,
   gust: u32, heat: u32, dt: f32, light: u32,
   burn: u32, air: u32, emb: u32, near_texel: f32,
-  near_du: f32, near_dv: f32, spark_light: f32, glow_sigma: f32,
+  near_du: f32, near_dv: f32,
   front: vec4f,
   tint: vec4f,
 }
