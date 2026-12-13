@@ -16,6 +16,8 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   --left: max(12px, env(safe-area-inset-left));
   --cream: #f3ddbd;
   --gold: #ffc386;
+  --dim: #c6ab92;
+  --line: #f8b77c28;
 }
 body { font: 14px/1.4 system-ui, sans-serif; color: var(--cream); -webkit-tap-highlight-color: #ffba7033; }
 canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
@@ -23,10 +25,9 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-acti
 body:not(.controls, .carrying) canvas { cursor: none; }
 canvas.pick { cursor: grab; }
 body.carrying canvas, .carrying #add { cursor: grabbing; }
-button, select { font: inherit; color: inherit; cursor: pointer; }
-button { margin: 0; padding: 0; border: 0; background: none; }
+button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; width: 20px; height: 20px; flex: none; }
-button, summary, .choices label { display: flex; justify-content: center; align-items: center; gap: 9px; min-height: 44px; border-radius: 6px; touch-action: manipulation; user-select: none; }
+button, .row, .choices label { display: flex; justify-content: center; align-items: center; gap: 9px; min-height: 44px; border-radius: 6px; cursor: pointer; touch-action: manipulation; user-select: none; }
 :focus-visible, .choices label:has(:focus-visible) { outline: 2px solid #ffd69d; outline-offset: 2px; }
 
 #add, #gear {
@@ -43,51 +44,64 @@ button, summary, .choices label { display: flex; justify-content: center; align-
 #add.target { background: #78351b; box-shadow: inset 0 0 0 1px var(--gold); color: #fff3d6; }
 
 #panel {
-  position: fixed; inset: var(--top) var(--right) auto auto; margin: 0; box-sizing: border-box;
-  width: min(312px, 100vw - var(--left) - var(--right)); max-width: none;
-  max-height: calc(100dvh - var(--top) - var(--bottom)); padding: 8px; border: 0; border-radius: 5px;
-  color: var(--cream); overflow: hidden; box-shadow: 0 8px 36px #000b, inset 0 0 0 1px #ffc18826;
-  background:
-    repeating-linear-gradient(90deg, transparent 0 42px, #28120d 42px 44px) top / 100% 8px no-repeat,
-    repeating-linear-gradient(90deg, transparent 0 28px, #32170e 28px 30px, transparent 30px 44px) bottom / 100% 8px no-repeat,
-    repeating-linear-gradient(transparent 0 22px, #29130e 22px 24px) center / 100% calc(100% - 16px) no-repeat,
-    linear-gradient(#522c20, #673522 70%, #934720);
+  position: fixed; inset: var(--top) var(--right) auto auto; margin: 0; padding: 0; border: 0; border-radius: 5px;
+  width: min(340px, 100vw - var(--left) - var(--right)); max-width: none; max-height: none;
+  color: var(--cream); background: none; overflow: hidden; box-shadow: 0 8px 36px #000b;
   opacity: 0; transition: opacity .2s, display .2s allow-discrete, overlay .2s allow-discrete;
 }
 #panel[open] { opacity: 1; }
 @starting-style { #panel[open] { opacity: 0; } }
 #panel::backdrop { background: transparent; }
+/* The brick is the form's, so a press on it is not a press outside the panel. */
 #panel form {
-  box-sizing: border-box; max-height: calc(100dvh - var(--top) - var(--bottom) - 16px);
-  overflow: auto; overscroll-behavior: contain; scroll-padding-block: 4px; scrollbar-width: thin; scrollbar-color: #77503c #1b120d;
-  padding: 0 16px 6px; background: linear-gradient(#150f0b, #21150e); box-shadow: inset 0 0 6px #000;
+  display: grid; grid-template-columns: 100%; padding: 8px; box-shadow: inset 0 0 0 1px #ffc18826;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 42px, #28120d 42px 44px) top / 100% 8px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 28px, #32170e 28px 30px, transparent 30px 44px) bottom / 100% 8px no-repeat,
+    repeating-linear-gradient(transparent 0 22px, #29130e 22px 24px) center / 100% calc(100% - 16px) no-repeat,
+    linear-gradient(#522c20, #673522 70%, #934720);
 }
-header, #panel details label { display: flex; align-items: center; gap: 9px; min-height: 44px; }
-header { padding-top: 4px; font-size: 15px; font-weight: 550; }
-header svg, #relight svg { color: var(--gold); }
-#close { width: 44px; margin: 0 -10px 0 auto; color: #c6ab92; }
-#close svg { color: inherit; }
-.choices { display: flex; gap: 4px; margin: 4px 0 12px; }
-.choices label { position: relative; flex: 1; font-size: 13px; color: #ddc5ad; background: #ffffff09; cursor: pointer; }
+/* Both pages lie in one cell, so the panel keeps the size of the taller page. */
+#panel section {
+  grid-area: 1 / 1; display: flex; flex-direction: column; box-sizing: border-box;
+  max-height: calc(100dvh - var(--top) - var(--bottom) - 16px); padding: 0 16px 8px;
+  overflow: auto; overscroll-behavior: contain; scroll-padding-block: 4px; scrollbar-width: thin; scrollbar-color: #77503c #1b120d;
+  background: linear-gradient(#150f0b, #21150e); box-shadow: inset 0 0 6px #000;
+}
+#panel section[inert] { visibility: hidden; }
+#panel section > * { flex: none; }
+header { display: flex; align-items: center; gap: 9px; min-height: 44px; padding-top: 4px; }
+header > svg, #relight svg { color: var(--gold); }
+h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; }
+header button { width: 44px; color: var(--dim); }
+.close { margin-right: -10px; }
+#back { margin-inline: -12px; }
+h3 { margin: 6px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--gold); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.name { margin: 10px 0 5px; color: var(--dim); font-size: 13px; }
+.choices { display: flex; gap: 4px; }
+.choices label { position: relative; flex: 1; font-size: 13px; color: #ddc5ad; background: #ffffff09; }
 .choices input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.choices label:hover, button:hover, summary:hover { background: #ffce9214; color: #fff3db; }
-.choices label:has(:checked) { background: #583019; box-shadow: inset 0 0 0 1px #ba7441; color: #ffdaa8; font-weight: 600; }
-#relight, summary { width: 100%; justify-content: start; padding-inline: 8px; box-sizing: border-box; }
-details { border-top: 1px solid #f8b77c28; margin-top: 6px; color: #d3b99e; font-size: 13px; }
-summary { cursor: pointer; list-style: none; }
-summary::-webkit-details-marker { display: none; }
-summary svg { margin-left: auto; width: 16px; }
-details[open] summary svg { transform: rotate(180deg); }
-#panel details label { justify-content: space-between; padding-inline: 8px; }
-#panel select { padding: 6px; border: 1px solid #ffffff28; background: #302119; border-radius: 5px; }
-#panel input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--gold); }
-#panel p { color: #c6ab92; font-size: 12px; margin: 6px 8px 10px; }
+.choices label:hover, button:hover, .row:hover { background: #ffce9214; color: #fff3db; }
+.choices label:has(:checked) { background: #6b3518; box-shadow: inset 0 0 0 1px #e08a4a; color: #fff0d2; font-weight: 600; }
+#relight, #keys, .row { justify-content: start; padding-inline: 8px; }
+#relight { margin-top: 8px; box-shadow: inset 0 0 0 1px #ffc3863d; }
+#keys, .row { margin-inline: -8px; }
+.row { margin-block: 4px 6px; }
+.row input { width: 20px; height: 20px; margin: 0; accent-color: var(--gold); cursor: pointer; }
+hr { margin: auto 0 6px; border: 0; border-top: 1px solid var(--line); }
+#keys svg:last-child { width: 16px; }
+kbd { display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px; border-radius: 4px; background: #2c1d15; color: #f0d6b6; font: 600 11px/1 system-ui, sans-serif; text-align: center; vertical-align: middle; }
+button kbd, .row kbd { margin-left: auto; }
+dl { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; margin: 6px 0 0; font-size: 13px; }
+dt, dd { margin: 0; padding: 3px 0; }
+dd { color: var(--dim); text-align: right; }
+#panel p { margin: 6px 0 0; color: var(--dim); font-size: 12px; }
 @media (max-width: 310px) {
-  #panel form { padding-inline: 10px; }
+  #panel section { padding-inline: 10px; }
   .choices { flex-wrap: wrap; }
   .choices label { flex-basis: 44px; }
-  #panel details label { flex-wrap: wrap; }
 }
+@media (pointer: coarse) { .keys { order: 1; } }
 @media (prefers-reduced-motion: reduce) { #panel, #add, #gear { transition: none; } }
 @media (forced-colors: active) { .choices label:has(:checked) { border: 2px solid Highlight; } }
 canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
@@ -105,33 +119,79 @@ canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
 <path d="M19 5h8"/><path class="plus" d="M23 1v8"/>
 </svg><span>Add wood</span>
 </button>
-<button id="gear" type="button" aria-label="Settings" aria-keyshortcuts="H ?" aria-haspopup="dialog">
+<button id="gear" type="button" aria-label="Settings" aria-keyshortcuts="H" aria-haspopup="dialog">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
 </button>
 <dialog id="panel" aria-label="Hearth settings">
 <form method="dialog">
+<section>
 <header>
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h9a3 3 0 1 0-3-3M2 12h17a3 3 0 1 0-3-3M4 16h10a3 3 0 1 1-3 3"/></svg>
-<span id="air">Airflow</span>
-<button id="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
+<h2>Settings</h2>
+<button class="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </header>
+<h3>Fire</h3>
+<div class="name" id="air">Airflow</div>
 <div class="choices" role="radiogroup" aria-labelledby="air">
 <label><input type="radio" name="draft" value="0.1">Calm</label>
 <label><input type="radio" name="draft" value="0.5">Gentle</label>
 <label><input type="radio" name="draft" value="0.9">Brisk</label>
 </div>
-<button id="relight" type="button">
+<button id="relight" type="button" aria-keyshortcuts="R">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
-Light a fresh fire
+Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
-<p>Tap a log to nudge it. Drag to move it.</p>
-<details>
-<summary>Display <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 8 5 5 5-5"/></svg></summary>
-<label>Quality <select name="quality"><option value="auto">Auto</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></label>
+<h3>Display</h3>
+<div class="name" id="qual">Quality</div>
+<div class="choices" role="radiogroup" aria-labelledby="qual">
+<label><input type="radio" name="quality" value="auto">Auto</label>
+<label><input type="radio" name="quality" value="high">High</label>
+<label><input type="radio" name="quality" value="medium">Medium</label>
+<label><input type="radio" name="quality" value="low">Low</label>
+</div>
 <p id="untimed" hidden>Auto keeps the starting quality on this device. Try Medium or Low if motion stutters.</p>
-<label>Frame rate <select name="fps"><option value="60">60 fps</option><option value="uncapped">Match display</option></select></label>
-<label>Show meter <input type="checkbox" name="meter"></label>
-</details>
+<div class="name" id="rate">Frame rate</div>
+<div class="choices" role="radiogroup" aria-labelledby="rate">
+<label><input type="radio" name="fps" value="60">60 fps</label>
+<label><input type="radio" name="fps" value="uncapped">Match display</label>
+</div>
+<label class="row">Show meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
+<hr>
+<button id="keys" type="button" aria-keyshortcuts="?">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14h8"/></svg>
+Shortcuts<kbd aria-hidden="true">?</kbd>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+</button>
+</section>
+<section inert>
+<header>
+<button id="back" type="button" aria-label="Back to settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
+<h2>Shortcuts</h2>
+<button class="close" aria-label="Close shortcuts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+</header>
+<h3 class="keys">Keyboard</h3>
+<dl class="keys">
+<dt>Show these shortcuts</dt><dd><kbd>?</kbd></dd>
+<dt>Open settings</dt><dd><kbd>H</kbd></dd>
+<dt>Light a fresh fire</dt><dd><kbd>R</kbd></dd>
+<dt>Show or hide the meter</dt><dd><kbd>M</kbd></dd>
+<dt>Close settings, or cancel a drag</dt><dd><kbd>Esc</kbd></dd>
+<dt>Reach Add wood and Settings</dt><dd><kbd>Tab</kbd></dd>
+</dl>
+<h3>Mouse and touch</h3>
+<dl>
+<dt>Show the controls</dt><dd>Move or tap</dd>
+<dt>Lay a log</dt><dd>Click Add wood</dd>
+<dt>Place a log yourself</dt><dd>Drag from Add wood</dd>
+<dt>Move a log</dt><dd>Drag it</dd>
+<dt>Lift and turn one end</dt><dd>Drag near that end</dd>
+<dt>Nudge a log</dt><dd>Tap it</dd>
+<dt>Take a log out</dt><dd>Drop it on Remove</dd>
+<dt>Take a log out at once</dt><dd>Middle-click it</dd>
+<dt>Bend the flames</dt><dd>Sweep the mouse</dd>
+<dt>Open settings</dt><dd>Double-click open air</dd>
+</dl>
+</section>
 </form>
 </dialog>
 <div id="message" hidden>
