@@ -4,6 +4,32 @@ import { axes, bound } from './poses';
 import { grip, type Hit, type Log, type Scene, smooth } from './scene';
 
 type Point = { x: number; y: number };
+type Sample = Point & { t: number };
+
+const STROKE = 0.05;
+const STILL = 0.1;
+const SLOWEST_THROW = 0.5;
+const FASTEST_THROW = 3;
+
+/** The hand's velocity as it lets go, in picture metres per second: zero below a throw. */
+export function fling(trail: Sample[]): Point {
+  const up = trail.at(-1)!;
+  // A release often repeats the last position a moment later. Measure the stroke that got there.
+  let end = trail.length - 1;
+  while (end > 0 && trail[end - 1].x === up.x && trail[end - 1].y === up.y) end--;
+  const t = trail[end].t - STROKE;
+  let i = end;
+  while (i > 0 && trail[i - 1].t > t) i--;
+  const a = trail[Math.max(0, i - 1)], b = trail[i];
+  const f = b.t > a.t ? Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t))) : 0;
+  // A fixed window ignores how events are batched. A pause before the release stills the stroke.
+  const scale = (1 - smooth((up.t - trail[end].t) / STILL)) / STROKE;
+  const x = (up.x - a.x - f * (b.x - a.x)) * scale, y = (up.y - a.y - f * (b.y - a.y)) * scale;
+  const speed = Math.hypot(x, y);
+  if (speed < SLOWEST_THROW) return { x: 0, y: 0 };
+  const k = Math.min(1, FASTEST_THROW / speed);
+  return { x: k * x, y: k * y };
+}
 
 function distance(a: Log, b: Log) {
   return Math.hypot(a.a[0] - b.a[0], a.a[1] - b.a[1], a.a[2] - b.a[2], a.b[0] - b.b[0], a.b[1] - b.b[1], a.b[2] - b.b[2]);
@@ -54,6 +80,7 @@ interface Hand {
   hit: Hit;
   fresh: boolean;
   dragged: boolean;
+  trail: Sample[];
   at: Point;
   swing: number;
   draw: number;
@@ -94,6 +121,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let hand: Hand | undefined;
   let latest: PointerEvent | undefined;
   let touchedWood = false;
+  const sampled = (e: PointerEvent): Sample => ({ ...picture(e), t: e.timeStamp / 1000 });
   const picture = (e: MouseEvent): Point => ({
     x: (2 * e.clientX / canvas.clientWidth - 1) * fire().scene.halfWidth,
     y: (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT,
@@ -112,7 +140,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hit) return;
     touchedWood = true;
     latest = undefined;
-    hand = { down: e, last: e, draw: fresh ? 0 : before.draw(hit.log), basis: new Float64Array(9), before, hit, fresh, dragged: false, at, swing: 0 };
+    hand = { down: e, last: e, draw: fresh ? 0 : before.draw(hit.log), basis: new Float64Array(9), before, hit, fresh, dragged: false,
+      trail: [sampled(e)], at, swing: 0 };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
     const falling = !fresh && before.landing(hit.log.grain) !== hit.log;
     fire().tend(falling ? before.carry(hit.log, 0) : before.fit(before.width, before.height), true);
@@ -133,7 +162,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   };
   function cancel() {
     if (!hand) return;
-    fire().tend(hand.before, false);
+    fire().tend(hand.before.resume(fire().scene, hand.hit.log.grain), false);
     end();
   }
 
@@ -195,7 +224,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     } else if (add.contains(target)) {
       if (!fresh) next = scene.remove(grain, 'hand');
     } else if (target === canvas) {
-      next = scene.place(scene.logs.find(l => l.grain === grain)!);
+      const log = scene.logs.find(l => l.grain === grain)!;
+      // A piece pulled free of its load is still catching up with the hand. It drops where it is.
+      const v = scene.logs.at(-1) === log && !(hand.draw && hand.following) ? fling(hand.trail) : { x: 0, y: 0 };
+      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log);
     }
     if (!next) return cancel();
     fire().tend(next, false);
@@ -225,6 +257,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (hand.down.pointerId !== e.pointerId || latest?.type === 'pointerup') return;
       if (e.type === 'pointermove' && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
       hand.last = e;
+      const { trail } = hand;
+      trail.push(sampled(e));
+      while (trail.length > 2 && trail[1].t < e.timeStamp / 1000 - 0.25) trail.shift();
       hand.dragged ||= moved(hand.down, e) && (!hand.fresh || !add.contains(document.elementFromPoint(e.clientX, e.clientY)));
       hand.proposal = undefined;
       latest = e;

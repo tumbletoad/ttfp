@@ -130,8 +130,10 @@ function hearth(open = false) {
     clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
   });
+  let clock = 0;
   const send = (target: EventTarget, type: string, x: number, y: number, more: object) => {
     const e = Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, isPrimary: true, pointerType: 'mouse', ...at(x, y), ...more });
+    Object.defineProperty(e, 'timeStamp', { value: clock });
     target.dispatchEvent(e);
     return e;
   };
@@ -142,7 +144,13 @@ function hearth(open = false) {
   };
   const wheel = (x: number, y: number, buttons = 4) => press(x, y, 1, buttons).mouse;
   const grains = () => fire.scene.logs.map(l => l.grain);
-  return { canvas, fire, hands, tended, taps: () => taps, send, press, wheel, grains, window: globalThis.window };
+  // One fixed step of the page's clock, as the fire runs it.
+  const step = () => {
+    clock += 1000 / 60;
+    hands.sample();
+    fire.scene.advance(1 / 60);
+  };
+  return { canvas, fire, hands, tended, taps: () => taps, send, press, wheel, grains, step, window: globalThis.window };
 }
 
 test('a wheel press on wood takes that piece out at once and lets its load settle', () => {
@@ -215,4 +223,34 @@ test('a wheel press right after a left tap lets the tap land first', () => {
   assert.ok(h.grains().includes(tapped));
   assert.equal(h.tended.at(-1)!.holding, false);
   assert.equal(h.grains().length, pile().logs.length - 1);
+});
+
+test('a fast drag lets go of a log in flight, and a pause before letting go lays it down', () => {
+  for (const pause of [0, 12]) {
+    const h = hearth(), grain = h.fire.scene.pick(0.59, 0.27)!.log.grain;
+    h.send(h.canvas, 'pointerdown', 0.59, 0.27, { button: 0, buttons: 1 });
+    let x = 0.59, y = 0.27;
+    for (let i = 1; i <= 25; i++) {
+      [x, y] = i <= 20 ? [0.59 - 0.007 * i, 0.27 + 0.0115 * i] : [x + 0.04, y + 0.004];
+      h.step();
+      h.send(h.window, 'pointermove', x, y, { buttons: 1 });
+    }
+    for (let i = 0; i < pause; i++) h.step();
+    h.step();
+    h.send(h.window, 'pointerup', x, y, { button: 0, buttons: 0 });
+    h.step();
+    assert.equal(h.hands.busy, false);
+    assert.equal(h.fire.scene.landing(grain) === undefined, !pause);
+    if (pause) continue;
+    // Cancelling another drag leaves the throw where it has flown.
+    h.send(h.canvas, 'pointerdown', -0.18, 0.235, { button: 0, buttons: 1 });
+    for (let i = 1; i <= 3; i++) {
+      h.step();
+      h.send(h.window, 'pointermove', -0.18, 0.235 + 0.01 * i, { buttons: 1 });
+    }
+    h.step();
+    const flown = h.fire.scene.logs.find(l => l.grain === grain);
+    h.hands.cancel();
+    assert.deepEqual(h.fire.scene.logs.find(l => l.grain === grain), flown);
+  }
 });
