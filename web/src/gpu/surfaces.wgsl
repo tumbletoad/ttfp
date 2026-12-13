@@ -88,17 +88,8 @@ fn identify(v: Vertex) -> @location(0) u32 { return v.piece; }
 @group(0) @binding(2) var ids: texture_2d<u32>;
 @group(0) @binding(3) var depths: texture_depth_2d;
 
-@group(0) @binding(4) var<storage, read> feet: array<u32>;
-
 fn footing(p: vec3f, strip: u32) -> f32 {
-  var nearest = FOOTING;
-  for (var j = 0u; j < log_count(); j += 32u) {
-    var bits = feet[8u * strip + j / 32u];
-    while (bits != 0u) {
-      nearest = gap_to_wood(p, j + firstTrailingBit(bits), nearest);
-      bits &= bits - 1u;
-    }
-  }
+  let nearest = nearest_wood(p, strip, log_count(), FOOTING);
   return 0.82 * (1.0 - smoothstep(0.0, FOOTING, nearest));
 }
 
