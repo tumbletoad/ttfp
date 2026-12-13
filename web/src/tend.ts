@@ -213,10 +213,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!dragged) {
       if (fresh) next = scene.add(hit.log);
       else {
-        const base = hand.before.resume(scene, grain);
         const d = hit.u < 0.5 ? -0.014 : 0.014;
-        next = base.nudge(grain, hit.u, d);
-        if (next === base) next = base.nudge(grain, hit.u, -d);
+        next = scene.nudge(grain, hit.u, d);
+        if (next === scene) next = scene.nudge(grain, hit.u, -d);
+        if (next === scene && hand.before.landing(grain) !== hit.log) {
+          next = scene.place(scene.logs.find(l => l.grain === grain)!);
+        }
         const { x, y } = project(hit.point);
         fire().tap(x, y);
       }

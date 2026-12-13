@@ -519,6 +519,7 @@ export class Renderer {
         { binding: 11, resource: a },
         { binding: 13, resource: this.stops.createView() },
         { binding: 15, resource: c },
+        { binding: 16, resource: this.previousStops.createView() },
       ],
     });
     this.blendGroups = [0, 1].map((cur) =>
