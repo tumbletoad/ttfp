@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
+import { DT } from '../src/grid';
 import { SLANT } from '../src/camera';
-import { grip, type Log, Scene, timber } from '../src/scene';
+import { grip, inFrame, leaves, type Log, Scene, timber } from '../src/scene';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -485,4 +486,57 @@ test('a throw into wood knocks once where it meets it, also at contact on its fi
   const slam = knocked(scene.toss(rest, 0, -2, 0.5)!);
   assert.equal(slam.length, 1);
   assert.ok(Number.isFinite(slam[0].y) && slam[0].x >= Math.min(rest.a[0], rest.b[0]) - 0.05 && slam[0].x <= Math.max(rest.a[0], rest.b[0]) + 0.05);
+});
+
+test('the share in the picture clips the axis at all four edges through the slant, and wood leaves under half', () => {
+  const axis = (ax: number, ay: number, bx: number, by: number, z: number) => ({ a: [ax, ay + SLANT * z, z], b: [bx, by - SLANT * z, -z] } as Log);
+  for (const z of [-0.125, 0, 0.125]) {
+    for (const [ax, ay, bx, by, share] of [[-0.5, 0.4, 0.5, 0.4, 1], [0.25, 0.4, 0.75, 0.4, 0.5], [0.5, 0.4, 0.8, 0.4, 0],
+      [0, 0.8, 0, 1, 0.5], [0, 0.2, 0, -0.2, 0.5], [-0.55, 0.65, -0.35, 1.05, 0.375], [-0.56, 0.86, -0.46, 0.96, 0]]) {
+      assert.ok(Math.abs(inFrame(axis(ax, ay, bx, by, z), 0.5) - share) < 1e-12);
+    }
+  }
+  assert.deepEqual([leaves(1, 0.5), leaves(1, 0.5 - 1e-12), leaves(0.5, 0.49), leaves(0.4, 0.3), leaves(0.4, 0.39, 0.4)],
+    [false, false, true, false, true]);
+});
+
+function exits(scene: Scene) {
+  const out: number[] = [];
+  for (let i = 0; i < 600 && scene.advance(DT, out) && !out.length; i++);
+  return out;
+}
+
+test('wood leaves the picture by a throw or a fall, but not where it was laid', () => {
+  const scene = hearth(17, 1440, 900, 1), log = scene.fresh()!;
+  for (const [vx, vy] of [[3, 0.5], [0.4, 3]]) assert.deepEqual(exits(scene.toss(log, vx, vy, 0.5)!), [log.grain]);
+  assert.deepEqual(exits(scene.toss(log, -1, 0.5, 0.5)!), []);
+  assert.deepEqual(exits(hearth(2, 5120, 1440, 1).remove(-24, 'hand')), [-22]);
+  for (let seed = 1; seed <= 30; seed++) {
+    const narrow = hearth(seed, 200, 900);
+    assert.deepEqual(exits(narrow.add(narrow.fresh()!)!), []);
+  }
+  // A new piece carried in and let go at the edge still rolls out.
+  const edge = hearth(9, 200, 900), fresh = edge.fresh()!;
+  const held = edge.carry(grip(fresh, 0.5, [edge.halfWidth - 0.005, 0.56, (fresh.a[2] + fresh.b[2]) / 2]), 2);
+  assert.deepEqual(exits(held.place(held.logs.find(l => l.grain === fresh.grain)!)!), [fresh.grain]);
+});
+
+test('going back to the pile before a gesture keeps wood that left gone and other throws in flight', () => {
+  const scene = hearth(17, 1440, 900, 1), a = scene.fresh()!;
+  const thrown = scene.toss(a, 3, 0.5, 0.5)!, b = thrown.fresh()!;
+  const before = thrown.toss(b, -0.5, 2, 0.5)!;
+  const flying = before.fit(before.width, before.height);
+  assert.deepEqual(exits(flying), [a.grain]);
+  const now = flying.remove(a.grain, 'hand'), back = before.resume(now, 0);
+  const pose = (s: Scene) => s.logs.find(l => l.grain === b.grain);
+  assert.ok(!back.logs.some(l => l.grain === a.grain));
+  assert.deepEqual(pose(back), pose(now));
+  assert.notDeepEqual(pose(back), pose(before));
+});
+
+test('wood thrown wholly out of sight leaves even when under half of it showed', () => {
+  const scene = hearth(1, 1440, 900).fit(800, 900), log = scene.logs.find(l => l.grain === 9)!;
+  const shown = inFrame(log, scene.halfWidth);
+  assert.ok(shown > 0 && shown < 0.5);
+  assert.deepEqual(exits(scene.toss(log, 1.5 * Math.sign(log.a[0] + log.b[0]), 1, 0.5)!), [9]);
 });

@@ -34,6 +34,8 @@ Click or tap **Add wood** to lay a log, or press Enter with the button focused. 
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A piece wedged under another may need a sideways pull. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag, or let go where you started it.
 
+If you drag or throw more than half a log out of the picture, the part still in view fades away. The same happens when a log falls out on its own.
+
 **Settings** has two groups. Fire offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate and the meter. You can also double-click open air to reach Settings.
 
 **Shortcuts**, at the bottom of Settings, lists the keys and the mouse and touch controls. Its back button returns to Settings.

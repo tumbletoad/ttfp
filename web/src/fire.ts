@@ -17,6 +17,7 @@ const KNEE = 1.5;
 const CAUGHT = 4;
 const KINDLED = 8;
 const SPENT_FADE = 10;
+const LEAVE_FADE = 1.2;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
 const SPARK_SLOTS = 256;
@@ -84,6 +85,7 @@ export class Fire {
   private readonly wood: Wood;
   private holding = false;
   private changed = false;
+  private readonly exits: number[] = [];
   beforeStep?: () => void;
   volume: Volume;
   private readonly sparkBuffer: GPUBuffer;
@@ -146,6 +148,12 @@ export class Fire {
     this.scene = scene.width === width && scene.height === height && scene.spread === spread
       ? scene : scene.fit(width, height, spread);
     this.changed = true;
+  }
+
+  /** The hand carried a piece out of the picture. It goes once the next step has drawn it there. */
+  depart(scene: Scene, grain: number): void {
+    this.tend(scene);
+    this.exits.push(grain);
   }
 
   /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
@@ -325,7 +333,7 @@ export class Fire {
   }
 
   private stepOnce(params: Params, aim: number): void {
-    let moving = this.scene.advance(DT) || this.changed;
+    let moving = this.scene.advance(DT, this.exits) || this.changed;
     if (!moving && !this.holding && this.steps && this.steps % 60 === 0) {
       const next = this.wood.tend(this.scene, this.steps * DT, grain => this.fade(grain, SPENT_FADE));
       moving = next !== this.scene;
@@ -355,7 +363,20 @@ export class Fire {
     this.volume.sparks(encoder, this.passes);
     this.k.device.queue.submit([encoder.finish()]);
     cpu?.close();
+    if (this.exits.length) this.leave();
 
     this.steps++;
+  }
+
+  /** What shows of a piece that left fades. One wholly out of sight just goes. */
+  private leave(): void {
+    for (const grain of this.exits) {
+      const log = this.scene.logs.find(l => l.grain === grain);
+      if (!log) continue;
+      this.fade(grain, LEAVE_FADE);
+      this.scene = this.scene.remove(grain, 'hand');
+    }
+    this.exits.length = 0;
+    this.changed = true;
   }
 }

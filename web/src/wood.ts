@@ -110,7 +110,7 @@ export class Wood {
         fuel = log.grain < FIRST_FRESH
           ? this.add(log, 1, new Rng(placeSeed(scene.key, log.grain, 7)).uniform(0.32, 0.92), 730)
           : this.add(log);
-        if (scene.isFresh(log)) this.preview = log.grain;
+        if (holding && scene.isFresh(log)) this.preview = log.grain;
         else this.wanted++;
       }
       const { parts } = fuel;
