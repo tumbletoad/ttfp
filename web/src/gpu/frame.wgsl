@@ -10,20 +10,13 @@
 
 // Align both steps with the moving gas. At a solid silhouette the light
 // stops at the wood, so interpolate there without moving the boundary.
-@compute @workgroup_size(8, 8)
-fn blend(@builtin(global_invocation_id) id: vec3u) {
-  let k = id.y * V.nx + id.x;
-  let p = vec2i(id.xy);
-  let stop = textureLoad(stops, p, 0).xy;
-  if (V.alpha >= 1.0) {
-    textureStore(dst, id.xy, textureLoad(cur, p, 0));
-    textureStore(near_dst, id.xy, textureLoad(near_cur, p, 0));
-    return;
-  }
+fn aligned(p: vec2i, open: bool) -> vec4f {
+  if (V.alpha >= 1.0) { return textureLoad(cur, p, 0); }
   let size = vec2f(f32(V.nx), f32(V.ny));
   let uv = (vec2f(p) + 0.5) / size;
   var d = vec2f(0.0);
-  if (stop.x == 0.0) {
+  if (open) {
+    let k = u32(p.y) * V.nx + u32(p.x);
     let v = vec2f(F[V.mu + k], F[V.mv + k]);
     let free = 1.0 / (1.0 + 2.0 * F[V.burn + k]);
     let shift = v * free * V.dt / (V.cell * size);
@@ -38,7 +31,37 @@ fn blend(@builtin(global_invocation_id) id: vec3u) {
   }
   let a = uv - V.alpha * d;
   let b = uv + (1.0 - V.alpha) * d;
-  let far = mix(textureSampleLevel(prev, lin, a, 0.0), textureSampleLevel(cur, lin, b, 0.0), V.alpha);
-  textureStore(dst, id.xy, far);
-  textureStore(near_dst, id.xy, mix(textureLoad(near_prev, p, 0), textureLoad(near_cur, p, 0), V.alpha));
+  return mix(textureSampleLevel(prev, lin, a, 0.0), textureSampleLevel(cur, lin, b, 0.0), V.alpha);
+}
+
+var<workgroup> rows: array<vec4f, 256>;
+var<workgroup> depth: array<f32, 256>;
+
+// Each group shares two extra rows on each side of its 28 output rows.
+// Average the strip a tilted ray crosses in one gas layer after aligning
+// the flames, so the boundary stays on the wood as they move.
+@compute @workgroup_size(8, 32)
+fn blend(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_id) l: vec3u,
+         @builtin(local_invocation_index) i: u32) {
+  let y = i32(28u * g.y + l.y) - 2;
+  let p = vec2i(i32(8u * g.x + l.x), clamp(y, 0, i32(V.ny) - 1));
+  let z = textureLoad(stops, p, 0).x;
+  depth[i] = z;
+  rows[i] = aligned(p, z == 0.0);
+  workgroupBarrier();
+  if (l.y < 2u || l.y >= 30u || y >= i32(V.ny)) { return; }
+
+  var light = rows[i];
+  let h = min(V.layer_height * f32(V.ny) / 3.0, 1.75);
+  if (z + depth[i - 8u] + depth[i + 8u] == 0.0 &&
+      (h <= 1.0 || depth[i - 16u] + depth[i + 16u] == 0.0)) {
+    let a = rows[i - 8u] + rows[i + 8u];
+    let b = rows[i - 16u] + rows[i + 16u];
+    let sides = select(mix(2.0 * light, a, h), mix(a, b, h - 1.0), h > 1.0);
+    light = 0.5 * light + 0.25 * sides;
+  }
+  textureStore(dst, p, light);
+  var front = textureLoad(near_cur, p, 0);
+  if (V.alpha < 1.0) { front = mix(textureLoad(near_prev, p, 0), front, V.alpha); }
+  textureStore(near_dst, p, front);
 }

@@ -1,7 +1,7 @@
 // Project the volume once per step. At display time, blend its last two
 // projections and light the hearth at the canvas's own resolution.
 
-import { BED_TOP, cameraWgsl, FLOOR, VIEW_HEIGHT } from './camera';
+import { BED_TOP, cameraWgsl, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Volume } from './volume';
 import noiseWgsl from './gpu/noise.wgsl';
 import viewWgsl from './gpu/view.wgsl';
@@ -13,7 +13,7 @@ import { SURFACE_TAU } from './material';
 import compositeWgsl from './gpu/composite.wgsl';
 import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
-import { DT, type Grid } from './grid';
+import { DEPTH_CELLS, DT, type Grid } from './grid';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth } from './scene';
 import { compile } from './pipelines';
@@ -196,7 +196,7 @@ export class Renderer {
     const table = sootTable();
     this.soot = device.createBuffer({ size: table.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.soot, 0, table);
-    this.view.set([...flameFront(), 0], 24);
+    this.view.set([...flameFront(), SLANT * SPAN_Z / (DEPTH_CELLS * VIEW_HEIGHT)], 24);
     this.view.set([...tint(table), 0], 28);
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   }
@@ -741,7 +741,7 @@ export class Renderer {
     pass.dispatchWorkgroups(Math.ceil(this.w / 64));
     pass.setPipeline(this.pipes.blend);
     pass.setBindGroup(0, this.blendGroups[this.cur]);
-    pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    pass.dispatchWorkgroups(g.nx / 8, Math.ceil(g.ny / 28));
     if (this.airGroup) {
       pass.setPipeline(this.pipes.doubleFlame);
       pass.setBindGroup(0, this.airGroup);
