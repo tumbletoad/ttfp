@@ -7,6 +7,13 @@ import { Rng, seedOf } from '../src/rng';
 import { FIRST_FRESH, grip, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
+/** A tend, then the steps of the second after it: the tender takes a few steps to place a piece. */
+function tended(wood: Wood, scene: Scene, seconds: number): Scene {
+  let next = wood.tend(scene, seconds);
+  for (let i = 1; i < 60 && next === scene; i++) next = wood.proceed(scene, false);
+  return next;
+}
+
 function hearth() {
   const rng = new Rng(seedOf(77));
   const wood = new Wood(new Life(rng).patches);
@@ -99,7 +106,7 @@ test('an Add piece that leaves before it is held costs the tender no feed', () =
   let s = wood.tend(scene, 3);
   for (let t = 4; t < 4000; t++) {
     wood.layout(s, false, t);
-    s = wood.tend(s, t);
+    s = tended(wood, s, t);
   }
   assert.equal(s.logs.length, scene.logs.length);
 });
@@ -112,7 +119,7 @@ test('cancelling Add during a natural vacancy still lets the tender refill it', 
   wood.layout(empty.carry(empty.fresh()!, 1), true);
   wood.release(empty);
   wood.layout(empty);
-  assert.equal(wood.tend(empty, 8).logs.length, 1);
+  assert.equal(tended(wood, empty, 8).logs.length, 1);
 });
 
 test('burnt wood is announced with its glowing state, leaves its last stock in the coals and its replacement starts cold', () => {
@@ -136,7 +143,7 @@ test('burnt wood is announced with its glowing state, leaves its last stock in t
   assert.ok(wood.coals > 0);
   assert.ok(Math.abs(spent + wood.coals - stock) < 1e-8);
   wood.layout(empty);
-  const replacement = wood.tend(empty, 121);
+  const replacement = tended(wood, empty, 121);
   assert.equal(replacement.logs.length, 1);
   assert.notEqual(replacement.logs[0].grain, scene.logs[0].grain);
   wood.layout(replacement);
@@ -161,7 +168,7 @@ test('after a crop the tender replaces the last burning log close enough to catc
       if (scene.advance(DT)) wood.layout(scene);
       wood.step(t + i * DT, reach, 4, 0);
     }
-    scene = wood.tend(scene, t + 1);
+    scene = tended(wood, scene, t + 1);
     wood.layout(scene);
   }
   assert.ok(scene.logs.every(log => log.grain !== last));
@@ -233,7 +240,7 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
       wood.step(t + i * DT, scene.bedHalf, 2, 0);
     }
     const prior = new Map(scene.logs.map(l => [l.grain, wood.slot(l.grain)]));
-    const next = wood.tend(scene, t);
+    const next = tended(wood, scene, t);
     if (scene === next) continue;
     const old = wood.data.slice();
     wood.layout(next);
@@ -293,14 +300,14 @@ test('removing a fragment preserves the fractional target and delays refilling a
   wood.layout(less, false, 21);
   // A spent fragment may still snap, but the tender adds nothing.
   const fed = (s: Scene) => s.logs.filter(l => l.source === undefined && l.grain >= FIRST_FRESH).length;
-  assert.equal(fed(wood.tend(less, 120)), 0);
+  assert.equal(fed(tended(wood, less, 120)), 0);
 
   let last = less;
   for (const l of less.logs) if (l.grain !== children[1].grain) last = last.remove(l.grain);
   for (let i = 0; i < 60; i++) last.advance(DT);
   wood.layout(last, false, 121);
-  assert.equal(fed(wood.tend(last, 122)), 0);
-  assert.equal(fed(wood.tend(last, 200)), 1);
+  assert.equal(fed(tended(wood, last, 122)), 0);
+  assert.equal(fed(tended(wood, last, 200)), 1);
 });
 
 test('a cancelled lift keeps the stock, heat and slot of the absent piece', () => {
@@ -337,7 +344,7 @@ function spend(grain: number, without: number[] = []) {
     wood.layout(only, true);
     for (let i = 0; i < 6; i++) wood.step(t + i * DT, scene.bedHalf, 2, 0);
     const before = stock();
-    const next = wood.tend(scene, t);
+    const next = tended(wood, scene, t);
     if (next === scene) continue;
     if (!next.logs.some(l => l.grain === grain)) return { scene, next, before, after: stock(), wood };
     // Redrawn thinner: let it settle and spend on.
@@ -442,4 +449,22 @@ test('every bearing names a piece below that is still there, after a nudge and a
   assert.ok(scene.bearing().some(p => p.holds.some(h => h.base !== undefined)));
   for (const l of scene.logs) check(settled(scene.nudge(l.grain, 0.3, 0.04)));
   check(settled(spend(-2).next));
+});
+
+test('a hold or a resize interrupts the tender before it commits a log or its fuel', () => {
+  for (const hold of [true, false]) {
+    const { wood, scene } = hearth();
+    wood.step(5, 1, 1e6, 0);
+    const empty = wood.tend(scene, 6);
+    wood.layout(empty);
+    const grain = empty.fresh('tender')!.grain;
+    assert.equal(wood.tend(empty, 7), empty);
+    const pile = hold ? empty : empty.fit(310, 1200);
+    assert.equal(wood.proceed(pile, hold), pile);
+    for (let i = 0; i < 60; i++) assert.equal(wood.proceed(pile, false), pile);
+    assert.equal(wood.remnant(grain), undefined);
+    const fed = tended(wood, pile, 8);
+    assert.ok(fed.logs.some(l => l.grain === grain));
+    assert.ok(wood.remnant(grain));
+  }
 });
