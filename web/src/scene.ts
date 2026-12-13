@@ -21,6 +21,8 @@ const BACK_RAMP = 0.05;
 const LOG_SLOT = 0.3;
 const SINK = 0.36;
 const BALANCE = 0.0005;
+/** The steepest pitch a thrown piece turns to. */
+const TILT = 0.7;
 // The r8uint visibility tile reserves zero for the hearth. The back row reaches slot MAX_LOGS + 1.
 export const MAX_LOGS = 255;
 const ADD_LIMIT = 64;
@@ -156,7 +158,9 @@ function shape(log: Log, key: number) {
 }
 
 type Piece = ReturnType<typeof shape>;
-type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number; drop: number };
+/** A thrown piece: picture metres per second, and how fast its pitch turns. */
+type Flight = { vx: number; vy: number; spin: number };
+type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number; drop: number; flight?: Flight };
 export type Hit = { log: Log; u: number; point: V3 };
 
 function pose(p: Piece): Log {
@@ -300,6 +304,7 @@ export class Scene {
   }
 
   landing(grain: number): Log | undefined {
+    if (this.falling.get(grain)?.flight) return;
     return this.pile.find(p => p.log.grain === grain)?.log;
   }
 
@@ -372,8 +377,13 @@ export class Scene {
     return this.falling.get(p.log.grain)?.now ?? p;
   }
 
+  /** A piece in flight bears on nothing and holds nothing up. */
+  private flying(p: Piece): boolean {
+    return !!this.falling.get(p.log.grain)?.flight;
+  }
+
   private above(index: number) {
-    return this.pile.slice(index + 1).map(l => this.now(l));
+    return this.pile.slice(index + 1).filter(l => !this.flying(l)).map(l => this.now(l));
   }
 
   /** Pull toward the viewer unless the load catches the front face. */
@@ -458,7 +468,10 @@ export class Scene {
       }
     }
     const next = this.remove(held.grain);
+    const y = p.cy;
     next.clear(p, next.pile.length);
+    // A free piece rises over wood that falls into it no faster than the hand could lift it.
+    if (i >= 0 && i === this.pile.length - 1 && !this.isFresh(held)) p.cy = Math.min(p.cy, y + stride);
     p.log = pose(p);
     next.pile.push(p);
     next.logs.push(p.log);
@@ -533,6 +546,100 @@ export class Scene {
     return next;
   }
 
+  /** Go back to this pile, but let throws other than `held` go on as they have in `now`. */
+  resume(now: Scene, held: number): Scene {
+    const next = this.fit(this.width, this.height);
+    for (const [grain, fall] of this.falling) {
+      const i = next.pile.findIndex(p => p.log.grain === grain), j = now.pile.findIndex(p => p.log.grain === grain);
+      if (!fall.flight || grain === held || j < 0) continue;
+      next.pile[i] = now.pile[j];
+      next.logs[i] = now.logs[j];
+      const moving = now.falling.get(grain);
+      if (moving) next.falling.set(grain, moving);
+      else next.falling.delete(grain);
+    }
+    return next;
+  }
+
+  /** Let a free piece fly from the hand, held `u` of the way along its grain. */
+  toss(held: Log, vx: number, vy: number, u: number): Scene | undefined {
+    const fresh = this.isFresh(held);
+    if (fresh ? this.pile.length >= ADD_LIMIT : !this.logs.some(l => l.grain === held.grain)) return;
+    const next = this.remove(held.grain);
+    const p = shape(held, this.keys[2][0]);
+    next.clear(p, next.pile.length);
+    p.log = pose(p);
+    next.emptied = false;
+    if (fresh) next.nextGrain++;
+    // Keep the top in the picture for now.
+    const top = Math.max(p.log.a[1], p.log.b[1]) + p.width;
+    vy = Math.min(vy, Math.sqrt(2 * 9.81 * Math.max(0, VIEW_HEIGHT - 0.12 - top)));
+    next.pile.push(p);
+    next.logs.push(p.log);
+    const flight = { vx, vy, spin: (u - 0.5) * vy / p.length };
+    next.falling.set(held.grain, { from: p, now: p, age: 0, distance: 0, lift: 0, drop: 0, flight });
+    return next;
+  }
+
+  /** Where a thrown piece flies `age` seconds after release, short of the picture's sides. */
+  private flown({ from, flight }: Fall, age: number): Piece {
+    const { vx, vy, spin } = flight!;
+    const edge = Math.max(0, this.halfWidth - 0.05);
+    // The pitch turns at the spin and eases off before the piece stands on end.
+    const sin = TILT * Math.tanh(Math.atanh(Math.max(-0.99, Math.min(0.99, from.sin / TILT))) + spin * age / TILT);
+    const p = { ...from, cx: Math.max(-edge, Math.min(edge, from.cx + vx * age)), cy: from.cy + vy * age - 4.905 * age * age,
+      sin, cos: Math.sqrt(1 - sin * sin) };
+    p.log = pose(p);
+    return p;
+  }
+
+  /** Whether a piece at `p` cuts into the hearth or another piece as they stand now. */
+  private struck(p: Piece, index: number): boolean {
+    const low = extreme(p, 0, -1, 0, true);
+    if (low.y < this.bedBase(low.x, low.z)) return true;
+    const box = (l: Log, r: number) => [0, 1, 2].map(k => [Math.min(l.a[k], l.b[k]) - r, Math.max(l.a[k], l.b[k]) + r]);
+    const mine = box(p.log, p.width);
+    const into = (a: Piece, b: Piece) => {
+      let hit = contact(a, b, true);
+      if (hit && !Number.isFinite(hit.y)) hit = contact(a, b);
+      return !!hit && Number.isFinite(hit.y) && hit.y > 0.0001;
+    };
+    return this.pile.some((rest, j) => {
+      if (j === index) return false;
+      const q = this.now(rest);
+      if (box(q.log, q.width).some(([lo, hi], k) => lo > mine[k][1] || hi < mine[k][0])) return false;
+      // Earlier wood lies below in the support order. Held, flying and later wood only touches.
+      return j < index && !this.flying(rest) ? into(q, p) : into(q, p) && into(p, q);
+    });
+  }
+
+  /** Move a thrown piece along its arc. Report whether it met something on the way. */
+  private fly(i: number, fall: Fall, dt: number): boolean {
+    const grain = fall.from.log.grain;
+    const end = this.flown(fall, fall.age + dt);
+    const travel = Math.hypot(end.cx - fall.now.cx, end.cy - fall.now.cy) + 0.5 * end.length * Math.abs(end.sin - fall.now.sin);
+    const steps = Math.max(1, Math.ceil(travel / 0.01));
+    let now = fall.now, hit = false;
+    for (let k = 1; k <= steps && !hit; k++) {
+      const next = k === steps ? end : this.flown(fall, fall.age + dt * k / steps);
+      if (this.struck(next, i)) hit = true;
+      else now = next;
+    }
+    this.pile[i] = now;
+    this.logs[i] = now.log;
+    this.falling.set(grain, { ...fall, now, age: fall.age + dt });
+    return hit;
+  }
+
+  /** Come down from the last clear point of a flight on the supports there. */
+  private land(i: number): void {
+    const from = this.pile[i];
+    const rest = this.rest({ ...from, bases: [] }, i, this.halfWidth, true) ??
+      this.drop({ ...from, bases: [] }, this.pile.slice(0, i), 'stop')!;
+    this.move(i, from, rest);
+    this.settle(i + 1, new Set([from.log.grain]));
+  }
+
   nudge(grain: number, u: number, distance: number): Scene {
     const i = this.logs.findIndex(l => l.grain === grain);
     const p = this.pile[i];
@@ -578,6 +685,7 @@ export class Scene {
   private blocked(p: Piece, index: number): boolean {
     for (let j = index + 1; j < this.pile.length; j++) {
       const upper = this.pile[j];
+      if (this.flying(upper)) continue;
       const give = upper.bases.includes(p.log.grain) ? 0.002 : 0.0004;
       if ((contact(p, upper, true)?.y ?? 0) > give) return true;
     }
@@ -671,6 +779,7 @@ export class Scene {
     for (let j = 0; j < index; j++) {
       const q = this.pile[j];
       const moving = this.falling.get(q.log.grain);
+      if (moving?.flight) continue;
       const base = moving ? (fraction ? between(moving.now, q, fraction) : moving.now) : q;
       let hit = contact(base, now, true);
       if (hit && !Number.isFinite(hit.y)) hit = contact(base, now);
@@ -678,13 +787,18 @@ export class Scene {
     }
   }
 
-  /** Advance the moving poses in place. The settled pile and its support order stay fixed. */
+  /** Advance the moving poses in place. Support order stays fixed. */
   advance(dt: number): boolean {
     if (!this.falling.size) return false;
+    const landed: number[] = [];
     for (const [i, to] of this.pile.entries()) {
       const grain = to.log.grain;
       const fall = this.falling.get(grain);
       if (!fall) continue;
+      if (fall.flight) {
+        if (this.fly(i, fall, dt)) landed.push(i);
+        continue;
+      }
       const { from, distance, lift } = fall;
       const age = fall.age + dt;
       const f = lift ? Math.min(1, age / 1.22) : Math.min(1, 4.905 * age * age / distance);
@@ -716,6 +830,7 @@ export class Scene {
         this.falling.set(grain, { from, now, distance, age, lift, drop });
       }
     }
+    for (const i of landed) this.land(i);
     return true;
   }
 
@@ -752,6 +867,7 @@ export class Scene {
     let ceiling = BED_TOP;
     const reach = Math.max(-start, end);
     for (const q of laid) {
+      if (this.flying(q)) continue;
       // Project both logs on the two side normals and along the falling log.
       const x = q.cx - cx, z = q.cz - cz, r = width + q.width;
       const span = Math.max(-q.start, q.end) * q.cos, cross = Math.abs(q.dx * dz - q.dz * dx);

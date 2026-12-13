@@ -32,7 +32,7 @@ Move the pointer or tap the hearth to show **Add wood** and **Settings**. Tab re
 
 Click or tap **Add wood** to lay a log, or press Enter with the button focused. Drag from the button to place the log yourself.
 
-Tap a log to nudge it or drag it to move it. Drag near one end to turn it. A piece wedged under another may need a sideways pull. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag, or let go where you started it.
+Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A piece wedged under another may need a sideways pull. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag, or let go where you started it.
 
 **Settings** has two groups. Fire offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate and the meter. You can also double-click open air to reach Settings.
 

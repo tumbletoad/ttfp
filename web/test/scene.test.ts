@@ -322,3 +322,108 @@ test('a freed piece tips down from a single end onto both bearings', () => {
   });
   assert.ok(first < body.balance && last > body.balance);
 });
+
+/** The deepest a log cuts into the other wood, in meters. */
+function overlap(scene: Scene, grain: number) {
+  const key = new Uint32Array(scene.pack().buffer)[8];
+  const others = scene.logs.filter(l => l.grain !== grain).map(l => solid(l, key));
+  let d = 0;
+  solid(scene.logs.find(l => l.grain === grain)!, key).sample((x, y, z) => {
+    for (const o of others) d = Math.min(d, o.outside(x, y, z));
+  });
+  return -d;
+}
+
+const middle = ({ a, b }: Log) => a.map((v, i) => (v + b[i]) / 2);
+
+test('thrown wood flies an arc and comes to rest clear of the pile at its own length', () => {
+  const scene = hearth(17, 1440, 900), log = scene.fresh()!;
+  for (const [vx, vy, u] of [[2, 0.5, 0.5], [-2.5, 1, 0.5], [0, 2.5, 0.95]]) {
+    const thrown = scene.toss(log, vx, vy, u)!;
+    const path = [middle(log)];
+    let flying = 0;
+    for (; thrown.advance(1 / 60); flying += thrown.landing(log.grain) ? 0 : 1) {
+      const now = thrown.logs.find(l => l.grain === log.grain)!;
+      path.push(middle(now));
+      assert.ok(Math.abs(length(now) - length(log)) < 1e-9);
+      assert.ok(Math.max(now.a[1], now.b[1]) < 0.9);
+      assert.ok(path.length < 90, 'the throw did not come to rest');
+    }
+    assert.ok(flying >= 8, `flew ${flying} steps`);
+    const [x0, y0] = path[0], [x1, y1] = path[1], [x2, y2] = path[2];
+    if (!u || u === 0.5) assert.ok(Math.abs((x1 - x0) * 60 - vx) < 0.01, `${(x1 - x0) * 60} m/s`);
+    assert.ok(Math.abs((y2 - 2 * y1 + y0) * 3600 + 9.81) < 0.5, `${(y2 - 2 * y1 + y0) * 3600} m/s²`);
+    assert.ok(Math.sign(path.at(-1)![0] - x0) === Math.sign(vx) || !vx);
+    assert.ok(overlap(thrown, log.grain) < 0.0005);
+    assert.equal(thrown.logs.at(-1)!.grain, log.grain);
+  }
+});
+
+test('a throw stops at the wood it meets instead of passing through', () => {
+  const scene = hearth(17, 1440, 900), fresh = scene.fresh()!;
+  for (const z of [0, 0.17]) {
+    const log = { ...fresh, a: [-0.75, 0.3, z] as Log['a'], b: [-0.45, 0.3, z] as Log['b'] };
+    const thrown = scene.toss(log, 2.5, 0, 0.5)!;
+    do assert.ok(overlap(thrown, log.grain) < 0.0005);
+    while (thrown.advance(1 / 60));
+    // The straight path would carry it past the middle of the hearth.
+    assert.ok(middle(thrown.logs.at(-1)!)[0] < -0.2);
+  }
+});
+
+test('a throw lands the same however the steps are batched, can be caught, and loads nothing in flight', () => {
+  const scene = hearth(17, 1440, 900), log = scene.fresh()!;
+  const land = (dt: number) => {
+    const thrown = scene.toss(log, -2, 1.2, 0.3)!;
+    for (let i = 0; i < 300 && thrown.advance(dt); i++);
+    return thrown.pack();
+  };
+  assert.deepEqual(land(1 / 30), land(1 / 60));
+  const thrown = scene.toss(log, -2, 1.2, 0.3)!;
+  for (let i = 0; i < 5; i++) thrown.advance(1 / 60);
+  const now = thrown.logs.at(-1)!;
+  assert.equal(thrown.landing(log.grain), undefined);
+  const caught = thrown.carry(now, 0);
+  for (const end of ['a', 'b'] as const) caught.logs.at(-1)![end].forEach((v, i) => assert.ok(Math.abs(v - now[end][i]) < 1e-9));
+  assert.equal(caught.advance(1 / 60), false);
+  // Wood passing overhead is not a load on the piece below it.
+  const under = scene.logs.find(l => l.grain === 3)!;
+  const over = { ...log, a: [under.a[0], under.a[1] + 0.3, under.a[2]] as Log['a'], b: [under.b[0], under.b[1] + 0.3, under.b[2]] as Log['b'] };
+  const passing = scene.toss(over, 0, 0, 0.5)!;
+  passing.advance(1 / 60);
+  assert.equal(passing.draw(passing.logs.find(l => l.grain === 3)!), scene.draw(under));
+});
+
+test('wood moved under a throw stays in the hand, the throw flies on, and a real hit still stops it', () => {
+  const scene = hearth(17, 1440, 900), log = scene.fresh()!;
+  const under = scene.logs.find(l => l.grain === 3)!, [x, y, z] = middle(under);
+  const over = { ...log, a: [under.a[0], under.a[1] + 0.3, under.a[2]] as Log['a'], b: [under.b[0], under.b[1] + 0.3, under.b[2]] as Log['b'] };
+  const thrown = scene.toss(over, 0.2, 0, 0.5)!;
+  thrown.advance(1 / 60);
+  const held = grip(under, 0.5, [x, y + 0.03, z]);
+  const moved = thrown.carry(held, 0.05, thrown);
+  const piece = moved.logs.find(l => l.grain === 3)!;
+  for (const end of ['a', 'b'] as const) assert.ok(Math.abs(piece[end][1] - held[end][1]) < 0.005, `${piece[end][1]} vs ${held[end][1]}`);
+  moved.advance(1 / 60);
+  thrown.advance(1 / 60);
+  assert.equal(moved.landing(log.grain), undefined);
+  assert.deepEqual(moved.logs.find(l => l.grain === log.grain), thrown.logs.find(l => l.grain === log.grain));
+  const [, top] = middle(moved.logs.find(l => l.grain === log.grain)!);
+  const hit = moved.carry(grip(under, 0.5, [x + 0.01, top - 0.02, z]), 1, moved);
+  hit.advance(1 / 60);
+  assert.notEqual(hit.landing(log.grain), undefined);
+});
+
+test('a low throw under overhanging wood stops at its edge and never comes up through it', () => {
+  const scene = hearth(17, 1440, 900), fresh = scene.fresh()!;
+  const log = { ...fresh, ra: 0.018, rb: 0.018, a: [-0.488, 0.18, 0.092] as Log['a'], b: [-0.348, 0.18, 0.092] as Log['b'] };
+  const thrown = scene.toss(log, 2, 0, 0.5)!;
+  let stop = Infinity, worst = 0;
+  while (thrown.advance(1 / 60)) {
+    const [, y] = middle(thrown.logs.find(l => l.grain === log.grain)!);
+    if (stop === Infinity && thrown.landing(log.grain)) stop = y;
+    worst = Math.max(worst, overlap(thrown, log.grain));
+  }
+  assert.ok(middle(thrown.logs.find(l => l.grain === log.grain)!)[1] <= stop + 0.01);
+  assert.ok(worst < 0.0005, `${worst} m`);
+});
