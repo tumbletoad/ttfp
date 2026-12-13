@@ -4,7 +4,7 @@ import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
 import { DT } from '../src/grid';
 import { SLANT } from '../src/camera';
-import { grip, inFrame, leaves, type Log, Scene, timber } from '../src/scene';
+import { grip, inFrame, leaves, type Log, Scene, search, timber } from '../src/scene';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -447,8 +447,8 @@ test('wood throws sparks where it lands or breaks, once, and a copy throws none'
   assert.deepEqual(scene.knocks, []);
   assert.deepEqual(fallen.fit(1920, 900).knocks, []);
 
-  const log = scene.logs.find(l => scene.erode(l, 0.5).logs.length > scene.logs.length)!;
-  const broken = scene.erode(log, 0.5);
+  const log = scene.logs.find(l => search(scene.erode(l, 0.5))!.logs.length > scene.logs.length)!;
+  const broken = search(scene.erode(log, 0.5))!;
   assert.equal(broken.knocks.length, 1);
   assert.ok(Math.abs(broken.knocks[0].x - (log.a[0] + log.b[0]) / 2) < 1e-9);
 });
