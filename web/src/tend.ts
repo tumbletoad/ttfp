@@ -1,7 +1,7 @@
 import { FLOOR, SLANT, VIEW_HEIGHT } from './camera';
 import type { Fire } from './fire';
 import { axes, bound } from './poses';
-import { grip, type Hit, type Log, type Scene, smooth } from './scene';
+import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from './scene';
 
 type Point = { x: number; y: number };
 type Sample = Point & { t: number };
@@ -81,6 +81,7 @@ interface Hand {
   fresh: boolean;
   dragged: boolean;
   trail: Sample[];
+  shown: number;
   at: Point;
   swing: number;
   draw: number;
@@ -92,7 +93,6 @@ function moved(down: PointerEvent, e: PointerEvent) {
 }
 
 function carry(hand: Hand, at: Point, scene: Scene, preview = false) {
-  at.y = Math.min(at.y, VIEW_HEIGHT - 0.07);
   // The unheld end trails a lift, then catches up on the fixed clock.
   let swing = Math.max(-0.028, Math.min(0.028, 0.68 * hand.swing + 0.4 * (at.y - hand.at.y)));
   if (Math.abs(swing) < 0.0003 || hand.fresh) swing = 0;
@@ -104,11 +104,6 @@ function carry(hand: Hand, at: Point, scene: Scene, preview = false) {
   const pinned = piece && scene.draw(piece) ? piece : undefined;
   const shove = pinned ? at.x - hand.at.x : 0;
   const held = lift(hand.hit, at, reach, swing, hand.basis, draw, pinned);
-  const edge = Math.max(0, scene.halfWidth - 0.05);
-  const mid = (held.a[0] + held.b[0]) / 2;
-  const shift = reach * (Math.max(-edge, Math.min(edge, mid)) - mid);
-  held.a[0] += shift;
-  held.b[0] += shift;
   // In free air a draw needs just the endpoints. Close to the pile use real contacts.
   const low = Math.min(held.a[1], held.b[1]) - bound(held);
   const stride = free ? Math.max(0.018, 1.5 * Math.hypot(at.x - hand.at.x, at.y - hand.at.y)) : 0.018;
@@ -141,7 +136,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     touchedWood = true;
     latest = undefined;
     hand = { down: e, last: e, draw: fresh ? 0 : before.draw(hit.log), basis: new Float64Array(9), before, hit, fresh, dragged: false,
-      trail: [sampled(e)], at, swing: 0 };
+      trail: [sampled(e)], shown: inFrame(hit.log, before.halfWidth), at, swing: 0 };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
     const falling = !fresh && before.landing(hit.log.grain) !== hit.log;
     fire().tend(falling ? before.carry(hit.log, 0) : before.fit(before.width, before.height), true);
@@ -191,9 +186,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       label.textContent = fresh ? 'Cancel' : 'Remove';
     }
     const target = e ? document.elementFromPoint(e.clientX, e.clientY) : null;
-    if (up && !target) return cancel();
     const at = e ? picture(e) : hand.at;
-    if (dragged && (!up || at.x !== hand.at.x || Math.min(at.y, VIEW_HEIGHT - 0.07) !== hand.at.y)) {
+    if (dragged && (!up || at.x !== hand.at.x || at.y !== hand.at.y)) {
       if (e) add.classList.toggle('target', add.contains(target));
       const next = hand.proposal ?? carry(hand, at, fire().scene);
       hand.proposal = undefined;
@@ -205,8 +199,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const prior = before.logs.find(l => l.grain === hit.log.grain);
       const freed = next.draw && scene.logs.at(-1) === log;
       hand.following = !!freed || (!fresh && !!prior && distance(log, prior) > 0.0002 && distance(log, next.held) > 0.0002);
+      const { halfWidth } = scene;
+      if (!add.classList.contains('target') && leaves(prior ? inFrame(prior, halfWidth) : hand.shown, inFrame(log, halfWidth), hand.shown)) {
+        fire().depart(scene, hit.log.grain);
+        return end();
+      }
       fire().tend(scene, true);
     }
+    if (up && !target) return cancel();
     if (!up) return;
     const scene = fire().scene;
     const grain = hit.log.grain;
@@ -214,7 +214,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!dragged) {
       if (fresh) next = scene.add(hit.log);
       else {
-        const base = hand.before;
+        const base = hand.before.resume(scene, grain);
         const d = hit.u < 0.5 ? -0.014 : 0.014;
         next = base.nudge(grain, hit.u, d);
         if (next === base) next = base.nudge(grain, hit.u, -d);

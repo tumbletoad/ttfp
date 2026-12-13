@@ -172,12 +172,34 @@ type Piece = ReturnType<typeof shape>;
 type Flight = { vx: number; vy: number; spin: number };
 /** `speed`: of the last step, m/s. `quiet`: the impact that began it already threw its sparks. */
 type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number; drop: number; speed: number;
-  flight?: Flight; quiet?: boolean };
+  flight?: Flight; quiet?: boolean; arriving?: boolean };
 export type Hit = { log: Log; u: number; point: V3 };
 /** Sparks thrown at one point of the picture, meters. */
 export type Knock = { x: number; y: number; sparks: number };
 
 const minus = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+/** The share of the log's axis inside the picture's four edges. */
+export function inFrame({ a, b }: Pick<Log, 'a' | 'b'>, halfWidth: number): number {
+  let lo = 0, hi = 1;
+  const clip = (p: number, q: number, min: number, max: number) => {
+    if (p === q) {
+      if (p < min || p > max) hi = 0;
+      return;
+    }
+    const l = (min - p) / (q - p), r = (max - p) / (q - p);
+    lo = Math.max(lo, Math.min(l, r));
+    hi = Math.min(hi, Math.max(l, r));
+  };
+  clip(a[0], b[0], -halfWidth, halfWidth);
+  clip(a[1] - SLANT * a[2], b[1] - SLANT * b[2], 0, VIEW_HEIGHT);
+  return Math.max(0, hi - lo);
+}
+
+/** Less than half the piece shows now, and either half or more did before or it went further out. */
+export function leaves(was: number, now: number, start = 0): boolean {
+  return now < 0.5 - 1e-9 && (was >= 0.5 - 1e-9 || now < start - 1e-9);
+}
 
 function pose(p: Piece): Log {
   const end = (s: number): V3 => [p.cx + s * p.dx * p.cos, p.cy + s * p.sin, p.cz + s * p.dz * p.cos];
@@ -601,13 +623,15 @@ export class Scene {
       next.clear(from, next.pile.length);
     }
     from.log = pose(from);
-    next.move(next.pile.length, from, rest, lift);
+    next.move(next.pile.length, from, rest, lift, fresh && index < 0);
     return next;
   }
 
   /** Go back to this pile, but let throws other than `held` go on as they have in `now`. */
   resume(now: Scene, held: number): Scene {
-    const next = this.fit(this.width, this.height);
+    let next = this.fit(this.width, this.height);
+    // Wood that left the picture meanwhile stays gone.
+    for (const p of this.pile) if (!now.logs.some(l => l.grain === p.log.grain)) next = next.remove(p.log.grain, 'hand');
     for (const [grain, fall] of this.falling) {
       const i = next.pile.findIndex(p => p.log.grain === grain), j = now.pile.findIndex(p => p.log.grain === grain);
       if (!fall.flight || grain === held || j < 0) continue;
@@ -630,9 +654,6 @@ export class Scene {
     p.log = pose(p);
     next.emptied = false;
     if (fresh) next.nextGrain++;
-    // Keep the top in the picture for now.
-    const top = Math.max(p.log.a[1], p.log.b[1]) + p.width;
-    vy = Math.min(vy, Math.sqrt(2 * 9.81 * Math.max(0, VIEW_HEIGHT - 0.12 - top)));
     next.pile.push(p);
     next.logs.push(p.log);
     const flight = { vx, vy, spin: (u - 0.5) * vy / p.length };
@@ -640,13 +661,12 @@ export class Scene {
     return next;
   }
 
-  /** Where a thrown piece flies `age` seconds after release, short of the picture's sides. */
+  /** Where a thrown piece flies `age` seconds after release. */
   private flown({ from, flight }: Fall, age: number): Piece {
     const { vx, vy, spin } = flight!;
-    const edge = Math.max(0, this.halfWidth - 0.05);
     // The pitch turns at the spin and eases off before the piece stands on end.
     const sin = TILT * Math.tanh(Math.atanh(Math.max(-0.99, Math.min(0.99, from.sin / TILT))) + spin * age / TILT);
-    const p = { ...from, cx: Math.max(-edge, Math.min(edge, from.cx + vx * age)), cy: from.cy + vy * age - 4.905 * age * age,
+    const p = { ...from, cx: from.cx + vx * age, cy: from.cy + vy * age - 4.905 * age * age,
       sin, cos: Math.sqrt(1 - sin * sin) };
     p.log = pose(p);
     return p;
@@ -834,13 +854,13 @@ export class Scene {
     }
   }
 
-  private move(i: number, from: Piece, to: Piece, lift = 0): number {
+  private move(i: number, from: Piece, to: Piece, lift = 0, arriving = false): number {
     const slip = Math.hypot(from.cx - to.cx, from.cz - to.cz);
     const distance = Math.max(0.012, from.cy - to.cy, slip, to.length * Math.abs(from.sin - to.sin) / 2);
     this.pile[i] = to;
     this.logs[i] = from.log;
     const speed = this.falling.get(to.log.grain)?.speed ?? 0;
-    this.falling.set(to.log.grain, { from, now: from, age: 0, distance, lift, drop: 0, speed });
+    this.falling.set(to.log.grain, { from, now: from, age: 0, distance, lift, drop: 0, speed, arriving });
     return distance;
   }
 
@@ -857,16 +877,21 @@ export class Scene {
     }
   }
 
-  /** Advance the moving poses in place. Support order stays fixed. */
-  advance(dt: number): boolean {
+  /** Advance the moving poses in place. Support order stays fixed. `exits` hears of each piece that moved out of the picture. */
+  advance(dt: number, exits?: number[]): boolean {
     if (!this.falling.size) return false;
     const landed: number[] = [];
+    // Going wholly out of sight leaves too, however little showed before.
+    const out = (i: number, was: number, now = inFrame(this.logs[i], this.halfWidth)) =>
+      exits && (leaves(was, now) || (was > 0 && now <= 0)) && exits.push(this.pile[i].log.grain);
     for (const [i, to] of this.pile.entries()) {
       const grain = to.log.grain;
       const fall = this.falling.get(grain);
       if (!fall) continue;
+      const was = exits ? inFrame(this.logs[i], this.halfWidth) : 0;
       if (fall.flight) {
         if (this.fly(i, fall, dt)) landed.push(i);
+        out(i, was);
         continue;
       }
       const { from, distance, lift } = fall;
@@ -905,6 +930,8 @@ export class Scene {
         const drop = Math.max(0, fall.now.cy - now.cy);
         this.falling.set(grain, { ...fall, now, age, drop, speed });
       }
+      // Let new logs arrive on narrow screens.
+      if (!fall.arriving) out(i, was);
     }
     for (const i of landed) this.land(i);
     return true;

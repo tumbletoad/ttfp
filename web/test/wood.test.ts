@@ -85,6 +85,25 @@ test('a hot Add preview keeps its heat only if placed, even on an immediate retr
   }
 });
 
+test('an Add piece that leaves before it is held costs the tender no feed', () => {
+  const rng = new Rng(seedOf(53));
+  const wood = new Wood(new Life(rng).patches);
+  const scene = new Scene(rng.next(), 1440, 900, 0.9);
+  wood.layout(scene);
+  // Fire.depart releases the hand, then lays out the scene that still carries the piece.
+  const away = scene.carry(scene.fresh()!, 1);
+  wood.release(away);
+  wood.layout(away);
+  wood.layout(scene, false, 1);
+  wood.step(2, 1, 1e6, 0);
+  let s = wood.tend(scene, 3);
+  for (let t = 4; t < 4000; t++) {
+    wood.layout(s, false, t);
+    s = wood.tend(s, t);
+  }
+  assert.equal(s.logs.length, scene.logs.length);
+});
+
 test('cancelling Add during a natural vacancy still lets the tender refill it', () => {
   const { wood, scene } = hearth();
   wood.step(5, 1, 1e6, 0);

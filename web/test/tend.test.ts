@@ -113,9 +113,10 @@ class Element extends EventTarget {
 
 function hearth(open = false) {
   const canvas = new Element(), add = new Element();
+  let under: Element | null = canvas;
   Object.assign(globalThis, {
     window: new EventTarget(),
-    document: Object.assign(new EventTarget(), { body: { classList: new Classes() }, elementFromPoint: () => canvas }),
+    document: Object.assign(new EventTarget(), { body: { classList: new Classes() }, elementFromPoint: () => under }),
   });
   const tended: { scene: Scene; holding: boolean }[] = [];
   let taps = 0;
@@ -123,6 +124,8 @@ function hearth(open = false) {
     scene: pile(),
     tend(scene: Scene, holding = false) { this.scene = scene; tended.push({ scene, holding }); },
     tap() { taps++; },
+    departed: [] as number[],
+    depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
   };
   const hands = tending(canvas as unknown as HTMLCanvasElement, add as unknown as HTMLButtonElement,
     () => fire as unknown as Fire, () => !open);
@@ -150,7 +153,8 @@ function hearth(open = false) {
     hands.sample();
     fire.scene.advance(1 / 60);
   };
-  return { canvas, fire, hands, tended, taps: () => taps, send, press, wheel, grains, step, window: globalThis.window };
+  const over = (el: Element | null) => { under = el; };
+  return { canvas, add, over, fire, hands, tended, taps: () => taps, send, press, wheel, grains, step, window: globalThis.window };
 }
 
 test('a wheel press on wood takes that piece out at once and lets its load settle', () => {
@@ -253,4 +257,59 @@ test('a fast drag lets go of a log in flight, and a pause before letting go lays
     h.hands.cancel();
     assert.deepEqual(h.fire.scene.logs.find(l => l.grain === grain), flown);
   }
+});
+
+function drag(h: ReturnType<typeof hearth>, [x, y]: number[], path: number[][], release = path.at(-1)!) {
+  h.send(h.canvas, 'pointerdown', x, y, { button: 0, buttons: 1 });
+  for (const [px, py] of path) {
+    if (!h.hands.busy) break;
+    h.send(h.window, 'pointermove', px, py, { buttons: 1 });
+    h.step();
+  }
+  h.send(h.window, 'pointerup', release[0], release[1], { button: 0, buttons: 0 });
+  h.step();
+}
+
+test('a log dragged out by a side or the top goes once under half of it shows and lets go of the pointer', () => {
+  for (const [dx, dy] of [[0.03, 0], [0, 0.03]]) {
+    const h = hearth(), grain = h.fire.scene.pick(0.59, 0.27)!.log.grain;
+    drag(h, [0.59, 0.27], Array.from({ length: 40 }, (_, i) => [0.59 + dx * i, 0.4 + dy * i]));
+    assert.deepEqual(h.fire.departed, [grain]);
+    assert.equal(h.hands.busy, false);
+    assert.equal(h.canvas.captured.size, 0);
+  }
+});
+
+test('a release far off the page goes only if the wood it carried left the picture', () => {
+  const free = hearth(), grain = free.fire.scene.pick(0.59, 0.27)!.log.grain;
+  free.over(null);
+  drag(free, [0.59, 0.27], [[0.59, 0.35]], [3, 0.35]);
+  assert.deepEqual(free.fire.departed, [grain]);
+  // A support moves only a little in one step. The release cancels as usual.
+  const held = hearth(), before = held.fire.scene.pack();
+  held.over(null);
+  drag(held, [0.033, 0.244], [[0.04, 0.26]], [3, 0.26]);
+  assert.deepEqual(held.fire.departed, []);
+  assert.equal(held.hands.busy, false);
+  assert.deepEqual(held.fire.scene.pack(), before);
+});
+
+test('wood carried over Remove goes there, wherever it is', () => {
+  const h = hearth(), grain = h.fire.scene.pick(0.59, 0.27)!.log.grain;
+  h.over(h.add);
+  drag(h, [0.59, 0.27], [[0.59, 0.35], [3, 0.35]]);
+  assert.deepEqual(h.fire.departed, []);
+  assert.ok(!h.grains().includes(grain));
+});
+
+test('a tap cannot bring back a log that flew out during the press', () => {
+  const h = hearth(), a = h.fire.scene.fresh()!;
+  h.fire.scene = h.fire.scene.toss(a, 0, 4, 0.5)!;
+  h.send(h.canvas, 'pointerdown', -0.18, 0.235, { button: 0, buttons: 1 });
+  h.step();
+  h.fire.scene = h.fire.scene.remove(a.grain, 'hand');
+  h.send(h.window, 'pointerup', -0.18, 0.235, { button: 0, buttons: 0 });
+  h.step();
+  assert.equal(h.taps(), 1);
+  assert.ok(!h.grains().includes(a.grain));
 });
