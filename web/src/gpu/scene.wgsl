@@ -162,8 +162,12 @@ fn coal_hash(v: u32) -> u32 {
   return (w >> 22u) ^ w;
 }
 
+fn cell_hash(seed: u32, x: i32, y: i32) -> u32 {
+  return coal_hash(seed + u32(x) * 0x9e3779b9u + u32(y) * 0x85ebca6bu);
+}
+
 fn fhash(seed: u32, x: i32, y: i32) -> f32 {
-  return f32(coal_hash(seed ^ coal_hash(bitcast<u32>(x) ^ coal_hash(bitcast<u32>(y) + 0x9e3779b9u)))) * (1.0 / 4294967296.0);
+  return f32(cell_hash(seed, x, y)) * (1.0 / 4294967296.0);
 }
 
 // Smooth noise in octaves on the cheap hash, in [-1, 1], for the bed's fine texture.
@@ -278,7 +282,7 @@ fn flakes(seed: u32, p: vec2f, scale: f32) -> vec4f {
   for (var j = -1; j <= 1; j++) {
     for (var i = -1; i <= 1; i++) {
       let cell = vec2i(floor(p)) + vec2i(i, j);
-      let h = coal_hash(seed ^ (u32(cell.x) * 0x9e3779b9u) ^ (u32(cell.y) * 0x85ebca6bu));
+      let h = cell_hash(seed, cell.x, cell.y);
       let r = unpack4x8unorm(h);
       let d = p - vec2f(cell) - 0.1 - 0.8 * r.xy;
       let v = d.y + (r.z - 0.5) * 1.75 * d.x;
