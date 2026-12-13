@@ -1,24 +1,11 @@
-struct View {
-  w: u32, h: u32, nx: u32, ny: u32,
-  pitch: f32, cell: f32, alpha: f32, pad: f32,
-  mu: u32, reach: f32, mv: u32, therm_rate: f32,
-  gust: u32, heat: u32, dt: f32, light: u32,
-  burn: u32, air: u32, emb: u32, near_texel: f32,
-  near_du: f32, near_dv: f32, preview: vec2u,
-  front: vec3f, moving: u32,
-  tint: vec4f,
-}
-
-@group(0) @binding(0) var<uniform> V: View;
-
 const AMBIENT: f32 = 300.0;
 const MAX_TEMP: f32 = 2600.0;
 const SOOT_LEN: f32 = 2048.0;
 const FRONT_LIGHT: f32 = 0.0012;
 const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 
-fn soot_color(table: ptr<storage, array<vec4f>, read>, kelvin: f32) -> vec3f {
+fn soot_color(kelvin: f32) -> vec3f {
   let t = clamp(kelvin * (SOOT_LEN - 1.0) / MAX_TEMP, 0.0, SOOT_LEN - 1.001);
   let i = u32(t);
-  return mix((*table)[i].rgb, (*table)[i + 1u].rgb, t - f32(i));
+  return mix(SOOT[i].rgb, SOOT[i + 1u].rgb, t - f32(i));
 }

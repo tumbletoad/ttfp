@@ -4,6 +4,7 @@
 import { BED_TOP, cameraWgsl, FLOOR, VIEW_HEIGHT } from './camera';
 import type { Volume } from './volume';
 import noiseWgsl from './gpu/noise.wgsl';
+import viewWgsl from './gpu/view.wgsl';
 import lightWgsl from './gpu/light.wgsl';
 import emitWgsl from './gpu/emit.wgsl';
 import pyramidWgsl from './gpu/pyramid.wgsl';
@@ -53,10 +54,10 @@ const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, 
 async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const lightTarget = lightFormat(device);
   const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
-  const light = module(cameraWgsl + noiseWgsl + lightWgsl + emitWgsl);
+  const light = module(cameraWgsl + noiseWgsl + viewWgsl + lightWgsl + emitWgsl);
   const pyramid = module(pyramidWgsl);
-  const frame = module(lightWgsl + frameWgsl);
-  const composite = module(cameraWgsl + lightWgsl + compositeWgsl);
+  const frame = module(viewWgsl + frameWgsl);
+  const composite = module(cameraWgsl + viewWgsl + lightWgsl + compositeWgsl);
   const tone = module(toneWgsl);
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
