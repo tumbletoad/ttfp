@@ -1,7 +1,7 @@
 import { type Log, MAX_LOGS, type Scene } from './scene';
-import type { Wood } from './wood';
+import type { Fuel, Wood } from './wood';
 
-type Slot = { rest: Log; now: Log; index: number; basis: Float64Array };
+type Slot = { id: Fuel; owner: number; before: Log; rest: Log; now: Log; index: number; basis: Float64Array };
 
 export const bound = (l: Log) => 1.09 * Math.max(l.ra, l.rb) * Math.max(...l.girth);
 
@@ -37,13 +37,16 @@ export class Poses {
   private readonly slots = new Map<number, Slot>();
   readonly logs: Log[] = [];
   shown?: Log;
+  picked?: number;
+  tick = 0;
+  private readonly prior = new Float32Array(16 * MAX_LOGS);
   refit = 0;
 
   constructor(private readonly d: GPUDevice, private readonly fuel: Wood) {
     const buffer = (size: number) => d.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     // A fracture allocates both children before releasing the parent.
     this.wood = buffer(16 * (1 + 3 * (MAX_LOGS + 1)));
-    this.transforms = buffer(this.data.byteLength);
+    this.transforms = buffer(this.data.byteLength + this.prior.byteLength);
     this.sweep = buffer(this.bounds.byteLength);
   }
 
@@ -90,6 +93,7 @@ export class Poses {
     }
     for (const l of logs) {
       let slot = this.slots.get(l.grain);
+      if (slot) slot.before = slot.now;
       if (slot?.now !== l) {
         if (slot) this.capsule(slot.now);
         this.capsule(l);
@@ -97,11 +101,13 @@ export class Poses {
         restored = l;
       } else if (slot.index < logs.length) continue;
 
-      const same = slot && sameShape(slot.rest, l);
+      const id = this.fuel.material(l.grain);
+      const same = slot && id === slot.id && sameShape(slot.rest, l);
       if (!slot || slot.index >= logs.length || !same) {
         const index = slot && slot.index < logs.length ? slot.index : free!.pop()!;
         const rest = slot && same ? slot.rest : l;
-        slot = { rest, now: l, index, basis: new Float64Array(9) };
+        const before = slot?.id === id ? slot.now : l;
+        slot = { id, owner: this.fuel.slot(l.grain), before, rest, now: l, index, basis: new Float64Array(9) };
         axes(slot.basis, rest);
         this.slots.set(l.grain, slot);
         this.fit(index);
@@ -125,7 +131,7 @@ export class Poses {
       const packed = scene.pack(this.logs.map(l => this.slots.get(l.grain)!.rest));
       packed[12] = bed + this.bedRadius;
       packed[13] = 2 * this.bedRadius + 1;
-      for (const [grain, slot] of this.slots) packed[16 + 16 * slot.index + 14] = this.fuel.slot(grain);
+      for (const slot of this.slots.values()) packed[16 + 16 * slot.index + 14] = slot.owner;
       this.d.queue.writeBuffer(this.scene, 0, packed);
     }
     // The gas visits only physical footprints. The picture also clears the last preview.
@@ -155,16 +161,37 @@ export class Poses {
     b.set(l.b, i + 4);
   }
 
-  private transform(slot: Slot, now = slot.now): void {
+  material(l: Log) {
+    return this.slots.get(l.grain)!;
+  }
+
+  remember(log: Log, home?: Log, row?: Float32Array): void {
+    const slot = this.slots.get(log.grain)!;
+    const j = 16 * slot.index;
+    if (home && row) {
+      this.transform(slot, home, this.prior);
+      if (slot.rest === home) row.set([0, 1, 0, 0]);
+      else for (let k = 0; k < 4; k++) row[k] = this.prior[j + 4 * k + 1];
+    }
+    this.transform(slot, log, this.prior);
+  }
+
+  uploadPrior(): void {
+    this.d.queue.writeBuffer(this.transforms, this.data.byteLength, this.prior, 0, 16 * this.logs.length);
+  }
+
+  private transform(slot: Slot, now = slot.now, m = this.data): void {
     const { rest, index, basis: a } = slot;
-    const m = this.data, i = 16 * index;
+    const i = 16 * index;
     m.fill(0, i, i + 16);
     if (rest === now) return;
     const b = this.basis;
     axes(b, now);
+    // At an older pose the surviving grain began farther along the log.
+    const trim = (rest.grainOffset ?? 0) - (now.grainOffset ?? 0);
     // The roll about the grain is identical in both frames and cancels.
     for (let k = 0; k < 3; k++) {
-      let shift = now.a[k];
+      let shift = now.a[k] + trim * b[k];
       for (let j = 0; j < 3; j++) {
         const r = b[k] * a[j] + b[3 + k] * a[3 + j] + b[6 + k] * a[6 + j];
         m[i + 4 * j + k] = r;

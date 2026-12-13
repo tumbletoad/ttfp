@@ -9,7 +9,9 @@ import lightWgsl from './gpu/light.wgsl';
 import emitWgsl from './gpu/emit.wgsl';
 import pyramidWgsl from './gpu/pyramid.wgsl';
 import frameWgsl from './gpu/frame.wgsl';
+import { SURFACE_TAU } from './material';
 import compositeWgsl from './gpu/composite.wgsl';
+import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
 import { DT, type Grid } from './grid';
 import { noise } from './rng';
@@ -29,9 +31,8 @@ const GLOW_WIDE = 0.045;
 const GLOW_SHARE: [number, number] = [0.1, 0.03];
 const EXPOSURE = 3.5;
 const INSET = 0.08;
-/** The width the surface's heat takes the air and gas around it over, meters, and how fast it follows them. */
+/** The width the surface's heat takes the air and gas around it over, meters. */
 const SURFACE_REACH = 0.01;
-const SURFACE_TAU = 2;
 const VIEW_FLOATS = 32;
 /**
  * At most this many pieces fade at once. The oldest also make room until all fit in a quarter of the canvas,
@@ -73,7 +74,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const light = module(cameraWgsl + noiseWgsl + viewWgsl + lightWgsl + emitWgsl);
   const pyramid = module(pyramidWgsl);
   const frame = module(viewWgsl + frameWgsl);
-  const composite = module(cameraWgsl + viewWgsl + lightWgsl + compositeWgsl);
+  const composite = module(cameraWgsl + viewWgsl + lightWgsl + material + compositeWgsl);
   const tone = module(toneWgsl);
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
@@ -169,7 +170,7 @@ export class Renderer {
   private auxGroups: GPUBindGroup[] = [];
   private auxBlur!: Blur;
   private therm!: GPUBuffer;
-  private wood!: GPUBuffer;
+  private poses!: Poses;
   private thermalGroup!: GPUBindGroup;
   /** What is made for the grid shown and for the canvas's size, let go when either changes. */
   private perGrid: (GPUTexture | GPUBuffer)[] = [];
@@ -331,6 +332,7 @@ export class Renderer {
       d.queue.submit([encoder.finish()]);
     }
     for (const r of previous) r.destroy();
+    this.timber.heat.grid(this.therm, nx, ny, fresh);
     owned.push(...this.flames, this.flameMix, this.aux, this.therm);
     [this.auxLevels, this.auxGroups] = this.halvings(this.aux, 1, owned);
     this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned);
@@ -403,7 +405,7 @@ export class Renderer {
   }
 
   setScene(scene: Scene, poses: Poses): void {
-    this.wood = poses.wood;
+    this.poses = poses;
     cpu?.open('surfaces');
     this.projections = this.sinceMove = 0;
     this.timber.layout(scene, poses, this.surfaces, this.timeEvent);
@@ -429,8 +431,8 @@ export class Renderer {
     textures.forEach((t, i) => encoder.copyTextureToTexture({ texture: this.surfaces[i], origin: [x, y] }, { texture: t }, [w, h]));
     d.queue.submit([encoder.finish()]);
     const data = new Float32Array(16);
-    new Int32Array(data.buffer).set([x, y]);
-    data[2] = -1 - slot;
+    new Int32Array(data.buffer).set([x, y, slot]);
+    data[3] = this.timber.heat.left(slot, this.poses.tick);
     data.set(state, 4);
     const uniform = d.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(uniform, 0, data);
@@ -563,13 +565,14 @@ export class Renderer {
       { binding: 16, resource: this.aux.createView() },
       { binding: 17, resource: this.stops.createView() },
       { binding: 19, resource: { buffer: this.bedLight } },
-      { binding: 20, resource: { buffer: this.wood } },
+      { binding: 20, resource: { buffer: this.poses.wood } },
+      { binding: 21, resource: { buffer: this.timber.heat.table } },
     ];
     this.compositeGroup = d.createBindGroup({ layout: this.pipes.composite.getBindGroupLayout(0), entries: hearth });
     // A remnant brings its own material and wood.
     this.remnantGroup = d.createBindGroup({
       layout: this.pipes.remnant.getBindGroupLayout(0),
-      entries: hearth.filter(e => ![10, 11, 20].includes(e.binding)),
+      entries: hearth.filter(e => ![10, 11, 20, 21].includes(e.binding)),
     });
     this.toneGroup = d.createBindGroup({
       layout: this.pipes.tone.getBindGroupLayout(0),
@@ -607,6 +610,7 @@ export class Renderer {
     v[4] = pitch;
     v[5] = g.h;
     v[6] = this.projections >= 2 ? alpha : 1;
+    u[7] = this.poses.tick;
     u[8] = g.at.mu;
     v[9] = reach;
     u[10] = g.at.mv;

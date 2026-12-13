@@ -31,7 +31,7 @@ const CHUNK_RADII = 2.5;
 const SAMPLES = 24;
 // A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
 const SETTLE = 15;
-type Fuel = { dry: Log; parts: Section[]; share: number; settled: number };
+export type Fuel = { dry: Log; parts: Section[]; share: number; settled: number };
 
 function radius(l: Log, i: number): number {
   return l.girth[i] * (l.ra + (l.rb - l.ra) * i / 3);
@@ -91,6 +91,11 @@ export class Wood {
     const fuel = { dry, parts, share, settled: 0 };
     this.logs.set(dry.grain, fuel);
     return fuel;
+  }
+
+  // Burn-back replaces the dry span. The fuel survives until a split or removal.
+  material(grain: number): Fuel {
+    return this.logs.get(grain)!;
   }
 
   slot(grain: number): number {

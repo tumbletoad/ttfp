@@ -2,6 +2,9 @@ import { cameraWgsl, CONTACT, FLOOR, FOOTING, SLANT } from './camera';
 import noise from './gpu/noise.wgsl';
 import scene from './gpu/scene.wgsl';
 import surfaces from './gpu/surfaces.wgsl';
+import material from './gpu/material.wgsl';
+import carry from './gpu/carry.wgsl';
+import { Material } from './material';
 import { compile } from './pipelines';
 import { type Log, MAX_LOGS, type Scene } from './scene';
 import { bound, type Poses } from './poses';
@@ -61,18 +64,21 @@ export class Timber {
   private colorPass!: GPURenderPassDescriptor;
   private vertices!: GPUBuffer;
   private mesh!: GPUBindGroup;
-  private material!: GPUBindGroup;
+  readonly heat: Material;
+  private material?: GPUBindGroup;
+  private key: GPUBuffer[] = [];
   private readonly boxes: Box[] = [];
   private readonly box = new Box();
 
   static async create(d: GPUDevice): Promise<Timber> {
-    const module = d.createShaderModule({ code: cameraWgsl + noise + scene + surfaces });
+    const module = d.createShaderModule({ code: cameraWgsl + noise + scene + material + carry + surfaces });
     const pipes = compile(d, {
       shade: {
         layout: 'auto',
         vertex: { module, entryPoint: 'full' },
-        fragment: { module, entryPoint: 'surfaces', targets: SURFACE_FORMATS.map(format => ({ format })) },
+        fragment: { module, entryPoint: 'surfaces', constants: { angles, cap, body }, targets: SURFACE_FORMATS.map(format => ({ format })) },
       },
+      carry: { layout: 'auto', compute: { module, entryPoint: 'carry', constants: { angles, cap, body } } },
       fit: { layout: 'auto', compute: { module, entryPoint: 'fit', constants: { angles, cap, body } } },
       project: {
         layout: 'auto',
@@ -85,7 +91,7 @@ export class Timber {
       },
     });
     const [p, indices] = await Promise.all([pipes, Promise.resolve().then(() => Timber.indices(d))]);
-    return new Timber(d, p.fit, p.project, p.shade, indices);
+    return new Timber(d, p.fit, p.project, p.shade, p.carry, indices);
   }
 
   private static indices(d: GPUDevice): GPUBuffer {
@@ -104,8 +110,10 @@ export class Timber {
     private readonly fit: GPUComputePipeline,
     private readonly project: GPURenderPipeline,
     private readonly shade: GPURenderPipeline,
+    carry: GPUComputePipeline,
     private readonly indices: GPUBuffer,
   ) {
+    this.heat = new Material(d, carry, count);
     const tile = (format: GPUTextureFormat) => d.createTexture({
       size: [tile_w * 2, tile_h * 2], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     }).createView();
@@ -125,11 +133,6 @@ export class Timber {
     const scn = { binding: 0, resource: { buffer: poses.scene } };
     const transform = { binding: 9, resource: { buffer: poses.transforms } };
     this.mesh = d.createBindGroup({ layout: this.project.getBindGroupLayout(0), entries: [scn, transform] });
-    this.material = d.createBindGroup({
-      layout: this.shade.getBindGroupLayout(0),
-      entries: [scn, transform, { binding: 2, resource: this.idView }, { binding: 3, resource: this.depthView },
-        { binding: 10, resource: { buffer: this.feet } }, { binding: 7, resource: { buffer: poses.sweep } }],
-    });
     this.colorPass = {
       colorAttachments: surfaces.map(t => ({ view: t.createView(), loadOp: 'load' as const, storeOp: 'store' as const })),
     };
@@ -163,6 +166,18 @@ export class Timber {
       fit.end();
     }
 
+    // A larger bed, a new grid or more pieces can replace these buffers independently.
+    const key = [poses.scene, this.heat.field, this.vertices];
+    if (key.some((b, k) => b !== this.key[k])) {
+      this.key = key;
+      this.material = this.d.createBindGroup({
+        layout: this.shade.getBindGroupLayout(0),
+        entries: [...this.heat.bind(poses, this.vertices), { binding: 2, resource: this.idView }, { binding: 3, resource: this.depthView },
+          { binding: 10, resource: { buffer: this.feet } }, { binding: 7, resource: { buffer: poses.sweep } }],
+      });
+    }
+    const material = this.material!;
+    if (!poses.shown || !scene.isFresh(poses.shown)) this.heat.prepare(encoder, poses);
     const { width, height } = scene;
     let left = 0, top = 0, right = width, bottom = height;
     const b = poses.bounds;
@@ -237,7 +252,7 @@ export class Timber {
         this.colorPass.timestampWrites = time?.(b[0] ? 'wood' : 'surfaces');
         const color = encoder.beginRenderPass(this.colorPass);
         color.setPipeline(this.shade);
-        color.setBindGroup(0, this.material);
+        color.setBindGroup(0, material);
         color.setScissorRect(x0, y0, w, h);
         color.draw(3, 1, 0, origin);
         color.end();

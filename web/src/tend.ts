@@ -204,7 +204,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         fire().depart(scene, hit.log.grain);
         return end();
       }
-      fire().tend(scene, true);
+      fire().tend(scene, true, fresh ? undefined : hit.log.grain);
     }
     if (up && !target) return cancel();
     if (!up) return;
@@ -230,7 +230,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log);
     }
     if (!next) return cancel();
-    fire().tend(next, false);
+    // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.
+    fire().tend(next, false, fresh ? undefined : grain);
     end();
   }
 

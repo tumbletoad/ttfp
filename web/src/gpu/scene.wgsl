@@ -347,9 +347,9 @@ fn clearance(q: vec3f, ab: vec3f, r: f32) -> f32 {
   return length(max(d, vec2f(0.0)));
 }
 
-fn gap_to_wood(p: vec3f, n: u32, limit: f32) -> f32 {
+fn gap_to_wood(p: vec3f, n: u32, limit: f32, start: u32) -> f32 {
   let l = log_at(n);
-  let pose = poses[n];
+  let pose = poses[start + n];
   var point = p;
   if (pose.moved > 0.0) { point = (p - pose.offset) * pose.rotation; }
   let gap = clearance(point - l.a, l.b - l.a, log_bound(l));
@@ -365,20 +365,31 @@ fn nearest_wood(p: vec3f, list: u32, own: u32, limit: f32) -> f32 {
     var bits = feet[8u * list + j / 32u];
     while (bits != 0u) {
       let n = j + firstTrailingBit(bits);
-      if (n != own) { nearest = gap_to_wood(p, n, nearest); }
+      if (n != own) { nearest = gap_to_wood(p, n, nearest, 0u); }
       bits &= bits - 1u;
     }
   }
   return nearest;
 }
 
+// How what wood touches sets its heat. A moved piece carries the same terms in carry.wgsl.
+// Hot wood gains HOT_GAIN and opens its vents; low hot wood reads the bed LOW_GAIN hotter.
+const HOT_EDGE: f32 = 0.47;
+const HOT_GAIN: f32 = 40.0;
+const LOW_GAIN: f32 = 190.0;
+fn influence(hot: f32) -> vec2f { return vec2f(hot, smoothstep(0.0, HOT_EDGE, hot)); }
+fn marked(y: f32, hot: f32) -> bool { return y < BED_TOP + 0.03 && hot > HOT_EDGE; }
+
+// Close contact shields the grain. Across a gap the bed dominates again.
+fn contact_heat(bed: f32, nearest: f32) -> f32 {
+  return mix(exp(-nearest / WARMTH), exp(-bed / WARMTH), smoothstep(WARMTH, CONTACT, nearest));
+}
+
 // How near a point lies to wood or embers other than log `own`, as 1 at a touch.
 fn exposure(p: vec3f, own: u32) -> f32 {
   let bed = max(p.y - bed_base(bed_row(p.x), p.z), 0.0);
   let strip = u32(clamp(32.0 * (0.5 + p.x / (pitch() * scn(14u))), 0.0, 31.0));
-  let nearest = nearest_wood(p, 32u + strip, own, min(bed, CONTACT));
-  // Close contact shields the grain. Across a gap the bed dominates again.
-  return mix(exp(-nearest / WARMTH), exp(-bed / WARMTH), smoothstep(WARMTH, CONTACT, nearest));
+  return contact_heat(bed, nearest_wood(p, 32u + strip, own, min(bed, CONTACT)));
 }
 
 // The worn lower edges of the bricks face the fire.
@@ -460,7 +471,7 @@ fn char_relief(seed: u32, uv: vec2f) -> vec3f {
   return vec3f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre, edge, fibre);
 }
 
-fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
+fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function, vec3f>) -> Surface {
   let f = timber(l);
   let seed = f.seed;
   var q = (p - l.a) * f.basis;
@@ -567,10 +578,11 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
   let torn = end && (l.kind & select(BROKEN_A, BROKEN_B, q.x > 0.5 * f.len)) != 0u;
   let glow = (core * core + 0.026 * below * hot + select(0.0, 0.22 * rim, torn)) * (1.0 - 0.66 * crumb);
   // Low wood reads the hotter bed through the same marker as a coal.
-  let low = world.y < BED_TOP + 0.03 && hot > 0.47;
+  let low = marked(world.y, hot);
   // Close to the bed, only exposed gaps catch its full heat.
-  let opening = mix(core, vent, smoothstep(0.0, 0.47, hot));
-  let heat = 126.0 * select(opening, core, torn) + 94.0 * weathering - 40.0 * (1.0 - hot) - select(86.0, 276.0, low);
+  *terms = vec3f(hot, select(126.0 * (vent - core), 0.0, torn), select(0.0, 1.0, end));
+  let opening = mix(core, vent, influence(hot).y);
+  let heat = 126.0 * select(opening, core, torn) + 94.0 * weathering - HOT_GAIN * (1.0 - hot) - select(86.0, 86.0 + LOW_GAIN, low);
   return Surface(albedo, normal, 0.87, 1.25, clamp(q.x / f.len, 0.0, 1.0),
     EMISSIVITY * glow, heat, select(0.25 * hot + 0.26 * below, -1.5, low), 1.0);
 }
@@ -595,7 +607,7 @@ fn first_hit(x: f32, y: f32, bh: BedHit, piece: u32, z: f32) -> Hit {
   return hit;
 }
 
-fn shade(h: Hit, b: BedRow) -> Surface {
+fn shade(h: Hit, b: BedRow, terms: ptr<function, vec3f>) -> Surface {
   var s: Surface;
   if (h.what == 0u) {
     s = wall(h.p.x, h.p.y);
@@ -623,7 +635,7 @@ fn shade(h: Hit, b: BedRow) -> Surface {
       p = (p - pose.offset) * pose.rotation;
       view = view * pose.rotation;
     }
-    s = wood(n, log_at(n), p, view, h.p);
+    s = wood(n, log_at(n), p, view, h.p, terms);
     if (pose.moved > 0.0) { s.normal = pose.rotation * s.normal; }
   }
   return s;

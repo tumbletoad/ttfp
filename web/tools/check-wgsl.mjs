@@ -17,8 +17,8 @@ const modules = {
   emit: ['camera', 'noise', 'view', 'light', 'emit'],
   pyramid: ['pyramid'],
   frame: ['view', 'frame'],
-  composite: ['camera', 'view', 'light', 'composite'],
-  surfaces: ['camera', 'noise', 'scene', 'surfaces'],
+  composite: ['camera', 'view', 'light', 'material', 'composite'],
+  surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
   tone: ['tone'],
 };
 const sources = Object.fromEntries(

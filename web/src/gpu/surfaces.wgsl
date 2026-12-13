@@ -160,6 +160,8 @@ fn surfaces(f: Full) -> Out {
   var fringe = vec3f(0.0);
   var depth = WALL;
   var most = 0.0;
+  var winner = 0u;
+  var terms: vec3f;
   for (var k = 0u; k < 4u; k++) {
     if (((done >> k) & 1u) != 0u) { continue; }
     var count = 0.0;
@@ -169,7 +171,8 @@ fn surfaces(f: Full) -> Out {
         done |= 1u << m;
       }
     }
-    var s = shade(hits[k], b);
+    var grain: vec3f;
+    var s = shade(hits[k], b, &grain);
     if (hits[k].what == 1u || hits[k].what == 2u) {
       fringe -= 0.25 * count * s.albedo * footing(hits[k].p, u32(32.0 * f.pos.x / scn(14u)));
     }
@@ -181,6 +184,8 @@ fn surfaces(f: Full) -> Out {
       if (hits[k].what >= 3u) {
         slot = -f32(1u + log_slot(hits[k].what - 3u));
         axial = s.front;
+        winner = k;
+        terms = grain;
       }
     }
     if (hits[k].what >= 3u) {
@@ -205,6 +210,17 @@ fn surfaces(f: Full) -> Out {
   // Looking down, we can see the backs of ridges. Wood's constant near
   // factor leaves room for the signed third component.
   if (slot < 0.0) { sum.near = sum.normal.z * 0.5 + 0.5; }
+  if (slot < 0.0) {
+    let owner = u32(-slot - 1.0);
+    let visit = visits.piece[owner];
+    if (visit.mode != 0u) {
+      // Negative normal half-floats above -1 are unused. Fit the slot and
+      // the floor light there, leaving the full first channel for the correction.
+      let floor_code = select(u32(round(clamp(sum.ember_light, 0.0, 0.51) * (30.0 / 0.51))), 31u, sum.ember_light < 0.0);
+      sum.far = unpack2x16float(0x8400u + owner * 32u + floor_code).x;
+      sum.ember_light = correction(hits[winner], terms, visit, vec2f(x, y));
+    }
+  }
   // Only c can hold the negative bed markers and temperature offsets.
   return Out(
     vec4f(sum.albedo, sum.depth),
