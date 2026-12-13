@@ -96,7 +96,7 @@ test('cancelling Add during a natural vacancy still lets the tender refill it', 
   assert.equal(wood.tend(empty, 8).logs.length, 1);
 });
 
-test('burnt wood leaves its last stock in the coals and its replacement starts cold', () => {
+test('burnt wood is announced with its glowing state, leaves its last stock in the coals and its replacement starts cold', () => {
   const { wood, scene } = hearth();
   // Exhaust an identical piece to measure the opening stock.
   const stock = hearth().wood.step(5, 1, 1e6, 0) * DT;
@@ -104,7 +104,15 @@ test('burnt wood leaves its last stock in the coals and its replacement starts c
   for (let i = 0; i < 6000 && spent < 0.97 * stock; i++) {
     spent += wood.step(5 + i * DT, 1, stock, 0) * DT;
   }
-  const empty = wood.tend(scene, 120);
+  // The picture's fade still reads the piece's slot and glowing wood as it goes.
+  const grain = scene.logs[0].grain;
+  const slot = wood.slot(grain);
+  const before = { slot, state: wood.data.slice(4 + 12 * slot, 16 + 12 * slot) };
+  const heard: unknown[] = [];
+  const empty = wood.tend(scene, 120, g => heard.push(g, wood.remnant(g)));
+  assert.deepEqual(heard, [grain, before]);
+  assert.ok(before.state[0] > 600);
+  assert.equal(wood.remnant(grain), undefined);
   assert.equal(empty.logs.length, 0);
   assert.ok(wood.coals > 0);
   assert.ok(Math.abs(spent + wood.coals - stock) < 1e-8);

@@ -13,9 +13,9 @@ import compositeWgsl from './gpu/composite.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
 import { DT, type Grid } from './grid';
 import { noise } from './rng';
-import { bedHalf, type Scene, smooth } from './scene';
+import { bedHalf, type Log, type Scene, smooth } from './scene';
 import { compile } from './pipelines';
-import { SURFACE_FORMATS, type Timber } from './timber';
+import { footprint, SURFACE_FORMATS, type Timber } from './timber';
 import type { Poses } from './poses';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
@@ -33,12 +33,28 @@ const INSET = 0.08;
 const SURFACE_REACH = 0.01;
 const SURFACE_TAU = 2;
 const VIEW_FLOATS = 32;
+/**
+ * At most this many pieces fade at once. The oldest also make room until all fit in a quarter of the canvas,
+ * but the newest always stays, so one large piece alone can take more.
+ */
+const FADES = 6;
 
 const HDR: GPUTextureFormat = 'rgba16float';
 export const PACKED_HDR = 'rg11b10ufloat-renderable';
 
 // The final light is nonnegative RGB. Grid textures still need signed values and alpha.
 const lightFormat = (device: GPUDevice): GPUTextureFormat => device.features.has(PACKED_HDR) ? 'rg11b10ufloat' : HDR;
+
+/** A piece leaving the scene: its pixels from the surface cache, where they were, and its wood as it left. */
+interface Fade {
+  grain: number;
+  rect: [number, number, number, number];
+  textures: GPUTexture[];
+  uniform: GPUBuffer;
+  group: GPUBindGroup;
+  start: number;
+  steps: number;
+}
 
 interface Blur {
   level: number;
@@ -62,6 +78,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
   const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
+  const over: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' };
   return compile(device, {
     emit: compute(light, 'emit'),
     stops: compute(light, 'lay_stops'),
@@ -79,6 +96,11 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
       layout: 'auto',
       vertex: { module: composite, entryPoint: 'full' },
       fragment: { module: composite, entryPoint: 'composite', targets: [{ format: lightTarget }] },
+    },
+    remnant: {
+      layout: 'auto',
+      vertex: { module: composite, entryPoint: 'full' },
+      fragment: { module: composite, entryPoint: 'remnant', targets: [{ format: lightTarget, blend: { color: over, alpha: over } }] },
     },
     streak: {
       layout: 'auto',
@@ -133,6 +155,11 @@ export class Renderer {
   private bedLight!: GPUBuffer;
   private bedGroup!: GPUBindGroup;
   private compositeGroup!: GPUBindGroup;
+  private remnantGroup!: GPUBindGroup;
+  private fades: Fade[] = [];
+  /** Solver steps projected, and how far the display stands toward the next. */
+  private ticks = 0;
+  private alpha = 1;
   private streakGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
   /** With `profile`: the timestamp writes for a pass of a change's work, by its name. */
@@ -257,6 +284,7 @@ export class Renderer {
     // The heat and light passes finish with this scratch image before the near-light blend.
     this.aux = tex(d, nx, ny, HDR, usage);
     const fresh = spread === undefined;
+    if (fresh) this.forget();
     const reach = fresh ? scene.bedHalf : bedHalf(this.w * VIEW_HEIGHT / this.h, spread);
     const seed = fresh || (this.w * scene.height > this.h * scene.width && reach > scene.halfWidth);
     this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: seed });
@@ -350,13 +378,14 @@ export class Renderer {
   resize(w: number, h: number): void {
     const d = this.device;
     for (const r of this.perSize) r.destroy();
+    this.forget();
     const owned: (GPUTexture | GPUBuffer)[] = [];
     this.perSize = owned;
     this.w = w;
     this.h = h;
     this.hdr = tex(d, w, h, lightFormat(d), GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
     this.bedLight = d.createBuffer({ size: w * 32, usage: GPUBufferUsage.STORAGE });
-    this.surfaces = SURFACE_FORMATS.map(f => tex(d, w, h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING));
+    this.surfaces = SURFACE_FORMATS.map(f => tex(d, w, h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC));
     owned.push(this.hdr, this.bedLight, ...this.surfaces);
     this.hdrView = this.hdr.createView();
     const pitch = VIEW_HEIGHT / h;
@@ -380,6 +409,45 @@ export class Renderer {
     this.timber.layout(scene, poses, this.surfaces, this.timeEvent);
     this.bindFrame();
     cpu?.close();
+  }
+
+  /**
+   * Fade a piece's pixels, as the surfaces hold them now, over `seconds` of the fire's time. Call before the
+   * surfaces are drawn without it, outside a frame's encoder. `state` holds its sections' rows of the wood buffer.
+   */
+  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number): void {
+    const rect = footprint(scene, log);
+    if (!rect) return;
+    const [x, y, w, h] = rect;
+    const area = (f: Fade): number => f.rect[2] * f.rect[3];
+    while (this.fades.length >= FADES || (this.fades.length && this.fades.reduce((n, f) => n + area(f), w * h) > this.w * this.h / 4)) {
+      this.drop(this.fades.shift()!);
+    }
+    const d = this.device;
+    const textures = this.surfaces.map(t => tex(d, w, h, t.format, GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING));
+    const encoder = d.createCommandEncoder();
+    textures.forEach((t, i) => encoder.copyTextureToTexture({ texture: this.surfaces[i], origin: [x, y] }, { texture: t }, [w, h]));
+    d.queue.submit([encoder.finish()]);
+    const data = new Float32Array(16);
+    new Int32Array(data.buffer).set([x, y]);
+    data[2] = -1 - slot;
+    data.set(state, 4);
+    const uniform = d.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    d.queue.writeBuffer(uniform, 0, data);
+    const group = d.createBindGroup({
+      layout: this.pipes.remnant.getBindGroupLayout(1),
+      entries: [{ binding: 0, resource: { buffer: uniform } }, ...textures.map((t, i) => ({ binding: i + 1, resource: t.createView() }))],
+    });
+    this.fades.push({ grain: log.grain, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
+  }
+
+  private drop(f: Fade): void {
+    for (const t of f.textures) t.destroy();
+    f.uniform.destroy();
+  }
+
+  private forget(): void {
+    for (const f of this.fades.splice(0)) this.drop(f);
   }
 
   move(encoder: GPUCommandEncoder, scene: Scene, poses: Poses): void {
@@ -478,27 +546,30 @@ export class Renderer {
         { binding: 18, resource: { buffer: this.bedLight } },
       ],
     });
-    this.compositeGroup = d.createBindGroup({
-      layout: this.pipes.composite.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 1, resource: { buffer: this.soot } },
-        { binding: 2, resource: { buffer: this.therm } },
-        { binding: 3, resource: flame },
-        { binding: 4, resource: this.lights[0].out.createView() },
-        { binding: 5, resource: this.lights[1].out.createView() },
-        { binding: 6, resource: this.lights[2].out.createView() },
-        { binding: 7, resource: this.lights[3].out.createView() },
-        { binding: 8, resource: this.linear },
-        { binding: 9, resource: a },
-        { binding: 10, resource: b },
-        { binding: 11, resource: c },
-        { binding: 13, resource: air ?? flame },
-        { binding: 16, resource: this.aux.createView() },
-        { binding: 17, resource: this.stops.createView() },
-        { binding: 19, resource: { buffer: this.bedLight } },
-        { binding: 20, resource: { buffer: this.wood } },
-      ],
+    const hearth: GPUBindGroupEntry[] = [
+      { binding: 0, resource: { buffer: this.viewBuf } },
+      { binding: 1, resource: { buffer: this.soot } },
+      { binding: 2, resource: { buffer: this.therm } },
+      { binding: 3, resource: flame },
+      { binding: 4, resource: this.lights[0].out.createView() },
+      { binding: 5, resource: this.lights[1].out.createView() },
+      { binding: 6, resource: this.lights[2].out.createView() },
+      { binding: 7, resource: this.lights[3].out.createView() },
+      { binding: 8, resource: this.linear },
+      { binding: 9, resource: a },
+      { binding: 10, resource: b },
+      { binding: 11, resource: c },
+      { binding: 13, resource: air ?? flame },
+      { binding: 16, resource: this.aux.createView() },
+      { binding: 17, resource: this.stops.createView() },
+      { binding: 19, resource: { buffer: this.bedLight } },
+      { binding: 20, resource: { buffer: this.wood } },
+    ];
+    this.compositeGroup = d.createBindGroup({ layout: this.pipes.composite.getBindGroupLayout(0), entries: hearth });
+    // A remnant brings its own material and wood.
+    this.remnantGroup = d.createBindGroup({
+      layout: this.pipes.remnant.getBindGroupLayout(0),
+      entries: hearth.filter(e => ![10, 11, 20].includes(e.binding)),
     });
     this.toneGroup = d.createBindGroup({
       layout: this.pipes.tone.getBindGroupLayout(0),
@@ -552,6 +623,7 @@ export class Renderer {
     v[20] = 1 / near.size[0];
     v[21] = 1 / near.size[1];
     u[27] = this.sinceMove < 2 ? 1 : 0;
+    this.alpha = alpha;
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
     u[22] = u[23] = 0;
@@ -562,6 +634,7 @@ export class Renderer {
     // The wood's heat follows the fire's reach step by step, also between frames.
     this.update(1, reach);
     this.cur = volume.current;
+    if (heat) this.ticks++;
     if (!this.sinceMove && this.projections) this.saveStops(encoder);
     this.projections++;
     let pass = passes.compute(encoder, 'light');
@@ -655,6 +728,27 @@ export class Renderer {
     rp.setPipeline(this.pipes.composite);
     rp.setBindGroup(0, this.compositeGroup);
     rp.draw(3);
+    if (this.fades.length) {
+      const now = this.ticks + this.alpha;
+      rp.setPipeline(this.pipes.remnant);
+      rp.setBindGroup(0, this.remnantGroup);
+      let kept = 0;
+      for (const f of this.fades) {
+        const t = (now - f.start) / f.steps;
+        if (t >= 1) {
+          this.drop(f);
+          continue;
+        }
+        this.fades[kept++] = f;
+        const o = 1 - smooth(t);
+        rp.setBlendConstant([o, o, o, o]);
+        rp.setScissorRect(...f.rect);
+        rp.setBindGroup(1, f.group);
+        rp.draw(3);
+      }
+      this.fades.length = kept;
+      rp.setScissorRect(0, 0, this.w, this.h);
+    }
     rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);
     rp.setBindGroup(0, this.streakGroup);

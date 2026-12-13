@@ -141,10 +141,28 @@ struct Surf {
   floor_light: f32, glow: vec3f, stone: f32, timber: f32,
 }
 
+// Where along the grain a wood pixel lies: the section below it and how far toward the next.
+fn along(front: f32) -> vec2f {
+  let u = clamp(3.0 * front - 0.5, 0.0, 2.0);
+  let i = min(floor(u), 1.0);
+  return vec2f(i, u - i);
+}
+
 fn decode(p: vec2i, g: vec2f) -> Surf {
   let a = textureLoad(surf_a, p, 0);
   let b = textureLoad(surf_b, p, 0);
   let c = textureLoad(surf_c, p, 0);
+  var state = vec2f(0.0);
+  if (c.y < 0.0) {
+    let t = along(b.z);
+    let k = 1u + 3u * u32(-c.y - 1.0) + u32(t.x);
+    state = mix(wood[k].xw, wood[k + 1u].xw, t.y);
+  }
+  return unpack(a, b, c, g, state);
+}
+
+// One pixel of the surface cache, with the wood's temperature and scorch where it shows wood.
+fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f) -> Surf {
   let n = b.xy * 2.0 - 1.0;
   // A negative marker samples the bed, with -1.5 directly below.
   let mark = c.x;
@@ -156,10 +174,6 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
   let log_hit = c.y < 0.0;
   var albedo = a.rgb;
   if (log_hit) {
-    let u = clamp(3.0 * b.z - 0.5, 0.0, 2.0);
-    let i = min(u32(u), 1u);
-    let k = 1u + 3u * u32(-c.y - 1.0) + i;
-    let state = mix(wood[k].xw, wood[k + 1u].xw, u - f32(i));
     let toast = smoothstep(0.0, max(0.04, a.b), state.y);
     let charred = smoothstep(-0.066, 0.11, state.y - a.b);
     let fibre = a.r * mix(vec3f(1.0, 0.95, 0.74), vec3f(0.32, 0.135, 0.053), toast);
@@ -241,13 +255,42 @@ fn incident(uv: vec2f, n: vec3f, offset: vec2f, dz: f32, surround: f32) -> f32 {
   return gas * (gas / (gas + 0.045)) * facing * facing;
 }
 
+fn grid_at(pos: vec4f) -> vec2f {
+  return vec2f(grid_x(pos.x), (f32(V.h) - pos.y) * V.pitch / V.cell);
+}
+
 @fragment
 fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  return vec4f(hearth(pos, decode(vec2i(pos.xy), grid_at(pos))), 1.0);
+}
+
+// A piece leaving the scene, as the surface cache held it: only its own pixels, and
+// none where something now stands in front of it. The blend constant fades it.
+struct Remnant { origin: vec2i, slot: f32, state: array<vec4f, 3> }
+@group(1) @binding(0) var<uniform> R: Remnant;
+@group(1) @binding(1) var remnant_a: texture_2d<f32>;
+@group(1) @binding(2) var remnant_b: texture_2d<f32>;
+@group(1) @binding(3) var remnant_c: texture_2d<f32>;
+
+@fragment
+fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  let at = vec2i(pos.xy) - R.origin;
+  let a = textureLoad(remnant_a, at, 0);
+  let c = textureLoad(remnant_c, at, 0);
+  if (c.y != R.slot || textureLoad(surf_a, vec2i(pos.xy), 0).a > a.a + 1.5 / 255.0) { discard; }
+  let b = textureLoad(remnant_b, at, 0);
+  let t = along(b.z);
+  let i = u32(t.x);
+  let state = mix(R.state[i].xw, R.state[i + 1u].xw, t.y);
+  return vec4f(hearth(pos, unpack(a, b, c, grid_at(pos), state)), 1.0);
+}
+
+// The hearth at this pixel, lit by the fire, behind the flames.
+fn hearth(pos: vec4f, s: Surf) -> vec3f {
   let px = vec2i(pos.xy);
   let y = (f32(V.h) - pos.y) * V.pitch;
-  let g = vec2f(grid_x(pos.x), y / V.cell);
+  let g = grid_at(pos);
   let uv = g / vec2f(f32(V.nx), f32(V.ny));
-  let s = decode(px, g);
 
   let broad = textureSampleLevel(far0, lin, uv, 0.0).rg;
   let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
@@ -313,8 +356,7 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let shade = 1.0 - 0.8 * b.shadow * smoothstep(0.0, 0.085, z) * (1.0 - smoothstep(0.16, 0.30, z));
     light = mix(light, (V.tint.rgb * (0.58 * indirect + direct) + bounce) * shade, s.stone);
   }
-  rgb += (1.0 - cover) * (s.albedo * light + s.glow);
-  return vec4f(rgb, 1.0);
+  return rgb + (1.0 - cover) * (s.albedo * light + s.glow);
 }
 
 // ---- Sparks ----
