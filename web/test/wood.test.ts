@@ -4,7 +4,7 @@ import { SLANT } from '../src/camera';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { grip, Scene } from '../src/scene';
+import { FIRST_FRESH, grip, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 function hearth() {
@@ -272,14 +272,16 @@ test('removing a fragment preserves the fractional target and delays refilling a
   const less = broken.remove(children[0].grain);
   for (let i = 0; i < 60; i++) less.advance(DT);
   wood.layout(less, false, 21);
-  assert.equal(wood.tend(less, 120).logs.length, less.logs.length);
+  // A spent fragment may still snap, but the tender adds nothing.
+  const fed = (s: Scene) => s.logs.filter(l => l.source === undefined && l.grain >= FIRST_FRESH).length;
+  assert.equal(fed(wood.tend(less, 120)), 0);
 
   let last = less;
   for (const l of less.logs) if (l.grain !== children[1].grain) last = last.remove(l.grain);
   for (let i = 0; i < 60; i++) last.advance(DT);
   wood.layout(last, false, 121);
-  assert.equal(wood.tend(last, 122).logs.length, 1);
-  assert.equal(wood.tend(last, 200).logs.length, 2);
+  assert.equal(fed(wood.tend(last, 122)), 0);
+  assert.equal(fed(wood.tend(last, 200)), 1);
 });
 
 test('a cancelled lift keeps the stock, heat and slot of the absent piece', () => {
@@ -296,4 +298,129 @@ test('a cancelled lift keeps the stock, heat and slot of the absent piece', () =
   assert.equal(wood.slot(grain), slot);
   assert.equal(wood.data[4 + 12 * slot], heat);
   assert.equal(wood.tend(scene, 30), scene);
+});
+
+// Spend one piece of the opening pile of seed 53 until the tender changes it, and report that change.
+function spend(grain: number, without: number[] = []) {
+  const rng = new Rng(seedOf(53));
+  const wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9);
+  for (const g of without) scene = scene.remove(g);
+  for (let i = 0; i < 120; i++) scene.advance(DT);
+  wood.layout(scene);
+  const alone = (s: Scene) => s.logs.reduce((o, l) => l.grain === grain ? o : o.remove(l.grain), s);
+  let only = alone(scene);
+  const stock = () => {
+    const parts = (wood as unknown as { logs: Map<number, { parts: { left: number; initial: number; capacity: number }[] }> }).logs;
+    return new Map([...parts].map(([g, f]) => [g, ['left', 'initial', 'capacity'].map(k => f.parts.reduce((s, p) => s + p[k as 'left'], 0))]));
+  };
+  for (let t = 0; t < 4000; t++) {
+    wood.layout(only, true);
+    for (let i = 0; i < 6; i++) wood.step(t + i * DT, scene.bedHalf, 2, 0);
+    const before = stock();
+    const next = wood.tend(scene, t);
+    if (next === scene) continue;
+    if (!next.logs.some(l => l.grain === grain)) return { scene, next, before, after: stock(), wood };
+    // Redrawn thinner: let it settle and spend on.
+    wood.layout(next);
+    for (let i = 0; i < 120; i++) next.advance(DT);
+    scene = next;
+    only = alone(scene);
+  }
+  assert.fail('the piece never went');
+}
+
+test('a bridging span holds while sound and snaps clear of its ends once spent, conserving its stock', () => {
+  const { scene, next, before, after } = spend(-2);
+  const children = next.logs.filter(l => l.source === -2);
+  assert.equal(children.length, 2, 'the first change to the span is a break');
+  const [left, initial, capacity] = before.get(-2)!;
+  assert.ok(left / initial < 0.35 && left / initial > 0.04, `fill at the break ${left / initial}`);
+  const sum = (k: number) => children.reduce((s, l) => s + after.get(l.grain)![k], 0);
+  assert.ok(Math.abs(sum(0) - left) < 1e-12 && Math.abs(sum(1) - initial) < 1e-12 && Math.abs(sum(2) - capacity) < 1e-12);
+  for (const l of children) {
+    const [cl, ci] = after.get(l.grain)!;
+    const length = Math.hypot(l.a[0] - l.b[0], l.a[1] - l.b[1], l.a[2] - l.b[2]);
+    assert.ok(length >= 0.07 && length >= 2.5 * Math.max(l.ra, l.rb) * 0.75, `fragment ${length} m`);
+    assert.ok(cl / ci <= 0.35, 'no fragment comes back fresher');
+  }
+  assert.equal(next.logs.length, scene.logs.length + 1);
+});
+
+test('what rests on a piece makes it snap sooner', () => {
+  // Pieces 11 and -5 rest on 8 and -8 in this pile.
+  const loaded = spend(8), bare = spend(8, [11]);
+  const fill = (r: ReturnType<typeof spend>) => r.before.get(8)![0] / r.before.get(8)![1];
+  const broke = (r: ReturnType<typeof spend>) => r.next.logs.some(l => l.source === 8);
+  assert.ok(broke(loaded));
+  assert.ok(!broke(bare) || fill(bare) < fill(loaded), `loaded ${fill(loaded)}, bare ${fill(bare)}`);
+});
+
+test('a load beyond the supports breaks a uniform beam the same way at either end', () => {
+  const overhang = (side: number) => {
+    const rng = new Rng(seedOf(53));
+    const wood = new Wood(new Life(rng).patches);
+    const scene = new Scene(rng.next(), 1440, 900, 0.9);
+    const [beam, rider] = scene.logs;
+    beam.ra = beam.rb = 0.012;
+    beam.girth.fill(1);
+    const span = { start: -0.2, end: 0.2, cos: 1 };
+    scene.bearing = () => [
+      { ...span, log: beam, holds: [{ h: -0.06 }, { h: 0.06 }] },
+      { ...span, log: rider, holds: [{ h: -0.06, base: beam.grain, at: side * 0.19 }, { h: 0.06 }] },
+    ];
+    wood.layout(scene);
+    const pair = wood.tend(scene, 1).logs.filter(l => l.source === beam.grain).sort((l, r) => l.grain - r.grain);
+    assert.equal(pair.length, 2);
+    const [a, b] = pair.map(l => Math.hypot(...l.b.map((x, i) => x - l.a[i])));
+    return a / (a + b);
+  };
+  const left = overhang(-1), right = overhang(1);
+  assert.ok(left < 0.5 && Math.abs(left + right - 1) < 1e-12);
+});
+
+test('spent wood keeps three quarters of its girth and is redrawn in small steps', () => {
+  const rng = new Rng(seedOf(77));
+  const wood = new Wood(new Life(rng).patches);
+  const scene = new Scene(rng.next(), 320, 1200, 0.9);
+  wood.layout(scene);
+  let now = scene;
+  const ring = (l: { girth: number[]; ra: number; rb: number }, j: number) => l.girth[j] * (l.ra + (l.rb - l.ra) * j / 3);
+  for (let t = 0; t < 3000 && now.logs.length; t++) {
+    for (let i = 0; i < 6; i++) wood.step(t + i * DT, now.bedHalf, 4, 0);
+    const next = wood.tend(now, t);
+    if (next === now) continue;
+    for (const l of next.logs) {
+      const old = now.logs.find(o => o.grain === l.grain);
+      if (!old) continue;
+      for (let j = 0; j < 4; j++) {
+        assert.ok(ring(old, j) - ring(l, j) < 0.0045, `a ring lost ${ring(old, j) - ring(l, j)} m at once`);
+        assert.ok(l.girth[j] >= 0.75 * (scene.logs.find(o => o.grain === l.grain) ?? l).girth[j] - 1e-9);
+      }
+    }
+    for (let i = 0; i < 90; i++) next.advance(DT);
+    wood.layout(next);
+    now = next;
+  }
+});
+
+test('every bearing names a piece below that is still there, after a nudge and after a snap', () => {
+  const check = (s: Scene) => s.bearing().forEach((p, i) => {
+    assert.ok(p.holds.length <= 2);
+    for (const { base } of p.holds) {
+      if (base === undefined) continue;
+      const j = s.bearing().findIndex(q => q.log.grain === base);
+      assert.ok(j >= 0 && j < i, `piece ${p.log.grain} bears on ${base}`);
+    }
+  });
+  const settled = (s: Scene) => {
+    for (let i = 0; i < 600 && s.advance(DT); i++);
+    return s;
+  };
+  const rng = new Rng(seedOf(53));
+  const scene = settled(new Scene(rng.next(), 1440, 900, 0.9));
+  check(scene);
+  assert.ok(scene.bearing().some(p => p.holds.some(h => h.base !== undefined)));
+  for (const l of scene.logs) check(settled(scene.nudge(l.grain, 0.3, 0.04)));
+  check(settled(spend(-2).next));
 });
