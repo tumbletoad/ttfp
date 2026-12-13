@@ -20,8 +20,16 @@ fn crossed(uv: vec2f, source: texture_2d<f32>, other: texture_2d<f32>) -> bool {
 fn blend(@builtin(global_invocation_id) id: vec3u) {
   let k = id.y * V.nx + id.x;
   let p = vec2i(id.xy);
-  if (V.alpha >= 1.0 || (V.moving != 0u &&
-      any(textureLoad(previous_stops, p, 0).xy != textureLoad(stops, p, 0).xy))) {
+  let stop = textureLoad(stops, p, 0).xy;
+  var t = V.alpha;
+  if (V.moving != 0u) {
+    // A shifting silhouette needs the new light. A one-code wobble on a slope should keep the same clock as its neighbours.
+    let old = textureLoad(previous_stops, p, 0).xy;
+    let delta = abs(stop - old);
+    let change = smoothstep(0.01, 0.06, max(delta.x, delta.y));
+    t = select(mix(t, 1.0, change), 1.0, any((old == vec2f(0.0)) != (stop == vec2f(0.0))));
+  }
+  if (t >= 1.0) {
     textureStore(dst, id.xy, textureLoad(cur, p, 0));
     textureStore(near_dst, id.xy, textureLoad(near_cur, p, 0));
     return;
@@ -29,7 +37,7 @@ fn blend(@builtin(global_invocation_id) id: vec3u) {
   let size = vec2f(f32(V.nx), f32(V.ny));
   let uv = (vec2f(p) + 0.5) / size;
   var d = vec2f(0.0);
-  if (textureLoad(stops, p, 0).x == 0.0) {
+  if (stop.x == 0.0) {
     let v = vec2f(F[V.mu + k], F[V.mv + k]);
     let free = 1.0 / (1.0 + 2.0 * F[V.burn + k]);
     let shift = v * free * V.dt / (V.cell * size);
@@ -48,7 +56,7 @@ fn blend(@builtin(global_invocation_id) id: vec3u) {
     a = uv;
     b = uv;
   }
-  let far = mix(textureSampleLevel(prev, lin, a, 0.0), textureSampleLevel(cur, lin, b, 0.0), V.alpha);
+  let far = mix(textureSampleLevel(prev, lin, a, 0.0), textureSampleLevel(cur, lin, b, 0.0), t);
   textureStore(dst, id.xy, far);
-  textureStore(near_dst, id.xy, mix(textureLoad(near_prev, p, 0), textureLoad(near_cur, p, 0), V.alpha));
+  textureStore(near_dst, id.xy, mix(textureLoad(near_prev, p, 0), textureLoad(near_cur, p, 0), t));
 }
