@@ -1,38 +1,8 @@
-// The hashes and noise of src/fire/noise.rs, so one seed lays out the same hearth as
-// the terminal version, and a small generator for draws made on the GPU. 64-bit
-// integers are vec2u(low, high).
-
-fn mulhi32(a: u32, b: u32) -> u32 {
-  let a0 = a & 0xffffu;
-  let a1 = a >> 16u;
-  let b0 = b & 0xffffu;
-  let b1 = b >> 16u;
-  let t1 = a1 * b0 + ((a0 * b0) >> 16u);
-  let t2 = a0 * b1 + (t1 & 0xffffu);
-  return a1 * b1 + (t1 >> 16u) + (t2 >> 16u);
-}
-
-fn mul64(a: vec2u, b: vec2u) -> vec2u {
-  return vec2u(a.x * b.x, mulhi32(a.x, b.x) + a.x * b.y + a.y * b.x);
-}
-
-fn shr64(a: vec2u, s: u32) -> vec2u {
-  return vec2u((a.x >> s) | (a.y << (32u - s)), a.y >> s);
-}
-
-fn mix64(z0: vec2u) -> vec2u {
-  var z = mul64(z0 ^ shr64(z0, 30u), vec2u(0x1CE4E5B9u, 0xBF58476Du));
-  z = mul64(z ^ shr64(z, 27u), vec2u(0x133111EBu, 0x94D049BBu));
-  return z ^ shr64(z, 31u);
-}
-
-fn wide(x: i32) -> vec2u {
-  return vec2u(u32(x), select(0u, 0xffffffffu, x < 0));
-}
-
+// Mix the row first to avoid diagonal repeats as the wind travels.
 fn lattice(key: vec2u, x: i32, y: i32) -> f32 {
-  let h = mix64(key ^ mix64(wide(x) ^ mix64(wide(y))));
-  return f32(h.y >> 8u) * (2.0 / 16777216.0) - 1.0;
+  var row = key.y + u32(y);
+  var cell = (key.x ^ pcg(&row)) + u32(x) * 0x9e3779b9u;
+  return 2.0 * uniform01(&cell) - 1.0;
 }
 
 fn fade(t: f32) -> f32 {
@@ -65,7 +35,7 @@ fn smooth01(x: f32) -> f32 {
   return t * t * (3.0 - 2.0 * t);
 }
 
-// A small PCG generator for draws on the GPU: sparks, their eddies.
+// PCG for air, flame and sparks.
 fn pcg(state: ptr<function, u32>) -> u32 {
   let s = *state * 747796405u + 2891336453u;
   *state = s;
