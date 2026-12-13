@@ -5,6 +5,7 @@
 // little down, so a point `z` toward them shows `SLANT * z` lower in the picture.
 
 import { BED_DEPTH, BED_TOP, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
+import { DT } from './grid';
 import { type Key, Rng, lattice, noise, placeSeed } from './rng';
 
 export const MARGIN = 0.15;
@@ -27,6 +28,15 @@ const TILT = 0.7;
 export const MAX_LOGS = 255;
 const ADD_LIMIT = 64;
 export const FIRST_FRESH = 4 * (MAX_LOGS + 2);
+
+/** Charring wood, kilograms per cubic meter. An impact knocks one spark loose per `KNOCK_ENERGY` joules, up to `KNOCK_MOST`. */
+const WOOD_DENSITY = 400;
+const KNOCK_ENERGY = 0.12;
+const KNOCK_LEAST = 2;
+const KNOCK_MOST = 10;
+const BREAK_SPARKS = 6;
+/** Below this a held piece only rests against the wood, m/s. */
+const PRESS_REST = 0.1;
 
 const LOGS_AT = 16;
 const LOG_LEN = 16;
@@ -160,8 +170,14 @@ function shape(log: Log, key: number) {
 type Piece = ReturnType<typeof shape>;
 /** A thrown piece: picture metres per second, and how fast its pitch turns. */
 type Flight = { vx: number; vy: number; spin: number };
-type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number; drop: number; flight?: Flight };
+/** `speed`: of the last step, m/s. `quiet`: the impact that began it already threw its sparks. */
+type Fall = { from: Piece; now: Piece; age: number; distance: number; lift: number; drop: number; speed: number;
+  flight?: Flight; quiet?: boolean };
 export type Hit = { log: Log; u: number; point: V3 };
+/** Sparks thrown at one point of the picture, meters. */
+export type Knock = { x: number; y: number; sparks: number };
+
+const minus = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 
 function pose(p: Piece): Log {
   const end = (s: number): V3 => [p.cx + s * p.dx * p.cos, p.cy + s * p.sin, p.cz + s * p.dz * p.cos];
@@ -275,7 +291,13 @@ export class Scene {
   private emptied: boolean;
   /** The visitor took the last piece. Wider views reveal no more wood until a fresh fire. */
   private cleared: boolean;
+  /** How fast the held piece was pressed against the wood at the carry that made this scene, m/s. */
+  private pressing = 0;
+  /** Where the hand asked for the held piece at that carry. */
+  private hand?: Log;
   readonly logs: Log[];
+  /** Bursts this scene threw since the fire last took them. A copy starts with none. */
+  readonly knocks: Knock[] = [];
 
   constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene) {
     const rng = new Rng(key);
@@ -399,6 +421,7 @@ export class Scene {
   carry(held: Log, stride: number, origin: Scene = this, shove = 0): Scene {
     const i = this.logs.findIndex(l => l.grain === held.grain);
     let p = shape(held, this.keys[2][0]);
+    let aim = held;
     if (i >= 0 && !this.isFresh(held)) {
       const current = this.now(this.pile[i]);
       const above = this.above(i);
@@ -434,6 +457,7 @@ export class Scene {
         return q.cy <= ceiling + 0.0001 && Math.abs(q.cy - current.cy) < stride + 0.001;
       };
       const limit = travel > stride ? stride / travel : 1;
+      aim = pose(between(current, p, limit));
       for (let f = limit;; f /= 2) {
         const q = between(current, p, f);
         if (fit(q)) { p = q; break; }
@@ -464,7 +488,7 @@ export class Scene {
         next.pile[i] = p;
         next.falling.delete(held.grain);
         next.settle(i + 1, new Set([held.grain]), true);
-        return next;
+        return this.press(next, p, aim, held);
       }
     }
     const next = this.remove(held.grain);
@@ -475,7 +499,42 @@ export class Scene {
     p.log = pose(p);
     next.pile.push(p);
     next.logs.push(p.log);
+    return this.press(next, p, aim, held);
+  }
+
+  /**
+   * A held piece knocks once, at the step the wood first blocks it, with the speed the hand
+   * moved it along the blocked way, whatever share of the step was left at contact. The
+   * hand's own motion leaves out any gap between hand and wood, so a graze comes in at none.
+   */
+  private press(next: Scene, p: Piece, aim: Log, hand: Log): Scene {
+    const da = minus(aim.a, p.log.a), db = minus(aim.b, p.log.b);
+    next.pressing = Math.max(Math.hypot(...da), Math.hypot(...db)) / DT;
+    next.hand = hand;
+    const last = this.hand?.grain === hand.grain ? this.hand : undefined;
+    if (!last || this.pressing >= PRESS_REST || next.pressing < PRESS_REST) return next;
+    const into = (blocked: V3, from: V3, to: V3) => {
+      const n = Math.hypot(...blocked);
+      return n > 1e-6 ? Math.max(0, minus(to, from).reduce((sum, v, j) => sum + v * blocked[j], 0) / n) / DT : 0;
+    };
+    next.knock(p, p.log, da, db, Math.max(into(da, last.a, hand.a), into(db, last.b, hand.b)));
     return next;
+  }
+
+  /** Stopping `speed` m/s of a piece's motion knocks sparks loose where it leads. */
+  private knock(p: Piece, at: Log, da: V3, db: V3, speed: number): void {
+    let volume = 0;
+    for (let i = 0; i < 3; i++) volume += p.radii[i] ** 2 + p.radii[i] * p.radii[i + 1] + p.radii[i + 1] ** 2;
+    volume *= Math.PI * p.length / 9;
+    const sparks = Math.min(KNOCK_MOST, Math.floor(0.5 * WOOD_DENSITY * volume * speed * speed / KNOCK_ENERGY));
+    if (sparks < KNOCK_LEAST) return;
+    // The end that moved more leads, on the side its motion faces.
+    const la = Math.hypot(...da), lb = Math.hypot(...db), u = (lb + 1e-9) / (la + lb + 2e-9);
+    const d = da.map((v, j) => v + u * (db[j] - v)), n = Math.hypot(...d);
+    const r = at.ra + u * (at.rb - at.ra);
+    const lead = n > 1e-9 ? d.map(v => r * v / n) : [0, -r, 0];
+    const point = at.a.map((v, j) => v + u * (at.b[j] - v) + lead[j]);
+    this.knocks.push({ x: point[0], y: point[1] - SLANT * point[2], sparks });
   }
 
   isFresh(log: Log): boolean {
@@ -577,7 +636,7 @@ export class Scene {
     next.pile.push(p);
     next.logs.push(p.log);
     const flight = { vx, vy, spin: (u - 0.5) * vy / p.length };
-    next.falling.set(held.grain, { from: p, now: p, age: 0, distance: 0, lift: 0, drop: 0, flight });
+    next.falling.set(held.grain, { from: p, now: p, age: 0, distance: 0, lift: 0, drop: 0, speed: 0, flight });
     return next;
   }
 
@@ -621,9 +680,16 @@ export class Scene {
     const steps = Math.max(1, Math.ceil(travel / 0.01));
     let now = fall.now, hit = false;
     for (let k = 1; k <= steps && !hit; k++) {
-      const next = k === steps ? end : this.flown(fall, fall.age + dt * k / steps);
-      if (this.struck(next, i)) hit = true;
-      else now = next;
+      const age = fall.age + dt * k / steps;
+      const next = k === steps ? end : this.flown(fall, age);
+      if (!this.struck(next, i)) {
+        now = next;
+        continue;
+      }
+      hit = true;
+      // Strike once, at the arc's speed at contact, leading the way the substep went.
+      const { vx, vy } = fall.flight!;
+      this.knock(now, now.log, minus(next.log.a, now.log.a), minus(next.log.b, now.log.b), Math.hypot(vx, vy - 9.81 * age));
     }
     this.pile[i] = now;
     this.logs[i] = now.log;
@@ -637,6 +703,7 @@ export class Scene {
     const rest = this.rest({ ...from, bases: [] }, i, this.halfWidth, true) ??
       this.drop({ ...from, bases: [] }, this.pile.slice(0, i), 'stop')!;
     this.move(i, from, rest);
+    this.falling.set(from.log.grain, { ...this.falling.get(from.log.grain)!, quiet: true });
     this.settle(i + 1, new Set([from.log.grain]));
   }
 
@@ -673,6 +740,8 @@ export class Scene {
     if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24 &&
         p.bases.length && (p.bases.length > 1 || this.pile.some(q => q.bases.includes(log.grain)))) {
       pieces = [half(log, false, next.nextGrain++, cut), half(log, true, next.nextGrain++, cut)];
+      const [x, y, z] = pieces[1].a;
+      next.knocks.push({ x, y: y + pieces[1].ra - SLANT * z, sparks: BREAK_SPARKS });
       if (p.sin < 0) pieces.reverse();
       for (const piece of pieces) changed.add(piece.grain);
     }
@@ -770,7 +839,8 @@ export class Scene {
     const distance = Math.max(0.012, from.cy - to.cy, slip, to.length * Math.abs(from.sin - to.sin) / 2);
     this.pile[i] = to;
     this.logs[i] = from.log;
-    this.falling.set(to.log.grain, { from, now: from, age: 0, distance, lift, drop: 0 });
+    const speed = this.falling.get(to.log.grain)?.speed ?? 0;
+    this.falling.set(to.log.grain, { from, now: from, age: 0, distance, lift, drop: 0, speed });
     return distance;
   }
 
@@ -819,15 +889,21 @@ export class Scene {
       // the previous step's actual drop carries over.
       const limit = fall.now.cy - fall.drop - 9.81 * dt * dt;
       if (!lift) now.cy = Math.max(now.cy, limit);
-      if (f === 1 && (lift || limit <= to.cy) &&
-          (!to.bases.some(g => this.falling.has(g)) || now.cy < to.cy + 0.0001)) {
+      const rested = f === 1 && (lift || limit <= to.cy) &&
+        (!to.bases.some(g => this.falling.has(g)) || now.cy < to.cy + 0.0001);
+      if (!rested) now.log = pose(now);
+      const log = rested ? to.log : now.log;
+      const da = minus(log.a, fall.now.log.a), db = minus(log.b, fall.now.log.b);
+      const speed = Math.max(Math.hypot(...da), Math.hypot(...db)) / dt;
+      this.logs[i] = log;
+      if (rested) {
         this.falling.delete(grain);
-        this.logs[i] = to.log;
+        if (!fall.quiet) this.knock(to, log, da, db, Math.max(speed, fall.speed));
       } else {
-        now.log = pose(now);
-        this.logs[i] = now.log;
+        // Wood that stops a falling piece takes the speed it lost. Steady sliding loses none.
+        if (!fall.quiet && fall.speed > speed) this.knock(now, log, da, db, fall.speed - speed);
         const drop = Math.max(0, fall.now.cy - now.cy);
-        this.falling.set(grain, { from, now, distance, age, lift, drop });
+        this.falling.set(grain, { ...fall, now, age, drop, speed });
       }
     }
     for (const i of landed) this.land(i);

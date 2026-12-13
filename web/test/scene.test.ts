@@ -427,3 +427,62 @@ test('a low throw under overhanging wood stops at its edge and never comes up th
   assert.ok(middle(thrown.logs.find(l => l.grain === log.grain)!)[1] <= stop + 0.01);
   assert.ok(worst < 0.0005, `${worst} m`);
 });
+
+function knocked(scene: Scene) {
+  const out = [];
+  for (let i = 0; i < 240 && scene.advance(1 / 60); i++) out.push(...scene.knocks.splice(0));
+  return out;
+}
+
+test('wood throws sparks where it lands or breaks, once, and a copy throws none', () => {
+  const scene = hearth(17, 1440, 900);
+  const fallen = scene.remove(0);
+  const end = fallen.landing(3)!;
+  const landed = knocked(fallen);
+  assert.equal(landed.length, 1);
+  const [{ x, sparks }] = landed;
+  assert.ok(sparks >= 2 && x >= Math.min(end.a[0], end.b[0]) && x <= Math.max(end.a[0], end.b[0]));
+  assert.deepEqual(knocked(fallen), []);
+  assert.deepEqual(scene.knocks, []);
+  assert.deepEqual(fallen.fit(1920, 900).knocks, []);
+
+  const log = scene.logs.find(l => scene.erode(l, 0.5).logs.length > scene.logs.length)!;
+  const broken = scene.erode(log, 0.5);
+  assert.equal(broken.knocks.length, 1);
+  assert.ok(Math.abs(broken.knocks[0].x - (log.a[0] + log.b[0]) / 2) < 1e-9);
+});
+
+test('a held log knocks once when driven into the pile, at any phase of a step, not while pressed or sliding', () => {
+  const scene = hearth(17, 1440, 900), log = scene.logs.at(-1)!;
+  const [x, y, z] = log.a.map((v, i) => (v + log.b[i]) / 2);
+  const drive = (speed: number, offset: number) => {
+    let s = scene.carry(grip(log, 0.5, [x, y + offset, z]), 1);
+    const sparks: number[] = [];
+    for (let i = 0, at = y + offset; i < 60; i++) {
+      at = Math.max(at - speed / 60, y - 0.05);
+      const held = s.logs.find(l => l.grain === log.grain)!;
+      s = s.carry(grip(held, 0.5, [x + (at > y - 0.05 ? 0 : 0.002 * i), at, z]), 1, scene);
+      sparks.push(...s.knocks.map(k => k.sparks));
+    }
+    return sparks;
+  };
+  // Contact lands early, midway and late in a step of 1/60 s at 1 m/s.
+  const bursts = [0.15, 0.1533, 0.1567].map(offset => drive(1, offset));
+  for (const b of bursts) assert.deepEqual(b, bursts[0]);
+  assert.equal(bursts[0].length, 1);
+  assert.deepEqual(drive(0.3, 0.15), []);
+});
+
+test('a throw into wood knocks once where it meets it, also at contact on its first substep', () => {
+  const scene = hearth(17, 1440, 900), fresh = scene.fresh()!;
+  const log = { ...fresh, a: [-0.75, 0.3, 0] as Log['a'], b: [-0.45, 0.3, 0] as Log['b'] };
+  const thrown = scene.toss(log, 2.5, 0, 0.5)!;
+  const flight = knocked(thrown);
+  assert.equal(flight.length, 1);
+  assert.ok(flight[0].sparks >= 2 && flight[0].x > -0.75 && flight[0].x < 0);
+  // Dropped hard straight onto the wood it rests on, it strikes before it travels.
+  const rest = finish(scene.place(grip(fresh, 0.5, [0.1, 0.5, 0]))!).logs.at(-1)!;
+  const slam = knocked(scene.toss(rest, 0, -2, 0.5)!);
+  assert.equal(slam.length, 1);
+  assert.ok(Number.isFinite(slam[0].y) && slam[0].x >= Math.min(rest.a[0], rest.b[0]) - 0.05 && slam[0].x <= Math.max(rest.a[0], rest.b[0]) + 0.05);
+});
