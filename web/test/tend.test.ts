@@ -242,8 +242,8 @@ test('a fast drag lets go of a log in flight, and a pause before letting go lays
     for (let i = 0; i < pause; i++) h.step();
     h.step();
     h.send(h.window, 'pointerup', x, y, { button: 0, buttons: 0 });
-    h.step();
     assert.equal(h.hands.busy, false);
+    h.step();
     assert.equal(h.fire.scene.landing(grain) === undefined, !pause);
     if (pause) continue;
     // Cancelling another drag leaves the throw where it has flown.
@@ -300,6 +300,23 @@ test('wood carried over Remove goes there, wherever it is', () => {
   drag(h, [0.59, 0.27], [[0.59, 0.35], [3, 0.35]]);
   assert.deepEqual(h.fire.departed, []);
   assert.ok(!h.grains().includes(grain));
+});
+
+test('tapping a flying log drops it from the place caught on screen', () => {
+  for (const wait of [0, 3]) {
+    const h = hearth(), log = h.fire.scene.fresh()!;
+    h.fire.scene = h.fire.scene.toss(log, 1, 2, 0.5)!;
+    const shown = h.fire.scene.glide(1 / 60, 0.5)!;
+    Object.assign(h.fire, { shown });
+    const x = (shown.a[0] + shown.b[0]) / 2, y = (shown.a[1] + shown.b[1] - SLANT * (shown.a[2] + shown.b[2])) / 2;
+    h.press(x, y, 0, 1);
+    for (let i = 0; i < wait; i++) h.step();
+    h.send(h.window, 'pointerup', x, y, { button: 0, buttons: 0 });
+    assert.equal(h.taps(), 1);
+    const released = h.fire.scene.logs.find(l => l.grain === log.grain)!;
+    for (const end of ['a', 'b'] as const) released[end].forEach((v, k) => close(v, shown[end][k]));
+    assert.ok(h.fire.scene.landing(log.grain));
+  }
 });
 
 test('a tap cannot bring back a log that flew out during the press', () => {

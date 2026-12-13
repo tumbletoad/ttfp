@@ -123,7 +123,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   });
   const label = add.querySelector('span')!;
   const begin = (e: PointerEvent) => {
-    if (latest?.type === 'pointerup') sample();
     if (hand || !e.isPrimary || e.button !== 0) return;
     const fresh = e.currentTarget === add;
     touchedWood = false;
@@ -131,7 +130,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const before = fire().scene;
     const at = picture(e);
     const log = fresh ? before.fresh() : undefined;
-    const hit = fresh ? log && middle(log) : before.pick(at.x, at.y);
+    const hit = fresh ? log && middle(log) : before.pick(at.x, at.y, fire().shown);
     if (!hit) return;
     touchedWood = true;
     latest = undefined;
@@ -174,7 +173,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hand) {
       if (!e) return;
       const { x, y } = picture(e);
-      canvas.classList.toggle('pick', enabled() && !!fire().scene.pick(x, y));
+      canvas.classList.toggle('pick', enabled() && !!fire().scene.pick(x, y, fire().shown));
       return;
     }
     const { down, fresh, hit, dragged } = hand;
@@ -214,10 +213,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!dragged) {
       if (fresh) next = scene.add(hit.log);
       else {
-        const base = hand.before.resume(scene, grain);
         const d = hit.u < 0.5 ? -0.014 : 0.014;
-        next = base.nudge(grain, hit.u, d);
-        if (next === base) next = base.nudge(grain, hit.u, -d);
+        next = scene.nudge(grain, hit.u, d);
+        if (next === scene) next = scene.nudge(grain, hit.u, -d);
+        if (next === scene && hand.before.landing(grain) !== hit.log) {
+          next = scene.place(scene.logs.find(l => l.grain === grain)!);
+        }
         const { x, y } = project(hit.point);
         fire().tap(x, y);
       }
@@ -239,11 +240,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   add.addEventListener('pointerdown', begin);
   // A wheel press takes the piece straight out, as carrying it to Remove does.
   // Mousedown, because its default starts autoscroll and a chord still reaches it.
-  // The pointerdown before it has already settled a queued left release.
   canvas.addEventListener('mousedown', e => {
     if (hand || e.button !== 1 || e.buttons !== 4 || !enabled()) return;
     const scene = fire().scene, { x, y } = picture(e);
-    const hit = scene.pick(x, y);
+    const hit = scene.pick(x, y, fire().shown);
     if (!hit) return;
     e.preventDefault();
     fire().tend(scene.remove(hit.log.grain, 'hand'));
@@ -255,7 +255,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   });
   function track(e: PointerEvent) {
     if (hand) {
-      if (hand.down.pointerId !== e.pointerId || latest?.type === 'pointerup') return;
+      if (hand.down.pointerId !== e.pointerId) return;
       if (e.type === 'pointermove' && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
       hand.last = e;
       const { trail } = hand;
@@ -264,12 +264,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       hand.dragged ||= moved(hand.down, e) && (!hand.fresh || !add.contains(document.elementFromPoint(e.clientX, e.clientY)));
       hand.proposal = undefined;
       latest = e;
+      if (e.type === 'pointerup') sample();
     } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') latest = e;
   }
   window.addEventListener('pointermove', track);
   window.addEventListener('pointerup', track);
   for (const event of ['pointercancel', 'lostpointercapture'] as const) {
-    window.addEventListener(event, e => { if (hand?.down.pointerId === e.pointerId && latest?.type !== 'pointerup') cancel(); });
+    window.addEventListener(event, e => { if (hand?.down.pointerId === e.pointerId) cancel(); });
   }
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);

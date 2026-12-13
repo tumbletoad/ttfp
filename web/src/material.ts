@@ -54,6 +54,7 @@ export class Material {
 
   prepare(encoder: GPUCommandEncoder, poses: Poses): void {
     if (!this.painted && !poses.shown && poses.picked === undefined) return;
+    if (poses.gliding && poses.shown && !this.visits.has(poses.material(poses.shown).id)) return;
     const { logs, tick } = poses;
     const u = this.data, v = this.values;
     u.fill(0, HEADER);

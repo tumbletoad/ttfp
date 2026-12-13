@@ -572,7 +572,7 @@ async function start(): Promise<void> {
     const steps = running ? fire.advance(dt, params, MOST_STEPS) : 0;
     cpu?.close();
     cpu?.open('draw');
-    draw(undefined, i);
+    draw(undefined, i, running && !steps && fps === 'uncapped');
     cpu?.close();
     const spans = cpu;
     if (spans && !drawnOnce) {
@@ -607,10 +607,11 @@ async function start(): Promise<void> {
   };
 
   /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
-  const draw = (target?: GPUTextureView, tag = -1): void => {
+  const draw = (target?: GPUTextureView, tag = -1, between = false): void => {
     cpu?.open('draw/view');
     const encoder = device.createCommandEncoder();
     if (hands.busy) hands.preview(encoder);
+    else if (between) fire.glide(encoder, refresh.period);
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');

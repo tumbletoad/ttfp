@@ -372,6 +372,26 @@ test('a throw stops at the wood it meets instead of passing through', () => {
   }
 });
 
+test('drawing a throw between ticks leaves the landing and impacts on the fixed clock', () => {
+  const scene = hearth(17, 1440, 900), log = scene.fresh()!;
+  const control = scene.toss(log, -2, 1.2, 0.3)!, thrown = scene.toss(log, -2, 1.2, 0.3)!;
+  const from = middle(thrown.logs.at(-1)!);
+  const shown = thrown.glide(DT, 0.5)!;
+  const [x, y, z] = middle(shown);
+  assert.equal(thrown.pick(x, y - SLANT * z, shown)?.log, shown);
+  assert.ok(x < from[0]);
+  for (let i = 0; i < 180; i++) {
+    thrown.glide(DT, 0.75);
+    const moving = control.advance(DT);
+    assert.equal(thrown.advance(DT), moving);
+    assert.deepEqual(thrown.logs, control.logs);
+    assert.deepEqual(thrown.knocks, control.knocks);
+    if (!i) assert.ok(middle(thrown.logs.at(-1)!)[0] < x);
+    if (!moving) break;
+  }
+  assert.equal(thrown.glide(DT, 0.5), undefined);
+});
+
 test('a throw lands the same however the steps are batched, can be caught, and loads nothing in flight', () => {
   const scene = hearth(17, 1440, 900), log = scene.fresh()!;
   const land = (dt: number) => {

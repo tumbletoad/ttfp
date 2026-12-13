@@ -13,6 +13,7 @@
 @group(0) @binding(13) var stop_out: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(14) var stop_in: texture_2d<f32>;
 @group(0) @binding(15) var material: texture_2d<f32>;
+@group(0) @binding(16) var old_stop: texture_2d<f32>;
 
 // Each light cell overlaps several surface pixels. Keep the two depths at
 // silhouettes so the composite can select by the pixel's own surface.
@@ -45,16 +46,23 @@ fn cell_at(local: vec3u) -> vec3u {
 fn lay_stops(@builtin(global_invocation_id) local: vec3u) {
   let id = cell_at(local);
   let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
-  textureStore(stop_out, id.xy, stops_at(uv));
+  var stop = stops_at(uv);
+  if (V.preview.x != 0u) {
+    // When the wood catches up it clears gas. Remember which rays the
+    // preview moved so their old light sees the cleared gas too.
+    let before = textureLoad(old_stop, id.xy, 0);
+    // The hearth holds 8-bit depths. The saved stops are half floats.
+    if (before.z < 0.0 || any(abs(stop.xy - before.xy) > vec2f(0.5 / 255.0))) { stop.z = -1.0; }
+  }
+  textureStore(stop_out, id.xy, stop);
 }
-
-@group(0) @binding(16) var old_stop: texture_2d<f32>;
 
 @compute @workgroup_size(8, 8)
 fn reveal(@builtin(global_invocation_id) local: vec3u) {
   let id = cell_at(local);
   let stop = textureLoad(stop_in, id.xy, 0).xy;
-  if (any(stop != textureLoad(old_stop, id.xy, 0).xy)) {
+  let before = textureLoad(old_stop, id.xy, 0);
+  if (any(stop != before.xy) || (V.preview.x == 0u && before.z < 0.0)) {
     let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
     project_light(id.xy, uv, stop);
   }
