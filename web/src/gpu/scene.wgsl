@@ -128,18 +128,18 @@ fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
   let along = min(q.x, f.len - q.x);
   var cut = -along;
   if (along < r) {
-    let seed = f.seed + select(3u, 4u, q.x > 0.5 * f.len);
-    let jag = coal_noise(seed, c * 2.0);
-    let lip = smooth01((c.x + 0.4 * c.y + 0.32 * jag) * 5.0);
-    let cleft = lip * max(0.0, fhash(seed, 0, 0) - 0.5);
-    let rim = max(length(c) - 0.78, 0.0);
-    let chip = coal_noise(seed, 8.0 * c);
-    var bevel = 0.16 + 0.09 * jag + cleft + 0.55 * rim + 0.07 * chip;
-    if ((l.kind & select(BROKEN_A, BROKEN_B, q.x > 0.5 * f.len)) != 0u) {
-      // Recess torn bundles of fibres inside the original end.
-      bevel = 0.12 + 0.54 * smoothstep(-0.38, 0.43, jag + 0.48 * chip - 0.36 * c.x) + 0.84 * rim;
+    let b = q.x > 0.5 * f.len;
+    let radial = length(c);
+    var relief: f32;
+    if ((l.kind & select(BROKEN_A, BROKEN_B, b)) != 0u) {
+      // The halves share torn fibres. Leave the rim close to the bevel it rests on.
+      let fibres = coal_noise(f.seed + 5u, q.yz / 0.010);
+      let tooth = (2.0 * smoothstep(-0.3, 0.3, fibres) - 1.0) * min(0.12, 0.003 / r);
+      relief = select(tooth, -tooth, b) * (1.0 - smoothstep(0.0, 0.65, radial));
+    } else {
+      relief = 0.07 * coal_noise(f.seed + select(3u, 4u, b), 8.0 * c);
     }
-    cut += min(r, 0.35 * f.len) * bevel;
+    cut += min(r, 0.35 * f.len) * (0.16 + 0.55 * max(radial - 0.78, 0.0) + relief);
   }
   return vec3f(r * bark, r * plane, cut);
 }
