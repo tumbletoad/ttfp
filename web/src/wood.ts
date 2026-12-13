@@ -11,7 +11,25 @@ const STOCK = 0.001 * gasPerMeter(0.6) * 2400 / (AREA * 0.045 / 2);
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
 const MIN_FEED_GAP = 38;
-type Fuel = { dry: Log; parts: Section[]; share: number };
+// Spent charcoal keeps three quarters of its radius. A ring is redrawn once it has lost STEP metres.
+const KEEP = 0.5625;
+const STEP = 0.002;
+// Weight: dry wood at 500 kg/m³; the char left by spent stock weighs 30% of it.
+const WEIGHT = 500 * 9.81 * Math.PI;
+const CHAR = 0.3;
+// Effective bending strength in pascals of sound wood and of fissured charcoal. The sound
+// core shrinks and checks as it burns, so its share falls with the cube of the stock left.
+const SOUND = 134e3;
+const BRITTLE = 300;
+// The bed under a piece lying on it takes most of the weight between its two highest points.
+const BED = 0.35;
+// Neither fragment may be shorter than this, nor than this many of its radii.
+const CHUNK = 0.07;
+const CHUNK_RADII = 2.5;
+const SAMPLES = 24;
+// A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
+const SETTLE = 15;
+type Fuel = { dry: Log; parts: Section[]; share: number; settled: number };
 
 function radius(l: Log, i: number): number {
   return l.girth[i] * (l.ra + (l.rb - l.ra) * i / 3);
@@ -67,7 +85,7 @@ export class Wood {
     for (const l of this.logs.values()) used.add(l.parts[0].owner);
     while (used.has(first)) first += 3;
     const parts = [0, 1, 2].map(i => new Section(dry, first + i, i, stock, kelvin));
-    const fuel = { dry, parts, share };
+    const fuel = { dry, parts, share, settled: 0 };
     this.logs.set(dry.grain, fuel);
     return fuel;
   }
@@ -178,12 +196,70 @@ export class Wood {
     this.logs.delete(parent.dry.grain);
   }
 
+  /** The settled piece most overloaded by its own weight and what rests on it, and where it snaps. Loads pass down the pile. */
+  private weakest(scene: Scene, seconds: number): { index: number; ratio: number; cut: number } | undefined {
+    const pile = scene.bearing();
+    const index = new Map(pile.map((p, i) => [p.log.grain, i]));
+    const loads: { h: number; f: number }[][] = pile.map(() => []);
+    let weakest: { index: number; ratio: number; cut: number } | undefined;
+    for (let i = pile.length - 1; i >= 0; i--) {
+      const { log, start, end, cos, holds } = pile[i];
+      if (holds.length < 2 || holds[1].h - holds[0].h < 0.01) continue;
+      const fuel = this.logs.get(log.grain)!;
+      const fill = fuel.parts.map(s => s.left / s.initial);
+      // Stock is known per third, girth per ring at each third of the length.
+      const lerp = (t: number, last: number, f: (j: number) => number) => {
+        const j = Math.min(Math.floor(t), last - 1);
+        return f(j) + (t - j) * (f(j + 1) - f(j));
+      };
+      const sound = (u: number) => lerp(Math.min(2, Math.max(0, 3 * u - 0.5)), 2, j => fill[j]);
+      const r = (u: number) => lerp(3 * u, 3, j => radius(fuel.dry, j));
+      const forces = loads[i];
+      const length = end - start;
+      for (let k = 0; k < SAMPLES; k++) {
+        const u = (k + 0.5) / SAMPLES;
+        forces.push({ h: (start + u * length) * cos, f: WEIGHT * r(u) ** 2 * (CHAR + (1 - CHAR) * sound(u)) * length / SAMPLES });
+      }
+      const [a, b] = holds;
+      const total = forces.reduce((sum, x) => sum + x.f, 0);
+      const moment = forces.reduce((sum, x) => sum + x.f * x.h, 0);
+      // A bearing cannot pull: a load outside both rests on one.
+      const right = Math.min(total, Math.max(0, (moment - total * a.h) / (b.h - a.h))), left = total - right;
+      for (const [hold, f] of [[a, left], [b, right]] as const) {
+        const j = hold.base === undefined ? undefined : index.get(hold.base);
+        if (j !== undefined && j < i) loads[j].push({ h: hold.at! * pile[j].cos, f });
+      }
+      if (seconds < fuel.settled) continue;
+      forces.push({ h: a.h, f: -left }, { h: b.h, f: -right });
+      const bed = a.base === undefined && b.base === undefined ? BED : 1;
+      const min = Math.max(CHUNK, CHUNK_RADII * Math.max(...fuel.dry.girth.map((_, j) => radius(fuel.dry, j))));
+      const edge = Math.ceil(SAMPLES * min / length);
+      let best = { ratio: 0, cut: 0 };
+      for (let k = edge; k <= SAMPLES - edge; k++) {
+        const u = k / SAMPLES;
+        const h = (start + u * length) * cos;
+        // On a single bearing each arm bends under the loads between the cut and its own free end.
+        const fromRight = left === 0 && h >= b.h || right === 0 && h > a.h;
+        let m = 0;
+        for (const x of forces) if (fromRight ? x.h > h : x.h < h) m += x.f * (h - x.h);
+        const f = sound(u);
+        const strength = Math.PI * r(u) ** 3 / 4 * (SOUND * f ** 3 + BRITTLE);
+        const ratio = bed * Math.abs(m) / strength;
+        if (ratio > best.ratio) best = { ratio, cut: u };
+      }
+      // Going down the pile, ties go to the lower piece.
+      if (best.ratio > 1 && best.ratio >= (weakest?.ratio ?? 0)) weakest = { index: i, ...best };
+    }
+    return weakest;
+  }
+
   /** Once a simulated second, between gestures. Let each change settle before the next. `spent` hears of a piece burned out, before it goes. */
   tend(scene: Scene, seconds: number, spent?: (grain: number) => void): Scene {
     let live = 0;
+    let worn: { index: number; loss: number } | undefined;
     for (const [i, log] of scene.logs.entries()) {
       const fuel = this.logs.get(log.grain)!;
-      const { dry, parts } = fuel;
+      const { parts } = fuel;
       const left = parts.reduce((sum, s) => sum + s.left, 0);
       const capacity = parts.reduce((sum, s) => sum + s.capacity, 0);
       if (left < 0.04 * capacity) {
@@ -193,29 +269,30 @@ export class Wood {
         return scene.remove(log.grain);
       }
       live += fuel.share * Math.min(1, left / (0.25 * capacity));
-      const [a, b, c] = parts.map(s => s.left / s.initial);
-      const fill = [a, (a + b) / 2, (b + c) / 2, c];
-      const crust = 0.18 + 0.82 * smooth((left / capacity - 0.04) / 0.025);
-      const girth = log.girth.map((g, j) => Math.min(g, dry.girth[j] * crust * Math.sqrt(0.1 + 0.9 * fill[j]))) as Log['girth'];
-      // Refit only when a ring has lost at least 3.5 mm.
-      if (!girth.some((g, j) => (log.girth[j] - g) * (log.ra + (log.rb - log.ra) * j / 3) >= 0.0035)) continue;
-      // Bending stiffness varies with the fourth power of the sound radius.
-      // Bias the break toward the weaker ring, clear of either bevel.
-      const stiffness = (j: number) => (fill[j] * radius(dry, j) ** 2) ** 2;
-      const first = stiffness(1), last = stiffness(2);
-      const length = Math.hypot(log.b[0] - log.a[0], log.b[1] - log.a[1], log.b[2] - log.a[2]);
-      const edge = 0.095 / length;
-      const cut = edge <= 0.5 && fill[first < last ? 1 : 2] < 0.22
-        ? Math.max(edge, Math.min(1 - edge, (1 + first / (first + last)) / 3)) : 0;
-      const next = scene.erode({ ...log, girth }, cut);
+      const loss = Math.max(...this.girth(log, fuel).map((g, j) => (log.girth[j] - g) * (log.ra + (log.rb - log.ra) * j / 3)));
+      if (loss >= STEP && loss > (worn?.loss ?? 0)) worn = { index: i, loss };
+    }
+    // The worst overload snaps first. Otherwise redraw the most worn piece.
+    const weakest = this.weakest(scene, seconds);
+    const i = weakest?.index ?? worn?.index;
+    if (i !== undefined) {
+      const log = scene.logs[i], fuel = this.logs.get(log.grain)!, cut = weakest?.cut ?? 0;
+      const next = scene.erode({ ...log, girth: this.girth(log, fuel) }, cut);
       if (next.logs.length > scene.logs.length) {
         const [l, r] = next.logs.slice(i, i + 2);
         this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
+        this.logs.get(l.grain)!.settled = this.logs.get(r.grain)!.settled = seconds + SETTLE;
       }
       return next;
     }
     if (seconds < this.nextFeed || this.wanted - live < 0.65) return scene;
     return this.feed(scene, seconds);
+  }
+
+  private girth(log: Log, { dry, parts }: Fuel): Log['girth'] {
+    const [a, b, c] = parts.map(s => s.left / s.initial);
+    const fill = [a, (a + b) / 2, (b + c) / 2, c];
+    return log.girth.map((g, j) => Math.min(g, dry.girth[j] * Math.sqrt(KEEP + (1 - KEEP) * fill[j]))) as Log['girth'];
   }
 
   private feed(scene: Scene, seconds: number): Scene {

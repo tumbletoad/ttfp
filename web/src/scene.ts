@@ -163,11 +163,14 @@ function shape(log: Log, key: number) {
   const start = -length * moment / (3 * mass), end = start + length;
   const cx = log.a[0] - start * dx * cos, cz = log.a[2] - start * dz * cos;
   const bases: number[] = [];
+  const holds: Hold[] = [];
   return { log, rim, radii, start, end, length, dx, dz, cx, cz, cy: log.a[1] - start * sin, sin, cos, c, s, cut,
-    width: Math.max(...radii), bases, precarious: false };
+    width: Math.max(...radii), bases, holds, precarious: false };
 }
 
 type Piece = ReturnType<typeof shape>;
+/** A bearing: its horizontal arm from the centroid, and the base and the place on its axis, if not the bed. */
+type Hold = { h: number; base?: number; at?: number };
 /** A thrown piece: picture metres per second, and how fast its pitch turns. */
 type Flight = { vx: number; vy: number; spin: number };
 /** `speed`: of the last step, m/s. `quiet`: the impact that began it already threw its sparks. */
@@ -281,13 +284,13 @@ function contact(base: Piece, p: Piece, cut = false,
       const s = (a.s * u + b.s * v + c.s * w) / area;
       const t = (a.t * u + b.t * v + c.t * w) / area;
       const firm = x * x + z * z < 1.2 && Math.min(s - base.start, base.end - s, t - p.start, p.end - t) > 0.023;
-      return { y, h: (a.h * u + b.h * v + c.h * w) / area, w: (a.w * u + b.w * v + c.w * w) / area, firm };
+      return { y, h: (a.h * u + b.h * v + c.h * w) / area, w: (a.w * u + b.w * v + c.w * w) / area, firm, s };
     }
     if (cross(b, q) >= 0 && cross(q, a) >= 0) c = q;
     else if (cross(c, q) >= 0 && cross(q, b) >= 0) a = q;
     else b = q;
   }
-  return { y: Infinity, h: 0, w: 0, firm: false };
+  return { y: Infinity, h: 0, w: 0, firm: false, s: 0 };
 }
 
 /** Half the width of the bed at `spread`, in a frame `width` meters wide. */
@@ -745,7 +748,12 @@ export class Scene {
     return this;
   }
 
-  /** Lose material in place. A weak span can snap under its load or its own weight. */
+  /** Each piece at rest with its bearings, bottom first, for the wood's statics. */
+  bearing(): readonly Readonly<Pick<Piece, 'log' | 'start' | 'end' | 'cos' | 'holds'>>[] {
+    return this.pile;
+  }
+
+  /** Lose material in place. A snap at `cut` is the wood's decision. */
   erode(log: Log, cut: number): Scene {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
@@ -757,8 +765,7 @@ export class Scene {
       b: trim(log.b, -0.16 * (p.radii[3] - log.rb * log.girth[3])) };
     const changed = new Set([log.grain]);
     let pieces = [log];
-    if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24 &&
-        p.bases.length && (p.bases.length > 1 || this.pile.some(q => q.bases.includes(log.grain)))) {
+    if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24) {
       pieces = [half(log, false, next.nextGrain++, cut), half(log, true, next.nextGrain++, cut)];
       const [x, y, z] = pieces[1].a;
       next.knocks.push({ x, y: y + pieces[1].ra - SLANT * z, sparks: BREAK_SPARKS });
@@ -814,7 +821,7 @@ export class Scene {
           if (!held) return q;
         }
         // Ash gives under the hand. It cannot lift a piece already resting evenly on it.
-        if (direct && cz === p.cz && !q.bases.length && q.sin === p.sin && q.cy > p.cy) return { ...p, bases: [] };
+        if (direct && cz === p.cz && !q.bases.length && q.sin === p.sin && q.cy > p.cy) return { ...p, bases: [], holds: q.holds };
         if (q.cy > p.cy + (direct ? BALANCE : 0.0001) || this.blocked(q, index)) continue;
         if ([0.25, 0.5, 0.75].every(f => {
           const mid = between(p, q, f);
@@ -843,6 +850,7 @@ export class Scene {
           continue;
         }
         rest.bases = p.bases;
+        rest.holds = p.holds;
       }
       distance = Math.max(distance, this.move(i, shape(this.logs[i], this.keys[2][0]), rest));
       changed.add(p.log.grain);
@@ -999,13 +1007,13 @@ export class Scene {
     let lo = -0.75, hi = 0.75;
     for (let i = 0; i < (settle ? 13 : 6); i++) {
       let height = -Infinity;
-      const left: { h: number; w: number; y: number; base?: number } = { h: 0, w: 0, y: -Infinity };
+      const left: { h: number; w: number; y: number; base?: number; at?: number } = { h: 0, w: 0, y: -Infinity };
       const right = { ...left };
-      const bear = (h: number, w: number, y: number, seat: number, base?: number) => {
+      const bear = (h: number, w: number, y: number, seat: number, base?: number, at?: number) => {
         height = Math.max(height, y);
         if (!settle && h > start * 0.28 && h < end * 0.28) return;
         const side = h < 0 ? left : right;
-        if (seat >= side.y && seat !== -Infinity) { side.h = h; side.w = w; side.y = seat; side.base = base; }
+        if (seat >= side.y && seat !== -Infinity) { side.h = h; side.w = w; side.y = seat; side.base = base; side.at = at; }
       };
       // Test the top of the pile first, preserving the first support on ties.
       const bottom = near.length ? extreme(p, -0, -1, -0, settle) : undefined;
@@ -1020,7 +1028,7 @@ export class Scene {
         const hit = contact(q, p, settle, peak, bottom);
         if (hit) {
           const firm = settle || hit.firm;
-          bear(hit.h, hit.w, hit.y, firm ? hit.y : -Infinity, q.log.grain);
+          bear(hit.h, hit.w, hit.y, firm ? hit.y : -Infinity, q.log.grain, hit.s);
         }
       }
       // Even with the seat allowance a ground probe reaches at most the bed surface.
@@ -1041,6 +1049,7 @@ export class Scene {
         if (!settle && Math.abs(offset - center * width) > width * 0.28) return;
         if (left.base !== undefined) p.bases.push(left.base);
         if (right.base !== undefined) p.bases.push(right.base);
+        p.holds = [left, right].filter(e => e.y > -Infinity);
         // A short lever invites tipping, a sideways offset invites rolling.
         p.precarious = p.bases.length === 2 &&
           (Math.abs(offset - center * width) > width * 0.4 || Math.min(-left.h, right.h) < width * 0.35);
