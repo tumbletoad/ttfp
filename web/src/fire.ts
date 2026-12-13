@@ -16,6 +16,7 @@ const KNEE_SHARE = 0.7;
 const KNEE = 1.5;
 const CAUGHT = 4;
 const KINDLED = 8;
+const SPENT_FADE = 10;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
 const SPARK_SLOTS = 256;
@@ -139,6 +140,13 @@ export class Fire {
     this.scene = scene.width === width && scene.height === height && scene.spread === spread
       ? scene : scene.fit(width, height, spread);
     this.changed = true;
+  }
+
+  /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
+  fade(grain: number, seconds: number): void {
+    const log = this.poses.shown?.grain === grain ? this.poses.shown : this.poses.logs.find(l => l.grain === grain);
+    const left = this.wood.remnant(grain);
+    if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds);
   }
 
   preview(encoder: GPUCommandEncoder, log: Log): void {
@@ -302,7 +310,7 @@ export class Fire {
   private stepOnce(params: Params, aim: number): void {
     let moving = this.scene.advance(DT) || this.changed;
     if (!moving && !this.holding && this.steps && this.steps % 60 === 0) {
-      const next = this.wood.tend(this.scene, this.steps * DT);
+      const next = this.wood.tend(this.scene, this.steps * DT, grain => this.fade(grain, SPENT_FADE));
       moving = next !== this.scene;
       this.scene = next;
     }

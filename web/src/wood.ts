@@ -76,6 +76,14 @@ export class Wood {
     return (this.logs.get(grain)!.parts[0].owner - 1) / 3;
   }
 
+  /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. */
+  remnant(grain: number): { slot: number; state: Float32Array } | undefined {
+    const fuel = this.logs.get(grain);
+    if (!fuel) return;
+    const at = 4 * fuel.parts[0].owner;
+    return { slot: this.slot(grain), state: this.data.slice(at, at + 12) };
+  }
+
   /** A cancelled addition can reuse the same grain before another step runs. */
   release(scene: Scene): void {
     if (this.preview === undefined) return;
@@ -170,8 +178,8 @@ export class Wood {
     this.logs.delete(parent.dry.grain);
   }
 
-  /** Once a simulated second, between gestures. Let each change settle before the next. */
-  tend(scene: Scene, seconds: number): Scene {
+  /** Once a simulated second, between gestures. Let each change settle before the next. `spent` hears of a piece burned out, before it goes. */
+  tend(scene: Scene, seconds: number, spent?: (grain: number) => void): Scene {
     let live = 0;
     for (const [i, log] of scene.logs.entries()) {
       const fuel = this.logs.get(log.grain)!;
@@ -179,6 +187,7 @@ export class Wood {
       const left = parts.reduce((sum, s) => sum + s.left, 0);
       const capacity = parts.reduce((sum, s) => sum + s.capacity, 0);
       if (left < 0.04 * capacity) {
+        spent?.(log.grain);
         this.coals += left;
         this.logs.delete(log.grain);
         return scene.remove(log.grain);

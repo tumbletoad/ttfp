@@ -40,6 +40,15 @@ function project(box: Box, scene: Scene, ax: number, ay: number, az: number, bx:
   box.bottom = height - (Math.min(a, b) - ry) / pitch;
 }
 
+/** The canvas pixels a piece can cover, clipped to the canvas: left, top, width and height. */
+export function footprint(scene: Scene, l: Log): [number, number, number, number] | undefined {
+  const box = new Box();
+  project(box, scene, ...l.a, ...l.b, bound(l));
+  const left = Math.max(0, Math.floor(box.left)), top = Math.max(0, Math.floor(box.top));
+  const right = Math.min(scene.width, Math.ceil(box.right)), bottom = Math.min(scene.height, Math.ceil(box.bottom));
+  return right > left && bottom > top ? [left, top, right - left, bottom - top] : undefined;
+}
+
 type Timer = (name: string) => GPUComputePassTimestampWrites | undefined;
 
 /** Fit the log sections and resolve the four hearth samples at each pixel. */
