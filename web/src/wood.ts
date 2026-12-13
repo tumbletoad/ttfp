@@ -11,7 +11,7 @@ const STOCK = 0.001 * gasPerMeter(0.6) * 2400 / (AREA * 0.045 / 2);
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
 const MIN_FEED_GAP = 38;
-// The tender takes a few steps to choose its spot rather than stall one frame.
+// Spread the trial drops over several steps to keep a collapsing pile from stalling a frame.
 const DROPS = 4;
 // Spent charcoal keeps three quarters of its radius. A ring is redrawn once it has lost STEP metres.
 const KEEP = 0.5625;
@@ -259,6 +259,12 @@ export class Wood {
   /** Once a simulated second, between gestures. Let each change settle before the next. `spent` hears of a piece burned out, before it goes. */
   tend(scene: Scene, seconds: number, spent?: (grain: number) => void): Scene {
     if (this.pending) return scene;
+    this.pending = { scene, work: this.tending(scene, seconds, spent) };
+    return this.proceed(scene, false);
+  }
+
+  // Keep burning the old pile while its replacement settles. Commit only the stock left then.
+  private *tending(scene: Scene, seconds: number, spent?: (grain: number) => void): Generator<void, Scene> {
     let live = 0;
     let worn: { index: number; loss: number } | undefined;
     for (const [i, log] of scene.logs.entries()) {
@@ -267,10 +273,11 @@ export class Wood {
       const left = parts.reduce((sum, s) => sum + s.left, 0);
       const capacity = parts.reduce((sum, s) => sum + s.capacity, 0);
       if (left < 0.04 * capacity) {
+        const next = yield* scene.removing(log.grain);
         spent?.(log.grain);
-        this.coals += left;
+        this.coals += parts.reduce((sum, s) => sum + s.left, 0);
         this.logs.delete(log.grain);
-        return scene.remove(log.grain);
+        return next;
       }
       live += fuel.share * Math.min(1, left / (0.25 * capacity));
       const loss = Math.max(...this.girth(log, fuel).map((g, j) => (log.girth[j] - g) * (log.ra + (log.rb - log.ra) * j / 3)));
@@ -281,7 +288,7 @@ export class Wood {
     const i = weakest?.index ?? worn?.index;
     if (i !== undefined) {
       const log = scene.logs[i], fuel = this.logs.get(log.grain)!, cut = weakest?.cut ?? 0;
-      const next = scene.erode({ ...log, girth: this.girth(log, fuel) }, cut);
+      const next = yield* scene.erode({ ...log, girth: this.girth(log, fuel) }, cut);
       if (next.logs.length > scene.logs.length) {
         const [l, r] = next.logs.slice(i, i + 2);
         this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
@@ -290,11 +297,10 @@ export class Wood {
       return next;
     }
     if (seconds < this.nextFeed || this.wanted - live < 0.65) return scene;
-    this.pending = { scene, work: this.feed(scene, seconds) };
-    return this.proceed(scene, false);
+    return yield* this.feed(scene, seconds);
   }
 
-  /** Each step, a few more trials of the pending feed. A pile that changed, moved or is held calls it off. */
+  /** Each step, a few more trials of the pending change. A pile that changed, moved or is held calls it off. */
   proceed(scene: Scene, touched: boolean): Scene {
     if (!this.pending) return scene;
     const next = touched || this.pending.scene !== scene ? scene : search(this.pending.work, DROPS);

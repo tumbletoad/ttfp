@@ -7,7 +7,7 @@ import { Rng, seedOf } from '../src/rng';
 import { FIRST_FRESH, grip, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
-/** A tend, then the steps of the second after it: the tender takes a few steps to place a piece. */
+/** Let the tender finish within the second, as a quiet fire does. */
 function tended(wood: Wood, scene: Scene, seconds: number): Scene {
   let next = wood.tend(scene, seconds);
   for (let i = 1; i < 60 && next === scene; i++) next = wood.proceed(scene, false);
@@ -281,7 +281,7 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
   assert.fail('no span broke');
 });
 
-test('removing a fragment preserves the fractional target and delays refilling a lone stub', () => {
+function loadedSpan() {
   const rng = new Rng(seedOf(53));
   const wood = new Wood(new Life(rng).patches);
   const scene = new Scene(rng.next(), 1440, 900, 0.9);
@@ -291,7 +291,13 @@ test('removing a fragment preserves the fractional target and delays refilling a
   for (const l of scene.logs) if (l.grain !== -2) span = span.remove(l.grain);
   wood.layout(span, true);
   for (let i = 0; i <= 1200; i++) wood.step(i * DT, scene.bedHalf, 4, 0);
-  const broken = wood.tend(scene, 20);
+  wood.layout(scene);
+  return { wood, scene };
+}
+
+test('removing a fragment preserves the fractional target and delays refilling a lone stub', () => {
+  const { wood, scene } = loadedSpan();
+  const broken = tended(wood, scene, 20);
   const children = broken.logs.filter(l => l.source === -2);
   assert.equal(children.length, 2);
   wood.layout(broken);
@@ -414,7 +420,7 @@ test('spent wood keeps three quarters of its girth and is redrawn in small steps
   const ring = (l: { girth: number[]; ra: number; rb: number }, j: number) => l.girth[j] * (l.ra + (l.rb - l.ra) * j / 3);
   for (let t = 0; t < 3000 && now.logs.length; t++) {
     for (let i = 0; i < 6; i++) wood.step(t + i * DT, now.bedHalf, 4, 0);
-    const next = wood.tend(now, t);
+    const next = tended(wood, now, t);
     if (next === now) continue;
     for (const l of next.logs) {
       const old = now.logs.find(o => o.grain === l.grain);
@@ -467,4 +473,20 @@ test('a hold or a resize interrupts the tender before it commits a log or its fu
     assert.ok(fed.logs.some(l => l.grain === grain));
     assert.ok(wood.remnant(grain));
   }
+});
+
+test('a touch interrupts a snap without spending its fuel or allocating its children', () => {
+  const { wood, scene } = loadedSpan();
+  assert.equal(wood.tend(scene, 20), scene);
+  assert.ok(wood.step(20, scene.bedHalf, 4, 0) > 0);
+  assert.equal(wood.proceed(scene, true), scene);
+  for (let i = 0; i < 60; i++) assert.equal(wood.proceed(scene, false), scene);
+  assert.ok(wood.remnant(-2));
+  const later = tended(wood, scene, 21);
+  const twin = loadedSpan();
+  const pieces = (s: Scene) => s.logs.filter(l => l.source === -2).map(l => l.grain);
+  assert.equal(pieces(later).length, 2);
+  assert.deepEqual(pieces(later), pieces(tended(twin.wood, twin.scene, 20)));
+  assert.equal(wood.remnant(-2), undefined);
+  assert.ok(pieces(later).every(g => wood.remnant(g)));
 });

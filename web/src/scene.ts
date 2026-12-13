@@ -415,6 +415,10 @@ export class Scene {
 
   /** Keep the original scene through a gesture. Discarding the proposal cancels it. */
   remove(grain: number, by?: 'hand'): Scene {
+    return search(this.removing(grain, by))!;
+  }
+
+  *removing(grain: number, by?: 'hand'): Generator<void, Scene> {
     const next = this.fit(this.width, this.height);
     const index = next.pile.findIndex(p => p.log.grain === grain);
     if (index >= 0) {
@@ -423,7 +427,7 @@ export class Scene {
       next.cleared ||= by === 'hand' && next.emptied;
       next.logs.splice(index, 1);
       next.falling.delete(grain);
-      next.settle(index, new Set([grain]));
+      yield* next.settle(index, new Set([grain]));
     }
     return next;
   }
@@ -520,7 +524,7 @@ export class Scene {
         next.logs[i] = p.log = pose(p);
         next.pile[i] = p;
         next.falling.delete(held.grain);
-        next.settle(i + 1, new Set([held.grain]), true);
+        search(next.settle(i + 1, new Set([held.grain]), true));
         return this.press(next, p, aim, held);
       }
     }
@@ -602,7 +606,7 @@ export class Scene {
         if (target && Math.max(target.log.a[2], target.log.b[2]) <= 0.1901) {
           const next = this.fit(this.width, this.height);
           const distance = next.move(index, from, target);
-          next.settle(index + 1, new Set([held.grain, ...next.falling.keys()]), false, distance);
+          search(next.settle(index + 1, new Set([held.grain, ...next.falling.keys()]), false, distance));
           return next;
         }
       }
@@ -740,7 +744,7 @@ export class Scene {
       this.drop({ ...from, bases: [] }, this.pile.slice(0, i), 'stop')!;
     this.move(i, from, rest);
     this.falling.set(from.log.grain, { ...this.falling.get(from.log.grain)!, quiet: true });
-    this.settle(i + 1, new Set([from.log.grain]));
+    search(this.settle(i + 1, new Set([from.log.grain])));
   }
 
   nudge(grain: number, u: number, distance: number): Scene {
@@ -755,7 +759,7 @@ export class Scene {
       if (!rest || rest.cy > p.cy + 0.01 || this.blocked(rest, i)) continue;
       const next = this.fit(this.width, this.height);
       next.move(i, shape(this.logs[i], this.keys[2][0]), rest);
-      next.settle(i + 1, new Set([grain]));
+      search(next.settle(i + 1, new Set([grain])));
       return next;
     }
     return this;
@@ -767,7 +771,7 @@ export class Scene {
   }
 
   /** Lose material in place. A snap at `cut` is the wood's decision. */
-  erode(log: Log, cut: number): Scene {
+  *erode(log: Log, cut: number): Generator<void, Scene> {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
     if (!p || this.falling.size) return this;
@@ -787,7 +791,7 @@ export class Scene {
     }
     next.logs.splice(index, 1, ...pieces);
     next.pile.splice(index, 1, ...pieces.map(l => shape(l, this.keys[2][0])));
-    next.settle(index, changed);
+    yield* next.settle(index, changed);
     return next;
   }
 
@@ -850,11 +854,11 @@ export class Scene {
     }
   }
 
-  private settle(start: number, changed: Set<number>, straight = false, distance = 0): void {
+  private *settle(start: number, changed: Set<number>, straight = false, distance = 0): Generator<void, void> {
     for (let i = start; i < this.pile.length; i++) {
       const p = this.pile[i];
       if (!changed.has(p.log.grain) && !p.bases.some(g => changed.has(g))) continue;
-      const rest = straight ? this.drop({ ...p, bases: [] }, this.pile.slice(0, i), 'stop') : search(this.rest(p, i));
+      const rest = straight ? this.drop({ ...p, bases: [] }, this.pile.slice(0, i), 'stop') : yield* this.rest(p, i);
       if (!rest) continue;
       if (straight) {
         const prior = this.now(p);
