@@ -181,7 +181,9 @@ export class Volume {
     const bed = { 0: poses.scene, 1: t, 8: this.heights };
     const base = { ...bed, 2: this.source, 3: this.halo, 9: poses.transforms };
     k.bind(k.pipes.columns, bed, Math.ceil(t.width * t.depthOrArrayLayers / 64))(pass);
-    k.bind(k.pipes.voxelize, { ...base, 4: this.heat }, t.width / 8, t.height / 8, t.depthOrArrayLayers)(pass);
+    // Use the move's indirect dispatch at layout, so the first grab doesn't pay its setup cost.
+    k.device.queue.writeBuffer(this.dispatch, 0, new Uint32Array([t.width / 8, t.height / 8, t.depthOrArrayLayers]));
+    k.bind(k.pipes.voxelize, { ...base, 4: this.heat }, this.dispatch)(pass);
     this.mark = k.bind(k.pipes.affected, { 1: t, 3: this.halo, 5: this.tiles, 6: this.dispatch, 7: poses.sweep }, Math.ceil(this.halo.size / 256));
     this.refresh = this.gas.map(gas => k.bind(k.pipes.refresh, { ...base, 4: gas, 5: this.tiles }, this.dispatch));
   }
