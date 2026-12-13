@@ -3,7 +3,7 @@ import { DEPTH_CELLS, DT, Grid, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm } from './rng';
-import { type Log, MARGIN, Scene } from './scene';
+import { type Knock, type Log, MARGIN, Scene } from './scene';
 import { Wood } from './wood';
 import { Poses } from './poses';
 import { cpu } from './profile';
@@ -26,6 +26,9 @@ const WANDER_LIFE = 60;
 const GUST_STILL = 0.4;
 const GUST_STRENGTH_LIFE = 10;
 const SPARK_FLOATS = 16 + SPARK_SLOTS * 48;
+/** The spark header's slots for bursts: x, y and a count each, from float 4. */
+const KNOCK_SLOTS = 4;
+const TAP_SPARKS = 6;
 
 /** How far the flames have caught across the bed `age` seconds into the opening. */
 function caught(age: number): number {
@@ -88,6 +91,8 @@ export class Fire {
   steps = 0;
   private pending = 0;
   private stroke?: { x: number; y: number; toX: number; toY: number };
+  /** Bursts the wood threw since the last step. */
+  private knocks: Knock[] = [];
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
 
   constructor(
@@ -133,6 +138,7 @@ export class Fire {
 
   /** Accept the last proposal before the next fixed step. */
   tend(scene: Scene, holding = false): void {
+    this.knocks.push(...scene.knocks.splice(0));
     if (this.holding && !holding) this.wood.release(scene);
     this.holding = holding;
     const { width, height, spread } = this.scene;
@@ -212,7 +218,18 @@ export class Fire {
   }
 
   tap(x: number, y: number): void {
-    this.k.device.queue.writeBuffer(this.sparkBuffer, 4, new Float32Array([x, y]));
+    this.knocks.push({ x, y, sparks: TAP_SPARKS });
+  }
+
+  /** Hand the step's largest bursts to the sparks, which clear each slot they take. */
+  private throwKnocks(): void {
+    this.knocks.push(...this.scene.knocks.splice(0));
+    if (!this.knocks.length) return;
+    const slots = new Float32Array(3 * KNOCK_SLOTS);
+    this.knocks.sort((a, b) => b.sparks - a.sparks).slice(0, KNOCK_SLOTS)
+      .forEach((k, i) => slots.set([k.x, k.y, k.sparks], 3 * i));
+    this.knocks = [];
+    this.k.device.queue.writeBuffer(this.sparkBuffer, 16, slots);
   }
 
   /** One swept segment in picture meters per solver step, regardless of mouse polling rate. */
@@ -324,6 +341,7 @@ export class Fire {
       if (this.poses.bounds[0]) this.volume.move(encoder);
       this.renderer.move(encoder, this.scene, this.poses);
     }
+    this.throwKnocks();
     this.volume.step(encoder, this.passes);
     this.renderer.project(encoder, this.passes, this.reach(), this.volume, true);
     this.volume.sparks(encoder, this.passes);

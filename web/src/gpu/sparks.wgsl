@@ -1,4 +1,4 @@
-// Sparks, as src/fire/sparks.rs: glowing bits of char the wood and the embers throw.
+// Glowing bits of char thrown by the wood and the embers.
 // The gas carries each by its drag, its weight pulls it down, it burns and cools, and
 // it goes out. One workgroup holds every slot, one spark per invocation. `X` holds the
 // sparks, `F` the front view they fly through.
@@ -9,7 +9,14 @@ const MOST: u32 = 256u;
 const SLOT: u32 = 48u;
 const HEAD: u32 = 16u;
 const MARKS: u32 = 7u;
-const RATE: f32 = 126.5625;
+/** Lone sparks, and groups of sparks from one spot, per second at full sparks and unit flow. */
+const SINGLES: f32 = 18.0;
+const GROUPS: f32 = 18.0;
+/** A group holds two sparks and on average this many more. Each waiting one leaves at a step with this chance. */
+const GROUP_EXTRA: f32 = 2.5;
+const GROUP_RELEASE: f32 = 0.3;
+const GROUP_SPREAD: f32 = 0.015;
+const KNOCK_SPREAD: f32 = 0.01;
 const POP_RATE: f32 = 0.0675;
 const POP_SPARKS: vec2f = vec2f(4.0, 12.0);
 const THROW: vec2f = vec2f(0.5, 2.0);
@@ -41,6 +48,14 @@ const PARTS: u32 = 2u;
 /** How hard the air pushes a tumbling flake sideways, per second, for each m/s of its speed. */
 const FLUTTER: f32 = 9.0;
 const TAU_S: f32 = 6.2831853;
+
+// The header: the generator; the sparks a group still holds, and where; then x, y and
+// a count for each burst the wood threw, which fire.ts writes and this pass clears.
+const GROUP_AT: u32 = 1u;
+const KNOCK_AT: u32 = 4u;
+const KNOCKS: u32 = 4u;
+/** A pop and the knocks. */
+const THROWS: u32 = KNOCKS + 1u;
 
 // Totals and running sums written by `totals` in fire.wgsl.
 const FLOW_AT: u32 = 0u;
@@ -238,10 +253,12 @@ fn poisson(r: ptr<function, u32>, mean: f32) -> u32 {
   return count;
 }
 
-var<workgroup> born: u32;
-var<workgroup> popped: u32;
+var<workgroup> singles: u32;
+var<workgroup> grouped: u32;
+var<workgroup> group_at: vec2f;
+var<workgroup> ends: array<u32, THROWS>;
+var<workgroup> spots: array<vec2f, THROWS>;
 var<workgroup> base: u32;
-var<workgroup> pop_at: vec2f;
 var<workgroup> free_scan: array<u32, MOST>;
 
 @compute @workgroup_size(256)
@@ -251,22 +268,46 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     var r = bitcast<u32>(X[0]);
     let amount = clamp(S.sparks, 0.0, 1.0);
     let flow = F[G.scalars + FLOW_AT];
-    born = 0u;
-    popped = 0u;
-    if (amount > 0.0 && flow > 0.0 && F[G.scalars + TOTAL_SHARE_AT] > 0.0) {
-      born = poisson(&r, RATE * amount * amount * flow * DT);
+    let lit = amount > 0.0 && flow > 0.0 && F[G.scalars + TOTAL_SHARE_AT] > 0.0;
+    singles = 0u;
+    grouped = 0u;
+    group_at = vec2f(X[GROUP_AT + 1u], X[GROUP_AT + 2u]);
+    var held = select(0u, u32(X[GROUP_AT]), lit);
+    var count = 0u;
+    if (lit) {
+      let rate = amount * amount * flow * DT;
+      singles = poisson(&r, SINGLES * rate);
+      // Most sparks leave in small groups from one spot, a few at a time over a moment.
+      // A new group takes over the last one's few stragglers.
+      if (uniform01(&r) < GROUPS * rate) {
+        held += 1u + poisson(&r, GROUP_EXTRA);
+        group_at = pick(&r, uniform01(&r) < FROM_EMBERS && F[G.scalars + TOTAL_EMBERS_AT] > 0.0);
+        grouped = 1u;
+      }
+      let waiting = held;
+      for (var i = 0u; i < waiting; i++) {
+        if (uniform01(&r) < GROUP_RELEASE) { grouped++; held--; }
+      }
       if (uniform01(&r) < POP_RATE * amount * flow * DT) {
-        pop_at = pick(&r, false);
-        popped = u32(uniform_in(&r, POP_SPARKS.x, POP_SPARKS.y + 1.0));
+        spots[0] = pick(&r, false);
+        count = u32(uniform_in(&r, POP_SPARKS.x, POP_SPARKS.y + 1.0));
       }
     }
-    if (X[2] > 0.0) {
-      let tap = vec2f(X[1], X[2]);
-      if (amount > 0.0 && gas_at(tap + vec2f(0.0, 0.04)).x > 80.0) {
-        pop_at = tap;
-        popped = 3u;
+    X[GROUP_AT] = f32(held);
+    X[GROUP_AT + 1u] = group_at.x;
+    X[GROUP_AT + 2u] = group_at.y;
+    ends[0] = count;
+    for (var k = 0u; k < KNOCKS; k++) {
+      let at = KNOCK_AT + 3u * k;
+      let spot = vec2f(X[at], X[at + 1u]);
+      // The wood can shelter either the strike or the air just above it.
+      if (X[at + 2u] > 0.0 && amount > 0.0 &&
+          (gas_at(spot).x > 80.0 || gas_at(spot + vec2f(0.0, 0.04)).x > 80.0)) {
+        count += u32(X[at + 2u]);
+        spots[k + 1u] = spot;
       }
-      X[2] = 0.0;
+      ends[k + 1u] = count;
+      X[at + 2u] = 0.0;
     }
     base = pcg(&r);
     X[0] = bitcast<f32>(r);
@@ -282,16 +323,22 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     workgroupBarrier();
   }
   let n = free_scan[s] - select(0u, 1u, free);
-  let wanted = workgroupUniformLoad(&born);
-  let pops = workgroupUniformLoad(&popped);
-  if (free && n < wanted + pops) {
+  let lone = workgroupUniformLoad(&singles);
+  let group = lone + workgroupUniformLoad(&grouped);
+  if (free && n < group + ends[THROWS - 1u]) {
     var r = base ^ (n * 0x9E3779B9u + 0x7F4A7C15u);
     _ = pcg(&r);
-    if (n < wanted) {
+    if (n < lone) {
       let at = pick(&r, uniform01(&r) < FROM_EMBERS && F[G.scalars + TOTAL_EMBERS_AT] > 0.0);
       throw_spark(s, at, uniform_in(&r, THROW.x, THROW.y), 1.0, pcg(&r));
+    } else if (n < group) {
+      let at = group_at + GROUP_SPREAD * vec2f(normal01(&r), normal01(&r));
+      throw_spark(s, at, uniform_in(&r, THROW.x, THROW.y), 1.0, pcg(&r));
     } else {
-      throw_spark(s, pop_at, uniform_in(&r, POP_THROW.x, POP_THROW.y), POP_SIZE, pcg(&r));
+      var k = 0u;
+      while (n - group >= ends[k]) { k++; }
+      let at = spots[k] + KNOCK_SPREAD * vec2f(normal01(&r), normal01(&r));
+      throw_spark(s, at, uniform_in(&r, POP_THROW.x, POP_THROW.y), POP_SIZE, pcg(&r));
     }
   }
   if (X[sx(s, 14u)] > 0.5) {
