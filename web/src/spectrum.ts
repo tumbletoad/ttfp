@@ -62,7 +62,7 @@ export function sootTable(): Float32Array {
 export function flameFront(): Rgb {
   const a = cmf(431);
   const b = cmf(516);
-  const rgb = toSrgb([a[0] + 0.5 * b[0], a[1] + 0.5 * b[1], a[2] + 0.5 * b[2]]);
+  const rgb = toSrgb([a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
   const max = Math.max(...rgb);
   return [rgb[0] / max, rgb[1] / max, rgb[2] / max];
 }

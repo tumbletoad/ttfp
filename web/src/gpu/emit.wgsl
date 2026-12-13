@@ -94,9 +94,9 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
       let rise = 120.0 * sheet - 62.0 * smoothstep(-0.09, -0.02, balance);
       let color = soot_color(AMBIENT + s.x + rise * saturate(2.0 - 8.0 * a));
       // Blue shows at the root of a fresh jet before much soot forms.
-      let clean = saturate((s.x - 730.0) / 140.0) * saturate(1.0 - 90.0 * s.z);
-      let jet = clean * smoothstep(BED_SURFACE + 0.055, BED_SURFACE + 0.095, q.y * VIEW_HEIGHT);
-      let front = (FRONT_LIGHT + 0.025 * jet) * s.w * thickness * path / FUEL_DEPTH;
+      let clean = saturate((s.x - 660.0) / 150.0) * saturate(1.0 - 120.0 * s.z);
+      let jet = clean * smoothstep(0.5, 1.5, s.w) * smoothstep(BED_SURFACE, BED_SURFACE + 0.04, q.y * VIEW_HEIGHT);
+      let front = (FRONT_LIGHT + 0.09 * jet) * s.w * thickness * path / FUEL_DEPTH;
       let light = a * color + front * V.front.rgb;
       let part = (1.0 - rad.a) * vec4f(light, a);
       let visible = clamp(0.5 + (fraction - stop.x) * f32(layers), 0.0, 1.0);
