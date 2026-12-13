@@ -337,11 +337,14 @@ async function start(): Promise<void> {
 
   // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
-  const fpsChoice = panel.querySelector<HTMLSelectElement>('[name=fps]')!;
-  const qualityChoice = panel.querySelector<HTMLSelectElement>('[name=quality]')!;
+  const choices = panel.querySelector('form')!.elements;
+  const fpsChoice = choices.namedItem('fps') as RadioNodeList;
+  const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
-  const display = panel.querySelector('details')!;
   const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
+  const pages = panel.querySelectorAll('section');
+  const toShortcuts = panel.querySelector<HTMLButtonElement>('#keys')!;
+  const back = panel.querySelector<HTMLButtonElement>('#back')!;
 
   let idleTimer = 0;
   let restsAt = 0;
@@ -357,19 +360,26 @@ async function start(): Promise<void> {
     restsAt = Math.max(restsAt, performance.now() + ms);
     idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
   };
-  const openPanel = (): void => {
+  /** Shows the panel's settings, or its shortcuts, with the focus on `on`. */
+  const turn = (shortcuts: boolean, on: HTMLElement): void => {
+    pages[0].inert = shortcuts;
+    pages[1].inert = !shortcuts;
+    on.focus();
+  };
+  const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
-    fire.stopStirring();
-    hideControls();
     // Opening the panel must leave a seeded or URL draft exactly as it was.
     const choice = drafts[params.draft < 0.3 ? 0 : params.draft < 0.7 ? 1 : 2];
-    choice.checked = true;
-    qualityChoice.value = quality;
-    fpsChoice.value = fps;
-    showStats.checked = meter.shown;
-    display.open = false;
-    panel.showModal();
-    choice.focus();
+    if (!panel.open) {
+      fire.stopStirring();
+      hideControls();
+      choice.checked = true;
+      qualityChoice.value = quality;
+      fpsChoice.value = fps;
+      showStats.checked = meter.shown;
+      panel.showModal();
+    }
+    turn(shortcuts, shortcuts ? back : choice);
   };
   const relight = (): void => {
     panel.close();
@@ -379,11 +389,10 @@ async function start(): Promise<void> {
     light();
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
-  gear.addEventListener('click', openPanel);
+  gear.addEventListener('click', () => openPanel());
+  toShortcuts.addEventListener('click', () => turn(true, back));
+  back.addEventListener('click', () => turn(false, toShortcuts));
   panel.addEventListener('close', () => canvas.focus());
-  display.addEventListener('toggle', () => {
-    if (display.open) display.scrollIntoView({ block: 'start' });
-  });
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
@@ -392,17 +401,17 @@ async function start(): Promise<void> {
   });
   panel.addEventListener('change', (e) => {
     const t = e.target;
-    if (!(t instanceof HTMLInputElement || t instanceof HTMLSelectElement)) return;
+    if (!(t instanceof HTMLInputElement)) return;
     if (t.name === 'draft') {
       params.draft = Number(t.value);
-    } else if (t === fpsChoice) {
+    } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
       save({ fps: override });
       cap.reset();
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
-    } else if (t === qualityChoice) {
+    } else if (t.name === 'quality') {
       quality = t.value as Quality;
       if (quality !== 'auto') level = QUALITY_LEVEL[quality];
       save({ quality });
@@ -416,15 +425,16 @@ async function start(): Promise<void> {
     }
   });
   window.addEventListener('keydown', (e) => {
-    if (lost || panel.open || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
     const key = e.key.toLowerCase();
     if (key === 'escape') hands.cancel();
     else if (key === 'r') relight();
     else if (hands.busy) return;
     else if (key === 'm') {
       showMeter(!meter.shown);
+      showStats.checked = meter.shown;
       save({ meter: meter.shown });
-    } else if (key === '?' || key === 'h') openPanel();
+    } else if (key === '?' || key === 'h') openPanel(key === '?');
   });
   let air = false;
   canvas.addEventListener('click', e => {
