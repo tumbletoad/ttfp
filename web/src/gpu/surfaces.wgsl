@@ -158,6 +158,9 @@ fn surfaces(f: Full) -> Out {
   var slot = 0.0;
   var axial = 0.0;
   var fringe = vec3f(0.0);
+  var wall_rays = 0.0;
+  var wood_rays = 0.0;
+  var wood_z = WALL;
   var depth = WALL;
   var most = 0.0;
   var winner = 0u;
@@ -171,6 +174,7 @@ fn surfaces(f: Full) -> Out {
         done |= 1u << m;
       }
     }
+    if (hits[k].what == 0u) { wall_rays = count; }
     var grain: vec3f;
     var s = shade(hits[k], b, &grain);
     if (hits[k].what == 1u || hits[k].what == 2u) {
@@ -189,6 +193,8 @@ fn surfaces(f: Full) -> Out {
       }
     }
     if (hits[k].what >= 3u) {
+      wood_rays += count;
+      wood_z = max(wood_z, hits[k].p.z);
       s.front = 0.47;
       // When the room wins, the last sliver of wood contributes its
       // crust colour, never the material thresholds as RGB.
@@ -220,6 +226,14 @@ fn surfaces(f: Full) -> Out {
       sum.far = unpack2x16float(0x8400u + owner * 32u + floor_code).x;
       sum.ember_light = correction(hits[winner], terms, visit, vec2f(x, y));
     }
+  }
+  // A silhouette needs both flame depths. Heat offsets stay between
+  // -600 and 200 K, so each ray count can have its own 1024 K band.
+  if (wall_rays > 0.0 && wood_rays > 0.0 && wall_rays + wood_rays == 4.0) {
+    sum.heat += 1024.0 * wall_rays;
+    // When the wall wins, its share also tells us the near light factor.
+    // Keep the depth of the wood there, behind any nearer log in the cell.
+    if (slot == 0.0) { sum.near = clamp((wood_z - WALL) / SPAN_Z, 0.0, 1.0); }
   }
   // Only c can hold the negative bed markers and temperature offsets.
   return Out(

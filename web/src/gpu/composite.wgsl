@@ -136,7 +136,7 @@ fn flame_deep(g: vec2f, z: f32) -> vec4f {
 
 struct Surf {
   albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, depth: f32,
-  floor_light: f32, glow: vec3f, stone: f32, timber: f32,
+  floor_light: f32, glow: vec3f, stone: f32, timber: f32, open: f32, stop: f32,
 }
 
 // Where along the grain a wood pixel lies: the section below it and how far toward the next.
@@ -187,8 +187,17 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f, decay: f32) -> S
   if (mark < 0.0) {
     at = vec2f(g.x + (-mark - 1.5) * COAL_SPREAD / V.cell, BED_MIDDLE / V.cell);
   }
+  let rays = floor((c.w + 640.0) / 1024.0);
+  let heat = c.w - rays * 1024.0;
   var glow = vec3f(0.0);
   let log_hit = c.y < 0.0;
+  let open = 0.25 * rays;
+  var stop = a.a;
+  var near = select(b.w, 0.87, log_hit);
+  if (!log_hit && open > 0.0) {
+    stop = b.w;
+    near = 0.87 * (1.0 - open);
+  }
   var albedo = a.rgb;
   if (log_hit) {
     let toast = smoothstep(0.0, max(0.04, a.b), state.y);
@@ -198,17 +207,17 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f, decay: f32) -> S
     let warm = smoothstep(600.0, 950.0, state.x);
     let temp = mix(state.x, therm_at(at) + delta, warm) + 0.4 * (state.x - 1100.0);
     // Lifted char keeps a little heat in the grain as it leaves the flame.
-    glow = charred * (soot_color(max(temp + c.w, 0.0)) * c.z
+    glow = charred * (soot_color(max(temp + heat, 0.0)) * c.z
       + vec3f(0.09, 0.008, 0.0) * warm * albedo);
   } else if (c.z > 0.0) {
     // The hot rim around a coal opening scales with its perimeter.
     // Sparks still sample the open area in c.z.
     let emissivity = select(c.z, sqrt(c.z * BED_EMISSIVITY), mark < 0.0);
-    glow = soot_color(max(therm_at(at) + c.w, 0.0)) * emissivity;
+    glow = soot_color(max(therm_at(at) + heat, 0.0)) * emissivity;
   }
   let z = select(sqrt(max(1.0 - dot(n, n), 0.0)), b.w * 2.0 - 1.0, log_hit);
-  return Surf(albedo, vec3f(n, z), select(b.z, 0.47, log_hit), select(b.w, 0.87, log_hit), select(c.y, 1.25, log_hit), a.a,
-    max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit));
+  return Surf(albedo, vec3f(n, z), select(b.z, 0.47, log_hit), near, select(c.y, 1.25, log_hit), a.a,
+    max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit), open, stop);
 }
 
 fn therm_at(g: vec2f) -> f32 { return heat_at(g, vec2u(V.nx, V.ny)); }
@@ -303,7 +312,10 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
   let broad = textureSampleLevel(far0, lin, uv, 0.0).rg;
   let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;
-  if (s.depth > 0.0) { fl = flame_deep(g, s.depth); }
+  if (s.stop > 0.0) {
+    fl = flame_deep(g, s.stop);
+    if (s.open > 0.0) { fl = mix(fl, textureSampleLevel(flame, lin, uv, 0.0), s.open); }
+  }
   else if (textureDimensions(air).x > V.nx) {
     // Texel zero sits at the first cell centre, a quarter cell past normal.
     fl = textureSampleLevel(air, lin, (g - 0.25) / vec2f(f32(V.nx), f32(V.ny)), 0.0);
