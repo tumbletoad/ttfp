@@ -648,12 +648,13 @@ test('the macOS adapter exports everything the interface asks', async () => {
   assert.deepEqual(check(await import('../adapters/macos.mjs')), []);
 });
 
-test('the cost reads stand at the page\'s own ends though its record starts late, and power and load end with them', { timeout: 10_000 }, async () => {
-  const busy = (ms) => { for (const t = Date.now() + ms; Date.now() < t;); };
+test('the cost reads stand at the page\'s own ends though its record starts late, and power and load end with them', { timeout: 10_000 }, async (t) => {
+  // Keep the gaps between reads independent of how busy the test runner is.
+  const read = 4, turn = 1;
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
   const stops = [];
   const os = {
-    // A read takes 4 ms; the app's process uses one whole core.
-    processes: () => { busy(4); return new Map([[1, { ppid: 0, cpuS: Date.now() / 1000 }]]); },
+    processes: () => { t.mock.timers.tick(read); return new Map([[1, { ppid: 0, cpuS: Date.now() / 1000 }]]); },
     startPower: () => ({ stop: async () => { stops.push(Date.now()); return { powerW: 1 }; } }),
     startLoad: () => ({ stop: async () => { stops.push(Date.now()); return 0; } }),
     windowsOf: async () => [],
@@ -666,13 +667,20 @@ test('the cost reads stand at the page\'s own ends though its record starts late
     page = { from, to: from + 500 };
     return { started: sleep(90).then(() => from), done: sleep(720).then(() => { back = Date.now(); return { result: 'rec', ...page }; }) };
   };
+  const advance = () => {
+    t.mock.timers.tick(turn);
+    timer = setImmediate(advance);
+  };
+  let timer = setImmediate(advance);
+  t.after(() => clearImmediate(timer));
   const span = await measure({ measuredS: 0.5 }, os, { root: 1, record });
   assert.equal(span.result, 'rec');
-  // Bounds with room for a loaded machine's late timers; the old code was 70 ms off.
-  assert.ok(Math.abs(span.from - page.from) <= 30, `start ${span.from - page.from} ms off`);
-  assert.ok(Math.abs(span.to - page.to) <= 30, `end ${span.to - page.to} ms off`);
+  // The nearest sample should be within half the time between reads.
+  const half = (read + turn) / 2;
+  assert.ok(Math.abs(span.from - page.from) <= half, `start ${span.from - page.from} ms off`);
+  assert.ok(Math.abs(span.to - page.to) <= half, `end ${span.to - page.to} ms off`);
   assert.equal(stops.length, 2);
-  for (const t of stops) assert.ok(t >= page.to && t < back, `power or load ended ${t - page.to} ms after the span, the record ${back - page.to} ms after`);
+  for (const s of stops) assert.ok(s >= page.to && s < page.to + read + turn && s < back, `power or load ended ${s - page.to} ms after the span, the record ${back - page.to} ms after`);
 });
 
 test('a web viewport the size of the whole display takes the full-screen path', () => {
