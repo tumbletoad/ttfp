@@ -170,8 +170,8 @@ fn fhash(seed: u32, x: i32, y: i32) -> f32 {
   return f32(cell_hash(seed, x, y)) * (1.0 / 4294967296.0);
 }
 
-// Smooth noise in octaves on the cheap hash, in [-1, 1], for the bed's fine texture.
-fn coal_noise(seed: u32, p: vec2f) -> f32 {
+// Value and slope in lattice units.
+fn grain_sample(seed: u32, p: vec2f) -> vec3f {
   let i = vec2i(floor(p));
   let f = p - floor(p);
   let u = f * f * (3.0 - 2.0 * f);
@@ -179,7 +179,14 @@ fn coal_noise(seed: u32, p: vec2f) -> f32 {
   let b = fhash(seed, i.x + 1, i.y);
   let c = fhash(seed, i.x, i.y + 1);
   let d = fhash(seed, i.x + 1, i.y + 1);
-  return 2.0 * mix(mix(a, b, u.x), mix(c, d, u.x), u.y) - 1.0;
+  let lo = mix(a, b, u.x);
+  let hi = mix(c, d, u.x);
+  let slope = vec2f(mix(b - a, d - c, u.y), hi - lo);
+  return vec3f(2.0 * mix(lo, hi, u.y) - 1.0, 12.0 * f * (1.0 - f) * slope);
+}
+
+fn coal_noise(seed: u32, p: vec2f) -> f32 {
+  return grain_sample(seed, p).x;
 }
 
 fn coal_fbm(seed: u32, p: vec2f, octaves: i32) -> f32 {
@@ -466,13 +473,21 @@ fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) ->
   return Surface(albedo, normal, 1.0, 1.0, 0.5, EMISSIVITY * glow, heat, -1.0 - coal.y, 0.0);
 }
 
-// Long rifts follow the fibres. Shorter checks break the char across them.
-fn char_relief(seed: u32, uv: vec2f) -> vec3f {
-  let fibre = coal_noise(seed + 6u, uv / vec2f(0.012, 0.002));
-  let rift = coal_noise(seed + 7u, uv / vec2f(0.042, 0.009)) + 0.14 * fibre;
-  let check = coal_noise(seed + 8u, uv / vec2f(0.018, 0.032)) + 0.1 * fibre;
-  let edge = min(abs(rift), 1.8 * abs(check));
-  return vec3f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre, edge, fibre);
+fn grain(seed: u32, uv: vec2f, cell: vec2f) -> vec3f {
+  return grain_sample(seed, uv / cell) * vec3f(1.0, 0.0006 / cell);
+}
+
+// Average the normal across 1.2 mm. The nearer crack can swap at a junction.
+fn char_relief(seed: u32, uv: vec2f, slope: ptr<function, vec2f>) -> vec3f {
+  let fibre = grain(seed + 6u, uv, vec2f(0.012, 0.002));
+  let rift = grain(seed + 7u, uv, vec2f(0.042, 0.009)) + 0.14 * fibre;
+  let check = grain(seed + 8u, uv, vec2f(0.018, 0.032)) + 0.1 * fibre;
+  let r = rift.x + vec4f(rift.yz, -rift.yz);
+  let c = check.x + vec4f(check.yz, -check.yz);
+  let h = smoothstep(vec4f(0.0), vec4f(0.32), min(abs(r), 1.8 * abs(c)));
+  *slope = (h.xy - h.zw + 0.46 * fibre.yz) * (0.0008 / 0.0012);
+  let edge = min(abs(rift.x), 1.8 * abs(check.x));
+  return vec3f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre.x, edge, fibre.x);
 }
 
 fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function, vec3f>) -> Surface {
@@ -537,10 +552,8 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let curl = coal_fbm(seed + 9u, uv / vec2f(0.018, 0.008), 2);
     let grain_uv = uv + vec2f(0.0026 * curl + 0.00052 * dust, 0.0045 * warp + 0.0008 * curl + 0.00026 * dust);
     weathering = coal_noise(seed + 5u, grain_uv / vec2f(0.05, 0.029));
-    let h = char_relief(seed, grain_uv);
-    let e = vec2f(0.0008, 0.0);
-    let sx = char_relief(seed, grain_uv + e.xy).x - h.x;
-    let sy = char_relief(seed, grain_uv + e.yx).x - h.x;
+    var grain_slope: vec2f;
+    let h = char_relief(seed, grain_uv, &grain_slope);
     let tangent = cross(normal, f.basis[0]);
     // Only the most charred patches break into separate scales.
     let scale = grain_uv / vec2f(0.024, 0.012);
@@ -548,7 +561,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let ridge = smoothstep(0.0, 0.23, c.next - c.near);
     let broken = smoothstep(-0.42, 0.46, weathering + 0.18 * curl - 0.27 * crown);
     let tilt = (scale - c.at) * broken * (0.78 - 0.53 * ridge);
-    let relief = tilt - 0.68 * vec2f(sx, sy);
+    let relief = tilt - 0.68 * grain_slope;
     normal = normalize(face + relief.x * f.basis[0] + relief.y * tangent);
     let crack = 1.0 - smoothstep(0.0, 0.19, h.y);
     let open = smoothstep(-0.42, 0.5, curl + 0.34 * h.z + 0.25 * dust);
