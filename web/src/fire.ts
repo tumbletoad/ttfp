@@ -334,11 +334,12 @@ export class Fire {
 
   private stepOnce(params: Params, aim: number): void {
     let moving = this.scene.advance(DT, this.exits) || this.changed;
-    if (!moving && !this.holding && this.steps && this.steps % 60 === 0) {
-      const next = this.wood.tend(this.scene, this.steps * DT, grain => this.fade(grain, SPENT_FADE));
-      moving = next !== this.scene;
-      this.scene = next;
+    let next = this.wood.proceed(this.scene, moving || this.holding);
+    if (next === this.scene && !moving && !this.holding && this.steps && this.steps % 60 === 0) {
+      next = this.wood.tend(this.scene, this.steps * DT, grain => this.fade(grain, SPENT_FADE));
     }
+    moving ||= next !== this.scene;
+    this.scene = next;
     if (moving) this.wood.layout(this.scene, this.holding, this.steps * DT);
     this.changed = false;
     // The opening's clock runs with the steps, so the same steps give the same fire

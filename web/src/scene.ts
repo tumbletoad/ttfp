@@ -301,6 +301,14 @@ export function bedHalf(width: number, spread: number): number {
   return within + (MARGIN + BED_SLOPE) * smooth((s - 1) / LAST_STEP + 1);
 }
 
+/** Runs a search that pauses before each trial drop, to its end or for `limit` resumes. Undefined while unfinished. */
+export function search<T>(work: Generator<void, T>, limit = Infinity): T | undefined {
+  for (let i = 0; i < limit; i++) {
+    const r = work.next();
+    if (r.done) return r.value;
+  }
+}
+
 /** The hearth for a canvas of `width` by `height` pixels with a bed as wide as `spread` asks. */
 export class Scene {
   readonly width: number;
@@ -576,6 +584,11 @@ export class Scene {
   }
 
   place(held: Log, by: 'hand' | 'tender' = 'hand'): Scene | undefined {
+    return search(this.placing(held, by));
+  }
+
+  /** As place, pausing before each trial drop. */
+  *placing(held: Log, by: 'hand' | 'tender' = 'hand'): Generator<void, Scene | undefined> {
     const fresh = this.isFresh(held);
     const limit = by === 'hand' ? ADD_LIMIT : MAX_LOGS;
     if (fresh ? this.pile.length >= limit : !this.logs.some(l => l.grain === held.grain)) return;
@@ -585,7 +598,7 @@ export class Scene {
       const from = this.pile[index], above = this.above(index);
       const under = above.some(q => (contact(q, from, true)?.y ?? 0) > 0.0001);
       if (under || !above.some(q => (contact(from, q, true)?.y ?? 0) > 0)) {
-        const target = this.rest(from, index, this.halfWidth, true);
+        const target = search(this.rest(from, index, this.halfWidth, true));
         if (target && Math.max(target.log.a[2], target.log.b[2]) <= 0.1901) {
           const next = this.fit(this.width, this.height);
           const distance = next.move(index, from, target);
@@ -596,7 +609,7 @@ export class Scene {
     }
     const next = this.remove(held.grain);
     const from = shape(held, this.keys[2][0]);
-    const rest = next.rest(from, next.pile.length, by === 'hand' ? this.halfWidth : this.bedHalf, heldHere);
+    const rest = yield* next.rest(from, next.pile.length, by === 'hand' ? this.halfWidth : this.bedHalf, heldHere);
     if (!rest) return;
     next.emptied = false;
     if (fresh) next.nextGrain++;
@@ -723,7 +736,7 @@ export class Scene {
   /** Come down from the last clear point of a flight on the supports there. */
   private land(i: number): void {
     const from = this.pile[i];
-    const rest = this.rest({ ...from, bases: [] }, i, this.halfWidth, true) ??
+    const rest = search(this.rest({ ...from, bases: [] }, i, this.halfWidth, true)) ??
       this.drop({ ...from, bases: [] }, this.pile.slice(0, i), 'stop')!;
     this.move(i, from, rest);
     this.falling.set(from.log.grain, { ...this.falling.get(from.log.grain)!, quiet: true });
@@ -789,7 +802,7 @@ export class Scene {
   }
 
   /** Try the old footprint first, then let an unbalanced piece slip a little. */
-  private rest(p: Piece, index: number, within = this.halfWidth, held = false): Piece | undefined {
+  private *rest(p: Piece, index: number, within = this.halfWidth, held = false): Generator<void, Piece | undefined> {
     const laid = this.pile.slice(0, index);
     const release = index === this.pile.length;
     const steps = release || held ? [0, 0.02, 0.04, 0.07, 0.1, 0.13, 0.16, 0.2, 0.25]
@@ -810,6 +823,7 @@ export class Scene {
           cz = Math.max(-0.18 - Math.min(left, right), Math.min(0.19 - Math.max(left, right), cz));
         }
         const direct = held && !step;
+        yield;
         const q = this.drop(direct ? { ...p, cz, bases: [] } :
           { ...p, cx, cz, dx: Math.cos(yaw), dz, sin: 0, cos: 1, bases: [] }, laid, 'rest');
         if (!q) continue;
@@ -840,7 +854,7 @@ export class Scene {
     for (let i = start; i < this.pile.length; i++) {
       const p = this.pile[i];
       if (!changed.has(p.log.grain) && !p.bases.some(g => changed.has(g))) continue;
-      const rest = straight ? this.drop({ ...p, bases: [] }, this.pile.slice(0, i), 'stop') : this.rest(p, i);
+      const rest = straight ? this.drop({ ...p, bases: [] }, this.pile.slice(0, i), 'stop') : search(this.rest(p, i));
       if (!rest) continue;
       if (straight) {
         const prior = this.now(p);

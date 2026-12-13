@@ -2,7 +2,7 @@ import { BED_DEPTH, FLOOR } from './camera';
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE } from './life';
 import { type Key, noise, placeSeed, Rng } from './rng';
-import { FIRST_FRESH, grip, half, type Log, type Scene, smooth } from './scene';
+import { FIRST_FRESH, grip, half, type Log, type Scene, search, smooth } from './scene';
 
 // Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
@@ -11,6 +11,8 @@ const STOCK = 0.001 * gasPerMeter(0.6) * 2400 / (AREA * 0.045 / 2);
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
 const MIN_FEED_GAP = 38;
+// The tender takes a few steps to choose its spot rather than stall one frame.
+const DROPS = 4;
 // Spent charcoal keeps three quarters of its radius. A ring is redrawn once it has lost STEP metres.
 const KEEP = 0.5625;
 const STEP = 0.002;
@@ -72,6 +74,7 @@ export class Wood {
   private preview?: number;
   private wanted = 0;
   private nextFeed = 0;
+  private pending?: { scene: Scene; work: Generator<void, Scene> };
   /** Gas-equivalent stock locked in the coals, no longer volatile. */
   coals = 0;
   // Kelvin, m³/s, a fresh zero for the GPU's vent weights, and cumulative scorch.
@@ -255,6 +258,7 @@ export class Wood {
 
   /** Once a simulated second, between gestures. Let each change settle before the next. `spent` hears of a piece burned out, before it goes. */
   tend(scene: Scene, seconds: number, spent?: (grain: number) => void): Scene {
+    if (this.pending) return scene;
     let live = 0;
     let worn: { index: number; loss: number } | undefined;
     for (const [i, log] of scene.logs.entries()) {
@@ -286,7 +290,16 @@ export class Wood {
       return next;
     }
     if (seconds < this.nextFeed || this.wanted - live < 0.65) return scene;
-    return this.feed(scene, seconds);
+    this.pending = { scene, work: this.feed(scene, seconds) };
+    return this.proceed(scene, false);
+  }
+
+  /** Each step, a few more trials of the pending feed. A pile that changed, moved or is held calls it off. */
+  proceed(scene: Scene, touched: boolean): Scene {
+    if (!this.pending) return scene;
+    const next = touched || this.pending.scene !== scene ? scene : search(this.pending.work, DROPS);
+    if (next) this.pending = undefined;
+    return next ?? scene;
   }
 
   private girth(log: Log, { dry, parts }: Fuel): Log['girth'] {
@@ -295,7 +308,7 @@ export class Wood {
     return log.girth.map((g, j) => Math.min(g, dry.girth[j] * Math.sqrt(KEEP + (1 - KEEP) * fill[j]))) as Log['girth'];
   }
 
-  private feed(scene: Scene, seconds: number): Scene {
+  private *feed(scene: Scene, seconds: number): Generator<void, Scene> {
     const log = scene.fresh('tender');
     if (!log) return scene;
     const rng = new Rng(placeSeed(scene.key, log.grain, seconds));
@@ -306,7 +319,7 @@ export class Wood {
     let lowest = Infinity, best: Scene | undefined;
     for (let i = 0; i < 5; i++) {
       const held = grip(log, 0.5, [rng.uniform(-side, side), 0.18, rng.uniform(-0.055, 0.055)], rng.uniform(-0.4, 0.4));
-      const pile = scene.place(held, 'tender');
+      const pile = yield* scene.placing(held, 'tender');
       if (!pile) continue;
       const height = pile.tenderHeight();
       if (height < lowest) { lowest = height; best = pile; }
