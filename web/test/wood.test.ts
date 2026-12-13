@@ -4,7 +4,7 @@ import { SLANT } from '../src/camera';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { grip, Scene } from '../src/scene';
+import { grip, type Log, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 function hearth() {
@@ -288,4 +288,150 @@ test('a cancelled lift keeps the stock, heat and slot of the absent piece', () =
   assert.equal(wood.slot(grain), slot);
   assert.equal(wood.data[4 + 12 * slot], heat);
   assert.equal(wood.tend(scene, 30), scene);
+});
+
+test('a spent stick burns back from its ends to a short coal, with its grain in place', () => {
+  const rng = new Rng(seedOf(17));
+  const wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9);
+  wood.layout(scene);
+  const size = (l: Log) => Math.hypot(...l.a.map((x, i) => x - l.b[i]));
+  const point = (l: Log, s: number) => l.a.map((x, i) => x + (s - (l.grainOffset ?? 0)) / size(l) * (l.b[i] - x));
+  let gone = 0, shorter = 0;
+  for (let t = 1; t <= 900 && gone < 4; t++) {
+    for (let i = 0; i < 60; i++) {
+      if (scene.advance(DT)) wood.layout(scene);
+      wood.step(t + i * DT, scene.bedHalf, 0.35, 0);
+    }
+    const next = wood.tend(scene, t);
+    for (const l of scene.logs) {
+      const now = next.logs.find(n => n.grain === l.grain);
+      if (!now) {
+        if (next.logs.some(n => n.source === (l.source ?? l.grain) && !scene.logs.includes(n))) continue;
+        gone++;
+        assert.ok(size(l) < 0.07, `a stick of ${size(l)} m vanished`);
+      } else if (size(l) - size(now) > 0.005) {
+        shorter++;
+        // The same fibres stay where they were in the hearth.
+        const s = (now.grainOffset ?? 0) + size(now) / 2;
+        assert.ok(Math.hypot(...point(l, s).map((x, i) => x - point(now, s)[i])) < 1e-9);
+      }
+    }
+    if (next !== scene) wood.layout(next);
+    scene = next;
+  }
+  assert.ok(gone >= 4 && shorter > 4);
+});
+
+test('a stick whose ends have burnt out still burns back, and leaves other wood alone', () => {
+  const rng = new Rng(seedOf(17));
+  const wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9);
+  wood.layout(scene);
+  const stick = scene.logs.find(l => l.grain === 8)!;
+  const { parts } = wood['logs'].get(8)!;
+  // The other wood is whole, so only this stick has anything to lose.
+  for (const s of wood['active']) if (!parts.includes(s)) s.left = s.initial;
+  parts.forEach((s, i) => s.left = i === 1 ? 0.15 * s.capacity : 0);
+  wood['nextFeed'] = Infinity;
+  const size = (l: Log) => Math.hypot(...l.a.map((x, i) => x - l.b[i]));
+  for (let t = 1; t <= 10; t++) {
+    const next = wood.tend(scene, t);
+    for (const l of scene.logs) if (l.grain !== 8) assert.ok(next.logs.includes(l), `piece ${l.grain} was refitted`);
+    while (next.advance(DT));
+    wood.layout(next);
+    scene = next;
+  }
+  const now = scene.logs.find(l => l.grain === 8)!;
+  assert.ok([...now.a, ...now.b, ...now.girth].every(Number.isFinite));
+  assert.ok(size(now) < size(stick) - 0.02);
+});
+
+test('a burn that has to wait for falling wood costs the stick no length', () => {
+  const rng = new Rng(seedOf(17));
+  const wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9);
+  wood.layout(scene);
+  const { parts } = wood['logs'].get(8)!;
+  for (const s of wood['active']) if (!parts.includes(s)) s.left = s.initial;
+  for (const s of parts) s.left = 0.05 * s.capacity;
+  wood['nextFeed'] = Infinity;
+  const lifted = scene.remove(-4);
+  assert.ok(lifted.advance(DT));
+  const before = wood['logs'].get(8)!.dry;
+  assert.equal(wood.tend(lifted, 1), lifted);
+  assert.equal(wood['logs'].get(8)!.dry, before);
+});
+
+test('a stick that is burning back keeps its wood and grain in the hand and goes on after the drop', () => {
+  const rng = new Rng(seedOf(17));
+  const wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9), t = 0;
+  wood.layout(scene);
+  wood['nextFeed'] = Infinity;
+  const size = (l: Log) => Math.hypot(...l.a.map((x, i) => x - l.b[i]));
+  const second = (holding = false) => {
+    for (let i = 0; i < 60; i++) {
+      if (scene.advance(DT)) wood.layout(scene, holding, t);
+      wood.step(t + i * DT, scene.bedHalf, 0.35, 0);
+    }
+    t++;
+    if (holding) return;
+    scene = wood.tend(scene, t);
+    wood.layout(scene, false, t);
+  };
+  // The first stick to burn back by a few centimetres.
+  let stick: Log | undefined;
+  while (!stick && t < 900) {
+    second();
+    stick = scene.logs.find(l => !l.source && (l.grainOffset ?? 0) > 0.02 && size(l) > 0.12);
+  }
+  assert.ok(stick);
+  const { grain } = stick, find = () => scene.logs.find(l => l.grain === grain)!;
+  const left = () => wood['logs'].get(grain)!.parts.reduce((sum, s) => sum + s.left, 0);
+  const same = (l: Log) => {
+    assert.ok(Math.abs(size(l) - size(stick!)) < 1e-9);
+    assert.deepEqual([l.girth, l.grainOffset, l.ra, l.rb], [stick!.girth, stick!.grainOffset, stick!.ra, stick!.rb]);
+  };
+  while (scene.advance(DT));
+  const before = scene, slot = wood.slot(grain), stock = left();
+  const lift = () => {
+    scene = before.carry(grip(find(), 0.5, [0.1, 0.45, 0.05], 0.3), 1);
+    wood.layout(scene, true, t);
+    second(true);
+    same(find());
+  };
+  lift();
+  scene = before;
+  wood.layout(scene, false, t);
+  assert.equal(find(), before.logs.find(l => l.grain === grain));
+  assert.equal(wood.slot(grain), slot);
+  lift();
+  scene = scene.place(find())!;
+  wood.layout(scene, false, t);
+  while (scene.advance(DT));
+  same(find());
+  assert.ok(left() <= stock);
+  for (let i = 0; i < 20 && size(find()) > size(stick) - 0.01; i++) second();
+  assert.ok(size(find()) < size(stick) - 0.01);
+});
+
+test('the piece that is furthest behind changes first, wherever it lies in the pile', () => {
+  for (const back of [false, true]) {
+    const rng = new Rng(seedOf(17));
+    const wood = new Wood(new Life(rng).patches);
+    const scene = new Scene(rng.next(), 1440, 900, 0.9);
+    wood.layout(scene);
+    wood['nextFeed'] = Infinity;
+    for (const { parts } of wood['logs'].values()) for (const s of parts) s.left = s.initial;
+    // One piece is due by a little, the other by almost twice that.
+    const pair = [scene.logs[1], scene.logs.at(-2)!];
+    if (back) pair.reverse();
+    pair.forEach((l, i) => { for (const s of wood['logs'].get(l.grain)!.parts) s.left = (i ? 0.68 : 0.78) * s.initial; });
+    const next = wood.tend(scene, 1);
+    assert.notEqual(next, scene);
+    const thick = (l: Log) => Math.max(...l.girth);
+    const changed = scene.logs.filter(l => thick(next.logs.find(n => n.grain === l.grain)!) < thick(l));
+    assert.deepEqual(changed.map(l => l.grain), [pair[1].grain]);
+  }
 });

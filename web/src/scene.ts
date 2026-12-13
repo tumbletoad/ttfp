@@ -59,21 +59,21 @@ export interface Log {
   core: boolean;
 }
 
+/** The wood between two shares of a log's length, with its grain in place. */
+export function span(l: Log, from: number, to: number): Log {
+  const at = (u: number): V3 => [0, 1, 2].map(i => l.a[i] + u * (l.b[i] - l.a[i])) as V3;
+  const a = at(from);
+  return { ...l, a, b: at(to), ra: l.ra + from * (l.rb - l.ra), rb: l.ra + to * (l.rb - l.ra),
+    girth: l.girth.map((_, i) => {
+      const t = 3 * from + i * (to - from), j = Math.min(2, Math.floor(t));
+      return l.girth[j] + (t - j) * (l.girth[j + 1] - l.girth[j]);
+    }) as Log['girth'],
+    grainOffset: (l.grainOffset ?? 0) + Math.hypot(a[0] - l.a[0], a[1] - l.a[1], a[2] - l.a[2]) };
+}
+
 export function half(l: Log, right: boolean, grain: number, cut: number): Log {
-  const at = (i: number) => l.a[i] + cut * (l.b[i] - l.a[i]);
-  const mid: V3 = [at(0), at(1), at(2)];
-  const r = l.ra + cut * (l.rb - l.ra);
-  const kind = l.kind | (right ? BROKEN_A : BROKEN_B);
-  const girth = l.girth.map((_, i) => {
-    const t = right ? 3 * cut + i * (1 - cut) : i * cut;
-    const j = Math.min(2, Math.floor(t));
-    return l.girth[j] + (t - j) * (l.girth[j + 1] - l.girth[j]);
-  }) as Log['girth'];
-  const wood = { ...l, grain, source: l.source ?? l.grain, kind, girth };
-  return right
-    ? { ...wood, a: mid, ra: r,
-      grainOffset: (l.grainOffset ?? 0) + Math.hypot(mid[0] - l.a[0], mid[1] - l.a[1], mid[2] - l.a[2]) }
-    : { ...wood, b: mid, rb: r };
+  return { ...span(l, right ? cut : 0, right ? 1 : cut), grain, source: l.source ?? l.grain,
+    kind: l.kind | (right ? BROKEN_A : BROKEN_B) };
 }
 
 function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span: number, depth: number, radius: number): Log {
@@ -551,16 +551,17 @@ export class Scene {
     return this;
   }
 
-  /** Lose material in place. A weak span can snap under its load or its own weight. */
-  erode(log: Log, cut: number): Scene {
+  /** Lose material in place, down to the part between `from` and `to`. A weak span can snap under its load or its own weight. */
+  erode(log: Log, cut: number, from = 0, to = 1): Scene {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
     if (!p || this.falling.size) return this;
     const next = this.fit(this.width, this.height);
     // The bevel starts 0.16 radii in. A thinning end must not grow into its neighbour.
     const trim = (end: V3, d: number): V3 => [end[0] + d * p.dx * p.cos, end[1] + d * p.sin, end[2] + d * p.dz * p.cos];
-    log = { ...log, a: trim(log.a, 0.16 * (p.radii[0] - log.ra * log.girth[0])),
-      b: trim(log.b, -0.16 * (p.radii[3] - log.rb * log.girth[3])) };
+    const lost = 0.16 * (p.radii[0] - log.ra * log.girth[0]);
+    log = { ...log, a: trim(log.a, lost), b: trim(log.b, -0.16 * (p.radii[3] - log.rb * log.girth[3])) };
+    if (to - from < 1) log = span({ ...log, grainOffset: (log.grainOffset ?? 0) + lost }, from, to);
     const changed = new Set([log.grain]);
     let pieces = [log];
     if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24 &&

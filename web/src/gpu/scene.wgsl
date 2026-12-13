@@ -34,7 +34,7 @@ fn pieces_key() -> vec2u { return scn_key(6u); }
 fn blocks_key() -> vec2u { return scn_key(8u); }
 fn bricks_key() -> vec2u { return scn_key(10u); }
 
-struct Log { a: vec3f, b: vec3f, ra: f32, rb: f32, girth: vec4f, kind: u32, grain: i32 }
+struct Log { a: vec3f, b: vec3f, ra: f32, rb: f32, girth: vec4f, kind: u32, grain: i32, offset: f32 }
 
 struct Pose { rotation: mat3x3f, offset: vec3f, moved: f32 }
 struct Capsule { a: vec3f, radius: f32, b: vec3f, fit: f32 }
@@ -50,7 +50,7 @@ fn log_at(n: u32) -> Log {
   let o = LOGS_AT + n * LOG_LEN;
   return Log(
     vec3f(scn(o), scn(o + 1u), scn(o + 2u)), vec3f(scn(o + 3u), scn(o + 4u), scn(o + 5u)), scn(o + 6u), scn(o + 7u),
-    vec4f(scn(o + 8u), scn(o + 9u), scn(o + 10u), scn(o + 11u)), u32(scn(o + 12u)), i32(scn(o + 13u)),
+    vec4f(scn(o + 8u), scn(o + 9u), scn(o + 10u), scn(o + 11u)), u32(scn(o + 12u)), i32(scn(o + 13u)), scn(o + 15u),
   );
 }
 
@@ -118,7 +118,7 @@ fn timber(l: Log) -> Timber {
 fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
   let r = radius_at(l, q.x / f.len);
   let c = q.yz / r;
-  let flank = vec2f(q.x, q.z + 0.34 * q.y);
+  let flank = vec2f(q.x + l.offset, q.z + 0.34 * q.y);
   let ridge = coal_noise(f.seed, flank / vec2f(0.035, 0.009));
   let chips = coal_noise(f.seed + 1u, flank / vec2f(0.009, 0.004));
   let rough = 0.063 * ridge + 0.031 * chips;
@@ -470,7 +470,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f) -> Surface {
   // Keep the seam under the log whichever way the grain runs.
   let up = normalize(vec2f(f.basis[1].y, f.basis[2].y));
   let angle = atan2(up.x * q.z - up.y * q.y, dot(up, q.yz));
-  let along = q.x + scn(LOGS_AT + n * LOG_LEN + 15u);
+  let along = q.x + l.offset;
   let uv = select(vec2f(along, angle * 0.045), q.yz, end);
   let r = radius_at(l, q.x / f.len);
   let crown = dot(up, q.yz) / r;

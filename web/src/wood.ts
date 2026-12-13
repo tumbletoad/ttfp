@@ -2,7 +2,7 @@ import { BED_DEPTH, FLOOR } from './camera';
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE } from './life';
 import { type Key, noise, placeSeed, Rng } from './rng';
-import { FIRST_FRESH, grip, half, type Log, type Scene, smooth } from './scene';
+import { FIRST_FRESH, grip, half, type Log, type Scene, smooth, span } from './scene';
 
 // Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
@@ -170,9 +170,10 @@ export class Wood {
     this.logs.delete(parent.dry.grain);
   }
 
-  /** Once a simulated second, between gestures. Let each change settle before the next. */
+  /** Let each change settle before the next. */
   tend(scene: Scene, seconds: number): Scene {
-    let live = 0;
+    let live = 0, most = 1;
+    let wear: (() => Scene) | undefined;
     for (const [i, log] of scene.logs.entries()) {
       const fuel = this.logs.get(log.grain)!;
       const { dry, parts } = fuel;
@@ -186,27 +187,42 @@ export class Wood {
       live += fuel.share * Math.min(1, left / (0.25 * capacity));
       const [a, b, c] = parts.map(s => s.left / s.initial);
       const fill = [a, (a + b) / 2, (b + c) / 2, c];
-      const crust = 0.18 + 0.82 * smooth((left / capacity - 0.04) / 0.025);
+      // The last of the stock burns back from the ends and leaves a coal, not a wire.
+      const ebb = (left / capacity - 0.04) / 0.025;
+      const crust = 0.55 + 0.45 * smooth(ebb);
       const girth = log.girth.map((g, j) => Math.min(g, dry.girth[j] * crust * Math.sqrt(0.1 + 0.9 * fill[j]))) as Log['girth'];
-      // Refit only when a ring has lost at least 3.5 mm.
-      if (!girth.some((g, j) => (log.girth[j] - g) * (log.ra + (log.rb - log.ra) * j / 3) >= 0.0035)) continue;
-      // Bending stiffness varies with the fourth power of the sound radius.
-      // Bias the break toward the weaker ring, clear of either bevel.
-      const stiffness = (j: number) => (fill[j] * radius(dry, j) ** 2) ** 2;
-      const first = stiffness(1), last = stiffness(2);
+      const size = (j: number) => log.ra + (log.rb - log.ra) * j / 3;
       const length = Math.hypot(log.b[0] - log.a[0], log.b[1] - log.a[1], log.b[2] - log.a[2]);
-      const edge = 0.095 / length;
-      const cut = edge <= 0.5 && fill[first < last ? 1 : 2] < 0.22
-        ? Math.max(edge, Math.min(1 - edge, (1 + first / (first + last)) / 3)) : 0;
-      const next = scene.erode({ ...log, girth }, cut);
-      if (next.logs.length > scene.logs.length) {
-        const [l, r] = next.logs.slice(i, i + 2);
-        this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
-      }
-      return next;
+      const spare = length - 2 * Math.max(...girth.map((g, j) => g * size(j))) * (1.4 + 4 * ebb);
+      // Refit only when a ring has lost at least 3.5 mm or the length 12 mm.
+      // The piece that is furthest behind goes first.
+      const due = Math.max(spare / 0.012, ...girth.map((g, j) => (log.girth[j] - g) * size(j) / 0.0035));
+      if (due < most) continue;
+      most = due;
+      wear = () => {
+        // Bending stiffness varies with the fourth power of the sound radius.
+        const stiffness = (j: number) => (fill[j] * radius(dry, j) ** 2) ** 2;
+        // The weaker end burns back faster. Two spent ends share it.
+        const burnt = spare < 0.012 ? 0 : Math.min(spare, 0.025) / length;
+        const head = stiffness(0), tail = stiffness(3);
+        const from = head + tail ? burnt * tail / (head + tail) : burnt / 2, to = 1 - burnt + from;
+        // Bias the break toward the weaker ring, clear of either bevel.
+        const first = stiffness(1), last = stiffness(2);
+        const edge = 0.095 / (length * (to - from));
+        const cut = edge <= 0.5 && fill[first < last ? 1 : 2] < 0.22
+          ? Math.max(edge, Math.min(1 - edge, (1 + first / (first + last)) / 3)) : 0;
+        const next = scene.erode({ ...log, girth }, cut, from, to);
+        if (burnt && next !== scene) fuel.dry = span(dry, from, to);
+        if (next.logs.length > scene.logs.length) {
+          const [l, r] = next.logs.slice(i, i + 2);
+          this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
+        }
+        return next;
+      };
     }
-    if (seconds < this.nextFeed || this.wanted - live < 0.65) return scene;
-    return this.feed(scene, seconds);
+    // Fresh wood does not wait for worn wood to change.
+    const fed = seconds >= this.nextFeed && this.wanted - live >= 0.65 ? this.feed(scene, seconds) : scene;
+    return fed === scene && wear ? wear() : fed;
   }
 
   private feed(scene: Scene, seconds: number): Scene {

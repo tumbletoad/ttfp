@@ -301,7 +301,7 @@ export class Fire {
 
   private stepOnce(params: Params, aim: number): void {
     let moving = this.scene.advance(DT) || this.changed;
-    if (!moving && !this.holding && this.steps && this.steps % 60 === 0) {
+    if (!moving && !this.holding && this.steps && this.steps % 30 === 0) {
       const next = this.wood.tend(this.scene, this.steps * DT);
       moving = next !== this.scene;
       this.scene = next;
