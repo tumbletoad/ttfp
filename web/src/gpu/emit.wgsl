@@ -48,14 +48,22 @@ fn lay_stops(@builtin(global_invocation_id) local: vec3u) {
   textureStore(stop_out, id.xy, stops_at(uv));
 }
 
+@group(0) @binding(16) var old_stop: texture_2d<f32>;
+
 @compute @workgroup_size(8, 8)
-fn emit(@builtin(global_invocation_id) local: vec3u) {
+fn reveal(@builtin(global_invocation_id) local: vec3u) {
   let id = cell_at(local);
-  let i = id.x;
-  let j = id.y;
-  let k = j * V.nx + i;
-  let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
-  let stop = textureLoad(stop_in, id.xy, 0);
+  let stop = textureLoad(stop_in, id.xy, 0).xy;
+  if (any(stop != textureLoad(old_stop, id.xy, 0).xy)) {
+    let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
+    project_light(id.xy, uv, stop);
+  }
+}
+
+struct Front { heat: f32, burned: f32, flow: vec2f, light: f32 }
+
+// Project both instants through the same silhouette. Only the new one drives the fire.
+fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
   let layers = i32(textureDimensions(gas3).z);
   let distance = length(vec2f(1.0, SLANT)) * SPAN_Z / f32(layers);
   var rad = vec4f(0.0);
@@ -104,23 +112,34 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
       rad += part;
     }
   }
-  textureStore(flame, id.xy, rad);
-  textureStore(near_out, id.xy, near);
+  textureStore(flame, p, rad);
+  textureStore(near_out, p, near);
+  return Front(heat, burned, flow / max(weight, 1.0), dot(rad.rgb, LUMA));
+}
+
+@compute @workgroup_size(8, 8)
+fn emit(@builtin(global_invocation_id) local: vec3u) {
+  let id = cell_at(local);
+  let i = id.x;
+  let j = id.y;
+  let k = j * V.nx + i;
+  let uv = (vec2f(id.xy) + 0.5) / vec2f(f32(V.nx), f32(V.ny));
+  let stop = textureLoad(stop_in, id.xy, 0);
+  let ray = project_light(id.xy, uv, stop.xy);
   if (V.preview.x != 0u) { return; }
-  flow /= max(weight, 1.0);
-  F[V.heat + k] = heat;
-  F[V.burn + k] = burned;
-  F[V.light + k] = dot(rad.rgb, LUMA);
-  F[V.mu + k] = flow.x;
-  F[V.mv + k] = flow.y;
+  F[V.heat + k] = ray.heat;
+  F[V.burn + k] = ray.burned;
+  F[V.light + k] = ray.light;
+  F[V.mu + k] = ray.flow.x;
+  F[V.mv + k] = ray.flow.y;
   // Sparks start where a flame takes hold or a visible coal glows.
   let surface = stop.z > 0.0;
   let lit = smooth01((V.reach - abs((uv.x - 0.5) * f32(V.nx) * V.cell)) / FIRE_EDGE);
   F[V.emb + k] = max(stop.w, 0.0) * lit;
   // Near coals and stone catch a spark. It is drawn in front of wood, so there it flies on.
-  F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || stop.w < 0.0 || heat > 320.0);
+  F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || stop.w < 0.0 || ray.heat > 320.0);
   let glow = select(0.0, 0.17, surface) * dot(soot_color(THERM[k]), LUMA);
-  textureStore(aux, id.xy, vec4f(length(flow), heat, 1.0, glow));
+  textureStore(aux, id.xy, vec4f(length(ray.flow), ray.heat, 1.0, glow));
 }
 
 // The heat of the wood, the char and the embers at their surface. It climbs toward the
