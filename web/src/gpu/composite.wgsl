@@ -167,13 +167,13 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
     let warm = smoothstep(600.0, 950.0, state.x);
     let temp = mix(state.x, therm_at(at), warm) + 0.4 * (state.x - 1100.0);
     // Lifted char keeps a little heat in the grain as it leaves the flame.
-    glow = charred * (soot_color(&SOOT, max(temp + c.w, 0.0)) * c.z
+    glow = charred * (soot_color(max(temp + c.w, 0.0)) * c.z
       + vec3f(0.09, 0.008, 0.0) * warm * albedo);
   } else if (c.z > 0.0) {
     // The hot rim around a coal opening scales with its perimeter.
     // Sparks still sample the open area in c.z.
     let emissivity = select(c.z, sqrt(c.z * BED_EMISSIVITY), mark < 0.0);
-    glow = soot_color(&SOOT, max(therm_at(at) + c.w, 0.0)) * emissivity;
+    glow = soot_color(max(therm_at(at) + c.w, 0.0)) * emissivity;
   }
   let z = select(sqrt(max(1.0 - dot(n, n), 0.0)), b.w * 2.0 - 1.0, log_hit);
   return Surf(albedo, vec3f(n, z), select(b.z, 0.47, log_hit), select(b.w, 0.87, log_hit), select(c.y, 1.25, log_hit), a.a,
@@ -214,7 +214,7 @@ fn bed_light(@builtin(global_invocation_id) id: vec3u) {
   var light: BedLight;
   for (var k = -4; k <= 4; k++) {
     let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
-    let color = soot_color(&SOOT, therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
+    let color = soot_color(therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
     if (k == 0) { light.floor = color; }
     light.room += w * color;
     let u = (f32(id.x) + 0.5 + f32(k) * 0.007 / V.pitch) / f32(V.w);
@@ -368,7 +368,7 @@ fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) ->
   out.local = q;
   // Keep the smallest coals visible. Limit their radiance before the turn
   // so even a hot flake dims edge-on and blooms only with the scene.
-  let color = soot_color(&SOOT, m.z);
+  let color = soot_color(m.z);
   let light = color * (14.0 * max(size, 0.5) * max(size, 1.0) / (x * y));
   out.light = face * light / (1.0 + 0.055 * light.r);
   return out;

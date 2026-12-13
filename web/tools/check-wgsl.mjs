@@ -14,10 +14,10 @@ const modules = {
   voxel: ['camera', 'noise', 'scene', 'voxel'],
   fire: ['noise', 'grid', 'fire'],
   sparks: ['noise', 'grid', 'sparks'],
-  emit: ['camera', 'noise', 'light', 'emit'],
+  emit: ['camera', 'noise', 'view', 'light', 'emit'],
   pyramid: ['pyramid'],
-  frame: ['light', 'frame'],
-  composite: ['camera', 'light', 'composite'],
+  frame: ['view', 'frame'],
+  composite: ['camera', 'view', 'light', 'composite'],
   surfaces: ['camera', 'noise', 'scene', 'surfaces'],
   tone: ['tone'],
 };

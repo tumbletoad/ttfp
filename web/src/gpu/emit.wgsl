@@ -92,7 +92,7 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
       let width = 0.008 + 0.06 * s.y;
       let sheet = width * width / (width * width + balance * balance);
       let rise = 120.0 * sheet - 62.0 * smoothstep(-0.09, -0.02, balance);
-      let color = soot_color(&SOOT, AMBIENT + s.x + rise * saturate(2.0 - 8.0 * a));
+      let color = soot_color(AMBIENT + s.x + rise * saturate(2.0 - 8.0 * a));
       // Blue shows at the root of a fresh jet before much soot forms.
       let clean = saturate((s.x - 730.0) / 140.0) * saturate(1.0 - 90.0 * s.z);
       let jet = clean * smoothstep(BED_SURFACE + 0.055, BED_SURFACE + 0.095, q.y * VIEW_HEIGHT);
@@ -119,7 +119,7 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   F[V.emb + k] = max(stop.w, 0.0) * lit;
   // Near coals and stone catch a spark. It is drawn in front of wood, so there it flies on.
   F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || stop.w < 0.0 || heat > 320.0);
-  let glow = select(0.0, 0.17, surface) * dot(soot_color(&SOOT, THERM[k]), LUMA);
+  let glow = select(0.0, 0.17, surface) * dot(soot_color(THERM[k]), LUMA);
   textureStore(aux, id.xy, vec4f(length(flow), heat, 1.0, glow));
 }
 
