@@ -164,6 +164,20 @@ export class Fire {
     if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds);
   }
 
+  get shown(): Log | undefined {
+    return this.poses.gliding ? this.poses.shown : undefined;
+  }
+
+  glide(encoder: GPUCommandEncoder, period: number): void {
+    if (!this.steps || this.holding) return;
+    // The tick has already drawn the wood. Space the intervening frames evenly up to the next tick.
+    const stride = period / (1000 * DT);
+    const before = Math.max(1, Math.floor((this.alpha + 0.001) / stride));
+    const after = Math.max(0, Math.floor((1 - this.alpha - 0.001) / stride));
+    const log = this.scene.glide(DT, before / (1 + before + after));
+    if (log && this.poses.preview(log, true)) this.renderer.preview(encoder, this.scene, this.poses);
+  }
+
   preview(encoder: GPUCommandEncoder, log: Log): void {
     if (this.steps && this.poses.preview(log)) this.renderer.preview(encoder, this.scene, this.poses);
   }

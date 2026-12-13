@@ -37,6 +37,7 @@ export class Poses {
   private readonly slots = new Map<number, Slot>();
   readonly logs: Log[] = [];
   shown?: Log;
+  gliding = false;
   picked?: number;
   tick = 0;
   private readonly prior = new Float32Array(16 * MAX_LOGS);
@@ -57,8 +58,8 @@ export class Poses {
     this.sweep.destroy();
   }
 
-  /** Draw the hand between ticks. Leave the slot and the obstacle sweep on the fixed clock. */
-  preview(log: Log): boolean {
+  /** Draw a single moving log between ticks. Leave the slot and the obstacle sweep on the fixed clock. */
+  preview(log: Log, gliding = false): boolean {
     const slot = this.slots.get(log.grain);
     if (!slot || (this.shown && this.shown.grain !== log.grain)) return false;
     this.refit = 0;
@@ -66,6 +67,7 @@ export class Poses {
     this.capsule(this.shown ?? slot.now);
     this.capsule(log);
     this.shown = log;
+    this.gliding = gliding;
     this.transform(slot, log);
     this.d.queue.writeBuffer(this.transforms, 64 * slot.index, this.data, 16 * slot.index, 16);
     this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 20);
@@ -142,6 +144,7 @@ export class Poses {
       if (restored) this.capsule(restored);
     }
     this.shown = undefined;
+    this.gliding = false;
     if (!layout && !this.bounds[1]) return false;
     if (logs.length) this.d.queue.writeBuffer(this.transforms, 0, this.data, 0, 16 * logs.length);
     this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 4 + 8 * Math.max(this.bounds[1], this.refit));

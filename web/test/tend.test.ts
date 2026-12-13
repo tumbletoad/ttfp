@@ -242,8 +242,8 @@ test('a fast drag lets go of a log in flight, and a pause before letting go lays
     for (let i = 0; i < pause; i++) h.step();
     h.step();
     h.send(h.window, 'pointerup', x, y, { button: 0, buttons: 0 });
-    h.step();
     assert.equal(h.hands.busy, false);
+    h.step();
     assert.equal(h.fire.scene.landing(grain) === undefined, !pause);
     if (pause) continue;
     // Cancelling another drag leaves the throw where it has flown.

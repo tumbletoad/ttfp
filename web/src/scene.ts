@@ -370,10 +370,10 @@ export class Scene {
   }
 
   /** Nearest smooth wood on the camera ray, in picture metres. Ignore individual bark chips. */
-  pick(x: number, y: number): Hit | undefined {
+  pick(x: number, y: number, shown?: Log): Hit | undefined {
     let hit: Hit | undefined;
     for (const rest of this.pile) {
-      const p = this.falling.get(rest.log.grain)?.now ?? rest;
+      const p = shown?.grain === rest.log.grain ? shape(shown, this.keys[2][0]) : this.now(rest);
       const { log, width } = p, { a, b } = log;
       if (x < Math.min(a[0], b[0]) - width || x > Math.max(a[0], b[0]) + width) continue;
       let z = Math.max(a[2], b[2]) + width;
@@ -447,7 +447,7 @@ export class Scene {
 
   /** Pull toward the viewer unless the load catches the front face. */
   draw(log: Log): number {
-    const i = this.logs.indexOf(log), p = this.now(this.pile[i]);
+    const i = this.logs.findIndex(l => l.grain === log.grain), p = this.now(this.pile[i]);
     const q = this.above(i).find(l => (contact(l, p, true)?.y ?? 0) > 0.0001);
     if (!q) return 0;
     const hit = contact(p, q, true);
@@ -460,7 +460,7 @@ export class Scene {
     let p = shape(held, this.keys[2][0]);
     let aim = held;
     if (i >= 0 && !this.isFresh(held)) {
-      const current = this.now(this.pile[i]);
+      const current = stride === 0 && held !== this.logs[i] ? p : this.now(this.pile[i]);
       const above = this.above(i);
       const covered = (q: Piece) => above.some(o => (contact(o, q, true)?.y ?? 0) > 0.0001);
       const first = origin.pile.find(q => q.log.grain === held.grain) ?? current;
@@ -903,8 +903,18 @@ export class Scene {
     }
   }
 
+  glide(dt: number, t: number): Log | undefined {
+    if (this.falling.size !== 1) return;
+    const fall = this.falling.values().next().value!;
+    const i = this.logs.indexOf(fall.now.log);
+    const next = this.fit(this.width, this.height);
+    next.advance(dt, undefined, true);
+    const then = next.now(next.pile[i]);
+    if (then.log !== fall.now.log) return pose(between(fall.now, then, t));
+  }
+
   /** Advance the moving poses in place. Support order stays fixed. `exits` hears of each piece that moved out of the picture. */
-  advance(dt: number, exits?: number[]): boolean {
+  advance(dt: number, exits?: number[], preview = false): boolean {
     if (!this.falling.size) return false;
     const landed: number[] = [];
     // Going wholly out of sight leaves too, however little showed before.
@@ -959,7 +969,7 @@ export class Scene {
       // Let new logs arrive on narrow screens.
       if (!fall.arriving) out(i, was);
     }
-    for (const i of landed) this.land(i);
+    if (!preview) for (const i of landed) this.land(i);
     return true;
   }
 
