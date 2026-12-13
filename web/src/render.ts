@@ -83,6 +83,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   return compile(device, {
     emit: compute(light, 'emit'),
     stops: compute(light, 'lay_stops'),
+    reveal: compute(light, 'reveal'),
     luminance: compute(pyramid, 'luminance'),
     halve: compute(pyramid, 'halve'),
     downsample: compute(pyramid, 'downsample'),
@@ -137,7 +138,8 @@ export class Renderer {
   private airGroup?: GPUBindGroup;
   private emitGroups: GPUBindGroup[] = [];
   private stopsGroup!: GPUBindGroup;
-  private sinceMove = 0;
+  private revealGroups: GPUBindGroup[] = [];
+  private moved = true;
   private projections = 0;
   private blendGroups: GPUBindGroup[] = [];
   private pyramid: GPUTexture[] = [];
@@ -337,7 +339,9 @@ export class Renderer {
     [this.auxLevels, this.auxGroups] = this.halvings(this.aux, 1, owned);
     this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned);
     this.emitGroups = [];
-    this.projections = this.sinceMove = 0;
+    this.revealGroups = [];
+    this.projections = 0;
+    this.moved = true;
     let levels = 0;
     while (levels < 6 && (nx >> (levels + 1)) << (levels + 1) === nx && (ny >> (levels + 1)) << (levels + 1) === ny) levels++;
     // Each light's Gaussian runs where it spans at least two and a half texels.
@@ -407,7 +411,8 @@ export class Renderer {
   setScene(scene: Scene, poses: Poses): void {
     this.poses = poses;
     cpu?.open('surfaces');
-    this.projections = this.sinceMove = 0;
+    this.projections = 0;
+    this.moved = true;
     this.timber.layout(scene, poses, this.surfaces, this.timeEvent);
     this.bindFrame();
     cpu?.close();
@@ -454,7 +459,7 @@ export class Renderer {
 
   move(encoder: GPUCommandEncoder, scene: Scene, poses: Poses): void {
     this.timber.draw(encoder, scene, poses, this.timeEvent);
-    this.sinceMove = 0;
+    this.moved = true;
   }
 
   private saveStops(encoder: GPUCommandEncoder): void {
@@ -465,9 +470,7 @@ export class Renderer {
   preview(encoder: GPUCommandEncoder, scene: Scene, poses: Poses): void {
     const box = this.timber.draw(encoder, scene, poses, this.timeEvent);
     if (!box) return;
-    // All previews alter the same projection. Keep the other one's depths until the next tick.
-    if (this.sinceMove >= 2) this.saveStops(encoder);
-    this.sinceMove = 0;
+    this.moved = true;
     const { nx, ny } = this.grid;
     const scale = ny / scene.height;
     const margin = (nx - scale * scene.width) / 2;
@@ -476,12 +479,12 @@ export class Renderer {
     const y = Math.max(0, Math.floor((ny - box.bottom * scale - pad) / 8));
     const w = Math.min(nx / 8, Math.ceil((box.right * scale + margin + pad) / 8)) - x;
     const h = Math.min(ny / 8, Math.ceil((ny - box.top * scale + pad) / 8)) - y;
+    const origin = { x: 8 * x, y: 8 * y };
+    encoder.copyTextureToTexture({ texture: this.stops, origin }, { texture: this.previousStops, origin }, [8 * w, 8 * h]);
     this.viewU[22] = x + 1;
     this.viewU[23] = y + 1;
     const pass = encoder.beginComputePass();
-    pass.setPipeline(this.pipes.stops);
-    pass.setBindGroup(0, this.stopsGroup);
-    pass.dispatchWorkgroups(w, h);
+    this.layStops(pass, w, h);
     pass.setPipeline(this.pipes.emit);
     pass.setBindGroup(0, this.emitGroups[this.cur]);
     pass.dispatchWorkgroups(w, h);
@@ -532,7 +535,6 @@ export class Renderer {
           { binding: 7, resource: this.linear },
           { binding: 8, resource: { buffer: this.grid.buffer } },
           { binding: 9, resource: this.stops.createView() },
-          { binding: 10, resource: this.previousStops.createView() },
         ],
       }),
     );
@@ -626,11 +628,44 @@ export class Renderer {
     v[19] = g.h * 2 ** near.level;
     v[20] = 1 / near.size[0];
     v[21] = 1 / near.size[1];
-    u[27] = this.sinceMove < 2 ? 1 : 0;
     this.alpha = alpha;
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
     u[22] = u[23] = 0;
+  }
+
+  private layStops(pass: GPUComputePassEncoder, w: number, h: number): void {
+    pass.setPipeline(this.pipes.stops);
+    pass.setBindGroup(0, this.stopsGroup);
+    pass.dispatchWorkgroups(w, h);
+    if (this.projections < 2) return;
+    pass.setPipeline(this.pipes.reveal);
+    pass.setBindGroup(0, this.revealGroups[1 - this.cur]);
+    pass.dispatchWorkgroups(w, h);
+  }
+
+  private rays(volume: Volume, previous: boolean): GPUBindGroup {
+    const cur = this.cur;
+    return this.device.createBindGroup({
+      layout: (previous ? this.pipes.reveal : this.pipes.emit).getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 2, resource: { buffer: this.soot } },
+        { binding: 3, resource: this.flames[cur].createView() },
+        { binding: 8, resource: this.linear },
+        { binding: 9, resource: volume.heat.createView() },
+        { binding: 10, resource: volume.velocity.createView() },
+        { binding: 12, resource: this.near[cur].createView() },
+        { binding: 14, resource: this.stops.createView() },
+        ...(previous ? [
+          { binding: 16, resource: this.previousStops.createView() },
+        ] : [
+          { binding: 1, resource: { buffer: this.grid.buffer } },
+          { binding: 4, resource: this.aux.createView() },
+          { binding: 5, resource: { buffer: this.therm } },
+        ]),
+      ],
+    });
   }
 
   project(encoder: GPUCommandEncoder, passes: Passes, reach: number, volume: Volume, heat: boolean): void {
@@ -639,32 +674,17 @@ export class Renderer {
     this.update(1, reach);
     this.cur = volume.current;
     if (heat) this.ticks++;
-    if (!this.sinceMove && this.projections) this.saveStops(encoder);
+    if (this.moved && this.projections) this.saveStops(encoder);
     this.projections++;
     let pass = passes.compute(encoder, 'light');
     pass = passes.stage(pass, 'light/emit');
-    if (this.sinceMove++ === 0) {
-      pass.setPipeline(this.pipes.stops);
-      pass.setBindGroup(0, this.stopsGroup);
-      pass.dispatchWorkgroups(g.nx / 8, g.ny / 8);
+    this.revealGroups[this.cur] ??= this.rays(volume, true);
+    if (this.moved) {
+      this.moved = false;
+      this.layStops(pass, g.nx / 8, g.ny / 8);
     }
     pass.setPipeline(this.pipes.emit);
-    this.emitGroups[this.cur] ??= this.device.createBindGroup({
-      layout: this.pipes.emit.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 1, resource: { buffer: g.buffer } },
-        { binding: 2, resource: { buffer: this.soot } },
-        { binding: 3, resource: this.flames[this.cur].createView() },
-        { binding: 4, resource: this.aux.createView() },
-        { binding: 5, resource: { buffer: this.therm } },
-        { binding: 8, resource: this.linear },
-        { binding: 9, resource: volume.heat.createView() },
-        { binding: 10, resource: volume.velocity.createView() },
-        { binding: 12, resource: this.near[this.cur].createView() },
-        { binding: 14, resource: this.stops.createView() },
-      ],
-    });
+    this.emitGroups[this.cur] ??= this.rays(volume, false);
     pass.setBindGroup(0, this.emitGroups[this.cur]);
     pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
     if (heat) {
