@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SLANT } from '../src/camera';
+import { SLANT, VIEW_HEIGHT } from '../src/camera';
+import type { Fire } from '../src/fire';
 import { Life } from '../src/life';
 import { axes } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { Scene, smooth, type Log } from '../src/scene';
-import { lift } from '../src/tend';
+import { lift, tending } from '../src/tend';
 
 function pile() {
   const rng = new Rng(seedOf(17));
@@ -89,4 +90,129 @@ test('lifting a pinched end makes progress as its load tips off', () => {
     for (const end of ['a', 'b'] as const) assert.ok(Math.abs(log[end][1] - prior[end][1]) < 0.03);
   }
   assert.ok(log.b[1] > hit.log.b[1] + 0.15);
+});
+
+// Just enough of the page for the event handlers, which are what a user drives.
+class Classes extends Set<string> {
+  toggle(name: string, on: boolean) { if (on) this.add(name); else this.delete(name); }
+  remove(name: string) { this.delete(name); }
+  contains(name: string) { return this.has(name); }
+}
+class Element extends EventTarget {
+  classList = new Classes();
+  clientWidth = 1440;
+  clientHeight = 900;
+  captured = new Set<number>();
+  setPointerCapture(id: number) { this.captured.add(id); }
+  hasPointerCapture(id: number) { return this.captured.has(id); }
+  releasePointerCapture(id: number) { this.captured.delete(id); }
+  contains(other: unknown) { return other === this; }
+  querySelector() { return { textContent: '' }; }
+  blur() {}
+}
+
+function hearth(open = false) {
+  const canvas = new Element(), add = new Element();
+  Object.assign(globalThis, {
+    window: new EventTarget(),
+    document: Object.assign(new EventTarget(), { body: { classList: new Classes() }, elementFromPoint: () => canvas }),
+  });
+  const tended: { scene: Scene; holding: boolean }[] = [];
+  let taps = 0;
+  const fire = {
+    scene: pile(),
+    tend(scene: Scene, holding = false) { this.scene = scene; tended.push({ scene, holding }); },
+    tap() { taps++; },
+  };
+  const hands = tending(canvas as unknown as HTMLCanvasElement, add as unknown as HTMLButtonElement,
+    () => fire as unknown as Fire, () => !open);
+  const at = (x: number, y: number) => ({
+    clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
+    clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
+  });
+  const send = (target: EventTarget, type: string, x: number, y: number, more: object) => {
+    const e = Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, isPrimary: true, pointerType: 'mouse', ...at(x, y), ...more });
+    target.dispatchEvent(e);
+    return e;
+  };
+  // A browser sends the pointer event, then the compatible mouse event.
+  const press = (x: number, y: number, button: number, buttons: number) => {
+    const down = send(canvas, 'pointerdown', x, y, { button, buttons });
+    return { down, mouse: send(canvas, 'mousedown', x, y, { button, buttons }) };
+  };
+  const wheel = (x: number, y: number, buttons = 4) => press(x, y, 1, buttons).mouse;
+  const grains = () => fire.scene.logs.map(l => l.grain);
+  return { canvas, fire, hands, tended, taps: () => taps, send, press, wheel, grains, window: globalThis.window };
+}
+
+test('a wheel press on wood takes that piece out at once and lets its load settle', () => {
+  const h = hearth(), before = h.grains();
+  const e = h.wheel(0.033, 0.244);
+  assert.equal(e.defaultPrevented, true);
+  assert.deepEqual(h.grains(), before.filter(g => g !== 0));
+  assert.equal(h.tended.length, 1);
+  // Not held: the wood ledger drops the fuel and spaces the next feed as for any removal.
+  assert.equal(h.tended[0].holding, false);
+  assert.equal(h.taps(), 0);
+  assert.equal(h.hands.busy, false);
+  // The piece it carried was resting on it and now comes down.
+  const height = () => {
+    const { a, b } = h.fire.scene.logs.find(l => l.grain === 3)!;
+    return a[1] + b[1];
+  };
+  const start = height();
+  assert.ok(h.fire.scene.advance(1 / 60));
+  assert.ok(height() < start, `${height()} vs ${start}`);
+});
+
+test('a wheel press reaches a piece while it falls', () => {
+  const h = hearth();
+  h.wheel(0.033, 0.244);
+  for (let i = 0; i < 4; i++) h.fire.scene.advance(1 / 60);
+  const log = h.fire.scene.logs.find(l => l.grain === 3)!;
+  assert.notDeepEqual(log, h.fire.scene.landing(3));
+  const x = (log.a[0] + log.b[0]) / 2, y = (log.a[1] + log.b[1]) / 2 - SLANT * (log.a[2] + log.b[2]) / 2;
+  assert.equal(h.fire.scene.pick(x, y)?.log.grain, 3);
+  assert.equal(h.wheel(x, y).defaultPrevented, true);
+  assert.ok(!h.grains().includes(3));
+});
+
+test('a wheel press leaves the fire alone off the wood, with other buttons, and with the settings open', () => {
+  const miss = hearth();
+  assert.equal(miss.fire.scene.pick(0, 0.85), undefined);
+  assert.equal(miss.wheel(0, 0.85).defaultPrevented, false);
+  for (const buttons of [5, 6]) assert.equal(miss.wheel(0.033, 0.244, buttons).defaultPrevented, false);
+  assert.equal(miss.press(-0.18, 0.235, 2, 2).mouse.defaultPrevented, false);
+  assert.equal(miss.tended.length, 0);
+  const open = hearth(true);
+  assert.equal(open.wheel(0.033, 0.244).defaultPrevented, false);
+  assert.equal(open.tended.length, 0);
+});
+
+test('a wheel press never takes wood out of a hand', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = hearth();
+    h.send(h.canvas, 'pointerdown', 0.59, 0.27, { pointerType, button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', 0.62, 0.4, { pointerType, buttons: 1 });
+    assert.equal(h.hands.busy, true);
+    const count = h.tended.length, held = h.grains();
+    // A mouse chord reports both buttons. A wheel press beside a touch reports only its own.
+    assert.equal(h.wheel(-0.18, 0.235, pointerType === 'mouse' ? 5 : 4).defaultPrevented, false);
+    assert.equal(h.tended.length, count);
+    assert.deepEqual(h.grains(), held);
+    assert.equal(h.hands.busy, true);
+  }
+});
+
+test('a wheel press right after a left tap lets the tap land first', () => {
+  const h = hearth();
+  h.press(0.59, 0.27, 0, 1);
+  h.send(h.window, 'pointerup', 0.59, 0.27, { button: 0, buttons: 0 });
+  const tapped = h.fire.scene.pick(0.59, 0.27)!.log.grain;
+  assert.equal(h.wheel(-0.18, 0.235).defaultPrevented, true);
+  assert.equal(h.taps(), 1);
+  assert.equal(h.hands.busy, false);
+  assert.ok(h.grains().includes(tapped));
+  assert.equal(h.tended.at(-1)!.holding, false);
+  assert.equal(h.grains().length, pile().logs.length - 1);
 });

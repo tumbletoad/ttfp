@@ -94,7 +94,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let hand: Hand | undefined;
   let latest: PointerEvent | undefined;
   let touchedWood = false;
-  const picture = (e: PointerEvent): Point => ({
+  const picture = (e: MouseEvent): Point => ({
     x: (2 * e.clientX / canvas.clientWidth - 1) * fire().scene.halfWidth,
     y: (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT,
   });
@@ -204,6 +204,17 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   canvas.addEventListener('pointerdown', begin);
   add.addEventListener('pointerdown', begin);
+  // A wheel press takes the piece straight out, as carrying it to Remove does.
+  // Mousedown, because its default starts autoscroll and a chord still reaches it.
+  // The pointerdown before it has already settled a queued left release.
+  canvas.addEventListener('mousedown', e => {
+    if (hand || e.button !== 1 || e.buttons !== 4 || !enabled()) return;
+    const scene = fire().scene, { x, y } = picture(e);
+    const hit = scene.pick(x, y);
+    if (!hit) return;
+    e.preventDefault();
+    fire().tend(scene.remove(hit.log.grain, 'hand'));
+  });
   add.addEventListener('click', e => {
     if (e.detail || hand) return;
     const scene = fire().scene, log = scene.fresh();
