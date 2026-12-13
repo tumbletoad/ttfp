@@ -118,11 +118,11 @@ function hearth(open = false) {
     window: new EventTarget(),
     document: Object.assign(new EventTarget(), { body: { classList: new Classes() }, elementFromPoint: () => under }),
   });
-  const tended: { scene: Scene; holding: boolean }[] = [];
+  const tended: { scene: Scene; holding: boolean; picked?: number }[] = [];
   let taps = 0;
   const fire = {
     scene: pile(),
-    tend(scene: Scene, holding = false) { this.scene = scene; tended.push({ scene, holding }); },
+    tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
     tap() { taps++; },
     departed: [] as number[],
     depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
@@ -312,4 +312,28 @@ test('a tap cannot bring back a log that flew out during the press', () => {
   h.step();
   assert.equal(h.taps(), 1);
   assert.ok(!h.grains().includes(a.grain));
+});
+
+test('a tap or a hand names the wood it moves from the fire, so it keeps its heat; new wood names none', () => {
+  const tap = hearth(), tapped = tap.fire.scene.pick(0.59, 0.27)!.log.grain;
+  tap.send(tap.canvas, 'pointerdown', 0.59, 0.27, { button: 0, buttons: 1 });
+  tap.send(tap.window, 'pointerup', 0.59, 0.27, { button: 0, buttons: 0 });
+  tap.step();
+  assert.equal(tap.taps(), 1);
+  assert.equal(tap.tended.at(-1)!.picked, tapped);
+  const hand = hearth(), held = hand.fire.scene.pick(0.59, 0.27)!.log.grain;
+  drag(hand, [0.59, 0.27], [[0.59, 0.35], [0.6, 0.4]]);
+  const moves = hand.tended.slice(1);
+  assert.ok(moves.length > 1 && moves.every(t => t.picked === held));
+  const fresh = hearth(), log = fresh.fire.scene.fresh()!;
+  fresh.send(fresh.add, 'pointerdown', 0, 0.4, { button: 0, buttons: 1 });
+  for (const [x, y] of [[0, 0.45], [0.1, 0.4]]) {
+    fresh.send(fresh.window, 'pointermove', x, y, { buttons: 1 });
+    fresh.step();
+  }
+  fresh.over(fresh.canvas);
+  fresh.send(fresh.window, 'pointerup', 0.1, 0.4, { button: 0, buttons: 0 });
+  fresh.step();
+  assert.ok(fresh.grains().includes(log.grain));
+  assert.ok(fresh.tended.every(t => t.picked === undefined));
 });

@@ -140,7 +140,8 @@ export class Fire {
   }
 
   /** Accept the last proposal before the next fixed step. */
-  tend(scene: Scene, holding = false): void {
+  tend(scene: Scene, holding = false, picked?: number): void {
+    if (picked !== undefined) this.poses.picked = picked;
     this.knocks.push(...scene.knocks.splice(0));
     if (this.holding && !holding) this.wood.release(scene);
     this.holding = holding;
@@ -358,6 +359,8 @@ export class Fire {
       if (this.poses.bounds[0]) this.volume.move(encoder);
       this.renderer.move(encoder, this.scene, this.poses);
     }
+    if (!this.holding) this.poses.picked = undefined;
+    this.poses.tick = this.steps + 1;
     this.throwKnocks();
     this.volume.step(encoder, this.passes);
     this.renderer.project(encoder, this.passes, this.reach(), this.volume, true);

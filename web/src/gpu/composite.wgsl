@@ -30,8 +30,6 @@ const NEAR_LIGHT: f32 = 1.5;
 const FAR_LIGHT: f32 = 1.5;
 const FAR_SHARE: vec3f = vec3f(0.38, 0.33, 0.18);
 const LIGHT_SPAN: f32 = 0.05;
-/** Height of the middle of the bed of embers, meters: the floor sees its front face glow. */
-const BED_MIDDLE: f32 = FLOOR + 0.015;
 /** How far along the bed the coals read its heat, meters, so neighbours glow out of step. */
 const COAL_SPREAD: f32 = 0.08;
 /** How deep the strip of embers lies, meters, and how much of their heat's light its surface gives. */
@@ -153,19 +151,38 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
   let b = textureLoad(surf_b, p, 0);
   let c = textureLoad(surf_c, p, 0);
   var state = vec2f(0.0);
+  var decay = 0.0;
   if (c.y < 0.0) {
     let t = along(b.z);
-    let k = 1u + 3u * u32(-c.y - 1.0) + u32(t.x);
+    let owner = owner_of(c.y);
+    let k = 1u + 3u * owner + u32(t.x);
     state = mix(wood[k].xw, wood[k + 1u].xw, t.y);
+    // Only a carried pixel holds a correction, so its piece's visit decides how much is left.
+    if (c.y > -1.0) {
+      let elapsed = V.tick - visits.piece[owner].tick;
+      if (elapsed < visits.span) { decay = pow(1.0 - V.therm_rate, f32(elapsed)); }
+    }
   }
-  return unpack(a, b, c, g, state);
+  return unpack(a, b, c, g, state, decay);
 }
 
+// A carried wood pixel packs its owner and marker as half-float bits into c.y, between -1 and 0.
+// Any other wood pixel holds -1 - owner.
+fn carried_bits(y: f32) -> u32 { return (pack2x16float(vec2f(y, 0.0)) & 65535u) - 0x8400u; }
+fn owner_of(y: f32) -> u32 { return select(u32(-y - 1.0), carried_bits(y) >> 5u, y > -1.0); }
+
 // One pixel of the surface cache, with the wood's temperature and scorch where it shows wood.
-fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f) -> Surf {
+// `decay` is what remains of a carried correction.
+fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f, decay: f32) -> Surf {
   let n = b.xy * 2.0 - 1.0;
   // A negative marker samples the bed, with -1.5 directly below.
-  let mark = c.x;
+  var mark = c.x;
+  var delta = 0.0;
+  if (c.y < 0.0 && c.y > -1.0) {
+    let code = carried_bits(c.y) & 31u;
+    mark = select(f32(code) * (0.51 / 30.0), -1.5, code == 31u);
+    delta = c.x * decay;
+  }
   var at = g;
   if (mark < 0.0) {
     at = vec2f(g.x + (-mark - 1.5) * COAL_SPREAD / V.cell, BED_MIDDLE / V.cell);
@@ -179,7 +196,7 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f) -> Surf {
     let fibre = a.r * mix(vec3f(1.0, 0.95, 0.74), vec3f(0.32, 0.135, 0.053), toast);
     albedo = mix(fibre, a.g * vec3f(1.0, 0.94, 0.91), charred);
     let warm = smoothstep(600.0, 950.0, state.x);
-    let temp = mix(state.x, therm_at(at), warm) + 0.4 * (state.x - 1100.0);
+    let temp = mix(state.x, therm_at(at) + delta, warm) + 0.4 * (state.x - 1100.0);
     // Lifted char keeps a little heat in the grain as it leaves the flame.
     glow = charred * (soot_color(max(temp + c.w, 0.0)) * c.z
       + vec3f(0.09, 0.008, 0.0) * warm * albedo);
@@ -194,17 +211,7 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f) -> Surf {
     max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit));
 }
 
-// The surface's heat between the cells, see `thermal` in emit.wgsl.
-fn therm_at(g: vec2f) -> f32 {
-  let a = clamp(g - 0.5, vec2f(0.0), vec2f(f32(V.nx) - 1.001, f32(V.ny) - 1.001));
-  let i = u32(a.x);
-  let j = u32(a.y);
-  let f = a - vec2f(f32(i), f32(j));
-  let k = j * V.nx + i;
-  let low = mix(THERM[k], THERM[k + 1u], f.x);
-  let high = mix(THERM[k + V.nx], THERM[k + V.nx + 1u], f.x);
-  return mix(low, high, f.y);
-}
+fn therm_at(g: vec2f) -> f32 { return heat_at(g, vec2u(V.nx, V.ny)); }
 
 fn grid_x(pixel: f32) -> f32 {
   return (pixel - 0.5 * f32(V.w)) * V.pitch / V.cell + 0.5 * f32(V.nx);
@@ -266,7 +273,8 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
 // A piece leaving the scene, as the surface cache held it: only its own pixels, and
 // none where something now stands in front of it. The blend constant fades it.
-struct Remnant { origin: vec2i, slot: f32, state: array<vec4f, 3> }
+// Its carried heat stays as it was at departure, so nothing it reads can be handed to another piece.
+struct Remnant { origin: vec2i, slot: u32, decay: f32, state: array<vec4f, 3> }
 @group(1) @binding(0) var<uniform> R: Remnant;
 @group(1) @binding(1) var remnant_a: texture_2d<f32>;
 @group(1) @binding(2) var remnant_b: texture_2d<f32>;
@@ -277,12 +285,12 @@ fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let at = vec2i(pos.xy) - R.origin;
   let a = textureLoad(remnant_a, at, 0);
   let c = textureLoad(remnant_c, at, 0);
-  if (c.y != R.slot || textureLoad(surf_a, vec2i(pos.xy), 0).a > a.a + 1.5 / 255.0) { discard; }
+  if (c.y >= 0.0 || owner_of(c.y) != R.slot || textureLoad(surf_a, vec2i(pos.xy), 0).a > a.a + 1.5 / 255.0) { discard; }
   let b = textureLoad(remnant_b, at, 0);
   let t = along(b.z);
   let i = u32(t.x);
   let state = mix(R.state[i].xw, R.state[i + 1u].xw, t.y);
-  return vec4f(hearth(pos, unpack(a, b, c, grid_at(pos), state)), 1.0);
+  return vec4f(hearth(pos, unpack(a, b, c, grid_at(pos), state, R.decay)), 1.0);
 }
 
 // The hearth at this pixel, lit by the fire, behind the flames.
