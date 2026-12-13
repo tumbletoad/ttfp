@@ -41,6 +41,7 @@ struct Capsule { a: vec3f, radius: f32, b: vec3f, fit: f32 }
 struct Sweep { count: vec4f, pieces: array<Capsule> }
 @group(0) @binding(7) var<storage, read> sweep: Sweep;
 @group(0) @binding(9) var<storage, read> poses: array<Pose>;
+@group(0) @binding(10) var<storage, read> feet: array<u32>;
 
 const SPLIT: u32 = 2u;
 const BROKEN_A: u32 = 4u;
@@ -357,14 +358,25 @@ fn gap_to_wood(p: vec3f, n: u32, limit: f32) -> f32 {
   return min(limit, max(outside(l, f, (point - l.a) * f.basis), gap));
 }
 
+// The gap to the nearest log in a list other than `own`, up to `limit`.
+fn nearest_wood(p: vec3f, list: u32, own: u32, limit: f32) -> f32 {
+  var nearest = limit;
+  for (var j = 0u; j < log_count(); j += 32u) {
+    var bits = feet[8u * list + j / 32u];
+    while (bits != 0u) {
+      let n = j + firstTrailingBit(bits);
+      if (n != own) { nearest = gap_to_wood(p, n, nearest); }
+      bits &= bits - 1u;
+    }
+  }
+  return nearest;
+}
+
 // How near a point lies to wood or embers other than log `own`, as 1 at a touch.
 fn exposure(p: vec3f, own: u32) -> f32 {
   let bed = max(p.y - bed_base(bed_row(p.x), p.z), 0.0);
-  var nearest = min(bed, CONTACT);
-  for (var n = 0u; n < log_count(); n++) {
-    if (n == own) { continue; }
-    nearest = gap_to_wood(p, n, nearest);
-  }
+  let strip = u32(clamp(32.0 * (0.5 + p.x / (pitch() * scn(14u))), 0.0, 31.0));
+  let nearest = nearest_wood(p, 32u + strip, own, min(bed, CONTACT));
   // Close contact shields the grain. Across a gap the bed dominates again.
   return mix(exp(-nearest / WARMTH), exp(-bed / WARMTH), smoothstep(WARMTH, CONTACT, nearest));
 }

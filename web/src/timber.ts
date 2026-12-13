@@ -44,7 +44,7 @@ type Timer = (name: string) => GPUComputePassTimestampWrites | undefined;
 
 /** Fit the log sections and resolve the four hearth samples at each pixel. */
 export class Timber {
-  private readonly low = new Uint32Array(32 * 8);
+  private readonly low = new Uint32Array(64 * 8);
   private readonly feet: GPUBuffer;
   private readonly idView: GPUTextureView;
   private readonly depthView: GPUTextureView;
@@ -119,7 +119,7 @@ export class Timber {
     this.material = d.createBindGroup({
       layout: this.shade.getBindGroupLayout(0),
       entries: [scn, transform, { binding: 2, resource: this.idView }, { binding: 3, resource: this.depthView },
-        { binding: 4, resource: { buffer: this.feet } }, { binding: 7, resource: { buffer: poses.sweep } }],
+        { binding: 10, resource: { buffer: this.feet } }, { binding: 7, resource: { buffer: poses.sweep } }],
     });
     this.colorPass = {
       colorAttachments: surfaces.map(t => ({ view: t.createView(), loadOp: 'load' as const, storeOp: 'store' as const })),
@@ -165,20 +165,22 @@ export class Timber {
       box.log = l;
       project(box, scene, ...l.a, ...l.b, bound(l));
     }
-    // Each of 32 strips knows only the low pieces that could shade its stone or coals.
     const pad = 1 + FOOTING / scene.pitch;
-    this.low.fill(0);
-    for (let i = 0; i < logs.length; i++) {
-      const box = this.boxes[i];
-      if (box.low > FLOOR + CONTACT) continue;
-      const start = Math.max(0, Math.floor(32 * (box.left - pad) / width));
-      const end = Math.min(32, Math.ceil(32 * (box.right + pad) / width));
-      for (let j = start; j < end; j++) this.low[8 * j + (i >> 5)] |= 1 << (i & 31);
-    }
-    this.d.queue.writeBuffer(this.feet, 0, this.low);
     const reach = CONTACT + scene.pitch;
     const margin = reach / scene.pitch;
     const rise = margin * Math.sqrt(1 + SLANT * SLANT);
+    this.low.fill(0);
+    for (let i = 0; i < logs.length; i++) {
+      const box = this.boxes[i];
+      const list = (row: number, from: number, to: number) => {
+        for (let j = Math.max(0, Math.floor(32 * from)); j < Math.min(32, Math.ceil(32 * to)); j++) this.low[8 * (row + j) + (i >> 5)] |= 1 << (i & 31);
+      };
+      // Each of 32 strips knows only the low pieces that could shade its stone or coals, and then all that could
+      // shade its wood.
+      if (box.low <= FLOOR + CONTACT) list(0, (box.left - pad) / width, (box.right + pad) / width);
+      list(32, (box.left - margin) / width, (box.right + margin) / width);
+    }
+    this.d.queue.writeBuffer(this.feet, 0, this.low);
     if (b[1]) { left = width; top = height; right = bottom = 0; }
     for (let i = 4; i < 4 + 8 * b[1]; i += 8) {
       project(this.box, scene, b[i], b[i + 1], b[i + 2], b[i + 4], b[i + 5], b[i + 6], b[i + 3]);
