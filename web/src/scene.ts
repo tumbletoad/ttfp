@@ -266,7 +266,8 @@ function contact(base: Piece, p: Piece, cut = false,
   if (a.x * b.x + a.z * b.z > 0) return;
   if (cross(a, b) < 0) [a, b] = [b, a];
   let c = support(a.z - b.z, 0, b.x - a.x);
-  for (let step = 0; step < 24; step++) {
+  // A glancing contact at a bevel can take over 30 refinements.
+  for (let step = 0; step < 64; step++) {
     const u = cross(b, c), v = cross(c, a), w = cross(a, b);
     if (u < 0 || v < 0) {
       if (u + v < 0) return;
