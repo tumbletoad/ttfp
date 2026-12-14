@@ -631,6 +631,36 @@ test('a hard strike splits brittle wood once and carries its fuel and heat throu
   assert.ok(hit(0.05, 3)! < 0.4);
 });
 
+test('cutting unevenly burned wood twice preserves its remaining mass', () => {
+  const rng = new Rng(seedOf(53));
+  const wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9);
+  wood.layout(scene);
+  const fuel = wood.material(-2);
+  fuel.parts[0].left *= 0.1;
+  fuel.parts[1].left *= 0.55;
+  const left = fuel.parts.reduce((n, p) => n + p.left, 0);
+  const full = fuel.parts.reduce((n, p) => n + p.capacity, 0);
+  const mass = scene.mass(fuel.dry, left / full);
+  let grain = fuel.dry.grain;
+  for (const [cut, seconds, count] of [[5 / 12, 2, 2], [0.5, 20, 3]]) {
+    scene.crack = { grain, cut, ratio: 2 };
+    scene = wood.proceed(scene, true, seconds);
+    wood.layout(scene);
+    const pieces = scene.loads().filter(l => l.log.source === fuel.dry.grain);
+    assert.equal(pieces.length, count);
+    assert.ok(Math.abs(pieces.reduce((n, p) => n + p.mass, 0) - mass) < 1e-10);
+    for (const p of pieces) {
+      const { parts } = wood.material(p.log.grain);
+      const stock = parts.reduce((n, s) => n + s.left, 0);
+      const capacity = parts.reduce((n, s) => n + s.capacity, 0);
+      const expected = scene.mass(fuel.dry, stock / capacity) * capacity / full;
+      assert.ok(Math.abs(p.mass - expected) < 1e-10);
+    }
+    grain = pieces.at(-1)!.log.grain;
+  }
+});
+
 test('the opening span holds a new piece but splits on a fast throw of that same piece', () => {
   for (const thrown of [false, true]) {
     const rng = new Rng(seedOf(17));

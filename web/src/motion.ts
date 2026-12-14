@@ -1,6 +1,6 @@
 import { BED_TOP, FLOOR, SLANT } from './camera';
 import type { Log, Scene } from './scene';
-import { endRing, type Piece, rim, type Touch, touch } from './solid';
+import { endRing, kilograms, type Piece, rim, type Touch, touch } from './solid';
 
 const G = 9.81;
 const SKIN = 0.0002;
@@ -21,7 +21,7 @@ type Patch = Touch & { other?: number; normal: number; across: number; along: nu
   roll: number; pitch: number; yaw: number; slip: number };
 
 export function body(p: Piece, fill = 1) {
-  const mass = p.log.mass ?? 500 * p.volume * (0.3 + 0.7 * fill);
+  const mass = p.log.mass ?? kilograms(p.volume, fill);
   const patches: Patch[] = [], contacts: Load['contacts'] = [], impacts: Impact[] = [];
   const radius = 0.9 * p.width;
   return Object.assign(p, { bringing: undefined as Delivery | undefined, mass, invMass: 1 / mass, invPitch: 12 / (mass * (p.length ** 2 + 3 * radius ** 2)),

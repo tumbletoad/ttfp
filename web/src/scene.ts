@@ -6,7 +6,7 @@
 
 import { BED_DEPTH, BED_TOP, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
 import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, wake } from './motion';
-import { extreme, type Piece, pose, rim, shape, touch } from './solid';
+import { extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch } from './solid';
 export { timber } from './solid';
 export type { Load, Strike } from './motion';
 import { type Key, Rng, fade, lattice, placeSeed } from './rng';
@@ -456,8 +456,11 @@ export class Scene {
     return next;
   }
 
-  mass(log: Log, fill = 1): number {
-    return 500 * shape(log, this.keys[2][0]).volume * (0.3 + 0.7 * fill);
+  mass(log: Log, fill = 1, roundVolume?: number): number {
+    const key = this.keys[2][0];
+    const volume = roundVolume === undefined ? shape(log, key).volume
+      : roundVolume * sectionArea(timber(log, key).split) / Math.PI;
+    return kilograms(volume, fill);
   }
 
   private make(p: Piece) {
@@ -490,8 +493,8 @@ export class Scene {
     }
   }
 
-  /** Lose material in place. A snap at cut is the wood's decision. */
-  erode(log: Log, cut: number): Scene {
+  /** Lose material in place. For an accepted cut the fuel ledger supplies the left mass. */
+  erode(log: Log, cut: number, divide?: (left: number, right: number) => number): Scene {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
     if (!p || (p.awake && !cut)) return this;
@@ -503,9 +506,14 @@ export class Scene {
     let pieces = [log];
     if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24) {
       pieces = [half(log, false, next.nextGrain++, cut), half(log, true, next.nextGrain++, cut)];
-      const mass = log.mass ?? p.mass, left = this.mass(pieces[0]);
-      pieces[0].mass = mass * left / (left + this.mass(pieces[1]));
-      pieces[1].mass = mass - pieces[0].mass;
+      const [left, right] = pieces;
+      const mass = log.mass ?? p.mass;
+      if (divide) left.mass = divide(left.grain, right.grain);
+      else { // A cut without a fuel ledger assumes uniform fill.
+        const dry = this.mass(left);
+        left.mass = mass * dry / (dry + this.mass(right));
+      }
+      right.mass = mass - left.mass;
       const [x, y, z] = pieces[1].a;
       next.knocks.push({ x, y: y + pieces[1].ra - SLANT * z, sparks: 6 });
     }
