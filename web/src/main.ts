@@ -15,6 +15,7 @@ import { tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { PACKED_HDR, Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
+import { Thermometer } from './thermo';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
@@ -262,9 +263,11 @@ async function start(): Promise<void> {
   };
 
   let lost = false;
+  const thermo = new Thermometer(device, document.querySelector('#thermo')!, document.querySelector('#thermo-said')!);
   device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
   device.lost.then((info) => {
     lost = true;
+    thermo.toggle(false);
     console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
     rec?.change({ kind: 'error', message: `device lost: ${info.reason} ${info.message}` });
     void rec?.close();
@@ -314,13 +317,14 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
-  const hands = tending(canvas, add, () => fire, () => !panel.open);
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on);
   const light = (): void => {
     hands.cancel();
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params);
+    thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
   };
@@ -349,6 +353,7 @@ async function start(): Promise<void> {
   const pages = panel.querySelectorAll('section');
   const toShortcuts = panel.querySelector<HTMLButtonElement>('#keys')!;
   const back = panel.querySelector<HTMLButtonElement>('#back')!;
+  const showThermo = panel.querySelector<HTMLInputElement>('[name=thermo]')!;
 
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   const sizeUi = () => {
@@ -358,6 +363,7 @@ async function start(): Promise<void> {
     style.setProperty('--button-scale', String(button));
     style.setProperty('--panel-scale', String(panel));
     meter.place(scale, meterTop);
+    style.setProperty('--meter-bottom', `calc(${digits.style.top} + ${digits.style.height})`);
   };
   sizeUi();
   window.addEventListener('resize', sizeUi);
@@ -388,6 +394,7 @@ async function start(): Promise<void> {
     const choice = drafts[params.draft < 0.3 ? 0 : params.draft < 0.7 ? 1 : 2];
     if (!panel.open) {
       fire.stopStirring();
+      showThermo.checked = thermo.on;
       hideControls();
       choice.checked = true;
       qualityChoice.value = quality;
@@ -443,19 +450,40 @@ async function start(): Promise<void> {
     } else if (t === showStats) {
       showMeter(showStats.checked);
       save({ meter: showStats.checked });
+    } else if (t === showThermo) {
+      thermo.toggle(t.checked);
     }
   });
   window.addEventListener('keydown', (e) => {
-    if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+    if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toLowerCase();
-    if (key === 'escape') hands.cancel();
+    if (thermo.on && !panel.open && !hands.busy && key.startsWith('arrow')) {
+      const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
+      const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
+      const step = e.shiftKey ? 0.05 : 0.01;
+      thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step);
+      e.preventDefault();
+      return;
+    }
+    if (e.repeat) return;
+    if (key === 'escape' && hands.busy) hands.cancel();
     else if (key === 'r') relight();
     else if (hands.busy) return;
-    else if (key === 'm') {
+    else if (key === 't') {
+      thermo.toggle();
+      showThermo.checked = thermo.on;
+    } else if (key === 'm') {
       showMeter(!meter.shown);
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
+    else if (thermo.on && !panel.open) {
+      if (key === 'escape') thermo.toggle(false);
+      else if (key === 'u') thermo.switchUnit();
+      else if ((key === 'enter' || key === ' ') && (e.target === document.body || e.target === canvas)) thermo.pin();
+      else return;
+      e.preventDefault();
+    }
   });
   let air = false;
   canvas.addEventListener('click', e => {
@@ -463,7 +491,20 @@ async function start(): Promise<void> {
     if (e.pointerType !== 'mouse') wake(TAP_REST);
     air = (e.detail === 1 || air) && !hands.touchedWood;
   });
-  canvas.addEventListener('dblclick', () => { if (air) openPanel(); });
+  canvas.addEventListener('dblclick', () => { if (air && !thermo.on) openPanel(); });
+  const aim = (e: PointerEvent, force: boolean): void => {
+    thermo.aim(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, force);
+  };
+  canvas.addEventListener('pointerdown', e => {
+    if (!thermo.on || e.button !== 0 || hands.busy) return;
+    aim(e, true);
+    thermo.pin(e.pointerType === 'mouse' ? !thermo.pinned : true);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!thermo.on || hands.busy) return;
+    if (e.pointerType === 'mouse') aim(e, false);
+    else if (e.buttons) aim(e, true);
+  });
 
   const stopStirring = (): void => fire.stopStirring();
   canvas.addEventListener('pointerleave', stopStirring);
@@ -477,7 +518,7 @@ async function start(): Promise<void> {
   });
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'touch') wake(MOUSE_REST);
-    if (hands.busy || e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
+    if (thermo.on || hands.busy || e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
         canvas.hasPointerCapture(e.pointerId) || panel.open || document.hidden) return stopStirring();
     const { x, y } = hands.picture(e);
     fire.stir(x, y);
@@ -519,6 +560,7 @@ async function start(): Promise<void> {
     try {
       fire.resize(w, h, rows);
       hands.invalidate();
+      thermo.reset();
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.
       lost = true;
@@ -637,10 +679,12 @@ async function start(): Promise<void> {
     cpu?.close();
     cpu?.open('draw/encode');
     renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
+    if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
     cpu?.open('draw/submit');
     device.queue.submit([encoder.finish()]);
+    if (thermo.on) thermo.submitted();
     cpu?.close();
   };
 

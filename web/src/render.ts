@@ -290,7 +290,7 @@ export class Renderer {
     if (fresh) this.forget();
     const reach = fresh ? scene.bedHalf : bedHalf(this.w * VIEW_HEIGHT / this.h, spread);
     const seed = fresh || (this.w * scene.height > this.h * scene.width && reach > scene.halfWidth);
-    this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE, mappedAtCreation: seed });
+    this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, mappedAtCreation: seed });
     if (seed) {
       const temp = new Float32Array(this.therm.getMappedRange());
       const hot = new Float64Array(nx);
@@ -378,6 +378,11 @@ export class Renderer {
       ],
     });
     this.cur = 0;
+  }
+
+  /** What the thermometer copies from: the ember heat field and the surface cache's wood and ember texels. */
+  get probe(): { therm: GPUBuffer; b: GPUTexture; c: GPUTexture } {
+    return { therm: this.therm, b: this.surfaces[1], c: this.surfaces[2] };
   }
 
   /** The textures at the canvas's resolution. */

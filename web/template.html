@@ -106,7 +106,35 @@ dd { color: var(--dim); text-align: right; }
 @media (pointer: coarse) { .keys { order: 1; } }
 @media (prefers-reduced-motion: reduce) { #panel, #add, #gear { transition: none; } }
 @media (forced-colors: active) { .choices label:has(:checked) { border: 2px solid Highlight; } }
-canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
+canvas:first-child[hidden] ~ :is(button, #meter, #thermo) { display: none; }
+#thermo { pointer-events: none; }
+#thermo i {
+  position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
+  --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
+  mask: radial-gradient(circle, transparent 4px, #000 4.5px); filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+}
+#thermo.pinned i { --c: var(--gold); }
+body:not(.carrying):has(#thermo:not([hidden], .pinned)) canvas { cursor: none; }
+body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
+#thermo-read {
+  position: fixed; left: var(--left); bottom: var(--bottom); display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 10px;
+  width: min(212px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); box-sizing: border-box;
+  padding: 8px 6px 4px 12px; border-radius: 5px; background: #0a0705eb; box-shadow: 0 0 0 1px #ffc38630; white-space: nowrap;
+  transform: scale(var(--panel-scale, 1)); transform-origin: 0 100%;
+}
+@media (orientation: portrait) {
+  #meter[hidden] ~ #thermo { --meter-bottom: 0px; }
+  #thermo-read {
+    top: calc(max(var(--meter-bottom), var(--top) + 44px * var(--button-scale)) + 8px);
+    bottom: auto; transform-origin: 0 0;
+  }
+}
+#thermo-read strong { font: 600 18px/1.2 ui-monospace, Menlo, Consolas, monospace; color: #fff4e2; text-align: right; padding-right: 6px; }
+#thermo-read div { grid-column: 1 / -1; display: flex; justify-content: end; margin-top: 4px; }
+#thermo-read button { pointer-events: auto; min-width: 44px; padding-inline: 8px; color: var(--dim); font-size: 13px; }
+#thermo-read button:hover, #thermo-read [aria-pressed=true] { color: var(--gold); }
+#thermo-read [aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--gold); }
+.said { position: fixed; top: 0; left: 0; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
 #message h1 { font-size: 1.3rem; font-weight: 500; margin: 0 0 .6rem; }
 #message p { margin: .2rem 0; opacity: .75; }
@@ -124,6 +152,15 @@ canvas:first-child[hidden] ~ :is(button, #meter) { display: none; }
 <button id="gear" type="button" aria-label="Settings" aria-keyshortcuts="H" aria-haspopup="dialog">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
 </button>
+<div id="thermo" hidden>
+<i></i>
+<section id="thermo-read" aria-label="Thermometer">
+<span data-cell></span><strong data-cell></strong>
+<span data-cell></span><strong data-cell></strong>
+<div><button type="button" data-pin aria-pressed="false">Pin</button><button type="button" data-unit></button><button type="button" data-close aria-label="Turn off the thermometer">✕</button></div>
+</section>
+</div>
+<p id="thermo-said" class="said" aria-live="polite"></p>
 <dialog id="panel" aria-label="Hearth settings">
 <form method="dialog">
 <section>
@@ -165,6 +202,7 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 <label><input type="radio" name="ui" value="150">150%</label>
 </div>
 <label class="row">Show meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
+<label class="row">Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
 <hr>
 <button id="keys" type="button" aria-keyshortcuts="?">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14h8"/></svg>
@@ -184,7 +222,11 @@ Shortcuts<kbd aria-hidden="true">?</kbd>
 <dt>Open settings</dt><dd><kbd>H</kbd></dd>
 <dt>Light a fresh fire</dt><dd><kbd>R</kbd></dd>
 <dt>Show or hide the meter</dt><dd><kbd>M</kbd></dd>
-<dt>Close settings, or cancel a drag</dt><dd><kbd>Esc</kbd></dd>
+<dt>Show or hide the thermometer</dt><dd><kbd>T</kbd></dd>
+<dt>Aim the thermometer</dt><dd>Arrow keys</dd>
+<dt>Pin the reading position</dt><dd><kbd>Enter</kbd></dd>
+<dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
+<dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
 <dt>Reach Add wood and Settings</dt><dd><kbd>Tab</kbd></dd>
 </dl>
 <h3>Mouse and touch</h3>
@@ -203,6 +245,7 @@ Shortcuts<kbd aria-hidden="true">?</kbd>
 <dt>Take a log out at once</dt><dd>Middle-click it</dd>
 <dt>Bend the flames</dt><dd>Sweep the mouse</dd>
 <dt>Open settings</dt><dd>Double-click open air</dd>
+<dt>Pin the thermometer</dt><dd>Click or tap</dd>
 </dl>
 </section>
 </form>

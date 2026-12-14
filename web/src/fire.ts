@@ -188,6 +188,10 @@ export class Fire {
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
   }
 
+  probe() {
+    return { ...this.renderer.probe, grid: this.volume.grid, reach: this.reach(), wood: this.wood.data };
+  }
+
   /** The full bed smoulders before the flames have caught across it. */
   reach(): number {
     return this.scene.reach(this.spread);
