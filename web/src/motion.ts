@@ -231,8 +231,17 @@ function ground(scene: Scene, contacts: Contact[], a: Body, dt: number, margin: 
       corners[k] = { x, y, z, nx: 0, ny: 1, nz: 0, gap };
     }
   }
+  // Bed probes keep their order. Two close feet must not both inherit
+  // the previous impulse of a single loaded foot.
+  let from = 0;
   for (const t of corners) if (t) {
-    const old = a.patches.find(p => p.other === undefined && distance(p, t) < 0.014 ** 2);
+    let best = 0.014 ** 2, old: Patch | undefined;
+    for (let i = from; i < a.patches.length; i++) {
+      const p = a.patches[i];
+      if (p.other !== undefined) continue;
+      const d = distance(p, t);
+      if (d < best) { best = d; old = p; from = i + 1; }
+    }
     contacts.push(contact(a, undefined, t, old, dt));
   }
 }

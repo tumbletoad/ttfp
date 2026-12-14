@@ -54,6 +54,17 @@ test('a narrow flat coming down on either lip settles and carries the weight', (
   }
 });
 
+test('a narrow split supports the weight of a heavier log at rest', () => {
+  const { scene } = hearth();
+  const split = beam(scene, 0, 0.24);
+  const base = sleep(scene.place({ ...split, kind: 2, roll: split.roll! + 1.7, ra: 0.025, rb: 0.025, mass: 0.1 })!);
+  for (const y of [0.26, 0.31]) {
+    const [, top] = sleep(base.place({ ...beam(base, 0, y), mass: 0.9 })!).loads();
+    const support = top.contacts.reduce((sum, c) => sum + c.force, 0);
+    assert.ok(Math.abs(support - 9.81 * top.mass) < 0.25);
+  }
+});
+
 test('a short split can rock on the slope of the bed and still go to sleep', () => {
   const { scene } = hearth(30);
   const piece = beam(scene, 0.19, 0.31);
