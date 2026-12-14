@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Cap, Refresh } from '../src/pace';
+import { Cap, Clock, Refresh } from '../src/pace';
 
 test('the default draws at even intervals, including on displays that cannot divide down to 60', () => {
   for (const [hz, stride] of [[60, 1], [75, 1], [90, 1], [100, 1], [120, 2], [144, 1], [165, 1], [180, 3], [240, 4]]) {
@@ -65,4 +65,32 @@ test('after a stall the cadence starts again rather than catching up', () => {
   let drawnAfter = 0;
   for (let k = 0; k < 144; k++) if (cap.take(500 + k * (1000 / 144))) drawnAfter++;
   assert.ok(Math.abs(drawnAfter - 60) <= 1, `drew ${drawnAfter} in the second after the stall`);
+});
+
+test('rounded frame times keep a steady step without gaining time', () => {
+  const clock = new Clock();
+  let last = 0;
+  for (let i = 1; i <= 120; i++) {
+    const now = Math.round(i * 10000 / 60) / 10000;
+    assert.equal(clock.take(now - last, 3), 1);
+    last = now;
+  }
+  assert.equal(clock.take(0.0083, 3), 0);
+  assert.equal(clock.take(0.0083, 3), 1);
+  assert.equal(clock.alpha, 0);
+  assert.equal(clock.take(0.0166, 3), 0);
+  assert.equal(clock.take(0.25, 3), 3);
+  assert.equal(clock.take(0, 3), 0);
+  assert.equal(clock.take(1 / 60, 1), 1);
+  assert.equal(clock.take(0.0333, 3), 1);
+  assert.equal(clock.take(0, 3), 0);
+});
+
+test('ticks on the edge of two rounded timestamps still count', () => {
+  const clock = new Clock();
+  let last = 0;
+  for (const ms of [16.6, 33.3, 49.9, 66.7]) {
+    assert.equal(clock.take((ms - last) / 1000, 3), 1);
+    last = ms;
+  }
 });

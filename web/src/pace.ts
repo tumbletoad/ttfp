@@ -1,3 +1,29 @@
+import { DT } from './grid';
+
+const TIE = 1e-9;
+const ROUNDING = 0.0001 + TIE;
+
+export class Clock {
+  private pending = 0;
+
+  take(seconds: number, most: number): number {
+    if (seconds <= 0) return 0;
+    this.pending = Math.min(this.pending + seconds, most * DT);
+    // A rounded timestamp can fall just short of a tick. Borrow up to a tenth
+    // of a millisecond for the first tick only and repay it on the next frame.
+    let steps = 0;
+    while (this.pending >= DT - (steps ? TIE : ROUNDING)) {
+      this.pending -= DT;
+      steps++;
+    }
+    return steps;
+  }
+
+  get alpha(): number {
+    return Math.max(0, this.pending / DT);
+  }
+}
+
 /** Include callbacks the cap skips. Keep the shortest median so a run of
  * missed callbacks cannot loosen the GPU budget. */
 export class Refresh {
