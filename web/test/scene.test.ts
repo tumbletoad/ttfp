@@ -337,6 +337,14 @@ function overlap(scene: Scene, grain: number) {
 
 const middle = ({ a, b }: Log) => a.map((v, i) => (v + b[i]) / 2);
 
+test('a log sliding clear of a bevel stays at the height of the hand', () => {
+  const scene = hearth(17, 1440, 900), log = scene.fresh()!;
+  for (const x of [0.1599, 0.16, 0.1601]) {
+    const held = grip(log, 0.5, [x, 0.266, 0.115], 0.5);
+    assert.ok(Math.abs(middle(scene.carry(held, 1).logs.at(-1)!)[1] - 0.266) < 0.0001);
+  }
+});
+
 test('thrown wood flies an arc and comes to rest clear of the pile at its own length', () => {
   const scene = hearth(17, 1440, 900), log = scene.fresh()!;
   for (const [vx, vy, u] of [[2, 0.5, 0.5], [-2.5, 1, 0.5], [0, 2.5, 0.95]]) {
