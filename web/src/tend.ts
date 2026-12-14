@@ -9,6 +9,7 @@ type Trim = { pitch?: number; depth?: { at: number; back: number; front: number;
 
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 
+const MOUSE_DRAG = 4;
 const STROKE = 0.05;
 const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
@@ -91,7 +92,7 @@ interface Hand {
 }
 
 function moved(down: PointerEvent, e: PointerEvent) {
-  return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : 4);
+  return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : MOUSE_DRAG);
 }
 
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean) {
@@ -103,6 +104,15 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     x: (2 * e.clientX / canvas.clientWidth - 1) * fire().scene.halfWidth,
     y: (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT,
   });
+  // A mouse can shift a few pixels as the wheel clicks.
+  const moving = (trail: Sample[], now: number) => {
+    const end = trail.at(-1)!;
+    for (let i = trail.length - 1; i > 0 && now - trail[i].t < STILL; i--) {
+      const p = trail[i - 1];
+      if (Math.round(Math.hypot(end.x - p.x, end.y - p.y) * canvas.clientHeight / VIEW_HEIGHT) > MOUSE_DRAG) return true;
+    }
+    return false;
+  };
   const label = add.querySelector('span')!;
   const begin = (e: PointerEvent) => {
     if (hand || !e.isPrimary || e.button !== 0) return;
@@ -201,10 +211,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (!fresh) next = scene.remove(grain, 'hand');
     } else if (target === canvas) {
       const log = scene.logs.find(l => l.grain === grain)!;
-      const last = lastMove(hand.trail), v = fling(hand.trail, last);
+      const v = fling(hand.trail);
       const now = e.timeStamp / 1000;
-      const still = hand.trim && now - hand.trim.wheel < STILL && now - hand.trail[last].t >= STILL;
-      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log, still ? 'wheel' : 'hand');
+      const by = hand.trim && now - hand.trim.wheel < STILL ?
+        { slide: moving(hand.trail, now), depth: !!hand.trim.depth } : 'hand';
+      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log, by);
     }
     if (!next) return cancel();
     // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.
@@ -232,7 +243,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!log) return cancel();
     const trim: Trim = hand.trim ??= { wheel: 0 };
     trim.wheel = e.timeStamp / 1000;
-    trim.pending = pressed || trim.wheel - hand.trail[lastMove(hand.trail)].t < STILL;
+    trim.pending = pressed || moving(hand.trail, trim.wheel);
     if (turn || (pressed && trim.pitch !== undefined)) {
       axes(hand.basis, log);
       trim.pitch = hand.basis[1] - 0.08 * scale * turn;

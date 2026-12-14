@@ -110,7 +110,7 @@ export function grip(l: Log, u: number, hand: V3, turn = 0, pitch?: number): Log
   return { ...l, a: end(-u), b: end(1 - u) };
 }
 
-type Placement = 'hand' | 'wheel' | 'tender' | 'add';
+type Placement = 'hand' | 'tender' | 'add' | { slide: boolean; depth: boolean };
 export type Hit = { log: Log; u: number; point: V3 };
 /** Sparks thrown at one point of the picture, meters. */
 export type Knock = { x: number; y: number; sparks: number };
@@ -399,7 +399,7 @@ export class Scene {
     const next = this.fit(this.width, this.height);
     const p = i >= 0 && this.logs[i] === log ? next.pile[i] : next.insert(log, by);
     next.hand = undefined;
-    if (by === 'wheel' && this.hand && !p.contacts.length) p.adjust = { ...this.hand, age: 0 };
+    if (this.hand && typeof by === 'object') p.adjust = { ...this.hand, ...by, age: 0 };
     next.emptied = false;
     if (fresh) next.nextGrain++;
     if (!held || ((vx || vy) && !p.contacts.length && !p.patches.length && Math.hypot(p.vx, p.vy, p.vz) < 0.05)) {
