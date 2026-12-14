@@ -95,14 +95,26 @@ export class Thermometer {
 
   aim(u: number, v: number, force = false): void {
     if (this.pinned && !force) return;
-    this.u = Math.min(Math.max(u, 0), 1);
-    this.v = Math.min(Math.max(v, 0), 1);
-    this.aimed++;
+    u = Math.min(Math.max(u, 0), 1);
+    v = Math.min(Math.max(v, 0), 1);
+    if (u !== this.u || v !== this.v) this.aimed++;
+    this.u = u;
+    this.v = v;
     this.root.style.setProperty('--u', String(this.u));
     this.root.style.setProperty('--v', String(this.v));
   }
 
+  // While sweeping, show each read as it arrives. Once aimed, reject anything older.
+  settle(): void {
+    if (this.sample === this.aimed) return;
+    this.sample = this.aimed;
+    this.shown = undefined;
+    this.paint();
+    this.say ??= '';
+  }
+
   pin(pinned = !this.pinned): void {
+    if (pinned) this.settle();
     if (pinned === this.pinned) return;
     this.pinned = pinned;
     this.root.classList.toggle('pinned', pinned);
@@ -116,7 +128,7 @@ export class Thermometer {
 
   nudge(du: number, dv: number): void {
     this.aim(this.u + du, this.v + dv, true);
-    this.say = '';
+    this.settle();
   }
 
   switchUnit(): void {
@@ -173,7 +185,7 @@ export class Thermometer {
     b.mapAsync(GPUMapMode.READ, 0, t.size).then(() => {
       const bytes = b.getMappedRange(0, t.size).slice(0);
       b.unmap();
-      if (t.gen !== this.gen) return;
+      if (t.gen !== this.gen || t.aim < this.sample) return;
       const last = this.sample === t.aim ? this.shown?.[1].kelvin : undefined;
       this.sample = t.aim;
       const peak = t.gx < 0 || t.gx >= t.nx

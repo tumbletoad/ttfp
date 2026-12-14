@@ -505,6 +505,9 @@ async function start(): Promise<void> {
     if (e.pointerType === 'mouse') aim(e, false);
     else if (e.buttons) aim(e, true);
   });
+  canvas.addEventListener('pointerup', e => {
+    if (thermo.on && thermo.pinned && e.pointerType !== 'mouse') thermo.settle();
+  });
 
   const stopStirring = (): void => fire.stopStirring();
   canvas.addEventListener('pointerleave', stopStirring);
