@@ -606,7 +606,7 @@ async function start(): Promise<void> {
       fpsChoice.value = fps;
       rec?.change({ kind: 'state', ...state() });
     }
-    if (fps === '60' && running && !cap.take(now)) {
+    if (fps === '60' && running && !cap.take(now, !override)) {
       rec?.frame(now, false);
       requestAnimationFrame(frame);
       return;

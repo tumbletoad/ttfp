@@ -1,11 +1,12 @@
 import { BED_TOP, FLOOR, SLANT } from './camera';
 import type { Log, Scene } from './scene';
-import { endRing, type Piece, rim, type Touch, touch } from './solid';
+import { endRing, kilograms, type Piece, rim, type Touch, touch } from './solid';
 
 const G = 9.81;
 const SKIN = 0.0002;
 const REST = 0.18;
 const DEPTH = 0.1;
+const DEPTH_DRAG = 7;
 const YAW = 0.2;
 const ROLL = 0.34;
 
@@ -21,12 +22,12 @@ type Patch = Touch & { other?: number; normal: number; across: number; along: nu
   roll: number; pitch: number; yaw: number; slip: number };
 
 export function body(p: Piece, fill = 1) {
-  const mass = p.log.mass ?? 500 * p.volume * (0.3 + 0.7 * fill);
+  const mass = p.log.mass ?? kilograms(p.volume, fill);
   const patches: Patch[] = [], contacts: Load['contacts'] = [], impacts: Impact[] = [];
   const radius = 0.9 * p.width;
   return Object.assign(p, { bringing: undefined as Delivery | undefined, mass, invMass: 1 / mass, invPitch: 12 / (mass * (p.length ** 2 + 3 * radius ** 2)),
     invRoll: 2 / (mass * radius ** 2), vx: 0, vy: 0, vz: 0, pitchRate: 0, yawRate: 0, rollRate: 0,
-    awake: false, quiet: 0, patches, contacts, impacts, adjust: undefined as (Grip & { age: number }) | undefined });
+    awake: false, quiet: 0, patches, contacts, impacts, adjust: undefined as (Grip & { age: number; slide: boolean; depth: boolean }) | undefined });
 }
 
 export type Body = ReturnType<typeof body>;
@@ -45,6 +46,10 @@ function stop(p: Body) {
   p.awake = false;
 }
 
+function depthError(p: Body, { target: { a, b }, u }: Grip) {
+  return a[2] + u * (b[2] - a[2]) - (p.cz + (p.start + u * p.length) * p.dz * p.cos);
+}
+
 function pull(p: Body, hand: Grip, dt: number, fall = 0) {
   const { target, u } = hand, { a, b } = target;
   const h = p.start + u * p.length;
@@ -58,13 +63,19 @@ function pull(p: Body, hand: Grip, dt: number, fall = 0) {
     p.rollRate = steer(wrap((target.roll ?? 0) - p.roll), p.rollRate);
   }
   p.pitchRate = steer(Math.asin(clamp((b[1] - a[1]) / p.length, 1)) - Math.asin(p.sin), p.pitchRate);
-  const x = a[0] + u * (b[0] - a[0]) - (p.cx + h * p.dx * p.cos);
-  const y = a[1] + u * (b[1] - a[1]) - (p.cy + h * p.sin) - 0.5 * G * fall * (fall + dt);
-  const z = a[2] + u * (b[2] - a[2]) - (p.cz + h * p.dz * p.cos);
+  // A sliding hand leaves the picture-plane motion free while finishing a wheel turn.
+  const slide = p.adjust?.slide;
+  if (slide && !p.adjust?.depth) return;
+  const x = slide ? 0 : a[0] + u * (b[0] - a[0]) - (p.cx + h * p.dx * p.cos);
+  const y = slide ? 0 : a[1] + u * (b[1] - a[1]) - (p.cy + h * p.sin) - 0.5 * G * fall * (fall + dt);
+  const z = depthError(p, hand);
   const rate = Math.min(42, 3.2 / Math.sqrt(x * x + y * y + z * z));
-  const ax = 105 * (rate * x - p.vx), ay = 105 * (rate * y - p.vy - G * fall), az = 105 * (rate * z - p.vz);
+  const ax = slide ? 0 : 105 * (rate * x - p.vx);
+  const ay = slide ? 0 : 105 * (rate * y - p.vy - G * fall);
+  const az = 105 * (rate * z - p.vz);
   const k = dt * Math.min(1, 53 * p.invMass / Math.sqrt(ax * ax + ay * ay + az * az));
-  p.vx += ax * k; p.vy += ay * k; p.vz += az * k;
+  p.vx += ax * k; p.vz += az * k;
+  p.vy += slide ? SLANT * (az * k) : ay * k;
 }
 
 function deliver(p: Body, { age, target, peak }: Delivery, dt: number) {
@@ -155,9 +166,10 @@ function contact(a: Body, b: Body | undefined, t: Touch, old: Patch | undefined,
   const u = row(a, b, t, x, y, 0), v = row(a, b, t, -nz * y, nz * x, nx * y - ny * x);
   const impact = -speed(a, b, n);
   const goal = gap > 0 ? -gap / dt : Math.min(0.35, 0.22 * Math.max(0, -gap - SKIN) / dt);
+  // Reusing the pitch torque as the load crosses a support can keep a tall stack rocking.
   const p: Patch = { x: t.x, y: t.y, z: t.z, nx, ny, nz, gap, other: b?.log.grain, slip: t === old ? old.slip : 0,
     normal: old?.normal ?? 0, across: old?.across ?? 0, along: old?.along ?? 0,
-    roll: old?.roll ?? 0, pitch: old?.pitch ?? 0, yaw: old?.yaw ?? 0 };
+    roll: old?.roll ?? 0, pitch: 0, yaw: old?.yaw ?? 0 };
   const radius = Math.min(a.width, b?.width ?? Infinity);
   return { a, b, n, u, v, p, goal, impact: old && old.normal > 0 ? 0 : impact,
     pitchMass: 1 / (a.invPitch + (b?.invPitch ?? 0)), rollMass: 1 / (a.invRoll + (b?.invRoll ?? 0)),
@@ -186,6 +198,9 @@ function solve({ a, b, n, u, v, p, goal, radius, rocking, pitchMass, rollMass }:
 const distance = (a: Touch, b: Touch) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2;
 
 function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number) {
+  const r = a.width + b.width + margin;
+  if (Math.abs(a.cx - b.cx) > r + 0.65 * (a.length + b.length) ||
+    Math.abs(a.cy - b.cy) > r + 0.65 * (Math.abs(a.sin) * a.length + Math.abs(b.sin) * b.length)) return;
   const hit = touch(b, a, margin);
   if (!hit) return;
   let near: Patch | undefined, far: Patch | undefined;
@@ -198,8 +213,6 @@ function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number)
   // Across a gap, wake a sleeper only for an impact this step. Adding
   // gravity's approach to the contact margin can wake it every time it rests.
   if (hit.gap > Math.max(0.0007, c.impact * dt) && !far) return;
-  if (!a.awake) wake(a);
-  if (!b.awake) wake(b);
   contacts.push(c);
   if (far) contacts.push(contact(a, b, far, far, dt));
 }
@@ -304,10 +317,16 @@ function accelerate(a: Body, dt: number, hand?: Grip) {
   else {
     if (a.adjust) {
       const { age } = a.adjust;
-      if (a.contacts.length) a.adjust = undefined;
-      else if (age >= 0.1) {
-        a.vx = a.vz = a.pitchRate = 0;
-        a.vy = -G * age;
+      if (a.contacts.length) {
+        // Drag allows almost vz / DEPTH_DRAG of travel after contact. Keep any recoil.
+        const limit = a.adjust.depth ? DEPTH_DRAG * depthError(a, a.adjust) : 0;
+        if (a.vz * limit > 0) a.vz = clamp(a.vz, Math.abs(limit));
+        a.adjust = undefined;
+      } else if (age >= 0.1) {
+        if (!a.adjust.slide) { a.vx = 0; a.vy = -G * age; }
+        else if (a.adjust.depth) a.vy -= SLANT * a.vz;
+        if (!a.adjust.slide || a.adjust.depth) a.vz = 0;
+        a.pitchRate = 0;
         a.adjust = undefined;
       } else {
         pull(a, a.adjust, dt, age);
@@ -316,7 +335,7 @@ function accelerate(a: Body, dt: number, hand?: Grip) {
     }
     a.vy -= G * dt;
   }
-  a.vz *= 1 - dt * 7;
+  a.vz *= 1 - dt * DEPTH_DRAG;
   a.yawRate *= 1 - dt * 5;
   a.rollRate *= 1 - dt;
 }
@@ -353,11 +372,18 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     const a = pile[i];
     for (let j = 0; j < i; j++) {
       const b = pile[j];
-      if (!a.awake && !b.awake) continue;
-      const r = a.width + b.width + margin;
-      if (Math.abs(a.cx - b.cx) > r + 0.65 * (a.length + b.length) ||
-        Math.abs(a.cy - b.cy) > r + 0.65 * (Math.abs(a.sin) * a.length + Math.abs(b.sin) * b.length)) continue;
-      pair(contacts, a, b, dt, margin);
+      if (a.awake || b.awake) pair(contacts, a, b, dt, margin);
+    }
+  }
+  // An impact must reach the supports skipped while both pieces slept.
+  // Each new contact can wake another neighbour before we solve the pile.
+  for (const { a, b } of contacts) {
+    const p = a.awake ? b : a;
+    if (!p || p.awake) continue;
+    wake(p);
+    const i = pile.indexOf(p);
+    for (let j = 0; j < pile.length; j++) if (!pile[j].awake) {
+      pair(contacts, pile[Math.max(i, j)], pile[Math.min(i, j)], dt, margin);
     }
   }
   for (const a of pile) if (a.awake) {
@@ -381,7 +407,11 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     // A long piece tipping outwards by a millimetre during the rest window
     // can still fall. Allow shorter pieces rocking within their own width to rest.
     const tipping = onEnd(a) && a.cos * a.length > a.width && -a.sin * a.pitchRate * a.length * REST > 0.001;
-    a.quiet = !a.bringing && !tipping && v < 0.028 ** 2 ? a.quiet + dt : 0;
+    // A slow roll can carry a log off its only support even below the usual speed threshold.
+    const rolling = a.quiet + dt >= REST && Math.abs(a.rollRate) * a.width * REST > 0.001 &&
+      Math.abs(a.dx * a.vz - a.dz * a.vx) * REST > 0.001 && a.contacts[0]?.other !== undefined &&
+      a.contacts.every(c => c.other === a.contacts[0].other);
+    a.quiet = !a.bringing && !tipping && !rolling && v < 0.028 ** 2 ? a.quiet + dt : 0;
   }
   // A contact that goes to sleep on just one side wakes the pile again.
   let mixed: boolean;

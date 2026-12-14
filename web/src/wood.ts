@@ -32,6 +32,14 @@ const SAMPLES = 24;
 const SETTLE = 15;
 export type Fuel = { dry: Log; parts: Section[]; share: number; settled: number };
 
+function remainingMass(scene: Scene, fuel: Fuel): number {
+  const [a, b, c] = fuel.parts;
+  const full = a.capacity + b.capacity + c.capacity;
+  const fill = (a.left + b.left + c.left) / full;
+  // A whole log has its original taper. After a cut, only the fuel ledger preserves its volume.
+  return scene.mass(fuel.dry, fill, fuel.dry.source === undefined ? undefined : full / STOCK);
+}
+
 function radius(l: Log, i: number): number {
   return l.girth[i] * (l.ra + (l.rb - l.ra) * i / 3);
 }
@@ -226,9 +234,10 @@ export class Wood {
   }
 
   /** Divide each tapered third by volume. Only a section crossing an old boundary mixes heat. */
-  private split(parent: Fuel, left: number, right: number, cut: number): void {
+  private split(parent: Fuel, left: number, right: number, cut: number, seconds: number): Fuel {
     const a = this.add(half(parent.dry, false, left, cut), parent.share * cut);
     const b = this.add(half(parent.dry, true, right, cut), parent.share - a.share);
+    a.settled = b.settled = seconds + SETTLE;
     const parts = [...a.parts, ...b.parts];
     for (const p of parts) p.initial = p.capacity = p.left = p.kelvin = 0;
     parent.parts.forEach((s, i) => {
@@ -249,6 +258,7 @@ export class Wood {
     });
     for (const p of parts) p.kelvin /= p.capacity;
     this.logs.delete(parent.dry.grain);
+    return a;
   }
 
   /** Once a simulated second, between gestures. Let each change settle before the next. `spent` hears of a piece burned out, before it goes. */
@@ -288,15 +298,8 @@ export class Wood {
 
   private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
     const log = scene.logs[i], fuel = this.logs.get(log.grain)!;
-    const left = fuel.parts.reduce((n, s) => n + s.left, 0), full = fuel.parts.reduce((n, s) => n + s.capacity, 0);
-    const mass = scene.mass(fuel.dry, left / full);
-    const next = scene.erode({ ...log, mass, girth: this.girth(log, fuel) }, cut);
-    if (next.logs.length > scene.logs.length) {
-      const [l, r] = next.logs.slice(i, i + 2);
-      this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
-      this.logs.get(l.grain)!.settled = this.logs.get(r.grain)!.settled = seconds + SETTLE;
-    }
-    return next;
+    return scene.erode({ ...log, mass: remainingMass(scene, fuel), girth: this.girth(log, fuel) }, cut,
+      (l, r) => remainingMass(scene, this.split(fuel, l, r, cut, seconds)));
   }
 
   /** Drags are provisional. A cancelled gesture takes its strikes with it. */
