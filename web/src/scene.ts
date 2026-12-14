@@ -22,7 +22,7 @@ const BACK_RAMP = 0.05;
 const LOG_SLOT = 0.3;
 const SINK = 0.36;
 const BALANCE = 0.0005;
-/** The steepest pitch a thrown piece turns to. */
+/** The steepest pitch of a held or thrown piece, as a sine. */
 const TILT = 0.7;
 // The r8uint visibility tile reserves zero for the hearth. The back row reaches slot MAX_LOGS + 1.
 export const MAX_LOGS = 255;
@@ -101,11 +101,12 @@ function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span
 }
 
 /** Lift the point u of the way along the grain to the hand, turning about it in plan. */
-export function grip(l: Log, u: number, hand: V3, turn = 0): Log {
+export function grip(l: Log, u: number, hand: V3, turn = 0, pitch?: number): Log {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
   const length = Math.hypot(x, y, z), yaw = Math.atan2(z, x) + turn;
   const lift = hand[1] - (l.a[1] + u * y);
-  const dy = Math.max(-0.7 * length, Math.min(0.7 * length, y + (2 * u - 1) * lift));
+  const rise = pitch === undefined ? y + (2 * u - 1) * lift : pitch * length;
+  const dy = Math.max(-TILT * length, Math.min(TILT * length, rise));
   const span = Math.sqrt(length * length - dy * dy);
   const end = (t: number): V3 => [hand[0] + t * span * Math.cos(yaw), hand[1] + t * dy, hand[2] + t * span * Math.sin(yaw)];
   return { ...l, a: end(-u), b: end(1 - u) };
@@ -456,7 +457,7 @@ export class Scene {
   }
 
   /** Draw a trapped piece toward the viewer. Keep the weight on it while the contact lasts. */
-  carry(held: Log, stride: number, origin: Scene = this, shove = 0): Scene {
+  carry(held: Log, stride: number, origin: Scene = this, shove = 0, manualDepth = false): Scene {
     const i = this.logs.findIndex(l => l.grain === held.grain);
     let p = shape(held, this.keys[2][0]);
     let aim = held;
@@ -467,7 +468,7 @@ export class Scene {
       const first = origin.pile.find(q => q.log.grain === held.grain) ?? current;
       const under = above.length > 0 && (covered(first) || covered(current));
       // On the way back into the pile, let depth yield before losing the picked point.
-      if (!above.length && current.cz > p.cz && current.cz > first.cz) {
+      if (!manualDepth && !above.length && current.cz > p.cz && current.cz > first.cz) {
         for (const dz of [0, 0.02, 0.04, 0.06, 0.08]) {
           const y = p.cy + SLANT * dz;
           const q = { ...p, cy: y, cz: p.cz + dz };

@@ -8,8 +8,8 @@ import { Rng, seedOf } from '../src/rng';
 import { Scene, smooth, type Log } from '../src/scene';
 import { lift, tending } from '../src/tend';
 
-function pile() {
-  const rng = new Rng(seedOf(17));
+function pile(seed = 17) {
+  const rng = new Rng(seedOf(seed));
   new Life(rng);
   return new Scene(rng.next(), 1440, 900, 0.9);
 }
@@ -154,8 +154,172 @@ function hearth(open = false) {
     fire.scene.advance(1 / 60);
   };
   const over = (el: Element | null) => { under = el; };
-  return { canvas, add, over, fire, hands, tended, taps: () => taps, send, press, wheel, grains, step, window: globalThis.window };
+  const scroll = (deltaY: number, deltaX = 0, more = {}) =>
+    send(window, 'wheel', 0, 0, { deltaMode: 0, deltaX, deltaY, ...more });
+  return { canvas, add, over, fire, hands, tended, taps: () => taps, send, press, wheel, scroll, grains, step, window: globalThis.window };
 }
+
+const depth = (l: Log) => (l.b[2] + l.a[2]) / 2;
+const rise = (l: Log) => l.b[1] - l.a[1];
+
+test('scroll turns the picked end in place and the side wheel moves along the camera ray', () => {
+  for (const [x, y] of [[-0.18, 0.235], [0.59, 0.27]]) {
+    const h = hearth(), hit = h.fire.scene.pick(x, y)!;
+    const held = () => h.fire.scene.logs.find(l => l.grain === hit.log.grain)!;
+    h.press(x, y, 0, 1);
+    h.send(h.window, 'pointermove', x, 0.5, { buttons: 1 });
+    for (let i = 0; i < 40; i++) h.step();
+    const a = held();
+    assert.ok(h.scroll(rise(a) > 0 ? 100 : -100).defaultPrevented);
+    for (let i = 0; i < 4; i++) h.step();
+    const b = held();
+    assert.ok(rise(a) > 0 ? rise(b) < rise(a) : rise(b) > rise(a));
+    h.scroll(0, -100);
+    h.step();
+    const c = held();
+    assert.ok(depth(c) < depth(b) && depth(c) > depth(b) - 0.025);
+    close(rise(b), rise(c));
+    const old = new Float64Array(9), now = new Float64Array(9);
+    axes(old, hit.log);
+    axes(now, c);
+    const at = c.a.map((v, i) => hit.point.reduce((sum, p, j) =>
+      sum + (p - hit.log.a[j]) * (old[j] * now[i] + old[j + 3] * now[i + 3] + old[j + 6] * now[i + 6]), v));
+    close(at[0], x);
+    close(at[1] - SLANT * at[2], 0.5);
+    h.scroll(100, 0, { shiftKey: true });
+    h.send(h.window, 'pointerup', x, 0.5, { button: 0, buttons: 0 });
+    close(depth(held()), depth(b));
+    close(rise(held()), rise(c));
+    assert.equal(h.hands.busy, false);
+  }
+});
+
+test('a drag from Add accepts both wheel axes before the first tick and leaves browser zoom alone', () => {
+  const h = hearth(), log = h.fire.scene.fresh()!;
+  assert.ok(!h.scroll(100).defaultPrevented);
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0.1, 0.6, { buttons: 1 });
+  for (const key of ['ctrlKey', 'metaKey']) assert.ok(!h.scroll(100, 0, { [key]: true }).defaultPrevented);
+  h.scroll(-3, -3, { deltaMode: 1 });
+  h.send(h.window, 'pointerup', 0.1, 0.6, { buttons: 0 });
+  const wood = h.fire.scene.logs.at(-1)!;
+  assert.equal(wood.grain, log.grain);
+  assert.ok(rise(wood) > 0 && depth(wood) < 0.07);
+  close((wood.a[0] + wood.b[0]) / 2, 0.1);
+  close((wood.a[1] + wood.b[1]) / 2 - SLANT * depth(wood), 0.6);
+  assert.ok(!h.scroll(100).defaultPrevented);
+});
+
+test('scroll stops at the walls and the pitch limit, then reverses by a fraction of a notch', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < 10; i++) h.scroll(-sign * 10, sign * 10, { deltaMode: 2 });
+    h.step();
+    const edge = held();
+    assert.ok(Math.max(edge.a[2], edge.b[2]) <= 0.190001 && Math.min(edge.a[2], edge.b[2]) >= -0.180001);
+    assert.ok(sign * rise(edge) > 0.1 && sign * depth(edge) > 0.07);
+    h.scroll(sign * 8, -sign * 8);
+    h.step();
+    assert.ok(sign * (rise(edge) - rise(held())) > 0);
+    assert.ok(sign * (depth(edge) - depth(held())) > 0);
+  }
+});
+
+test('a drawn support past the front lip stays there until scrolled back', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.find(l => l.grain === 0)!;
+  h.press(0.033, 0.244, 0, 1);
+  for (let i = 0; i < 32 && depth(held()) < 0.25; i++) {
+    h.send(h.window, 'pointermove', 0.033, 0.244 + 0.01 * i, { buttons: 1 });
+    h.step();
+  }
+  const start = depth(held());
+  assert.ok(start >= 0.25);
+  for (let i = 0; i < 5; i++) {
+    h.scroll(0, 100);
+    h.step();
+    assert.ok(Math.abs(depth(held()) - start) < 0.002);
+  }
+  h.scroll(0, -100);
+  h.step();
+  assert.ok(depth(held()) < start);
+});
+
+test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
+  const h = hearth();
+  h.fire.scene = pile(7);
+  const x = -0.519, y = 0.23455, grain = h.fire.scene.pick(x, y)!.log.grain;
+  const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+  h.press(x, y, 0, 1);
+  for (let i = 0; i < 17; i++) {
+    h.scroll(0, 100);
+    h.step();
+  }
+  const front = depth(held());
+  for (let i = 0; i < 17; i++) {
+    const before = depth(held());
+    h.scroll(0, -100);
+    h.step();
+    assert.ok(depth(held()) <= before + 0.0001);
+  }
+  assert.ok(depth(held()) < front - 0.02);
+});
+
+test('a small drift back to the picked spot commits a wheel adjustment', () => {
+  const h = hearth(), start = h.fire.scene.pick(0.59, 0.27)!.log;
+  h.press(0.59, 0.27, 0, 1);
+  h.scroll(0, -100);
+  h.step();
+  h.send(h.window, 'pointermove', 0.5855, 0.27, { buttons: 1 });
+  h.step();
+  h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
+  assert.ok(depth(h.fire.scene.logs.find(l => l.grain === start.grain)!) < depth(start) - 0.005);
+});
+
+test('without capture the window still tracks a drag and releases a missed mouse-up', () => {
+  for (const fresh of [true, false]) {
+    const h = hearth(), before = h.fire.scene.pack(), start = fresh ? h.add : h.canvas;
+    start.setPointerCapture = () => { throw new DOMException('inactive', 'NotFoundError'); };
+    h.send(start, 'pointerdown', 0.59, 0.27, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', 0.2, 0.55, { buttons: 1 });
+    h.step();
+    assert.ok(h.hands.busy);
+    h.send(h.window, 'pointermove', 0.2, 0.55, { buttons: 0 });
+    assert.ok(!h.hands.busy);
+    assert.deepEqual(h.fire.scene.pack(), before);
+  }
+});
+
+test('a wheel adjustment without translating is a placement, while a touch remains a tap', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = hearth();
+    h.send(h.canvas, 'pointerdown', 0.59, 0.27, { pointerType, button: 0, buttons: 1 });
+    assert.equal(h.scroll(-100).defaultPrevented, pointerType === 'mouse');
+    h.send(h.window, 'pointerup', 0.59, 0.27, { pointerType, buttons: 0 });
+    assert.equal(h.taps(), pointerType === 'mouse' ? 0 : 1);
+    assert.equal(h.hands.busy, false);
+  }
+});
+
+test('cancelling Add before or after a move leaves the next keyboard activation intact', () => {
+  for (const drag of [true, false]) {
+    const h = hearth(), before = h.fire.scene.pack(), count = h.grains().length;
+    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    if (drag) {
+      h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
+      h.scroll(-100, 100);
+      h.step();
+    }
+    h.hands.cancel();
+    h.send(h.window, 'pointerup', 0.6, 0.86, { buttons: 0 });
+    h.send(h.add, 'click', 0.6, 0.86, { detail: 1 });
+    assert.equal(h.add.captured.size, 0);
+    assert.deepEqual(h.fire.scene.pack(), before);
+    h.send(h.add, 'click', 0.6, 0.86, { detail: 0 });
+    assert.equal(h.grains().length, count + 1);
+  }
+});
 
 test('a wheel press on wood takes that piece out at once and lets its load settle', () => {
   const h = hearth(), before = h.grains();
