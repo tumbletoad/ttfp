@@ -115,6 +115,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   };
   const label = add.querySelector('span')!;
   const begin = (e: PointerEvent) => {
+    // Once the last notch had its held step, a new press needn't wait for the next frame.
+    if (hand?.last.type === 'pointerup' && !hand.trim?.pending) sample();
     if (hand || !e.isPrimary || e.button !== 0) return;
     const fresh = e.currentTarget === add;
     touchedWood = false;

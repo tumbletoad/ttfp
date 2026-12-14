@@ -225,11 +225,26 @@ test('a slight pointer drift as a wheel turns does not throw the log past its ma
   assert.ok(Math.abs(rise(held()) / length - 0.08) < 0.005);
 });
 
+test('a second grip can start after the last held step of a wheel turn', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const grain = h.fire.scene.pick(x, y)!.log.grain;
+  h.press(x, y, 0, 1);
+  h.scroll(0, -100);
+  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+  h.step();
+  h.press(x, y, 0, 1);
+  h.send(h.window, 'pointermove', 0.34, 0.61, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const held = h.fire.scene.logs.find(l => l.grain === grain)!;
+  assert.ok((held.a[1] + held.b[1]) / 2 > 0.45);
+});
+
 test('a last side notch against the pile does not send the wood sliding away', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
   h.press(x, y, 0, 1);
   for (let i = 0; i < 10; i++) h.step();
+  assert.ok(h.fire.scene.touching(start.grain));
   h.scroll(0, -100);
   h.send(h.window, 'pointerup', x, y, { buttons: 0 });
   for (let i = 0; i < 12; i++) h.step();
@@ -243,9 +258,9 @@ test('turning a sliding piece at release keeps its travel and finishes the turn'
   h.send(h.window, 'pointermove', 0, 0.65, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
   const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
-  for (let i = 1; i <= 12; i++) {
-    h.send(h.window, 'pointermove', 0.008 * i, 0.65, { buttons: 1 });
-    if (i === 11) h.scroll(-100, 100);
+  for (let i = 1; i <= 16; i++) {
+    h.send(h.window, 'pointermove', 0.006 * i, 0.65, { buttons: 1 });
+    if (i === 15) h.scroll(-100, 100);
     h.step();
   }
   h.send(h.window, 'pointerup', 0.096, 0.65, { buttons: 0 });
