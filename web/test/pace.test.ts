@@ -18,6 +18,38 @@ test('the default draws at even intervals, including on displays that cannot div
   }
 });
 
+test('a steady display gets its cap within a quarter second', () => {
+  const refresh = new Refresh();
+  for (let k = 0; k <= 30; k++) refresh.tick(Math.round(k * 10000 / 120) / 10);
+  assert.equal(refresh.fps, '60');
+});
+
+test('uneven timestamps preserve the refresh rate with and without skipped callbacks', () => {
+  for (const hz of [75, 120, 144, 165, 180, 240]) {
+    for (const skip of [0, 3, 13]) {
+      const refresh = new Refresh();
+      for (let k = 0; k <= 240; k++) {
+        if (skip && k % skip === 2) continue;
+        refresh.tick(k * 1000 / hz + 0.45 * (1 - k % 3));
+      }
+      assert.equal(refresh.fps, hz % 60 === 0 ? '60' : 'uncapped', hz + ' Hz');
+      assert.ok(Math.abs(1000 / refresh.period - hz) < 2);
+    }
+  }
+});
+
+test('coarse timestamps preserve the rate when every third callback is missing', () => {
+  for (const hz of [120, 240]) {
+    const refresh = new Refresh();
+    const precision = hz === 120 ? 2 : 1;
+    for (let k = 0; k < 240; k++) {
+      if (k % 3 !== 1) refresh.tick(Math.round(k * 1000 / hz / precision) * precision);
+    }
+    assert.equal(refresh.fps, '60');
+    assert.ok(Math.abs(1000 / refresh.period - hz) < 2);
+  }
+});
+
 test('missing callbacks cannot change a known 120 Hz cadence into 60 Hz', () => {
   const refresh = new Refresh();
   for (let k = 0; k < 240; k++) {
