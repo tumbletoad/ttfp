@@ -38,7 +38,11 @@ While you hold a log with the mouse, scroll to tilt it around the spot you picke
 
 If you drag or throw more than half a log out of the picture, the part still in view fades away. The same happens when a log falls out on its own.
 
-**Settings** has two groups. Fire offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate, interface size and the meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons. You can also double-click open air to reach Settings.
+Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or the arrow keys. Click to pin or release the crosshair. On a touch screen, tap or drag to set its position. You can also use **Pin**, switch °C and °F with U, and close with Escape. While you aim you can inspect a log without moving it or stirring the air.
+
+The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
+
+**Settings** has two groups. Fire offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate, interface size, the meter and the thermometer. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons. You can also double-click open air to reach Settings.
 
 **Shortcuts**, at the bottom of Settings, lists the keys and the mouse and touch controls. Its back button returns to Settings.
 
@@ -49,9 +53,10 @@ If you drag or throw more than half a log out of the picture, the part still in 
 | Escape | Close Settings or cancel a drag |
 | R | Light a fresh fire |
 | M | Toggle the meter |
+| T | Toggle the thermometer |
 | Tab | Reach **Add wood** and **Settings** |
 
-The keys also act while Settings is open.
+The keys also act while Settings is open. With the thermometer open and the fire in focus, Enter or Space pins the crosshair.
 
 The fire adds wood as logs burn down. If you remove every log, the hearth stays empty until you add wood or light a fresh fire.
 

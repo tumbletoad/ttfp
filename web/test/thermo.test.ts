@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { FLOOR } from '../src/camera';
+import type { Fire } from '../src/fire';
+import { type Taken, Thermometer, format, gas, half, material } from '../src/thermo';
+
+const nx = 768, ny = 384, cell = 0.9 / ny;
+
+function ledger(): Float32Array {
+  const wood = new Float32Array(4 * 10);
+  [[900, 1000, 1300], [0, 0, 0], [500, 700, 650]].forEach((s, slot) => s.forEach((k, i) => { wood[4 * (1 + 3 * slot + i)] = k; }));
+  return wood;
+}
+
+function halfBits(v: number): number {
+  if (v === 0) return 0;
+  const u = new Uint32Array(new Float32Array([v]).buffer)[0];
+  return ((u >> 16) & 0x8000) | ((((u >> 23) & 255) - 112) << 10) | ((u >> 13) & 1023);
+}
+const plain = (owner: number) => halfBits(-1 - owner);
+
+function bytes(c: [number, number, number, number], front = 0, rise = 0, rows: number[] = []): ArrayBuffer {
+  const b = new ArrayBuffer(16 + 4 * rows.length);
+  new Uint16Array(b, 0, 4).set([halfBits(c[0]), c[1], halfBits(c[2]), halfBits(c[3])]);
+  new Uint8Array(b, 8, 4)[2] = front;
+  new Float32Array(b, 12).set([rise, ...rows]);
+  return b;
+}
+const taken = (extra: Partial<Taken> = {}): Taken => ({ aim: 0, gen: 0, size: 16, gx: nx / 2, nx, cell, reach: 0.4, wood: ledger(), ...extra });
+
+test('a log reads its own sections, mixed along the grain as the composite mixes them', () => {
+  assert.equal(material(bytes([0, plain(0), 0, 0], 0), taken()).kelvin, 900);
+  assert.equal(material(bytes([0, plain(0), 0, 0], 255), taken()).kelvin, 1300);
+  assert.equal(material(bytes([0, plain(2), 0, 0], 85), taken()).kelvin, 500 + 200 * (3 * 85 / 255 - 0.5));
+  const mid = material(bytes([0, plain(2), 0, 0], 128), taken()).kelvin!;
+  assert.ok(Math.abs(mid - (700 + (650 - 700) * (3 * 128 / 255 - 1.5))) < 1e-3);
+  // A piece being carried packs its slot above five marker bits, between -1 and 0.
+  const carried = 0x8400 + (2 << 5) + 7;
+  assert.ok(half(carried) > -1 && half(carried) < 0);
+  assert.equal(material(bytes([0.3, carried, 0, 0], 0), taken()).kelvin, 500);
+});
+
+test('a burned-out or unknown slot reads as an edge, with no number', () => {
+  assert.deepEqual(material(bytes([0, plain(1), 0, 0]), taken()), { label: 'Log', note: 'edge' });
+  assert.equal(material(bytes([0, plain(9), 0, 0]), taken()).kelvin, undefined);
+});
+
+test('the embers read the heat their glow is drawn from, at the pixel\'s own spot on the bed', () => {
+  const field = (i: number, j: number) => 1100 + 80 * Math.sin(i / 7) + 3 * j;
+  const gx = 400.37, from = 380, count = 40, a = (FLOOR + 0.015) / cell - 0.5, j = Math.floor(a);
+  const rows = [0, 1].flatMap(r => Array.from({ length: count }, (_, n) => field(from + n, j + r)));
+  for (const mark of [-2, -1.5, -1.25, -1]) {
+    const ax = gx + (-mark - 1.5) * 0.08 / cell - 0.5, i = Math.floor(ax), f = ax - i;
+    const at = (r: number) => field(i, j + r) + (field(i + 1, j + r) - field(i, j + r)) * f;
+    const want = at(0) + (at(1) - at(0)) * (a - j) - 137;
+    const t = taken({ gx, rows: { from, count, j, fy: a - j } });
+    const r = material(bytes([mark, halfBits(1), 0, -137 + 2048], 0, 0, rows), t);
+    assert.equal(r.label, 'Embers');
+    assert.ok(Math.abs(r.kelvin! - want) < 0.05, `${mark}: ${r.kelvin} vs ${want}`);
+  }
+});
+
+test('floor and outlying coals have no reading, gas ranges from room air to the solver limit', () => {
+  const t = taken({ rows: { from: 360, count: 40, j: 66, fy: 0.5 } });
+  assert.equal(material(bytes([0.2, halfBits(1), 0, 0], 0, 0, new Array(80).fill(900)), t).note, 'no temperature here');
+  assert.equal(material(bytes([-1.5, halfBits(1), 0, 0], 0, 0, new Array(80).fill(900)), { ...t, reach: 0 }).note, 'not burning here');
+  assert.equal(format(gas(0), 'C'), '≈ 30 °C');
+  assert.equal(format(gas(900), 'C'), '≈ 930 °C');
+  assert.equal(format(gas(1390), 'C'), '≈ 1420 °C');
+  assert.equal(format(gas(1390), 'F'), '≈ 2580 °F');
+});
+
+test('the probe never waits for a read, moves without announcing stale heat and releases its buffer', async () => {
+  Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 }, GPUMapMode: { READ: 1 } });
+  let now = 0, requests = 0, destroyed = 0, finish!: () => void;
+  Object.defineProperty(performance, 'now', { value: () => now, configurable: true });
+  let rise = 900;
+  const device = {
+    createBuffer: ({ size }: { size: number }) => ({
+      size,
+      mapAsync: () => new Promise<void>(resolve => { requests++; finish = resolve; }),
+      getMappedRange: () => bytes([0, plain(0), 0, 0], 0, rise),
+      unmap() {},
+      destroy: () => destroyed++,
+    }),
+  } as unknown as GPUDevice;
+  const cells = Array.from({ length: 4 }, () => ({ textContent: '' }));
+  const root = {
+    querySelectorAll: () => cells,
+    querySelector: () => ({ addEventListener() {}, setAttribute() {} }),
+    classList: { add() {}, toggle() {} },
+    style: { setProperty() {} },
+  } as unknown as HTMLElement;
+  const live = { textContent: '' } as HTMLElement;
+  const thermometer = new Thermometer(device, root, live);
+  const fire = {
+    probe: () => ({ c: { width: 1920, height: 1200 }, reach: 0.4, wood: ledger(), grid: { nx, ny, h: cell, at: { heat: 0 } } }),
+  } as unknown as Fire;
+  const encoder = { copyTextureToBuffer() {}, copyBufferToBuffer() {} } as unknown as GPUCommandEncoder;
+  const frame = (ms: number) => {
+    now = ms;
+    thermometer.encode(encoder, fire);
+    thermometer.submitted();
+  };
+  const settle = async () => { finish(); await new Promise(resolve => setImmediate(resolve)); };
+  frame(0);
+  assert.equal(requests, 0);
+  thermometer.toggle();
+  frame(100);
+  frame(400);
+  assert.equal(requests, 1, 'one outstanding read');
+  thermometer.nudge(0.01, 0);
+  thermometer.pin();
+  await settle();
+  assert.equal(live.textContent, 'Thermometer on.');
+  frame(420);
+  await settle();
+  assert.match(live.textContent!, /Pinned\. Log ≈ 630 °C, Peak gas ≈ 930 °C/);
+  frame(635);
+  assert.equal(requests, 2, 'at most four reads per second');
+  rise = 100;
+  frame(690);
+  await settle();
+  const cooling = cells[3].textContent;
+  assert.notEqual(cooling, format(gas(900), 'C'));
+  assert.notEqual(cooling, format(gas(100), 'C'));
+  thermometer.nudge(0.01, 0);
+  frame(950);
+  await settle();
+  assert.equal(cells[3].textContent, format(gas(100), 'C'));
+  frame(1210);
+  thermometer.reset();
+  await settle();
+  assert.equal(cells[3].textContent, '—');
+  frame(1470);
+  thermometer.toggle(false);
+  await settle();
+  frame(1800);
+  assert.equal(requests, 6);
+  assert.equal(destroyed, 1);
+});
