@@ -381,7 +381,11 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     // A long piece tipping outwards by a millimetre during the rest window
     // can still fall. Allow shorter pieces rocking within their own width to rest.
     const tipping = onEnd(a) && a.cos * a.length > a.width && -a.sin * a.pitchRate * a.length * REST > 0.001;
-    a.quiet = !a.bringing && !tipping && v < 0.028 ** 2 ? a.quiet + dt : 0;
+    // A slow roll can carry a log off its only support even below the usual speed threshold.
+    const rolling = a.quiet + dt >= REST && Math.abs(a.rollRate) * a.width * REST > 0.001 &&
+      Math.abs(a.dx * a.vz - a.dz * a.vx) * REST > 0.001 && a.contacts[0]?.other !== undefined &&
+      a.contacts.every(c => c.other === a.contacts[0].other);
+    a.quiet = !a.bringing && !tipping && !rolling && v < 0.028 ** 2 ? a.quiet + dt : 0;
   }
   // A contact that goes to sleep on just one side wakes the pile again.
   let mixed: boolean;

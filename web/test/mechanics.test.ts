@@ -117,6 +117,22 @@ test('a hard throw moves the struck log, more for a heavier throw, until frictio
   assert.ok(light > 0.01 && heavy > 2 * light);
 });
 
+test('a gentle set-down rests near the crown but rolls clear of either shoulder', () => {
+  const { scene } = hearth();
+  const foot = beam(scene, 0, 0.24);
+  const base = sleep(scene.place({ ...foot, roll: foot.roll! - Math.PI / 2 })!);
+  for (const side of [-1, 1]) {
+    const near = beam(base, 0, 0.24, side * 0.024);
+    assert.ok(Math.abs(middle(sleep(base.place(near)!).logs[1], 2) - middle(near, 2)) < 0.003);
+    for (const offset of [0.035, 0.037]) {
+      const piece = beam(base, 0, 0.24, side * offset);
+      const rolled = sleep(base.place(piece)!).logs[1];
+      assert.ok(side * middle(rolled, 2) > 0.07);
+      assert.ok(side * (piece.roll! - rolled.roll!) > 1);
+    }
+  }
+});
+
 test('a glancing drop rolls down the near side about its grain', () => {
   const { scene } = hearth();
   const base = sleep(scene.place(beam(scene, 0, 0.24))!);
