@@ -61,7 +61,7 @@ fn trace(uv: vec3f, dt: f32) -> vec3f {
   return uv - t * vm;
 }
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(8, 8, 2)
 fn predict(@builtin(global_invocation_id) id: vec3u) {
   let uv = center(id, textureDimensions(gas));
   let prev = trace(uv, DT);
@@ -70,7 +70,7 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
   textureStore(out_a, id, air * s);
 }
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(8, 8, 2)
 fn burn(@builtin(global_invocation_id) id: vec3u) {
   let d = textureDimensions(gas);
   let uv = center(id, d);
