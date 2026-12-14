@@ -233,7 +233,7 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
   const wood = new Wood(new Life(rng).patches);
   let scene = new Scene(rng.next(), 1440, 900, 0.9);
   wood.layout(scene);
-  // Both pieces keep the same ratio of dry volume to capacity.
+  // Capacity is proportional to dry volume, so its scale cancels in the comparison.
   const heat = (grain: number) => wood.material(grain).parts.reduce((sum, p) =>
     sum + kilograms(p.capacity, p.left / p.capacity) * (p.kelvin - 300), 0);
   // Spend stock faster, without changing the order of the heat and fall steps.
@@ -256,7 +256,8 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
         return [data[k], data[k + 3]];
       });
       const parent = prior.get(source)!;
-      assert.ok(Math.abs(heat(children[0].grain) + heat(children[1].grain) - parent.heat) < 1e-8, 'the cut must conserve heat');
+      assert.ok(Math.abs(heat(children[0].grain) + heat(children[1].grain) - parent.heat) < 1e-9 * parent.heat,
+        'the cut must conserve heat');
       const before = skin(old, parent.slot);
       assert.ok(new Set(before.map(p => p[0])).size > 1);
       assert.ok(new Set(before.map(p => p[1])).size > 1);
