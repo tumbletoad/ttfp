@@ -559,7 +559,6 @@ async function start(): Promise<void> {
     }
     try {
       fire.resize(w, h, rows);
-      hands.invalidate();
       thermo.reset();
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.
@@ -673,8 +672,10 @@ async function start(): Promise<void> {
   const draw = (target?: GPUTextureView, tag = -1, between = false): void => {
     cpu?.open('draw/view');
     const encoder = device.createCommandEncoder();
-    if (hands.busy) hands.preview(encoder);
-    else if (between) fire.glide(encoder, refresh.period);
+    if (between) {
+      if (hands.busy) hands.sample(true);
+      fire.glide(encoder, refresh.period);
+    }
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');

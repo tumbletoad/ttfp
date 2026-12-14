@@ -177,12 +177,12 @@ export class Timber {
       });
     }
     const material = this.material!;
-    if (!poses.shown || !scene.isFresh(poses.shown)) this.heat.prepare(encoder, poses);
+    this.heat.prepare(encoder, poses);
     const { width, height } = scene;
     let left = 0, top = 0, right = width, bottom = height;
     const b = poses.bounds;
     for (let i = 0; i < logs.length; i++) {
-      const l = poses.shown?.grain === logs[i].grain ? poses.shown : logs[i];
+      const l = poses.shown?.get(logs[i].grain) ?? logs[i];
       const box = this.boxes[i] ??= new Box();
       // Only a new layout changes the projection of an unchanged log.
       if (b[1] && box.log === l) continue;

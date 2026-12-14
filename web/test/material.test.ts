@@ -31,7 +31,7 @@ function hearth(pieces: number) {
   const slots = new Map<number, Piece>();
   const pose = (grain: number) => ({ grain }) as unknown as Log;
   const poses = {
-    scene: {}, transforms: {}, logs: [] as Log[], tick: 0, shown: undefined as Log | undefined, picked: undefined as number | undefined,
+    scene: {}, transforms: {}, logs: [] as Log[], tick: 0, shown: undefined as Map<number, Log> | undefined, picked: undefined as number | undefined,
     material: (l: Log) => slots.get(l.grain)!,
     remember() {}, uploadPrior() {},
   };
@@ -53,8 +53,8 @@ function hearth(pieces: number) {
     heat.prepare(encoder as unknown as GPUCommandEncoder, poses as unknown as Poses);
     return [...jobs];
   };
-  const preview = (g: number) => {
-    poses.shown = pose(g);
+  const preview = (...grains: number[]) => {
+    poses.shown = new Map(grains.map(g => [g, pose(g)]));
     for (const s of slots.values()) s.before = s.now;
     jobs.length = 0;
     heat.prepare(encoder as unknown as GPUCommandEncoder, poses as unknown as Poses);
@@ -85,14 +85,14 @@ test('a hand or a tap starts a moved piece\'s memory; wood that only arrives (Ad
 });
 
 test('a drawn preview reads the last tick\'s memory and leaves the ledger to the fixed clock', () => {
-  const h = hearth(2);
-  assert.deepEqual(h.preview(0), []);
-  assert.equal(h.row(0).mode, 2);
-  assert.equal(h.row(0).fade, 0);
+  const h = hearth(3);
+  h.step([1], 1);
   h.step([0], 0);
   const stamped = h.tick();
   h.wait(30);
-  assert.deepEqual(h.preview(0), []);
+  assert.deepEqual(h.preview(0, 1, 2), []);
+  assert.equal(h.row(1).mode, 2);
+  assert.equal(h.row(2).mode, 0);
   const shown = h.row(0);
   assert.equal(shown.mode, 2);
   assert.equal(shown.tick, h.tick());

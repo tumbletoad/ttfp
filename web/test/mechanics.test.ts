@@ -1,0 +1,378 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { SLANT } from '../src/camera';
+import { DT } from '../src/grid';
+import { Life } from '../src/life';
+import { axes, Poses } from '../src/poses';
+import { Rng, seedOf } from '../src/rng';
+import { grip, type Log, MAX_LOGS, Scene, timber } from '../src/scene';
+import { pose, shape, touch } from '../src/solid';
+import { Wood } from '../src/wood';
+
+function hearth(seed = 17) {
+  const rng = new Rng(seedOf(seed));
+  const wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9);
+  for (const l of scene.logs) scene = scene.remove(l.grain, 'hand');
+  return { scene, wood };
+}
+
+const key = (s: Scene) => new Uint32Array(s.pack().buffer)[8];
+const middle = (l: Log, i: number) => (l.a[i] + l.b[i]) / 2;
+
+function beam(scene: Scene, x: number, y: number, z = 0): Log {
+  const l = { ...scene.fresh()!, kind: 0 };
+  return { ...l, a: [x - 0.135, y, z], b: [x + 0.135, y, z], ra: 0.043, rb: 0.043,
+    girth: [1, 1, 1, 1], roll: -timber(l, key(scene)).roll };
+}
+
+function sleep(s: Scene) {
+  for (let i = 0; i < 360; i++) if (!s.advance(DT)) return s;
+  assert.fail('wood did not settle');
+}
+
+test('a short piece dropped on either cut end comes to rest', () => {
+  const { scene } = hearth(1);
+  for (const d of [-0.05, 0.05]) {
+    const l = beam(scene, -0.3, 0.32);
+    l.ra = l.rb = 0.033;
+    l.a = [-0.3, 0.32 - d, 0];
+    l.b = [-0.3, 0.32 + d, 0];
+    const resting = sleep(scene.place(l)!).logs[0];
+    assert.ok(middle(resting, 1) < 0.24);
+  }
+});
+
+test('a narrow flat coming down on either lip settles and carries the weight', () => {
+  const { scene } = hearth(75);
+  const piece = grip(scene.fresh()!, 0.5, [0.42, 0.31, 0.02]);
+  const down = -Math.PI / 2 - timber(piece, key(scene)).roll;
+  for (const roll of [down - 0.02, down, down + 0.02]) {
+    const [load] = sleep(scene.place({ ...piece, roll })!).loads();
+    const support = load.contacts.reduce((sum, c) => sum + c.force, 0);
+    assert.ok(Math.abs(support - 9.81 * load.mass) < 0.25);
+  }
+});
+
+test('a short split can rock on the slope of the bed and still go to sleep', () => {
+  const { scene } = hearth(30);
+  const piece = beam(scene, 0.19, 0.31);
+  const s = sleep(scene.place({ ...piece, ra: 0.04, rb: 0.04, kind: 2, roll: -3,
+    a: [0.19, 0.28, -0.11], b: [0.19, 0.34, -0.09] })!);
+  assert.ok(middle(s.logs[0], 1) < 0.24);
+});
+
+test('the edge of the flat cut separates a stable stance from a slow fall', () => {
+  let scene = new Scene(seedOf(17), 1440, 900, 0);
+  for (const l of scene.logs) scene = scene.remove(l.grain, 'hand');
+  const piece = beam(scene, -0.45, 0.18), half = 0.135;
+  const balance = Math.atan2(0.78 * piece.ra, half - 0.16 * piece.ra);
+  for (const sign of [-1, 1]) for (const margin of [-0.05, 0.05]) {
+    const tilt = balance + margin, yaw = 0.75;
+    const dx = half * Math.sin(tilt) * Math.cos(yaw), dz = half * Math.sin(tilt) * Math.sin(yaw);
+    const dy = sign * half * Math.cos(tilt);
+    const s = scene.place({ ...piece, a: [-0.45 - dx, 0.18 - dy, -dz], b: [-0.45 + dx, 0.18 + dy, dz] })!;
+    const l = sleep(s).logs[0];
+    const height = Math.abs(l.a[1] - l.b[1]);
+    assert.ok(margin > 0 ? height < 0.08 : height > 0.25);
+  }
+});
+
+test('a glancing cut-end contact finds the bevel and an axial impact finds the flat', () => {
+  const { scene } = hearth();
+  const a = shape(beam(scene, 0, 0.3), key(scene));
+  const x = 0.27 - 2 * 0.16 * 0.043;
+  const flat = touch(a, shape(beam(scene, x, 0.309), key(scene)))!;
+  assert.ok(flat.nx > 0.999 && Math.abs(flat.gap) < 0.00005);
+  const lip = touch(a, shape(beam(scene, x - 0.004, 0.374), key(scene)))!;
+  assert.ok(lip.nx > 0.72 && lip.ny > 0.25 && Math.abs(lip.gap) < 0.002);
+  assert.equal(touch(a, shape(beam(scene, x + 0.005, 0.309), key(scene))), undefined);
+});
+
+test('a hard throw moves the struck log, more for a heavier throw, until friction stops both', () => {
+  const { scene } = hearth();
+  const loaded = sleep(scene.place({ ...beam(scene, 0, 0.24), mass: 0.7 })!);
+  function hit(mass: number) {
+    const s = loaded.toss({ ...beam(loaded, -0.37, 0.226), mass }, 2.4, 0, 0.5)!;
+    for (let i = 0; i < 8; i++) s.advance(DT);
+    const shift = middle(s.logs[0], 0) - middle(loaded.logs[0], 0);
+    sleep(s);
+    assert.ok(middle(s.logs[0], 0) >= middle(loaded.logs[0], 0) + shift);
+    assert.ok(s.logs[1].b[0] < s.logs[0].a[0] + 0.018);
+    assert.equal(s.knocks.length, 1);
+    return shift;
+  }
+  const light = hit(0.2), heavy = hit(1.3);
+  assert.ok(light > 0.01 && heavy > 2 * light);
+});
+
+test('a glancing drop rolls down the near side about its grain', () => {
+  const { scene } = hearth();
+  const base = sleep(scene.place(beam(scene, 0, 0.24))!);
+  const piece = beam(base, 0, 0.35, 0.044);
+  const rolled = sleep(base.place(piece)!).logs[1];
+  assert.ok(middle(rolled, 2) > middle(piece, 2) + 0.02);
+  assert.ok(rolled.roll! < piece.roll! - 0.6);
+  assert.ok(Math.abs(rolled.a[1] - rolled.b[1]) < 0.03);
+});
+
+test('gentle placements build a loaded tower, then erosion lowers it and removing a support drops it', () => {
+  let { scene } = hearth();
+  const top = () => middle(scene.logs.at(-1)!, 1);
+  for (let i = 0; i < 6; i++) {
+    const l = scene.fresh()!;
+    const yaw = Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+    const target = grip(l, 0.5, [0, (i ? top() : 0.16) + 0.086, 0.015], -yaw);
+    scene = scene.hold(target, 0.5);
+    for (let j = 0; j < 6; j++) scene.advance(DT);
+    scene = sleep(scene.place(scene.logs.at(-1)!)!);
+  }
+  const initial = top(), resting = scene.logs.slice();
+  assert.ok(initial > 0.54);
+  for (let tick = 0; tick < 600; tick++) assert.equal(scene.advance(DT), false);
+  assert.ok(resting.every((l, i) => l === scene.logs[i]));
+  const loads = scene.loads();
+  const weight = loads.reduce((sum, l) => sum + 9.81 * l.mass, 0);
+  const floor = loads[0].contacts.reduce((sum, c) => sum + (c.other === undefined ? c.force : 0), 0);
+  assert.ok(floor > 0.85 * weight && floor < 1.15 * weight);
+  const cut = scene.logs[1];
+  const worn = { ...cut, girth: cut.girth.map(r => 0.91 * r) as Log['girth'] };
+  scene = scene.erode(worn, 0);
+  assert.equal(top(), initial);
+  sleep(scene);
+  assert.ok(top() < initial - 0.002);
+  scene = scene.remove(cut.grain, 'hand');
+  scene.advance(DT);
+  assert.ok(top() > initial - 0.04);
+  sleep(scene);
+  assert.ok(top() < initial - 0.05);
+});
+
+test('coincident vertical witnesses still find the separating plane when a support moves', () => {
+  const { scene } = hearth();
+  const a = beam(scene, 0, 0.3);
+  const b = { ...beam(scene, 0, 0.37), roll: 1.9 };
+  const lower = shape(a, key(scene)), upper = shape(b, key(scene));
+  const hit = touch(lower, upper)!, other = touch(upper, lower)!;
+  assert.ok(hit.gap < 0 && hit.ny > 0.7);
+  assert.ok(Math.abs(hit.gap - other.gap) < 0.00005 && other.ny < -0.7);
+});
+
+test('the hand and a second flight both advance and pick at the drawn pose', () => {
+  const { scene } = hearth();
+  const lower = scene.toss(beam(scene, 0, 0.35), 0.25, 0, 0.5)!;
+  const upper = beam(lower, 0, 0.74);
+  const moved = lower.hold(upper, 0.5).hold(grip(upper, 0.5, [0.2, 0.74, 0]), 0.5);
+  const before = moved.logs.slice();
+  const shown = moved.glide(DT, 0.5)!;
+  for (const log of before) {
+    const drawn = shown.get(log.grain)!;
+    assert.ok(middle(drawn, 0) > 0);
+    assert.equal(moved.pick(middle(drawn, 0), middle(drawn, 1) - SLANT * middle(drawn, 2), shown)?.log, drawn);
+  }
+  assert.deepEqual(moved.logs, before);
+  moved.advance(DT);
+  assert.ok(middle(moved.logs[1], 0) > middle(shown.get(upper.grain)!, 0));
+  lower.advance(DT);
+  assert.deepEqual(moved.logs[0], lower.logs[0]);
+});
+
+test('drawing a collision follows the substep trajectory without delivering its impact twice', () => {
+  const { scene } = hearth();
+  const stack = sleep(scene.place(beam(scene, 0, 0.35))!);
+  const drop = beam(stack, 0.03, 0.56);
+  const live = stack.toss(drop, 0, -2, 0.7)!, control = stack.toss(drop, 0, -2, 0.7)!;
+  let together = false;
+  for (let i = 0; i < 80; i++) {
+    const half = control.fit(control.width, control.height);
+    half.advance(DT / 2);
+    const shown = live.glide(DT, 0.5);
+    if (shown?.size === 2) together = true;
+    for (const log of half.logs) if (shown?.has(log.grain)) assert.deepEqual(shown.get(log.grain), log);
+    live.glide(DT, 2 / 3);
+    live.advance(DT);
+    control.advance(DT);
+    assert.deepEqual(live.logs, control.logs);
+    assert.deepEqual(live.strikes, control.strikes);
+    assert.deepEqual(live.knocks, control.knocks);
+  }
+  assert.ok(together);
+  assert.ok(control.strikes.length);
+});
+
+test('the full pile clears the last picture without adding previews to the gas sweep', () => {
+  const rng = new Rng(seedOf(17)), wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 44000, 900, 0.9);
+  assert.equal(scene.logs.length, MAX_LOGS);
+  Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8 } });
+  let sweep = new Float32Array();
+  const drawn = new Float32Array(16 * MAX_LOGS);
+  const d = {
+    createBuffer: ({ size }: { size: number }) => ({ size, getMappedRange: () => new ArrayBuffer(size), unmap() {} }),
+    queue: { writeBuffer(buffer: GPUBuffer, offset: number, data: Float32Array, start = 0, count = data.length) {
+      assert.ok(offset + 4 * count <= buffer.size);
+      if (buffer === poses.sweep) sweep = data.slice(start, start + count);
+      if (buffer === poses.transforms) drawn.set(data.subarray(start, start + count), offset / 4);
+    } },
+  };
+  const poses = new Poses(d as unknown as GPUDevice, wood);
+  wood.layout(scene);
+  poses.update(scene, true);
+  const [a, b] = poses.logs;
+  const raised = (l: Log) => grip(l, 0.5, [middle(l, 0), 0.7, middle(l, 2)]);
+  const rest = drawn.slice(0, 32);
+  poses.preview(new Map([[a.grain, raised(a)], [b.grain, raised(b)]]));
+  assert.notDeepEqual(drawn.slice(16, 32), rest.slice(16));
+  const fresh = { ...a, grain: 2048 };
+  const predicted = new Map([[a.grain, raised(a)], [fresh.grain, fresh]]);
+  poses.preview(predicted);
+  assert.ok(predicted.has(fresh.grain));
+  assert.ok(!poses.shown?.has(fresh.grain));
+  assert.deepEqual(drawn.slice(16, 32), rest.slice(16));
+  assert.equal(sweep[0], 0);
+  assert.equal(sweep[1], 4);
+  poses.update(scene);
+  assert.deepEqual(drawn.slice(0, 32), rest);
+  assert.equal(sweep[0], 0);
+  assert.equal(sweep[1], 2);
+  assert.equal(poses.shown, undefined);
+
+  for (const log of scene.logs) scene = scene.nudge(log.grain, 0.5, 0.014);
+  poses.preview(scene.glide(DT, 0.5)!);
+  assert.equal(sweep[0], 0);
+  assert.equal(sweep[1], 2 * MAX_LOGS);
+  scene.advance(DT);
+  poses.update(scene);
+  assert.equal(sweep[0], 2 * MAX_LOGS);
+  assert.equal(sweep[1], 3 * MAX_LOGS);
+  assert.equal(sweep.length, 4 + 8 * sweep[1]);
+  assert.equal(poses.shown, undefined);
+
+  const removed = poses.logs[0], shifted = poses.logs.at(-1)!;
+  const visible = scene.glide(DT, 0.5)!;
+  poses.preview(visible);
+  scene = scene.remove(removed.grain, 'hand');
+  wood.layout(scene);
+  poses.update(scene);
+  assert.equal(poses.logs[0], shifted);
+  assert.equal(poses.material(shifted).index, 0);
+  assert.equal(poses.material(shifted).id, wood.material(shifted.grain));
+  assert.equal(sweep[0], 1);
+  assert.equal(sweep[1], 1 + 2 * visible.size - Number(visible.has(removed.grain)));
+  assert.equal(poses.shown, undefined);
+});
+
+test('the uploaded transform turns the seeded grain once, including after a mesh refit', () => {
+  const { scene, wood } = hearth();
+  Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8 } });
+  const transform = new Float32Array(16);
+  const d = {
+    createBuffer: ({ size }: { size: number }) => ({ getMappedRange: () => new ArrayBuffer(size), unmap() {} }),
+    queue: { writeBuffer(buffer: GPUBuffer, offset: number, data: Float32Array) {
+      if (buffer === poses.transforms && !offset) transform.set(data.subarray(0, 16));
+    } },
+  };
+  const poses = new Poses(d as unknown as GPUDevice, wood);
+  let s = scene.place({ ...beam(scene, 0, 0.45), roll: 0 })!;
+  const update = () => {
+    wood.layout(s);
+    poses.update(s, true);
+  };
+  update();
+  const rolled = { ...s.logs[0], roll: Math.PI / 2 };
+  s = s.place(rolled)!;
+  update();
+  assert.equal(poses.refit, 0);
+  assert.ok(Math.abs(transform[9] - 1) < 1e-6);
+  s = s.erode({ ...rolled, girth: [0.92, 0.92, 0.92, 0.92] }, 0.5);
+  update();
+  assert.equal(poses.refit, 2);
+  assert.ok(Math.abs(transform[9] - 1) < 1e-6);
+  for (const l of s.logs) {
+    const frame = timber(l, key(s));
+    assert.equal(frame.roll, timber(rolled, key(s)).roll);
+    assert.equal(l.source, rolled.grain);
+  }
+});
+
+test('a refit on end keeps the same split face through vertical', () => {
+  const { scene, wood } = hearth();
+  const upright = beam(scene, 0.3, 0.4);
+  upright.a = [0.3, 0.3, 0.1];
+  upright.b = [0.3, 0.5, 0.1];
+  const p = shape({ ...upright, kind: 2, roll: 0 }, key(scene));
+  p.dx = -1;
+  const s = scene.place(pose(p))!;
+  let dx = 0, dz = 0, zx = 0, zz = 1;
+  Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8 } });
+  const d = {
+    createBuffer: ({ size }: { size: number }) => ({ getMappedRange: () => new ArrayBuffer(size), unmap() {} }),
+    queue: { writeBuffer(buffer: GPUBuffer, offset: number, data: Float32Array) {
+      if (buffer === poses.scene) { dx = data[19] - data[16]; dz = data[21] - data[18]; }
+      if (buffer === poses.transforms && !offset && data[15]) { zx = data[2]; zz = data[10]; }
+    } },
+  };
+  const poses = new Poses(d as unknown as GPUDevice, wood);
+  wood.layout(s);
+  poses.update(s, true);
+  // timber() normalizes (-dz, 0, dx) before the transform takes it to -z.
+  assert.ok((-zx * dz + zz * dx) / Math.hypot(dx, dz) < -0.99999);
+});
+
+test('widening onto an old bearing balances the additional load at that edge', () => {
+  const rng = new Rng(seedOf(3));
+  new Life(rng);
+  const scene = new Scene(rng.next(), 1440, 900, 0.9);
+  const wide = sleep(scene.fit(3840, 1080, 1));
+  assert.equal(wide.logs[0], scene.logs[0]);
+  const support = wide.loads().find(l => l.log.grain === 8)!;
+  assert.ok(support.contacts.some(c => c.force < -1 && scene.logs.every(q => q.grain !== c.other)));
+  const net = support.contacts.reduce((sum, c) => sum + c.force, 0);
+  assert.ok(Math.abs(net - 9.81 * support.mass) < 0.25);
+});
+
+test('letting go preserves momentum in free air or against a stop', () => {
+  const { scene } = hearth();
+  for (const blocked of [true, false]) {
+    const start = blocked ? 0.24 : 0.6;
+    const piece = beam(scene, 0, start);
+    const hold = sleep(scene.hold(piece, 0.5)).hold(beam(scene, 0.05, blocked ? 0.05 : start), 0.5);
+    for (let i = 0; i < (blocked ? 25 : 1); i++) hold.advance(DT);
+    const last = hold.logs[0];
+    const released = hold.place(last)!, flick = hold.toss(last, 0, -3, 0.5)!;
+    released.advance(DT);
+    flick.advance(DT);
+    assert.deepEqual(flick.logs, released.logs);
+    if (blocked) {
+      assert.ok(Math.abs(middle(last, 1) - middle(released.logs[0], 1)) < 0.003);
+      assert.equal(flick.knocks.length, 0);
+    } else assert.ok(middle(released.logs[0], 0) - middle(last, 0) > 0.01);
+  }
+});
+
+test('a tumbling beam keeps both cut faces and its pitch speed through vertical', () => {
+  const { scene } = hearth();
+  for (const sign of [-1, 1]) {
+    const turn = 0.26, roll = -0.49;
+    const l = { ...grip(beam(scene, 0, 0.55), 0.5, [0, 0.55, 0], turn), roll };
+    const flight = scene.toss(l, 0, 2.4, 0.5 + sign * 0.45)!;
+    const frame = new Float64Array(9);
+    const x = Math.cos(turn), z = Math.sin(turn), c = Math.cos(roll), s = Math.sin(roll);
+    for (let i = 1; i <= 28; i++) {
+      flight.advance(DT);
+      const pitch = sign * i * DT * 8;
+      const h = Math.sin(pitch), d = Math.cos(pitch);
+      axes(frame, flight.logs[0]);
+      const expected = [d * x, h, d * z,
+        -c * z - s * x * h, s * d, c * x - s * z * h,
+        s * z - c * x * h, c * d, -s * x - c * z * h];
+      expected.forEach((value, j) => assert.ok(Math.abs(frame[j] - value) < 1e-8));
+    }
+    const original = sleep(flight).logs[0];
+    const refit = sleep(flight.erode({ ...original }, 0)).logs[0];
+    axes(frame, original);
+    const after = new Float64Array(9);
+    axes(after, refit);
+    assert.ok(after.every((x, i) => Math.abs(x - frame[i]) < 0.01));
+  }
+});

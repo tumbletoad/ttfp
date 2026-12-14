@@ -79,7 +79,7 @@ export function lattice(key: Key, x: number, y: number): number {
   return (hi >>> 8) * (2 / 16777216) - 1;
 }
 
-function fade(t: number): number {
+export function fade(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 

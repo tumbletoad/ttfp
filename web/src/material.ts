@@ -53,9 +53,8 @@ export class Material {
   }
 
   prepare(encoder: GPUCommandEncoder, poses: Poses): void {
-    if (!this.painted && !poses.shown && poses.picked === undefined) return;
-    if (poses.gliding && poses.shown && !this.visits.has(poses.material(poses.shown).id)) return;
-    const { logs, tick } = poses;
+    const { logs, tick, shown } = poses;
+    if (!this.painted && (shown || poses.picked === undefined)) return;
     const u = this.data, v = this.values;
     u.fill(0, HEADER);
     const used = new Set<number>();
@@ -67,12 +66,12 @@ export class Material {
     let changes = 0, showing = false;
     for (let i = 0; i < logs.length; i++) {
       const l = logs[i], { id, owner, before } = poses.material(l);
-      const old = poses.shown ? l : before;
+      const old = shown ? l : before;
       const j = HEADER + WORDS * owner;
       let visit = this.visits.get(id);
       const w = visit ? Math.exp((visit.tick - tick) / TAU) : 0;
       while (used.has(free)) free++;
-      if (poses.shown?.grain === l.grain && (visit || free < BANKS)) {
+      if (shown?.has(l.grain) && visit) {
         showing = true;
         u[j] = tick;
         u[j + 1] = 2;

@@ -159,27 +159,23 @@ export class Fire {
 
   /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
   fade(grain: number, seconds: number): void {
-    const log = this.poses.shown?.grain === grain ? this.poses.shown : this.poses.logs.find(l => l.grain === grain);
+    const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
     const left = this.wood.remnant(grain);
     if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds);
   }
 
-  get shown(): Log | undefined {
-    return this.poses.gliding ? this.poses.shown : undefined;
+  get shown(): ReadonlyMap<number, Log> | undefined {
+    return this.poses.shown;
   }
 
   glide(encoder: GPUCommandEncoder, period: number): void {
-    if (!this.steps || this.holding) return;
+    if (!this.steps) return;
     // The tick has already drawn the wood. Space the intervening frames evenly up to the next tick.
     const stride = period / (1000 * DT);
     const before = Math.max(1, Math.floor((this.alpha + 0.001) / stride));
     const after = Math.max(0, Math.floor((1 - this.alpha - 0.001) / stride));
-    const log = this.scene.glide(DT, before / (1 + before + after));
-    if (log && this.poses.preview(log, true)) this.renderer.preview(encoder, this.scene, this.poses);
-  }
-
-  preview(encoder: GPUCommandEncoder, log: Log): void {
-    if (this.steps && this.poses.preview(log)) this.renderer.preview(encoder, this.scene, this.poses);
+    const shown = this.scene.glide(DT, before / (1 + before + after));
+    if (shown && this.poses.preview(shown)) this.renderer.preview(encoder, this.scene, this.poses);
   }
 
   private layout(): void {
@@ -353,7 +349,7 @@ export class Fire {
 
   private stepOnce(params: Params, aim: number): void {
     let moving = this.scene.advance(DT, this.exits) || this.changed;
-    let next = this.wood.proceed(this.scene, moving || this.holding);
+    let next = this.wood.proceed(this.scene, moving, this.steps * DT, this.holding, this.exits);
     if (next === this.scene && !moving && !this.holding && this.steps && this.steps % 60 === 0) {
       next = this.wood.tend(this.scene, this.steps * DT, grain => this.fade(grain, SPENT_FADE));
     }

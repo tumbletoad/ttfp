@@ -2,7 +2,7 @@ import { BED_DEPTH, FLOOR } from './camera';
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE } from './life';
 import { type Key, noise, placeSeed, Rng } from './rng';
-import { FIRST_FRESH, grip, half, type Log, type Scene, search, smooth } from './scene';
+import { FIRST_FRESH, grip, half, type Load, type Log, type Scene, smooth, type Strike } from './scene';
 
 // Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
@@ -16,9 +16,8 @@ const DROPS = 4;
 // Spent charcoal keeps three quarters of its radius. A ring is redrawn once it has lost STEP metres.
 const KEEP = 0.5625;
 const STEP = 0.002;
-// Weight: dry wood at 500 kg/m³; the char left by spent stock weighs 30% of it.
-const WEIGHT = 500 * 9.81 * Math.PI;
-const CHAR = 0.3;
+const IMPACT_TIME = 0.008;
+const STRIKE_SPEED = 1.4;
 // Effective bending strength in pascals of sound wood and of fissured charcoal. The sound
 // core shrinks and checks as it burns, so its share falls with the cube of the stock left.
 const SOUND = 134e3;
@@ -66,6 +65,49 @@ class Section {
     this.left = this.initial = stock * this.capacity;
     this.kelvin = kelvin;
   }
+}
+
+function fracture({ dry, parts }: Fuel, load: Load | Strike) {
+  const log = 'log' in load ? load.log : dry;
+  const span = Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]);
+  const length = Math.hypot(span, log.b[1] - log.a[1]);
+  const min = Math.max(CHUNK, CHUNK_RADII * Math.max(...log.girth.map((_, j) => radius(log, j))));
+  const edge = Math.ceil(SAMPLES * min / length);
+  const fill = parts.map(s => s.left / (0.6 * s.initial + 0.4 * s.capacity));
+  const contacts = 'contacts' in load ? load.contacts : load.supports ?? [];
+  const supports = contacts.filter(c => c.force > 0);
+  const supported = supports.reduce((n, c) => n + c.force, 0);
+  const reaction = Math.max(supported, contacts.reduce((n, c) => n - Math.min(0, c.force), 0));
+  const bed = supports.every(s => s.other === undefined) ? BED : 1;
+  let ratio = 1, cut = 0;
+  for (let k = edge; k <= SAMPLES - edge; k++) {
+    const u = k / SAMPLES;
+    const ring = Math.floor(3 * u), a = radius(dry, ring), b = radius(dry, ring + 1);
+    const r = a + (b - a) * (3 * u - ring);
+    const t = Math.min(2, Math.max(0, 3 * u - 0.5)), i = Math.min(1, Math.floor(t));
+    const f = fill[i] + (t - i) * (fill[i + 1] - fill[i]);
+    const strength = Math.PI * r ** 3 / 4 * (SOUND * f ** 3 + BRITTLE);
+    let moment: number;
+    if ('contacts' in load) {
+      const weight = 9.81 * load.mass;
+      let left = -weight * u * u / 2, right = -weight * (1 - u) ** 2 / 2, bearing = 0;
+      for (const { u: at, force } of load.contacts) {
+        if (at < u) left += force * (u - at);
+        else right += force * (at - u);
+        if (force > 0) bearing += force * Math.min(1, Math.max(0, (u - at) * SAMPLES + 0.5));
+      }
+      // Only vertical forces are recorded. Share the missing torque between bearings by load.
+      moment = bed * span * Math.abs(left + (right - left) * bearing / supported);
+    } else {
+      const bend = (at: number) => Math.max(0, u - at) - u * u * (0.5 + (at - 0.5) * (2 * u - 3));
+      let m = bend(load.u);
+      for (const c of supports) m -= bend(c.u) * c.force / reaction;
+      const arm = Math.abs(m) * length;
+      moment = arm * load.mass * load.speed / IMPACT_TIME * (1 - f);
+    }
+    if (moment > ratio * strength) { ratio = moment / strength; cut = u; }
+  }
+  return { ratio, cut };
 }
 
 export class Wood {
@@ -159,21 +201,26 @@ export class Wood {
     const sorted = this.active.slice().sort((a, b) => a.x - b.x);
     const reach = Math.max(0.14 + 2 * Math.max(0, ...sorted.map(s => s.radius)),
       ...scene.logs.map(l => Math.abs(l.a[0] - l.b[0]) / 3 + 1e-6));
-    let start = 0;
     for (const s of sorted) {
       this.data[4 * s.owner] = s.kelvin;
       this.data[4 * s.owner + 3] = s.dose;
       s.near.length = 0;
-      while (sorted[start].x < s.x - reach) start++;
-      for (let i = start; i < sorted.length && sorted[i].x <= s.x + reach; i++) {
-        const other = sorted[i];
-        if (s === other) continue;
-        const gap = Math.hypot(s.x - other.x, s.y - other.y, s.z - other.z) - s.radius - other.radius;
-        const along = Math.floor((s.owner - 1) / 3) === Math.floor((other.owner - 1) / 3) && Math.abs(s.owner - other.owner) === 1;
-        if (gap < 0.14 || along) {
-          const scale = s.y > other.y + 0.04 ? 0.095 : 0.045;
-          s.near.push({ other, weight: Math.max(along ? 0.78 : 0, Math.exp(-Math.max(0, gap) / scale)) });
-        }
+    }
+    const link = (s: Section, other: Section, d: number, along: boolean) => {
+      const gap = d - s.radius - other.radius;
+      if (gap < 0.14 || along) {
+        const scale = s.y > other.y + 0.04 ? 0.095 : 0.045;
+        s.near.push({ other, weight: Math.max(along ? 0.78 : 0, Math.exp(-Math.max(0, gap) / scale)) });
+      }
+    };
+    for (let i = 0; i < sorted.length; i++) {
+      const a = sorted[i];
+      for (let j = i + 1; j < sorted.length && sorted[j].x <= a.x + reach; j++) {
+        const b = sorted[j];
+        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        const along = Math.floor((a.owner - 1) / 3) === Math.floor((b.owner - 1) / 3) && Math.abs(a.owner - b.owner) === 1;
+        link(a, b, d, along);
+        link(b, a, d, along);
       }
     }
   }
@@ -204,72 +251,9 @@ export class Wood {
     this.logs.delete(parent.dry.grain);
   }
 
-  /** The settled piece most overloaded by its own weight and what rests on it, and where it snaps. Loads pass down the pile. */
-  private weakest(scene: Scene, seconds: number): { index: number; ratio: number; cut: number } | undefined {
-    const pile = scene.bearing();
-    const index = new Map(pile.map((p, i) => [p.log.grain, i]));
-    const loads: { h: number; f: number }[][] = pile.map(() => []);
-    let weakest: { index: number; ratio: number; cut: number } | undefined;
-    for (let i = pile.length - 1; i >= 0; i--) {
-      const { log, start, end, cos, holds } = pile[i];
-      if (holds.length < 2 || holds[1].h - holds[0].h < 0.01) continue;
-      const fuel = this.logs.get(log.grain)!;
-      const fill = fuel.parts.map(s => s.left / s.initial);
-      // Stock is known per third, girth per ring at each third of the length.
-      const lerp = (t: number, last: number, f: (j: number) => number) => {
-        const j = Math.min(Math.floor(t), last - 1);
-        return f(j) + (t - j) * (f(j + 1) - f(j));
-      };
-      const sound = (u: number) => lerp(Math.min(2, Math.max(0, 3 * u - 0.5)), 2, j => fill[j]);
-      const r = (u: number) => lerp(3 * u, 3, j => radius(fuel.dry, j));
-      const forces = loads[i];
-      const length = end - start;
-      for (let k = 0; k < SAMPLES; k++) {
-        const u = (k + 0.5) / SAMPLES;
-        forces.push({ h: (start + u * length) * cos, f: WEIGHT * r(u) ** 2 * (CHAR + (1 - CHAR) * sound(u)) * length / SAMPLES });
-      }
-      const [a, b] = holds;
-      const total = forces.reduce((sum, x) => sum + x.f, 0);
-      const moment = forces.reduce((sum, x) => sum + x.f * x.h, 0);
-      // A bearing cannot pull: a load outside both rests on one.
-      const right = Math.min(total, Math.max(0, (moment - total * a.h) / (b.h - a.h))), left = total - right;
-      for (const [hold, f] of [[a, left], [b, right]] as const) {
-        const j = hold.base === undefined ? undefined : index.get(hold.base);
-        if (j !== undefined && j < i) loads[j].push({ h: hold.at! * pile[j].cos, f });
-      }
-      if (seconds < fuel.settled) continue;
-      forces.push({ h: a.h, f: -left }, { h: b.h, f: -right });
-      const bed = a.base === undefined && b.base === undefined ? BED : 1;
-      const min = Math.max(CHUNK, CHUNK_RADII * Math.max(...fuel.dry.girth.map((_, j) => radius(fuel.dry, j))));
-      const edge = Math.ceil(SAMPLES * min / length);
-      let best = { ratio: 0, cut: 0 };
-      for (let k = edge; k <= SAMPLES - edge; k++) {
-        const u = k / SAMPLES;
-        const h = (start + u * length) * cos;
-        // On a single bearing each arm bends under the loads between the cut and its own free end.
-        const fromRight = left === 0 && h >= b.h || right === 0 && h > a.h;
-        let m = 0;
-        for (const x of forces) if (fromRight ? x.h > h : x.h < h) m += x.f * (h - x.h);
-        const f = sound(u);
-        const strength = Math.PI * r(u) ** 3 / 4 * (SOUND * f ** 3 + BRITTLE);
-        const ratio = bed * Math.abs(m) / strength;
-        if (ratio > best.ratio) best = { ratio, cut: u };
-      }
-      // Going down the pile, ties go to the lower piece.
-      if (best.ratio > 1 && best.ratio >= (weakest?.ratio ?? 0)) weakest = { index: i, ...best };
-    }
-    return weakest;
-  }
-
   /** Once a simulated second, between gestures. Let each change settle before the next. `spent` hears of a piece burned out, before it goes. */
   tend(scene: Scene, seconds: number, spent?: (grain: number) => void): Scene {
     if (this.pending) return scene;
-    this.pending = { scene, work: this.tending(scene, seconds, spent) };
-    return this.proceed(scene, false);
-  }
-
-  // Keep burning the old pile while its replacement settles. Commit only the stock left then.
-  private *tending(scene: Scene, seconds: number, spent?: (grain: number) => void): Generator<void, Scene> {
     let live = 0;
     let worn: { index: number; loss: number } | undefined;
     for (const [i, log] of scene.logs.entries()) {
@@ -278,7 +262,7 @@ export class Wood {
       const left = parts.reduce((sum, s) => sum + s.left, 0);
       const capacity = parts.reduce((sum, s) => sum + s.capacity, 0);
       if (left < 0.04 * capacity) {
-        const next = yield* scene.removing(log.grain);
+        const next = scene.remove(log.grain);
         spent?.(log.grain);
         this.coals += parts.reduce((sum, s) => sum + s.left, 0);
         this.logs.delete(log.grain);
@@ -289,28 +273,59 @@ export class Wood {
       if (loss >= STEP && loss > (worn?.loss ?? 0)) worn = { index: i, loss };
     }
     // The worst overload snaps first. Otherwise redraw the most worn piece.
-    const weakest = this.weakest(scene, seconds);
-    const i = weakest?.index ?? worn?.index;
-    if (i !== undefined) {
-      const log = scene.logs[i], fuel = this.logs.get(log.grain)!, cut = weakest?.cut ?? 0;
-      const next = yield* scene.erode({ ...log, girth: this.girth(log, fuel) }, cut);
-      if (next.logs.length > scene.logs.length) {
-        const [l, r] = next.logs.slice(i, i + 2);
-        this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
-        this.logs.get(l.grain)!.settled = this.logs.get(r.grain)!.settled = seconds + SETTLE;
-      }
-      return next;
+    let worst = 1, index = worn?.index, cut = 0;
+    for (const [i, load] of scene.loads().entries()) {
+      const fuel = this.logs.get(load.log.grain)!;
+      if (seconds < fuel.settled || !load.contacts.some(c => c.force > 0)) continue;
+      const fault = fracture(fuel, load);
+      if (fault.ratio > worst) { worst = fault.ratio; index = i; cut = fault.cut; }
     }
+    if (index !== undefined) return this.erode(scene, index, cut, seconds);
     if (seconds < this.nextFeed || this.wanted - live < 0.65) return scene;
-    return yield* this.feed(scene, seconds);
+    this.pending = { scene, work: this.feed(scene, seconds) };
+    return this.proceed(scene, false, seconds);
   }
 
-  /** Each step, a few more trials of the pending change. A pile that changed, moved or is held calls it off. */
-  proceed(scene: Scene, touched: boolean): Scene {
+  private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
+    const log = scene.logs[i], fuel = this.logs.get(log.grain)!;
+    const left = fuel.parts.reduce((n, s) => n + s.left, 0), full = fuel.parts.reduce((n, s) => n + s.capacity, 0);
+    const mass = scene.mass(fuel.dry, left / full);
+    const next = scene.erode({ ...log, mass, girth: this.girth(log, fuel) }, cut);
+    if (next.logs.length > scene.logs.length) {
+      const [l, r] = next.logs.slice(i, i + 2);
+      this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
+      this.logs.get(l.grain)!.settled = this.logs.get(r.grain)!.settled = seconds + SETTLE;
+    }
+    return next;
+  }
+
+  /** Drags are provisional. A cancelled gesture takes its strikes with it. */
+  proceed(scene: Scene, moving: boolean, seconds = 0, holding = false, exits?: readonly number[]): Scene {
+    if (moving || holding || this.pending?.scene !== scene) this.pending = undefined;
+    if (scene.strikes.length) {
+      for (const hit of scene.strikes) {
+        const fuel = this.logs.get(hit.grain);
+        if (!fuel || hit.speed < STRIKE_SPEED || seconds < fuel.settled) continue;
+        const fault = fracture(fuel, hit);
+        if (fault.ratio > (scene.crack?.ratio ?? 1)) scene.crack = { grain: hit.grain, ...fault };
+      }
+      scene.strikes.length = 0;
+    }
+    if (!holding && scene.crack) {
+      const { grain, cut } = scene.crack;
+      scene.crack = undefined;
+      const i = scene.logs.findIndex(l => l.grain === grain);
+      if (i >= 0 && !exits?.includes(grain)) return this.erode(scene, i, cut, seconds);
+    }
     if (!this.pending) return scene;
-    const next = touched || this.pending.scene !== scene ? scene : search(this.pending.work, DROPS);
-    if (next) this.pending = undefined;
-    return next ?? scene;
+    for (let i = 0; i < DROPS; i++) {
+      const next = this.pending.work.next();
+      if (next.done) {
+        this.pending = undefined;
+        return next.value;
+      }
+    }
+    return scene;
   }
 
   private girth(log: Log, { dry, parts }: Fuel): Log['girth'] {
@@ -330,7 +345,8 @@ export class Wood {
     let lowest = Infinity, best: Scene | undefined;
     for (let i = 0; i < 5; i++) {
       const held = grip(log, 0.5, [rng.uniform(-side, side), 0.18, rng.uniform(-0.055, 0.055)], rng.uniform(-0.4, 0.4));
-      const pile = yield* scene.placing(held, 'tender');
+      yield;
+      const pile = scene.place(held, 'tender');
       if (!pile) continue;
       const height = pile.tenderHeight();
       if (height < lowest) { lowest = height; best = pile; }

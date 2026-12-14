@@ -1,0 +1,377 @@
+import { BED_TOP, FLOOR, SLANT } from './camera';
+import type { Log, Scene } from './scene';
+import { endRing, type Piece, rim, type Touch, touch } from './solid';
+
+const G = 9.81;
+const SKIN = 0.0002;
+const REST = 0.18;
+const DEPTH = 0.1;
+const YAW = 0.2;
+const ROLL = 0.34;
+
+const clamp = (x: number, limit: number) => Math.min(limit, Math.max(-limit, x));
+
+export type Load = { log: Log; mass: number; contacts: { u: number; force: number; other?: number }[] };
+export type Strike = { grain: number; u: number; speed: number; mass: number; supports?: Load['contacts'] };
+type Delivery = { age: number; target: Log; peak: number };
+export type Grip = { target: Log; u: number };
+
+type Impact = { point: Patch; speed: number; mass: number; impulse: number; age: number };
+type Patch = Touch & { other?: number; normal: number; across: number; along: number;
+  roll: number; pitch: number; yaw: number; slip: number };
+
+export function body(p: Piece, fill = 1) {
+  const mass = p.log.mass ?? 500 * p.volume * (0.3 + 0.7 * fill);
+  const patches: Patch[] = [], contacts: Load['contacts'] = [], impacts: Impact[] = [];
+  const radius = 0.9 * p.width;
+  return Object.assign(p, { bringing: undefined as Delivery | undefined, mass, invMass: 1 / mass, invPitch: 12 / (mass * (p.length ** 2 + 3 * radius ** 2)),
+    invRoll: 2 / (mass * radius ** 2), vx: 0, vy: 0, vz: 0, pitchRate: 0, yawRate: 0, rollRate: 0,
+    awake: false, quiet: 0, patches, contacts, impacts, adjust: undefined as (Grip & { age: number }) | undefined });
+}
+
+export type Body = ReturnType<typeof body>;
+
+export function snapshot(p: Body): Body {
+  return { ...p, impacts: p.impacts.map(h => ({ ...h })) };
+}
+
+export function wake(p: Body) {
+  p.awake = true;
+  p.quiet = 0;
+}
+
+function stop(p: Body) {
+  p.vx = p.vy = p.vz = p.pitchRate = p.yawRate = p.rollRate = 0;
+  p.awake = false;
+}
+
+function pull(p: Body, hand: Grip, dt: number, fall = 0) {
+  const { target, u } = hand, { a, b } = target;
+  const h = p.start + u * p.length;
+  const t = Math.atan2(b[2] - a[2], b[0] - a[0]);
+  const turn = Math.atan2(p.dz, p.dx);
+  const wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
+  const angle = wrap(t - turn);
+  const steer = (error: number, speed: number) => speed + clamp(90 * dt * (clamp(34 * error, 6) - speed), 165 * dt);
+  if (!p.adjust) {
+    p.yawRate = steer(angle, p.yawRate);
+    p.rollRate = steer(wrap((target.roll ?? 0) - p.roll), p.rollRate);
+  }
+  p.pitchRate = steer(Math.asin(clamp((b[1] - a[1]) / p.length, 1)) - Math.asin(p.sin), p.pitchRate);
+  const x = a[0] + u * (b[0] - a[0]) - (p.cx + h * p.dx * p.cos);
+  const y = a[1] + u * (b[1] - a[1]) - (p.cy + h * p.sin) - 0.5 * G * fall * (fall + dt);
+  const z = a[2] + u * (b[2] - a[2]) - (p.cz + h * p.dz * p.cos);
+  const rate = Math.min(42, 3.2 / Math.sqrt(x * x + y * y + z * z));
+  const ax = 105 * (rate * x - p.vx), ay = 105 * (rate * y - p.vy - G * fall), az = 105 * (rate * z - p.vz);
+  const k = dt * Math.min(1, 53 * p.invMass / Math.sqrt(ax * ax + ay * ay + az * az));
+  p.vx += ax * k; p.vy += ay * k; p.vz += az * k;
+}
+
+function deliver(p: Body, { age, target, peak }: Delivery, dt: number) {
+  age += dt;
+  const smooth = (t: number) => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+  const reach = smooth((age - 0.19) / 0.49), lift = smooth(age / 0.43), put = smooth((age - 0.68) / 0.34);
+  const { a, b } = target;
+  const x = (a[0] + b[0]) / 2, z = 0.54 + reach * ((a[2] + b[2]) / 2 - 0.54);
+  const y = (FLOOR + p.width) * (1 - lift) + peak * (lift - put) + (a[1] + b[1]) / 2 * put;
+  const yaw = Math.atan2(b[2] - a[2], b[0] - a[0]) * reach;
+  const end = (d: number): Log['a'] => [x + d * Math.cos(yaw), y, z + d * Math.sin(yaw)];
+  pull(p, { target: { ...target, a: end(-p.length / 2), b: end(p.length / 2) }, u: 0.5 }, dt);
+  p.bringing = age < 1.08 ? { age, target, peak } : undefined;
+}
+
+function integrate(p: Body, dt: number) {
+  p.cx += dt * p.vx; p.cy += dt * p.vy; p.cz += dt * p.vz;
+  const pitch = Math.asin(p.sin) + dt * p.pitchRate;
+  p.sin = Math.sin(pitch); p.cos = Math.cos(pitch);
+  if (p.cos < 0) {
+    p.cos = -p.cos; p.dx = -p.dx; p.dz = -p.dz;
+    p.pitchRate = -p.pitchRate;
+    p.roll += Math.PI; p.c = -p.c; p.s = -p.s;
+  }
+  const yaw = Math.atan2(p.dz, p.dx) + dt * p.yawRate;
+  p.dx = Math.cos(yaw); p.dz = Math.sin(yaw);
+  const angle = p.rollRate * dt;
+  const c = Math.cos(angle), s = Math.sin(angle), old = p.c;
+  p.c = c * p.c - s * p.s; p.s = c * p.s + s * old;
+  p.roll += angle;
+  const reach = Math.abs(p.dz * p.cos) * Math.max(-p.start, p.end);
+  const low = -0.18 + reach, high = 0.19 - reach;
+  if (p.cz < low && p.vz < 0 || p.cz > high && p.vz > 0) p.vz = 0;
+}
+
+type Row = ReturnType<typeof row>;
+
+function arm(a: Body, hit: Touch, x: number, y: number, z: number) {
+  const dx = hit.x - a.cx, dy = hit.y - a.cy, dz = hit.z - a.cz;
+  const tx = dy * z - dz * y, ty = dz * x - dx * z, tz = dx * y - dy * x;
+  const pitch = tz * a.dx - tx * a.dz, spin = -a.cos * (tx * a.dx + tz * a.dz) - a.sin * ty;
+  return { pitch, spin, yaw: -ty,
+    inverse: a.invMass * (x * x + y * y + DEPTH * z * z) + a.invPitch * (pitch * pitch + YAW * ty * ty) + a.invRoll * spin * spin };
+}
+
+function row(a: Body, b: Body | undefined, hit: Touch, x: number, y: number, z: number) {
+  const left = arm(a, hit, x, y, z), right = b && arm(b, hit, x, y, z);
+  return { x, y, z, left, right, mass: 1 / (left.inverse + (right?.inverse ?? 0)) };
+}
+
+function speed(a: Body, b: Body | undefined, r: Row) {
+  const u = a.vx * r.x + a.vy * r.y + a.vz * r.z + a.pitchRate * r.left.pitch + a.rollRate * r.left.spin + a.yawRate * r.left.yaw;
+  return b ? u - b.vx * r.x - b.vy * r.y - b.vz * r.z - b.pitchRate * r.right!.pitch -
+    b.rollRate * r.right!.spin - b.yawRate * r.right!.yaw : u;
+}
+
+function apply(a: Body, b: Body | undefined, r: Row, f: number) {
+  const u = a.invMass * f;
+  a.vx += r.x * u; a.vy += r.y * u; a.vz += DEPTH * r.z * u;
+  a.pitchRate += r.left.pitch * a.invPitch * f;
+  a.rollRate += r.left.spin * a.invRoll * f;
+  a.yawRate += r.left.yaw * YAW * a.invPitch * f;
+  if (b) {
+    const v = b.invMass * f;
+    b.vx -= r.x * v; b.vy -= r.y * v; b.vz -= DEPTH * r.z * v;
+    b.pitchRate -= r.right!.pitch * b.invPitch * f;
+    b.rollRate -= r.right!.spin * b.invRoll * f;
+    b.yawRate -= r.right!.yaw * YAW * b.invPitch * f;
+  }
+}
+
+function torque(a: Body, b: Body | undefined, roll: number, pitch: number, yaw: number) {
+  a.rollRate += roll * a.invRoll; a.pitchRate += pitch * a.invPitch; a.yawRate += yaw * YAW * a.invPitch;
+  if (b) { b.rollRate -= roll * b.invRoll; b.pitchRate -= pitch * b.invPitch; b.yawRate -= yaw * YAW * b.invPitch; }
+}
+
+// Inside the bevel slope the load bears on the flat cut. Its sampled lips
+// already supply the rocking moment, with no yielding bark under them.
+const onEnd = (a: Body) => a.cos <= 0.55 * Math.abs(a.sin);
+
+type Contact = ReturnType<typeof contact>;
+
+function contact(a: Body, b: Body | undefined, t: Touch, old: Patch | undefined, dt: number) {
+  const { nx, ny, nz, gap } = t;
+  const n = row(a, b, t, nx, ny, nz);
+  const span = Math.sqrt(nx * nx + ny * ny);
+  const x = span ? ny / span : 1, y = span ? -nx / span : 0;
+  const u = row(a, b, t, x, y, 0), v = row(a, b, t, -nz * y, nz * x, nx * y - ny * x);
+  const impact = -speed(a, b, n);
+  const goal = gap > 0 ? -gap / dt : Math.min(0.35, 0.22 * Math.max(0, -gap - SKIN) / dt);
+  const p: Patch = { x: t.x, y: t.y, z: t.z, nx, ny, nz, gap, other: b?.log.grain, slip: t === old ? old.slip : 0,
+    normal: old?.normal ?? 0, across: old?.across ?? 0, along: old?.along ?? 0,
+    roll: old?.roll ?? 0, pitch: old?.pitch ?? 0, yaw: old?.yaw ?? 0 };
+  const radius = Math.min(a.width, b?.width ?? Infinity);
+  return { a, b, n, u, v, p, goal, impact: old && old.normal > 0 ? 0 : impact,
+    pitchMass: 1 / (a.invPitch + (b?.invPitch ?? 0)), rollMass: 1 / (a.invRoll + (b?.invRoll ?? 0)),
+    radius, rocking: !b && onEnd(a) ? 0 : 0.13 * radius };
+}
+
+function solve({ a, b, n, u, v, p, goal, radius, rocking, pitchMass, rollMass }: Contact) {
+  const normal = Math.max(0, p.normal + n.mass * (goal - speed(a, b, n)));
+  if (!normal && !p.normal) return;
+  apply(a, b, n, normal - p.normal);
+  p.normal = normal;
+  const across = p.across - u.mass * speed(a, b, u);
+  const along = p.along - v.mass * speed(a, b, v);
+  const length = Math.sqrt(across * across + along * along);
+  const fraction = length > 0.78 * normal ? 0.59 * normal / length : 1;
+  apply(a, b, u, across * fraction - p.across);
+  apply(a, b, v, along * fraction - p.along);
+  p.across = across * fraction; p.along = along * fraction;
+  const roll = clamp(p.roll - rollMass * (a.rollRate - (b?.rollRate ?? 0)), ROLL * radius * normal);
+  const pitch = clamp(p.pitch - pitchMass * (a.pitchRate - (b?.pitchRate ?? 0)), rocking * normal);
+  const yaw = clamp(p.yaw - pitchMass * (a.yawRate - (b?.yawRate ?? 0)) / YAW, 0.15 * radius * normal);
+  torque(a, b, roll - p.roll, pitch - p.pitch, yaw - p.yaw);
+  p.roll = roll; p.pitch = pitch; p.yaw = yaw;
+}
+
+const distance = (a: Touch, b: Touch) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2;
+
+function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number) {
+  const hit = touch(b, a, margin);
+  if (!hit) return;
+  let near: Patch | undefined, far: Patch | undefined;
+  for (const p of a.patches) {
+    if (p.other !== b.log.grain || p.nx * hit.nx + p.ny * hit.ny + p.nz * hit.nz < 0.95) continue;
+    if (distance(p, hit) < 0.014 ** 2) near = p;
+    else if (p.gap < 0.0006 && p.slip < 0.002 && (!far || p.normal > far.normal)) far = p;
+  }
+  const c = contact(a, b, hit, near, dt);
+  if (hit.gap > 0.0007 && hit.gap - c.impact * dt > 0.0007 && !far) return;
+  if (!a.awake) wake(a);
+  if (!b.awake) wake(b);
+  contacts.push(c);
+  if (far) contacts.push(contact(a, b, far, far, dt));
+}
+
+function ground(scene: Scene, contacts: Contact[], a: Body, dt: number, margin: number) {
+  if (a.cy + Math.min(a.start * a.sin, a.end * a.sin) > BED_TOP + a.width + margin) return;
+  const cut = a.bark.split;
+  const slope = -a.s > cut ? Math.min(0.5, Math.sqrt(1 - cut * cut) / cut) : 0.5;
+  const feet = [rim(a, 0, -1), rim(a, -slope, -1), rim(a, slope, -1)];
+  const corners: Touch[] = [];
+  for (let i = 0; i <= 9; i++) {
+    const j = Math.min(2, Math.floor(i / 3));
+    const probes = (i === 0 && a.sin > 0.55) || (i === 9 && a.sin < -0.55) ? [
+      ...feet, rim(a, 0, -1, a.flat), rim(a, 0, 1, a.flat), rim(a, -1, 0, a.flat), rim(a, 1, 0, a.flat),
+      rim(a, 0, 1), rim(a, -0.5, 1), rim(a, 0.5, 1),
+    ] : feet;
+    for (let l = 0; l < probes.length; l++) {
+      const foot = probes[l];
+      let r = a.radii[j] + (i / 3 - j) * (a.radii[j + 1] - a.radii[j]);
+      let s = a.start + i * a.length / 9;
+      if (i === 0 || i === 9) ({ r, s } = endRing(a, i / 3, r, foot));
+      const h = a.cos * s - a.sin * r * foot.up, w = r * foot.side;
+      const x = a.cx + a.dx * h - a.dz * w, z = a.cz + a.dz * h + a.dx * w;
+      const y = a.cy + a.sin * s + a.cos * r * foot.up;
+      if (y > BED_TOP + margin) continue;
+      const gap = y - Math.max(FLOOR, scene.bedBase(x, z) - 0.36 * r);
+      const k = l < feet.length ? 2 * Math.round(i / 3) + (w < 0 ? 1 : 0) : 8 + l - feet.length;
+      if (gap > margin || (corners[k] && corners[k].gap <= gap)) continue;
+      corners[k] = { x, y, z, nx: 0, ny: 1, nz: 0, gap };
+    }
+  }
+  for (const t of corners) if (t) {
+    const old = a.patches.find(p => p.other === undefined && distance(p, t) < 0.014 ** 2);
+    contacts.push(contact(a, undefined, t, old, dt));
+  }
+}
+
+function along(p: Body, t: Touch) {
+  const along = (t.y - p.cy) * p.sin + ((t.x - p.cx) * p.dx + (t.z - p.cz) * p.dz) * p.cos;
+  return Math.max(0, Math.min(1, (along - p.start) / p.length));
+}
+
+function strike(scene: Scene, a: Body, p: Patch, mass: number, impact: number, ny: number) {
+  const cosine = p.ny * a.sin + (p.nx * a.dx + p.nz * a.dz) * a.cos;
+  const speed = impact * Math.sqrt(Math.max(0, 1 - cosine * cosine));
+  if (speed <= 0.5) return;
+  const supports = ny < -0.5 ? a.contacts : ny > 0.5 ? a.contacts.map(c => ({ ...c, force: -c.force })) : undefined;
+  scene.strikes.push({ grain: a.log.grain, u: along(a, p), mass, speed, supports });
+}
+
+function impacts(scene: Scene, a: Body, pile: Body[], dt: number) {
+  for (const hit of a.impacts) {
+    if (hit.age > 0 && hit.impulse > 0) {
+      const { point: p, speed } = hit;
+      const mass = Math.min(hit.mass, hit.impulse / speed);
+      strike(scene, a, p, mass, speed, p.ny);
+      const b = p.other === undefined ? undefined : pile.find(q => q.log.grain === p.other);
+      if (b) strike(scene, b, p, mass, speed, -p.ny);
+      const sparks = Math.min(10, Math.floor(10 * Math.sqrt(0.5 * mass) * speed));
+      if (sparks >= 2 && !a.impacts.some(h => !h.impulse)) scene.knocks.push({ x: p.x, y: p.y - SLANT * p.z, sparks });
+      hit.impulse = 0;
+    }
+    hit.age += dt;
+  }
+  if (a.impacts.length && a.impacts[0].age > 0.07) a.impacts.shift();
+}
+
+function record(c: Contact, dt: number) {
+  const { a, b, p, n, u, v, impact } = c;
+  const fy = (p.normal * n.y + p.across * u.y + p.along * v.y) / dt;
+  if (p.normal > 0) {
+    a.contacts.push({ u: along(a, p), force: fy, other: b?.log.grain });
+    if (b) b.contacts.push({ u: along(b, p), force: -fy, other: a.log.grain });
+    const hit = a.impacts.find(h => h.point.other === p.other);
+    if (hit) {
+      if (hit.impulse > 0) hit.impulse += p.normal;
+    } else if (impact > 0.5 && p.gap <= impact * dt) {
+      const mass = Math.min(n.mass, 1 / (a.invMass + (b?.invMass ?? 0)));
+      a.impacts.push({ point: p, speed: impact, mass, age: 0, impulse: p.normal });
+    }
+  }
+  p.gap += dt * speed(a, b, n);
+  p.slip += dt * Math.sqrt(speed(a, b, u) ** 2 + speed(a, b, v) ** 2);
+  p.x += dt * 0.5 * (a.vx + (b?.vx ?? 0));
+  p.y += dt * 0.5 * (a.vy + (b?.vy ?? 0));
+  p.z += dt * 0.5 * (a.vz + (b?.vz ?? 0));
+  a.patches.push(p);
+}
+
+function accelerate(a: Body, dt: number, hand?: Grip) {
+  if (a.log.grain === hand?.target.grain) pull(a, hand, dt);
+  else if (a.bringing) deliver(a, a.bringing, dt);
+  else {
+    if (a.adjust) {
+      const { age } = a.adjust;
+      if (a.contacts.length) a.adjust = undefined;
+      else if (age >= 0.1) {
+        a.vx = a.vz = a.pitchRate = 0;
+        a.vy = -G * age;
+        a.adjust = undefined;
+      } else {
+        pull(a, a.adjust, dt, age);
+        a.adjust = { ...a.adjust, age: age + dt };
+      }
+    }
+    a.vy -= G * dt;
+  }
+  a.vz *= 1 - dt * 7;
+  a.yawRate *= 1 - dt * 5;
+  a.rollRate *= 1 - dt;
+}
+
+function substeps(dt: number, fraction: number, run: (step: number, travel: number) => void) {
+  const count = Math.ceil(dt * 240), step = dt / count;
+  for (let left = fraction * count; left > 0; left--) run(step, step * Math.min(1, left));
+}
+
+export function airborne(p: Body, dt: number, fraction: number, hand?: Grip) {
+  const next = { ...p };
+  substeps(dt, fraction, (step, travel) => {
+    accelerate(next, step, hand);
+    integrate(next, travel);
+  });
+  return next;
+}
+
+export function simulate(scene: Scene, pile: Body[], dt: number, hand?: Grip, fraction = 1) {
+  substeps(dt, fraction, (step, travel) => move(scene, pile, step, hand, travel));
+}
+
+function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, travel: number) {
+  const contacts: Contact[] = [];
+  let fastest = 0;
+  for (const a of pile) {
+    if (!a.awake) continue;
+    accelerate(a, dt, hand);
+    fastest = Math.max(fastest, Math.sqrt(a.vx ** 2 + a.vy ** 2 + a.vz ** 2) +
+      (Math.abs(a.pitchRate) + Math.abs(a.yawRate)) * a.length * 0.6 + Math.abs(a.rollRate) * a.width);
+  }
+  const margin = 0.001 + 2 * fastest * dt;
+  for (let i = 0; i < pile.length; i++) {
+    const a = pile[i];
+    for (let j = 0; j < i; j++) {
+      const b = pile[j];
+      if (!a.awake && !b.awake) continue;
+      const r = a.width + b.width + margin;
+      if (Math.abs(a.cx - b.cx) > r + 0.65 * (a.length + b.length) ||
+        Math.abs(a.cy - b.cy) > r + 0.65 * (Math.abs(a.sin) * a.length + Math.abs(b.sin) * b.length)) continue;
+      pair(contacts, a, b, dt, margin);
+    }
+  }
+  for (const a of pile) if (a.awake) {
+    ground(scene, contacts, a, dt, margin);
+    a.contacts = [];
+    a.patches = [];
+  }
+  for (const { a, b, p, n, u, v } of contacts) {
+    if (!p.normal) continue;
+    apply(a, b, n, p.normal);
+    apply(a, b, u, p.across);
+    apply(a, b, v, p.along);
+    torque(a, b, p.roll, p.pitch, p.yaw);
+  }
+  for (let i = 0; i < 10; i++) for (const c of contacts) solve(c);
+  for (const c of contacts) record(c, dt);
+  for (const a of pile) if (a.awake) {
+    if (a.impacts.length) impacts(scene, a, pile, dt);
+    integrate(a, travel);
+    const v = a.vx ** 2 + a.vy ** 2 + a.vz ** 2 + (a.pitchRate ** 2 + a.yawRate ** 2) * (0.5 * a.length) ** 2 + a.rollRate ** 2 * a.width ** 2;
+    // A long piece tipping outwards by a millimetre during the rest window
+    // can still fall. Allow shorter pieces rocking within their own width to rest.
+    const tipping = onEnd(a) && a.cos * a.length > a.width && -a.sin * a.pitchRate * a.length * REST > 0.001;
+    a.quiet = !a.bringing && !tipping && v < 0.028 ** 2 ? a.quiet + dt : 0;
+  }
+  for (let i = 0; i < 2; i++) for (const { a, b } of contacts) if (b) a.quiet = b.quiet = Math.min(a.quiet, b.quiet);
+  for (const a of pile) if (a.awake && a.quiet >= REST) stop(a);
+}
