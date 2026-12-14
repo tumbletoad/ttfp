@@ -1,11 +1,11 @@
-import { FLOOR, SLANT, VIEW_HEIGHT } from './camera';
+import { SLANT, VIEW_HEIGHT } from './camera';
 import type { Fire } from './fire';
-import { axes, bound } from './poses';
+import { axes } from './poses';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from './scene';
 
 type Point = { x: number; y: number };
 type Sample = Point & { t: number };
-type Trim = { pitch?: number; depth?: { at: number; back: number; front: number; turn: number } };
+type Trim = { pitch?: number; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
 
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 
@@ -14,28 +14,29 @@ const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
 const FASTEST_THROW = 3;
 
-/** The hand's velocity as it lets go, in picture metres per second: zero below a throw. */
-export function fling(trail: Sample[]): Point {
+function lastMove(trail: Sample[]) {
   const up = trail.at(-1)!;
-  // A release often repeats the last position a moment later. Measure the stroke that got there.
   let end = trail.length - 1;
   while (end > 0 && trail[end - 1].x === up.x && trail[end - 1].y === up.y) end--;
+  return end;
+}
+
+/** The hand's velocity as it lets go, in picture metres per second: zero below a throw. */
+export function fling(trail: Sample[], end = lastMove(trail)): Point {
+  const up = trail.at(-1)!;
   const t = trail[end].t - STROKE;
   let i = end;
   while (i > 0 && trail[i - 1].t > t) i--;
   const a = trail[Math.max(0, i - 1)], b = trail[i];
-  const f = b.t > a.t ? Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t))) : 0;
-  // A fixed window ignores how events are batched. A pause before the release stills the stroke.
-  const scale = (1 - smooth((up.t - trail[end].t) / STILL)) / STROKE;
+  const gap = b.t - a.t;
+  const f = gap > 0 && gap < STILL ? Math.max(0, Math.min(1, (t - a.t) / gap)) : 0;
+  const duration = Math.max(0.016, Math.min(STROKE, trail[end].t - a.t));
+  const scale = (1 - smooth((up.t - trail[end].t) / STILL)) / duration;
   const x = (up.x - a.x - f * (b.x - a.x)) * scale, y = (up.y - a.y - f * (b.y - a.y)) * scale;
   const speed = Math.hypot(x, y);
   if (speed < SLOWEST_THROW) return { x: 0, y: 0 };
   const k = Math.min(1, FASTEST_THROW / speed);
   return { x: k * x, y: k * y };
-}
-
-function distance(a: Log, b: Log) {
-  return Math.hypot(a.a[0] - b.a[0], a.a[1] - b.a[1], a.a[2] - b.a[2], a.b[0] - b.b[0], a.b[1] - b.b[1], a.b[2] - b.b[2]);
 }
 
 function project([x, y, z]: Log['a']): Point {
@@ -44,28 +45,23 @@ function project([x, y, z]: Log['a']): Point {
 
 // Turn the picked patch of bark with the piece. Tracking just the point on
 // the axis would let a cut end slip under the hand as the far end swings.
-export function lift({ log, point, u }: Hit, hand: Point, reach: number, swing: number, basis = new Float64Array(9),
-    draw = 0, pinned?: Log, trim?: Trim): Log {
+export function lift({ log, point, u }: Hit, hand: Point, fresh: boolean, basis = new Float64Array(9), trim?: Trim): Log {
   const dx = hand.x - point[0], dy = hand.y - (point[1] - SLANT * point[2]);
   const { a, b } = log;
   const axis = (i: number) => a[i] + u * (b[i] - a[i]);
-  const turn = trim?.depth?.turn ?? (draw ? -reach * yaw(log) : 0.42 * (2 * u - 1) * Math.tanh(4 * dx));
-  const moved = grip(log, u, [axis(0) + dx, axis(1) + dy + swing, axis(2)], turn, trim?.pitch);
+  const reach = fresh ? 1 : smooth(Math.hypot(dx, dy) / 0.12);
+  const turn = trim?.depth?.turn ?? (0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * yaw(log)));
+  const moved = grip(log, u, [axis(0) + dx, axis(1) + dy, axis(2)], turn, trim?.pitch);
   axes(basis, log);
   const local = (i: number) => (point[0] - a[0]) * basis[i] + (point[1] - a[1]) * basis[i + 1] + (point[2] - a[2]) * basis[i + 2];
   const along = local(0), side = local(3), up = local(6);
   const offset = (i: number) => along * basis[i] + side * basis[3 + i] + up * basis[6 + i];
-  if (pinned) axes(basis, pinned);
-  const target = pinned ? pinned.a[0] + offset(0) : hand.x;
   axes(basis, moved);
   const near = Math.max(moved.a[2], moved.b[2]), far = Math.min(moved.a[2], moved.b[2]);
-  const front = draw < 0 ? -0.15 : 0.19 + 0.08 * smooth((Math.max(dy, Math.abs(dx)) - 0.045) / 0.065);
   const middle = (near + far) / 2;
-  const { at, back, front: lip } = trim?.depth ?? { at: 0.07, back: -0.18, front: 0.19 };
-  const shift = Math.max(back - far, Math.min(lip - near, at - middle));
-  const z = trim?.depth ? shift :
-    draw ? (a[2] + b[2]) / 2 * (1 - reach) + reach * front - middle : reach * shift;
-  const x = target - moved.a[0] - offset(0);
+  const { at, back, front } = trim?.depth ?? { at: 0.015, back: -0.18, front: 0.19 };
+  const z = (trim?.depth ? 1 : reach) * Math.max(back - far, Math.min(front - near, at - middle));
+  const x = hand.x - moved.a[0] - offset(0);
   const y = hand.y + SLANT * (moved.a[2] + z + offset(2)) - moved.a[1] - offset(1);
   for (const end of [moved.a, moved.b]) {
     end[0] += x;
@@ -83,47 +79,19 @@ interface Hand {
   down: PointerEvent;
   last: PointerEvent;
   basis: Float64Array<ArrayBuffer>;
-  proposal?: ReturnType<typeof carry>;
   before: Scene;
   hit: Hit;
   fresh: boolean;
+  caught: boolean;
   dragged: boolean;
   trail: Sample[];
   shown: number;
-  at: Point;
-  swing: number;
-  draw: number;
-  following?: boolean;
+  visible: number;
   trim?: Trim;
 }
 
 function moved(down: PointerEvent, e: PointerEvent) {
   return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : 4);
-}
-
-function aim(hand: Hand, at: Point, scene: Scene) {
-  // The unheld end trails a lift, then catches up on the fixed clock.
-  let swing = Math.max(-0.028, Math.min(0.028, 0.68 * hand.swing + 0.4 * (at.y - hand.at.y)));
-  if (Math.abs(swing) < 0.0003 || hand.fresh) swing = 0;
-  const start = project(hand.hit.point);
-  const reach = hand.fresh ? 1 : smooth(Math.hypot(at.x - start.x, at.y - start.y) / 0.12);
-  const free = hand.fresh || scene.logs.at(-1)?.grain === hand.hit.log.grain;
-  const draw = free ? 0 : hand.draw;
-  const piece = draw ? scene.logs.find(l => l.grain === hand.hit.log.grain) : undefined;
-  const pinned = piece && scene.draw(piece) ? piece : undefined;
-  const shove = pinned ? at.x - hand.at.x : 0;
-  const held = lift(hand.hit, at, reach, swing, hand.basis, draw, pinned, hand.trim);
-  return { held, draw, swing, free, shove };
-}
-
-function carry(hand: Hand, at: Point, scene: Scene, preview = false) {
-  const { held, draw, swing, free, shove } = aim(hand, at, scene);
-  // In free air a draw needs just the endpoints. Close to the pile use real contacts.
-  const low = Math.min(held.a[1], held.b[1]) - bound(held);
-  const stride = free ? Math.max(0.018, 1.5 * Math.hypot(at.x - hand.at.x, at.y - hand.at.y)) : 0.018;
-  const clear = preview && free && !hand.following && low > FLOOR && scene.logs.every(l =>
-    l.grain === held.grain ? distance(l, held) < stride : Math.max(l.a[1], l.b[1]) + bound(l) < low);
-  return { at, swing, held, stride, draw, shove, scene: clear ? undefined : scene.carry(held, stride, hand.before, shove, !!hand.trim?.depth) };
 }
 
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean) {
@@ -148,11 +116,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hit) return;
     touchedWood = true;
     latest = undefined;
-    hand = { down: e, last: e, draw: fresh ? 0 : before.draw(hit.log), basis: new Float64Array(9), before, hit, fresh, dragged: false,
-      trail: [sampled(e)], shown: inFrame(hit.log, before.halfWidth), at, swing: 0 };
+    const shown = inFrame(hit.log, before.halfWidth);
+    const caught = !fresh && !before.landing(hit.log.grain) && !before.touching(hit.log.grain);
+    hand = { down: e, last: e, basis: new Float64Array(9), before, hit, fresh, caught, dragged: false,
+      trail: [sampled(e)], shown, visible: shown };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
-    const falling = !fresh && before.landing(hit.log.grain) !== hit.log;
-    fire().tend(falling ? before.carry(hit.log, 0) : before.fit(before.width, before.height), true);
+    fire().tend(caught ? before.hold(hit.log, hit.u) : before.fit(before.width, before.height), true);
     // A quick release can retire the pointer before capture. The window still gets its events.
     try { (fresh ? add : canvas).setPointerCapture(e.pointerId); }
     catch (error) { if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error; }
@@ -176,15 +145,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     end();
   }
 
-  // A draw between ticks may show the proposal, but only the fixed clock accepts it.
-  function preview(encoder: GPUCommandEncoder) {
-    if (!hand || !(hand.dragged || hand.trim) || !latest || hand.proposal) return;
-    const proposal = hand.proposal = carry(hand, picture(latest), fire().scene, true);
-    fire().preview(encoder, proposal.scene?.logs.find(l => l.grain === proposal.held.grain) ?? proposal.held);
-  }
-
-  function sample() {
+  function sample(between = false) {
     const e = latest;
+    if (between && e?.type === 'pointerup') return;
     latest = undefined;
     if (!hand) {
       if (!e) return;
@@ -193,8 +156,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     const { down, fresh, hit } = hand;
+    if (e && !fresh && !fire().scene.logs.some(l => l.grain === hit.log.grain)) return cancel();
     const dragged = hand.dragged || !!hand.trim;
-    if (!e && !hand.swing && !hand.following) return;
     const up = e?.type === 'pointerup';
     if (up && dragged && !hand.trim && !moved(down, e)) return cancel();
     if (dragged && !document.body.classList.contains('carrying')) {
@@ -202,25 +165,24 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       label.textContent = fresh ? 'Cancel' : 'Remove';
     }
     const target = e ? document.elementFromPoint(e.clientX, e.clientY) : null;
-    const at = e ? picture(e) : hand.at;
-    if (dragged && (!up || hand.trim || at.x !== hand.at.x || at.y !== hand.at.y)) {
-      if (e) add.classList.toggle('target', add.contains(target));
-      const next = hand.proposal ?? carry(hand, at, fire().scene);
-      hand.proposal = undefined;
-      hand.swing = next.swing;
-      hand.at = next.at;
-      const before = fire().scene;
-      const scene = next.scene ?? before.carry(next.held, next.stride, hand.before, next.shove, !!hand.trim?.depth);
+    if (dragged) {
+      if (e) {
+        add.classList.toggle('target', add.contains(target));
+        const held = lift(hit, picture(e), fresh, hand.basis, hand.trim);
+        fire().tend(fire().scene.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
+      }
+      const scene = fire().scene;
       const log = scene.logs.find(l => l.grain === hit.log.grain)!;
-      const prior = before.logs.find(l => l.grain === hit.log.grain);
-      const freed = next.draw && scene.logs.at(-1) === log;
-      hand.following = !!freed || (!fresh && !!prior && distance(log, prior) > 0.0002 && distance(log, next.held) > 0.0002);
-      const { halfWidth } = scene;
-      if (!add.classList.contains('target') && leaves(prior ? inFrame(prior, halfWidth) : hand.shown, inFrame(log, halfWidth), hand.shown)) {
-        fire().depart(scene, hit.log.grain);
+      const visible = inFrame(log, scene.halfWidth);
+      if (!add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
+        fire().depart(scene.place(log)!, log.grain);
         return end();
       }
-      fire().tend(scene, true, fresh ? undefined : hit.log.grain);
+      hand.visible = visible;
+      if (!between && hand.trim?.pending) {
+        hand.trim.pending = false;
+        if (up && target === canvas) { latest = e; return; }
+      }
     }
     if (up && !target) return cancel();
     if (!up) return;
@@ -231,11 +193,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (fresh) next = scene.add(hit.log);
       else {
         const d = hit.u < 0.5 ? -0.014 : 0.014;
-        next = scene.nudge(grain, hit.u, d);
-        if (next === scene) next = scene.nudge(grain, hit.u, -d);
-        if (next === scene && hand.before.landing(grain) !== hit.log) {
-          next = scene.place(scene.logs.find(l => l.grain === grain)!);
-        }
+        next = hand.caught ? scene.place(hit.log) : scene.nudge(grain, hit.u, d);
         const { x, y } = project(hit.point);
         fire().tap(x, y);
       }
@@ -243,9 +201,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (!fresh) next = scene.remove(grain, 'hand');
     } else if (target === canvas) {
       const log = scene.logs.find(l => l.grain === grain)!;
-      // A piece pulled free of its load is still catching up with the hand. It drops where it is.
-      const v = scene.logs.at(-1) === log && !(hand.draw && hand.following) ? fling(hand.trail) : { x: 0, y: 0 };
-      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log);
+      const last = lastMove(hand.trail), v = fling(hand.trail, last);
+      const now = e.timeStamp / 1000;
+      const still = hand.trim && now - hand.trim.wheel < STILL && now - hand.trail[last].t >= STILL;
+      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log, still ? 'wheel' : 'hand');
     }
     if (!next) return cancel();
     // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.
@@ -256,27 +215,33 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   canvas.addEventListener('pointerdown', begin);
   add.addEventListener('pointerdown', begin);
   window.addEventListener('wheel', e => {
-    if (!hand || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged) ||
+    if (!hand || hand.last.type === 'pointerup' || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged) ||
         e.ctrlKey || e.metaKey || e.altKey || !(e.deltaX || e.deltaY)) return;
     e.preventDefault();
     // Shift can arrive as either axis. One wheel notch is about three lines or 100 CSS pixels.
     const scale = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 1 / 100;
     const depth = e.deltaX || (e.shiftKey ? e.deltaY : 0);
     const scene = fire().scene, grain = hand.hit.log.grain;
-    const log = latest ? aim(hand, picture(hand.last), scene).held : scene.logs.find(l => l.grain === grain)!;
-    const trim = hand.trim ??= {};
-    if (!e.shiftKey && e.deltaY) {
+    const pressed = scene.touching(grain);
+    const log = latest || (hand.trim && !pressed) ?
+      lift(hand.hit, picture(hand.last), hand.fresh, hand.basis, hand.trim) :
+      scene.logs.find(l => l.grain === grain);
+    if (!log) return cancel();
+    const trim: Trim = hand.trim ??= { wheel: 0 };
+    trim.wheel = e.timeStamp / 1000;
+    trim.pending = pressed || trim.wheel - hand.trail[lastMove(hand.trail)].t < STILL;
+    const turn = e.shiftKey ? 0 : e.deltaY;
+    if (turn || (pressed && trim.pitch !== undefined)) {
       axes(hand.basis, log);
-      trim.pitch = hand.basis[1] - 0.08 * scale * e.deltaY;
+      trim.pitch = hand.basis[1] - 0.08 * scale * turn;
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
-    if (depth) trim.depth = {
+    if (depth || (pressed && trim.depth)) trim.depth = {
       at: (log.a[2] + log.b[2]) / 2 + 0.012 * scale * depth,
       back: Math.min(-0.18, log.a[2], log.b[2]),
       front: Math.max(0.19, log.a[2], log.b[2]),
       turn: yaw(log) - yaw(hand.hit.log),
     };
-    hand.proposal = undefined;
     latest = hand.last;
   }, { passive: false });
   // A wheel press takes the piece straight out, as carrying it to Remove does.
@@ -296,27 +261,27 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   });
   function track(e: PointerEvent) {
     if (hand) {
-      if (hand.down.pointerId !== e.pointerId) return;
+      if (hand.down.pointerId !== e.pointerId || hand.last.type === 'pointerup') return;
       if (e.type === 'pointermove' && e.pointerType === 'mouse' && e.buttons === 0) return cancel();
-      if (e.type === 'pointermove' && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
+      const coalesced = e.getCoalescedEvents?.();
+      if (e.type === 'pointermove' && !coalesced?.length && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
       hand.last = e;
       const { trail } = hand;
-      trail.push(sampled(e));
+      if (coalesced?.length) for (const point of coalesced) trail.push(sampled(point));
+      else trail.push(sampled(e));
       while (trail.length > 2 && trail[1].t < e.timeStamp / 1000 - 0.25) trail.shift();
       hand.dragged ||= moved(hand.down, e) && (!hand.fresh || !add.contains(document.elementFromPoint(e.clientX, e.clientY)));
-      hand.proposal = undefined;
       latest = e;
-      if (e.type === 'pointerup') sample();
+      if (e.type === 'pointerup' && !hand.trim?.pending) sample();
     } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') latest = e;
   }
   window.addEventListener('pointermove', track);
   window.addEventListener('pointerup', track);
   for (const event of ['pointercancel', 'lostpointercapture'] as const) {
-    window.addEventListener(event, e => { if (hand?.down.pointerId === e.pointerId) cancel(); });
+    window.addEventListener(event, e => { if (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup') cancel(); });
   }
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', cancel);
-  function invalidate() { if (hand) hand.proposal = undefined; }
-  return { sample, preview, invalidate, cancel, picture, get busy() { return !!hand; }, get touchedWood() { return touchedWood; } };
+  return { sample, cancel, picture, get busy() { return !!hand; }, get touchedWood() { return touchedWood; } };
 }

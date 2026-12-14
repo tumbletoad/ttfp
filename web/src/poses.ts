@@ -10,12 +10,21 @@ export function axes(f: Float64Array, l: Log): void {
   const span = Math.hypot(x, z), length = Math.hypot(span, y);
   const c = span ? x / span : 1, s = span ? z / span : 0;
   f[0] = x / length; f[1] = y / length; f[2] = z / length;
-  f[3] = -s; f[4] = 0; f[5] = c;
-  f[6] = -c * f[1]; f[7] = span / length; f[8] = -s * f[1];
+  const u = Math.cos(l.roll ?? 0), v = Math.sin(l.roll ?? 0);
+  f[3] = -u * s - v * c * f[1]; f[4] = v * span / length; f[5] = u * c - v * s * f[1];
+  f[6] = v * s - u * c * f[1]; f[7] = u * span / length; f[8] = -v * c - u * s * f[1];
 }
 
 function length(l: Log): number {
   return Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]);
+}
+
+function unrolled(l: Log): Log {
+  // A cut can be refitted while standing on end. Encode its span from zero so
+  // packing the mesh in f32 cannot erase the heading used by timber().
+  const span = Math.hypot(l.b[0] - l.a[0], l.b[2] - l.a[2]);
+  if (span < 0.001) return { ...l, roll: 0, a: [0, 0, 0], b: [span || 1e-9, l.b[1] - l.a[1], 0] };
+  return l.roll ? { ...l, roll: 0 } : l;
 }
 
 function sameShape(a: Log, b: Log): boolean {
@@ -31,13 +40,12 @@ export class Poses {
   readonly wood: GPUBuffer;
   readonly transforms: GPUBuffer;
   readonly sweep: GPUBuffer;
-  readonly bounds = new Float32Array(4 + 16 * MAX_LOGS + 8);
+  readonly bounds = new Float32Array(4 + 3 * 8 * MAX_LOGS);
   private readonly data = new Float32Array(16 * MAX_LOGS);
   private readonly basis = new Float64Array(9);
   private readonly slots = new Map<number, Slot>();
   readonly logs: Log[] = [];
-  shown?: Log;
-  gliding = false;
+  shown?: ReadonlyMap<number, Log>;
   picked?: number;
   tick = 0;
   private readonly prior = new Float32Array(16 * MAX_LOGS);
@@ -58,25 +66,39 @@ export class Poses {
     this.sweep.destroy();
   }
 
-  /** Draw a single moving log between ticks. Leave the slot and the obstacle sweep on the fixed clock. */
-  preview(log: Log, gliding = false): boolean {
-    const slot = this.slots.get(log.grain);
-    if (!slot || (this.shown && this.shown.grain !== log.grain)) return false;
+  /** Draw between ticks. The physical poses and obstacle sweep stay on the fixed clock. */
+  preview(shown: ReadonlyMap<number, Log>): boolean {
+    if (!shown.size && !this.shown?.size) return false;
     this.refit = 0;
     this.bounds[0] = this.bounds[1] = 0;
-    this.capsule(this.shown ?? slot.now);
-    this.capsule(log);
-    this.shown = log;
-    this.gliding = gliding;
-    this.transform(slot, log);
-    this.d.queue.writeBuffer(this.transforms, 64 * slot.index, this.data, 16 * slot.index, 16);
-    this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 20);
+    let first = this.logs.length, end = 0;
+    const draw = (slot: Slot, log: Log) => {
+      this.capsule(this.shown?.get(log.grain) ?? slot.now);
+      this.capsule(log);
+      this.transform(slot, log);
+      first = Math.min(first, slot.index);
+      end = Math.max(end, slot.index + 1);
+    };
+    let slotted: Map<number, Log> | undefined;
+    for (const [grain, log] of shown) {
+      const slot = this.slots.get(grain);
+      if (slot) draw(slot, log);
+      else (slotted ??= new Map(shown)).delete(grain);
+    }
+    if (this.shown) for (const grain of this.shown.keys()) {
+      const slot = this.slots.get(grain)!;
+      if (!shown.has(grain)) draw(slot, slot.now);
+    }
+    if (!end) return false;
+    this.shown = slotted ?? shown;
+    this.d.queue.writeBuffer(this.transforms, 64 * first, this.data, 16 * first, 16 * (end - first));
+    this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 4 + 8 * this.bounds[1]);
     return true;
   }
 
   update(scene: Scene, layout = false): boolean {
     const logs = scene.logs;
-    let restored: Log | undefined;
+    let restored: Log[] | undefined;
     this.bounds[1] = 0;
     this.refit = 0;
     const inventory = logs.length !== this.slots.size || logs.some(l => !this.slots.has(l.grain));
@@ -99,15 +121,15 @@ export class Poses {
       if (slot?.now !== l) {
         if (slot) this.capsule(slot.now);
         this.capsule(l);
-      } else if (this.shown?.grain === l.grain) {
-        restored = l;
+      } else if (this.shown?.has(l.grain)) {
+        (restored ??= []).push(l);
       } else if (slot.index < logs.length) continue;
 
       const id = this.fuel.material(l.grain);
       const same = slot && id === slot.id && sameShape(slot.rest, l);
       if (!slot || slot.index >= logs.length || !same) {
         const index = slot && slot.index < logs.length ? slot.index : free!.pop()!;
-        const rest = slot && same ? slot.rest : l;
+        const rest = slot && same ? slot.rest : unrolled(l);
         const before = slot?.id === id ? slot.now : l;
         slot = { id, owner: this.fuel.slot(l.grain), before, rest, now: l, index, basis: new Float64Array(9) };
         axes(slot.basis, rest);
@@ -127,7 +149,7 @@ export class Poses {
           size: 4 * (bed + 6 * (2 * this.bedRadius + 1)),
           usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST, mappedAtCreation: true,
         });
-        scene.writeBed(new Float32Array(this.scene.getMappedRange(), 4 * bed), this.bedRadius);
+        new Float32Array(this.scene.getMappedRange(), 4 * bed).set(scene.bed);
         this.scene.unmap();
       }
       const packed = scene.pack(this.logs.map(l => this.slots.get(l.grain)!.rest));
@@ -140,11 +162,10 @@ export class Poses {
     if (layout) this.bounds[1] = 0;
     this.bounds[0] = this.bounds[1];
     if (!layout && this.shown) {
-      this.capsule(this.shown);
-      if (restored) this.capsule(restored);
+      for (const l of this.shown.values()) this.capsule(l);
+      if (restored) for (const l of restored) this.capsule(l);
     }
     this.shown = undefined;
-    this.gliding = false;
     if (!layout && !this.bounds[1]) return false;
     if (logs.length) this.d.queue.writeBuffer(this.transforms, 0, this.data, 0, 16 * logs.length);
     this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 4 + 8 * Math.max(this.bounds[1], this.refit));
@@ -192,7 +213,7 @@ export class Poses {
     axes(b, now);
     // At an older pose the surviving grain began farther along the log.
     const trim = (rest.grainOffset ?? 0) - (now.grainOffset ?? 0);
-    // The roll about the grain is identical in both frames and cancels.
+
     for (let k = 0; k < 3; k++) {
       let shift = now.a[k] + trim * b[k];
       for (let j = 0; j < 3; j++) {

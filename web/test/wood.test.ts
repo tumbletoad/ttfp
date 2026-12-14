@@ -75,7 +75,7 @@ test('a hot Add preview keeps its heat only if placed, even on an immediate retr
     const empty = scene.remove(scene.logs[0].grain).fit(1440, 900);
     wood.layout(empty);
     const log = grip(empty.fresh()!, 0.5, [0, 0.07, 0]);
-    wood.layout(empty.carry(log, 1), true);
+    wood.layout(empty.hold(log, 0.5), true);
     for (let i = 0; i < 400; i++) wood.step(10 + i * DT, empty.bedHalf, 0.08, 0);
     const start = 4 + 12 * wood.slot(log.grain);
     const hot = wood.data[start], dose = wood.data[start + 3];
@@ -98,7 +98,7 @@ test('an Add piece that leaves before it is held costs the tender no feed', () =
   const scene = new Scene(rng.next(), 1440, 900, 0.9);
   wood.layout(scene);
   // Fire.depart releases the hand, then lays out the scene that still carries the piece.
-  const away = scene.carry(scene.fresh()!, 1);
+  const away = scene.hold(scene.fresh()!, 0.5);
   wood.release(away);
   wood.layout(away);
   wood.layout(scene, false, 1);
@@ -116,7 +116,7 @@ test('cancelling Add during a natural vacancy still lets the tender refill it', 
   wood.step(5, 1, 1e6, 0);
   const empty = wood.tend(scene, 6);
   wood.layout(empty);
-  wood.layout(empty.carry(empty.fresh()!, 1), true);
+  wood.layout(empty.hold(empty.fresh()!, 0.5), true);
   wood.release(empty);
   wood.layout(empty);
   assert.equal(tended(wood, empty, 8).logs.length, 1);
@@ -179,7 +179,7 @@ test('only the end that catches scorches, and cooling cannot undo it', () => {
   const { wood, scene } = hearth();
   const empty = scene.remove(scene.logs[0].grain).fit(1440, 900);
   const log = grip(empty.fresh()!, 0.97, [0.075, 0.205, 0.01]);
-  const held = empty.carry(log, 1);
+  const held = empty.hold(log, 0.5);
   wood.layout(held, true);
   const start = 4 * (1 + 3 * wood.slot(log.grain));
   const end = start + 8;
@@ -205,8 +205,7 @@ test('a replacement comes over the lip and settles without jumping through a sup
   const size = length();
   let y = heights();
   assert.ok(Math.max(...y) < 0);
-  for (let i = 0; i < 90; i++) {
-    next.advance(DT);
+  for (let i = 0; i < 600 && next.advance(DT); i++) {
     const h = heights();
     assert.ok(h.every((v, j) => Math.abs(v - y[j]) < 0.035));
     assert.ok(Math.abs(length() - size) < 1e-10);
@@ -362,6 +361,56 @@ function spend(grain: number, without: number[] = []) {
   assert.fail('the piece never went');
 }
 
+test('a brittle span can carry the same rider over a bearing that snaps it in midspan', () => {
+  const splits = (length: number, stock: number, at: number, speed = 0) => {
+    const rng = new Rng(seedOf(53));
+    const wood = new Wood(new Life(rng).patches);
+    let s = new Scene(rng.next(), 1440, 900, 0.9);
+    for (const l of s.logs) s = s.remove(l.grain, 'hand');
+    const settle = () => {
+      for (let i = 0; i < 600 && s.advance(DT); i++);
+      wood.layout(s);
+    };
+    const cross = (x: number, y: number, r: number, v = 0) => {
+      const l = s.fresh()!;
+      l.a = [x, y, -0.1175]; l.b = [x, y, 0.1175];
+      l.ra = l.rb = r; l.girth.fill(1); l.kind = 0;
+      s = v ? s.toss(l, 0, -v, 0.5)! : s.place(l)!;
+    };
+    cross(-0.36 * length, 0.205, 0.036);
+    cross(0.36 * length, 0.205, 0.036);
+    settle();
+    const beam = s.fresh()!;
+    s = s.place({ ...beam, a: [-length / 2, 0.287, 0], b: [length / 2, 0.287, 0],
+      ra: 0.036, rb: 0.036, girth: [1, 1, 1, 1], kind: 0 })!;
+    settle();
+    for (const part of wood.material(beam.grain).parts) part.left = stock * part.capacity;
+    s = tended(wood, s, 20);
+    settle();
+    const span = s.logs.find(l => l.grain === beam.grain)!;
+    cross((at - 0.5) * length, Math.max(span.a[1], span.b[1]) + (speed ? 0.09 : 0.073), 0.04, speed);
+    if (speed) {
+      wood.layout(s);
+      for (let i = 0; i < 120 && s.advance(DT); i++) {
+        const next = wood.proceed(s, true, 30 + i * DT);
+        if (next !== s) return next.logs.some(l => l.source === beam.grain);
+      }
+      return false;
+    }
+    settle();
+    const load = s.loads().find(l => l.log.grain === beam.grain)!;
+    assert.ok(load.contacts.some(c => c.force < -5 && Math.abs(c.u - at) < 0.04));
+    return tended(wood, s, 30).logs.some(l => l.source === beam.grain);
+  };
+  assert.ok(!splits(0.4, 1, 0.5));
+  assert.ok(!splits(0.4, 0.4, 0.86));
+  assert.ok(splits(0.4, 0.4, 0.5));
+  assert.ok(!splits(0.24, 0.4, 0.5));
+  assert.ok(splits(0.24, 0.3, 0.5));
+  assert.ok(splits(0.4, 0.4, 0.5, 1.8));
+  assert.ok(!splits(0.4, 0.4, 0.86, 1.8));
+});
+
 test('a bridging span holds while sound and snaps clear of its ends once spent, conserving its stock', () => {
   const { scene, next, before, after } = spend(-2);
   const children = next.logs.filter(l => l.source === -2);
@@ -388,6 +437,30 @@ test('what rests on a piece makes it snap sooner', () => {
   assert.ok(!broke(bare) || fill(bare) < fill(loaded), `loaded ${fill(loaded)}, bare ${fill(bare)}`);
 });
 
+test('sharing a support force between two contacts does not move the breaking point', () => {
+  function breaks(fill: number, contacts: number) {
+    const rng = new Rng(seedOf(53));
+    const wood = new Wood(new Life(rng).patches);
+    const scene = new Scene(rng.next(), 1440, 900, 0.9);
+    const [beam, support] = scene.logs;
+    beam.a = [-0.2, 0.3, 0]; beam.b = [0.2, 0.3, 0];
+    beam.ra = beam.rb = 0.034;
+    beam.girth.fill(1);
+    wood.layout(scene);
+    const fuel = wood.material(beam.grain);
+    for (const p of fuel.parts) p.left = fill * (0.6 * p.initial + 0.4 * p.capacity);
+    scene.loads = () => [{ log: beam, mass: 3 / 9.81, contacts: [
+      { u: 0.2, force: 6, other: support.grain }, { u: 0.5, force: -8 },
+      ...Array(contacts).fill({ u: 0.8, force: 5 / contacts }),
+    ] }];
+    return tended(wood, scene, 1).logs.some(l => l.source === beam.grain);
+  }
+  for (const contacts of [1, 2]) {
+    assert.equal(breaks(0.5, contacts), false);
+    assert.equal(breaks(0.48, contacts), true);
+  }
+});
+
 test('a load beyond the supports breaks a uniform beam the same way at either end', () => {
   const overhang = (side: number) => {
     const rng = new Rng(seedOf(53));
@@ -396,13 +469,14 @@ test('a load beyond the supports breaks a uniform beam the same way at either en
     const [beam, rider] = scene.logs;
     beam.ra = beam.rb = 0.012;
     beam.girth.fill(1);
-    const span = { start: -0.2, end: 0.2, cos: 1 };
-    scene.bearing = () => [
-      { ...span, log: beam, holds: [{ h: -0.06 }, { h: 0.06 }] },
-      { ...span, log: rider, holds: [{ h: -0.06, base: beam.grain, at: side * 0.19 }, { h: 0.06 }] },
+    scene.loads = () => [
+      { log: beam, mass: 0.1, contacts: [
+        { u: 0.5 + side * 0.15, force: 15.981 },
+        { u: 0.5 + side * 0.475, force: -15, other: rider.grain },
+      ] },
     ];
     wood.layout(scene);
-    const pair = wood.tend(scene, 1).logs.filter(l => l.source === beam.grain).sort((l, r) => l.grain - r.grain);
+    const pair = tended(wood, scene, 1).logs.filter(l => l.source === beam.grain).sort((l, r) => l.grain - r.grain);
     assert.equal(pair.length, 2);
     const [a, b] = pair.map(l => Math.hypot(...l.b.map((x, i) => x - l.a[i])));
     return a / (a + b);
@@ -436,15 +510,15 @@ test('spent wood keeps three quarters of its girth and is redrawn in small steps
   }
 });
 
-test('every bearing names a piece below that is still there, after a nudge and after a snap', () => {
-  const check = (s: Scene) => s.bearing().forEach((p, i) => {
-    assert.ok(p.holds.length <= 2);
-    for (const { base } of p.holds) {
-      if (base === undefined) continue;
-      const j = s.bearing().findIndex(q => q.log.grain === base);
-      assert.ok(j >= 0 && j < i, `piece ${p.log.grain} bears on ${base}`);
+test('loads stay on pieces still in the scene after a nudge and after a snap', () => {
+  const check = (s: Scene) => {
+    const loads = s.loads();
+    assert.deepEqual(loads.map(p => p.log.grain), s.logs.map(l => l.grain));
+    for (const p of loads) for (const c of p.contacts) {
+      if (c.other !== undefined) assert.ok(loads.some(q => q.log.grain === c.other));
+      assert.ok(Number.isFinite(c.force) && p.mass > 0);
     }
-  });
+  };
   const settled = (s: Scene) => {
     for (let i = 0; i < 600 && s.advance(DT); i++);
     return s;
@@ -452,7 +526,7 @@ test('every bearing names a piece below that is still there, after a nudge and a
   const rng = new Rng(seedOf(53));
   const scene = settled(new Scene(rng.next(), 1440, 900, 0.9));
   check(scene);
-  assert.ok(scene.bearing().some(p => p.holds.some(h => h.base !== undefined)));
+  assert.ok(scene.loads().some(p => p.contacts.some(c => c.other !== undefined)));
   for (const l of scene.logs) check(settled(scene.nudge(l.grain, 0.3, 0.04)));
   check(settled(spend(-2).next));
 });
@@ -475,18 +549,107 @@ test('a hold or a resize interrupts the tender before it commits a log or its fu
   }
 });
 
-test('a touch interrupts a snap without spending its fuel or allocating its children', () => {
+test('cancelling an impact during a grip leaves the load intact', () => {
   const { wood, scene } = loadedSpan();
-  assert.equal(wood.tend(scene, 20), scene);
-  assert.ok(wood.step(20, scene.bedHalf, 4, 0) > 0);
-  assert.equal(wood.proceed(scene, true), scene);
-  for (let i = 0; i < 60; i++) assert.equal(wood.proceed(scene, false), scene);
-  assert.ok(wood.remnant(-2));
-  const later = tended(wood, scene, 21);
-  const twin = loadedSpan();
-  const pieces = (s: Scene) => s.logs.filter(l => l.source === -2).map(l => l.grain);
-  assert.equal(pieces(later).length, 2);
-  assert.deepEqual(pieces(later), pieces(tended(twin.wood, twin.scene, 20)));
-  assert.equal(wood.remnant(-2), undefined);
-  assert.ok(pieces(later).every(g => wood.remnant(g)));
+  const before = wood.remnant(-2);
+  const target = scene.logs.find(l => l.grain === -2)!;
+  const held = scene.hold(target, 0.5);
+  held.strikes.push({ grain: -2, u: 0.5, mass: 1.5, speed: 4 });
+  assert.equal(wood.proceed(held, true, 20, true), held);
+  const back = scene.resume(held, -2);
+  assert.equal(wood.proceed(back, false, 21), back);
+  assert.deepEqual(wood.remnant(-2), before);
+  const later = tended(wood, back, 22);
+  assert.equal(later.logs.filter(l => l.source === -2).length, 2);
+});
+
+test('a long grip cannot turn a safe blow into a break as the wood burns', () => {
+  const rng = new Rng(seedOf(53));
+  const wood = new Wood(new Life(rng).patches);
+  const scene = new Scene(rng.next(), 1440, 900, 0.9);
+  wood.layout(scene);
+  const log = scene.fresh()!;
+  const held = scene.hold(log, 0.5);
+  const hit = { grain: -2, u: 0.5, mass: 0.1, speed: 2 };
+  held.strikes.push(hit);
+  assert.equal(wood.proceed(held, true, 5, true), held);
+  for (const p of wood.material(hit.grain).parts) p.left *= 0.2;
+  const released = held.place(log)!;
+  assert.equal(wood.proceed(released, false, 20), released);
+  released.strikes.push(hit);
+  const next = wood.proceed(released, true, 21);
+  assert.equal(next.logs.filter(l => l.source === hit.grain).length, 2);
+});
+
+test('a piece on its way out cannot leave broken halves beyond the edge', () => {
+  const { wood, scene } = loadedSpan();
+  scene.strikes.push({ grain: -2, u: 0.5, mass: 1.5, speed: 4 });
+  assert.equal(wood.proceed(scene, true, 20, true), scene);
+  assert.equal(wood.proceed(scene, true, 21, false, [-2]), scene);
+  const rest = scene.remove(-2, 'hand');
+  assert.equal(wood.proceed(rest, false, 22), rest);
+});
+
+test('a hard strike splits brittle wood once and carries its fuel and heat through the cut', () => {
+  const hit = (u: number, speed: number, cold = false) => {
+    const rng = new Rng(seedOf(53));
+    const wood = new Wood(new Life(rng).patches);
+    let scene = new Scene(rng.next(), 1440, 900, 0.9);
+    const beam = scene.logs.find(l => l.grain === -2)!;
+    let grain = beam.grain;
+    if (cold) {
+      grain = scene.fresh()!.grain;
+      scene = scene.place(grip({ ...beam, grain }, 0.5, [0, 0.6, 0]))!;
+      for (let i = 0; i < 120; i++) scene.advance(DT);
+    }
+    wood.layout(scene);
+    const fuel = wood.material(grain);
+    const stock = fuel.parts.reduce((n, p) => n + p.left, 0);
+    const heat = fuel.parts.reduce((n, p) => n + p.kelvin * p.capacity, 0);
+    for (let i = 0; i < 10; i++) {
+      scene.strikes.push({ grain, u, speed, mass: 0.35 });
+      assert.equal(wood.proceed(scene, true, 5, true), scene);
+    }
+    let next = scene;
+    for (let i = 0; next === scene && i < 120; i++) next = wood.proceed(scene, false, 6);
+    if (scene === next) return;
+    const children = next.logs.filter(l => l.source === grain).sort((a, b) => a.grain - b.grain);
+    assert.equal(children.length, 2);
+    assert.equal(next.logs.length, scene.logs.length + 1);
+    wood.layout(next);
+    const pieces = children.flatMap(l => wood.material(l.grain).parts);
+    assert.ok(Math.abs(pieces.reduce((n, p) => n + p.left, 0) - stock) < 1e-10);
+    assert.ok(Math.abs(pieces.reduce((n, p) => n + p.kelvin * p.capacity, 0) - heat) < 1e-8);
+    for (let i = 0; i < 120; i++) assert.equal(wood.proceed(next, false, 30), next);
+    const [a, b] = children.map(l => Math.hypot(...l.b.map((x, i) => x - l.a[i])));
+    return a / (a + b);
+  };
+  assert.equal(hit(0.5, 0.2), undefined);
+  assert.equal(hit(0.5, 1.1), undefined);
+  assert.equal(hit(0.5, 3, true), undefined);
+  assert.ok(Math.abs(hit(0.5, 3)! - 0.5) < 0.08);
+  assert.ok(hit(0.05, 3)! < 0.4);
+});
+
+test('the opening span holds a new piece but splits on a fast throw of that same piece', () => {
+  for (const thrown of [false, true]) {
+    const rng = new Rng(seedOf(17));
+    const wood = new Wood(new Life(rng).patches);
+    const pile = new Scene(rng.next(), 1440, 900, 0.9);
+    wood.layout(pile);
+    const log = grip(pile.fresh()!, 0.5, [-0.12, thrown ? 0.72 : 0.37, 0]);
+    let scene = thrown ? pile.toss(log, 0, -3, 0.5)! : pile.place(log)!;
+    wood.layout(scene);
+    for (let i = 0; i < 600 && scene.advance(DT); i++) {
+      scene = wood.proceed(scene, true, i * DT);
+      wood.layout(scene);
+    }
+    const halves = scene.logs.filter(l => l.source === 3);
+    assert.equal(halves.length, thrown ? 2 : 0);
+    if (!thrown) {
+      const beam = scene.loads().find(l => l.log.grain === 3)!;
+      assert.ok(beam.contacts.some(c => c.other === log.grain && c.force < 0));
+      assert.ok(tended(wood, scene, 10).logs.some(l => l.grain === 3));
+    }
+  }
 });

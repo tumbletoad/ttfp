@@ -44,6 +44,10 @@ test('a pause before the release, a click and small or slow moves throw nothing'
   assert.deepEqual(fling(stroke(0.3, 0.1, 0.5, 125)), { x: 0, y: 0 });
 });
 
+test('a short flick uses the time the hand actually moved', () => {
+  for (const hz of [50, 100, 1000]) near(fling(stroke(1, 0, 0.02, hz)), 1, 0, 0.01);
+});
+
 test('a stroke that turns back before the release keeps only its end, and speed has a limit', () => {
   const flick = stroke(2.5, 0, 0.2, 125);
   const back = fling(stroke(-1, 0, 0.06, 125, flick.at(-1)));
