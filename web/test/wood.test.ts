@@ -4,7 +4,7 @@ import { SLANT } from '../src/camera';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { FIRST_FRESH, grip, Scene } from '../src/scene';
+import { FIRST_FRESH, grip, inFrame, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 /** Let the tender finish within the second, as a quiet fire does. */
@@ -14,8 +14,8 @@ function tended(wood: Wood, scene: Scene, seconds: number): Scene {
   return next;
 }
 
-function hearth() {
-  const rng = new Rng(seedOf(77));
+function hearth(seed = 77) {
+  const rng = new Rng(seedOf(seed));
   const wood = new Wood(new Life(rng).patches);
   const scene = new Scene(rng.next(), 320, 1200, 0.9);
   wood.layout(scene);
@@ -150,6 +150,30 @@ test('burnt wood is announced with its glowing state, leaves its last stock in t
   const at = 4 * (1 + 3 * wood.slot(replacement.logs[0].grain));
   assert.deepEqual([...wood.data.slice(at, at + 4)], [300, 0, 0, 0]);
   assert.equal(wood.step(121, 1, 0.08, 0), 0);
+});
+
+test('wood slipping into a cleared view cannot call the tender back', () => {
+  const { wood, scene } = hearth(1);
+  const wide = scene.fit(1440, 900);
+  wood.layout(wide);
+  wood.step(6, wide.bedHalf, 1e6, 0);
+  let empty = wide.fit(390, 844);
+  for (const l of empty.logs) if (inFrame(l, empty.halfWidth)) empty = empty.remove(l.grain, 'hand');
+  const hidden = empty.logs.length;
+  assert.ok(hidden > 1);
+  assert.ok(!empty.logs.some(l => inFrame(l, empty.halfWidth)));
+  for (let i = 0; i < 60; i++) empty.advance(DT);
+  assert.ok(empty.logs.some(l => inFrame(l, empty.halfWidth)));
+  wood.layout(empty, false, 6);
+  for (let i = 0; i < hidden; i++) {
+    empty = wood.tend(empty, 60 + i);
+    wood.layout(empty, false, 60 + i);
+    assert.equal(empty.logs.length, hidden - i - 1);
+  }
+  assert.equal(tended(wood, empty, 180).logs.length, 0);
+  const added = empty.add(empty.fresh()!)!;
+  wood.layout(added, false, 180);
+  assert.equal(tended(wood, added, 240).logs.length, 1);
 });
 
 test('after a crop the tender replaces the last burning log close enough to catch', () => {
