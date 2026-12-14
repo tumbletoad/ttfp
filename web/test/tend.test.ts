@@ -255,6 +255,20 @@ test('a second grip can start after the last held step of a wheel turn', () => {
   assert.ok((held.a[1] + held.b[1]) / 2 > 0.45);
 });
 
+test('a side notch in small increments still moves a log resting on the pile', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  assert.ok(h.fire.scene.touching(start.grain));
+  for (let i = 0; i < 5; i++) {
+    h.scroll(0, -20);
+    h.step();
+  }
+  for (let i = 0; i < 8; i++) h.step();
+  const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
+  assert.ok(moved > 0.01 && moved < 0.013);
+});
+
 test('a last side notch against the pile does not send the wood sliding away', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
