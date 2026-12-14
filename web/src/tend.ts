@@ -1,15 +1,20 @@
 import { FLOOR, SLANT, VIEW_HEIGHT } from './camera';
 import type { Fire } from './fire';
 import { axes, bound } from './poses';
-import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from './scene';
+import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, TILT } from './scene';
 
 type Point = { x: number; y: number };
 type Sample = Point & { t: number };
+type Aim = { pitch: number; depth: number; back: number; front: number };
 
 const STROKE = 0.05;
 const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
 const FASTEST_THROW = 3;
+const PITCH_LIMIT = Math.asin(TILT);
+const WHEEL_TAIL = 200;
+const BACK = -0.18;
+const FRONT = 0.19;
 
 /** The hand's velocity as it lets go, in picture metres per second: zero below a throw. */
 export function fling(trail: Sample[]): Point {
@@ -39,26 +44,33 @@ function project([x, y, z]: Log['a']): Point {
   return { x, y: y - SLANT * z };
 }
 
+function heldPoint({ log, point }: Hit, moved: Log, basis: Float64Array): Log['a'] {
+  axes(basis, log);
+  const local = (i: number) => (point[0] - log.a[0]) * basis[i] + (point[1] - log.a[1]) * basis[i + 1] + (point[2] - log.a[2]) * basis[i + 2];
+  const along = local(0), side = local(3), up = local(6);
+  axes(basis, moved);
+  const at = (i: number) => moved.a[i] + along * basis[i] + side * basis[3 + i] + up * basis[6 + i];
+  return [at(0), at(1), at(2)];
+}
+
 // Turn the picked patch of bark with the piece. Tracking just the point on
 // the axis would let a cut end slip under the hand as the far end swings.
-export function lift({ log, point, u }: Hit, hand: Point, reach: number, swing: number, basis = new Float64Array(9), draw = 0, pinned?: Log): Log {
+export function lift(hit: Hit, hand: Point, reach: number, swing: number, basis = new Float64Array(9), draw = 0, pinned?: Log, aim?: Aim): Log {
+  const { log, point, u } = hit;
   const dx = hand.x - point[0], dy = hand.y - (point[1] - SLANT * point[2]);
   const { a, b } = log;
   const axis = (i: number) => a[i] + u * (b[i] - a[i]);
   const turn = draw ? -reach * Math.atan2(b[2] - a[2], b[0] - a[0]) : 0.42 * (2 * u - 1) * Math.tanh(4 * dx);
-  const moved = grip(log, u, [axis(0) + dx, axis(1) + dy + swing, axis(2)], turn);
-  axes(basis, log);
-  const local = (i: number) => (point[0] - a[0]) * basis[i] + (point[1] - a[1]) * basis[i + 1] + (point[2] - a[2]) * basis[i + 2];
-  const along = local(0), side = local(3), up = local(6);
-  const offset = (i: number) => along * basis[i] + side * basis[3 + i] + up * basis[6 + i];
-  if (pinned) axes(basis, pinned);
-  const target = pinned ? pinned.a[0] + offset(0) : hand.x;
-  axes(basis, moved);
+  const moved = grip(log, u, [axis(0) + dx, axis(1) + dy + swing, axis(2)], turn, aim?.pitch);
+  const target = pinned ? heldPoint(hit, pinned, basis)[0] : hand.x;
+  const [gripX, gripY, gripZ] = heldPoint(hit, moved, basis);
   const near = Math.max(moved.a[2], moved.b[2]), far = Math.min(moved.a[2], moved.b[2]);
-  const front = draw < 0 ? -0.15 : 0.19 + 0.08 * smooth((Math.max(dy, Math.abs(dx)) - 0.045) / 0.065);
-  const z = draw ? (a[2] + b[2]) / 2 * (1 - reach) + reach * front - (near + far) / 2 : reach * Math.max(-0.18 - far, Math.min(0.19 - near, 0.07 - (near + far) / 2));
-  const x = target - moved.a[0] - offset(0);
-  const y = hand.y + SLANT * (moved.a[2] + z + offset(2)) - moved.a[1] - offset(1);
+  const front = draw < 0 ? -0.15 : FRONT + 0.08 * smooth((Math.max(dy, Math.abs(dx)) - 0.045) / 0.065);
+  const z = aim ? Math.max(aim.back - far, Math.min(aim.front - near, aim.depth - gripZ)) :
+    draw ? (a[2] + b[2]) / 2 * (1 - reach) + reach * front - (near + far) / 2 :
+    reach * Math.max(BACK - far, Math.min(FRONT - near, 0.07 - (near + far) / 2));
+  const x = target - gripX;
+  const y = hand.y + SLANT * (gripZ + z) - gripY;
   for (const end of [moved.a, moved.b]) {
     end[0] += x;
     end[1] += y;
@@ -86,6 +98,7 @@ interface Hand {
   swing: number;
   draw: number;
   following?: boolean;
+  adjustment?: Aim & { time: number; pending: boolean };
 }
 
 function moved(down: PointerEvent, e: PointerEvent) {
@@ -103,7 +116,7 @@ function carry(hand: Hand, at: Point, scene: Scene, preview = false) {
   const piece = draw ? scene.logs.find(l => l.grain === hand.hit.log.grain) : undefined;
   const pinned = piece && scene.draw(piece) ? piece : undefined;
   const shove = pinned ? at.x - hand.at.x : 0;
-  const held = lift(hand.hit, at, reach, swing, hand.basis, draw, pinned);
+  const held = lift(hand.hit, at, reach, swing, hand.basis, draw, pinned, hand.adjustment);
   // In free air a draw needs just the endpoints. Close to the pile use real contacts.
   const low = Math.min(held.a[1], held.b[1]) - bound(held);
   const stride = free ? Math.max(0.018, 1.5 * Math.hypot(at.x - hand.at.x, at.y - hand.at.y)) : 0.018;
@@ -162,8 +175,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   // A draw between ticks may show the proposal, but only the fixed clock accepts it.
   function preview(encoder: GPUCommandEncoder) {
-    if (!hand?.dragged || latest?.type !== 'pointermove' || hand.proposal) return;
-    const proposal = hand.proposal = carry(hand, picture(latest), fire().scene, true);
+    if (!hand?.dragged || (latest?.type !== 'pointermove' && !hand.adjustment?.pending) || hand.proposal) return;
+    const proposal = hand.proposal = carry(hand, latest ? picture(latest) : hand.at, fire().scene, true);
     fire().preview(encoder, proposal.scene?.logs.find(l => l.grain === proposal.held.grain) ?? proposal.held);
   }
 
@@ -177,19 +190,21 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     const { down, fresh, hit, dragged } = hand;
-    if (!e && !hand.swing && !hand.following) return;
+    const adjusted = hand.adjustment?.pending;
+    if (!e && !hand.swing && !hand.following && !adjusted) return;
     const up = e?.type === 'pointerup';
-    if (up && dragged && !moved(down, e)) return cancel();
+    if (up && dragged && !hand.adjustment && !moved(down, e)) return cancel();
     if (dragged && !document.body.classList.contains('carrying')) {
       document.body.classList.add('carrying');
       label.textContent = fresh ? 'Cancel' : 'Remove';
     }
     const target = e ? document.elementFromPoint(e.clientX, e.clientY) : null;
     const at = e ? picture(e) : hand.at;
-    if (dragged && (!up || at.x !== hand.at.x || at.y !== hand.at.y)) {
+    if (dragged && (adjusted || !up || at.x !== hand.at.x || at.y !== hand.at.y)) {
       if (e) add.classList.toggle('target', add.contains(target));
       const next = hand.proposal ?? carry(hand, at, fire().scene);
       hand.proposal = undefined;
+      if (hand.adjustment) hand.adjustment.pending = false;
       hand.swing = next.swing;
       hand.at = next.at;
       const before = fire().scene;
@@ -238,6 +253,34 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   canvas.addEventListener('pointerdown', begin);
   add.addEventListener('pointerdown', begin);
+  canvas.addEventListener('wheel', e => {
+    if (!hand || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged) || !enabled() ||
+        e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
+    // A scroll burst can have follow-up events whose default action cannot be canceled.
+    if (!e.cancelable && e.timeStamp - (hand.adjustment?.time ?? -Infinity) > WHEEL_TAIL) return;
+    const mode = e.deltaMode;
+    const horizontal = Math.abs(e.deltaX) > Math.abs(e.deltaY);
+    const delta = (horizontal ? e.deltaX : e.deltaY) * (mode === 1 ? 32 : mode === 2 ? 120 : 1);
+    if (!delta || !Number.isFinite(delta)) return;
+    const { hit, basis } = hand;
+    const log = fire().scene.logs.find(l => l.grain === hit.log.grain) ?? hit.log;
+    const [,, depth] = heldPoint(hit, log, basis);
+    const pitch = Math.atan2(log.b[1] - log.a[1], Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]));
+    // Drawing a wedged piece free can already put an end beyond the usual reach.
+    const near = Math.max(log.a[2], log.b[2]), far = Math.min(log.a[2], log.b[2]);
+    const aim = hand.adjustment ??= { pitch, depth, back: Math.min(far, BACK), front: Math.max(near, FRONT), time: e.timeStamp, pending: true };
+    if (horizontal || e.shiftKey) {
+      const next = (aim.pending ? aim.depth : depth) + 0.00012 * delta;
+      aim.depth = Math.max(depth + aim.back - far, Math.min(depth + aim.front - near, next));
+    } else {
+      aim.pitch = Math.max(Math.min(-PITCH_LIMIT, pitch), Math.min(Math.max(PITCH_LIMIT, pitch), aim.pitch - 0.00052 * delta));
+    }
+    aim.time = e.timeStamp;
+    aim.pending = true;
+    hand.dragged = true;
+    hand.proposal = undefined;
+    if (e.cancelable) e.preventDefault();
+  }, { passive: false });
   // A wheel press takes the piece straight out, as carrying it to Remove does.
   // Mousedown, because its default starts autoscroll and a chord still reaches it.
   canvas.addEventListener('mousedown', e => {

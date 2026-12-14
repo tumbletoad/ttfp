@@ -18,21 +18,13 @@ const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} 
 
 test('the picked bark stays under the hand while either end swings', () => {
   const scene = pile();
-  const basis = (log: Log) => {
-    const b = new Float64Array(9);
-    axes(b, log);
-    return b;
-  };
   for (const [x, y] of [[-0.18, 0.235], [0.59, 0.27], [0.033, 0.244]]) {
     const hit = scene.pick(x, y)!;
-    const a = basis(hit.log);
     for (const [dx, dy, swing] of [[0, 0, 0], [0.01, 0.02, 0.008], [-0.12, 0.26, 0.019], [0.15, 0.21, -0.02]]) {
       const hand = { x: x + dx, y: y + dy };
       const held = lift(hit, hand, dy ? 1 : 0, swing);
       if (!dy) for (const end of ['a', 'b'] as const) held[end].forEach((v, k) => close(v, hit.log[end][k]));
-      const b = basis(held);
-      const at = held.a.map((v, i) => hit.point.reduce((sum, p, j) =>
-        sum + (p - hit.log.a[j]) * (a[j] * b[i] + a[j + 3] * b[i + 3] + a[j + 6] * b[i + 6]), v));
+      const at = movedBark(hit, held);
       close(at[0], hand.x);
       close(at[1] - SLANT * at[2], hand.y);
     }
@@ -134,8 +126,8 @@ function hearth(open = false) {
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
   });
   let clock = 0;
-  const send = (target: EventTarget, type: string, x: number, y: number, more: object) => {
-    const e = Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, isPrimary: true, pointerType: 'mouse', ...at(x, y), ...more });
+  const send = (target: EventTarget, type: string, x: number, y: number, more: object, cancelable = true) => {
+    const e = Object.assign(new Event(type, { cancelable }), { pointerId: 1, isPrimary: true, pointerType: 'mouse', ...at(x, y), ...more });
     Object.defineProperty(e, 'timeStamp', { value: clock });
     target.dispatchEvent(e);
     return e;
@@ -146,6 +138,8 @@ function hearth(open = false) {
     return { down, mouse: send(canvas, 'mousedown', x, y, { button, buttons }) };
   };
   const wheel = (x: number, y: number, buttons = 4) => press(x, y, 1, buttons).mouse;
+  const scroll = (x: number, y: number, deltaX = 0, deltaY = 0, more = {}, cancelable = true) =>
+    send(canvas, 'wheel', x, y, { deltaMode: 0, deltaX, deltaY, ...more }, cancelable);
   const grains = () => fire.scene.logs.map(l => l.grain);
   // One fixed step of the page's clock, as the fire runs it.
   const step = () => {
@@ -154,8 +148,146 @@ function hearth(open = false) {
     fire.scene.advance(1 / 60);
   };
   const over = (el: Element | null) => { under = el; };
-  return { canvas, add, over, fire, hands, tended, taps: () => taps, send, press, wheel, grains, step, window: globalThis.window };
+  return { canvas, add, over, fire, hands, tended, taps: () => taps, send, press, wheel, scroll, grains, step, window: globalThis.window };
 }
+
+function movedBark(hit: NonNullable<ReturnType<Scene['pick']>>, log: Log) {
+  const a = new Float64Array(9), b = new Float64Array(9);
+  axes(a, hit.log);
+  axes(b, log);
+  return log.a.map((v, i) => hit.point.reduce((sum, p, j) =>
+    sum + (p - hit.log.a[j]) * (a[j] * b[i] + a[j + 3] * b[i + 3] + a[j + 6] * b[i + 6]), v));
+}
+
+function floating(front?: number) {
+  const h = hearth(), log = h.fire.scene.fresh()!;
+  if (front !== undefined) {
+    const dz = front - Math.max(log.a[2], log.b[2]);
+    log.a[2] += dz;
+    log.b[2] += dz;
+  }
+  h.fire.scene = h.fire.scene.toss(log, 0, 0, 0.5)!;
+  const x = (log.a[0] + log.b[0]) / 2 + 0.05, y = log.a[1] - SLANT * (log.a[2] + log.b[2]) / 2;
+  const hit = h.fire.scene.pick(x, y)!;
+  assert.equal(hit.log.grain, log.grain);
+  const held = () => h.fire.scene.logs.find(l => l.grain === log.grain)!;
+  return { ...h, x, y, hit, held };
+}
+
+test('the wheel pitches a piece around the real bark point with the pointer at rest', () => {
+  let end: Log | undefined;
+  for (const [mode, deltas] of [[0, [96]], [1, [3]], [0, Array<number>(24).fill(4)]] as const) {
+    const h = floating();
+    h.press(h.x, h.y, 0, 1);
+    for (const delta of deltas) assert.equal(h.scroll(h.x, h.y, 0, -delta, { deltaMode: mode }).defaultPrevented, true);
+    h.step();
+    const log = h.held();
+    assert.ok(log.b[1] - log.a[1] > 0.01);
+    const [x, y, z] = movedBark(h.hit, log);
+    close(x, h.x);
+    close(y - SLANT * z, h.y);
+    close(z, h.hit.point[2]);
+    if (end) for (const k of ['a', 'b'] as const) end[k].forEach((v, i) => close(v, log[k][i]));
+    end = log;
+  }
+});
+
+test('horizontal and Shift wheel move the held patch along its camera ray', () => {
+  for (const [dx, dy, shiftKey] of [[96, 5, false], [0, 96, true], [96, 40, true]] as const) {
+    const h = floating();
+    h.press(h.x, h.y, 0, 1);
+    assert.equal(h.scroll(h.x, h.y, dx, dy, { shiftKey }).defaultPrevented, true);
+    h.step();
+    const log = h.held(), [x, y, z] = movedBark(h.hit, log);
+    close(x, h.x);
+    close(y - SLANT * z, h.y);
+    close(z, h.hit.point[2] + 0.01152);
+    close(log.b[1] - log.a[1], h.hit.log.b[1] - h.hit.log.a[1]);
+  }
+});
+
+test('plain scrolling and browser zoom retain their defaults when no piece takes the wheel', () => {
+  const h = floating();
+  assert.equal(h.scroll(h.x, h.y, 0, 96).defaultPrevented, false);
+  h.press(h.x, h.y, 0, 1);
+  for (const key of ['ctrlKey', 'metaKey', 'altKey']) {
+    assert.equal(h.scroll(h.x, h.y, 0, 96, { [key]: true }).defaultPrevented, false);
+  }
+  assert.equal(h.scroll(h.x, h.y).defaultPrevented, false);
+  assert.equal(h.scroll(h.x, h.y, 0, 96, {}, false).defaultPrevented, false);
+  h.step();
+  assert.deepEqual(h.held(), h.hit.log);
+  const open = hearth(true);
+  open.press(0.59, 0.27, 0, 1);
+  assert.equal(open.scroll(0.59, 0.27, 0, 96).defaultPrevented, false);
+});
+
+test('noncancelable wheel updates in a claimed burst still move the grain', () => {
+  const one = floating();
+  one.press(one.x, one.y, 0, 1);
+  one.scroll(one.x, one.y, 0, -96);
+  one.step();
+  const log = one.held();
+  const split = floating();
+  split.press(split.x, split.y, 0, 1);
+  const first = split.scroll(split.x, split.y, 0, -48);
+  split.step();
+  const second = split.scroll(split.x, split.y, 0, -48, {}, false);
+  split.step();
+  assert.equal(first.defaultPrevented, true);
+  assert.equal(second.defaultPrevented, false);
+  for (const k of ['a', 'b'] as const) log[k].forEach((v, i) => close(v, split.held()[k][i]));
+  for (let i = 0; i < 13; i++) split.step();
+  split.scroll(split.x, split.y, 0, -48, {}, false);
+  split.step();
+  for (const k of ['a', 'b'] as const) log[k].forEach((v, i) => close(v, split.held()[k][i]));
+});
+
+test('a large depth adjustment keeps the ends in the hearth and can be reversed at the limit', () => {
+  const h = floating();
+  h.press(h.x, h.y, 0, 1);
+  h.scroll(h.x, h.y, 5000, 0);
+  for (let i = 0; i < 20; i++) h.step();
+  const front = Math.max(h.held().a[2], h.held().b[2]);
+  close(front, 0.19);
+  h.scroll(h.x, h.y, -96, 0);
+  h.step();
+  assert.ok(Math.max(h.held().a[2], h.held().b[2]) < front - 0.01);
+  const [x, y, z] = movedBark(h.hit, h.held());
+  close(x, h.x);
+  close(y - SLANT * z, h.y);
+});
+
+test('a log drawn past the front does not jump back when the wheel takes over', () => {
+  const h = floating(0.23);
+  h.press(h.x, h.y, 0, 1);
+  h.scroll(h.x, h.y, 10, 0);
+  h.step();
+  close(movedBark(h.hit, h.held())[2], h.hit.point[2]);
+  h.scroll(h.x, h.y, -10, 0);
+  h.step();
+  close(movedBark(h.hit, h.held())[2], h.hit.point[2] - 0.0012);
+});
+
+test('a wheel-only adjustment puts the wood down, while a pointer cancel restores its original pose', () => {
+  for (const cancel of [false, true]) {
+    const h = floating();
+    h.press(h.x, h.y, 0, 1);
+    h.scroll(h.x, h.y, 96, 0);
+    if (cancel) h.step();
+    h.send(h.window, cancel ? 'pointercancel' : 'pointerup', h.x, h.y, { buttons: 0 });
+    assert.equal(h.hands.busy, false);
+    assert.equal(h.canvas.captured.size, 0);
+    assert.equal(h.taps(), 0);
+    if (cancel) {
+      assert.deepEqual(h.held(), h.hit.log);
+      assert.equal(h.fire.scene.landing(h.hit.log.grain), undefined);
+    } else {
+      assert.ok(h.fire.scene.landing(h.hit.log.grain));
+      close(movedBark(h.hit, h.held())[2], h.hit.point[2] + 0.01152);
+    }
+  }
+});
 
 test('a wheel press on wood takes that piece out at once and lets its load settle', () => {
   const h = hearth(), before = h.grains();

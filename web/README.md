@@ -32,7 +32,7 @@ Move the pointer or tap the hearth to show **Add wood** and **Settings**. Tab re
 
 Click or tap **Add wood** to lay a log, or press Enter with the button focused. Drag from the button to place the log yourself.
 
-Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A piece wedged under another may need a sideways pull. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag, or let go where you started it.
+Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A piece wedged under another may need a sideways pull. With a mouse, hold a log and scroll to tilt it. Scroll sideways or hold Shift while scrolling to move it closer or farther. While you move a log, **Add wood** becomes **Remove**. Drop it there or middle-click a log to take it out. Press Escape to cancel. A drag back to where you started also cancels unless you adjusted the log with the wheel.
 
 If you drag or throw more than half a log out of the picture, the part still in view fades away. The same happens when a log falls out on its own.
 
