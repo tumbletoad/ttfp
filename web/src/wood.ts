@@ -257,6 +257,7 @@ export class Wood {
     for (const p of parts) p.initial = p.capacity = p.left = p.kelvin = 0;
     parent.parts.forEach((s, i) => {
       const lo = radius(parent.dry, i), hi = radius(parent.dry, i + 1);
+      const heat = sectionMass(s) * s.kelvin;
       let prior = 0;
       parts.forEach((p, j) => {
         const end = j < 3 ? (j + 1) * cut : 3 - (5 - j) * (1 - cut);
@@ -267,11 +268,11 @@ export class Wood {
         p.capacity += f * s.capacity;
         p.initial += f * s.initial;
         p.left += f * s.left;
-        p.kelvin += f * s.capacity * s.kelvin;
+        p.kelvin += f * heat;
         prior = volume;
       });
     });
-    for (const p of parts) p.kelvin /= p.capacity;
+    for (const p of parts) p.kelvin /= sectionMass(p);
     left.thirds = a.parts.map(sectionMass);
     right.thirds = b.parts.map(sectionMass);
     this.logs.delete(parent.dry.grain);

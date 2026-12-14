@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { SLANT } from '../src/camera';
+import { kilograms } from '../src/solid';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
@@ -232,13 +233,16 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
   const wood = new Wood(new Life(rng).patches);
   let scene = new Scene(rng.next(), 1440, 900, 0.9);
   wood.layout(scene);
+  // Both pieces keep the same ratio of dry volume to capacity.
+  const heat = (grain: number) => wood.material(grain).parts.reduce((sum, p) =>
+    sum + kilograms(p.capacity, p.left / p.capacity) * (p.kelvin - 300), 0);
   // Spend stock faster, without changing the order of the heat and fall steps.
   for (let t = 1; t <= 90; t++) {
     for (let i = 0; i < 60; i++) {
       if (scene.advance(DT)) wood.layout(scene);
       wood.step(t + i * DT, scene.bedHalf, 2, 0);
     }
-    const prior = new Map(scene.logs.map(l => [l.grain, wood.slot(l.grain)]));
+    const prior = new Map(scene.logs.map(l => [l.grain, { slot: wood.slot(l.grain), heat: heat(l.grain) }]));
     const next = tended(wood, scene, t);
     if (scene === next) continue;
     const old = wood.data.slice();
@@ -251,7 +255,9 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
         const k = 4 * (1 + 3 * slot + i);
         return [data[k], data[k + 3]];
       });
-      const before = skin(old, prior.get(source)!);
+      const parent = prior.get(source)!;
+      assert.ok(Math.abs(heat(children[0].grain) + heat(children[1].grain) - parent.heat) < 1e-8, 'the cut must conserve heat');
+      const before = skin(old, parent.slot);
       assert.ok(new Set(before.map(p => p[0])).size > 1);
       assert.ok(new Set(before.map(p => p[1])).size > 1);
       const after = children.flatMap(l => {
