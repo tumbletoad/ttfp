@@ -570,7 +570,11 @@ export class Scene {
       if (!p.awake) p.quiet = 0;
       if (exits && !p.bringing && this.hand?.target.grain !== p.log.grain) {
         const was = inFrame(old, this.halfWidth), now = inFrame(p.log, this.halfWidth);
-        if (leaves(was, now) || (was > 0 && now <= 0)) exits.push(p.log.grain);
+        // A landed log can slip past halfway. Keep a third in reach, even if it bounces.
+        if ((was > 0 && now <= 0) || (was >= 1 / 3 && now < 1 / 3) ||
+            (leaves(was, now) && !p.contacts.some(c => c.other === undefined))) {
+          exits.push(p.log.grain);
+        }
       }
     }
     return true;
