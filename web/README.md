@@ -36,7 +36,7 @@ Tap a log to nudge it or drag it to move it. Let go while the log still moves to
 
 If you drag or throw more than half a log out of the picture, the part still in view fades away. The same happens when a log falls out on its own.
 
-**Settings** has two groups. Fire offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate and the meter. You can also double-click open air to reach Settings.
+**Settings** has two groups. Fire offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate, interface size and the meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons. You can also double-click open air to reach Settings.
 
 **Shortcuts**, at the bottom of Settings, lists the keys and the mouse and touch controls. Its back button returns to Settings.
 
@@ -53,7 +53,7 @@ The keys also act while Settings is open.
 
 The fire adds wood as logs burn down. If you remove every log, the hearth stays empty until you add wood or light a fresh fire.
 
-Each visit starts at 60% intensity and spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values and an intensity from 20% to 80%, keeping the spread. The browser remembers frame rate, quality and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
+Each visit starts at 60% intensity and spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values and an intensity from 20% to 80%, keeping the spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 

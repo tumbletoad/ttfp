@@ -9,6 +9,7 @@ import { Kernels } from './volume';
 import { type Params, defaults } from './life';
 import { Meter } from './meter';
 import { Cap, Refresh } from './pace';
+import { UI_SIZES, type UiSize, fit } from './size';
 import { cpu } from './profile';
 import { tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
@@ -57,10 +58,11 @@ interface Stored {
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
+  ui?: UiSize;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'losses'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'losses'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -198,7 +200,8 @@ async function start(): Promise<void> {
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
   context.configure({ device, format, alphaMode: 'opaque' });
   const timing = timed ? new Timing(device, method) : undefined;
-  const meter = new Meter(document.getElementById('meter') as HTMLCanvasElement);
+  const digits = document.getElementById('meter') as HTMLCanvasElement;
+  const meter = new Meter(digits);
   const timeAlways = query.has('timing') || query.has('profile') || __DEV__;
   const governor = new Governor(LEVELS, floor);
   (document.getElementById('untimed') as HTMLParagraphElement).hidden = timing !== undefined;
@@ -340,11 +343,24 @@ async function start(): Promise<void> {
   const choices = panel.querySelector('form')!.elements;
   const fpsChoice = choices.namedItem('fps') as RadioNodeList;
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
+  const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
   const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
   const pages = panel.querySelectorAll('section');
   const toShortcuts = panel.querySelector<HTMLButtonElement>('#keys')!;
   const back = panel.querySelector<HTMLButtonElement>('#back')!;
+
+  let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
+  const sizeUi = () => {
+    const inset = parseFloat(getComputedStyle(digits).left) + parseFloat(getComputedStyle(gear).right) - 12;
+    const { button, panel, meter: scale, meterTop } = fit(innerWidth - inset, innerHeight, uiSize);
+    const style = document.documentElement.style;
+    style.setProperty('--button-scale', String(button));
+    style.setProperty('--panel-scale', String(panel));
+    meter.place(scale, meterTop);
+  };
+  sizeUi();
+  window.addEventListener('resize', sizeUi);
 
   let idleTimer = 0;
   let restsAt = 0;
@@ -376,6 +392,7 @@ async function start(): Promise<void> {
       choice.checked = true;
       qualityChoice.value = quality;
       fpsChoice.value = fps;
+      uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
       panel.showModal();
     }
@@ -419,6 +436,10 @@ async function start(): Promise<void> {
       timeWhenWanted();
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
+    } else if (t.name === 'ui') {
+      uiSize = Number(t.value) as UiSize;
+      sizeUi();
+      save({ ui: uiSize === 100 ? undefined : uiSize });
     } else if (t === showStats) {
       showMeter(showStats.checked);
       save({ meter: showStats.checked });
