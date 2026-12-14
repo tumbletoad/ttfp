@@ -155,9 +155,10 @@ function contact(a: Body, b: Body | undefined, t: Touch, old: Patch | undefined,
   const u = row(a, b, t, x, y, 0), v = row(a, b, t, -nz * y, nz * x, nx * y - ny * x);
   const impact = -speed(a, b, n);
   const goal = gap > 0 ? -gap / dt : Math.min(0.35, 0.22 * Math.max(0, -gap - SKIN) / dt);
+  // Reusing the pitch torque as the load crosses a support can keep a tall stack rocking.
   const p: Patch = { x: t.x, y: t.y, z: t.z, nx, ny, nz, gap, other: b?.log.grain, slip: t === old ? old.slip : 0,
     normal: old?.normal ?? 0, across: old?.across ?? 0, along: old?.along ?? 0,
-    roll: old?.roll ?? 0, pitch: old?.pitch ?? 0, yaw: old?.yaw ?? 0 };
+    roll: old?.roll ?? 0, pitch: 0, yaw: old?.yaw ?? 0 };
   const radius = Math.min(a.width, b?.width ?? Infinity);
   return { a, b, n, u, v, p, goal, impact: old && old.normal > 0 ? 0 : impact,
     pitchMass: 1 / (a.invPitch + (b?.invPitch ?? 0)), rollMass: 1 / (a.invRoll + (b?.invRoll ?? 0)),
