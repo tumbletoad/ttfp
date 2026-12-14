@@ -211,6 +211,65 @@ test('letting go during the final wheel turn completes it as the piece drops', (
   }
 });
 
+test('a slight pointer drift as a wheel turns does not throw the log past its mark', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
+  for (let i = 0; i < 20; i++) h.step();
+  const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
+  h.send(h.window, 'pointermove', 0.001, 0.6, { buttons: 1 });
+  h.scroll(-100, 100);
+  h.send(h.window, 'pointerup', 0.001, 0.6, { buttons: 0 });
+  for (let i = 0; i < 10; i++) h.step();
+  assert.ok(Math.abs(depth(held()) - depth(a) - 0.012) < 0.001);
+  assert.ok(Math.abs(rise(held()) / length - 0.08) < 0.005);
+});
+
+test('a second grip can start after the last held step of a wheel turn', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const grain = h.fire.scene.pick(x, y)!.log.grain;
+  h.press(x, y, 0, 1);
+  h.scroll(0, -100);
+  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+  h.step();
+  h.press(x, y, 0, 1);
+  h.send(h.window, 'pointermove', 0.34, 0.61, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const held = h.fire.scene.logs.find(l => l.grain === grain)!;
+  assert.ok((held.a[1] + held.b[1]) / 2 > 0.45);
+});
+
+test('a last side notch against the pile does not send the wood sliding away', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  for (let i = 0; i < 10; i++) h.step();
+  assert.ok(h.fire.scene.touching(start.grain));
+  h.scroll(0, -100);
+  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+  for (let i = 0; i < 12; i++) h.step();
+  const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
+  assert.ok(moved > 0.005 && moved < 0.018);
+});
+
+test('turning a sliding piece at release keeps its travel and finishes the turn', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.65, { buttons: 1 });
+  for (let i = 0; i < 20; i++) h.step();
+  const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
+  for (let i = 1; i <= 16; i++) {
+    h.send(h.window, 'pointermove', 0.006 * i, 0.65, { buttons: 1 });
+    if (i === 15) h.scroll(-100, 100);
+    h.step();
+  }
+  h.send(h.window, 'pointerup', 0.096, 0.65, { buttons: 0 });
+  for (let i = 0; i < 9; i++) h.step();
+  assert.ok((held().a[0] + held().b[0]) / 2 > 0.125);
+  assert.ok(Math.abs(depth(held()) - depth(a) - 0.012) < 0.001);
+  assert.ok(Math.abs(rise(held()) / length - 0.08) < 0.005);
+});
+
 test('a wheel adjustment immediately before a flick keeps the throw', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
