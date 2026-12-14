@@ -36,7 +36,7 @@ Tap a log to nudge it or drag it to move it. Let go while the log still moves to
 
 While you hold a log with the mouse, scroll to tilt it around the spot you picked. Use the side wheel or hold Shift and scroll to adjust its depth. Right or down brings it closer. Left or up pushes it back. Setting the depth also holds the turn for the rest of the drag. Other logs can block the move. This also works when dragging a new log from **Add wood**.
 
-If you drag or throw more than half a log out of the picture, the part still in view fades away. The same happens when a log falls out on its own.
+When you drag a log more than halfway out of the picture, the part still in view fades away. The same happens when a log flies or falls past halfway. A log sliding on the hearth can go a little farther, until less than a third remains in view.
 
 Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or the arrow keys. Click to pin or release the crosshair. On a touch screen, tap or drag to set its position. You can also use **Pin**, switch °C and °F with U, and close with Escape. While you aim you can inspect a log without moving it or stirring the air.
 
