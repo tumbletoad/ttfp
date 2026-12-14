@@ -148,6 +148,20 @@ test('gentle placements build a loaded tower, then erosion lowers it and removin
   assert.ok(top() < initial - 0.05);
 });
 
+test('tapping the top as a stack settles keeps the whole support chain awake', () => {
+  let { scene } = hearth();
+  for (let i = 0; i < 4; i++) scene = sleep(scene.place(beam(scene, 0, 0.24 + i * 0.086))!);
+  const bottom = scene.logs[0].grain;
+  scene = scene.place(scene.logs[0])!;
+  for (let i = 0; i < 120 && !scene.landing(bottom); i++) {
+    const tapped = scene.nudge(scene.logs[3].grain, 0.5, 0.005);
+    tapped.advance(DT / 4);
+    assert.equal(tapped.landing(bottom), undefined);
+    scene.advance(DT / 4);
+  }
+  assert.ok(scene.landing(bottom));
+});
+
 test('coincident vertical witnesses still find the separating plane when a support moves', () => {
   const { scene } = hearth();
   const a = beam(scene, 0, 0.3);

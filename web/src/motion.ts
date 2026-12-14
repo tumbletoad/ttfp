@@ -372,6 +372,14 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     const tipping = onEnd(a) && a.cos * a.length > a.width && -a.sin * a.pitchRate * a.length * REST > 0.001;
     a.quiet = !a.bringing && !tipping && v < 0.028 ** 2 ? a.quiet + dt : 0;
   }
-  for (let i = 0; i < 2; i++) for (const { a, b } of contacts) if (b) a.quiet = b.quiet = Math.min(a.quiet, b.quiet);
+  // A contact that goes to sleep on just one side wakes the pile again.
+  let mixed: boolean;
+  do {
+    mixed = false;
+    for (const { a, b } of contacts) if (b && a.quiet !== b.quiet) {
+      mixed ||= (a.quiet >= REST) !== (b.quiet >= REST);
+      a.quiet = b.quiet = Math.min(a.quiet, b.quiet);
+    }
+  } while (mixed);
   for (const a of pile) if (a.awake && a.quiet >= REST) stop(a);
 }
