@@ -28,6 +28,15 @@ function section(cut: number, radius: number) {
 
 type Hold = { h: number; base?: number; at?: number };
 
+export function sectionArea(cut: number): number {
+  const lost = (h: number) => Math.acos(h) - h * Math.sqrt(1 - h * h);
+  return Math.PI - lost(cut) - lost((0.45 + 0.4 * cut) / Math.hypot(0.95, 0.32));
+}
+
+export function kilograms(volume: number, fill: number): number {
+  return 500 * volume * (0.3 + 0.7 * fill);
+}
+
 export function shape(log: Log, key: number) {
   const { roll, split: cut } = timber(log, key);
   const x = log.b[0] - log.a[0], z = log.b[2] - log.a[2];
@@ -43,9 +52,7 @@ export function shape(log: Log, key: number) {
   }
   const start = -length * moment / (3 * mass), end = start + length;
   const cx = log.a[0] - start * dx * cos, cz = log.a[2] - start * dz * cos;
-  const lost = (h: number) => Math.acos(h) - h * Math.sqrt(1 - h * h);
-  const area = Math.PI - lost(cut) - lost((0.45 + 0.4 * cut) / Math.hypot(0.95, 0.32));
-  const volume = length * mass * area / 9;
+  const volume = length * mass * sectionArea(cut) / 9;
   const holds: Hold[] = [];
   const caps = [cut, (0.45 + 0.4 * cut) / Math.hypot(0.32, 0.95), 0.89]
     .filter(h => h > 0.78 && h < BARK).map(h => section(cut, h));
