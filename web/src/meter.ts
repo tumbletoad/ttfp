@@ -15,6 +15,8 @@ const THICK = 2.6;
 const GAP = 0.7;
 const LEAN = 0.12;
 const SPACE = 4;
+const WIDE = 380;
+const TALL = HEIGHT + 2 * 14;
 
 type Point = [number, number];
 
@@ -59,6 +61,7 @@ function segments(x: number, y: number): [Point, Point][] {
 export class Meter {
   private readonly ctx: CanvasRenderingContext2D;
   private on = false;
+  private scale = 1;
 
   constructor(private readonly canvas: HTMLCanvasElement) {
     this.ctx = canvas.getContext('2d') as CanvasRenderingContext2D;
@@ -73,6 +76,14 @@ export class Meter {
     return this.on;
   }
 
+  place(scale: number, top: number): void {
+    this.scale = scale;
+    const style = this.canvas.style;
+    style.top = `calc(env(safe-area-inset-top) + ${top}px)`;
+    style.width = `${WIDE * scale}px`;
+    style.height = `${TALL * scale}px`;
+  }
+
   /** Draws the frames per second, the milliseconds of work a frame takes on this side, and on the GPU when known. */
   draw(fps: number, cpuMs: number, gpuMs: number | undefined): void {
     if (!this.on) return;
@@ -81,25 +92,21 @@ export class Meter {
       [cpuMs.toFixed(1), 'ms'],
     ];
     if (gpuMs !== undefined) parts.push([gpuMs.toFixed(1), 'ms GPU']);
-    const dpr = window.devicePixelRatio || 1;
-    const cssW = 380;
-    const cssH = HEIGHT + 2 * 14;
-    if (this.canvas.width !== Math.round(cssW * dpr)) {
-      this.canvas.width = Math.round(cssW * dpr);
-      this.canvas.height = Math.round(cssH * dpr);
-      this.canvas.style.width = `${cssW}px`;
-      this.canvas.style.height = `${cssH}px`;
+    const k = (window.devicePixelRatio || 1) * this.scale;
+    if (this.canvas.width !== Math.round(WIDE * k)) {
+      this.canvas.width = Math.round(WIDE * k);
+      this.canvas.height = Math.round(TALL * k);
     }
     const c = this.ctx;
-    c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    c.clearRect(0, 0, cssW, cssH);
+    c.setTransform(k, 0, 0, k, 0, 0);
+    c.clearRect(0, 0, WIDE, TALL);
     // A soft press of the fire's light behind the line, so it reads over a flame.
-    const fade = c.createLinearGradient(0, 0, cssW, 0);
+    const fade = c.createLinearGradient(0, 0, WIDE, 0);
     fade.addColorStop(0, 'rgba(0, 0, 0, 0.35)');
     fade.addColorStop(0.8, 'rgba(0, 0, 0, 0.2)');
     fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
     c.fillStyle = fade;
-    c.fillRect(0, 0, cssW, cssH);
+    c.fillRect(0, 0, WIDE, TALL);
     c.transform(1, 0, -LEAN, 1, LEAN * (14 + HEIGHT), 0);
     let x = 16;
     const y = 14;
