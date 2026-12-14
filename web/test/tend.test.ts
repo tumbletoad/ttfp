@@ -269,6 +269,20 @@ test('a side notch in small increments still moves a log resting on the pile', (
   assert.ok(moved > 0.01 && moved < 0.013);
 });
 
+test('a fine wheel turn lifts the far end of a log carrying weight', () => {
+  const h = hearth(), x = -0.26, y = 0.275;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  assert.ok(h.fire.scene.loads().some(l => l.log.grain === start.grain && l.contacts.some(c => c.force < 0)));
+  for (let i = 0; i < 5; i++) {
+    h.scroll(-20);
+    h.step();
+  }
+  for (let i = 0; i < 8; i++) h.step();
+  const held = h.fire.scene.logs.find(l => l.grain === start.grain)!;
+  assert.ok(rise(held) > rise(start) + 0.01);
+});
+
 test('a last side notch against the pile does not send the wood sliding away', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
