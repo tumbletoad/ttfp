@@ -195,7 +195,9 @@ function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number)
     else if (p.gap < 0.0006 && p.slip < 0.002 && (!far || p.normal > far.normal)) far = p;
   }
   const c = contact(a, b, hit, near, dt);
-  if (hit.gap > 0.0007 && hit.gap - c.impact * dt > 0.0007 && !far) return;
+  // Across a gap, wake a sleeper only for an impact this step. Adding
+  // gravity's approach to the contact margin can wake it every time it rests.
+  if (hit.gap > Math.max(0.0007, c.impact * dt) && !far) return;
   if (!a.awake) wake(a);
   if (!b.awake) wake(b);
   contacts.push(c);

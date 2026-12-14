@@ -162,6 +162,19 @@ test('tapping the top as a stack settles keeps the whole support chain awake', (
   assert.ok(scene.landing(bottom));
 });
 
+test('a falling log leaves a sleeping one alone until it can reach it', () => {
+  let { scene } = hearth();
+  scene = sleep(scene.place(beam(scene, 0.34, 0.24))!);
+  const base = scene.logs[0];
+  const next = beam(scene, 0.34, middle(base, 1) + 0.0867);
+  scene = scene.place(next)!;
+  scene.advance(DT / 4);
+  assert.equal(scene.landing(base.grain), base);
+  scene.advance(DT);
+  assert.ok(scene.touching(next.grain));
+  assert.equal(scene.landing(base.grain), undefined);
+});
+
 test('coincident vertical witnesses still find the separating plane when a support moves', () => {
   const { scene } = hearth();
   const a = beam(scene, 0, 0.3);
