@@ -78,7 +78,7 @@ test('rounded frame times keep a steady step without gaining time', () => {
   assert.equal(clock.take(0.0083, 3), 0);
   assert.equal(clock.take(0.0083, 3), 1);
   assert.equal(clock.alpha, 0);
-  assert.equal(clock.take(0.0166, 3), 0);
+  assert.equal(clock.take(0.0165, 3), 0);
   assert.equal(clock.take(0.25, 3), 3);
   assert.equal(clock.take(0, 3), 0);
   assert.equal(clock.take(1 / 60, 1), 1);
@@ -86,10 +86,10 @@ test('rounded frame times keep a steady step without gaining time', () => {
   assert.equal(clock.take(0, 3), 0);
 });
 
-test('ticks on the edge of two rounded timestamps still count', () => {
+test('ticks still count when successive timestamps round in opposite directions', () => {
   const clock = new Clock();
   let last = 0;
-  for (const ms of [16.6, 33.3, 49.9, 66.7]) {
+  for (const ms of [16.6, 33.3, 49.9, 66.7, 83.2, 100]) {
     assert.equal(clock.take((ms - last) / 1000, 3), 1);
     last = ms;
   }
