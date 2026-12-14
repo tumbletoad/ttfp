@@ -454,6 +454,7 @@ async function start(): Promise<void> {
       thermo.toggle(t.checked);
     }
   });
+  let heldArrow = '';
   window.addEventListener('keydown', (e) => {
     if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toLowerCase();
@@ -461,7 +462,8 @@ async function start(): Promise<void> {
       const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
       const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
       const step = e.shiftKey ? 0.05 : 0.01;
-      thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step);
+      heldArrow = e.repeat ? e.key : '';
+      thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
       e.preventDefault();
       return;
     }
@@ -485,6 +487,12 @@ async function start(): Promise<void> {
       e.preventDefault();
     }
   });
+  const releaseArrow = (): void => {
+    if (heldArrow && thermo.on) thermo.settle();
+    heldArrow = '';
+  };
+  window.addEventListener('keyup', e => { if (e.key === heldArrow) releaseArrow(); });
+  window.addEventListener('blur', releaseArrow);
   let air = false;
   canvas.addEventListener('click', e => {
     // Let the tap land before revealing any button underneath it.
@@ -493,6 +501,7 @@ async function start(): Promise<void> {
   });
   canvas.addEventListener('dblclick', () => { if (air && !thermo.on) openPanel(); });
   const aim = (e: PointerEvent, force: boolean): void => {
+    if (force || !thermo.pinned) heldArrow = '';
     thermo.aim(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, force);
   };
   canvas.addEventListener('pointerdown', e => {
@@ -506,7 +515,7 @@ async function start(): Promise<void> {
     else if (e.buttons) aim(e, true);
   });
   canvas.addEventListener('pointerup', e => {
-    if (thermo.on && thermo.pinned && e.pointerType !== 'mouse') thermo.settle();
+    if (thermo.pinned && e.pointerType !== 'mouse') thermo.settle();
   });
 
   const stopStirring = (): void => fire.stopStirring();

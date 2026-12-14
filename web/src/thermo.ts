@@ -126,9 +126,10 @@ export class Thermometer {
     }
   }
 
-  nudge(du: number, dv: number): void {
+  nudge(du: number, dv: number, repeat = false): void {
     this.aim(this.u + du, this.v + dv, true);
-    this.settle();
+    if (repeat) this.say ??= '';
+    else this.settle();
   }
 
   switchUnit(): void {
