@@ -152,13 +152,33 @@ test('burnt wood is announced with its glowing state, leaves its last stock in t
   assert.equal(wood.step(121, 1, 0.08, 0), 0);
 });
 
-test('wood slipping into a cleared view cannot call the tender back', () => {
-  const { wood, scene } = hearth(1);
+function clearView(seed: number, supply: number) {
+  const { wood, scene } = hearth(seed);
   const wide = scene.fit(1440, 900);
   wood.layout(wide);
-  wood.step(6, wide.bedHalf, 1e6, 0);
+  wood.step(6, wide.bedHalf, supply, 0);
   let empty = wide.fit(390, 844);
   for (const l of empty.logs) if (inFrame(l, empty.halfWidth)) empty = empty.remove(l.grain, 'hand');
+  wood.layout(empty, false, 6);
+  return { wood, empty };
+}
+
+test('the tender waits for a wider view before topping up worn hidden wood', () => {
+  let { wood, empty: pile } = clearView(2, 4250);
+  // Let worn pieces settle before the next feed is due.
+  for (let t = 7; t < 25; t++) {
+    for (let i = 0; i < 60; i++) pile.advance(DT);
+    pile = wood.tend(pile, t);
+    wood.layout(pile, false, t);
+  }
+  assert.equal(tended(wood, pile, 60).nextGrain, pile.nextGrain);
+  const wide = pile.fit(1440, 900);
+  wood.layout(wide, false, 60);
+  assert.equal(tended(wood, wide, 61).nextGrain, wide.nextGrain + 1);
+});
+
+test('wood slipping into a cleared view cannot call the tender back', () => {
+  let { wood, empty } = clearView(1, 1e6);
   const hidden = empty.logs.length;
   assert.ok(hidden > 1);
   assert.ok(!empty.logs.some(l => inFrame(l, empty.halfWidth)));
