@@ -1,6 +1,6 @@
 import { BED_TOP, FLOOR, SLANT } from './camera';
 import type { Log, Scene } from './scene';
-import { endRing, type Piece, rim, type Touch, touch } from './solid';
+import { endRing, kilograms, type Piece, rim, type Touch, touch } from './solid';
 
 const G = 9.81;
 const SKIN = 0.0002;
@@ -22,7 +22,7 @@ type Patch = Touch & { other?: number; normal: number; across: number; along: nu
   roll: number; pitch: number; yaw: number; slip: number };
 
 export function body(p: Piece, fill = 1) {
-  const mass = p.log.mass ?? 500 * p.volume * (0.3 + 0.7 * fill);
+  const mass = p.log.mass ?? kilograms(p.volume, fill);
   const patches: Patch[] = [], contacts: Load['contacts'] = [], impacts: Impact[] = [];
   const radius = 0.9 * p.width;
   return Object.assign(p, { bringing: undefined as Delivery | undefined, mass, invMass: 1 / mass, invPitch: 12 / (mass * (p.length ** 2 + 3 * radius ** 2)),
@@ -166,9 +166,10 @@ function contact(a: Body, b: Body | undefined, t: Touch, old: Patch | undefined,
   const u = row(a, b, t, x, y, 0), v = row(a, b, t, -nz * y, nz * x, nx * y - ny * x);
   const impact = -speed(a, b, n);
   const goal = gap > 0 ? -gap / dt : Math.min(0.35, 0.22 * Math.max(0, -gap - SKIN) / dt);
+  // Reusing the pitch torque as the load crosses a support can keep a tall stack rocking.
   const p: Patch = { x: t.x, y: t.y, z: t.z, nx, ny, nz, gap, other: b?.log.grain, slip: t === old ? old.slip : 0,
     normal: old?.normal ?? 0, across: old?.across ?? 0, along: old?.along ?? 0,
-    roll: old?.roll ?? 0, pitch: old?.pitch ?? 0, yaw: old?.yaw ?? 0 };
+    roll: old?.roll ?? 0, pitch: 0, yaw: old?.yaw ?? 0 };
   const radius = Math.min(a.width, b?.width ?? Infinity);
   return { a, b, n, u, v, p, goal, impact: old && old.normal > 0 ? 0 : impact,
     pitchMass: 1 / (a.invPitch + (b?.invPitch ?? 0)), rollMass: 1 / (a.invRoll + (b?.invRoll ?? 0)),
@@ -197,6 +198,9 @@ function solve({ a, b, n, u, v, p, goal, radius, rocking, pitchMass, rollMass }:
 const distance = (a: Touch, b: Touch) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2;
 
 function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number) {
+  const r = a.width + b.width + margin;
+  if (Math.abs(a.cx - b.cx) > r + 0.65 * (a.length + b.length) ||
+    Math.abs(a.cy - b.cy) > r + 0.65 * (Math.abs(a.sin) * a.length + Math.abs(b.sin) * b.length)) return;
   const hit = touch(b, a, margin);
   if (!hit) return;
   let near: Patch | undefined, far: Patch | undefined;
@@ -209,8 +213,6 @@ function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number)
   // Across a gap, wake a sleeper only for an impact this step. Adding
   // gravity's approach to the contact margin can wake it every time it rests.
   if (hit.gap > Math.max(0.0007, c.impact * dt) && !far) return;
-  if (!a.awake) wake(a);
-  if (!b.awake) wake(b);
   contacts.push(c);
   if (far) contacts.push(contact(a, b, far, far, dt));
 }
@@ -370,11 +372,18 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     const a = pile[i];
     for (let j = 0; j < i; j++) {
       const b = pile[j];
-      if (!a.awake && !b.awake) continue;
-      const r = a.width + b.width + margin;
-      if (Math.abs(a.cx - b.cx) > r + 0.65 * (a.length + b.length) ||
-        Math.abs(a.cy - b.cy) > r + 0.65 * (Math.abs(a.sin) * a.length + Math.abs(b.sin) * b.length)) continue;
-      pair(contacts, a, b, dt, margin);
+      if (a.awake || b.awake) pair(contacts, a, b, dt, margin);
+    }
+  }
+  // An impact must reach the supports skipped while both pieces slept.
+  // Each new contact can wake another neighbour before we solve the pile.
+  for (const { a, b } of contacts) {
+    const p = a.awake ? b : a;
+    if (!p || p.awake) continue;
+    wake(p);
+    const i = pile.indexOf(p);
+    for (let j = 0; j < pile.length; j++) if (!pile[j].awake) {
+      pair(contacts, pile[Math.max(i, j)], pile[Math.min(i, j)], dt, margin);
     }
   }
   for (const a of pile) if (a.awake) {
@@ -398,7 +407,11 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     // A long piece tipping outwards by a millimetre during the rest window
     // can still fall. Allow shorter pieces rocking within their own width to rest.
     const tipping = onEnd(a) && a.cos * a.length > a.width && -a.sin * a.pitchRate * a.length * REST > 0.001;
-    a.quiet = !a.bringing && !tipping && v < 0.028 ** 2 ? a.quiet + dt : 0;
+    // A slow roll can carry a log off its only support even below the usual speed threshold.
+    const rolling = a.quiet + dt >= REST && Math.abs(a.rollRate) * a.width * REST > 0.001 &&
+      Math.abs(a.dx * a.vz - a.dz * a.vx) * REST > 0.001 && a.contacts[0]?.other !== undefined &&
+      a.contacts.every(c => c.other === a.contacts[0].other);
+    a.quiet = !a.bringing && !tipping && !rolling && v < 0.028 ** 2 ? a.quiet + dt : 0;
   }
   // A contact that goes to sleep on just one side wakes the pile again.
   let mixed: boolean;

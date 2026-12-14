@@ -1,3 +1,29 @@
+import { DT } from './grid';
+
+const TIE = 1e-9;
+const ROUNDING = 0.0002 + TIE;
+
+export class Clock {
+  private pending = 0;
+
+  take(seconds: number, most: number): number {
+    if (seconds <= 0) return 0;
+    this.pending = Math.min(this.pending + seconds, most * DT);
+    // Two timestamps can round in opposite directions by up to 0.1 ms each.
+    // Only the first tick may borrow that difference. Keep the debt for the next frame.
+    let steps = 0;
+    while (this.pending >= DT - (steps ? TIE : ROUNDING)) {
+      this.pending -= DT;
+      steps++;
+    }
+    return steps;
+  }
+
+  get alpha(): number {
+    return Math.max(0, this.pending / DT);
+  }
+}
+
 /** Include callbacks the cap skips. Keep the shortest median so a run of
  * missed callbacks cannot loosen the GPU budget. */
 export class Refresh {
@@ -33,9 +59,14 @@ export class Cap {
   constructor(private readonly period: number, private readonly slack = 2) {}
 
   /** Whether the display's frame at `now`, ms, is drawn. */
-  take(now: number): boolean {
+  take(now: number, automatic = false): boolean {
     if (now < this.due - this.slack) return false;
-    this.due = now - this.due > this.period ? now + this.period : this.due + this.period;
+    const late = now - this.due;
+    // An even stride at 119.88 Hz drifts slowly relative to 60 fps.
+    // Let only the default follow that drift, up to 0.1 ms per draw.
+    if (late > this.period) this.due = now;
+    else if (automatic && late <= this.slack) this.due += 0.05 * late;
+    this.due += this.period;
     return true;
   }
 
