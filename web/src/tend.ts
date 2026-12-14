@@ -220,7 +220,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     e.preventDefault();
     // Shift can arrive as either axis. One wheel notch is about three lines or 100 CSS pixels.
     const scale = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 1 / 100;
-    const depth = e.deltaX || (e.shiftKey ? e.deltaY : 0);
+    // Ignore small cross-axis motion so a straight swipe only locks one angle.
+    const x = Math.abs(e.deltaX), y = Math.abs(e.deltaY);
+    const depth = e.shiftKey && y > x ? e.deltaY : x * 8 < y ? 0 : e.deltaX;
+    const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
     const scene = fire().scene, grain = hand.hit.log.grain;
     const pressed = scene.touching(grain);
     const log = latest || (hand.trim && !pressed) ?
@@ -230,7 +233,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const trim: Trim = hand.trim ??= { wheel: 0 };
     trim.wheel = e.timeStamp / 1000;
     trim.pending = pressed || trim.wheel - hand.trail[lastMove(hand.trail)].t < STILL;
-    const turn = e.shiftKey ? 0 : e.deltaY;
     if (turn || (pressed && trim.pitch !== undefined)) {
       axes(hand.basis, log);
       trim.pitch = hand.basis[1] - 0.08 * scale * turn;

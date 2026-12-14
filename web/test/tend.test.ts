@@ -286,6 +286,29 @@ test('scroll turns the picked end in place and the side wheel moves along the ca
   }
 });
 
+test('small cross-axis motion leaves the other end-drag control available', () => {
+  const move = (dy: number, dx: number, shiftKey = false) => {
+    const h = hearth(), grain = h.fire.scene.pick(0.1, 0.33)!.log.grain;
+    const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+    h.press(0.1, 0.33, 0, 1);
+    h.send(h.window, 'pointermove', 0.1, 0.52, { buttons: 1 });
+    for (let i = 0; i < 40; i++) h.step();
+    for (let i = 0; i < 5; i++) h.scroll(dy, dx, { shiftKey });
+    for (let i = 0; i < 40; i++) h.step();
+    const before = held();
+    h.send(h.window, 'pointermove', -0.1, 0.59, { buttons: 1 });
+    for (let i = 0; i < 40; i++) h.step();
+    const after = held();
+    return { swing: after.a[2] - before.a[2], lift: rise(after) - rise(before), depth: depth(after) };
+  };
+  const tilt = move(-20, 0), side = move(0, 20);
+  assert.ok(tilt.swing > 0.02 && side.lift > 0.04);
+  assert.deepEqual(move(-20, 0.2), tilt);
+  assert.deepEqual(move(-0.2, 20), side);
+  assert.deepEqual(move(20, -0.2, true), side);
+  close(move(-20, 5).depth, tilt.depth + 0.003);
+});
+
 test('a drag from Add accepts both wheel axes before the first tick and leaves browser zoom alone', () => {
   const h = hearth(), log = h.fire.scene.fresh()!;
   assert.ok(!h.scroll(100).defaultPrevented);
