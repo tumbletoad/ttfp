@@ -201,13 +201,17 @@ export class Renderer {
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   }
 
-  private blur(src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], pipe = this.pipes.blur): Blur {
+  private blur(
+    src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], keep = false, pipe = this.pipes.blur,
+  ): Blur {
     const d = this.device;
     const { width: w, height: h } = src;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     const tmp = tex(d, w, h, 'rgba16float', usage);
-    const out = tex(d, w, h, 'rgba16float', usage);
-    owned.push(tmp, out);
+    // The horizontal pass reads the level for the last time unless another blur still needs it.
+    const out = keep ? tex(d, w, h, 'rgba16float', usage) : src;
+    owned.push(tmp);
+    if (keep) owned.push(out);
     const uniform = (horizontal: number): GPUBuffer => {
       const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       owned.push(b);
@@ -364,7 +368,7 @@ export class Renderer {
     );
     this.lights = [NEAR, ...FAR].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned);
+      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned, l === wanted[i + 1]);
     });
     this.thermalGroup = d.createBindGroup({
       layout: this.pipes.thermal.getBindGroupLayout(0),
@@ -409,7 +413,7 @@ export class Renderer {
     this.bloomGroups = groups;
     this.glows = [GLOW_NEAR, GLOW_WIDE].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(bloom[l - start], l, sigma / pitch / 2 ** l, owned, this.pipes.glow);
+      return this.blur(bloom[l - start], l, sigma / pitch / 2 ** l, owned, l === wanted[i + 1], this.pipes.glow);
     });
   }
 
