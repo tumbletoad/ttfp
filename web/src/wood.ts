@@ -76,6 +76,10 @@ class Section {
   }
 }
 
+function sectionMass(s: Section): number {
+  return kilograms(s.capacity / STOCK, s.left / s.capacity);
+}
+
 // Each third carries its share of the weight uniformly. At a boundary only the change
 // in weight per unit length contributes a new bending moment about the cut.
 function overhang(u: number, a: number, b: number, c: number): number {
@@ -96,7 +100,7 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
   const supported = supports.reduce((n, c) => n + c.force, 0);
   const reaction = Math.max(supported, contacts.reduce((n, c) => n - Math.min(0, c.force), 0));
   const bed = supports.every(s => s.other === undefined) ? BED : 1;
-  const [first, middle, last] = parts.map(s => kilograms(s.capacity / STOCK, s.left / s.capacity));
+  const [first, middle, last] = parts.map(sectionMass);
   const weight = 9.81 * load.mass / (first + middle + last);
   for (let k = edge; k <= SAMPLES - edge; k++) {
     const u = k / SAMPLES;
@@ -245,9 +249,9 @@ export class Wood {
   }
 
   /** Divide each tapered third by volume. Only a section crossing an old boundary mixes heat. */
-  private split(parent: Fuel, left: number, right: number, cut: number, seconds: number): Fuel {
-    const a = this.add(half(parent.dry, false, left, cut), parent.share * cut);
-    const b = this.add(half(parent.dry, true, right, cut), parent.share - a.share);
+  private split(parent: Fuel, left: Log, right: Log, cut: number, seconds: number): Fuel {
+    const a = this.add(half(parent.dry, false, left.grain, cut), parent.share * cut);
+    const b = this.add(half(parent.dry, true, right.grain, cut), parent.share - a.share);
     a.settled = b.settled = seconds + SETTLE;
     const parts = [...a.parts, ...b.parts];
     for (const p of parts) p.initial = p.capacity = p.left = p.kelvin = 0;
@@ -268,6 +272,8 @@ export class Wood {
       });
     });
     for (const p of parts) p.kelvin /= p.capacity;
+    left.thirds = a.parts.map(sectionMass);
+    right.thirds = b.parts.map(sectionMass);
     this.logs.delete(parent.dry.grain);
     return a;
   }
@@ -309,7 +315,8 @@ export class Wood {
 
   private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
     const log = scene.logs[i], fuel = this.logs.get(log.grain)!;
-    return scene.erode({ ...log, mass: remainingMass(scene, fuel), girth: this.girth(log, fuel) }, cut,
+    return scene.erode({ ...log, mass: remainingMass(scene, fuel), girth: this.girth(log, fuel),
+      thirds: fuel.parts.map(sectionMass) }, cut,
       (l, r) => remainingMass(scene, this.split(fuel, l, r, cut, seconds)));
   }
 

@@ -66,6 +66,8 @@ export interface Log {
   roll?: number;
   /** Remaining kilograms, supplied with the worn shape. */
   mass?: number;
+  /** Relative masses of the three tapered sections once the burn is uneven. */
+  thirds?: readonly number[];
 }
 
 export function half(l: Log, right: boolean, grain: number, cut: number): Log {
@@ -78,7 +80,7 @@ export function half(l: Log, right: boolean, grain: number, cut: number): Log {
     const j = Math.min(2, Math.floor(t));
     return l.girth[j] + (t - j) * (l.girth[j + 1] - l.girth[j]);
   }) as Log['girth'];
-  const wood = { ...l, grain, source: l.source ?? l.grain, kind, girth };
+  const wood = { ...l, grain, source: l.source ?? l.grain, kind, girth, thirds: undefined };
   return right
     ? { ...wood, a: mid, ra: r,
       grainOffset: (l.grainOffset ?? 0) + Math.hypot(mid[0] - l.a[0], mid[1] - l.a[1], mid[2] - l.a[2]) }
@@ -494,7 +496,7 @@ export class Scene {
   }
 
   /** Lose material in place. For an accepted cut the fuel ledger supplies the left mass. */
-  erode(log: Log, cut: number, divide?: (left: number, right: number) => number): Scene {
+  erode(log: Log, cut: number, divide?: (left: Log, right: Log) => number): Scene {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
     if (!p || (p.awake && !cut)) return this;
@@ -508,7 +510,7 @@ export class Scene {
       pieces = [half(log, false, next.nextGrain++, cut), half(log, true, next.nextGrain++, cut)];
       const [left, right] = pieces;
       const mass = log.mass ?? p.mass;
-      if (divide) left.mass = divide(left.grain, right.grain);
+      if (divide) left.mass = divide(left, right);
       else { // A cut without a fuel ledger assumes uniform fill.
         const dry = this.mass(left);
         left.mass = mass * dry / (dry + this.mass(right));
