@@ -173,6 +173,22 @@ test('tapping the top as a stack settles keeps the whole support chain awake', (
   assert.ok(scene.landing(bottom));
 });
 
+test('a hard landing cannot drive a resting log through its support', () => {
+  let { scene } = hearth();
+  for (const y of [0.24, 0.33]) scene = sleep(scene.place(beam(scene, 0, y))!);
+  const piece = beam(scene, 0, 0.48), k = key(scene);
+  const pressed = scene.hold(piece, 0.5).hold(grip(piece, 0.5, [0, 0.14, 0]), 0.5);
+  for (const pile of [pressed, scene.toss(piece, 0, -2.4, 0.5)!]) {
+    for (let i = 0; i < 10; i++) {
+      pile.advance(DT);
+      const [a, b] = pile.logs;
+      const gap = touch(shape(a, k), shape(b, k))?.gap ?? 0;
+      assert.ok(gap > -0.003, String(gap));
+    }
+    assert.ok(middle(pile.logs[2], 1) < 0.4);
+  }
+});
+
 test('a falling log leaves a sleeping one alone until it can reach it', () => {
   let { scene } = hearth();
   scene = sleep(scene.place(beam(scene, 0.34, 0.24))!);

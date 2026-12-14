@@ -186,6 +186,9 @@ function solve({ a, b, n, u, v, p, goal, radius, rocking, pitchMass, rollMass }:
 const distance = (a: Touch, b: Touch) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2;
 
 function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number) {
+  const r = a.width + b.width + margin;
+  if (Math.abs(a.cx - b.cx) > r + 0.65 * (a.length + b.length) ||
+    Math.abs(a.cy - b.cy) > r + 0.65 * (Math.abs(a.sin) * a.length + Math.abs(b.sin) * b.length)) return;
   const hit = touch(b, a, margin);
   if (!hit) return;
   let near: Patch | undefined, far: Patch | undefined;
@@ -198,8 +201,6 @@ function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number)
   // Across a gap, wake a sleeper only for an impact this step. Adding
   // gravity's approach to the contact margin can wake it every time it rests.
   if (hit.gap > Math.max(0.0007, c.impact * dt) && !far) return;
-  if (!a.awake) wake(a);
-  if (!b.awake) wake(b);
   contacts.push(c);
   if (far) contacts.push(contact(a, b, far, far, dt));
 }
@@ -353,11 +354,18 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     const a = pile[i];
     for (let j = 0; j < i; j++) {
       const b = pile[j];
-      if (!a.awake && !b.awake) continue;
-      const r = a.width + b.width + margin;
-      if (Math.abs(a.cx - b.cx) > r + 0.65 * (a.length + b.length) ||
-        Math.abs(a.cy - b.cy) > r + 0.65 * (Math.abs(a.sin) * a.length + Math.abs(b.sin) * b.length)) continue;
-      pair(contacts, a, b, dt, margin);
+      if (a.awake || b.awake) pair(contacts, a, b, dt, margin);
+    }
+  }
+  // An impact must reach the supports skipped while both pieces slept.
+  // Each new contact can wake another neighbour before we solve the pile.
+  for (const { a, b } of contacts) {
+    const p = a.awake ? b : a;
+    if (!p || p.awake) continue;
+    wake(p);
+    const i = pile.indexOf(p);
+    for (let j = 0; j < pile.length; j++) if (!pile[j].awake) {
+      pair(contacts, pile[Math.max(i, j)], pile[Math.min(i, j)], dt, margin);
     }
   }
   for (const a of pile) if (a.awake) {
