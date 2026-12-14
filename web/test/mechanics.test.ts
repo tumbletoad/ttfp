@@ -159,6 +159,20 @@ test('gentle placements build a loaded tower, then erosion lowers it and removin
   assert.ok(top() < initial - 0.05);
 });
 
+test('a slightly offset tower comes to rest without sustained rocking', () => {
+  let { scene } = hearth(2);
+  for (let i = 0; i < 8; i++) {
+    const l = scene.fresh()!;
+    const yaw = Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+    const y = i ? middle(scene.logs.at(-1)!, 1) : 0.15;
+    const target = grip(l, 0.5, [0.002 * i, y + 0.086, 0.015], -0.4 * Math.sin(2 * yaw));
+    scene = scene.hold(target, 0.5);
+    for (let j = 0; j < 12; j++) scene.advance(DT);
+    scene = sleep(scene.place(scene.logs.at(-1)!)!);
+  }
+  assert.ok(middle(scene.logs.at(-1)!, 1) > 0.72);
+});
+
 test('tapping the top as a stack settles keeps the whole support chain awake', () => {
   let { scene } = hearth();
   for (let i = 0; i < 4; i++) scene = sleep(scene.place(beam(scene, 0, 0.24 + i * 0.086))!);
