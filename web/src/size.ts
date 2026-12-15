@@ -9,5 +9,11 @@ export function fit(w: number, h: number, size: UiSize) {
   const panel = Math.min(1.5 * k, Math.max(1, Math.min((w - 24) / 340, (h - 20) / 280)));
   const meter = Math.min(1.5 * k, Math.max(1, w / 340));
   const beside = 300 * meter + 20 + 208 * button <= w;
-  return { button, panel, meter, meterTop: beside ? 0 : 16 + 44 * button };
+  // The tool tray opens below the buttons. In landscape put wood and tools
+  // side by side before reducing their hit targets.
+  const room = h - 44 * button - 27;
+  const across = w >= 480 && room < 340;
+  const height = across ? 218 : 340;
+  const tray = across ? 1 : Math.min(panel, Math.max(1, Math.min((w - 24) / 250, room / height)));
+  return { button, panel, tray, across, compact: room < height, meter, meterTop: beside ? 0 : 16 + 44 * button };
 }

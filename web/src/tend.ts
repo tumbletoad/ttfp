@@ -1,9 +1,13 @@
 import { SLANT, VIEW_HEIGHT } from './camera';
-import type { Fire } from './fire';
+import type { Fire, Tool } from './fire';
 import { axes } from './poses';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, type WoodKind } from './scene';
 
-export type Action = WoodKind | 'sweep';
+export type Action = WoodKind | 'sweep' | Tool;
+
+function isTool(action?: Action): action is Tool {
+  return action === 'water' || action === 'fuel' || action === 'torch';
+}
 type Point = { x: number; y: number };
 type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
@@ -136,6 +140,7 @@ interface Hand {
   shown: number;
   visible: number;
   trim?: Trim;
+  shortcut?: () => void;
 }
 
 function moved(down: PointerEvent, e: PointerEvent) {
@@ -146,8 +151,15 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   changed?: (action: Action | undefined, kind: WoodKind, full?: boolean) => void) {
   let hand: Hand | undefined;
   let sweep: PointerEvent | undefined;
+  let stroke: { pointerId: number; from: Point; to: Point; fired: boolean } | undefined;
+  const taps: (Point & { tool: Tool })[] = [];
   let kind: WoodKind = 'log';
   let armed: Action | undefined;
+  const mark = document.querySelector<HTMLElement>('#aim')!;
+  let aim = { x: 0, y: 0.24 };
+  let heldKey = '', keyFired = false;
+  let expiry = 0;
+  const busy = () => !!hand || !!sweep || !!stroke || !!heldKey;
   let latest: PointerEvent | undefined;
   let touchedWood = false;
   const sampled = (e: PointerEvent): Sample => ({ ...picture(e), t: e.timeStamp / 1000 });
@@ -169,10 +181,22 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     return false;
   };
   const label = add.querySelector('span')!;
-  function select(action?: Action) {
-    if (hand || armed === action) return;
+  function showAim() {
+    const half = fire().scene.halfWidth;
+    aim.x = Math.max(-half, Math.min(half, aim.x));
+    aim.y = Math.max(0, Math.min(VIEW_HEIGHT, aim.y));
+    mark.style.setProperty('--u', String(0.5 + aim.x / (2 * half)));
+    mark.style.setProperty('--v', String(1 - aim.y / VIEW_HEIGHT));
+    mark.hidden = false;
+  }
+  function select(action?: Action, keyboard = false) {
+    if (hand || stroke || heldKey) return;
+    if (action && keyboard) showAim();
+    else mark.hidden = true;
+    if (armed === action) return;
     armed = action;
-    if (action && action !== 'sweep') kind = action;
+    canvas.tabIndex = action ? 0 : -1;
+    if (action && action !== 'sweep' && !isTool(action)) kind = action;
     label.textContent = 'Add ' + kind;
     document.body.classList.toggle('aiming', !!action);
     changed?.(action, kind);
@@ -184,12 +208,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   };
   // Sample the stroke even when the browser sends only its endpoints. Pick
   // against one pile so a single crossing doesn't drill through every layer.
-  function erase(e: PointerEvent) {
+  function erase(at: Point, from = at, path?: PointerEvent[]) {
     const { scene, shown } = fire();
     const grains = new Set<number>();
-    let a = picture(sweep ?? e);
-    const along = (event: PointerEvent) => {
-      const b = picture(event);
+    let a = from;
+    const along = (b: Point) => {
       const n = Math.min(256, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.01)));
       for (let i = 1; i <= n; i++) {
         const hit = scene.pick(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n, shown);
@@ -197,27 +220,96 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       }
       a = b;
     };
-    if (sweep) {
-      for (const point of e.getCoalescedEvents?.() ?? []) along(point);
-    }
-    along(e);
+    if (path) for (const point of path) along(picture(point));
+    along(at);
     let next = scene;
     for (const grain of grains) next = next.remove(grain, 'hand');
     if (next !== scene) fire().tend(next);
     return next !== scene;
   }
+  function releaseKey() {
+    clearTimeout(expiry);
+    heldKey = '';
+  }
+  function addWood(at?: Point) {
+    if (busy()) return;
+    select();
+    const scene = fire().scene, log = scene.fresh('hand', kind);
+    const next = log && (at ? scene.place(lift(middle(log), at, true)) : scene.add(log));
+    if (next) fire().tend(next);
+    else changed?.(undefined, kind, true);
+  }
+  // A released grip only needs to wait for the last notch's held step.
+  function finishGrip() {
+    if (hand?.last.type === 'pointerup' && !hand.trim?.pending) sampleHand();
+  }
+  function shortcut(run: () => void) {
+    finishGrip();
+    if (hand?.last.type === 'pointerup') hand.shortcut = run;
+    else if (!busy()) run();
+  }
+  function key(e: KeyboardEvent) {
+    if (e.key !== 'Escape') finishGrip();
+    if (e.target !== canvas || !armed || !enabled() || hand || sweep || stroke) return false;
+    const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
+    const dy = Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown');
+    if (dx || dy) {
+      const step = VIEW_HEIGHT * (e.shiftKey ? 0.05 : 0.01);
+      const from = aim;
+      aim = { x: aim.x + dx * step, y: aim.y + dy * step };
+      showAim();
+      if (heldKey && armed === 'sweep' && (aim.x !== from.x || aim.y !== from.y)) erase(aim, from);
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if (!e.repeat && !heldKey) {
+        showAim();
+        if (armed !== 'sweep' && !isTool(armed)) addWood(aim);
+        else {
+          heldKey = e.key;
+          keyFired = false;
+          if (armed === 'sweep') erase(aim);
+        }
+      }
+    } else return false;
+    if (heldKey) {
+      // Some remotes lose the release even when focus stays on the fire.
+      clearTimeout(expiry);
+      expiry = window.setTimeout(cancel, 5000);
+    }
+    return true;
+  }
+  window.addEventListener('keyup', e => {
+    if (!heldKey || e.key !== heldKey) return;
+    releaseKey();
+    if (armed === 'sweep') select();
+    else if (!keyFired && isTool(armed)) taps.push({ tool: armed, ...aim });
+  });
+  canvas.addEventListener('focus', () => {
+    if (armed && canvas.matches(':focus-visible')) showAim();
+  });
+  canvas.addEventListener('blur', () => {
+    if (heldKey) cancel();
+    mark.hidden = true;
+  });
   const begin = (e: PointerEvent) => {
-    // Once the last notch had its held step, a new press needn't wait for the next frame.
-    if (hand?.last.type === 'pointerup' && !hand.trim?.pending) sample();
-    if (hand || sweep || !e.isPrimary) return;
+    finishGrip();
+    if (busy() || !e.isPrimary) return;
     const fromAdd = e.currentTarget === add;
     const wheel = !fromAdd && e.button === 1 && e.buttons === 4;
     if (!wheel && e.button !== 0) return;
     if (wheel && armed && armed !== 'sweep') return;
     touchedWood = false;
     if (!enabled() && !fromAdd) return;
+    mark.hidden = true;
+    if (!wheel && !fromAdd && isTool(armed)) {
+      touchedWood = true;
+      const at = picture(e);
+      stroke = { pointerId: e.pointerId, from: at, to: at, fired: false };
+      latest = undefined;
+      capture(canvas, e.pointerId);
+      return;
+    }
     if (wheel || (!fromAdd && armed === 'sweep')) {
-      if (!erase(e) && wheel) return;
+      if (!erase(picture(e)) && wheel) return;
       sweep = e;
       latest = undefined;
       touchedWood = true;
@@ -245,7 +337,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
     if (placing) {
       latest = e;
-      sample(true);
+      sampleHand(true);
     } else fire().tend(caught ? before.hold(hit.log, hit.u) : before.fit(before.width, before.height), true);
     if (hand) capture(fromAdd ? add : canvas, e.pointerId);
   };
@@ -262,20 +354,60 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     add.classList.remove('target');
     label.textContent = 'Add ' + kind;
   };
-  function cancel() {
+  function stopStroke() {
+    const id = stroke?.pointerId;
+    stroke = undefined;
+    if (id !== undefined && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+  }
+
+  function stopSpraying() {
+    taps.length = 0;
+    releaseKey();
+    stopStroke();
+  }
+
+  function endSweep() {
     if (sweep) {
       const { pointerId } = sweep;
       sweep = undefined;
       if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
       document.body.classList.remove('sweeping');
     }
+  }
+
+  function cancel() {
+    stopSpraying();
+    endSweep();
     if (armed) select();
     if (!hand) return;
     fire().tend(hand.before.resume(fire().scene, hand.hit.log.grain), false);
     end();
   }
 
-  function sample(between = false) {
+  function sample(remaining = 1) {
+    // A quick tap can end before the next tick. Let go of the pointer
+    // immediately and spend its dose even if another tool is selected.
+    if (taps.length) {
+      const { tool, x, y } = taps.shift()!;
+      fire().spray(tool, x, y);
+    } else if (stroke && isTool(armed)) {
+      // Spread catch-up steps over the drag, ending at the pointer on this draw.
+      const { from, to } = stroke;
+      stroke.from = remaining === 1 ? to : {
+        x: from.x + (to.x - from.x) / remaining,
+        y: from.y + (to.y - from.y) / remaining,
+      };
+      fire().spray(armed, stroke.from.x, stroke.from.y);
+      stroke.fired = true;
+    } else if (heldKey && isTool(armed)) {
+      fire().spray(armed, aim.x, aim.y);
+      keyFired = true;
+    }
+    sampleHand();
+  }
+
+  function sampleHand(between = false) {
+    if (stroke) return;
     const tilt = hand?.trim?.tilt;
     const e = latest ?? (!between && tilt && tilt.at !== tilt.goal ? hand?.last : undefined);
     if (between && e?.type === 'pointerup') return;
@@ -367,7 +499,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!next) return cancel();
     // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.
     fire().tend(next, false, fresh ? undefined : grain);
+    const queued = hand.shortcut;
     end();
+    queued?.();
   }
 
   canvas.addEventListener('pointerdown', begin);
@@ -431,25 +565,33 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }, { passive: false });
   // Prevent autoscroll only for a wheel press that started on wood.
   canvas.addEventListener('mousedown', e => {
-    if (sweep?.button === 1 && e.button === 1) e.preventDefault();
+    if ((armed || sweep?.button === 1) && e.button === 1) e.preventDefault();
   });
-  add.addEventListener('click', e => {
-    if (e.detail || hand || sweep) return;
-    select();
-    const scene = fire().scene, log = scene.fresh('hand', kind);
-    const next = log && scene.add(log);
-    if (next) fire().tend(next);
-    else changed?.(undefined, kind, true);
+  add.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.repeat) e.preventDefault();
   });
+  add.addEventListener('click', e => { if (!e.detail) shortcut(addWood); });
   function track(e: PointerEvent) {
+    if (heldKey) return;
+    if (!mark.hidden && e.type === 'pointermove') mark.hidden = true;
+    if (stroke) {
+      if (e.pointerId !== stroke.pointerId) return;
+      if (e.type === 'pointermove' && !(e.buttons & 1)) return cancel();
+      if (e.type === 'pointerup') {
+        if (!stroke.fired && isTool(armed)) taps.push({ tool: armed, ...picture(e) });
+        return stopStroke();
+      }
+      stroke.to = picture(e);
+      return;
+    }
     if (sweep) {
       if (e.pointerId !== sweep.pointerId) return;
       if (e.type === 'pointermove' && e.buttons !== sweep.buttons) return cancel();
       if (moved(sweep, e)) {
-        erase(e);
+        erase(picture(e), picture(sweep), e.getCoalescedEvents?.());
         sweep = e;
       }
-      if (e.type === 'pointerup') cancel();
+      if (e.type === 'pointerup') endSweep();
       return;
     }
     if (hand) {
@@ -464,19 +606,22 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       while (trail.length > 2 && trail[1].t < e.timeStamp / 1000 - 0.25) trail.shift();
       hand.dragged ||= moved(hand.down, e) && (!hand.fresh || !add.contains(document.elementFromPoint(e.clientX, e.clientY)));
       latest = e;
-      if (e.type === 'pointerup' && !hand.trim?.pending) sample();
+      if (e.type === 'pointerup' && !hand.trim?.pending) sampleHand();
     } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') latest = e;
   }
   window.addEventListener('pointermove', track);
   window.addEventListener('pointerup', track);
   for (const event of ['pointercancel', 'lostpointercapture'] as const) {
     window.addEventListener(event, e => {
-      if (sweep?.pointerId === e.pointerId || (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup')) cancel();
+      if (sweep?.pointerId === e.pointerId ||
+          stroke?.pointerId === e.pointerId ||
+          (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup')) cancel();
     });
   }
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', cancel);
-  return { sample, cancel, picture, select, get busy() { return !!hand || !!sweep; },
+  return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, shortcut, addWood,
+    get busy() { return busy(); },
     get armed() { return armed; }, get touchedWood() { return touchedWood; } };
 }

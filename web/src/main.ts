@@ -320,7 +320,8 @@ async function start(): Promise<void> {
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
   const said = document.querySelector('#tend-said')!;
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
-  let notice: number | undefined;
+  const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
+  let notice = 0;
   const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on, (action, kind, full) => {
     clearTimeout(notice);
     said.classList.toggle('said', !full);
@@ -336,10 +337,11 @@ async function start(): Promise<void> {
     pieces.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.piece === kind)));
     panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
     intent.hidden = !action;
-    const cue = action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
+    const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
+      action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
-    said.textContent = action === 'sweep' ? 'Drag to remove wood. Release to stop.' :
-      action ? cue + ' on the hearth. Escape to cancel.' : '';
+    said.textContent = action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
+      action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
   const light = (): void => {
     hands.cancel();
@@ -380,10 +382,13 @@ async function start(): Promise<void> {
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   const sizeUi = () => {
     const inset = parseFloat(getComputedStyle(digits).left) + parseFloat(getComputedStyle(gear).right) - 12;
-    const { button, panel, meter: scale, meterTop } = fit(innerWidth - inset, innerHeight, uiSize);
+    const { button, panel, tray: trayScale, across, compact, meter: scale, meterTop } = fit(innerWidth - inset, innerHeight, uiSize);
     const style = document.documentElement.style;
     style.setProperty('--button-scale', String(button));
     style.setProperty('--panel-scale', String(panel));
+    tray.style.setProperty('--tray-scale', String(trayScale));
+    tray.classList.toggle('across', across);
+    tray.classList.toggle('compact', compact);
     meter.place(scale, meterTop);
     style.setProperty('--meter-bottom', `calc(${digits.style.top} + ${digits.style.height})`);
   };
@@ -404,21 +409,22 @@ async function start(): Promise<void> {
     restsAt = Math.max(restsAt, performance.now() + ms);
     idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
   };
-  const choose = (action: Action) => {
+  const choose = (action: Action, keyboard: boolean) => {
     if (hands.busy) return;
     panel.close();
     tray.hidePopover();
     if (thermo.on) thermo.toggle(false);
-    hands.select(action);
+    hands.select(action, keyboard);
     canvas.focus();
     wake(TAP_REST);
   };
-  pieces.forEach(b => b.addEventListener('click', () => choose(b.dataset.piece as Action)));
-  tray.querySelector('#sweep')!.addEventListener('click', () => choose('sweep'));
+  pieces.forEach(b => b.addEventListener('click', e => choose(b.dataset.piece as Action, !e.detail)));
+  tools.forEach(b => b.addEventListener('click', e => choose(b.dataset.tool as Action, !e.detail)));
+  tray.querySelector<HTMLButtonElement>('#sweep')!.addEventListener('click', e => choose('sweep', !e.detail));
   tray.addEventListener('beforetoggle', e => {
     if (e.newState !== 'open') return;
     if (hands.busy) return e.preventDefault();
-    hands.cancel();
+    hands.select();
     fire.stopStirring();
   });
   canvas.addEventListener('pointerdown', e => {
@@ -483,7 +489,7 @@ async function start(): Promise<void> {
   const addWood = (): void => {
     tray.hidePopover();
     panel.close();
-    add.click();
+    hands.addWood();
   };
   gear.addEventListener('click', () => openPanel());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
@@ -533,7 +539,11 @@ async function start(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toLowerCase();
-    if (thermo.on && !panel.open && !hands.busy && key.startsWith('arrow')) {
+    if (hands.key(e)) {
+      e.preventDefault();
+      return;
+    }
+    if (thermo.on && !panel.open && !hands.busy && key.startsWith('arrow') && !tray.matches(':popover-open')) {
       const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
       const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
       const step = e.shiftKey ? 0.05 : 0.01;
@@ -546,14 +556,22 @@ async function start(): Promise<void> {
     if (key === 'escape' && tray.matches(':popover-open')) return;
     if (key === 'escape' && (hands.busy || hands.armed)) hands.cancel();
     else if (key === 'r') relight();
+    else if (key === '1' || key === '2' || key === '3') {
+      hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
+    } else if (key === 'w' || key === 'f' || key === 'b' || key === 'x') {
+      const tool = key === 'w' ? 'water' : key === 'f' ? 'fuel' : key === 'b' ? 'torch' : 'sweep';
+      hands.shortcut(() => {
+        if (hands.armed === tool) hands.cancel();
+        else choose(tool, true);
+      });
+    } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
-    else if (key === '1' || key === '2' || key === '3') choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig');
-    else if (key === 'a') addWood();
     else if (key === 't') {
       hands.cancel();
       tray.hidePopover();
       thermo.toggle();
       showThermo.checked = thermo.on;
+      if (thermo.on && !panel.open) canvas.focus();
     } else if (key === 'm') {
       showMeter(!meter.shown);
       showStats.checked = meter.shown;
@@ -769,7 +787,7 @@ async function start(): Promise<void> {
     cpu?.open('draw/view');
     const encoder = device.createCommandEncoder();
     if (between) {
-      if (hands.busy) hands.sample(true);
+      if (hands.busy) hands.between();
       fire.glide(encoder, refresh.period);
     }
     renderer.update(fire.alpha, fire.reach());
@@ -825,6 +843,7 @@ async function start(): Promise<void> {
       return fire.steps;
     },
     stop(): void {
+      hands.stopSpraying();
       running = false;
     },
     set(p: Partial<Params>): void {
@@ -974,6 +993,7 @@ async function start(): Promise<void> {
     },
     /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
     async bench(seconds: number): Promise<unknown> {
+      hands.stopSpraying();
       running = false;
       timing?.flush();
       await device.queue.onSubmittedWorkDone();

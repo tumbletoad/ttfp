@@ -1,16 +1,17 @@
 import { EmberBed } from './bed';
-import { FUEL_DEPTH, VIEW_HEIGHT } from './camera';
-import { DEPTH_CELLS, DT, Grid, STEP } from './grid';
+import { BED_DEPTH, BED_TOP, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
+import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm } from './rng';
-import { type Knock, type Log, MARGIN, Scene } from './scene';
-import { Wood } from './wood';
+import { type Hit, type Knock, type Log, MARGIN, Scene, smooth } from './scene';
+import { type Tool, Wood } from './wood';
 import { Poses } from './poses';
 import { cpu } from './profile';
 import type { Passes } from './timing';
 import { Kernels, Volume } from './volume';
+export type { Tool } from './wood';
 
 const SPREAD_RATE = 0.15;
 const FIRST_REACH = 0.15;
@@ -22,14 +23,13 @@ const SPENT_FADE = 10;
 const LEAVE_FADE = 1.2;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
-const SPARK_SLOTS = 256;
+const TOOL = { water: 1, fuel: 2, torch: 3 };
 /** How far the patterns of the wood's gas slide along the bed, meters, and over how long. */
 const WANDER = 0.3;
 const WANDER_LIFE = 60;
 /** Gusts blow even in still air, at this share of a restless room's, and their strength wanders over this long, seconds. */
 const GUST_STILL = 0.4;
 const GUST_STRENGTH_LIFE = 10;
-const SPARK_FLOATS = 16 + SPARK_SLOTS * 48;
 /** The spark header's slots for bursts: x, y and a count each, from float 4. */
 const KNOCK_SLOTS = 4;
 const TAP_SPARKS = 6;
@@ -89,7 +89,7 @@ export class Fire {
   private holding = false;
   private changed = false;
   private readonly exits: number[] = [];
-  beforeStep?: () => void;
+  beforeStep?: (remaining: number) => void;
   volume: Volume;
   private readonly sparkBuffer: GPUBuffer;
   private spread: number;
@@ -97,6 +97,7 @@ export class Fire {
   steps = 0;
   private readonly clock = new Clock();
   private stroke?: { x: number; y: number; toX: number; toY: number };
+  private tip?: { tool: Tool; x: number; y: number; hit?: Hit };
   /** Bursts the wood threw since the last step. */
   private knocks: Knock[] = [];
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
@@ -115,7 +116,7 @@ export class Fire {
     this.spread = Math.min(Math.max(params.spread, 0), 1);
     const [nx, ny] = this.gridFits(w, h, rows);
     const device = k.device;
-    this.sparkBuffer = device.createBuffer({ size: 4 * SPARK_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    this.sparkBuffer = device.createBuffer({ size: 4 * PARTICLE_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
     this.wood = new Wood(this.life.patches);
     this.wood.bedHeat = (x, z) => this.bed.at(x, z);
@@ -245,6 +246,7 @@ export class Fire {
   /** A resize can land between solver steps. Light the new grid before its first draw. */
   resize(w: number, h: number, rows: number): void {
     this.stopStirring();
+    this.tip = undefined;
     if (this.fit(w, h, rows) && this.steps) {
       const encoder = this.k.device.createCommandEncoder();
       this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
@@ -254,6 +256,13 @@ export class Fire {
 
   stopStirring(): void {
     this.stroke = undefined;
+  }
+
+  /** One dab in picture metres for the next fixed step. Sample again while held. */
+  spray(tool: Tool, x: number, y: number): void {
+    // Pick before the next physics step can uncover a different piece.
+    this.tip = Math.abs(x) <= this.scene.halfWidth && y >= 0 && y <= VIEW_HEIGHT
+      ? { tool, x, y, hit: this.scene.pick(x, y, this.shown) } : undefined;
   }
 
   tap(x: number, y: number): void {
@@ -311,6 +320,22 @@ export class Fire {
     split(t / 1.0, s, si, STEP.gust1i, STEP.gust1f);
     split(t / 3.0, s, si, STEP.gust2i, STEP.gust2f);
     s[STEP.wander] = WANDER * fbm(this.wanderKey, t / WANDER_LIFE, 2);
+    const tip = this.tip;
+    this.tip = undefined;
+    su[STEP.tool] = tip ? TOOL[tip.tool] : 0;
+    if (tip) {
+      s[STEP.aim] = tip.x;
+      s[STEP.aim + 1] = tip.y;
+      const { hit } = tip;
+      if (hit) {
+        if (this.scene.logs.some(l => l.grain === hit.log.grain)) this.wood.spray(tip.tool, hit);
+      } else if (tip.tool !== 'fuel' && Math.abs(tip.x) < this.scene.bedHalf) {
+        const offset = BED_TOP - tip.y;
+        const z = Math.max(-0.1, Math.min(0.1, offset / SLANT));
+        const contact = 1 - smooth(Math.abs(offset - SLANT * z) / BED_DEPTH);
+        if (contact) this.bed.disturb(tip.x, z, (tip.tool === 'water' ? -1.6 : 2) * DT * contact);
+      }
+    }
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
     if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
@@ -335,8 +360,8 @@ export class Fire {
     const aim = Math.min(Math.max(params.spread, 0), 1);
     if (this.steps === 0) this.spread = aim;
     const steps = this.clock.take(dt, most);
-    for (let i = 1; i <= steps; i++) {
-      this.beforeStep?.();
+    for (let remaining = steps; remaining > 0; remaining--) {
+      this.beforeStep?.(remaining);
       // Keep the widest layout for cancellation while the flame reach still follows aim.
       if (this.scene.spread !== aim && (!this.holding || aim > this.scene.spread)) {
         cpu?.open('fit');

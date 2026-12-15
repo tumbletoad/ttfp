@@ -115,6 +115,30 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   soot *= 1.0 - fresh;
   th += fresh * max(700.0 - th, 0.0);
   th += 25.0 * material.z * DT * max(hot - th, 0.0);
+  // Follow the same slanted ray as the picked face. Water clears the
+  // plume through its depth. The two warm tools work near the open front.
+  if (S.tool != 0u && abs(x - S.aim.x) < 0.11) {
+    let z = WALL + uv.z * SPAN_Z;
+    let offset = vec2f(x, uv.y * VIEW_HEIGHT - SLANT * z) - S.aim;
+    let radius = select(select(0.078, 0.045, S.tool == TORCH), 0.11, S.tool == WATER);
+    let rim = 1.0 - dot(offset, offset) / (radius * radius);
+    if (rim > 0.0) {
+      let weight = rim * rim;
+      if (S.tool == WATER) {
+        th *= 1.0 - 0.86 * weight;
+        fu *= 1.0 - 0.50 * weight;
+        soot *= 1.0 - 0.68 * weight;
+      } else {
+        let fleck = noise_t(key(2u), x * 65.0 + z * 23.0, S.gust0_i, S.gust0_f);
+        let dose = weight * smoothstep(-0.09, 0.06, z) * (0.75 + 0.25 * fleck);
+        // Feed mixes with the gas and needs heat to catch. Only the brush supplies its own.
+        if (S.tool == TORCH) { th += dose * max(1140.0 - th, 0.0); }
+        let add = select(13.0, 7.0, S.tool == TORCH) * dose;
+        fu += add * DT * (1.0 - fu);
+        release += add;
+      }
+    }
+  }
   let rate = 5.9 * (1.0 - 0.58 * fu) * DT * smoothstep(530.0, 820.0, AMBIENT + th);
   let burned = fu * rate / (1.0 + rate);
   fu -= burned;

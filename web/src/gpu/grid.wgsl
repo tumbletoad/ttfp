@@ -9,11 +9,11 @@ struct Step {
   wind0: f32, wind1: f32, chimney: f32, eddy_amp: f32,
   eddy_left: f32, eddy_step: f32, eddy_ti: i32, eddy_tf: f32,
   eddy_reach: f32, release: f32, reach: f32, drift: f32,
-  flow: f32, slices: u32, sparks: f32, _pad: u32,
+  flow: f32, slices: u32, sparks: f32, tool: u32,
   patch_ti: i32, patch_tf: f32, vent_ti: i32, vent_tf: f32,
   puff_ti: i32, puff_tf: f32, gust0_i: i32, gust0_f: f32,
   gust1_i: i32, gust1_f: f32, gust2_i: i32, gust2_f: f32,
-  wander: f32, gust_amp: f32, _pad1: vec2u,
+  wander: f32, gust_amp: f32, aim: vec2f,
   keys: array<vec4u, 3>,
   stroke: vec4f,
 }
@@ -24,6 +24,9 @@ struct Step {
 
 const DT: f32 = 1.0 / 60.0;
 const AMBIENT: f32 = 300.0;
+const WATER: u32 = 1u;
+const FEED: u32 = 2u;
+const TORCH: u32 = 3u;
 
 // The same seed pairs drive the vents, eddies and gusts at both resolutions.
 fn key(n: u32) -> vec2u {
