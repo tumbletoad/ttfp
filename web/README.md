@@ -28,15 +28,19 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 ## Tend the fire
 
-Move the pointer or tap the hearth to show **Add wood** and **Settings**. Tab reaches both buttons. Sweep the mouse through a flame to bend it briefly.
+Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Settings**. Tab reaches all three. Sweep the mouse through a flame to bend it briefly.
 
-Press **A** or click **Add wood** to lay a log. You can also tap the button or focus it and press Enter. Drag from the button to place the log yourself.
+Open **Tend the fire** and choose **Log**, **Split** or **Twig**, or press **1**, **2** or **3**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it. Tap the × or press Escape to leave placement mode. Once you place or cancel, you can move the pile as usual.
 
-Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
+**Add** remembers your choice, starting with a log. Press **A**, tap **Add** or focus it and press Enter to lay that kind of wood on the pile. Drag from **Add** to place another piece yourself.
+
+Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add** becomes **Remove**. Drop it there to take it out. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
+
+Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep wood away** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
 
 While you hold a log with the mouse, scroll up or down to turn it end over end around the spot you picked. Keep scrolling past the first half turn to swing the ends in depth as well. Scroll back to retrace the turn or stop a fast spin.
 
-Use the side wheel to move it in depth, or hold Shift and scroll for finer adjustments. Right or down brings it closer. Left or up pushes it back. Setting the depth also stops sideways drags from turning the log. Other logs can block the move. This also works when dragging a new log from **Add wood**.
+Use the side wheel to move it in depth, or hold Shift and scroll for finer adjustments. Right or down brings it closer. Left or up pushes it back. Setting the depth also stops sideways drags from turning the log. Other logs can block the move. This also works when dragging a new piece from **Add**.
 
 An end can swing out of view while you turn a log in place. You can turn it back or pull it in. If you drag or release it more than halfway out of the picture, the part still in view fades away. The same happens when a log flies or falls past halfway. A log sliding on the hearth can go a little farther, until less than a third remains in view.
 
@@ -52,12 +56,13 @@ Open **Settings** with H, the sliders button or a double-click in open air. In *
 |---|---|
 | ? | Show the shortcuts |
 | H | Open Settings |
-| Escape | Close Settings or cancel a drag |
-| A | Add a log |
+| Escape | Close a menu, cancel placement or stop sweeping |
+| 1, 2, 3 | Choose a log, split or twig to place |
+| A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | M | Toggle the meter |
 | T | Toggle the thermometer |
-| Tab | Reach **Add wood** and **Settings** |
+| Tab | Reach **Tend the fire**, **Add** and **Settings** |
 
 The keys also act while Settings is open. With the thermometer open and the fire in focus, Enter or Space pins the crosshair.
 

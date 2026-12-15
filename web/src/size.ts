@@ -2,12 +2,12 @@ export const UI_SIZES = [67, 100, 125, 150] as const;
 export type UiSize = (typeof UI_SIZES)[number];
 
 // Keep 44 px hit targets even in a short or zoomed window. The meter's
-// figures use 300 px of its canvas, the two buttons and their gap use 160.
+// figures use 300 px of its canvas, the three buttons and their gaps use 208.
 export function fit(w: number, h: number, size: UiSize) {
   const k = size === 67 ? 2 / 3 : size / 100;
-  const button = Math.min(2 * k, Math.max(1, Math.min((w - 28) / 160, h / 220)));
+  const button = Math.min(2 * k, Math.max(1, Math.min((w - 28) / 208, h / 220)));
   const panel = Math.min(1.5 * k, Math.max(1, Math.min((w - 24) / 340, (h - 20) / 280)));
   const meter = Math.min(1.5 * k, Math.max(1, w / 340));
-  const beside = 300 * meter + 20 + 160 * button <= w;
+  const beside = 300 * meter + 20 + 208 * button <= w;
   return { button, panel, meter, meterTop: beside ? 0 : 16 + 44 * button };
 }
