@@ -1,8 +1,9 @@
 import { SLANT, VIEW_HEIGHT } from './camera';
 import type { Fire } from './fire';
 import { axes } from './poses';
-import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from './scene';
+import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, type WoodKind } from './scene';
 
+export type Action = WoodKind | 'sweep';
 type Point = { x: number; y: number };
 type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
@@ -101,6 +102,26 @@ function middle(log: Log): Hit {
   return { log, u: 0.5, point: [(log.a[0] + log.b[0]) / 2, (log.a[1] + log.b[1]) / 2, (log.a[2] + log.b[2]) / 2] };
 }
 
+// A twig can be thinner than a fingertip. Prefer the inner ring and
+// leave gaps alone if the finger covers more than one piece.
+function pickWood({ scene, shown }: Fire, at: Point, reach: number) {
+  const direct = scene.pick(at.x, at.y, shown);
+  if (direct || !reach || !scene.logs.some(l => l.kind === 'twig')) return direct;
+  let twig: Hit | undefined;
+  for (const r of [reach / 2, reach]) {
+    for (let i = 0; i < 8; i++) {
+      const angle = i * Math.PI / 4;
+      const x = at.x + r * Math.cos(angle), y = at.y + r * Math.sin(angle);
+      if (Math.abs(x) > scene.halfWidth || y < 0 || y > VIEW_HEIGHT) continue;
+      const hit = scene.pick(x, y, shown);
+      if (!hit) continue;
+      if (hit.log.kind !== 'twig' || (twig && twig.log.grain !== hit.log.grain)) return;
+      twig ??= hit;
+    }
+  }
+  return twig;
+}
+
 interface Hand {
   down: PointerEvent;
   last: PointerEvent;
@@ -108,6 +129,7 @@ interface Hand {
   before: Scene;
   hit: Hit;
   fresh: boolean;
+  fromAdd: boolean;
   caught: boolean;
   dragged: boolean;
   trail: Sample[];
@@ -120,8 +142,12 @@ function moved(down: PointerEvent, e: PointerEvent) {
   return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : MOUSE_DRAG);
 }
 
-export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean) {
+export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean,
+  changed?: (action: Action | undefined, kind: WoodKind, full?: boolean) => void) {
   let hand: Hand | undefined;
+  let sweep: PointerEvent | undefined;
+  let kind: WoodKind = 'log';
+  let armed: Action | undefined;
   let latest: PointerEvent | undefined;
   let touchedWood = false;
   const sampled = (e: PointerEvent): Sample => ({ ...picture(e), t: e.timeStamp / 1000 });
@@ -143,44 +169,107 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     return false;
   };
   const label = add.querySelector('span')!;
+  function select(action?: Action) {
+    if (hand || armed === action) return;
+    armed = action;
+    if (action && action !== 'sweep') kind = action;
+    label.textContent = 'Add ' + kind;
+    document.body.classList.toggle('aiming', !!action);
+    changed?.(action, kind);
+  }
+  const capture = (el: HTMLElement, id: number) => {
+    // A quick release can retire the pointer before capture. The window still gets its events.
+    try { el.setPointerCapture(id); }
+    catch (error) { if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error; }
+  };
+  // Sample the stroke even when the browser sends only its endpoints. Pick
+  // against one pile so a single crossing doesn't drill through every layer.
+  function erase(e: PointerEvent) {
+    const { scene, shown } = fire();
+    const grains = new Set<number>();
+    let a = picture(sweep ?? e);
+    const along = (event: PointerEvent) => {
+      const b = picture(event);
+      const n = Math.min(256, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.01)));
+      for (let i = 1; i <= n; i++) {
+        const hit = scene.pick(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n, shown);
+        if (hit) grains.add(hit.log.grain);
+      }
+      a = b;
+    };
+    if (sweep) {
+      for (const point of e.getCoalescedEvents?.() ?? []) along(point);
+    }
+    along(e);
+    let next = scene;
+    for (const grain of grains) next = next.remove(grain, 'hand');
+    if (next !== scene) fire().tend(next);
+    return next !== scene;
+  }
   const begin = (e: PointerEvent) => {
     // Once the last notch had its held step, a new press needn't wait for the next frame.
     if (hand?.last.type === 'pointerup' && !hand.trim?.pending) sample();
-    if (hand || !e.isPrimary || e.button !== 0) return;
-    const fresh = e.currentTarget === add;
+    if (hand || sweep || !e.isPrimary) return;
+    const fromAdd = e.currentTarget === add;
+    const wheel = !fromAdd && e.button === 1 && e.buttons === 4;
+    if (!wheel && e.button !== 0) return;
+    if (wheel && armed && armed !== 'sweep') return;
     touchedWood = false;
-    if (!enabled() && !fresh) return;
+    if (!enabled() && !fromAdd) return;
+    if (wheel || (!fromAdd && armed === 'sweep')) {
+      if (!erase(e) && wheel) return;
+      sweep = e;
+      latest = undefined;
+      touchedWood = true;
+      select();
+      document.body.classList.add('sweeping');
+      capture(canvas, e.pointerId);
+      return;
+    }
+    const fresh = fromAdd || !!armed;
+    select();
     const before = fire().scene;
     const at = picture(e);
-    const log = fresh ? before.fresh() : undefined;
-    const hit = fresh ? log && middle(log) : before.pick(at.x, at.y, fire().shown);
+    const log = fresh ? before.fresh('hand', kind) : undefined;
+    if (fresh && !log) return changed?.(undefined, kind, true);
+    const reach = e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0;
+    const hit = fresh ? log && middle(log) : pickWood(fire(), at, reach);
     if (!hit) return;
     touchedWood = true;
     latest = undefined;
     const shown = inFrame(hit.log, before.halfWidth);
     const caught = !fresh && !before.landing(hit.log.grain) && !before.touching(hit.log.grain);
-    hand = { down: e, last: e, basis: new Float64Array(9), before, hit, fresh, caught, dragged: false,
+    const placing = fresh && !fromAdd;
+    hand = { down: e, last: e, basis: new Float64Array(9), before, hit, fresh, fromAdd, caught, dragged: placing,
       trail: [sampled(e)], shown, visible: shown };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
-    fire().tend(caught ? before.hold(hit.log, hit.u) : before.fit(before.width, before.height), true);
-    // A quick release can retire the pointer before capture. The window still gets its events.
-    try { (fresh ? add : canvas).setPointerCapture(e.pointerId); }
-    catch (error) { if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error; }
+    if (placing) {
+      latest = e;
+      sample(true);
+    } else fire().tend(caught ? before.hold(hit.log, hit.u) : before.fit(before.width, before.height), true);
+    if (hand) capture(fromAdd ? add : canvas, e.pointerId);
   };
 
   const end = () => {
     if (!hand) return;
-    const { down, fresh } = hand;
+    const { down, fromAdd } = hand;
     hand = latest = undefined;
-    const el = fresh ? add : canvas;
+    const el = fromAdd ? add : canvas;
     if (el.hasPointerCapture(down.pointerId)) el.releasePointerCapture(down.pointerId);
     // Escape gives the pointer's Add button keyboard focus styling until it loses focus.
-    if (fresh) add.blur();
+    if (fromAdd) add.blur();
     document.body.classList.remove('carrying');
     add.classList.remove('target');
-    label.textContent = 'Add wood';
+    label.textContent = 'Add ' + kind;
   };
   function cancel() {
+    if (sweep) {
+      const { pointerId } = sweep;
+      sweep = undefined;
+      if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
+      document.body.classList.remove('sweeping');
+    }
+    if (armed) select();
     if (!hand) return;
     fire().tend(hand.before.resume(fire().scene, hand.hit.log.grain), false);
     end();
@@ -194,7 +283,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hand) {
       if (!e) return;
       const { x, y } = picture(e);
-      canvas.classList.toggle('pick', enabled() && !!fire().scene.pick(x, y, fire().shown));
+      canvas.classList.toggle('pick', !armed && enabled() && !!fire().scene.pick(x, y, fire().shown));
       return;
     }
     const { down, fresh, hit } = hand;
@@ -202,7 +291,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (e && !fresh && !current) return cancel();
     const dragged = hand.dragged || !!hand.trim;
     const up = e?.type === 'pointerup';
-    if (up && dragged && !hand.trim && !moved(down, e)) return cancel();
+    if (up && dragged && (!fresh || hand.fromAdd) && !hand.trim && !moved(down, e)) return cancel();
     if (dragged && !document.body.classList.contains('carrying')) {
       document.body.classList.add('carrying');
       label.textContent = fresh ? 'Cancel' : 'Remove';
@@ -235,6 +324,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (tilt) tilt.room = Math.max(tilt.room, room);
       const turning = tilt && !up && room >= 0 && tilt.room - room < 0.5 * Math.min(log.ra, log.rb);
       if (!turning && !add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
+        if (fresh && !hand.fromAdd) return cancel();
         fire().depart(scene.place(log)!, log.grain);
         return end();
       }
@@ -339,22 +429,29 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     latest = hand.last;
   }, { passive: false });
-  // A wheel press takes the piece straight out, as carrying it to Remove does.
-  // Mousedown, because its default starts autoscroll and a chord still reaches it.
+  // Prevent autoscroll only for a wheel press that started on wood.
   canvas.addEventListener('mousedown', e => {
-    if (hand || e.button !== 1 || e.buttons !== 4 || !enabled()) return;
-    const scene = fire().scene, { x, y } = picture(e);
-    const hit = scene.pick(x, y, fire().shown);
-    if (!hit) return;
-    e.preventDefault();
-    fire().tend(scene.remove(hit.log.grain, 'hand'));
+    if (sweep?.button === 1 && e.button === 1) e.preventDefault();
   });
   add.addEventListener('click', e => {
-    if (e.detail || hand) return;
-    const scene = fire().scene, log = scene.fresh();
-    if (log) fire().tend(scene.add(log) ?? scene);
+    if (e.detail || hand || sweep) return;
+    select();
+    const scene = fire().scene, log = scene.fresh('hand', kind);
+    const next = log && scene.add(log);
+    if (next) fire().tend(next);
+    else changed?.(undefined, kind, true);
   });
   function track(e: PointerEvent) {
+    if (sweep) {
+      if (e.pointerId !== sweep.pointerId) return;
+      if (e.type === 'pointermove' && e.buttons !== sweep.buttons) return cancel();
+      if (moved(sweep, e)) {
+        erase(e);
+        sweep = e;
+      }
+      if (e.type === 'pointerup') cancel();
+      return;
+    }
     if (hand) {
       if (hand.down.pointerId !== e.pointerId || hand.last.type === 'pointerup') return;
       if (e.type === 'pointermove' && e.pointerType === 'mouse' && e.buttons === 0) return cancel();
@@ -373,10 +470,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   window.addEventListener('pointermove', track);
   window.addEventListener('pointerup', track);
   for (const event of ['pointercancel', 'lostpointercapture'] as const) {
-    window.addEventListener(event, e => { if (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup') cancel(); });
+    window.addEventListener(event, e => {
+      if (sweep?.pointerId === e.pointerId || (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup')) cancel();
+    });
   }
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', cancel);
-  return { sample, cancel, picture, get busy() { return !!hand; }, get touchedWood() { return touchedWood; } };
+  return { sample, cancel, picture, select, get busy() { return !!hand || !!sweep; },
+    get armed() { return armed; }, get touchedWood() { return touchedWood; } };
 }

@@ -18,32 +18,81 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
   --gold: #ffc386;
   --dim: #c6ab92;
   --line: #f8b77c28;
+  --tray-top: calc(var(--top) + 44px * var(--button-scale, 1) + 7px);
 }
 body { font: 14px/1.4 system-ui, sans-serif; color: var(--cream); -webkit-tap-highlight-color: #ffba7033; }
 canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
 #meter { position: fixed; left: env(safe-area-inset-left); top: env(safe-area-inset-top); pointer-events: none; }
-body:not(.controls, .carrying) canvas { cursor: none; }
+body:not(.controls, .carrying, .aiming, .sweeping) canvas { cursor: none; }
 canvas.pick { cursor: grab; }
+body:is(.aiming, .sweeping) canvas { cursor: crosshair; }
 body.carrying canvas, .carrying #add { cursor: grabbing; }
 button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; width: 20px; height: 20px; flex: none; }
 button, .row, .choices label { display: flex; justify-content: center; align-items: center; gap: 9px; min-height: 44px; border-radius: 6px; cursor: pointer; touch-action: manipulation; user-select: none; }
 :focus-visible, .choices label:has(:focus-visible) { outline: 2px solid #ffd69d; outline-offset: 2px; }
 
-#add, #gear {
+#add, #gear, #rack {
   position: fixed; top: var(--top); color: #f1deca; background: #19130eb0;
   box-shadow: inset 0 0 0 1px #ffcb921f; border-radius: 9px;
   opacity: 0; pointer-events: none; transition: opacity .65s;
   transform: scale(var(--button-scale, 1)); transform-origin: 100% 0;
 }
 #gear { right: var(--right); width: 44px; }
+#rack { right: calc(var(--right) + 164px * var(--button-scale, 1)); width: 44px; }
+#rack svg { width: 26px; height: 24px; }
+body > button:focus-visible { outline-width: 1px; }
+#add:is([data-kind=split], [data-kind=twig]) .log,
+#add:not([data-kind=split]) .split, #add:not([data-kind=twig]) .twig { display: none; }
 #add { right: calc(var(--right) + 48px * var(--button-scale, 1)); width: 112px; font-size: 13px; font-weight: 500; touch-action: none; }
 #add svg { width: 25px; }
-.controls #gear, .controls #add, body:has(#gear:focus-visible, #add:focus-visible) > button, .carrying #add { opacity: 1; pointer-events: auto; transition-duration: .15s; }
-#add:hover, #gear:hover, .carrying #add { background: #291a11ed; color: #ffe4c0; }
-.carrying #gear, body:has(dialog[open]) #add, body:has(dialog[open]) #gear { opacity: 0; pointer-events: none; }
+body:is(.controls, .aiming, :has(> button:focus-visible, #tray:popover-open)) > :is(#gear, #add, #rack),
+.carrying #add { opacity: 1; pointer-events: auto; transition-duration: .15s; }
+#add:hover, #gear:hover, #rack:hover, .carrying #add, body:has(#tray:popover-open) #rack { background: #291a11ed; color: #ffe4c0; }
+body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.sweeping, :has(dialog[open])) #add { visibility: hidden; }
 .carrying #add .plus { display: none; }
 #add.target { background: #78351b; box-shadow: inset 0 0 0 1px var(--gold); color: #fff3d6; }
+@media (max-width: 235px) {
+  #add { width: 76px; }
+  #add svg { display: none; }
+  #rack { right: calc(var(--right) + 128px); }
+}
+@media (max-width: 195px) {
+  #add { width: 44px; }
+  #add svg { display: block; }
+  #add span { position: absolute; clip-path: inset(50%); }
+  #rack { right: calc(var(--right) + 96px); }
+}
+#tray, #intent, #tend-said:not(.said) {
+  position: fixed; inset: var(--tray-top) var(--right) auto auto; margin: 0;
+  border: 1px solid #a36940; border-radius: 12px; box-shadow: 0 8px 24px #0009;
+  background: linear-gradient(160deg, #2d2119, #191613 65%); color: var(--cream);
+  transform: scale(var(--panel-scale, 1)); transform-origin: 100% 0;
+  font-size: 13px; z-index: 2;
+}
+#intent { padding-inline: 14px; color: var(--gold); }
+#tend-said:not(.said) { padding: 12px; pointer-events: none; }
+#meter:not([hidden]) ~ :is(#intent, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
+#intent svg { width: 15px; }
+#tray {
+  box-sizing: border-box; padding: 10px; scrollbar-width: thin; overscroll-behavior: contain;
+  width: min(max(250px, 208px * var(--button-scale, 1) / var(--panel-scale, 1)), (100vw - var(--left) - var(--right)) / var(--panel-scale, 1));
+  max-height: calc((100dvh - var(--tray-top) - var(--bottom)) / var(--panel-scale, 1));
+}
+#tray h3 { margin: 1px 0 10px 4px; font: 500 18px/1.1 Georgia, serif; color: var(--cream); }
+#tray .choices { flex-wrap: wrap; }
+#tray .choices button { position: relative; flex: 1 1 52px; flex-direction: column; min-height: 66px; gap: 3px; }
+#tray .choices button:focus-visible { outline-offset: 0; }
+#tray .choices svg { width: 34px; height: 25px; color: var(--gold); }
+#tray kbd { padding: 2px; min-width: 11px; font-size: 10px; }
+#tray .choices kbd { position: absolute; top: 3px; right: 3px; }
+@media (max-width: 270px), (max-height: 315px) { #tray .choices kbd { display: none; } }
+#tray .choices [aria-pressed=true] { color: #ffdfb6; background: radial-gradient(ellipse at 50% 120%, #763c17, #321f14 85%); box-shadow: inset 0 0 0 1px #df924999; }
+#tools:not(:empty) { margin-top: 9px; }
+#tools:empty { display: none; }
+#sweep { gap: 7px; width: 100%; margin-top: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+#tray p { margin: 8px 3px 1px; color: var(--dim); font-size: 12px; }
+@media (max-height: 310px) { #tray h3, #tray p { display: none; } }
 
 #panel {
   position: fixed; inset: var(--top) var(--right) auto auto; margin: 0; padding: 0; border: 0; border-radius: 12px;
@@ -143,17 +192,18 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .choices label { flex-basis: 50px; }
   h2 { font-size: 18px; }
 }
-@media (prefers-reduced-motion: reduce) { #panel, #add, #gear { transition: none; } }
+@media (prefers-reduced-motion: reduce) { #panel, #add, #gear, #rack { transition: none; } }
 @media (forced-colors: active) {
   #panel form, #panel form > section { background: Canvas; }
   #panel svg { stroke: CanvasText; }
   #shortcuts { mask: none; }
   [role=tab][aria-selected=true]::after { display: none; }
   .choices label:has(:checked), [role=tab][aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
+  #tray [aria-pressed=true] { border: 2px solid Highlight; }
   .row input { appearance: auto; width: 20px; height: 20px; }
   .row input::before { display: none; }
 }
-canvas:first-child[hidden] ~ :is(button, #meter, #thermo) { display: none; }
+canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #tray) { display: none; }
 #thermo { pointer-events: none; }
 #thermo i {
   position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
@@ -190,15 +240,41 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 <body>
 <canvas tabindex="-1" aria-label="Fireplace"></canvas>
 <canvas id="meter" hidden></canvas>
-<button id="add" type="button" aria-keyshortcuts="A" aria-description="Add a log or drag it into place">
+<button id="rack" type="button" aria-label="Tend the fire" title="Tend the fire" popovertarget="tray">
+<svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="6" cy="16" r="4"/><circle cx="14" cy="16" r="4"/><circle cx="10" cy="9" r="4"/><path d="m3 13 4-6m1-1 6-3q4-1 6 3M17 19l3-2m0-7 3 3 3-3"/></svg>
+</button>
+<div id="tray" popover role="group" aria-labelledby="tray-heading">
+<h3 id="tray-heading">Tend the fire</h3>
+<div class="choices" role="group" aria-label="Wood to add">
+<button type="button" data-piece="log" aria-pressed="true" aria-keyshortcuts="1">
+<svg viewBox="0 0 36 26" aria-hidden="true"><ellipse cx="9" cy="17" rx="6" ry="7"/><path d="M6 11 22 4q6-2 8 5 1 5-3 7l-15 7M8 15q3 0 2 4m6-7 7-3m-5 8 3-1"/></svg>
+Log<kbd aria-hidden="true">1</kbd></button>
+<button type="button" data-piece="split" aria-pressed="false" aria-keyshortcuts="2">
+<svg viewBox="0 0 36 26" aria-hidden="true"><path d="M3 16 19 9l4-5 7 11-16 8Q5 25 3 16Zm0 0 5-6 6 13M8 10l15-6m-9 10 8-3m-5 7 6-3"/></svg>
+Split<kbd aria-hidden="true">2</kbd></button>
+<button type="button" data-piece="twig" aria-pressed="false" aria-keyshortcuts="3">
+<svg viewBox="0 0 36 26" aria-hidden="true"><path d="m4 20 12-6 6-5 9-4m-26 18 13-7 6-5 7-4M15 14l-2-7m4 6 1-4m3 5h7"/></svg>
+Twig<kbd aria-hidden="true">3</kbd></button>
+</div>
+<p>Hold on the hearth to place wood.</p>
+<div id="tools" class="choices" role="group" aria-label="Tools"></div>
+<button id="sweep" type="button" aria-description="Drag across wood to remove it">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 9 6-7M3 18q5-1 7-8l3-2 4 4-1 3-3 6q-6 1-10-3Zm7-8 6 5m-8 5 3-3"/></svg>
+Sweep wood away</button>
+</div>
+<button id="add" type="button" aria-keyshortcuts="A" aria-description="Add the selected piece or drag it into place">
 <svg viewBox="0 0 28 22" aria-hidden="true">
-<ellipse cx="6.5" cy="14" rx="4.7" ry="5.6"/><path d="M4.6 9 15 4.7M8.5 19.1 20 14.5Q22 13.6 22 11M6 12q2 0 1.4 3.6M11 10l5-2"/>
+<g class="log"><ellipse cx="6.5" cy="14" rx="4.7" ry="5.6"/><path d="M4.6 9 15 4.7M8.5 19.1 20 14.5Q22 13.6 22 11M6 12q2 0 1.4 3.6M11 10l5-2"/></g>
+<path class="split" d="m2 12 5-4 9-4m-9 4 5 10 10-5M2 12l1 7 9-1M7 11l9-4m-7 7 9-4"/>
+<path class="twig" d="m2 18 10-6 7-2 3 2-9 3-10 6zM10 13l-2-7m1 4L5 9m11 5 2 4"/>
 <path d="M19 5h8"/><path class="plus" d="M23 1v8"/>
-</svg><span>Add wood</span>
+</svg><span>Add log</span>
 </button>
 <button id="gear" type="button" aria-label="Settings" aria-keyshortcuts="H" aria-haspopup="dialog">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
 </button>
+<button id="intent" type="button" hidden><span></span><span class="said"> — cancel</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
+<p id="tend-said" class="said" role="status"></p>
 <div id="thermo" hidden>
 <i></i>
 <section id="thermo-read" aria-label="Thermometer">
@@ -232,7 +308,7 @@ Add wood automatically<input type="checkbox" name="feed" checked></label>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>
 Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
 <div class="actions">
-<button type="button" id="lay" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg>Add wood<kbd aria-hidden="true">A</kbd></button>
+<button type="button" id="lay" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg><span>Add log</span><kbd aria-hidden="true">A</kbd></button>
 <button id="relight" type="button" aria-keyshortcuts="R">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire<kbd aria-hidden="true">R</kbd>
@@ -266,8 +342,10 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <section id="shortcuts" role="tabpanel" aria-labelledby="keys" tabindex="0" hidden>
 <h3>Tend the fire</h3>
 <dl>
-<dt>Add wood</dt><dd><kbd>A</kbd></dd>
-<dt>Place a new log</dt><dd>Drag from Add wood</dd>
+<dt>Log, split, twig</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or Tend the fire</dd>
+<dt>Place a piece</dt><dd>Choose, then press and hold on the hearth</dd>
+<dt>Add selected wood</dt><dd><kbd>A</kbd> or tap Add</dd>
+<dt>Place another</dt><dd>Drag from Add</dd>
 <dt>Nudge or move</dt><dd>Tap or drag a log</dd>
 <dt>Throw a log</dt><dd>Let go while moving</dd>
 <dt>Turn a held log</dt><dd>Scroll up or down</dd>
@@ -275,7 +353,8 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <dt>Closer or farther</dt><dd>Scroll sideways</dd>
 <dt>Fine depth control</dt><dd><kbd>Shift</kbd> + scroll</dd>
 <dt>Remove a log</dt><dd>Middle-click or drag out</dd>
-<dt>Stir the air</dt><dd>Sweep the pointer</dd>
+<dt>Clear an area</dt><dd>Middle-drag on wood or choose Sweep and drag</dd>
+<dt>Stir the air</dt><dd>Move the pointer through the flames</dd>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
 </dl>
 <h3>Thermometer</h3>

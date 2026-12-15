@@ -11,7 +11,7 @@ import { Meter } from './meter';
 import { Cap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
 import { cpu } from './profile';
-import { tending } from './tend';
+import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { PACKED_HDR, Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
@@ -299,7 +299,31 @@ async function start(): Promise<void> {
   const add = document.querySelector<HTMLButtonElement>('#add')!;
   const feed = panel.querySelector<HTMLInputElement>('[name=feed]')!;
   feed.checked = true;
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on);
+  const tray = document.querySelector<HTMLElement>('#tray')!;
+  const intent = document.querySelector<HTMLButtonElement>('#intent')!;
+  const said = document.querySelector('#tend-said')!;
+  const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
+  let notice: number | undefined;
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on, (action, kind, full) => {
+    clearTimeout(notice);
+    said.classList.toggle('said', !full);
+    if (full) {
+      said.textContent = 'Hearth full. Remove a piece first.';
+      notice = window.setTimeout(() => {
+        said.textContent = '';
+        said.classList.add('said');
+      }, 2400);
+      return;
+    }
+    add.dataset.kind = kind;
+    pieces.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.piece === kind)));
+    panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
+    intent.hidden = !action;
+    const cue = action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
+    intent.querySelector('span')!.textContent = cue;
+    said.textContent = action === 'sweep' ? 'Drag to remove wood. Release to stop.' :
+      action ? cue + ' on the hearth. Escape to cancel.' : '';
+  });
   const light = (): void => {
     hands.cancel();
     cpu?.open('light');
@@ -364,6 +388,34 @@ async function start(): Promise<void> {
     restsAt = Math.max(restsAt, performance.now() + ms);
     idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
   };
+  const choose = (action: Action) => {
+    if (hands.busy) return;
+    panel.close();
+    tray.hidePopover();
+    if (thermo.on) thermo.toggle(false);
+    hands.select(action);
+    canvas.focus();
+    wake(TAP_REST);
+  };
+  pieces.forEach(b => b.addEventListener('click', () => choose(b.dataset.piece as Action)));
+  tray.querySelector('#sweep')!.addEventListener('click', () => choose('sweep'));
+  tray.addEventListener('beforetoggle', e => {
+    if (e.newState !== 'open') return;
+    if (hands.busy) return e.preventDefault();
+    hands.cancel();
+    fire.stopStirring();
+  });
+  canvas.addEventListener('pointerdown', e => {
+    // The press dismissing the tray must not grab the wood behind it.
+    if (!tray.matches(':popover-open')) return;
+    tray.hidePopover();
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  intent.addEventListener('click', () => {
+    hands.cancel();
+    canvas.focus();
+  });
   const selectTab = (index: number): void => {
     tabs.forEach((tab, i) => {
       tab.setAttribute('aria-selected', String(i === index));
@@ -385,6 +437,8 @@ async function start(): Promise<void> {
   });
   const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
+    hands.cancel();
+    tray.hidePopover();
     // Opening the panel must leave a seeded or URL draft exactly as it was.
     const choice = drafts[params.draft < 0.3 ? 0 : params.draft < 0.7 ? 1 : 2];
     if (!panel.open) {
@@ -402,6 +456,7 @@ async function start(): Promise<void> {
     pages[shortcuts ? 2 : 0].scrollTop = 0;
   };
   const relight = (): void => {
+    tray.hidePopover();
     panel.close();
     seed = randomSeed();
     seedNumber = null;
@@ -410,6 +465,7 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
   const addWood = (): void => {
+    tray.hidePopover();
     panel.close();
     add.click();
   };
@@ -469,11 +525,15 @@ async function start(): Promise<void> {
       return;
     }
     if (e.repeat) return;
-    if (key === 'escape' && hands.busy) hands.cancel();
+    if (key === 'escape' && tray.matches(':popover-open')) return;
+    if (key === 'escape' && (hands.busy || hands.armed)) hands.cancel();
     else if (key === 'r') relight();
     else if (hands.busy) return;
+    else if (key === '1' || key === '2' || key === '3') choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig');
     else if (key === 'a') addWood();
     else if (key === 't') {
+      hands.cancel();
+      tray.hidePopover();
       thermo.toggle();
       showThermo.checked = thermo.on;
     } else if (key === 'm') {
@@ -532,7 +592,7 @@ async function start(): Promise<void> {
   });
   window.addEventListener('pointermove', (e) => {
     if (e.pointerType !== 'touch') wake(MOUSE_REST);
-    if (thermo.on || hands.busy || e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
+    if (thermo.on || hands.busy || hands.armed || e.buttons || tray.matches(':popover-open') || e.pointerType !== 'mouse' || e.target !== canvas ||
         canvas.hasPointerCapture(e.pointerId) || panel.open || document.hidden) return stopStirring();
     const { x, y } = hands.picture(e);
     fire.stir(x, y);
