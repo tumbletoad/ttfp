@@ -600,6 +600,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   let dust = coal_fbm(seed + 2u, uv / 0.00185, 2);
   var normal = face;
   var depth = 0.0;
+  var aperture = 1.0;
   var tone: f32;
   var weathering: f32;
   var vent = 0.0;
@@ -658,6 +659,8 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     // The lip of each scale screens a different stretch of the rift.
     vent = open - c.id;
     depth = max(crack * smoothstep(-0.52, 0.38, warp), broken * (1.0 - ridge) * open * 0.78);
+    // Cross-grain checks stay dark under raised bark. The long rifts expose the core.
+    aperture = 1.0 - 0.6 * saturate(h.w);
     tone = (0.41 + 0.67 * h.x) * (1.0 + 0.33 * h.z) * mix(1.0, (0.52 + 0.56 * ridge) * (0.55 + 0.94 * c.id), broken);
     let fibres = coal_noise(seed + 13u, vec2f(along, uv.y + 0.0024 * warp + 0.0004 * curl) / vec2f(0.055, 0.0016));
     let bark = (0.205 + 0.1 * curl + 0.084 * fibres + 0.079 * dust) * (0.36 + 0.67 * h.w);
@@ -681,7 +684,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   // across this field in decode(), without painting the surface again.
   let threshold = clamp(0.35 + 0.14 * crown - 0.42 * weathering - 0.19 * rim - 0.13 * depth + 0.05 * dust, 0.07, 0.84);
   let albedo = vec3f(raw * shadow * (1.0 - 0.37 * below), crust * shadow * (1.0 - 0.58 * crumb), threshold);
-  let core = max(depth, rim * smoothstep(0.0, 0.8, weathering + 0.45 * dust) * 0.7);
+  let core = max(depth * aperture, rim * smoothstep(0.0, 0.8, weathering + 0.45 * dust) * 0.7);
   let torn = end && (l.kind & select(BROKEN_A, BROKEN_B, q.x > 0.5 * f.len)) != 0u;
   let glow = (core * core + 0.026 * below * hot + select(0.0, 0.22 * rim, torn)) * (1.0 - 0.66 * crumb);
   // Low wood reads the hotter bed through the same marker as a coal.
