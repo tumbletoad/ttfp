@@ -15,13 +15,13 @@ export interface Params {
 /** The fire a visit starts from. In a browser window the bed looks best a little short of the full width. */
 export const defaults = (): Params => ({ spread: 0.9, draft: 0.3, chimney: 0.8, sparks: 0.4 });
 
-// Reference gas flow per metre of burning wood. The opening ramps up along this
-// curve as the vents catch. The wood supplies only what it can release locally.
+// The opening fire ramps up to this reference burn as the vents catch.
+// Each piece releases only the gas its heat and remaining fuel allow.
 export const STEADY = 0.6;
 const GAS_AT_0 = 1;
 const GAS_AT_50 = 50;
 const GAS_AT_100 = 500;
-/** e^(50 k), and A, from the three anchors. */
+// Two equal steps up the exponential curve pass through all three gas flows.
 const HALF_RISE = (GAS_AT_100 - GAS_AT_0) / (GAS_AT_50 - GAS_AT_0) - 1;
 const GAS_SCALE = (GAS_AT_50 - GAS_AT_0) / (HALF_RISE - 1);
 export const VENTS = 0.01;

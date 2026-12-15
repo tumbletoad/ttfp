@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { terminalApp, webApp } from '../lib/app.mjs';
 import { freshEstimate } from '../lib/match.mjs';
 import { cadence, inSpan, spread } from '../lib/stats.mjs';
-import { countersOf, fillsDisplay, groups, measure, niceProblem, screenOf, throttledOf } from '../run.mjs';
+import { countersOf, fillsDisplay, groups, measure, niceProblem, options, screenOf, throttledOf } from '../run.mjs';
 import { exitBy } from '../lib/exit.mjs';
 import { folderPlan } from '../matrix.mjs';
 import { configFile, lowDisk } from '../lib/config.mjs';
@@ -303,6 +303,17 @@ function pageRecord({ start = STATE, end = start, events = [], frames, gpuMs = 2
 const FIRE = { seed: 1, key: [1, 2], params: { intensity: 0.6, spread: 0.5, draft: 0.4, chimney: 0.3, sparks: 0.7 }, substeps: 2, age: 0 };
 // `hz` is the display's refresh rate as the adapter measured it.
 const ASKED = { viewport: [1280, 720], solver: '2d', hz: 75, quality: 'high', fps: '60', seed: '1', intensity: 60 };
+
+test('web3d can burn by wood alone while older fires still check their pinned intensity', () => {
+  const request = (version, ...args) => options(['--version', version, '--size', 'low', ...args]).intensity;
+  const { intensity, ...params } = FIRE.params;
+  const record = pageRecord({ start: { ...STATE, solver: '3d' }, fire: { ...FIRE, params } });
+  const checkFire = (value) => webApp(record, 0, { ...ASKED, solver: '3d', intensity: value }).problems;
+  assert.deepEqual(checkFire(request('web3d')), []);
+  assert.match(checkFire(request('web3d', '--intensity', '60')).join(), /intensity/);
+  assert.equal(request('web2d'), 60);
+  assert.equal(request('terminal'), 60);
+});
 
 test('the web record counts drawn frames and judges them against the cap', () => {
   // Frames 50 to 52 missing: one gap of 5 vsyncs, late; 3 taken out, and over the snapped

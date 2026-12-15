@@ -46,7 +46,7 @@ const HELP = `node bench/run.mjs --version terminal|web2d|web3d --size low|commo
   --quality Q       web: auto, high, medium, low (default auto)
   --glyphs G        terminal: sextant or half (default sextant)
   --seed N          the fire's seed (default 1)
-  --intensity P     intensity in percent (default 60)
+  --intensity P     intensity in percent (terminal and web2d default to 60, older web3d builds only)
   --warmup S        seconds before the measured span (default 10)
   --seconds S       the measured span (default 20)
   --screen on|off   observe the screen (default on); cost numbers are best taken with it off
@@ -64,7 +64,7 @@ export function options(argv) {
     options: {
       version: { type: 'string' }, size: { type: 'string' }, checkout: { type: 'string' },
       fps: { type: 'string' }, quality: { type: 'string' }, glyphs: { type: 'string', default: 'sextant' },
-      seed: { type: 'string', default: '1' }, intensity: { type: 'string', default: '60' },
+      seed: { type: 'string', default: '1' }, intensity: { type: 'string' },
       warmup: { type: 'string', default: '10' }, seconds: { type: 'string', default: '20' },
       screen: { type: 'string', default: 'on' }, 'idle-power': { type: 'string' },
       shot: { type: 'string' }, out: { type: 'string' }, keep: { type: 'boolean' }, help: { type: 'boolean' },
@@ -82,7 +82,7 @@ export function options(argv) {
     quality: terminal ? null : values.quality ?? 'auto',
     glyphs: terminal ? values.glyphs : null,
     seed: values.seed,
-    intensity: Number(values.intensity),
+    intensity: values.intensity === undefined && values.version === 'web3d' ? undefined : Number(values.intensity ?? 60),
     warmupS: Number(values.warmup),
     measuredS: Number(values.seconds),
     screen: values.screen !== 'off',
@@ -239,7 +239,8 @@ async function runWeb(o, config, os, { page: pageFile }, dir, display) {
     const asked = SIZES[o.size].web ?? [display.widthPx, display.heightPx];
     await sizeWindow(chrome, fillsDisplay(SIZES[o.size].web, display) ? null : asked);
     // `timing` gives GPU time per frame at every quality; Auto times the GPU anyway.
-    const params = new URLSearchParams({ seed: o.seed, intensity: String(o.intensity), fps: o.fps, quality: o.quality, timing: '' });
+    const params = new URLSearchParams({ seed: o.seed, fps: o.fps, quality: o.quality, timing: '' });
+    if (o.intensity !== undefined) params.set('intensity', String(o.intensity));
     if (o.version === 'web3d') params.set('solver', '3d');
     const navAt = Date.now();
     await navigate(chrome, `${server.origin}/?${params}`);
