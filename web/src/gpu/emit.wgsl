@@ -230,7 +230,10 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
     let kick = max(THERM[index + cells / 4u], scuff(vec2f(x, height)));
     THERM[index + cells / 4u] = max(0.0, 0.90 * kick - 0.001);
     let sheltered = textureLoad(stop_in, id.xy, 0).w < 0.0;
-    let lift = kick + 1.3 * sweep * select(1.0, 0.15, sheltered);
+    // The updraft weakens on cooling coals. Disturbing the surface
+    // directly still lifts the powder after the fire has died down.
+    let draft = mix(0.08, 1.3, smoothstep(840.0, 1220.0, THERM[k]));
+    let lift = kick + draft * sweep * select(1.0, 0.15, sheltered);
     let bare = THERM[index];
     THERM[index] = bare + V.dt * ((1.0 - bare) * lift - bare * settle);
   }

@@ -472,7 +472,9 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
   }
   if (s.ash > 0.0) {
     // Pale in weak light, still warm under a strong flame.
-    let luma = 1.65 * dot(light, LUMA) + 1.15 * seen * b.pool;
+    // Even in the shade, raised ash scatters light from the seams below it.
+    let seams = (1.0 - s.timber) * min(0.026, 0.20 * b.floor.r) * (0.25 + 0.75 * max(s.normal.y, 0.0));
+    let luma = max(1.65 * dot(light, LUMA) + 1.15 * seen * b.pool, seams);
     let white = 7.0 * s.albedo.r * luma;
     let diffuse = vec3f(1.0, 0.74, 0.52) * (luma * inverseSqrt(1.0 + white * white));
     light = mix(light, diffuse, (0.85 - 0.16 * s.timber) * s.ash);
