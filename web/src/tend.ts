@@ -222,7 +222,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const along = (b: Point) => {
       const n = Math.min(256, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.01)));
       for (let i = 1; i <= n; i++) {
-        const hit = scene.pick(a.x + (b.x - a.x) * i / n, a.y + (b.y - a.y) * i / n, shown);
+        const x = a.x + (b.x - a.x) * i / n, y = a.y + (b.y - a.y) * i / n;
+        // Capture follows the pointer past the window, where a wider pile may still lie.
+        if (Math.abs(x) > scene.halfWidth || y < 0 || y > VIEW_HEIGHT) continue;
+        const hit = scene.pick(x, y, shown);
         if (hit) grains.add(hit.log.grain);
       }
       a = b;
