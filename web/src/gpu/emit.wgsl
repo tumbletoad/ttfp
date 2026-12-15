@@ -68,13 +68,14 @@ fn reveal(@builtin(global_invocation_id) local: vec3u) {
   }
 }
 
-struct Front { heat: f32, burned: f32, flow: vec2f, light: f32 }
+struct Front { heat: f32, burned: f32, flow: vec2f, light: f32, moment: f32 }
 
 // Project both instants through the same silhouette. Only the new one drives the fire.
 fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
   let layers = i32(textureDimensions(gas3).z);
   let distance = length(vec2f(1.0, SLANT)) * SPAN_Z / f32(layers);
   var rad = vec4f(0.0);
+  var moment = 0.0;
   var condensate = 0.0;
   var near = vec4f(0.0);
   var heat = 0.0;
@@ -121,6 +122,7 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
       let front = (FRONT_LIGHT + 0.09 * jet) * s.w * thickness * path / FUEL_DEPTH;
       let light = a * color + front * V.front.rgb;
       let part = (1.0 - rad.a) * vec4f(light, a);
+      moment += z * dot(part.rgb, LUMA);
       let visible = clamp(0.5 + (fraction - stop.x) * f32(layers), 0.0, 1.0);
       near += part * (visible / thickness);
       rad += part;
@@ -131,7 +133,7 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
   // thin condensate separately from the flame and its light pyramid.
   if (stop.x == 0.0) { near.a = -0.16 * condensate / (condensate + 0.00020); }
   textureStore(near_out, p, near);
-  return Front(heat, burned, flow / max(weight, 1.0), dot(rad.rgb, LUMA));
+  return Front(heat, burned, flow / max(weight, 1.0), dot(rad.rgb, LUMA), moment);
 }
 
 @compute @workgroup_size(8, 8)
@@ -156,7 +158,7 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   // Near coals and stone catch a spark. It is drawn in front of wood, so there it flies on.
   F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || stop.w < 0.0 || ray.heat > 320.0);
   let glow = select(0.0, 0.17, surface) * dot(soot_color(THERM[k]), LUMA);
-  textureStore(aux, id.xy, vec4f(length(ray.flow), ray.heat, 1.0, glow));
+  textureStore(aux, id.xy, vec4f(length(ray.flow), ray.heat, ray.moment, glow));
 }
 
 // The heat of the wood, the char and the embers at their surface. It climbs toward the

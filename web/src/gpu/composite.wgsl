@@ -265,12 +265,20 @@ fn light_at(t: texture_2d<f32>, uv: vec2f) -> f32 {
 
 // Sample an arc of fire above the split. Keep the lobes separate so the
 // two sides of a ridge can each catch a different tongue.
-fn incident(uv: vec2f, n: vec3f, offset: vec2f, dz: f32, surround: f32) -> f32 {
+fn incident(uv: vec2f, n: vec3f, offset: vec2f, z: f32, surround: f32) -> f32 {
   let at = uv + offset * vec2f(V.near_du, V.near_dv) / V.near_texel;
-  let gas = max(0.0, textureSampleLevel(near_tex, lin, at, 0.0).g - surround);
-  let dir = normalize(vec3f(offset.x, offset.y + SLANT * dz, dz));
-  let facing = max(dot(n, dir), 0.0);
-  return gas * (gas / (gas + 0.045)) * facing * facing;
+  let source = textureSampleLevel(near_tex, lin, at, 0.0);
+  let gas = source.g - surround;
+  if (gas < 0.0001) { return 0.0; }
+  // Part of a broad flame lies closer to the ridge than its centre of light.
+  let dz = source.b / source.g - z;
+  let reach = dz * inverseSqrt(1.0 + 200.0 * dz * dz);
+  let ray = vec3f(offset.x, offset.y + SLANT * reach, reach);
+  let facing = max(dot(n, ray) + 0.018, 0.0);
+  let angle = facing * facing / (dot(ray, ray) + 0.0016);
+  // At equal brightness, favour the hotter, thinner tongue.
+  let radiant = 1.0 + 0.60 * source.g / (source.g + 0.6 * source.a + 0.002);
+  return radiant * gas * (gas / (gas + 0.045)) * angle / (1.0 + 52.0 * dz * dz);
 }
 
 fn grid_at(pos: vec4f) -> vec2f {
@@ -362,26 +370,32 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
       rgb += scatter * lamp * mix(vec3f(1.0), V.tint.rgb, 0.45);
     }
   }
-  let ember = b.floor * s.floor_light + BED_EMISSIVITY * 2.5 * b.room * seen * facing;
-  var light = V.tint.rgb * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * ember;
+  let coal = b.floor * s.floor_light;
+  let strip = BED_EMISSIVITY * 2.5 * b.room * seen * facing;
+  var light = V.tint.rgb * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * (coal + strip);
   if (s.timber > 0.0) {
-    // The projected light has no depth. Aim partway back toward the
-    // middle of the fire, within reach of the adjacent flame.
     let z = WALL + SPAN_Z * s.depth;
-    let dz = clamp(-0.43 * z, -0.035, 0.012);
     // Only the local excess over the wider flame field picks out a ridge.
-    let direct = incident(uv, n, vec2f(-0.048, 0.042), dz, broad.g)
-      + incident(uv, n, vec2f(0.0, 0.056), dz, broad.g)
-      + incident(uv, n, vec2f(0.048, 0.042), dz, broad.g);
+    let direct = incident(uv, n, vec2f(-0.055, 0.032), z, broad.g)
+      + incident(uv, n, vec2f(0.0, 0.056), z, broad.g)
+      + incident(uv, n, vec2f(0.055, 0.032), z, broad.g);
     // Let the broad fill come from below so upward faces follow individual flames.
     let below = textureSampleLevel(near_tex, lin, uv - vec2f(0.0, 0.045 / VIEW_HEIGHT), 0.0).g;
     let under = max(-n.y, 0.0);
     let fill = facing * i_far + 0.27 * under * below / (0.13 + below);
-    // Across the bed the coals come into view as a piece lifts,
-    // then cover less of its view as it rises farther.
+    // The local coals come into view as a piece lifts. Their projected
+    // area shrinks with height, while the wider strip already accounts for it.
     let lift = max(y + SLANT * z - BED_TOP, 0.0) / BED_SPAN;
-    let bank = lift / (1.0 + lift * lift + 6.0 * b.room.r);
-    let bounce = V.tint.rgb * fill + 0.56 * ember + b.room * bank * (0.30 + 0.46 * under);
+    let d2 = 1.0 + lift * lift;
+    let bank = lift / (d2 + 6.0 * b.room.r);
+    let local = (0.56 * coal + b.room * bank * (0.30 + 0.46 * under)) / d2;
+    // As the floor recedes, light scattered by the room reveals
+    // the grain. Limit the fill close to the flames.
+    let reflected = b.pool * lift / d2 + max(room.r, 0.0);
+    let floor_view = mix(0.052, 1.0, 1.0 / d2);
+    let indirect = (0.36 + 1.18 * facing) * reflected / (floor_view + 12.0 * reflected);
+    let scattered = mix(V.tint.rgb, vec3f(1.0), 0.15) * indirect;
+    let bounce = V.tint.rgb * fill + scattered + 0.56 * strip + local;
     // Keep detail in the split when several bright tongues overlap.
     let reflection = direct * inverseSqrt(1.0 + 36.0 * direct * direct);
     light = mix(light, bounce + vec3f(11.4, 4.6, 0.65) * reflection, s.timber);
