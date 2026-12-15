@@ -336,7 +336,7 @@ export class Wood {
       const { live: left } = this.stock(scene);
       const want = goal(this.target, scene.reach(scene.spread), this.autoKind);
       // If even a full-size delivery is due, sweeping spent wood costs only the usual pause.
-      if (tookFuel || !wants(want.volume - left, want.volume)) this.ceiling = Math.min(this.ceiling, left);
+      if (tookFuel || this.cleared || !wants(want.volume - left, want.volume)) this.ceiling = Math.min(this.ceiling, left);
     }
     const size = 4 * (1 + Math.max(0, ...this.active.map(s => s.owner)));
     if (this.data.length < size) this.data = new Float32Array(size);
