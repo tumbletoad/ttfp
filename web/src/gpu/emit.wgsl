@@ -14,6 +14,7 @@
 @group(0) @binding(14) var stop_in: texture_2d<f32>;
 @group(0) @binding(15) var material: texture_2d<f32>;
 @group(0) @binding(16) var old_stop: texture_2d<f32>;
+@group(0) @binding(19) var<storage, read> sparks: array<f32>;
 
 // Each light cell overlaps several surface pixels. Keep the two depths at
 // silhouettes so the composite can select by the pixel's own surface.
@@ -161,6 +162,19 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   textureStore(aux, id.xy, vec4f(length(ray.flow), ray.heat, ray.moment, glow));
 }
 
+// The step's taps and landings, before the sparks consume them. Only a
+// strike near the coals reaches them, and overlapping blows share the same dust.
+fn scuff(p: vec2f) -> f32 {
+  var amount = 0.0;
+  for (var i = 4u; i < 16u; i += 3u) {
+    let force = sparks[i + 2u];
+    if (force == 0.0) { break; }
+    let d = p - vec2f(sparks[i], sparks[i + 1u]);
+    amount = max(amount, 0.30 * force * (1.0 - smoothstep(0.0, 0.08 * 0.08, dot(d, d))));
+  }
+  return amount;
+}
+
 // The heat of the wood, the char and the embers at their surface. It climbs toward the
 // temperature the air reaching it lets it burn at, since char glows only as fast as
 // oxygen reaches it: the air passing in the picture, and the room air the chimney draws
@@ -203,6 +217,21 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
   let lit = smooth01((V.reach - abs(x)) / FIRE_EDGE);
   let k = j * V.nx + i;
   THERM[k] += (mix(COLD_CHAR, fire, lit) - THERM[k]) * V.therm_rate;
+  if (j >= ash_row() && j < ash_row() + V.ny / 4u) {
+    // Wood shelters the flakes. A gust can clear them in a second,
+    // then the burning coals take several seconds to grow a new skin.
+    let sweep = smoothstep(0.09, 0.62, a.x + 0.65 * (inflow - 1.0));
+    let settle = 0.045 + 0.18 * smoothstep(980.0, 1340.0, THERM[k]);
+    let cells = V.nx * V.ny;
+    let index = cells + k - ash_row() * V.nx;
+    // Spread a blow over the following fraction of a second to avoid a flash.
+    let kick = max(THERM[index + cells / 4u], scuff(vec2f(x, height)));
+    THERM[index + cells / 4u] = max(0.0, 0.90 * kick - 0.001);
+    let sheltered = textureLoad(stop_in, id.xy, 0).w < 0.0;
+    let lift = kick + 1.3 * sweep * select(1.0, 0.15, sheltered);
+    let bare = THERM[index];
+    THERM[index] = bare + V.dt * ((1.0 - bare) * lift - bare * settle);
+  }
 }
 
 // A change of grid keeps the wood hot at the same physical positions.
@@ -216,7 +245,12 @@ fn carry_heat(@builtin(global_invocation_id) id: vec3u) {
   let p = relative * (f32(old_size.y) / f32(new_size.y)) + vec2f(0.5 * f32(old_size.x), 0.0);
   var temp = COLD_CHAR;
   if (p.x >= 0.0 && p.x < f32(old_size.x)) {
-    temp = old_heat[u32(p.y) * old_size.x + u32(p.x)];
+    let prior = u32(p.y) * old_size.x + u32(p.x);
+    temp = old_heat[prior];
+    // Both quarter-height layers scale in the same proportion as the picture.
+    if (id.y < new_size.y / 2u) {
+      THERM[(new_size.y + id.y) * new_size.x + id.x] = old_heat[old_size.x * old_size.y + prior];
+    }
   }
   // Newly visible coals have room air but no flame history.
   let k = id.y * new_size.x + id.x;

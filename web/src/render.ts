@@ -272,7 +272,7 @@ export class Renderer {
   }
 
   /** Seed the ash on opening. On resize only the newly visible bed needs embers. */
-  setGrid(grid: Grid, scene: Scene, spread?: number): void {
+  setGrid(grid: Grid, scene: Scene, sparks: GPUBuffer, spread?: number): void {
     const d = this.device;
     const previous = this.perGrid;
     const old = this.grid;
@@ -291,10 +291,14 @@ export class Renderer {
     // The heat and light passes finish with this scratch image before the near-light blend.
     this.aux = tex(d, nx, ny, HDR, usage);
     const fresh = spread === undefined;
-    if (fresh) this.forget();
+    if (fresh) {
+      this.forget();
+      this.bindSparks(sparks);
+    }
     const reach = fresh ? scene.bedHalf : bedHalf(this.w * VIEW_HEIGHT / this.h, spread);
     const seed = fresh || (this.w * scene.height > this.h * scene.width && reach > scene.halfWidth);
-    this.therm = d.createBuffer({ size: 4 * nx * ny, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, mappedAtCreation: seed });
+    // Two quarter-height layers after the temperatures hold bare patches and the kick from impacts.
+    this.therm = d.createBuffer({ size: 4 * nx * (ny + ny / 2), usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC, mappedAtCreation: seed });
     if (seed) {
       const temp = new Float32Array(this.therm.getMappedRange());
       const hot = new Float64Array(nx);
@@ -317,7 +321,7 @@ export class Renderer {
         }
         at += nx;
       }
-      if (fresh) temp.fill(700, at);
+      if (fresh) temp.fill(700, at, nx * ny);
       this.therm.unmap();
     }
     if (!fresh) {
@@ -379,6 +383,8 @@ export class Renderer {
         { binding: 6, resource: this.auxBlur.out.createView() },
         { binding: 7, resource: this.lights[0].out.createView() },
         { binding: 8, resource: this.linear },
+        { binding: 14, resource: this.stops.createView() },
+        { binding: 19, resource: { buffer: sparks } },
       ],
     });
     this.cur = 0;
@@ -598,7 +604,7 @@ export class Renderer {
     });
   }
 
-  bindSparks(sparks: GPUBuffer): void {
+  private bindSparks(sparks: GPUBuffer): void {
     this.streakGroup = this.device.createBindGroup({
       layout: this.pipes.streak.getBindGroupLayout(0),
       entries: [

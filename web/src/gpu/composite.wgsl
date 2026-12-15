@@ -138,7 +138,7 @@ fn flame_deep(g: vec2f, z: f32) -> vec4f {
 
 struct Surf {
   albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, depth: f32,
-  floor_light: f32, glow: vec3f, stone: f32, timber: f32, open: f32, stop: f32,
+  floor_light: f32, glow: vec3f, stone: f32, timber: f32, open: f32, stop: f32, ash: f32,
 }
 
 // Where along the grain a wood pixel lies: the section below it and how far toward the next.
@@ -148,17 +148,21 @@ fn along(front: f32) -> vec2f {
   return vec2f(i, u - i);
 }
 
+// A section losing its first percent of fuel is already half black.
+// Interpolate that scorch separately so it doesn't spread to a fresh end.
+fn section_state(s: vec4f) -> vec3f { return vec3f(s.x, s.w, s.w / (s.w + 0.01)); }
+
 fn decode(p: vec2i, g: vec2f) -> Surf {
   let a = textureLoad(surf_a, p, 0);
   let b = textureLoad(surf_b, p, 0);
   let c = textureLoad(surf_c, p, 0);
-  var state = vec2f(0.0);
+  var state = vec3f(0.0);
   var decay = 0.0;
   if (c.y < 0.0) {
     let t = along(b.z);
     let owner = owner_of(c.y);
     let k = 1u + 3u * owner + u32(t.x);
-    state = mix(wood[k].xw, wood[k + 1u].xw, t.y);
+    state = mix(section_state(wood[k]), section_state(wood[k + 1u]), t.y);
     // Only a carried pixel holds a correction, so its piece's visit decides how much is left.
     if (c.y > -1.0) {
       let elapsed = V.tick - visits.piece[owner].tick;
@@ -173,10 +177,10 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
 fn carried_bits(y: f32) -> u32 { return (pack2x16float(vec2f(y, 0.0)) & 65535u) - 0x8400u; }
 fn owner_of(y: f32) -> u32 { return select(u32(-y - 1.0), carried_bits(y) >> 5u, y > -1.0); }
 
-// One pixel of the surface cache, with the wood's temperature and scorch where it shows wood.
+// One pixel of the surface cache, with temperature, fraction consumed and scorch on wood.
 // `decay` is what remains of a carried correction.
-fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f, decay: f32) -> Surf {
-  let n = b.xy * 2.0 - 1.0;
+fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> Surf {
+  var n = b.xyw * 2.0 - 1.0;
   // A negative marker samples the bed, with -1.5 directly below.
   var mark = c.x;
   var delta = 0.0;
@@ -201,25 +205,44 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec2f, decay: f32) -> S
     near = 0.87 * (1.0 - open);
   }
   var albedo = a.rgb;
+  var ash = 0.0;
   if (log_hit) {
-    let toast = smoothstep(0.0, max(0.04, a.b), state.y);
-    let charred = smoothstep(-0.066, 0.11, state.y - a.b);
+    let toast = smoothstep(0.0, max(0.04, a.b), state.z);
+    let charred = smoothstep(-0.066, 0.11, state.z - a.b);
     let fibre = a.r * mix(vec3f(1.0, 0.95, 0.74), vec3f(0.32, 0.135, 0.053), toast);
     albedo = mix(fibre, a.g * vec3f(1.0, 0.94, 0.91), charred);
+    // The grain's raised scales whiten first. Leave the mouths of fissures clear.
+    let m = abs(n);
+    let hold = (1.0 - max(m.x, max(m.y, m.z))) * (255.0 / (2.0 * ASH_STEPS));
+    n = normalize(n);
+    let coat = smoothstep(0.19, 0.63, state.y - 1.08 * a.b) * (1.0 - smoothstep(0.22, 0.47, a.b));
+    ash = coat * mix(0.22 * state.y, 0.63 + 0.33 * smoothstep(0.016, 0.088, a.g), hold) * (1.0 - smoothstep(0.014, 0.072, c.z));
+    // As the shell thins, a fissure shows its hot rim as well as the opening.
+    let worn = smoothstep(0.25, 0.84, state.y - 0.27 * a.b);
     let warm = smoothstep(600.0, 950.0, state.x);
-    let temp = mix(state.x, therm_at(at) + delta, warm) + 0.4 * (state.x - 1100.0);
-    // Lifted char keeps a little heat in the grain as it leaves the flame.
-    glow = charred * (soot_color(max(temp + heat, 0.0)) * c.z
-      + vec3f(0.09, 0.008, 0.0) * warm * albedo);
+    let skin = mix(state.x, therm_at(at) + delta, warm) + heat;
+    let core = (0.60 + 0.30 * c.z) * worn;
+    let temp = skin + 0.4 * (state.x - 1100.0) + core * max(state.x - skin, 0.0);
+    let opening = mix(c.z, sqrt(0.8 * c.z), worn);
+    let through = 0.06 * worn * worn * (1.0 - ash);
+    glow = charred * (soot_color(max(temp, 0.0)) * min(0.8, opening + through)
+      + vec3f(0.09, 0.008, 0.0) * warm * albedo * (1.0 - ash));
+    albedo = mix(albedo, vec3f(0.69 * a.g / (a.g + 0.054)), ash);
+  } else if (mark < 0.0) {
+    // The lightest parts of each flake have the thickest coat. Peel
+    // from its edges, keeping both the flake and its hot seams in place.
+    let bare = layer_at(g - vec2f(0.0, f32(ash_row())), vec2u(V.nx, V.ny / 4u), V.nx * V.ny);
+    ash = smoothstep(0.022, 0.115, a.r - 0.20 * bare);
+    albedo = mix(0.76 * albedo, vec3f(0.74 * a.r / (a.r + 0.077)), ash);
+    // The hot rim scales with perimeter. Sparks still sample open area in c.z.
+    let rim = sqrt(c.z * BED_EMISSIVITY);
+    glow = soot_color(max(therm_at(at) + heat, 0.0)) * rim * mix(1.0 + 0.45 * bare, 0.14, ash);
   } else if (c.z > 0.0) {
-    // The hot rim around a coal opening scales with its perimeter.
-    // Sparks still sample the open area in c.z.
-    let emissivity = select(c.z, sqrt(c.z * BED_EMISSIVITY), mark < 0.0);
-    glow = soot_color(max(therm_at(at) + heat, 0.0)) * emissivity;
+    glow = soot_color(max(therm_at(at) + heat, 0.0)) * c.z;
   }
-  let z = select(sqrt(max(1.0 - dot(n, n), 0.0)), b.w * 2.0 - 1.0, log_hit);
-  return Surf(albedo, vec3f(n, z), select(b.z, 0.47, log_hit), near, select(c.y, 1.25, log_hit), a.a,
-    max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit), open, stop);
+  n.z = select(sqrt(max(1.0 - dot(n.xy, n.xy), 0.0)), n.z, log_hit);
+  return Surf(albedo, n, select(b.z, 0.47, log_hit), near, select(c.y, 1.25, log_hit), a.a,
+    max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit), open, stop, ash);
 }
 
 fn therm_at(g: vec2f) -> f32 { return heat_at(g, vec2u(V.nx, V.ny)); }
@@ -308,7 +331,7 @@ fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let b = textureLoad(remnant_b, at, 0);
   let t = along(b.z);
   let i = u32(t.x);
-  let state = mix(R.state[i].xw, R.state[i + 1u].xw, t.y);
+  let state = mix(section_state(R.state[i]), section_state(R.state[i + 1u]), t.y);
   return vec4f(hearth(pos, unpack(a, b, c, grid_at(pos), state, R.decay)), 1.0);
 }
 
@@ -420,6 +443,13 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let bounce = (0.54 * b.room + 0.21 * b.floor) * s.floor_light + 0.058 * b.room * s.far;
     let shade = 1.0 - 0.8 * b.shadow * smoothstep(0.0, 0.085, z) * (1.0 - smoothstep(0.16, 0.30, z));
     light = mix(light, (V.tint.rgb * (0.58 * indirect + direct) + bounce) * shade, s.stone);
+  }
+  if (s.ash > 0.0) {
+    // Pale in weak light, still warm under a strong flame.
+    let luma = 1.65 * dot(light, LUMA) + 1.15 * seen * b.pool;
+    let white = 7.0 * s.albedo.r * luma;
+    let diffuse = vec3f(1.0, 0.74, 0.52) * (luma * inverseSqrt(1.0 + white * white));
+    light = mix(light, diffuse, (0.85 - 0.16 * s.timber) * s.ash);
   }
   return rgb + (1.0 - cover) * (s.albedo * light + s.glow);
 }
