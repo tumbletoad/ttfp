@@ -46,7 +46,8 @@ const HELP = `node bench/run.mjs --version terminal|web2d|web3d --size low|commo
   --quality Q       web: auto, high, medium, low (default auto)
   --glyphs G        terminal: sextant or half (default sextant)
   --seed N          the fire's seed (default 1)
-  --intensity P     intensity in percent (terminal and web2d default to 60, older web3d builds only)
+  --intensity P     pin intensity for a legacy web3d build
+                    (terminal and web2d default to 60%)
   --warmup S        seconds before the measured span (default 10)
   --seconds S       the measured span (default 20)
   --screen on|off   observe the screen (default on); cost numbers are best taken with it off
