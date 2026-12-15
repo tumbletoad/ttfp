@@ -4,7 +4,7 @@ import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE, STEADY } from './life';
 import { STRIKE_SPEED } from './motion';
 import { type Key, noise, placeSeed, Rng } from './rng';
-import { FIRST_FRESH, grip, half, type Load, type Log, type Scene, smooth, type Stock, type Strike } from './scene';
+import { FIRST_FRESH, grip, half, type Hit, type Load, type Log, type Scene, smooth, type Stock, type Strike } from './scene';
 import { kilograms } from './solid';
 
 // Air-exposed area per metre of bed. A 45 mm radius log holds eight minutes'
@@ -44,6 +44,7 @@ const SAMPLES = 24;
 // A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
 const SETTLE = 15;
 export type Fuel = { dry: Log; parts: Section[]; settled: number };
+export type Tool = 'water' | 'fuel' | 'torch';
 
 function remainingMass(scene: Scene, fuel: Fuel): number {
   const [a, b, c] = fuel.parts;
@@ -85,6 +86,8 @@ class Section {
   kelvin: number;
   // Heat still needed to dry this section, in kg·K on the same round basis as capacity.
   moisture: number;
+  damp = 0;
+  coat = 0;
   x = 0;
   y = 0;
   z = 0;
@@ -236,6 +239,26 @@ export class Wood {
     return this.logs.get(grain)!;
   }
 
+  /** Treat the face the hand can see, feathering across the boundaries of its thirds. */
+  spray(tool: Tool, hit: Hit): void {
+    const parts = this.material(hit.log.grain).parts;
+    for (let i = 0; i < parts.length; i++) {
+      const s = parts[i];
+      const touch = smooth(2 * (1 - Math.abs(3 * hit.u - i - 0.5)));
+      if (!touch) continue;
+      if (tool === 'water') {
+        s.kelvin -= 0.19 * touch * (s.kelvin - 300);
+        s.damp += 0.09 * touch * (1 - s.damp);
+        s.coat *= 1 - 0.45 * touch;
+      } else if (tool === 'fuel') {
+        s.coat += 0.11 * touch * (1 - s.coat);
+      } else {
+        s.damp *= 1 - 0.9 * touch;
+        s.kelvin += 0.95 * touch * Math.max(0, 1150 - s.kelvin);
+      }
+    }
+  }
+
   slot(grain: number): number {
     return (this.logs.get(grain)!.parts[0].owner - 1) / 3;
   }
@@ -370,10 +393,16 @@ export class Wood {
         p.left += f * s.left;
         p.kelvin += f * heat;
         p.moisture += f * s.moisture;
+        p.damp += f * s.capacity * s.damp;
+        p.coat += f * s.capacity * s.coat;
         prior = volume;
       });
     });
-    for (const p of parts) p.kelvin /= sectionMass(p);
+    for (const p of parts) {
+      p.kelvin /= sectionMass(p);
+      p.damp /= p.capacity;
+      p.coat /= p.capacity;
+    }
     left.thirds = a.parts.map(sectionMass);
     right.thirds = b.parts.map(sectionMass);
     this.logs.delete(parent.dry.grain);
@@ -570,6 +599,16 @@ export class Wood {
     // Reach controls the kindling bed. A hot end can keep burning beyond it.
     const caught = smooth(t / 5);
     for (const s of this.active) {
+      // The coating can hasten a warm section's release. The wood still pays for it.
+      let flow = 1;
+      if (s.damp || s.coat) {
+        const warm = smooth((s.kelvin - 490) / 210);
+        const flash = s.coat * warm * (1 - s.damp);
+        s.kelvin += DT * (2 * flash * Math.max(0, 1090 - s.kelvin) - 1.4 * s.damp * (s.kelvin - 300));
+        flow = (1 - s.damp) * (1 + 1.6 * flash);
+        s.damp = Math.max(0, s.damp - DT * (0.075 + 0.26 * warm));
+        s.coat = Math.max(0, s.coat - DT * (0.05 + 0.55 * warm));
+      }
       const lit = smooth((reach - Math.abs(s.x)) / 0.08);
       const patch = noise(this.patches, (s.x + 0.55 * s.y + wander) / 0.16, t / PATCH_LIFE + s.z / 0.14);
       // Ease out of full flux into a charcoal tail proportional to the last volatile stock.
@@ -578,7 +617,7 @@ export class Wood {
       const area = s.area * Math.sqrt(0.1 + 0.9 * s.left / s.initial);
       const burning = Math.max(lit, smooth((s.kelvin - 600) / 170) * caught);
       const rate = supply * s.air * area / AREA * burning * active * Math.exp(0.85 * patch - 0.08);
-      const debit = Math.min(s.left, rate * DT);
+      const debit = Math.min(s.left, rate * DT * flow);
       s.left -= debit;
       total += debit / DT;
       this.data[4 * s.owner + 1] = debit / DT;

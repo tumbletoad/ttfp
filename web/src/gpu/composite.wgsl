@@ -479,6 +479,10 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
 const MARKS: u32 = 7u;
 const SLOT: u32 = 48u;
 const HEAD: u32 = 16u;
+const SPARK_COUNT: u32 = 256u;
+const SPLASHES: u32 = 96u;
+const WATER_GLINT = vec4f(0.086, 0.143, 0.183, 0.90);
+const AMBER_GLINT = vec4f(0.23, 0.055, 0.005, 0.98);
 
 struct Streak {
   @builtin(position) pos: vec4f,
@@ -494,8 +498,88 @@ fn mark(at: u32, p: f32) -> vec4f {
   return mix(lo, hi, p - f32(i));
 }
 
+fn glint(vi: u32, p: vec2f, axis: vec2f, along: f32, radius: f32, light: vec4f) -> Streak {
+  let q = 3.2 * (2.0 * vec2f(f32(vi & 1u), f32(vi >> 1u)) - 1.0);
+  let xy = p / V.pitch + axis * (along * q.x) + vec2f(-axis.y, axis.x) * (radius * q.y);
+  let pos = vec4f(2.0 * xy / vec2f(f32(V.w), f32(V.h)) - vec2f(0.0, 1.0), 0.0, 1.0);
+  return Streak(pos, q, light);
+}
+
+fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
+  let aim = mix(vec2f(SPARKS[k + 2u], SPARKS[k + 3u]), vec2f(SPARKS[k], SPARKS[k + 1u]), V.alpha);
+  let t = min(1.0, (SPARKS[k + 4u] + V.alpha) / 8.0);
+  let scatter = SPARKS[k + 5u];
+  let shine = SPARKS[k + 6u];
+  let loose = s >= 16u;
+  var strength = select(1.0, 0.52, loose) * (0.36 + 0.64 * shine);
+  // The brush is a short blue tongue with a hot moving tip. Water fans
+  // out in fine threads, the heavier amber beads hang closer together.
+  var source = vec2f(-0.174, 0.129);
+  var bow = 0.026;
+  var spread = select(0.003, 0.016, loose);
+  var span = select(0.008, 0.0035, loose);
+  var width = 0.00086;
+  var light = WATER_GLINT;
+  if (kind == 2.0) {
+    source = vec2f(-0.185, 0.155);
+    bow = 0.035;
+    // The central strands shade the fire behind them. The later, finer
+    // drops catch the light against that dark edge and the wood.
+    spread = select(0.0018, 0.005, loose);
+    width = select(0.0021, 0.0011, loose);
+    span = select(0.009, 0.0047, loose);
+    strength = select(1.0, 0.26 + 0.74 * shine, loose);
+    light = select(vec4f(0.027, 0.006, 0.0005, 1.0), vec4f(0.56, 0.10, 0.01, 1.0), loose);
+  } else if (kind == 3.0) {
+    source = vec2f(-0.066, 0.037);
+    bow = 0.003;
+    spread *= 0.48;
+    span *= 1.0 - 0.52 * t;
+    width = select(0.002, 0.004, loose);
+    light = mix(vec4f(0.008, 0.061, 0.18, 0.28), vec4f(1.5, 0.87, 0.26, 0.0), smoothstep(0.54, 1.0, t));
+  }
+  // Bend each strand back to the exact pick. Stretch along its tangent.
+  let bend = vec2f(spread * scatter, bow + 0.6 * spread * scatter);
+  let p = aim + (1.0 - t) * (source + 4.0 * t * bend);
+  let axis = normalize(source + 4.0 * (2.0 * t - 1.0) * bend);
+  let radius = max(0.54, width * (0.66 + 0.6 * shine) / V.pitch);
+  let along = max(radius, span * (0.6 + shine) / V.pitch);
+  let fade = smoothstep(0.10, 0.38, t) * (1.0 - smoothstep(0.96, 1.0, t));
+  return glint(vi, p, axis, along, radius, light * (fade * strength));
+}
+
+// Unlike the tumbling flakes, a splash needs only the last step's travel.
+fn drop(vi: u32, s: u32) -> Streak {
+  let k = HEAD + SPARK_COUNT * SLOT + 8u * s;
+  let kind = SPARKS[k + 7u];
+  var out: Streak;
+  if (kind == 0.0) {
+    out.pos = vec4f(2.0, 2.0, 0.0, 1.0);
+    return out;
+  }
+  if (s >= SPLASHES) { return incoming(vi, k, s - SPLASHES, abs(kind)); }
+  let v = vec2f(SPARKS[k + 2u], SPARKS[k + 3u]);
+  let p = vec2f(SPARKS[k], SPARKS[k + 1u]) - (1.0 - V.alpha) * V.dt * v;
+  // Fade on the same display fraction as the travel, also after release.
+  let left = max(0.0, SPARKS[k + 5u] - V.alpha * SPARKS[k + 6u]);
+  var radius = max(0.52, SPARKS[k + 4u] / V.pitch);
+  var light = WATER_GLINT;
+  if (kind == 2.0) { light = AMBER_GLINT; }
+  if (kind == 3.0) { light = vec4f(1.50, 0.31, 0.014, 0.0) * left; }
+  if (kind == 4.0) {
+    radius *= 1.0 + 1.7 * (1.0 - left);
+    light = vec4f(0.006, 0.008, 0.009, 0.065) * (4.0 * left * (1.0 - left));
+  }
+  let speed = length(v);
+  let axis = select(vec2f(1.0, 0.0), v / max(speed, 0.0001), speed > 0.0001);
+  let blur = select(0.0036, 0.0016, kind >= 3.0) * speed / V.pitch;
+  let along = sqrt(radius * radius + blur * blur);
+  return glint(vi, p, axis, along, radius, light * (smoothstep(0.0, 0.5, left) * radius / along));
+}
+
 @vertex
 fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) -> Streak {
+  if (s >= SPARK_COUNT) { return drop(vi, s - SPARK_COUNT); }
   let at = HEAD + s * SLOT;
   let kind = SPARKS[at + 14u];
   var out: Streak;

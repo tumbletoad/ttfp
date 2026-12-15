@@ -91,6 +91,13 @@ export class EmberBed {
         }
       }
     }
+    // Once the last cold spot rounds back to full heat, send one final
+    // uniform bank and let an automatic fire skip these uploads again.
+    if (tending && Math.fround(this.outside) === 1 && this.heat.every(h => Math.fround(h) === 1)) {
+      this.heat.fill(1);
+      this.outside = 1;
+      this.undisturbed = true;
+    }
     return true;
   }
 }

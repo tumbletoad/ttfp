@@ -20,6 +20,18 @@ test('every target stays at least 44 pixels and the controls stay inside the win
   }
 });
 
+test('the open tray stays below the controls with room for the sweep button', () => {
+  for (const [w, h] of WINDOWS) {
+    for (const size of UI_SIZES) {
+      const { button, tray, across, compact } = fit(w, h, size);
+      const at = `${w}x${h} at ${size}%`;
+      const height = compact ? (across ? 149 : h <= 350 ? 148 : 238) : across ? 218 : 340;
+      assert.ok(tray >= 1 && height * tray + button * 44 + 27 <= h + 1e-9, at);
+      if (across) assert.ok(456 * tray + 24 <= w + 1e-9, at);
+    }
+  }
+});
+
 test('the meter sits beside the buttons where it fits, and below them elsewhere', () => {
   for (const [w, h] of WINDOWS) {
     for (const size of UI_SIZES) {

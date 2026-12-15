@@ -45,6 +45,18 @@ test('switching tending changes the rate, leaving a small hot centre on a cleare
   assert.ok(edge() > 0.98 && bed.at(0, 0) > 0.98);
 });
 
+test('a recovered automatic bed stops uploading and can take another hit', () => {
+  const { bed, wood, scene } = cleared();
+  bed.disturb(0, 0, -1);
+  assert.ok(bed.step(scene, wood));
+  for (let i = 0; i < 240 / DT; i++) bed.step(scene, wood);
+  assert.equal(bed.step(scene, wood), false);
+  assert.equal(bed.at(0, 0), 1);
+  bed.disturb(0, 0, -0.5);
+  assert.ok(bed.step(scene, wood));
+  assert.ok(bed.at(0, 0) < 0.51);
+});
+
 test('a water hit and a hot spot stay local and survive crop and widening', () => {
   const { bed, wood, scene } = cleared();
   bed.disturb(0.4, 0.08, -2, 0.12);

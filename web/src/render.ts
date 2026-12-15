@@ -14,7 +14,7 @@ import { SURFACE_TAU } from './material';
 import compositeWgsl from './gpu/composite.wgsl';
 import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
-import { DEPTH_CELLS, DT, type Grid } from './grid';
+import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP } from './grid';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth } from './scene';
 import { compile } from './pipelines';
@@ -79,7 +79,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const tone = module(toneWgsl);
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
-  // A spark has zero opacity, so only ash attenuates the light behind it.
+  // Only ash, drops and vapour attenuate the light behind them.
   const streak: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
   const over: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' };
   return compile(device, {
@@ -164,6 +164,7 @@ export class Renderer {
   private fades: Fade[] = [];
   /** Solver steps projected, and how far the display stands toward the next. */
   private ticks = 0;
+  private dropsUntil = 0;
   private alpha = 1;
   private streakGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
@@ -294,7 +295,10 @@ export class Renderer {
     // The heat and light passes finish with this scratch image before the near-light blend.
     this.aux = tex(d, nx, ny, HDR, usage);
     const fresh = spread === undefined;
-    if (fresh) this.forget();
+    if (fresh) {
+      this.forget();
+      this.dropsUntil = 0;
+    }
     const reach = fresh ? scene.bedHalf : bedHalf(this.w * VIEW_HEIGHT / this.h, spread);
     const seed = fresh || (this.w * scene.height > this.h * scene.width && reach > scene.halfWidth);
     // Two quarter-height layers after the temperatures hold bare patches and the kick from impacts.
@@ -692,7 +696,10 @@ export class Renderer {
     // The wood's heat follows the fire's reach step by step, also between frames.
     this.update(1, reach);
     this.cur = volume.current;
-    if (heat) this.ticks++;
+    if (heat) {
+      this.ticks++;
+      if (g.stepUint[STEP.tool]) this.dropsUntil = this.ticks + Math.ceil(0.5 / DT);
+    }
     if (this.moved && this.projections) this.saveStops(encoder);
     this.projections++;
     let pass = passes.compute(encoder, 'light');
@@ -795,7 +802,7 @@ export class Renderer {
     rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);
     rp.setBindGroup(0, this.streakGroup);
-    rp.draw(4, 256);
+    rp.draw(4, SPARKS + (this.ticks < this.dropsUntil ? DROPS : 0));
     rp.end();
     pass = passes.compute(encoder, 'bloom');
     pass = passes.stage(pass, 'bloom/halve');

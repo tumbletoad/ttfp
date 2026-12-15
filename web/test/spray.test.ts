@@ -1,0 +1,230 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { BED_TOP, SLANT } from '../src/camera';
+import { Fire } from '../src/fire';
+import { DT, STEP } from '../src/grid';
+import { defaults, gasPerMeter, STEADY } from '../src/life';
+import type { Renderer } from '../src/render';
+import { seedOf } from '../src/rng';
+import { grip, Scene, type WoodKind } from '../src/scene';
+import type { Passes } from '../src/timing';
+import type { Kernels } from '../src/volume';
+import { Wood } from '../src/wood';
+
+// Hold one fresh piece clear of the coals so the hand supplies the starting heat.
+function fresh(kind: WoodKind = 'log') {
+  const key = seedOf(17);
+  let scene = new Scene(key, 1440, 900, 1);
+  for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
+  const log = scene.fresh('hand', kind)!;
+  const yaw = Math.atan2(log.b[2] - log.a[2], log.b[0] - log.a[0]);
+  scene = scene.place(grip(log, 0.5, [0, 0.4, 0], -yaw))!;
+  const wood = new Wood(key);
+  wood.layout(scene);
+  const hit = scene.pick(0, 0.4)!;
+  const parts = wood.material(hit.log.grain).parts;
+  let t = 10;
+  const step = () => wood.step(t += DT, 0, 0.001 * gasPerMeter(STEADY), 0);
+  return { wood, scene, hit, parts, step };
+}
+
+test('one brush touch lights cold wood, water puts it out and the damp third dries', () => {
+  const { wood, scene, hit, parts, step } = fresh();
+  const [a, b, c] = parts;
+  assert.equal(step(), 0);
+  wood.spray('torch', hit);
+  step();
+  assert.ok(step() > 0);
+  assert.ok(b.kelvin > 830 && b.left < b.initial);
+  assert.equal(a.left, a.initial);
+  assert.equal(c.left, c.initial);
+  for (let i = 0; i < 15; i++) {
+    wood.spray('water', hit);
+    step();
+  }
+  assert.ok(b.kelvin < 420 && b.damp > 0.5);
+  assert.equal(a.damp + c.damp, 0);
+  const left = b.left;
+  wood.layout(scene.fit(2560, 1080));
+  for (let i = 0; i < 120; i++) step();
+  assert.equal(b.left, left);
+  assert.ok(b.damp > 0);
+  for (let i = 0; i < 900; i++) step();
+  assert.equal(b.damp, 0);
+  wood.spray('torch', hit);
+  assert.ok(step() > 0 && b.left < left);
+});
+
+test('a wet twig stays wet through regrips, then catches under the brush', () => {
+  const { wood, scene, hit, parts, step } = fresh('twig');
+  const b = parts[1];
+  for (let i = 0; i < 30; i++) {
+    wood.spray('water', hit);
+    assert.equal(step(), 0);
+  }
+  const damp = b.damp;
+  for (let i = 0; i < 10; i++) {
+    const held = scene.hold(hit.log, 0.5);
+    wood.layout(held, true);
+    wood.release(scene);
+    wood.layout(scene);
+  }
+  assert.ok(damp > 0.85 && b.moisture > 0);
+  assert.equal(wood.material(hit.log.grain).parts[1].damp, damp);
+  wood.spray('torch', hit);
+  step();
+  assert.ok(b.damp < 0.1 && step() > 0);
+});
+
+test('feed waits for heat, briefly strengthens combustion and cannot replace spent wood', () => {
+  const dry = fresh();
+  const { wood, hit, parts, step } = fresh();
+  const b = parts[1];
+  for (let i = 0; i < 18; i++) {
+    wood.spray('fuel', hit);
+    assert.equal(step(), 0);
+    dry.step();
+  }
+  assert.equal(b.left, b.initial);
+  assert.ok(b.coat > 0.5);
+  dry.wood.spray('torch', dry.hit);
+  wood.spray('torch', hit);
+  let released = step();
+  dry.step();
+  const lit = step();
+  released += lit;
+  assert.ok(lit > 1.5 * dry.step());
+  for (let i = 0; i < 180; i++) released += step();
+  assert.equal(b.coat, 0);
+  const spent = parts.reduce((sum, p) => sum + p.initial - p.left, 0);
+  assert.ok(Math.abs(spent - released * DT) < 1e-10);
+  for (const p of parts) p.left = 0;
+  wood.spray('fuel', hit);
+  wood.spray('torch', hit);
+  assert.equal(step(), 0);
+  assert.ok(parts.every(p => p.left === 0));
+});
+
+test('cutting a treated piece preserves both coatings on their own side of the cut', () => {
+  const { scene, wood, hit, parts } = fresh();
+  wood.spray('water', scene.pick(parts[0].x, 0.4)!);
+  wood.spray('fuel', scene.pick(parts[2].x, 0.4)!);
+  scene.crack = { grain: hit.log.grain, cut: 5 / 12, ratio: 2 };
+  const split = wood.proceed(scene, true, 10);
+  wood.layout(split);
+  const after = split.logs.flatMap(l => wood.material(l.grain).parts);
+  assert.equal(after.length, 6);
+  for (const key of ['coat', 'damp'] as const) {
+    const total = (p: typeof parts) => p.reduce((n, s) => n + s[key] * s.capacity, 0);
+    assert.ok(total(parts) > 0 && Math.abs(total(after) - total(parts)) < 1e-10);
+    assert.equal(total(after.filter(s => key === 'coat' ? s.x < -0.07 : s.x > 0.07)), 0);
+  }
+});
+
+// Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
+function hearth() {
+  Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
+  const noop = () => {};
+  const pass = { end: noop };
+  const device = {
+    limits: { maxStorageBufferBindingSize: 1 << 27, maxBufferSize: 1 << 27, maxTextureDimension3D: 2048 },
+    createBuffer: ({ size }: { size: number }) => ({ size, getMappedRange: () => new ArrayBuffer(size), unmap: noop, destroy: noop }),
+    createTexture: ({ size }: { size: number[] }) => ({ width: size[0], height: size[1], depthOrArrayLayers: size[2], destroy: noop }),
+    createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }),
+    queue: { writeBuffer: noop, submit: noop },
+  };
+  const kernels = { device, pipes: {}, bind: () => noop } as unknown as Kernels;
+  const renderer = { w: 1440, h: 900, setGrid: noop, setScene: noop, move: noop, project: noop, bindFrame: noop } as unknown as Renderer;
+  const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
+  return new Fire(kernels, renderer, passes, seedOf(17), 128, defaults());
+}
+
+test('only exposed coals take water and brush heat, once per tick even across pauses', () => {
+  const fire = hearth();
+  const params = defaults();
+  const y = BED_TOP - 0.08 * SLANT;
+  const front = () => fire.bed.at(0, 0.08);
+  let scene = fire.scene;
+  for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
+  fire.tend(scene);
+  fire.spray('water', 0, y);
+  assert.equal(fire.advance(0, params, 3), 0);
+  assert.equal(front(), 1);
+  fire.resize(1440, 900, 192);
+  fire.advance(DT, params, 3);
+  assert.equal(front(), 1);
+  fire.spray('water', 0, 0.5);
+  fire.advance(DT, params, 3);
+  assert.equal(front(), 1);
+  fire.spray('water', 0, y);
+  fire.advance(DT, params, 3);
+  const cooled = front();
+  assert.ok(cooled < 0.98 && fire.bed.at(0, -0.08) === 1);
+  assert.ok(fire.volume.grid.bank.some(v => v < 1));
+  fire.advance(0, params, 3);
+  assert.equal(front(), cooled);
+  fire.spray('fuel', 0, y);
+  fire.advance(3 * DT, params, 3);
+  assert.ok(front() > cooled && front() < cooled + 0.001);
+  fire.spray('torch', 0, y);
+  fire.advance(DT, params, 3);
+  assert.equal(front(), 1);
+});
+
+function play(batch: number) {
+  const fire = hearth();
+  const params = defaults();
+  const { step, stepUint } = fire.volume.grid;
+  const before = fire.probe().wood.slice();
+  const x = 0.033, y = 0.244;
+  assert.ok(fire.scene.pick(x, y));
+  const tools: number[] = [];
+  fire.beforeStep = remaining => {
+    assert.equal(remaining, batch - fire.steps % batch);
+    if (fire.steps) tools.push(stepUint[STEP.tool]);
+    if (fire.steps === 0) {
+      fire.spray('fuel', 0.02, 0.7);
+      fire.spray('water', x, y);
+    }
+    if (fire.steps === 1) {
+      assert.deepEqual([...step.slice(STEP.aim, STEP.aim + 2)], [Math.fround(x), Math.fround(y)]);
+      const cooled = fire.probe().wood.filter((heat, i) => i % 4 === 0 && before[i] - heat > 30);
+      assert.ok(cooled.length >= 1 && cooled.length <= 2, 'only the touched thirds should cool');
+      assert.equal(fire.bed.at(x, -0.08), 1, 'wood shelters the coals');
+    }
+    if (fire.steps === 2) fire.spray('torch', NaN, 0.5);
+    if (fire.steps === 3) fire.spray('water', fire.scene.halfWidth + 0.01, 0.25);
+    if (fire.steps >= 4 && fire.steps < 10) fire.spray('fuel', 0.15 * (fire.steps - 7), 0.2);
+    if (fire.steps === 10) {
+      assert.equal(step[STEP.aim], Math.fround(0.3));
+      fire.spray('torch', 0.07, 0.2);
+    }
+  };
+  for (let i = 0; i < 24; i += batch) fire.advance(batch * DT, params, 3);
+  assert.equal(fire.steps, 24);
+  assert.deepEqual(tools.slice(0, 12), [1, 0, 0, 0, 2, 2, 2, 2, 2, 2, 3, 0]);
+  return { wood: fire.probe().wood, step, tools };
+}
+
+test('one sample per fixed step, identical with one, two or three steps per draw', () => {
+  const single = play(1);
+  assert.deepEqual(play(2), single);
+  assert.deepEqual(play(3), single);
+});
+
+test('a brush touch catches the visible twig before it falls past the pointer', () => {
+  const fire = hearth();
+  const params = defaults();
+  let scene = fire.scene;
+  for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
+  const twig = scene.fresh('hand', 'twig')!;
+  fire.tend(scene.toss(grip(twig, 0.5, [0, 0.6, 0]), 0, -2, 0.5)!);
+  fire.advance(DT, params, 3);
+  const { a, b } = fire.scene.logs[0];
+  const y = (a[1] + b[1] - SLANT * (a[2] + b[2])) / 2;
+  assert.equal(fire.scene.pick(0, y)?.log.grain, twig.grain);
+  fire.spray('torch', 0, y);
+  fire.advance(DT, params, 3);
+  assert.equal(fire.scene.pick(0, y), undefined);
+  assert.ok(fire.probe().wood.some((value, i) => i % 4 === 0 && value > 570));
+});
