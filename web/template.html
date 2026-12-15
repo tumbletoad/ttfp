@@ -31,7 +31,8 @@ button, .row, .choices label { display: flex; justify-content: center; align-ite
 :focus-visible, .choices label:has(:focus-visible) { outline: 2px solid #ffd69d; outline-offset: 2px; }
 
 #add, #gear {
-  position: fixed; top: var(--top); color: #ead4b9; background: #170f0a75;
+  position: fixed; top: var(--top); color: #f1deca; background: #19130eb0;
+  box-shadow: inset 0 0 0 1px #ffcb921f; border-radius: 9px;
   opacity: 0; pointer-events: none; transition: opacity .65s;
   transform: scale(var(--button-scale, 1)); transform-origin: 100% 0;
 }
@@ -45,67 +46,107 @@ button, .row, .choices label { display: flex; justify-content: center; align-ite
 #add.target { background: #78351b; box-shadow: inset 0 0 0 1px var(--gold); color: #fff3d6; }
 
 #panel {
-  position: fixed; inset: var(--top) var(--right) auto auto; margin: 0; padding: 0; border: 0; border-radius: 5px;
+  position: fixed; inset: var(--top) var(--right) auto auto; margin: 0; padding: 0; border: 0; border-radius: 12px;
   width: min(340px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); max-width: none; max-height: none;
   transform: scale(var(--panel-scale, 1)); transform-origin: 100% 0;
-  color: var(--cream); background: none; overflow: hidden; box-shadow: 0 8px 36px #000b;
-  opacity: 0; transition: opacity .2s, display .2s allow-discrete, overlay .2s allow-discrete;
+  color: #f5e8d8; background: transparent; overflow: hidden; box-shadow: 0 12px 40px #000b, 0 2px 6px #0008;
+  opacity: 0; transition: opacity .18s, display .18s allow-discrete, overlay .18s allow-discrete;
 }
 #panel[open] { opacity: 1; }
 @starting-style { #panel[open] { opacity: 0; } }
 #panel::backdrop { background: transparent; }
-/* The brick is the form's, so a press on it is not a press outside the panel. */
 #panel form {
-  display: grid; grid-template-columns: 100%; padding: 8px; box-shadow: inset 0 0 0 1px #ffc18826;
+  display: flex; flex-direction: column; border-radius: inherit; padding: 1px;
+  max-height: calc((100dvh - var(--top) - var(--bottom)) / var(--panel-scale, 1) - 2px);
+  background: linear-gradient(#191613, #191613) content-box, linear-gradient(160deg, #ad7a50, #47352a 38%, #50321e 79%, #c77b42);
+}
+#panel form > * { padding-inline: 20px; }
+header {
+  display: flex; align-items: center; gap: 11px; min-height: 48px; padding-top: 7px; border-radius: 11px 11px 0 0;
+  background: radial-gradient(ellipse 195px 96px at 14% 0, #71381666, transparent), linear-gradient(#251e19, #191613);
+}
+header > svg { width: 25px; height: 28px; color: var(--gold); stroke-width: 1.6; }
+h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.025em; }
+.close { width: 44px; margin-right: -10px; color: var(--dim); }
+[role=tablist] { display: flex; flex: none; gap: 10px; background: #191613; box-shadow: inset 0 -1px var(--line); }
+[role=tab] { position: relative; flex: 1; color: var(--dim); font-size: 13px; font-weight: 500; }
+[role=tab][aria-selected=true] { color: var(--gold); }
+[role=tab][aria-selected=true]::after {
+  content: ""; position: absolute; inset: auto 0 0; height: 2px; border-radius: 1px; background: currentColor;
+}
+#panel [role=tab]:focus-visible { outline: 1px solid var(--gold); outline-offset: -4px; }
+#panel [role=tab]:focus-visible::after { display: none; }
+#panel section:focus-visible { outline: 1px solid var(--gold); outline-offset: -1px; }
+#shortcuts {
+  mask: linear-gradient(transparent 3px, #000 14px, #000 calc(100% - 14px), transparent calc(100% - 3px));
+}
+#panel form > section {
+  padding-block: 18px; overflow: auto; overscroll-behavior: contain; scroll-padding-block: 8px; scrollbar-width: thin;
+  scrollbar-color: #80553b transparent; border-radius: 0 0 11px 11px;
+  /* The two local layers cover the arrows when the list reaches either end. */
   background:
-    repeating-linear-gradient(90deg, transparent 0 42px, #28120d 42px 44px) top / 100% 8px no-repeat,
-    repeating-linear-gradient(90deg, transparent 0 28px, #32170e 28px 30px, transparent 30px 44px) bottom / 100% 8px no-repeat,
-    repeating-linear-gradient(transparent 0 22px, #29130e 22px 24px) center / 100% calc(100% - 16px) no-repeat,
-    linear-gradient(#522c20, #673522 70%, #934720);
+    linear-gradient(#191613 48%, transparent) center top / 100% 32px no-repeat local,
+    linear-gradient(transparent, #191613 52%) center bottom / 100% 32px no-repeat local,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 7 6 2l5 5' stroke='%23f6b575' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right 5px top 7px / 11px 8px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23f6b575' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right 5px bottom 7px / 11px 8px no-repeat,
+    linear-gradient(#080604, transparent) center top / 100% 13px no-repeat,
+    linear-gradient(transparent, #080604) center bottom / 100% 13px no-repeat #191613;
 }
-/* Both pages lie in one cell, so the panel keeps the size of the taller page. */
-#panel section {
-  grid-area: 1 / 1; display: flex; flex-direction: column; box-sizing: border-box;
-  max-height: calc((100dvh - var(--top) - var(--bottom)) / var(--panel-scale, 1) - 16px); padding: 0 16px 8px;
-  overflow: auto; overscroll-behavior: contain; scroll-padding-block: 4px; scrollbar-width: thin; scrollbar-color: #77503c #1b120d;
-  background: linear-gradient(#150f0b, #21150e); box-shadow: inset 0 0 6px #000;
-}
-#panel section[inert] { visibility: hidden; }
-#panel section > * { flex: none; }
-header { display: flex; align-items: center; gap: 9px; min-height: 44px; padding-top: 4px; }
-header > svg, #relight svg { color: var(--gold); }
-h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; }
-header button { width: 44px; color: var(--dim); }
-.close { margin-right: -10px; }
-#back { margin-inline: -12px; }
-h3 { margin: 6px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--gold); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
-.name { margin: 10px 0 5px; color: var(--dim); font-size: 13px; }
-.choices { display: flex; gap: 4px; }
-.choices label { position: relative; flex: 1; font-size: 13px; color: #ddc5ad; background: #ffffff09; }
+.name { font-weight: 550; margin: 16px 0 7px; }
+.name:first-child { margin-top: 0; }
+.choices { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #0e0d0b; box-shadow: 0 0 0 1px var(--line); }
+.choices label { position: relative; flex: 1; color: #d6c6b6; font-size: 13px; gap: 3px; }
+#fire .choices label { flex-direction: column; min-height: 70px; }
+#fire .choices svg { width: 46px; height: 28px; stroke-width: 1.5; color: var(--gold); }
 .choices input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
-.choices label:hover, button:hover, .row:hover { background: #ffce9214; color: #fff3db; }
-.choices label:has(:checked) { background: #6b3518; box-shadow: inset 0 0 0 1px #e08a4a; color: #fff0d2; font-weight: 600; }
-#relight, #keys, .row { justify-content: start; padding-inline: 8px; }
-#relight { margin-top: 8px; box-shadow: inset 0 0 0 1px #ffc3863d; }
-#keys, .row { margin-inline: -8px; }
-.row { margin-block: 4px 6px; }
-.row input { width: 20px; height: 20px; margin: 0; accent-color: var(--gold); cursor: pointer; }
-hr { margin: auto 0 6px; border: 0; border-top: 1px solid var(--line); }
-#keys svg:last-child { width: 16px; }
-kbd { display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px; border-radius: 4px; background: #2c1d15; color: #f0d6b6; font: 600 11px/1 system-ui, sans-serif; text-align: center; vertical-align: middle; }
-button kbd, .row kbd { margin-left: auto; }
-dl { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 12px; margin: 6px 0 0; font-size: 13px; }
-dt, dd { margin: 0; padding: 3px 0; }
-dd { color: var(--dim); text-align: right; }
-#panel p { margin: 6px 0 0; color: var(--dim); font-size: 12px; }
-@media (max-width: 310px) {
-  #panel section { padding-inline: 10px; }
-  .choices { flex-wrap: wrap; }
-  .choices label { flex-basis: 44px; }
+.choices label:hover, button:not([role=tab]):hover, .row:hover { background: #ffce9211; color: #fff3db; }
+[role=tab][aria-selected=false]:hover { color: #fff3db; }
+#fire .choices label:has(:checked) { background: radial-gradient(ellipse at 50% 120%, #763c17, #321f14 85%); }
+.choices label:has(:checked) { color: #ffdfb6; background: #4a2d1c; box-shadow: inset 0 0 0 1px #df924999; font-weight: 600; }
+.choices label:has(:focus-visible) { outline-offset: 0; }
+.row { justify-content: start; padding-inline: 6px; margin: 14px -6px -4px; font-weight: 500; }
+.row svg, #relight svg { color: var(--gold); }
+.row input {
+  flex: none; appearance: none; margin: 0; padding: 3px; width: 34px; border-radius: 20px; cursor: pointer;
+  background: #524a43; box-shadow: inset 0 0 0 1px #ffecd01c;
 }
-@media (pointer: coarse) { .keys { order: 1; } }
+.row input::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: #fff5e3; }
+.row input:checked { background: var(--gold); }
+.row input:checked::before { transform: translateX(100%); background: #361c0d; }
+.actions { display: grid; gap: 6px; padding-top: 15px; margin-top: 14px; border-top: 1px solid var(--line); }
+.actions button { justify-content: start; padding-inline: 11px; font-weight: 550; border-radius: 8px; }
+#lay {
+  color: #fff0da; background: linear-gradient(110deg, #78411f, #59321d);
+  box-shadow: inset 0 0 0 1px #e7965499, inset 0 1px #ffd0a266;
+}
+#lay:hover { background: #864823; }
+#lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
+#relight { box-shadow: inset 0 0 0 1px var(--line); }
+kbd {
+  display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
+  border-radius: 5px; background: #f5c69c09; color: #f0d6b6; font: 500 11px/1 system-ui, sans-serif;
+  text-align: center; vertical-align: middle;
+}
+button kbd, .row kbd { margin-left: auto; }
+h3 { margin: 0 0 5px; color: var(--gold); font-size: 12px; font-weight: 600; }
+dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: center; gap: 0 10px; margin: 0; font-size: 13px; }
+dl + h3 { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+dt, dd { margin: 0; padding: 3px 0; }
+dd { color: #d2bdab; text-align: right; text-wrap: balance; }
+#panel p { margin: 7px 0 0; color: var(--dim); font-size: 12px; }
+@media (max-width: 360px) {
+  #panel form > * { padding-inline: 12px; }
+  [role=tablist] { gap: 0; }
+  .choices { flex-wrap: wrap; }
+  .choices label { flex-basis: 50px; }
+  h2 { font-size: 18px; }
+}
 @media (prefers-reduced-motion: reduce) { #panel, #add, #gear { transition: none; } }
-@media (forced-colors: active) { .choices label:has(:checked) { border: 2px solid Highlight; } }
+@media (forced-colors: active) {
+  .choices label:has(:checked), [role=tab][aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .row input { appearance: auto; width: 20px; height: 20px; }
+  .row input::before { display: none; }
+}
 canvas:first-child[hidden] ~ :is(button, #meter, #thermo) { display: none; }
 #thermo { pointer-events: none; }
 #thermo i {
@@ -161,26 +202,36 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 </section>
 </div>
 <p id="thermo-said" class="said" aria-live="polite"></p>
-<dialog id="panel" aria-label="Hearth settings">
+<dialog id="panel" aria-labelledby="heading">
 <form method="dialog">
-<section>
 <header>
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
-<h2>Settings</h2>
+<svg viewBox="0 0 28 30" aria-hidden="true"><path d="M5 22C1 15 11 12 10 5c2 1 4 3 4 5 2-2 3-5 2-8 9 7 11 14 6 20M10 21c-3-4 3-6 4-9 0 3 7 5 4 9"/><path d="m3 24 22 4M3 28l22-4"/></svg>
+<h2 id="heading">Hearth settings</h2>
 <button class="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </header>
-<h3>Fire</h3>
+<div role="tablist" aria-label="Settings">
+<button type="button" role="tab" id="hearth" aria-controls="fire" aria-selected="true">Fire</button>
+<button type="button" role="tab" id="screen" aria-controls="display" aria-selected="false" tabindex="-1">Display</button>
+<button type="button" role="tab" id="keys" aria-controls="shortcuts" aria-selected="false" tabindex="-1" aria-keyshortcuts="?">Shortcuts</button>
+</div>
+<section id="fire" role="tabpanel" aria-labelledby="hearth">
 <div class="name" id="air">Airflow</div>
 <div class="choices" role="radiogroup" aria-labelledby="air">
-<label><input type="radio" name="draft" value="0.1">Calm</label>
-<label><input type="radio" name="draft" value="0.5">Gentle</label>
-<label><input type="radio" name="draft" value="0.9">Brisk</label>
+<label><input type="radio" name="draft" value="0.1"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M9 18c6 0 10-3 15-3 4 0 6 2 10 2M17 11l4-1M27 21l3 .5"/></svg>Calm</label>
+<label><input type="radio" name="draft" value="0.5"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M4 16c10 0 14-7 23-7 4 0 6 1 11 .5M10 21c8 0 13-7 20-7h4M16 7l4-1m11 13 4-1"/></svg>Gentle</label>
+<label><input type="radio" name="draft" value="0.9"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M5 11c11 0 16-8 26-7M3 17c15 0 18-9 30-8 5 .4 9-1 9-4M7 23c11-1 16-9 27-9h3M27 21l6-2m6-10 3-1"/></svg>Brisk</label>
 </div>
+<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>
+Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
+<div class="actions">
+<button type="button" id="lay"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg>Add wood<kbd aria-hidden="true">A</kbd></button>
 <button id="relight" type="button" aria-keyshortcuts="R">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
-<h3>Display</h3>
+</div>
+</section>
+<section id="display" role="tabpanel" aria-labelledby="screen" hidden>
 <div class="name" id="qual">Quality</div>
 <div class="choices" role="radiogroup" aria-labelledby="qual">
 <label><input type="radio" name="quality" value="auto">Auto</label>
@@ -201,52 +252,37 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 <label><input type="radio" name="ui" value="125">125%</label>
 <label><input type="radio" name="ui" value="150">150%</label>
 </div>
-<label class="row">Show meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
-<label class="row">Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
-<hr>
-<button id="keys" type="button" aria-keyshortcuts="?">
-<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6.5 10h.01M10.2 10h.01M13.8 10h.01M17.5 10h.01M8 14h8"/></svg>
-Shortcuts<kbd aria-hidden="true">?</kbd>
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
-</button>
+<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M5 14h1m1-5 1 1m4-4v1m6 7h1"/><circle cx="12" cy="14" r="2"/></svg>
+Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
 </section>
-<section inert>
-<header>
-<button id="back" type="button" aria-label="Back to settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
-<h2>Shortcuts</h2>
-<button class="close" aria-label="Close shortcuts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
-</header>
-<h3 class="keys">Keyboard</h3>
-<dl class="keys">
-<dt>Show these shortcuts</dt><dd><kbd>?</kbd></dd>
-<dt>Open settings</dt><dd><kbd>H</kbd></dd>
-<dt>Add wood</dt><dd><kbd>A</kbd></dd>
-<dt>Light a fresh fire</dt><dd><kbd>R</kbd></dd>
-<dt>Show or hide the meter</dt><dd><kbd>M</kbd></dd>
-<dt>Show or hide the thermometer</dt><dd><kbd>T</kbd></dd>
-<dt>Aim the thermometer</dt><dd>Arrow keys</dd>
-<dt>Pin the reading position</dt><dd><kbd>Enter</kbd></dd>
-<dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
-<dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
-<dt>Reach Add wood and Settings</dt><dd><kbd>Tab</kbd></dd>
-</dl>
-<h3>Mouse and touch</h3>
+<section id="shortcuts" role="tabpanel" aria-labelledby="keys" tabindex="0" hidden>
+<h3>Tend the fire</h3>
 <dl>
-<dt>Show the controls</dt><dd>Move or tap</dd>
-<dt>Lay a log</dt><dd>Click Add wood</dd>
-<dt>Place a log yourself</dt><dd>Drag from Add wood</dd>
-<dt>Move a log</dt><dd>Drag it</dd>
-<dt>Throw a log</dt><dd>Let go mid-drag</dd>
-<dt>Lift and turn one end</dt><dd>Drag near that end</dd>
-<dt>Tilt a held log</dt><dd>Scroll</dd>
-<dt>Move it closer or farther</dt><dd>Side wheel or Shift + scroll</dd>
-<dt>Nudge a log</dt><dd>Tap it</dd>
-<dt>Take a log out</dt><dd>Drop it on Remove</dd>
-<dt>Fade a log out</dt><dd>Move most of it offscreen</dd>
-<dt>Take a log out at once</dt><dd>Middle-click it</dd>
-<dt>Bend the flames</dt><dd>Sweep the mouse</dd>
-<dt>Open settings</dt><dd>Double-click open air</dd>
-<dt>Pin the thermometer</dt><dd>Click or tap</dd>
+<dt>Add wood</dt><dd><kbd>A</kbd></dd>
+<dt>Place a new log</dt><dd>Drag from Add wood</dd>
+<dt>Nudge or move</dt><dd>Tap or drag a log</dd>
+<dt>Throw a log</dt><dd>Let go while moving</dd>
+<dt>Turn end over end</dt><dd>Scroll up or down</dd>
+<dt>Angle front to back</dt><dd>Keep scrolling</dd>
+<dt>Closer or farther</dt><dd>Scroll sideways</dd>
+<dt>Fine depth control</dt><dd><kbd>Shift</kbd> + scroll</dd>
+<dt>Remove a log</dt><dd>Middle-click or drag out</dd>
+<dt>Stir the air</dt><dd>Sweep the pointer</dd>
+<dt>Start fresh</dt><dd><kbd>R</kbd></dd>
+</dl>
+<h3>Thermometer</h3>
+<dl>
+<dt>Show or hide</dt><dd><kbd>T</kbd></dd>
+<dt>Aim</dt><dd>Pointer or arrow keys</dd>
+<dt>Pin or release</dt><dd>Tap or press <kbd>Enter</kbd></dd>
+<dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
+</dl>
+<h3>Display</h3>
+<dl>
+<dt>Settings</dt><dd><kbd>H</kbd></dd>
+<dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
+<dt>Performance meter</dt><dd><kbd>M</kbd></dd>
+<dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
 </dl>
 </section>
 </form>

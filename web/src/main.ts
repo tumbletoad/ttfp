@@ -350,9 +350,8 @@ async function start(): Promise<void> {
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
   const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
-  const pages = panel.querySelectorAll('section');
-  const toShortcuts = panel.querySelector<HTMLButtonElement>('#keys')!;
-  const back = panel.querySelector<HTMLButtonElement>('#back')!;
+  const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
+  const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
   const showThermo = panel.querySelector<HTMLInputElement>('[name=thermo]')!;
 
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
@@ -382,12 +381,25 @@ async function start(): Promise<void> {
     restsAt = Math.max(restsAt, performance.now() + ms);
     idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
   };
-  /** Shows the panel's settings, or its shortcuts, with the focus on `on`. */
-  const turn = (shortcuts: boolean, on: HTMLElement): void => {
-    pages[0].inert = shortcuts;
-    pages[1].inert = !shortcuts;
-    on.focus();
+  const selectTab = (index: number): void => {
+    tabs.forEach((tab, i) => {
+      tab.setAttribute('aria-selected', String(i === index));
+      tab.tabIndex = i === index ? 0 : -1;
+      pages[i].hidden = i !== index;
+    });
+    tabs[index].focus();
   };
+  tabs.forEach((tab, i) => {
+    tab.addEventListener('click', () => selectTab(i));
+    tab.addEventListener('keydown', e => {
+      if (e.key === 'Home') selectTab(0);
+      else if (e.key === 'End') selectTab(tabs.length - 1);
+      else if (e.key === 'ArrowLeft') selectTab((i + tabs.length - 1) % tabs.length);
+      else if (e.key === 'ArrowRight') selectTab((i + 1) % tabs.length);
+      else return;
+      e.preventDefault();
+    });
+  });
   const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
     // Opening the panel must leave a seeded or URL draft exactly as it was.
@@ -403,7 +415,8 @@ async function start(): Promise<void> {
       showStats.checked = meter.shown;
       panel.showModal();
     }
-    turn(shortcuts, shortcuts ? back : choice);
+    selectTab(shortcuts ? 2 : 0);
+    pages[shortcuts ? 2 : 0].scrollTop = 0;
   };
   const relight = (): void => {
     panel.close();
@@ -414,8 +427,10 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
   gear.addEventListener('click', () => openPanel());
-  toShortcuts.addEventListener('click', () => turn(true, back));
-  back.addEventListener('click', () => turn(false, toShortcuts));
+  panel.querySelector('#lay')!.addEventListener('click', () => {
+    panel.close();
+    add.click();
+  });
   panel.addEventListener('close', () => canvas.focus());
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
