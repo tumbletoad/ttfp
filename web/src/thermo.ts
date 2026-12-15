@@ -4,7 +4,6 @@ import type { Fire } from './fire';
 const AMBIENT = 300;
 const COAL_SPREAD = 0.08;
 const BED_MIDDLE = FLOOR + 0.015;
-const FIRE_EDGE = 0.08;
 const BED_SEEN = BED_SURFACE + SLANT * 0.2;
 
 export interface Reading { label: string; kelvin?: number; note: string }
@@ -12,7 +11,7 @@ export interface Reading { label: string; kelvin?: number; note: string }
 // One map covers both surface texels, the gas peak and two short rows of ember heat.
 export interface Taken {
   aim: number; gen: number; size: number; gx: number; nx: number;
-  cell: number; reach: number; wood: Float32Array;
+  cell: number; wood: Float32Array;
   rows?: { from: number; count: number; j: number; fy: number };
 }
 
@@ -35,13 +34,12 @@ export function material(bytes: ArrayBuffer, t: Taken): Reading {
   const r = t.rows;
   if (!r || !(c[0] >= -2 && c[0] <= -1)) return { label: 'Surface', note: 'no temperature here' };
   const ax = Math.min(Math.max(t.gx + (-c[0] - 1.5) * COAL_SPREAD / t.cell - 0.5, 0), t.nx - 1.001), i = Math.floor(ax);
-  // At the edges the bed relaxes to an artificial glow floor of 750 K.
-  const lit = (t.reach - (Math.abs(i + 1 - t.nx / 2) + 0.5) * t.cell) / FIRE_EDGE;
-  if (lit < 1) return { label: 'Embers', note: lit <= 0 ? 'not burning here' : 'fire edge' };
   const f = new Float32Array(bytes, 16, 2 * r.count), at = (row: number, n: number) => f[row * r.count + n - r.from];
   const row = (k: number) => at(k, i) + (at(k, i + 1) - at(k, i)) * (ax - i);
   const offset = c[3] - Math.floor((c[3] + 640) / 1024) * 1024;
-  return { label: 'Embers', kelvin: Math.max(row(0) + (row(1) - row(0)) * r.fy + offset, 0), note: 'estimated' };
+  const temp = row(0) + (row(1) - row(0)) * r.fy;
+  const kelvin = temp + offset * Math.min(1, Math.max(0, (temp - AMBIENT) / 800));
+  return { label: 'Embers', kelvin, note: 'estimated' };
 }
 
 export function gas(rise: number, previous?: number): Reading {
@@ -175,7 +173,7 @@ export class Thermometer {
     if (rows) for (let k = 0; k < 2; k++) {
       encoder.copyBufferToBuffer(p.therm, 4 * ((rows.j + k) * nx + rows.from), buffer, 16 + 4 * k * rows.count, 4 * rows.count);
     }
-    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, reach: p.reach, wood: p.wood.slice(), rows };
+    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, wood: p.wood.slice(), rows };
   }
 
   submitted(): void {

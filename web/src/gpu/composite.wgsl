@@ -177,6 +177,15 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
 fn carried_bits(y: f32) -> u32 { return (pack2x16float(vec2f(y, 0.0)) & 65535u) - 0x8400u; }
 fn owner_of(y: f32) -> u32 { return select(u32(-y - 1.0), carried_bits(y) >> 5u, y > -1.0); }
 
+// At flame exposure the last red seams fall below one display code.
+// Lift only their low light, including the reflection on nearby stone.
+fn ember_color(temp: f32, offset: f32) -> vec3f {
+  let kelvin = temp + offset * saturate((temp - AMBIENT) / 800.0);
+  let red = saturate((kelvin - 550.0) / 550.0) * saturate(1.0 + offset / 230.0);
+  let lift = 1.0 - 0.92 * smoothstep(805.0, 1130.0, kelvin);
+  return max(soot_color(kelvin), vec3f(0.88, 0.042, 0.002) * lift * red * red);
+}
+
 // One pixel of the surface cache, with temperature, fraction consumed and scorch on wood.
 // `decay` is what remains of a carried correction.
 fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> Surf {
@@ -236,7 +245,7 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> S
     albedo = mix(0.76 * albedo, vec3f(0.74 * a.r / (a.r + 0.077)), ash);
     // The hot rim scales with perimeter. Sparks still sample open area in c.z.
     let rim = sqrt(c.z * BED_EMISSIVITY);
-    glow = soot_color(max(therm_at(at) + heat, 0.0)) * rim * mix(1.0 + 0.45 * bare, 0.14, ash);
+    glow = ember_color(therm_at(at), heat) * rim * mix(1.0 + 0.45 * bare, 0.14, ash);
   } else if (c.z > 0.0) {
     glow = soot_color(max(therm_at(at) + heat, 0.0)) * c.z;
   }
@@ -269,7 +278,7 @@ fn bed_light(@builtin(global_invocation_id) id: vec3u) {
   var light: BedLight;
   for (var k = -4; k <= 4; k++) {
     let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
-    let color = soot_color(therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)));
+    let color = ember_color(therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)), 0.0);
     if (k == 0) { light.floor = color; }
     light.room += w * color;
     let u = (f32(id.x) + 0.5 + f32(k) * 0.007 / V.pitch) / f32(V.w);

@@ -42,6 +42,8 @@ An end can swing out of view while you turn a log in place. You can turn it back
 
 Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or the arrow keys. Click to pin or release the crosshair. On a touch screen, tap or drag to set its position. You can also use **Pin**, switch °C and °F with U, and close with Escape. While you aim you can inspect a log without moving it or stirring the air.
 
+The coals cool where the fire dies back. With automatic feeding off, the edges go dark first. A small patch in the middle stays hot enough to start again. Move a fresh piece close to it or use **Add**.
+
 The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
 Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. The fire grows as the wood heats up. Add wood close to the coals to feed it. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.

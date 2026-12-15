@@ -429,7 +429,7 @@ export class Scene {
   /** A click on an empty hearth aims for the coals. Dragging picks its own spot. */
   add(log: Log): Scene | undefined {
     const { a, b } = log;
-    const scale = this.halfWidth < VIEW_HEIGHT / 2 ? 0 : this.logs.length ? 0.5 : 0.25;
+    const scale = !this.logs.length || this.halfWidth < VIEW_HEIGHT / 2 ? 0 : 0.5;
     return this.place(grip(log, 0.5, [(a[0] + b[0]) * scale, 0.15, (a[2] + b[2]) * scale]), 'add');
   }
 
