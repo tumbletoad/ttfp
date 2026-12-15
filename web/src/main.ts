@@ -543,6 +543,11 @@ async function start(): Promise<void> {
       thermo.toggle(t.checked);
     }
   });
+  const rack = document.querySelector<HTMLButtonElement>('#rack')!;
+  const bar: HTMLElement[] = [rack, add, gear];
+  for (const button of [add, gear]) button.addEventListener('focus', () => tray.hidePopover());
+  const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
+  let remote = false;
   let heldArrow = '';
   window.addEventListener('keydown', (e) => {
     if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -551,16 +556,21 @@ async function start(): Promise<void> {
       e.preventDefault();
       return;
     }
-    if (thermo.on && !panel.open && !hands.busy && key.startsWith('arrow') && !tray.matches(':popover-open')) {
-      const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
-      const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
+    const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
+    const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
+    const navigating = (dx || dy) && (bar.includes(e.target as HTMLElement) || tray.matches(':popover-open'));
+    if (thermo.on && !panel.open && !hands.busy && (dx || dy) && !navigating) {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
       thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
       e.preventDefault();
       return;
     }
-    if (e.repeat) return;
+    if (key === 'tab' || key === 'h' || key === '?') remote = false;
+    if (e.repeat) {
+      if (remote && (key === 'enter' || (dy && panel.open && e.target !== pages[2]))) e.preventDefault();
+      return;
+    }
     if (key === 'escape' && tray.matches(':popover-open')) return;
     if (key === 'escape' && (hands.busy || hands.armed)) hands.cancel();
     else if (key === 'r') relight();
@@ -585,11 +595,49 @@ async function start(): Promise<void> {
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
-    else if (thermo.on && !panel.open) {
+    else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
       else if ((key === 'enter' || key === ' ') && (e.target === document.body || e.target === canvas)) thermo.pin();
       else return;
+      e.preventDefault();
+    } else if ((!hands.armed || navigating) && !e.shiftKey && !document.body.matches(':active')) {
+      const target = e.target as HTMLElement;
+      if ((dx || dy) && target instanceof HTMLButtonElement) remote = true;
+      if (!panel.open && !tray.matches(':popover-open') && (target === canvas || target === document.body)) {
+        if (!dx && !dy && key !== 'enter') return;
+        remote = true;
+        add.focus();
+      } else if (!remote) return;
+      else if (panel.open) {
+        // Move between rows without changing a value. Left and Right stay native.
+        const input = target instanceof HTMLInputElement;
+        if (input && target.type === 'checkbox' && key === 'enter') {
+          e.preventDefault();
+          target.click();
+          return;
+        }
+        const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy;
+        if (!step || (target === pages[2] && target.scrollTop)) return;
+        const rows = Array.from(panel.querySelectorAll<HTMLElement>(
+          '[aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
+        )).filter(el => el.checkVisibility());
+        const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
+        if (i < 0 || !rows[i + step]) return;
+        rows[i + step].focus();
+      } else if (tray.matches(':popover-open')) {
+        const i = items.indexOf(target);
+        if ((!dx && !dy) || (target !== rack && i < 0)) return;
+        items[i < 0 ? 0 : Math.max(0, Math.min(items.length - 1, i + dx + 3 * dy))].focus();
+      } else {
+        const i = bar.indexOf(target);
+        if (i < 0) return;
+        if (key === 'escape') {
+          hideControls();
+          canvas.focus();
+        } else if (dx || dy) bar[(i + dx + dy + bar.length) % bar.length].focus();
+        else return;
+      }
       e.preventDefault();
     }
   });
@@ -631,6 +679,7 @@ async function start(): Promise<void> {
   }
   document.addEventListener('visibilitychange', stopStirring);
   window.addEventListener('pointerdown', (e) => {
+    remote = false;
     stopStirring();
     if (e.pointerType === 'mouse') wake(MOUSE_REST);
   });
