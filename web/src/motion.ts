@@ -77,11 +77,14 @@ function pull(p: Body, hand: Grip, dt: number, fall = 0) {
   const x = slide ? 0 : a[0] + u * (b[0] - a[0]) - (p.cx + h * p.dx * p.cos);
   const y = slide ? 0 : a[1] + u * (b[1] - a[1]) - (p.cy + h * p.sin) - 0.5 * G * fall * (fall + dt);
   const z = depthError(p, hand);
-  const rate = Math.min(42, 3.2 / Math.sqrt(x * x + y * y + z * z));
+  // Brake when the stopping distance at the grip's force limit reaches the hand.
+  const limit = 53 * p.invMass;
+  const speed = slide ? Math.abs(p.vz) : Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
+  const rate = Math.min(42, 3.2 / Math.sqrt(x * x + y * y + z * z), 2 * limit / speed);
   const ax = slide ? 0 : 105 * (rate * x - p.vx);
   const ay = slide ? 0 : 105 * (rate * y - p.vy - G * fall);
   const az = 105 * (rate * z - p.vz);
-  const k = dt * Math.min(1, 53 * p.invMass / Math.sqrt(ax * ax + ay * ay + az * az));
+  const k = dt * Math.min(1, limit / Math.sqrt(ax * ax + ay * ay + az * az));
   // A contact can lever the picked end away. Let the pull counter it only up to the requested turn.
   if (p.contacts.length && !p.bringing) {
     const kick = k * h * p.mass * p.invPitch * (ay * p.cos - (ax * p.dx + az * p.dz) * p.sin);
