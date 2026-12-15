@@ -16,6 +16,7 @@ struct Step {
   wander: f32, gust_amp: f32, aim: vec2f,
   keys: array<vec4u, 3>,
   stroke: vec4f,
+  steam: f32,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;

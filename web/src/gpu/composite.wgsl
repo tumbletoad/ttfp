@@ -569,16 +569,22 @@ fn drop(vi: u32, s: u32) -> Streak {
   // Fade on the same display fraction as the travel, also after release.
   let left = max(0.0, SPARKS[k + 5u] - V.alpha * SPARKS[k + 6u]);
   var radius = max(0.52, SPARKS[k + 4u] / V.pitch);
+  let speed = length(v);
+  var blur = select(0.0036, 0.0016, kind >= 3.0) * speed / V.pitch;
   var light = WATER_GLINT;
   if (kind == 2.0) { light = AMBER_GLINT; }
   if (kind == 3.0) { light = vec4f(1.50, 0.31, 0.014, 0.0) * left; }
   if (kind == 4.0) {
-    radius *= 1.0 + 1.7 * (1.0 - left);
-    light = vec4f(0.006, 0.008, 0.009, 0.065) * (4.0 * left * (1.0 - left));
+    // The mist carries the hot share of the splash in place of a drop radius.
+    let steam = SPARKS[k + 4u];
+    let uv = p / (V.cell * vec2f(f32(V.nx), f32(V.ny))) + vec2f(0.5, 0.0);
+    let lamp = light_at(far0, uv);
+    let scattered = vec3f(0.015, 0.014, 0.013) * (lamp / (0.002 + lamp));
+    blur = 0.027 * speed / V.pitch;
+    radius = (0.004 + 0.0035 * steam) * (1.0 + 2.4 * (1.0 - left)) / V.pitch;
+    light = vec4f(scattered, 0.063) * (steam * 4.0 * left * (1.0 - left));
   }
-  let speed = length(v);
   let axis = select(vec2f(1.0, 0.0), v / max(speed, 0.0001), speed > 0.0001);
-  let blur = select(0.0036, 0.0016, kind >= 3.0) * speed / V.pitch;
   let along = sqrt(radius * radius + blur * blur);
   return glint(vi, p, axis, along, radius, light * (smoothstep(0.0, 0.5, left) * radius / along));
 }

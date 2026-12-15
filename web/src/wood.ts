@@ -247,13 +247,16 @@ export class Wood {
   }
 
   /** Treat the face the hand can see, feathering across the boundaries of its thirds. */
-  spray(tool: Tool, hit: Hit): void {
+  spray(tool: Tool, hit: Hit): number {
     const parts = this.material(hit.log.grain).parts;
+    let heat = 0;
     for (let i = 0; i < parts.length; i++) {
       const s = parts[i];
       const touch = smooth(2 * (1 - Math.abs(3 * hit.u - i - 0.5)));
       if (!touch) continue;
       if (tool === 'water') {
+        // A drop can wet two thirds. A graze on the hotter one transfers little heat.
+        heat = Math.max(heat, touch * (s.kelvin - 300));
         s.kelvin -= 0.19 * touch * (s.kelvin - 300);
         s.damp += 0.09 * touch * (1 - s.damp);
         s.coat *= 1 - 0.45 * touch;
@@ -264,6 +267,7 @@ export class Wood {
         s.kelvin += 0.95 * touch * Math.max(0, 1150 - s.kelvin);
       }
     }
+    return smooth((heat - 73) / 650);
   }
 
   slot(grain: number): number {

@@ -328,16 +328,19 @@ export class Fire {
     const tip = this.tip;
     this.tip = undefined;
     su[STEP.tool] = tip ? TOOL[tip.tool] : 0;
+    s[STEP.steam] = 0;
     if (tip) {
       s[STEP.aim] = tip.x;
       s[STEP.aim + 1] = tip.y;
       const { hit } = tip;
       if (hit) {
-        if (this.scene.logs.some(l => l.grain === hit.log.grain)) this.wood.spray(tip.tool, hit);
+        if (this.scene.logs.some(l => l.grain === hit.log.grain)) s[STEP.steam] = this.wood.spray(tip.tool, hit);
       } else if (tip.tool !== 'fuel' && Math.abs(tip.x) < this.scene.bedHalf) {
         const offset = BED_TOP - tip.y;
         const z = Math.max(-0.1, Math.min(0.1, offset / SLANT));
         const contact = 1 - smooth(Math.abs(offset - SLANT * z) / BED_DEPTH);
+        // Negative asks the projection to check for exposed, glowing coals.
+        if (contact && tip.tool === 'water') s[STEP.steam] = -smooth((contact * this.bed.at(tip.x, z) - 0.1) / 0.9);
         if (contact) this.bed.disturb(tip.x, z, (tip.tool === 'water' ? -1.6 : 2) * DT * contact);
       }
     }

@@ -55,6 +55,27 @@ test('one brush touch lights cold wood, water puts it out and the damp third dri
   assert.ok(step() > 0 && b.left < left);
 });
 
+test('only the wet face raises steam and the supply falls away as it cools', () => {
+  const { wood, hit, parts, step } = fresh();
+  assert.equal(wood.spray('water', hit), 0);
+  assert.equal(wood.spray('torch', hit), 0);
+  assert.equal(wood.spray('fuel', hit), 0);
+  assert.equal(wood.spray('water', { ...hit, u: 0 }), 0);
+  // A sliver of the spray still touches a hot neighbour after the centre is cold.
+  wood.spray('torch', { ...hit, u: 1 });
+  const aim = { ...hit, u: 0.505 };
+  let last = wood.spray('water', aim);
+  assert.ok(last > 0 && last <= 1);
+  for (let i = 0; i < 20; i++) {
+    step();
+    const steam = wood.spray('water', aim);
+    assert.ok(steam >= 0 && steam <= last);
+    last = steam;
+  }
+  assert.ok(parts[1].kelvin < 373);
+  assert.equal(last, 0);
+});
+
 test('a wet twig stays wet through regrips, then catches under the brush', () => {
   const { wood, scene, hit, parts, step } = fresh('twig');
   const b = parts[1];
