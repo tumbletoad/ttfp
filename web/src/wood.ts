@@ -499,7 +499,7 @@ export class Wood {
   /** Drags are provisional. A cancelled gesture takes its strikes with it. */
   proceed(scene: Scene, moving: boolean, seconds = 0, holding = false, exits?: readonly number[]): Scene {
     // Tending is suspended during a drag. Start the visitor's pause at release, even after a long hold.
-    if (this.preview && holding) this.preview.seconds = seconds + DT;
+    if (holding && !this.restart) this.nextFeed = Math.max(this.nextFeed, seconds + DT + MIN_FEED_GAP);
     if (!this.autoFeed || moving || holding || this.pending?.scene !== scene) this.pending = undefined;
     if (scene.strikes.length) {
       for (const hit of scene.strikes) {

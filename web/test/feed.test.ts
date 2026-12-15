@@ -227,6 +227,17 @@ test('an emptied hearth waits for the visitor, and switching automatic on again 
   assert.ok(f.scene.logs.length > 0);
 });
 
+test('moving an existing log delays the next automatic delivery', () => {
+  const f = fire(17, 1280, 720, { target: 'large' });
+  const log = f.scene.logs[0], held = f.scene.hold(log, 0.5);
+  f.wood.layout(held, true);
+  f.wood.proceed(held, true, 0, true);
+  f.steps++;
+  f.hand(held.place(log));
+  f.run(60);
+  assert.ok(f.added[0]?.t >= 38, `first addition at ${f.added[0]?.t}`);
+});
+
 test('a long drag still leaves the visitor time after putting the piece down', () => {
   const f = fire(21, 900, 900, { autoFeed: false });
   let empty = f.scene;
