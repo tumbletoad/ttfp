@@ -463,7 +463,7 @@ const HEAD: u32 = 16u;
 struct Streak {
   @builtin(position) pos: vec4f,
   @location(0) local: vec2f,
-  @location(1) light: vec3f,
+  @location(1) light: vec4f,
 }
 
 fn mark(at: u32, p: f32) -> vec4f {
@@ -477,8 +477,9 @@ fn mark(at: u32, p: f32) -> vec4f {
 @vertex
 fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) -> Streak {
   let at = HEAD + s * SLOT;
+  let kind = SPARKS[at + 14u];
   var out: Streak;
-  if (SPARKS[at + 14u] < 0.5) {
+  if (kind == 0.0) {
     out.pos = vec4f(2.0, 2.0, 0.0, 1.0);
     return out;
   }
@@ -503,15 +504,26 @@ fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) ->
   let p = m.xy / V.pitch - 0.5 * travel + vec2f(x, shear) * q.x + vec2f(0.0, y) * q.y;
   out.pos = vec4f(2.0 * p / vec2f(f32(V.w), f32(V.h)) - vec2f(0.0, 1.0), 0.0, 1.0);
   out.local = q;
+  if (kind == 2.0) {
+    // Ash reflects the surrounding fire and briefly covers what is behind it.
+    // Fade as it leaves and returns to the surface, or disperses aloft.
+    let uv = m.xy / (V.cell * vec2f(f32(V.nx), f32(V.ny))) + vec2f(0.5, 0.0);
+    let lamp = light_at(far0, uv);
+    let dust = vec3f(1.0, 0.76, 0.53) * (2.1 * lamp / (1.0 + 13.0 * lamp));
+    let fade = smoothstep(0.0, 0.034, m.y - SPARKS[at + 8u]) * smoothstep(0.0, 0.48, m.z);
+    let cover = min(0.75, 0.14 * size * size / (x * y));
+    out.light = vec4f(dust, 1.0) * (cover * face * fade);
+    return out;
+  }
   // Keep the smallest coals visible. Limit their radiance before the turn
   // so even a hot flake dims edge-on and blooms only with the scene.
   let color = soot_color(m.z);
   let light = color * (14.0 * max(size, 0.5) * max(size, 1.0) / (x * y));
-  out.light = face * light / (1.0 + 0.055 * light.r);
+  out.light = vec4f(face * light / (1.0 + 0.055 * light.r), 0.0);
   return out;
 }
 
 @fragment
 fn streak_fs(in: Streak) -> @location(0) vec4f {
-  return vec4f(in.light * exp(-0.5 * dot(in.local, in.local)), 0.0);
+  return in.light * exp(-0.5 * dot(in.local, in.local));
 }

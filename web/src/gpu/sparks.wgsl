@@ -1,7 +1,6 @@
-// Glowing bits of char thrown by the wood and the embers.
-// The gas carries each by its drag, its weight pulls it down, it burns and cools, and
-// it goes out. One workgroup holds every slot, one spark per invocation. `X` holds the
-// sparks, `F` the front view they fly through.
+// Glowing char and loose ash thrown by the wood and the embers.
+// One workgroup holds every slot, one particle per invocation. `X` holds the
+// particles, `F` the front view they fly through.
 
 @group(0) @binding(3) var<storage, read_write> X: array<f32>;
 
@@ -9,6 +8,7 @@ const MOST: u32 = 256u;
 const SLOT: u32 = 48u;
 const HEAD: u32 = 16u;
 const MARKS: u32 = 7u;
+const ASH_SLOTS: u32 = 8u;
 /** Lone sparks, and groups of sparks from one spot, per second at full sparks and unit flow. */
 const SINGLES: f32 = 18.0;
 const GROUPS: f32 = 18.0;
@@ -135,22 +135,43 @@ fn throw_spark(s: u32, at: vec2f, speed: f32, scale: f32, seed: u32) {
   let convection = exchange(size, temp, AMBIENT, 0.0).x;
   let burn_heat = convection * (temp - AMBIENT) + radiation(temp);
   let angle = uniform_in(&r, 0.0, TAU_S);
-  X[sx(s, 0u)] = at.x;
-  X[sx(s, 1u)] = at.y;
   X[sx(s, 2u)] = gas.y + speed * sin(aim);
   X[sx(s, 3u)] = gas.z + speed * cos(aim);
   X[sx(s, 4u)] = size;
-  X[sx(s, 5u)] = temp;
-  X[sx(s, 6u)] = 1.0;
   X[sx(s, 7u)] = burn_time;
   X[sx(s, 8u)] = burn_heat;
   X[sx(s, 9u)] = TAU_S * uniform_in(&r, SPIN.x, SPIN.y);
-  X[sx(s, 10u)] = angle;
   X[sx(s, 11u)] = uniform_in(&r, FLICKER.x, FLICKER.y);
+  X[sx(s, 14u)] = 1.0;
+  launch(s, at, temp, angle, pcg(&r));
+}
+
+// The trail carries remaining life in place of temperature for ash.
+// Slot 8 holds the height it settles back to in place of combustion heat.
+fn throw_ash(s: u32, seed: u32) {
+  var r = seed;
+  let at = lift.xy + 0.012 * vec2f(normal01(&r), normal01(&r));
+  let gas = gas_at(at);
+  X[sx(s, 2u)] = gas.y + lift.z + uniform_in(&r, -0.55, 0.55);
+  X[sx(s, 3u)] = max(gas.z, 0.0) + uniform_in(&r, 1.7, 3.2);
+  X[sx(s, 4u)] = uniform_in(&r, 2.4e-3, 4.1e-3);
+  X[sx(s, 7u)] = uniform_in(&r, 0.46, 0.82);
+  X[sx(s, 8u)] = at.y;
+  X[sx(s, 9u)] = TAU_S * uniform_in(&r, 0.85, 2.1);
+  X[sx(s, 11u)] = 0.72;
+  X[sx(s, 14u)] = 2.0;
+  launch(s, at, 1.0, uniform_in(&r, 0.0, TAU_S), pcg(&r));
+}
+
+fn launch(s: u32, at: vec2f, temp: f32, angle: f32, seed: u32) {
+  X[sx(s, 0u)] = at.x;
+  X[sx(s, 1u)] = at.y;
+  X[sx(s, 5u)] = temp;
+  X[sx(s, 6u)] = 1.0;
+  X[sx(s, 10u)] = angle;
   X[sx(s, 12u)] = 0.0;
   X[sx(s, 13u)] = 0.0;
-  X[sx(s, 14u)] = 1.0;
-  X[sx(s, 15u)] = bitcast<f32>(pcg(&r));
+  X[sx(s, 15u)] = bitcast<f32>(seed);
   for (var m = 0u; m < MARKS; m++) {
     X[sx(s, 16u + 4u * m)] = at.x;
     X[sx(s, 17u + 4u * m)] = at.y;
@@ -159,18 +180,17 @@ fn throw_spark(s: u32, at: vec2f, speed: f32, scale: f32, seed: u32) {
   }
 }
 
-// Moves a spark through one step of the flow, burns and cools it, and says whether it
-// still glows in the air.
+// One step through the flow. A spark burns and cools, ash settles or disperses.
 fn fly(s: u32) -> bool {
   let dt = DT / f32(PARTS);
+  let ash = X[sx(s, 14u)] == 2.0;
   var r = bitcast<u32>(X[sx(s, 15u)]);
   var at = vec2f(X[sx(s, 0u)], X[sx(s, 1u)]);
   var vel = vec2f(X[sx(s, 2u)], X[sx(s, 3u)]);
   let size = X[sx(s, 4u)];
   var temp = X[sx(s, 5u)];
-  var char = X[sx(s, 6u)];
-  let burn_time = X[sx(s, 7u)];
-  let burn_heat = X[sx(s, 8u)];
+  var remaining = X[sx(s, 6u)];
+  let lifetime = X[sx(s, 7u)];
   let spin = X[sx(s, 9u)];
   var angle = X[sx(s, 10u)];
   var eddy = vec2f(X[sx(s, 12u)], X[sx(s, 13u)]);
@@ -186,10 +206,26 @@ fn fly(s: u32) -> bool {
     eddy = eddy * keep + kick * vec2f(normal01(&r), normal01(&r));
     gas += eddy;
     let slip = length(gas - vel);
-    let ex = exchange(size, temp, air_temp, slip);
-    let viscosity = AIR_VISCOSITY * pow(air_temp / AMBIENT, 0.7);
-    let drag = 1.0 + 0.15 * pow(ex.y, 0.687);
-    let relax = DENSITY * size * size / (18.0 * viscosity * drag);
+    var relax: f32;
+    if (ash) {
+      // A thin skin catches up to the air quickly and rolls faster in a gust.
+      relax = 0.075 / (1.0 + 0.55 * slip);
+      remaining -= dt / lifetime;
+    } else {
+      let ex = exchange(size, temp, air_temp, slip);
+      let viscosity = AIR_VISCOSITY * pow(air_temp / AMBIENT, 0.7);
+      let drag = 1.0 + 0.15 * pow(ex.y, 0.687);
+      relax = DENSITY * size * size / (18.0 * viscosity * drag);
+      let oxygen = clamp(1.0 - heat / BURNT, 0.0, 1.0);
+      let burn_heat = X[sx(s, 8u)];
+      let burning = burn_heat * remaining * oxygen;
+      let capacity = DENSITY * HEAT_CAPACITY * size / (6.0 * dt);
+      let t = temp;
+      let glow = EMISSIVITY * STEFAN * t * t * t;
+      temp = (capacity * t + burning + ex.x * air_temp + 3.0 * glow * t
+        + EMISSIVITY * STEFAN * AMBIENT * AMBIENT * AMBIENT * AMBIENT) / (capacity + ex.x + 4.0 * glow);
+      remaining = max(remaining - dt * oxygen / lifetime, 0.0);
+    }
     let goal = vec2f(gas.x, gas.y - GRAVITY * relax);
     let k2 = exp(-dt / relax);
     let carried = relax * (1.0 - k2);
@@ -203,15 +239,8 @@ fn fly(s: u32) -> bool {
       vel += side * FLUTTER * speed * sin(2.0 * angle) * min(size / SIZE, 2.0) * dt;
     }
 
-    let oxygen = clamp(1.0 - heat / BURNT, 0.0, 1.0);
-    let burning = burn_heat * char * oxygen;
-    let capacity = DENSITY * HEAT_CAPACITY * size / (6.0 * dt);
-    let t = temp;
-    let glow = EMISSIVITY * STEFAN * t * t * t;
-    temp = (capacity * t + burning + ex.x * air_temp + 3.0 * glow * t
-      + EMISSIVITY * STEFAN * AMBIENT * AMBIENT * AMBIENT * AMBIENT) / (capacity + ex.x + 4.0 * glow);
-    char = max(char - dt * oxygen / burn_time, 0.0);
-    angle += spin * dt;
+    let rate = select(spin, spin * (0.65 + 0.5 * slip), ash);
+    angle += rate * dt;
     for (var m = 0u; m + 1u < MARKS; m++) {
       for (var f = 0u; f < 4u; f++) {
         X[sx(s, 16u + 4u * m + f)] = X[sx(s, 20u + 4u * m + f)];
@@ -220,21 +249,23 @@ fn fly(s: u32) -> bool {
     let last = 16u + 4u * (MARKS - 1u);
     X[sx(s, last)] = at.x;
     X[sx(s, last + 1u)] = at.y;
-    X[sx(s, last + 2u)] = temp;
+    X[sx(s, last + 2u)] = select(temp, remaining, ash);
     X[sx(s, last + 3u)] = angle;
 
     let ci = at.x / G.h + 0.5 * f32(G.nx);
     let cj = at.y / G.h;
     let inside = ci >= 0.0 && ci < f32(G.nx) && cj >= 0.0 && cj < f32(G.ny);
-    if (!inside || !(temp >= DARK)) { alive = false; break; }
-    if (F[G.air + u32(cj) * G.nx + u32(ci)] <= 0.0) { alive = false; break; }
+    if (!inside) { alive = false; break; }
+    if (ash) {
+      if (remaining <= 0.0 || at.y <= X[sx(s, 8u)]) { alive = false; break; }
+    } else if (!(temp >= DARK) || F[G.air + u32(cj) * G.nx + u32(ci)] <= 0.0) { alive = false; break; }
   }
   X[sx(s, 0u)] = at.x;
   X[sx(s, 1u)] = at.y;
   X[sx(s, 2u)] = vel.x;
   X[sx(s, 3u)] = vel.y;
   X[sx(s, 5u)] = temp;
-  X[sx(s, 6u)] = char;
+  X[sx(s, 6u)] = remaining;
   X[sx(s, 10u)] = angle;
   X[sx(s, 12u)] = eddy.x;
   X[sx(s, 13u)] = eddy.y;
@@ -258,6 +289,8 @@ var<workgroup> grouped: u32;
 var<workgroup> group_at: vec2f;
 var<workgroup> ends: array<u32, THROWS>;
 var<workgroup> spots: array<vec2f, THROWS>;
+// Origin, sideways push and count. Only the strongest warm knock lifts ash.
+var<workgroup> lift: vec4f;
 var<workgroup> base: u32;
 var<workgroup> free_scan: array<u32, MOST>;
 
@@ -274,6 +307,7 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     group_at = vec2f(X[GROUP_AT + 1u], X[GROUP_AT + 2u]);
     var held = select(0u, u32(X[GROUP_AT]), lit);
     var count = 0u;
+    var shed = false;
     if (lit) {
       let rate = amount * amount * flow * DT;
       singles = poisson(&r, SINGLES * rate);
@@ -281,7 +315,8 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
       // A new group takes over the last one's few stragglers.
       if (uniform01(&r) < GROUPS * rate) {
         held += 1u + poisson(&r, GROUP_EXTRA);
-        group_at = pick(&r, uniform01(&r) < FROM_EMBERS && F[G.scalars + TOTAL_EMBERS_AT] > 0.0);
+        shed = uniform01(&r) < FROM_EMBERS && F[G.scalars + TOTAL_EMBERS_AT] > 0.0;
+        group_at = pick(&r, shed);
         grouped = 1u;
       }
       let waiting = held;
@@ -305,14 +340,28 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
           (gas_at(spot).x > 80.0 || gas_at(spot + vec2f(0.0, 0.04)).x > 80.0)) {
         count += u32(X[at + 2u]);
         spots[k + 1u] = spot;
+        if (lift.w == 0.0) { lift = vec4f(spot, 0.0, ceil(0.25 * X[at + 2u])); }
       }
       ends[k + 1u] = count;
       X[at + 2u] = 0.0;
     }
     base = pcg(&r);
     X[0] = bitcast<f32>(r);
+    // Sample by distance swept across exposed embers, using a separate draw.
+    let stroke = S.stroke.zw;
+    var stir = base;
+    if (lift.w == 0.0 && amount > 0.0 && uniform01(&stir) < 8.0 * length(stroke)) {
+      let p = S.stroke.xy + 0.5 * stroke;
+      let c = p / G.h + vec2f(0.5 * f32(G.nx), 0.0);
+      if (sample_c(G.emb, c) > 0.0) { lift = vec4f(p, clamp(stroke.x * 18.0, -0.7, 0.7), 1.0); }
+    }
+    // A group of sparks leaving the bed can take a flake of ash with it.
+    if (shed && lift.w == 0.0 && uniform01(&stir) < 0.5) { lift = vec4f(group_at, 0.0, 1.0); }
   }
-  let free = X[sx(s, 14u)] < 0.5;
+  // Ash borrows the last few slots. Sparks can always reclaim them, so
+  // their scan and their random sequence stay the same even at capacity.
+  let kind = X[sx(s, 14u)];
+  let free = kind != 1.0;
   free_scan[s] = select(0u, 1u, free);
   workgroupBarrier();
   for (var off = 1u; off < MOST; off <<= 1u) {
@@ -340,6 +389,8 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
       let at = spots[k] + KNOCK_SPREAD * vec2f(normal01(&r), normal01(&r));
       throw_spark(s, at, uniform_in(&r, POP_THROW.x, POP_THROW.y), POP_SIZE, pcg(&r));
     }
+  } else if (kind == 0.0 && s >= MOST - ASH_SLOTS && (s + base) % ASH_SLOTS < u32(lift.w)) {
+    throw_ash(s, base ^ (s * 0x9E3779B9u));
   }
   if (X[sx(s, 14u)] > 0.5) {
     if (!fly(s)) { X[sx(s, 14u)] = 0.0; }
