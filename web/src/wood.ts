@@ -1,6 +1,7 @@
 import { BED_DEPTH, FLOOR } from './camera';
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE } from './life';
+import { STRIKE_SPEED } from './motion';
 import { type Key, noise, placeSeed, Rng } from './rng';
 import { FIRST_FRESH, grip, half, type Load, type Log, type Scene, smooth, type Strike } from './scene';
 import { kilograms } from './solid';
@@ -18,7 +19,6 @@ const DROPS = 4;
 const KEEP = 0.5625;
 const STEP = 0.002;
 const IMPACT_TIME = 0.008;
-const STRIKE_SPEED = 1.4;
 // Effective bending strength in pascals of sound wood and of fissured charcoal. The sound
 // core shrinks and checks as it burns, so its share falls with the cube of the stock left.
 const SOUND = 134e3;
@@ -118,8 +118,9 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
       moment = bed * span * Math.abs(left + (right - left) * bearing / supported);
     } else {
       const bend = (at: number) => Math.max(0, u - at) - u * u * (0.5 + (at - 0.5) * (2 * u - 3));
-      let m = bend(load.u);
-      for (const c of supports) m -= bend(c.u) * c.force / reaction;
+      // A transmitted blow is spread over the rider's contacts.
+      let m = load.u === undefined ? 0 : bend(load.u);
+      for (const c of load.u === undefined ? contacts : supports) m -= bend(c.u) * c.force / reaction;
       const arm = Math.abs(m) * length;
       moment = arm * load.mass * load.speed / IMPACT_TIME * (1 - f);
     }

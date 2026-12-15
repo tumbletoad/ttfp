@@ -406,7 +406,7 @@ function spend(grain: number, without: number[] = []) {
 }
 
 test('a brittle span can carry the same rider over a bearing that snaps it in midspan', () => {
-  const splits = (length: number, stock: number, at: number, speed = 0) => {
+  const splits = (length: number, stock: number, at: number, speed = 0, rider = false) => {
     const rng = new Rng(seedOf(53));
     const wood = new Wood(new Life(rng).patches);
     let s = new Scene(rng.next(), 1440, 900, 0.9);
@@ -432,7 +432,15 @@ test('a brittle span can carry the same rider over a bearing that snaps it in mi
     s = tended(wood, s, 20);
     settle();
     const span = s.logs.find(l => l.grain === beam.grain)!;
-    cross((at - 0.5) * length, Math.max(span.a[1], span.b[1]) + (speed ? 0.09 : 0.073), 0.04, speed);
+    const x = (at - 0.5) * length;
+    let y = Math.max(span.a[1], span.b[1]);
+    if (rider) {
+      cross(x, y + 0.073, 0.04);
+      settle();
+      assert.equal(tended(wood, s, 25), s);
+      y += 0.08;
+    }
+    cross(x, y + (speed ? 0.09 : 0.073), 0.04, speed);
     if (speed) {
       wood.layout(s);
       for (let i = 0; i < 120 && s.advance(DT); i++) {
@@ -453,6 +461,8 @@ test('a brittle span can carry the same rider over a bearing that snaps it in mi
   assert.ok(splits(0.24, 0.3, 0.5));
   assert.ok(splits(0.4, 0.4, 0.5, 1.8));
   assert.ok(!splits(0.4, 0.4, 0.86, 1.8));
+  assert.ok(!splits(0.4, 0.6, 0.86, 3, true));
+  assert.ok(splits(0.4, 0.6, 0.5, 3, true));
 });
 
 test('a bridging span holds while sound and snaps clear of its ends once spent, conserving its stock', () => {

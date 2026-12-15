@@ -2,6 +2,7 @@ import { BED_TOP, FLOOR, SLANT } from './camera';
 import type { Log, Scene } from './scene';
 import { endRing, kilograms, type Piece, rim, type Touch, touch } from './solid';
 
+export const STRIKE_SPEED = 1.4;
 const G = 9.81;
 const SKIN = 0.0002;
 const REST = 0.18;
@@ -13,7 +14,7 @@ const ROLL = 0.34;
 const clamp = (x: number, limit: number) => Math.min(limit, Math.max(-limit, x));
 
 export type Load = { log: Log; mass: number; contacts: { u: number; force: number; other?: number }[] };
-export type Strike = { grain: number; u: number; speed: number; mass: number; supports?: Load['contacts'] };
+export type Strike = { grain: number; u?: number; speed: number; mass: number; supports?: Load['contacts'] };
 type Delivery = { age: number; target: Log; peak: number };
 export type Grip = { target: Log; u: number };
 
@@ -288,6 +289,20 @@ function impacts(scene: Scene, a: Body, pile: Body[], dt: number) {
       strike(scene, a, p, mass, speed, p.ny);
       const b = p.other === undefined ? undefined : pile.find(q => q.log.grain === p.other);
       if (b) strike(scene, b, p, mass, speed, -p.ny);
+      // A hard blow can reach a bearing through a seated rider. Share only the
+      // measured downward reaction, capped by the incoming effective impulse.
+      const struck = p.ny < -0.5 ? a : p.ny > 0.5 ? b : undefined;
+      const vertical = speed * Math.abs(p.ny);
+      if (struck && vertical >= STRIKE_SPEED) {
+        const force = struck.contacts.reduce((n, c) => n + Math.max(0, c.force), 0);
+        const scale = Math.min(mass / force, dt / vertical);
+        for (const q of pile) {
+          if (!q.awake || q === a || q === b) continue;
+          let load = 0;
+          for (const c of q.contacts) if (c.other === struck.log.grain && c.force < 0) load -= c.force;
+          if (load) scene.strikes.push({ grain: q.log.grain, mass: load * scale, speed: vertical * q.cos, supports: q.contacts });
+        }
+      }
       const sparks = Math.min(10, Math.floor(10 * Math.sqrt(0.5 * mass) * speed));
       if (sparks >= 2 && !a.impacts.some(h => !h.impulse)) scene.knocks.push({ x: p.x, y: p.y - SLANT * p.z, sparks });
       hit.impulse = 0;
