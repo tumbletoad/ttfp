@@ -351,11 +351,17 @@ fn spray(s: u32) {
     var size = uniform_in(&r, 0.00045, 0.0010);
     var life = uniform_in(&r, 0.10, 0.28);
     if (kind == WATER && s % 3u == 0u) {
-      // Sample just outside the cooled centre. Hot gas lifts a fuller wisp.
-      let heat = gas_at(p + vec2f(0.0, 0.06)).x;
+      // The bank cools faster than its glow. Require both at the pick.
+      var steam = S.steam;
+      if (steam < 0.0) {
+        let c = S.aim / G.h + vec2f(0.5 * f32(G.nx), 0.0);
+        steam = -steam * smoothstep(0.0, 0.007, sample_c(G.emb, c));
+      }
+      if (steam <= 0.0) { X[k + 7u] = 0.0; return; }
       kind = MIST;
-      size = 0.003 + 0.005 * smoothstep(40.0, 480.0, heat);
-      life = 0.28 + 0.16 * smoothstep(40.0, 480.0, heat);
+      size = steam;
+      life = 0.40;
+      v = vec2f(-0.04, 0.32) + 0.44 * v;
     } else if (kind == TORCH) {
       v *= 0.7;
       life *= 0.42;
@@ -379,7 +385,9 @@ fn spray(s: u32) {
     X[k + 4u] += 0.0015 * left * smoothstep(290.0, 760.0, gas.x);
     X[k + 6u] *= 2.0;
   }
-  if (kind == MIST || kind == TORCH) {
+  if (kind == MIST) {
+    v = mix(v, vec2f(0.0, 0.42) + 0.56 * gas.yz, 6.0 * DT);
+  } else if (kind == TORCH) {
     v = mix(v, vec2f(0.0, 0.34) + 0.35 * gas.yz, 6.0 * DT);
   } else {
     v += DT * (0.8 * (gas.yz - v) - vec2f(0.0, 5.8));
