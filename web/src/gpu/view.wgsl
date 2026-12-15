@@ -6,7 +6,7 @@ struct View {
   burn: u32, air: u32, emb: u32, near_texel: f32,
   near_du: f32, near_dv: f32, preview: vec2u,
   front: vec3f, layer_height: f32,
-  tint: vec4f,
+  tint: vec3f, layer_depth: f32,
 }
 
 @group(0) @binding(0) var<uniform> V: View;

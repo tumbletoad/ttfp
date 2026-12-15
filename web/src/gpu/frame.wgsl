@@ -36,6 +36,15 @@ fn aligned(p: vec2i, open: bool) -> vec4f {
 
 var<workgroup> rows: array<vec4f, 256>;
 var<workgroup> depth: array<f32, 256>;
+var<workgroup> share: array<f32, 256>;
+// About half a gas layer in depth. Wider spans can cross a silhouette.
+const FACE_SPAN: f32 = 0.05;
+
+fn foreground(p: vec2i) -> vec4f {
+  let front = textureLoad(near_cur, p, 0);
+  if (V.alpha >= 1.0) { return front; }
+  return mix(textureLoad(near_prev, p, 0), front, V.alpha);
+}
 
 // Each group shares two extra rows on each side of its 28 output rows.
 // Average the strip a tilted ray crosses in one gas layer after aligning
@@ -45,9 +54,15 @@ fn blend(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_id) l: vec3u
          @builtin(local_invocation_index) i: u32) {
   let y = i32(28u * g.y + l.y) - 2;
   let p = vec2i(i32(8u * g.x + l.x), clamp(y, 0, i32(V.ny) - 1));
-  let z = textureLoad(stops, p, 0).x;
-  depth[i] = z;
-  rows[i] = aligned(p, z == 0.0);
+  let stop = textureLoad(stops, p, 0);
+  let span = stop.x - stop.y;
+  let wood = stop.w < 0.0 && stop.y > 0.0 && span < V.layer_depth;
+  // Fade both ends of a tap as a gap opens behind the face. A hard
+  // cutoff switches a whole strip on or off along a receding edge.
+  depth[i] = stop.x;
+  share[i] = select(0.0, 1.0 - smoothstep(0.5 * V.layer_depth, V.layer_depth, span), wood);
+  if (wood) { rows[i] = foreground(p); }
+  else { rows[i] = aligned(p, stop.x == 0.0); }
   workgroupBarrier();
   if (l.y < 2u || l.y >= 30u || y >= i32(V.ny)) { return; }
 
@@ -57,15 +72,29 @@ fn blend(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_id) l: vec3u
   let width = V.layer_height * f32(V.ny);
   let variance = min(width * width / 12.0, 2.0);
   let w2 = max(0.0, 0.15 * variance - 0.1);
-  if (z + depth[i - 8u] + depth[i + 8u] == 0.0 &&
+  let w1 = 0.5 * variance - 4.0 * w2;
+  if (wood) {
+    // A tilted ray spans a strip even over a log. Fade the taps out
+    // across a depth change so a flame cannot jump to a nearer face.
+    let dz = (vec4f(depth[i - 16u], depth[i - 8u], depth[i + 8u], depth[i + 16u]) - depth[i]) / FACE_SPAN;
+    let neighbor = vec4f(share[i - 16u], share[i - 8u], share[i + 8u], share[i + 16u]);
+    let w = vec4f(w2, w1, w1, w2) * saturate(1.0 - dz * dz) * neighbor * share[i];
+    let center = 1.0 - 2.0 * (w1 + w2);
+    let front = (center * light + w.x * rows[i - 16u] + w.y * rows[i - 8u]
+      + w.z * rows[i + 8u] + w.w * rows[i + 16u]) / (center + dot(w, vec4f(1.0)));
+    // The part beyond the near face still belongs to this ray alone.
+    let behind = max(aligned(p, false) - light, vec4f(0.0));
+    let through = (1.0 - front.a) / max(0.05, 1.0 - light.a);
+    textureStore(near_dst, p, front);
+    textureStore(dst, p, front + through * behind);
+    return;
+  }
+  if (stop.x + depth[i - 8u] + depth[i + 8u] == 0.0 &&
       (w2 == 0.0 || depth[i - 16u] + depth[i + 16u] == 0.0)) {
     let a = rows[i - 8u] + rows[i + 8u];
     let b = rows[i - 16u] + rows[i + 16u];
-    let w1 = 0.5 * variance - 4.0 * w2;
     light = (1.0 - 2.0 * (w1 + w2)) * light + w1 * a + w2 * b;
   }
   textureStore(dst, p, light);
-  var front = textureLoad(near_cur, p, 0);
-  if (V.alpha < 1.0) { front = mix(textureLoad(near_prev, p, 0), front, V.alpha); }
-  textureStore(near_dst, p, front);
+  textureStore(near_dst, p, foreground(p));
 }
