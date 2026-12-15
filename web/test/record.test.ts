@@ -23,7 +23,10 @@ function page(
     timing,
     page: {
       state: () => ({ ...now }),
-      fire: () => ({ seed: 1, key: [1, 0], params: { spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5 }, substeps: 1, age: 0 }),
+      fire: () => ({
+        seed: 1, key: [1, 0], substeps: 1, age: 0,
+        params: { spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5, autoFeed: true, target: 'medium', autoKind: 'mixed', clearSpent: true },
+      }),
       timing: timing as unknown as Timing,
       cpu,
       adapter: {},
@@ -134,11 +137,14 @@ test('each change names the first frame that runs with it', async () => {
     if (k === 3) rec.change({ kind: 'state', ...state, canvas: [640, 360] });
     rec.drew(i, 1, 0.2);
     if (k === 5) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
+    if (k === 8) rec.change({ kind: 'tending', autoFeed: false, target: 'small', autoKind: 'twig', clearSpent: false });
   }
   rec.change({ kind: 'error', message: 'too late' });
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
-  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6]]);
+  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6], ['tending', 9]]);
+  assert.equal(r.fire.params.autoFeed, true);
+  assert.ok(r.events[2].kind === 'tending' && !r.events[2].autoFeed && r.events[2].autoKind === 'twig');
   assert.deepEqual(r.errors, []);
 });
 

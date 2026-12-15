@@ -2,6 +2,7 @@
 // frames the loop draws and skips and the changes it makes; it never paces, stops or
 // replaces the loop.
 
+import type { Tending } from './fire';
 import type { Params } from './life';
 import { type CpuSpans, type CpuStage, spread } from './profile';
 import type { Volume } from './volume';
@@ -47,6 +48,7 @@ export type RecordState = Volume['size'] & {
 export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
   | ({ kind: 'state' } & RecordState)
+  | ({ kind: 'tending' } & Tending)
   | { kind: 'relight'; key: [number, number] }
   | { kind: 'error'; message: string };
 /**
@@ -75,7 +77,7 @@ export interface Recording {
   fire: {
     seed: number | null;
     key: [number, number];
-    params: Params;
+    params: Params & Tending;
     substeps: number;
     age: number;
   };

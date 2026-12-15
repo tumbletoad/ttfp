@@ -75,7 +75,13 @@ const QUALITY_LEVEL: Record<Exclude<Quality, 'auto'>, number> = { high: 0, mediu
 function load(): Stored {
   try {
     const all = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Record<string, unknown>;
-    return Object.fromEntries(STORED.filter((k) => k in all).map((k) => [k, all[k]])) as Stored;
+    const stored = Object.fromEntries(STORED.filter((k) => k in all).map((k) => [k, all[k]])) as Stored;
+    if (!QUALITIES.some(q => q === stored.quality)) delete stored.quality;
+    if (!FPS.some(f => f === stored.fps)) delete stored.fps;
+    if (typeof stored.meter !== 'boolean') delete stored.meter;
+    if (!Number.isInteger(stored.level)) delete stored.level;
+    if (!Number.isSafeInteger(stored.losses) || (stored.losses ?? 0) < 0) delete stored.losses;
+    return stored;
   } catch {
     return {};
   }
@@ -306,8 +312,8 @@ async function start(): Promise<void> {
   const recipe = panel.querySelector('#recipe')!;
   if (stored.tending) {
     mode.value = stored.tending.autoFeed === false ? 'manual' : 'auto';
-    amount.value = stored.tending.target;
-    stock.value = stored.tending.autoKind;
+    if (typeof stored.tending.target === 'string') amount.value = stored.tending.target;
+    if (typeof stored.tending.autoKind === 'string') stock.value = stored.tending.autoKind;
     clear.checked = stored.tending.clearSpent !== false;
   }
   const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
@@ -348,6 +354,7 @@ async function start(): Promise<void> {
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params);
     fire.tending = supply();
+    rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -478,7 +485,6 @@ async function start(): Promise<void> {
     seedNumber = null;
     Object.assign(params, drawn(seed));
     light();
-    rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
   const addWood = (): void => {
     tray.hidePopover();
@@ -503,6 +509,7 @@ async function start(): Promise<void> {
       const tending = supply();
       fire.tending = tending;
       save({ tending });
+      rec?.change({ kind: 'tending', ...tending });
     } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
@@ -801,7 +808,7 @@ async function start(): Promise<void> {
     fire: (): Recording['fire'] => ({
       seed: seedNumber,
       key: [seed[0], seed[1]] as [number, number],
-      params: { ...params },
+      params: { ...params, ...fire.tending },
       substeps: 1,
       age: fire.age,
     }),
@@ -816,6 +823,9 @@ async function start(): Promise<void> {
   const hooks = {
     ready: true,
     adapter: recorded.adapter,
+    get tending(): Tending {
+      return fire.tending;
+    },
     get size() {
       const size = fire.volume.size;
       return { w, h, ...size, gas: size.volume, level, bytes: fire.volume.bytes };
@@ -942,7 +952,8 @@ async function start(): Promise<void> {
       await device.queue.onSubmittedWorkDone();
     },
     /** The current frame as RGBA bytes at the canvas's backing size, rendered into a texture of its own. */
-    async capture(alpha = 1): Promise<{ width: number; height: number; rgba: Uint8Array }> {
+    async capture(alpha = 1): Promise<{ width: number; height: number; rgba: Uint8Array; tending: Tending }> {
+      const tending = fire.tending;
       // The size as the frame is drawn: under Auto it may differ from the window's.
       const [w, h] = [canvas.width, canvas.height];
       const texture = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
@@ -970,7 +981,7 @@ async function start(): Promise<void> {
       buf.unmap();
       buf.destroy();
       texture.destroy();
-      return { width: w, height: h, rgba: out };
+      return { width: w, height: h, rgba: out, tending };
     },
     /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
     async bench(seconds: number): Promise<unknown> {
