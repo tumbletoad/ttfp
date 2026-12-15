@@ -23,7 +23,7 @@ function page(
     timing,
     page: {
       state: () => ({ ...now }),
-      fire: () => ({ seed: 1, key: [1, 0], params: { intensity: 0.6, spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5 }, substeps: 1, age: 0 }),
+      fire: () => ({ seed: 1, key: [1, 0], params: { spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5 }, substeps: 1, age: 0 }),
       timing: timing as unknown as Timing,
       cpu,
       adapter: {},

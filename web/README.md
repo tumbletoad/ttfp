@@ -44,7 +44,7 @@ Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or 
 
 The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, adjust the intensity, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. The lowest intensity keeps a small fire going. Lighting a fresh fire picks a new intensity. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. The fire grows as the wood heats up. Add wood close to the coals to feed it. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
@@ -65,7 +65,7 @@ To build a tower, lay each log across two supports and let it settle before addi
 
 The fire adds wood as logs burn down. To watch a stack burn through on its own, turn off **Add wood automatically** in **Fire**. You can still add logs by hand. This choice lasts until you reload the page. If you remove every log, the hearth stays empty until you add wood or light a fresh fire.
 
-Each visit starts at 60% intensity and spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values and an intensity from 20% to 80%, keeping the spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
+Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 
@@ -78,7 +78,6 @@ URL parameters, all optional:
 | Parameter | Does |
 |---|---|
 | `seed=N` | starts with the same logs and drawn settings at the same window size |
-| `intensity=P` | start intensity in percent, as `60` or `60%` |
 | `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1 |
 | `grid=ROWS` | rows of the light projection, rounded to a multiple of 64 with a minimum of 128. The page reduces this to fit device limits |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
@@ -120,7 +119,7 @@ node tools/capture.mjs --size 2560x1440 --seconds 14 --frames 6 --every 1 --out 
 node tools/capture.mjs --loop 4 --record --seconds 10 --extra "&quality=high"  # the page's own loop first, recorded
 npm run bench                            # 60 s at 2560x1440: GPU and CPU time per frame and per pass
 node tools/profile-check.mjs --runs 5    # the profiler's stages against the passes they split, in turns
-node tools/repetition.mjs --seed 1 --seconds 60 --extra "&intensity=100"   # repeating patterns in the flames
+node tools/repetition.mjs --seed 1 --seconds 60 --extra "&draft=0.8"   # repeating patterns in the flames
 node tools/sheet.mjs --out sheet.png a.png b.png ...   # contact sheet of frames
 node tools/crop.mjs in.png out.png X Y W H              # 1:1 crop
 ```

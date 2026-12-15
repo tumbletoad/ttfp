@@ -2,6 +2,7 @@
 // frames the loop draws and skips and the changes it makes; it never paces, stops or
 // replaces the loop.
 
+import type { Params } from './life';
 import { type CpuSpans, type CpuStage, spread } from './profile';
 import type { Volume } from './volume';
 import type { Method, Timing, Unavailable } from './timing';
@@ -74,7 +75,7 @@ export interface Recording {
   fire: {
     seed: number | null;
     key: [number, number];
-    params: { intensity: number; spread: number; draft: number; chimney: number; sparks: number };
+    params: Params;
     substeps: number;
     age: number;
   };
