@@ -1,9 +1,11 @@
 import { type Log, MAX_LOGS, type Scene } from './scene';
+import { BENT, BOW } from './solid';
 import type { Fuel, Wood } from './wood';
 
 type Slot = { id: Fuel; owner: number; before: Log; rest: Log; now: Log; index: number; basis: Float64Array };
 
-export const bound = (l: Log) => 1.09 * Math.max(l.ra, l.rb) * Math.max(...l.girth);
+// A twig's bow reaches at most 1.25 times its size off the axis, as in log_bound in scene.wgsl.
+export const bound = (l: Log) => 1.09 * Math.max(l.ra, l.rb) * Math.max(...l.girth) + (l.cuts & BENT ? 0.625 * BOW * (l.ra + l.rb) : 0);
 
 export function axes(f: Float64Array, l: Log): void {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];

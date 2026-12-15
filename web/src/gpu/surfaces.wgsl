@@ -50,13 +50,15 @@ fn fit(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups
   var hi = log_bound(l);
   for (var k = 0; k < 9; k++) {
     let r = 0.5 * (lo + hi);
-    let d = section(l, f, vec3f(x, r * v));
+    // March out from the twig's bowed grain, which is the axis on all other wood.
+    let o = bend(f, x);
+    let d = section(l, f, vec3f(x, o + r * v));
     if (max(d.x, d.y) > 0.0) { hi = r; } else { lo = r; }
     var cut = d.z;
-    if (m < 1.0) { cut = section(l, f, vec3f(x, m * r * v)).z; }
+    if (m < 1.0) { cut = section(l, f, vec3f(x, o + m * r * v)).z; }
     x = x0 + signx * max((x - x0) * signx + cut, 0.0);
   }
-  let q = vec3f(x, m * 0.5 * (lo + hi) * v);
+  let q = vec3f(x, bend(f, x) + m * 0.5 * (lo + hi) * v);
   vertices[piece * (last + 1u) * angles + id.x] = vec4f(l.a + f.basis * q, f32(piece + 1u));
 }
 

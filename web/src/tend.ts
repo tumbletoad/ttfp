@@ -9,6 +9,7 @@ function isTool(action?: Action): action is Tool {
   return action === 'water' || action === 'fuel' || action === 'torch';
 }
 type Point = { x: number; y: number };
+type HandHit = Hit & { offer?: number };
 type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
 type Trim = { tilt?: Tilt; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
@@ -75,12 +76,14 @@ function project([x, y, z]: Log['a']): Point {
 
 // Turn the picked patch of bark with the piece. Tracking just the point on
 // the axis would let a cut end slip under the hand as the far end swings.
-export function lift({ log, point, u }: Hit, hand: Point, fresh: boolean, basis = new Float64Array(9), trim?: Trim): Log {
+export function lift({ log, point, u, offer }: HandHit, hand: Point, fresh: boolean, basis = new Float64Array(9), trim?: Trim): Log {
   const dx = hand.x - point[0], dy = hand.y - (point[1] - SLANT * point[2]);
   const { a, b } = log;
   const axis = (i: number) => a[i] + u * (b[i] - a[i]);
   const reach = fresh ? 1 : smooth(Math.hypot(dx, dy) / 0.12);
-  const turn = trim?.depth?.turn ?? (0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * yaw(log)));
+  const heading = yaw(log);
+  let turn = trim?.depth?.turn ?? (0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * heading));
+  if (offer && !trim?.depth) turn += offer * ((heading < 0 ? -0.3 : 0.3) - heading - turn);
   const moved = grip(log, u, [axis(0) + dx, axis(1) + dy, axis(2)], turn + swing(trim?.tilt), trim?.tilt?.at);
   axes(basis, log);
   const local = (i: number) => (point[0] - a[0]) * basis[i] + (point[1] - a[1]) * basis[i + 1] + (point[2] - a[2]) * basis[i + 2];
@@ -132,7 +135,7 @@ interface Hand {
   last: PointerEvent;
   basis: Float64Array<ArrayBuffer>;
   before: Scene;
-  hit: Hit;
+  hit: HandHit;
   fresh: boolean;
   fromAdd: boolean;
   caught: boolean;
@@ -329,13 +332,16 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const log = fresh ? before.fresh('hand', kind) : undefined;
     if (fresh && !log) return changed?.(undefined, kind, true);
     const reach = e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0;
-    const hit = fresh ? log && middle(log) : pickWood(fire(), at, reach);
+    const hit: HandHit | undefined = fresh ? log && middle(log) : pickWood(fire(), at, reach);
     if (!hit) return;
     touchedWood = true;
     latest = undefined;
     const shown = inFrame(hit.log, before.halfWidth);
     const caught = !fresh && !before.landing(hit.log.grain) && !before.touching(hit.log.grain);
     const placing = fresh && !fromAdd;
+    // Show one sawn end only when choosing a log well clear of the stack.
+    if (placing && kind === 'log' && at.y > 0.5 &&
+        before.logs.every(l => at.y > Math.max(l.a[1], l.b[1]) + 0.2)) hit.offer = 1;
     hand = { down: e, last: e, basis: new Float64Array(9), before, hit, fresh, fromAdd, caught, dragged: placing,
       trail: [sampled(e)], shown, visible: shown };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
@@ -523,7 +529,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
     const scene = fire().scene, grain = hand.hit.log.grain;
     const pressed = scene.touching(grain);
-    const log = !pressed && (latest || hand.trim) ?
+    // A draw can consume the move before the wheel event. Keep the requested
+    // angle of an offered log until a contact forces the hand back to the wood.
+    const log = !pressed && (latest || hand.trim || hand.hit.offer !== undefined) ?
       lift(hand.hit, picture(hand.last), hand.fresh, hand.basis, hand.trim) :
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
@@ -604,6 +612,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const coalesced = e.getCoalescedEvents?.();
       if (e.type === 'pointermove' && !coalesced?.length && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
       hand.last = e;
+      // Square up as the hand moves away. Once the wheel takes over, keep its plane.
+      if (hand.hit.offer && !hand.trim) {
+        const start = picture(hand.down), at = picture(e);
+        hand.hit.offer = Math.min(hand.hit.offer, 1 - smooth(Math.hypot(at.x - start.x, at.y - start.y) / 0.12));
+      }
       const { trail } = hand;
       if (coalesced?.length) for (const point of coalesced) trail.push(sampled(point));
       else trail.push(sampled(e));

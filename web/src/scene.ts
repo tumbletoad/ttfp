@@ -6,7 +6,7 @@
 
 import { BED_DEPTH, BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, wake } from './motion';
-import { extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch } from './solid';
+import { BENT, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
 export { timber } from './solid';
 export type { Load, Strike } from './motion';
 import { type Key, Rng, fade, lattice, placeSeed } from './rng';
@@ -60,6 +60,9 @@ const STOCK: Record<Stock, { span: [number, number]; depth: number; radius: [num
   long: { span: [0.34, 0.46], depth: 0.14, radius: [0.042, 0.054] },
 };
 
+// The hand gets a fine, bent twig. The tender needs the extra fuel, and its branches snap along a straight axis.
+const HAND_TWIG: typeof STOCK.twig = { span: [0.14, 0.21], depth: 0.07, radius: [0.0085, 0.012] };
+
 export interface Log {
   /** The centers of the two cut ends, and the radius at each. */
   a: V3;
@@ -90,7 +93,7 @@ export function half(l: Log, right: boolean, grain: number, cut: number): Log {
   const at = (i: number) => l.a[i] + cut * (l.b[i] - l.a[i]);
   const mid: V3 = [at(0), at(1), at(2)];
   const r = l.ra + cut * (l.rb - l.ra);
-  const cuts = l.cuts | (right ? BROKEN_A : BROKEN_B);
+  const cuts = (l.cuts & ~BENT) | (right ? BROKEN_A : BROKEN_B);
   const girth = l.girth.map((_, i) => {
     const t = right ? 3 * cut + i * (1 - cut) : i * cut;
     const j = Math.min(2, Math.floor(t));
@@ -323,7 +326,12 @@ export class Scene {
         const side = (z - a[2]) * p.dx - (x - a[0]) * p.dz, up = (h - a[1]) * p.cos - along * p.sin;
         const u = Math.max(0, Math.min(1, s / p.length)), k = Math.min(2, Math.floor(3 * u));
         const r = (log.ra + u * (log.rb - log.ra)) * (log.girth[k] + (3 * u - k) * (log.girth[k + 1] - log.girth[k]));
-        const v = p.c * side + p.s * up, w = p.c * up - p.s * side, radius = Math.hypot(v, w);
+        let v = p.c * side + p.s * up, w = p.c * up - p.s * side;
+        if (p.bow) {
+          v -= crook(u, p.bow.k) * p.bow.x;
+          w -= crook(u, p.bow.k) * p.bow.y;
+        }
+        const radius = Math.hypot(v, w);
         const cut = Math.min(r, 0.35 * p.length) * (0.16 + 0.55 * Math.max(0, radius / r - 0.78));
         const d = Math.max(cut - Math.min(s, p.length - s), radius - 0.995 * r,
           v - p.cut * r, 0.95 * w - 0.32 * v - (0.45 + 0.4 * p.cut) * r);
@@ -360,13 +368,16 @@ export class Scene {
     if (this.full(by === 'tender') || this.nextGrain > 2 ** 24) return;
     const rng = new Rng(placeSeed(this.key, this.nextGrain, 4));
     const side = 0.8 * Math.min(this.halfWidth, this.reach(this.spread));
-    const { span, depth, radius } = STOCK[stock];
+    const hand = by === 'hand', fine = hand && stock === 'twig';
+    const { span, depth, radius } = fine ? HAND_TWIG : STOCK[stock];
     const kind = stock === 'branch' ? 'twig' : stock === 'long' ? 'log' : stock;
     const l = wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075),
       rng.uniform(...span), rng.uniform(-depth, depth), rng.uniform(...radius), kind);
+    if (fine) l.cuts |= BENT;
     if (kind === 'split') {
-      // Offer the broad cleft towards the viewer. It can roll away on landing.
-      l.roll = rng.uniform(0.05, 0.85) - timber(l, this.keys[2][0]).roll;
+      // Show both cleft faces in the hand. The tender offers the broad face of a fuller split.
+      if (hand) l.cuts |= WEDGE;
+      l.roll = (hand ? rng.uniform(-0.75, -0.4) : rng.uniform(0.05, 0.85)) - timber(l, this.keys[2][0]).roll;
     }
     l.a[1] = l.b[1] = 0.48;
     return l;
@@ -518,8 +529,8 @@ export class Scene {
 
   mass(log: Log, fill = 1, roundVolume?: number): number {
     const key = this.keys[2][0];
-    const volume = roundVolume === undefined ? shape(log, key).volume
-      : roundVolume * sectionArea(timber(log, key).split) / Math.PI;
+    const { split, wedge } = timber(log, key);
+    const volume = roundVolume === undefined ? shape(log, key).volume : roundVolume * sectionArea(split, wedge) / Math.PI;
     return kilograms(volume, fill);
   }
 
@@ -567,6 +578,19 @@ export class Scene {
     if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24) {
       pieces = [half(log, false, next.nextGrain++, cut), half(log, true, next.nextGrain++, cut)];
       const [left, right] = pieces;
+      if (p.bow) {
+        // Approximate the short fragments by chords meeting on the parent's curved grain.
+        const bend = crook(cut, p.bow.k);
+        const side = bend * (p.c * p.bow.x - p.s * p.bow.y);
+        const up = bend * (p.s * p.bow.x + p.c * p.bow.y);
+        const [x, y, z] = left.b;
+        left.b = right.a = [x - p.dz * side - p.dx * p.sin * up, y + p.cos * up, z + p.dx * side - p.dz * p.sin * up];
+        // When an upright twig breaks the new headings can differ by a half turn. Keep the bark facing the same way.
+        for (const l of pieces) {
+          const dx = l.b[0] - l.a[0], dz = l.b[2] - l.a[2];
+          l.roll = p.roll + Math.atan2(p.sin * (p.dz * dx - p.dx * dz), p.dx * dx + p.dz * dz);
+        }
+      }
       const mass = log.mass ?? p.mass;
       if (divide) left.mass = divide(left, right);
       else { // A cut without a fuel ledger assumes uniform fill.

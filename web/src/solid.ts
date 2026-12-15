@@ -1,6 +1,11 @@
 import type { Log } from './scene';
 
 const SPLIT = 2;
+/** A fresh split: the two cleft faces meet in a ridge about half a radius from the grain axis. */
+export const WEDGE = 16;
+/** A fresh twig arches by BOW mean radii at its middle. Keep the hollow under its convex contact hull shallow. */
+export const BENT = 32;
+export const BOW = 0.45;
 const BARK = 0.995;
 const polar = (a: number) => ({ x: Math.cos(a), y: Math.sin(a) });
 
@@ -9,10 +14,22 @@ export function timber(l: Log, blocksKey: number) {
   const state = (Math.imul((l.source ?? l.grain) ^ blocksKey, 747796405) + 2891336453) >>> 0;
   const w = Math.imul((state >>> ((state >>> 28) + 4)) ^ state, 277803737);
   const seed = (w >>> 22) ^ w;
-  const roll = 2.4 * ((seed & 1023) / 1024 - 0.42) + (l.roll ?? 0);
-  const split = (l.cuts & SPLIT ? 0.28 : 0.8) + 0.17 * (seed >>> 22) / 1024;
-  return { roll, split };
+  const turn = 2.4 * ((seed & 1023) / 1024 - 0.42);
+  const wedge = (l.cuts & WEDGE) !== 0;
+  const split = wedge ? 0.02 + 0.08 * (seed >>> 22) / 1024 : (l.cuts & SPLIT ? 0.28 : 0.8) + 0.17 * (seed >>> 22) / 1024;
+  return { roll: turn + (l.roll ?? 0), split, wedge, turn, seed };
 }
+
+/** A twig's bow in its section, in metres, as in timber in scene.wgsl. */
+function bowOf(l: Log, { turn, seed }: { turn: number; seed: number }) {
+  if (!(l.cuts & BENT)) return;
+  // In the section plane, up is (sin turn, cos turn) at the seeded roll, so a fresh twig arches upward.
+  const lean = turn + 0.8 * (((seed >>> 10) & 1023) / 1024 - 0.5), size = BOW * 0.5 * (l.ra + l.rb);
+  return { x: size * Math.sin(lean), y: size * Math.cos(lean), k: 0.5 * (((seed >>> 20) & 1023) / 1024 - 0.5) };
+}
+
+/** How far the twig's grain lies off its axis, as a multiple of the bow, `u` of the way along it. */
+export const crook = (u: number, k: number) => Math.sin(Math.PI * u) + k * Math.sin(2 * Math.PI * u);
 
 function section(cut: number, radius: number) {
   const split = Math.min(1, cut / radius), bevel = (0.45 + 0.4 * cut) / radius;
@@ -28,9 +45,15 @@ function section(cut: number, radius: number) {
 
 type Hold = { h: number; base?: number; at?: number };
 
-export function sectionArea(cut: number): number {
+export function sectionArea(cut: number, wedge = false): number {
   const lost = (h: number) => Math.acos(h) - h * Math.sqrt(1 - h * h);
-  return Math.PI - lost(cut) - lost((0.45 + 0.4 * cut) / Math.hypot(0.95, 0.32));
+  const bevel = (0.45 + 0.4 * cut) / Math.hypot(0.95, 0.32);
+  const area = Math.PI - lost(cut) - lost(bevel);
+  if (!wedge) return area;
+  // The ridge lies inside the bark, so both cut caps share the corner beyond it. Count it once.
+  const ridge = { x: cut, y: (0.45 + 0.72 * cut) / 0.95 };
+  const a = Math.atan2(Math.sqrt(1 - cut * cut), cut), b = Math.atan2(0.95, -0.32) - Math.acos(bevel);
+  return area + 0.5 * (ridge.x * Math.sin(b) - ridge.y * Math.cos(b) + a - b + Math.cos(a) * ridge.y - Math.sin(a) * ridge.x);
 }
 
 export function kilograms(volume: number, fill: number): number {
@@ -38,7 +61,7 @@ export function kilograms(volume: number, fill: number): number {
 }
 
 export function shape(log: Log, key: number) {
-  const { roll, split: cut } = timber(log, key);
+  const wood = timber(log, key), { roll, split: cut, wedge } = wood, bow = bowOf(log, wood);
   const x = log.b[0] - log.a[0], z = log.b[2] - log.a[2];
   const span = Math.hypot(x, z), dx = span ? x / span : 1, dz = span ? z / span : 0;
   const y = log.b[1] - log.a[1], length = y ? Math.hypot(span, y) : span;
@@ -54,12 +77,12 @@ export function shape(log: Log, key: number) {
   }
   const start = -length * moment / (3 * mass), end = start + length;
   const cx = log.a[0] - start * dx * cos, cz = log.a[2] - start * dz * cos;
-  const volume = length * size * sectionArea(cut) / 9;
+  const volume = length * size * sectionArea(cut, wedge) / 9;
   const holds: Hold[] = [];
   const caps = [cut, (0.45 + 0.4 * cut) / Math.hypot(0.32, 0.95), 0.89]
     .filter(h => h > 0.78 && h < BARK).map(h => section(cut, h));
   return { log, radii, start, end, length, dx, dz, cx, cz, cy: log.a[1] - start * sin, sin, cos, cut,
-    width: Math.max(...radii), volume, holds, roll: log.roll ?? 0, c: Math.cos(roll), s: Math.sin(roll),
+    width: Math.max(...radii) + (bow ? Math.hypot(bow.x, bow.y) * (1 + Math.abs(bow.k)) : 0), volume, holds, bow, roll: log.roll ?? 0, c: Math.cos(roll), s: Math.sin(roll),
     bark: section(cut, BARK), flat: section(cut, 0.78), caps };
 }
 
@@ -102,9 +125,12 @@ export function extreme(p: Piece, x: number, y: number, z: number, bevel = false
   const along = p.cos * forward + p.sin * y, up = p.cos * y - p.sin * forward;
   let edge = rim(p, side, up);
   const radial = edge.side * side + edge.up * up;
+  // The middle rings of a twig follow its bow. The ends stay on the axis.
+  const bow = p.bow, bs = bow ? p.c * bow.x - p.s * bow.y : 0, bu = bow ? p.s * bow.x + p.c * bow.y : 0;
+  const bend = (j: number) => bow && (j === 1 || j === 2) ? crook(j / 3, bow.k) : 0;
   let i = 0, best = -Infinity;
   for (let j = 0; j < 4; j++) {
-    const d = j * p.length / 3 * along + p.radii[j] * radial;
+    const d = j * p.length / 3 * along + p.radii[j] * radial + (bow ? bend(j) * (bs * side + bu * up) : 0);
     if (d > best) { i = j; best = d; }
   }
   let r = p.radii[i], s = p.start + i * p.length / 3;
@@ -128,9 +154,13 @@ export function extreme(p: Piece, x: number, y: number, z: number, bevel = false
       }
     }
   }
-  const h = p.cos * s - p.sin * r * edge.up, w = r * edge.side;
-  return { x: p.cx + p.dx * h - p.dz * w, z: p.cz + p.dz * h + p.dx * w,
-    y: p.cy + p.sin * s + p.cos * r * edge.up, s, h, w };
+  let h = p.cos * s - p.sin * r * edge.up, w = r * edge.side, height = p.cy + p.sin * s + p.cos * r * edge.up;
+  if (bow) {
+    h -= p.sin * bend(i) * bu;
+    w += bend(i) * bs;
+    height += p.cos * bend(i) * bu;
+  }
+  return { x: p.cx + p.dx * h - p.dz * w, z: p.cz + p.dz * h + p.dx * w, y: height, s, h, w };
 }
 
 type Point = { x: number; y: number; z: number };

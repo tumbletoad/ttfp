@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SLANT } from '../src/camera';
+import { FLOOR, SLANT } from '../src/camera';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { axes, Poses } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Log, MAX_LOGS, Scene, timber } from '../src/scene';
-import { pose, shape, touch } from '../src/solid';
+import { crook, extreme, pose, rim, shape, touch } from '../src/solid';
 import { Wood } from '../src/wood';
 
 function hearth(seed = 17) {
@@ -30,6 +30,52 @@ function sleep(s: Scene) {
   for (let i = 0; i < 360; i++) if (!s.advance(DT)) return s;
   assert.fail('wood did not settle');
 }
+
+test('a twig turned over rests on its arch on the bare hearth', () => {
+  const { scene } = hearth(22);
+  const twig = scene.fresh('hand', 'twig')!;
+  const flipped = grip(twig, 0.5, [0, 0.24, 0.16], 0, Math.PI);
+  const [rest] = sleep(scene.place(flipped)!).logs;
+  const foot = extreme(shape(rest, key(scene)), 0, -1, 0, true);
+  assert.ok(Math.abs(foot.y - FLOOR) < 0.002);
+});
+
+test('a twig across a narrow support leaves only a shallow hollow at the crossing', () => {
+  const { scene } = hearth(30);
+  const across = (s: Scene, angle: number) => {
+    const l = s.fresh('hand', 'twig')!;
+    const yaw = Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+    return s.place(grip(l, 0.5, [0, 0.35, 0], angle - yaw))!;
+  };
+  const stack = across(across(scene, Math.PI / 2), 0);
+  const [base, twig] = stack.logs.map(l => shape(l, key(scene)));
+  assert.ok(Math.abs(touch(base, twig)!.gap) < 0.0002);
+  const r = (twig.log.ra + twig.log.rb) / 2 * twig.log.girth[1];
+  const underside = twig.cy + twig.s * twig.bow!.x + twig.c * twig.bow!.y + r * rim(twig, 0, -1).up;
+  assert.ok(underside - extreme(base, 0, 1, 0).y < 0.004);
+});
+
+test('a rolled twig breaks on the curved grain without spinning either fragment', () => {
+  const { scene } = hearth(30);
+  for (const pitch of [0.6, Math.PI / 2, Math.PI]) {
+    const l = grip(scene.fresh('hand', 'twig')!, 0.5, [0, 0.5, 0], 0.3, pitch);
+    l.roll = (l.roll ?? 0) + 1.1;
+    const cut = 5 / 12, bow = shape(l, key(scene)).bow!;
+    const basis = new Float64Array(9), child = new Float64Array(9);
+    axes(basis, { ...l, roll: timber(l, key(scene)).roll });
+    const [left, right] = scene.place(l)!.erode(l, cut).logs;
+    assert.deepEqual(left.b, right.a);
+    for (let i = 0; i < 3; i++) {
+      const axis = l.a[i] + cut * (l.b[i] - l.a[i]);
+      const rise = crook(cut, bow.k) * (bow.x * basis[3 + i] + bow.y * basis[6 + i]);
+      assert.ok(Math.abs(left.b[i] - axis - rise) < 1e-8);
+    }
+    for (const piece of [left, right]) {
+      axes(child, { ...piece, roll: timber(piece, key(scene)).roll });
+      assert.ok(basis[3] * child[3] + basis[4] * child[4] + basis[5] * child[5] > 0.99);
+    }
+  }
+});
 
 test('a short piece dropped on either cut end comes to rest', () => {
   const { scene } = hearth(1);

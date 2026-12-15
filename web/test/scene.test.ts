@@ -5,6 +5,7 @@ import { Rng, seedOf } from '../src/rng';
 import { DT } from '../src/grid';
 import { SLANT } from '../src/camera';
 import { grip, inFrame, leaves, type Log, Scene, timber, type WoodKind } from '../src/scene';
+import { BENT, extreme, sectionArea, shape } from '../src/solid';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -370,12 +371,12 @@ function overlap(scene: Scene, grain: number) {
 
 const middle = ({ a, b }: Log) => a.map((v, i) => (v + b[i]) / 2);
 
-test('changing stock previews the same grain as a round log, a broad cleft or a light tapered tip', () => {
+test('changing stock previews the same grain as a round log, a cleft wedge or a short bent twig', () => {
   for (const seed of [1, 2, 17, 42, 113]) {
     const scene = hearth(seed, 1440, 900), key = new Uint32Array(scene.pack().buffer)[8];
     const log = scene.fresh()!, split = scene.fresh('hand', 'split')!, twig = scene.fresh('hand', 'twig')!;
     assert.deepEqual(scene.fresh('hand', 'log'), log);
-    assert.deepEqual(scene.fresh('tender', 'split'), split);
+    assert.deepEqual(scene.fresh('hand', 'split'), split);
     assert.deepEqual(scene.fresh('hand', 'twig'), twig);
     assert.equal(split.grain, log.grain);
     assert.equal(twig.grain, log.grain);
@@ -384,11 +385,44 @@ test('changing stock previews the same grain as a round log, a broad cleft or a 
     assert.ok(barkOn(log) && barkOn(twig) && !barkOn(split));
     assert.ok(scene.logs.every(l => !barkOn(l)));
     assert.ok(timber(log, key).split > 0.75);
-    const face = timber(split, key);
-    assert.ok(face.split < 0.5 && Math.cos(face.roll - Math.atan(SLANT)) > 0.9);
+    // The cleft faces meet in a ridge inside the round. Seen from the hearth camera, the ridge points
+    // within 0.4 radians of the viewer, so both faces show. Its angle from vertical towards the viewer
+    // is atan2(0.68, 0.95) less the roll, and the viewer looks down by atan(SLANT).
+    const face = timber(split, key), ridge = Math.atan2(0.68, 0.95) - face.roll;
+    assert.ok(face.wedge && face.split < 0.12 && Math.abs(ridge - (Math.PI / 2 - Math.atan(SLANT))) < 0.4);
     assert.ok(timber(twig, key).split > 0.75);
     assert.ok(Math.min(twig.ra, twig.rb) < 0.75 * Math.max(twig.ra, twig.rb));
-    assert.ok(scene.mass(twig) < scene.mass(split) / 3 && scene.mass(split) < scene.mass(log));
+    assert.ok(length(twig) < 0.75 * length(log));
+    assert.ok(scene.mass(twig) < scene.mass(split) / 3 && scene.mass(split) < scene.mass(log) / 2);
+  }
+});
+
+test('a fresh twig arches up between its ends and is picked where it is drawn', () => {
+  for (const seed of [1, 17, 42]) {
+    const scene = hearth(seed, 1440, 900), key = new Uint32Array(scene.pack().buffer)[8];
+    const twig = scene.fresh('hand', 'twig')!, straight = { ...twig, cuts: twig.cuts & ~BENT };
+    const arch = shape(twig, key), flat = shape(straight, key);
+    const top = extreme(flat, 0, 1, 0).y, rise = extreme(arch, 0, 1, 0).y - top;
+    assert.ok(rise > 0.3 * Math.min(twig.ra, twig.rb), `rises ${rise}`);
+    for (const end of [1, -1]) assert.equal(extreme(arch, end, 0, 0).x, extreme(flat, end, 0, 0).x);
+    // The axis stays inside the twig, and the arch above the straight top can be picked.
+    const [x, y, z] = middle(twig);
+    for (const [l, at, hits] of [[twig, y, true], [twig, top + 0.4 * rise, true], [straight, top + 0.4 * rise, false]] as const) {
+      const placed = scene.place(l)!;
+      assert.equal(placed.pick(x, at - SLANT * z)?.log.grain === twig.grain, hits);
+    }
+  }
+});
+
+test('a cleft wedge counts the corner both cuts remove only once', () => {
+  for (const cut of [0.02, 0.1]) {
+    let inside = 0;
+    const n = 600;
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      const x = -1 + 2 * (i + 0.5) / n, y = -1 + 2 * (j + 0.5) / n;
+      if (x * x + y * y < 1 && x < cut && 0.95 * y - 0.32 * x < 0.45 + 0.4 * cut) inside++;
+    }
+    assert.ok(Math.abs(sectionArea(cut, true) - 4 * inside / n / n) < 0.01);
   }
 });
 
@@ -430,13 +464,14 @@ test('fracture keeps the stock, cut face and mass while exposing two new ends', 
     }
     assert.ok(Math.abs(left.mass! + right.mass! - scene.mass(log)) < 1e-9);
     const packed = broken.pack([left, right]);
-    assert.equal(packed[16 + 12], log.cuts | 8);
-    assert.equal(packed[32 + 12], log.cuts | 4);
+    assert.equal(packed[16 + 12], (log.cuts & ~BENT) | 8);
+    assert.equal(packed[32 + 12], (log.cuts & ~BENT) | 4);
   }
 });
 
 test('a log sliding clear of a bevel stays at the height of the hand', () => {
-  const scene = hearth(17, 1440, 900), log = scene.fresh()!;
+  // The tender's stock keeps its seeded heading. A hand piece turns to show an end and would touch the bevel.
+  const scene = hearth(17, 1440, 900), log = scene.fresh('tender')!;
   for (const x of [0.1599, 0.16, 0.1601]) {
     const held = grip(log, 0.5, [x, 0.266, 0.115], 0.5);
     assert.ok(Math.abs(middle(scene.hold(held, 0.5).logs.at(-1)!)[1] - 0.266) < 0.0001);
