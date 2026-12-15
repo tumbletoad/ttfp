@@ -10,6 +10,7 @@ const DEPTH = 0.1;
 const DEPTH_DRAG = 7;
 const YAW = 0.2;
 const ROLL = 0.34;
+const FRICTION = 0.78;
 
 const clamp = (x: number, limit: number) => Math.min(limit, Math.max(-limit, x));
 
@@ -201,7 +202,7 @@ function solve({ a, b, n, u, v, p, goal, radius, rocking, pitchMass, rollMass }:
   const across = p.across - u.mass * speed(a, b, u);
   const along = p.along - v.mass * speed(a, b, v);
   const length = Math.sqrt(across * across + along * along);
-  const fraction = length > 0.78 * normal ? 0.59 * normal / length : 1;
+  const fraction = length > FRICTION * normal ? 0.59 * normal / length : 1;
   apply(a, b, u, across * fraction - p.across);
   apply(a, b, v, along * fraction - p.along);
   p.across = across * fraction; p.along = along * fraction;
@@ -392,11 +393,36 @@ export function simulate(scene: Scene, pile: Body[], dt: number, hand?: Grip, fr
 // On a single support the reaction at rest must equal the weight. Its
 // lever about the grain must overcome rolling resistance.
 function rollsOff(a: Body, c: Contact) {
-  if (a.contacts.length !== 1 || a.vy >= 0) return false;
-  const crown = a.rollRate * a.width - (a.dx * a.vz - a.dz * a.vx);
+  if (a.contacts.length > 2 || a.vy >= 0) return false;
+  const lateral = a.dx * a.vz - a.dz * a.vx;
+  const crown = a.rollRate * a.width - lateral;
   if (Math.abs(crown) * REST <= 0.001) return false;
-  const lever = arm(a, c.p, 0, 1, 0).spin;
-  return Math.sign(crown) * lever > ROLL * c.radius * Math.abs(c.n.y);
+  const sign = Math.sign(crown), limit = ROLL * c.radius;
+  const lever = sign * arm(a, c.p, 0, 1, 0).spin;
+  if (a.contacts.length === 1) return lever > limit * Math.abs(c.n.y);
+
+  // A moving stack can carry the rider through a temporary tilt. Only
+  // extend a two-point roll over an isolated footing on the bed.
+  if (-sign * lateral * REST <= 0.001) return false;
+  const base = a === c.a ? c.b! : c.a;
+  if (!base.contacts.some(t => t.other === undefined) ||
+    base.contacts.some(t => t.other !== undefined && t.other !== a.log.grain)) return false;
+  const other = c.a.patches.find(p => p !== c.p && p.other === c.p.other && p.normal > 0);
+  if (!other) return false;
+
+  // Both points must drive the roll even if opposing horizontal forces
+  // form a couple. Bound the vertical load per unit of horizontal force
+  // from below using the steepest reaction in each friction cone.
+  const side = a === c.a ? 1 : -1;
+  const reserve = (p: Patch, spin: number) => {
+    const up = side * p.ny - FRICTION * Math.hypot(p.nx, p.nz);
+    return up > 0 ? (spin - limit * Math.abs(p.ny)) * up / Math.hypot(1, FRICTION) : 0;
+  };
+  const u = reserve(c.p, lever), v = reserve(other, sign * arm(a, other, 0, 1, 0).spin);
+  if (u <= 0 || v <= 0) return false;
+  const torque = (p: Patch, x: number, z: number) =>
+    sign * arm(a, p, x, 0, z).spin - limit * side * (x * p.nx + z * p.nz);
+  return u + v > Math.hypot(torque(c.p, 1, 0) - torque(other, 1, 0), torque(c.p, 0, 1) - torque(other, 0, 1));
 }
 
 function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, travel: number) {

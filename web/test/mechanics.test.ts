@@ -134,20 +134,23 @@ test('a gentle set-down rests near the crown but rolls clear of either shoulder'
 });
 
 test('wear on a shoulder releases a rolling rider but leaves the crown stable', () => {
-  const { scene } = hearth();
-  const foot = beam(scene, 0, 0.24);
-  const base = sleep(scene.place({ ...foot, roll: foot.roll! + Math.PI / 2 })!);
-  const wear = (z: number) => {
-    const rider = grip(beam(base, 0, 0.24), 0.5, [0, 0.24, z], 0.08);
+  const wear = (seed: number, turn: number, z: number) => {
+    const { scene } = hearth(seed);
+    const foot = beam(scene, 0, 0.24);
+    const base = sleep(scene.place({ ...foot, roll: foot.roll! + Math.PI / 2 })!);
+    const rider = grip(beam(base, 0, 0.24), 0.5, [0, 0.24, z], turn);
     const stack = sleep(base.place(rider)!);
     const [support, top] = stack.logs;
     assert.ok(middle(top, 1) > middle(support, 1) + 0.07);
     const worn = sleep(stack.erode({ ...support, girth: [0.88, 0.88, 0.88, 0.88] }, 0));
     return { z: middle(worn.logs[1], 2), turn: worn.logs[1].roll! - top.roll! };
   };
-  assert.ok(Math.abs(wear(-0.008).z + 0.008) < 0.003);
-  const rear = wear(-0.025);
-  assert.ok(rear.z < -0.07 && rear.turn > 1);
+  // One bearing point, then two on the same shoulder.
+  for (const [seed, turn, offset] of [[17, 0.08, -0.025], [14, -0.08, -0.028]]) {
+    assert.ok(Math.abs(wear(seed, turn, -0.008).z + 0.008) < 0.003);
+    const rear = wear(seed, turn, offset);
+    assert.ok(rear.z < -0.07 && rear.turn > 1);
+  }
 });
 
 test('a glancing drop rolls down the near side about its grain', () => {
