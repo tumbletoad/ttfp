@@ -4,7 +4,7 @@ import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
 import { DT } from '../src/grid';
 import { SLANT } from '../src/camera';
-import { grip, inFrame, leaves, type Log, Scene, timber } from '../src/scene';
+import { grip, inFrame, leaves, type Log, Scene, timber, type WoodKind } from '../src/scene';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -369,6 +369,67 @@ function overlap(scene: Scene, grain: number) {
 }
 
 const middle = ({ a, b }: Log) => a.map((v, i) => (v + b[i]) / 2);
+
+test('changing stock previews the same grain as a round log, a broad cleft or a light tapered tip', () => {
+  for (const seed of [1, 2, 17, 42, 113]) {
+    const scene = hearth(seed, 1440, 900), key = new Uint32Array(scene.pack().buffer)[8];
+    const log = scene.fresh()!, split = scene.fresh('hand', 'split')!, twig = scene.fresh('hand', 'twig')!;
+    assert.deepEqual(scene.fresh('hand', 'log'), log);
+    assert.deepEqual(scene.fresh('tender', 'split'), split);
+    assert.deepEqual(scene.fresh('hand', 'twig'), twig);
+    assert.equal(split.grain, log.grain);
+    assert.equal(twig.grain, log.grain);
+    assert.ok(timber(log, key).split > 0.75);
+    const face = timber(split, key);
+    assert.ok(face.split < 0.5 && Math.cos(face.roll - Math.atan(SLANT)) > 0.9);
+    assert.ok(timber(twig, key).split > 0.75);
+    assert.ok(Math.min(twig.ra, twig.rb) < 0.75 * Math.max(twig.ra, twig.rb));
+    assert.ok(scene.mass(twig) < scene.mass(split) / 3 && scene.mass(split) < scene.mass(log));
+  }
+});
+
+test('new stock follows the hand, can be picked in flight and comes to rest on the pile', () => {
+  const scene = hearth(17, 1440, 900);
+  const reach = (kind: WoodKind) => {
+    const l = scene.fresh('hand', kind)!;
+    const start = scene.hold(grip(l, 0.5, [-0.12, 0.52, 0]), 0.5);
+    const held = start.hold(grip(l, 0.5, [0.12, 0.52, 0]), 0.5);
+    held.advance(DT);
+    const x = middle(held.logs.at(-1)!)[0];
+    finish(held);
+    const dropped = held.place(held.logs.at(-1)!)!;
+    const shown = dropped.glide(DT, 0.5)!;
+    const flying = shown.get(l.grain)!;
+    const [mx, my, mz] = middle(flying);
+    assert.equal(dropped.pick(mx, my - SLANT * mz, shown)?.log, flying);
+    const landed = finish(dropped).landing(l.grain)!;
+    assert.equal(landed.kind, kind);
+    assert.ok(Math.abs(length(landed) - length(l)) < 1e-9);
+    assert.ok(dropped.loads().at(-1)!.contacts.some(c => c.other !== undefined && c.force > 0));
+    assert.ok(overlap(dropped, l.grain) < 0.0005);
+    return x;
+  };
+  const log = reach('log');
+  assert.ok(reach('split') > log && reach('twig') > log);
+});
+
+test('fracture keeps the stock, cut face and mass while exposing two new ends', () => {
+  const scene = hearth(17, 1440, 900), key = new Uint32Array(scene.pack().buffer)[8];
+  for (const kind of ['split', 'twig'] as const) {
+    const log = scene.fresh('hand', kind)!;
+    const broken = scene.place(log)!.erode(log, 0.5);
+    const [left, right] = broken.logs.slice(-2);
+    for (const piece of [left, right]) {
+      assert.equal(piece.kind, kind);
+      assert.equal(piece.source, log.grain);
+      assert.deepEqual(timber(piece, key), timber(log, key));
+    }
+    assert.ok(Math.abs(left.mass! + right.mass! - scene.mass(log)) < 1e-9);
+    const packed = broken.pack([left, right]);
+    assert.equal(packed[16 + 12], log.cuts | 8);
+    assert.equal(packed[32 + 12], log.cuts | 4);
+  }
+});
 
 test('a log sliding clear of a bevel stays at the height of the hand', () => {
   const scene = hearth(17, 1440, 900), log = scene.fresh()!;

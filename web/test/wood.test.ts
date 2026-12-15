@@ -256,7 +256,7 @@ test('a cold stack catches from below and stays hottest near the bed', () => {
     for (let i = 0; i < 6; i++) {
       const y = 0.215 + i * 0.08;
       pile = pile.place({ ...pile.fresh()!, a: [-0.15, y, 0], b: [0.15, y, 0],
-        ra: 0.04, rb: 0.04, kind: 0, girth: [1, 1, 1, 1] })!;
+        ra: 0.04, rb: 0.04, cuts: 0, girth: [1, 1, 1, 1] })!;
     }
     wood.layout(pile);
     const supply = 0.001 * gasPerMeter(power);
@@ -509,7 +509,7 @@ test('a brittle span can carry the same rider over a bearing that snaps it in mi
     const cross = (x: number, y: number, r: number, v = 0) => {
       const l = s.fresh()!;
       l.a = [x, y, -0.1175]; l.b = [x, y, 0.1175];
-      l.ra = l.rb = r; l.girth.fill(1); l.kind = 0;
+      l.ra = l.rb = r; l.girth.fill(1); l.cuts = 0;
       s = v ? s.toss(l, 0, -v, 0.5)! : s.place(l)!;
     };
     cross(-0.36 * length, 0.205, 0.036);
@@ -517,7 +517,7 @@ test('a brittle span can carry the same rider over a bearing that snaps it in mi
     settle();
     const beam = s.fresh()!;
     s = s.place({ ...beam, a: [-length / 2, 0.287, 0], b: [length / 2, 0.287, 0],
-      ra: 0.036, rb: 0.036, girth: [1, 1, 1, 1], kind: 0 })!;
+      ra: 0.036, rb: 0.036, girth: [1, 1, 1, 1], cuts: 0 })!;
     settle();
     for (const part of wood.material(beam.grain).parts) part.left = stock * part.capacity;
     s = tended(wood, s, 20);
@@ -617,11 +617,11 @@ test('a tapered span on two crosspieces carries its own weight until it weakens'
       assert.fail('wood did not settle');
     };
     for (const x of [-0.1, 0.1]) s = s.place({ ...s.fresh()!, a: [x, 0.22, -0.115], b: [x, 0.22, 0.115],
-      ra: 0.036, rb: 0.036, kind: 0, girth: [1, 1, 1, 1] })!;
+      ra: 0.036, rb: 0.036, cuts: 0, girth: [1, 1, 1, 1] })!;
     settle();
     const beam = s.fresh()!;
     beam.a = [-0.2, 0.32, 0]; beam.b = [0.2, 0.32, 0];
-    beam.ra = 0.05; beam.rb = 0.03; beam.kind = 0; beam.girth.fill(1);
+    beam.ra = 0.05; beam.rb = 0.03; beam.cuts = 0; beam.girth.fill(1);
     beam.mass = s.mass(beam, stock);
     s = s.place(beam)!;
     settle();
@@ -830,10 +830,10 @@ test('a balanced span tips toward the end with more wood left as it burns', () =
       assert.fail('wood did not settle');
     };
     s = s.place({ ...s.fresh()!, a: [0, 0.215, -0.115], b: [0, 0.215, 0.115],
-      ra: 0.036, rb: 0.036, kind: 0, girth: [1, 1, 1, 1] })!;
+      ra: 0.036, rb: 0.036, cuts: 0, girth: [1, 1, 1, 1] })!;
     settle();
     s = s.place({ ...s.fresh()!, a: [-0.16, 0.302, 0], b: [0.16, 0.302, 0],
-      ra: 0.04, rb: 0.04, kind: 0, girth: [1, 1, 1, 1] })!;
+      ra: 0.04, rb: 0.04, cuts: 0, girth: [1, 1, 1, 1] })!;
     settle();
     const span = s.logs[1];
     assert.ok(Math.abs(span.a[1] - span.b[1]) < 0.01);

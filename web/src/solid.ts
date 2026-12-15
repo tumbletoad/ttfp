@@ -10,7 +10,7 @@ export function timber(l: Log, blocksKey: number) {
   const w = Math.imul((state >>> ((state >>> 28) + 4)) ^ state, 277803737);
   const seed = (w >>> 22) ^ w;
   const roll = 2.4 * ((seed & 1023) / 1024 - 0.42) + (l.roll ?? 0);
-  const split = (l.kind & SPLIT ? 0.28 : 0.8) + 0.17 * (seed >>> 22) / 1024;
+  const split = (l.cuts & SPLIT ? 0.28 : 0.8) + 0.17 * (seed >>> 22) / 1024;
   return { roll, split };
 }
 

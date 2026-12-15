@@ -47,6 +47,14 @@ const BROKEN_B = 8;
 
 type V3 = [number, number, number];
 
+export type WoodKind = 'log' | 'split' | 'twig';
+
+const STOCK: Record<WoodKind, { span: [number, number]; depth: number; radius: [number, number] }> = {
+  log:   { span: [0.23, 0.36], depth: 0.15, radius: [0.035, 0.05] },
+  split: { span: [0.21, 0.32], depth: 0.12, radius: [0.026, 0.035] },
+  twig:  { span: [0.14, 0.23], depth: 0.09, radius: [0.01, 0.015] },
+};
+
 export interface Log {
   /** The centers of the two cut ends, and the radius at each. */
   a: V3;
@@ -54,7 +62,10 @@ export interface Log {
   ra: number;
   rb: number;
   girth: [number, number, number, number];
-  kind: number;
+  /** Opening logs have no stock label. Any log may already have a cut face. */
+  kind?: WoodKind;
+  /** Split plane and broken ends, packed as the shader's numeric kind. */
+  cuts: number;
   /** Permanent within a fire. The opening uses signed slot numbers, including zero. */
   grain: number;
   /** Fragments keep the cuts and roll of their parent. */
@@ -74,28 +85,31 @@ export function half(l: Log, right: boolean, grain: number, cut: number): Log {
   const at = (i: number) => l.a[i] + cut * (l.b[i] - l.a[i]);
   const mid: V3 = [at(0), at(1), at(2)];
   const r = l.ra + cut * (l.rb - l.ra);
-  const kind = l.kind | (right ? BROKEN_A : BROKEN_B);
+  const cuts = l.cuts | (right ? BROKEN_A : BROKEN_B);
   const girth = l.girth.map((_, i) => {
     const t = right ? 3 * cut + i * (1 - cut) : i * cut;
     const j = Math.min(2, Math.floor(t));
     return l.girth[j] + (t - j) * (l.girth[j + 1] - l.girth[j]);
   }) as Log['girth'];
-  const wood = { ...l, grain, source: l.source ?? l.grain, kind, girth, thirds: undefined };
+  const wood = { ...l, grain, source: l.source ?? l.grain, cuts, girth, thirds: undefined };
   return right
     ? { ...wood, a: mid, ra: r,
       grainOffset: (l.grainOffset ?? 0) + Math.hypot(mid[0] - l.a[0], mid[1] - l.a[1], mid[2] - l.a[2]) }
     : { ...wood, b: mid, rb: r };
 }
 
-function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span: number, depth: number, radius: number): Log {
-  const small = radius * rng.uniform(0.7, 1);
+function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span: number, depth: number, radius: number,
+  kind?: WoodKind): Log {
+  const twig = kind === 'twig';
+  const small = radius * (twig ? rng.uniform(0.52, 0.72) : rng.uniform(0.7, 1));
   const flip = rng.uniform(-1, 1) < 0;
   return {
     a: [x - span / 2, 0, z - depth / 2], b: [x + span / 2, 0, z + depth / 2],
     ra: flip ? small : radius, rb: flip ? radius : small,
     // Keep the middle rings convex even at full taper.
-    girth: [rng.uniform(0.86, 0.96), rng.uniform(1.06, 1.13), rng.uniform(1.06, 1.13), rng.uniform(0.86, 0.96)],
-    kind: rng.uniform(0, 1) < 0.25 ? SPLIT : ROUND, grain, core,
+    girth: twig ? [0.98, 1.04, 1.04, 0.98] :
+      [rng.uniform(0.86, 0.96), rng.uniform(1.06, 1.13), rng.uniform(1.06, 1.13), rng.uniform(0.86, 0.96)],
+    cuts: kind === 'split' || (!kind && rng.uniform(0, 1) < 0.25) ? SPLIT : ROUND, kind, grain, core,
   };
 }
 
@@ -330,12 +344,17 @@ export class Scene {
   }
 
   /** A preview consumes no grain until the piece is laid. Integers must pack exactly in f32. */
-  fresh(by: 'hand' | 'tender' = 'hand'): Log | undefined {
+  fresh(by: 'hand' | 'tender' = 'hand', kind: WoodKind = 'log'): Log | undefined {
     if (this.full(by === 'tender') || this.nextGrain > 2 ** 24) return;
     const rng = new Rng(placeSeed(this.key, this.nextGrain, 4));
     const side = 0.8 * Math.min(this.halfWidth, this.reach(this.spread));
-    const l = wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075), rng.uniform(0.23, 0.36),
-      rng.uniform(-0.15, 0.15), rng.uniform(0.035, 0.05));
+    const { span, depth, radius } = STOCK[kind];
+    const l = wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075),
+      rng.uniform(...span), rng.uniform(-depth, depth), rng.uniform(...radius), kind);
+    if (kind === 'split') {
+      // Offer the broad cleft towards the viewer. It can roll away on landing.
+      l.roll = rng.uniform(0.05, 0.85) - timber(l, this.keys[2][0]).roll;
+    }
     l.a[1] = l.b[1] = 0.48;
     return l;
   }
@@ -799,7 +818,7 @@ export class Scene {
     out[14] = this.width;
     out[15] = this.height;
     logs.forEach((l, n) => {
-      out.set([...l.a, ...l.b, l.ra, l.rb, ...l.girth, l.kind, l.source ?? l.grain, 0, l.grainOffset ?? 0], LOGS_AT + n * LOG_LEN);
+      out.set([...l.a, ...l.b, l.ra, l.rb, ...l.girth, l.cuts, l.source ?? l.grain, 0, l.grainOffset ?? 0], LOGS_AT + n * LOG_LEN);
     });
     return out;
   }

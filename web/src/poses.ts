@@ -28,7 +28,7 @@ function unrolled(l: Log): Log {
 }
 
 function sameShape(a: Log, b: Log): boolean {
-  return a.kind === b.kind && a.source === b.source && a.grainOffset === b.grainOffset && a.ra === b.ra && a.rb === b.rb &&
+  return a.cuts === b.cuts && a.source === b.source && a.grainOffset === b.grainOffset && a.ra === b.ra && a.rb === b.rb &&
     a.girth.every((r, i) => r === b.girth[i]) && Math.abs(length(a) - length(b)) < 1e-6;
 }
 
