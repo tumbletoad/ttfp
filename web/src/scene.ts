@@ -255,8 +255,7 @@ export class Scene {
     this.crack = previous?.crack;
     this.pile = previous?.pile.map(snapshot) ?? [];
     const first = this.pile.length;
-    this.emptied = !!previous?.emptied && (this.halfWidth <= previous.halfWidth ||
-      !this.pile.some(p => inFrame(p.log, this.halfWidth)));
+    this.emptied = !!previous?.emptied && (this.halfWidth <= previous.halfWidth || !this.woodInView());
     this.cleared = previous?.cleared ?? false;
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
     if (!previous || (!this.emptied && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
@@ -317,6 +316,14 @@ export class Scene {
       new Set(this.logs.map(l => l.source ?? l.grain)).size >= ADD_LIMIT);
   }
 
+  // The axis can reach into the picture while the bevel leaves less than a pixel to pick.
+  private woodInView(): boolean {
+    return this.pile.some(p => {
+      const inward = p.cx < 0 ? 1 : -1;
+      return inFrame(p.log, this.halfWidth) && this.halfWidth + inward * extreme(p, inward, 0, 0, true).x >= this.pitch;
+    });
+  }
+
   /** The visitor cleared the current view, leaving wood outside it. */
   get clearedCrop(): boolean {
     return this.emptied && this.logs.length > 0;
@@ -342,7 +349,7 @@ export class Scene {
       next.pile.splice(index, 1);
       next.logs.splice(index, 1);
       next.cleared ||= !next.pile.length && (by === 'hand' || next.emptied);
-      next.emptied ||= !next.pile.length || by === 'hand' && !next.logs.some(l => inFrame(l, this.halfWidth));
+      next.emptied ||= !next.pile.length || by === 'hand' && !next.woodInView();
       if (next.hand?.target.grain === grain) next.hand = undefined;
       if (next.crack?.grain === grain) next.crack = undefined;
     }
