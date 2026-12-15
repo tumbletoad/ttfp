@@ -165,6 +165,11 @@ export class Timing {
   private readonly sums = new Map<string, number>();
   private frames: number[] = [];
   private framesInWindow = 0;
+  /**
+   * The mean of the last report window. The meter shows it until the next window's first
+   * frame is read, a few frames after the report, so the GPU time does not blink out.
+   */
+  private previous: number | undefined;
   private readonly writes: GPUComputePassTimestampWrites[] = [];
   private readonly reading = new Set<Promise<void>>();
   private gcd = 0n;
@@ -402,7 +407,10 @@ export class Timing {
   /** The GPU times since the last report, and starts a new window. */
   report(): Report | undefined {
     const n = this.framesInWindow;
-    if (n === 0) return undefined;
+    if (n === 0) {
+      this.previous = undefined;
+      return undefined;
+    }
     const passes: Record<string, number> = {};
     for (const [k, v] of this.sums) passes[k] = v / n;
     const sorted = this.frames.slice().sort((a, b) => a - b);
@@ -418,6 +426,7 @@ export class Timing {
     this.sums.clear();
     this.frames = [];
     this.framesInWindow = 0;
+    this.previous = mean;
     return r;
   }
 
@@ -426,11 +435,15 @@ export class Timing {
     this.sums.clear();
     this.frames = [];
     this.framesInWindow = 0;
+    this.previous = undefined;
   }
 
-  /** Mean GPU milliseconds per frame since the last call, without clearing the report. */
+  /**
+   * Mean GPU milliseconds per frame in this report window, without clearing it: until its
+   * first frame is read, the last window's; nothing after `forget` or a window with no frame.
+   */
   recent(): number | undefined {
-    if (this.frames.length === 0) return undefined;
+    if (this.frames.length === 0) return this.previous;
     return this.frames.reduce((a, b) => a + b, 0) / this.frames.length;
   }
 }
