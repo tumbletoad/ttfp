@@ -153,11 +153,37 @@ function moved(down: PointerEvent, e: PointerEvent) {
   return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : MOUSE_DRAG);
 }
 
+// Divide the distance left to travel, so a catch-up step can land on a
+// bend even when the pointer has already doubled back.
+function sprayPoint(path: Point[], remaining: number): Point {
+  if (path.length === 1) return path[0];
+  if (remaining > 1) {
+    const length = (i: number) => Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+    let left = 0;
+    for (let i = 1; i < path.length; i++) left += length(i);
+    left /= remaining;
+    for (let i = 1; i < path.length; i++) {
+      const d = length(i);
+      if (d && left <= d) {
+        const a = path[i - 1], b = path[i], t = left / d;
+        const at = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+        path.splice(0, i, at);
+        return at;
+      }
+      left -= d;
+    }
+  }
+  const end = path.at(-1)!;
+  path[0] = end;
+  path.length = 1;
+  return end;
+}
+
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean,
   changed?: (action: Action | undefined, kind: WoodKind, full?: boolean) => void) {
   let hand: Hand | undefined;
   let sweep: PointerEvent | undefined;
-  let stroke: { pointerId: number; from: Point; to: Point; fired: boolean } | undefined;
+  let stroke: { pointerId: number; path: Point[]; fired: boolean } | undefined;
   const taps: (Point & { tool: Tool })[] = [];
   let kind: WoodKind = 'log';
   let armed: Action | undefined;
@@ -342,8 +368,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = true;
     if (!wheel && !fromAdd && isTool(armed)) {
       touchedWood = true;
-      const at = picture(e);
-      stroke = { pointerId: e.pointerId, from: at, to: at, fired: false };
+      stroke = { pointerId: e.pointerId, path: [picture(e)], fired: false };
       latest = undefined;
       capture(canvas, e.pointerId);
       return;
@@ -453,13 +478,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const { tool, x, y } = taps.shift()!;
       fire().spray(tool, x, y);
     } else if (stroke && isTool(armed)) {
-      // Spread catch-up steps over the drag, ending at the pointer on this draw.
-      const { from, to } = stroke;
-      stroke.from = remaining === 1 ? to : {
-        x: from.x + (to.x - from.x) / remaining,
-        y: from.y + (to.y - from.y) / remaining,
-      };
-      fire().spray(armed, stroke.from.x, stroke.from.y);
+      const { x, y } = sprayPoint(stroke.path, remaining);
+      fire().spray(armed, x, y);
       stroke.fired = true;
     } else if (heldKey && isTool(armed)) {
       fire().spray(armed, aim.x, aim.y);
@@ -683,7 +703,15 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         if (!stroke.fired && isTool(armed)) taps.push({ tool: armed, ...picture(e) });
         return stopStroke();
       }
-      stroke.to = picture(e);
+      const { path } = stroke;
+      const append = (point: PointerEvent) => {
+        const at = picture(point), last = path.at(-1)!;
+        if (at.x !== last.x || at.y !== last.y) path.push(at);
+      };
+      for (const point of e.getCoalescedEvents?.() ?? []) append(point);
+      append(e);
+      // Bound the trail if the simulation stalls. Keep its last dose.
+      if (path.length > 128) path.splice(1, path.length - 128);
       return;
     }
     if (sweep) {

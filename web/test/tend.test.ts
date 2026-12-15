@@ -635,6 +635,36 @@ test('a steady stroke covers the same ground with one or several steps per draw'
   }
 });
 
+test('a spray follows a turn between ticks even when the pointer returns to its start', () => {
+  for (const coalesced of [false, true]) {
+    const h = hearth();
+    h.hands.select('water');
+    h.press(-0.02, 0.36, 0, 1);
+    if (!coalesced) h.send(h.window, 'pointermove', -0.02, 0.212, { buttons: 1 });
+    h.send(h.window, 'pointermove', -0.02, 0.36, {
+      buttons: 1, getCoalescedEvents: () => coalesced ? [h.at(-0.02, 0.212), h.at(-0.02, 0.36)] : [],
+    });
+    h.hands.sample(2);
+    h.hands.sample(1);
+    h.hands.sample(1);
+    assert.equal(h.fire.strokes.length, 3);
+    [0.212, 0.36, 0.36].forEach((y, i) => close(h.fire.strokes[i][2], y));
+  }
+});
+
+test('repeating each move as its own coalesced sample does not crowd out a bend', () => {
+  const h = hearth();
+  h.hands.select('water');
+  h.press(0, 0.34, 0, 1);
+  for (let i = 1; i <= 120; i++) {
+    const y = 0.30 + 0.001 * Math.abs(i % 80 - 40);
+    h.send(h.window, 'pointermove', 0, y, { buttons: 1, getCoalescedEvents: () => [h.at(0, y)] });
+  }
+  for (let left = 3; left; left--) h.hands.sample(left);
+  assert.equal(h.fire.strokes.length, 3);
+  [0.30, 0.34, 0.30].forEach((y, i) => close(h.fire.strokes[i][2], y));
+});
+
 test('a tap takes one tick and the next stroke spends only the remaining ticks', () => {
   const h = hearth();
   h.hands.select('fuel');
