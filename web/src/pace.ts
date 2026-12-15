@@ -24,7 +24,7 @@ export class Clock {
   }
 }
 
-/** Include callbacks the cap skips. Keep the shortest median so a run of
+/** Include callbacks the cap skips. Keep the fastest measured rate so a run of
  * missed callbacks cannot loosen the GPU budget. */
 export class Refresh {
   private last?: number;
@@ -35,9 +35,22 @@ export class Refresh {
   tick(now: number): void {
     if (this.last !== undefined && now > this.last) this.gaps.push(now - this.last);
     this.last = now;
-    if (this.gaps.length < 24) return;
+    const n = this.gaps.length;
+    if (n !== 24 && n < 72) return;
     this.gaps.sort((a, b) => a - b);
-    this.period = Math.min(this.period, this.gaps[11]);
+    // Settle a clean clock early. Give noisier timestamps a longer window.
+    if (n === 24 && this.gaps[23] - this.gaps[0] > 0.25) return;
+    // A late timestamp shortens the next gap. Sum both and count the
+    // refreshes, using the lower group when half the gaps are doubles.
+    const short = (this.gaps[n / 4 - 1] + this.gaps[n / 4]) / 2, middle = this.gaps[n / 2];
+    const step = middle > 1.5 * short ? short : middle;
+    let elapsed = 0, frames = 0;
+    for (const gap of this.gaps) {
+      if (gap > 3.5 * step) break;
+      elapsed += gap;
+      frames += Math.max(1, Math.floor(gap / step + 1 / 3));
+    }
+    this.period = Math.min(this.period, elapsed / frames);
     this.gaps.length = 0;
     // At 120 or 240 Hz the cap gives an even stride. At 75, 90 or 144 it cannot.
     const hz = 1000 / this.period;
