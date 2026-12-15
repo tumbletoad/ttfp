@@ -49,11 +49,15 @@ const BROKEN_B = 8;
 type V3 = [number, number, number];
 
 export type WoodKind = 'log' | 'split' | 'twig';
+// For a fire of twigs alone, pick longer, thicker ones. They still taper and keep their bark.
+export type Stock = WoodKind | 'branch' | 'long';
 
-const STOCK: Record<WoodKind, { span: [number, number]; depth: number; radius: [number, number] }> = {
+const STOCK: Record<Stock, { span: [number, number]; depth: number; radius: [number, number] }> = {
   log:   { span: [0.23, 0.36], depth: 0.15, radius: [0.035, 0.05] },
   split: { span: [0.21, 0.32], depth: 0.12, radius: [0.026, 0.035] },
   twig:  { span: [0.14, 0.23], depth: 0.09, radius: [0.01, 0.015] },
+  branch: { span: [0.25, 0.34], depth: 0.09, radius: [0.022, 0.026] },
+  long: { span: [0.34, 0.46], depth: 0.14, radius: [0.042, 0.054] },
 };
 
 export interface Log {
@@ -352,11 +356,12 @@ export class Scene {
   }
 
   /** A preview consumes no grain until the piece is laid. Integers must pack exactly in f32. */
-  fresh(by: 'hand' | 'tender' = 'hand', kind: WoodKind = 'log'): Log | undefined {
+  fresh(by: 'hand' | 'tender' = 'hand', stock: Stock = 'log'): Log | undefined {
     if (this.full(by === 'tender') || this.nextGrain > 2 ** 24) return;
     const rng = new Rng(placeSeed(this.key, this.nextGrain, 4));
     const side = 0.8 * Math.min(this.halfWidth, this.reach(this.spread));
-    const { span, depth, radius } = STOCK[kind];
+    const { span, depth, radius } = STOCK[stock];
+    const kind = stock === 'branch' ? 'twig' : stock === 'long' ? 'log' : stock;
     const l = wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075),
       rng.uniform(...span), rng.uniform(-depth, depth), rng.uniform(...radius), kind);
     if (kind === 'split') {

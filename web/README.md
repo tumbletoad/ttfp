@@ -70,7 +70,14 @@ The keys also act while Settings is open. With the thermometer open and the fire
 
 To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
 
-The fire adds wood as logs burn down. To watch a stack burn through on its own, turn off **Add wood automatically** in **Fire**. You can still add logs by hand. This choice lasts until you reload the page. If you remove every log, the hearth stays empty until you add wood or light a fresh fire.
+### Keeping the fire going
+
+Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembers the mode and the wood supply settings.
+
+- **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim or the pile gets crowded.
+- **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the centre. Leave room around them for air.
+
+Clearing the hearth by hand pauses new deliveries. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
 Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
 

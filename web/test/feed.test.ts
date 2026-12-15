@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { choose, gap, goal } from '../src/feed';
+import { DT } from '../src/grid';
+import { Life } from '../src/life';
+import { Rng, seedOf } from '../src/rng';
+import { grip, type Log, Scene } from '../src/scene';
+import { Wood } from '../src/wood';
+
+// TTFP_SOAK=1 npm test runs the same checks through full cycles of burning and replacement.
+const soak = process.env.TTFP_SOAK === '1';
+
+const volume = (l: Log) => Math.PI * Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1], l.b[2] - l.a[2]) * (l.ra * l.ra + l.ra * l.rb + l.rb * l.rb) / 3;
+
+/** A fire stepped as Fire.stepOnce steps it, at the reference supply. */
+function fire(seed: number, width: number, height: number, setup: Partial<Wood> = {}) {
+  const rng = new Rng(seedOf(seed));
+  const wood = Object.assign(new Wood(new Life(rng).patches), setup);
+  const it = { wood, scene: new Scene(rng.next(), width, height, 0.9), steps: 0, flow: 0,
+    added: [] as { t: number; log: Log; pieces: number }[], gone: [] as number[] };
+  wood.layout(it.scene);
+  const fill = (g: number) => {
+    const rows = wood.remnant(g)!.state;
+    const parts = wood.material(g).parts;
+    return parts.reduce((s, p, i) => s + p.capacity * (1 - rows[4 * i + 3]), 0) / parts.reduce((s, p) => s + p.capacity, 0);
+  };
+  const run = (seconds: number, supply = 0.08) => {
+    for (let end = it.steps + Math.round(seconds / DT); it.steps < end; it.steps++) {
+      const t = it.steps * DT;
+      let moving = it.scene.advance(DT);
+      let next = wood.proceed(it.scene, moving, t);
+      if (next === it.scene && !moving && it.steps % 60 === 0) next = wood.tend(it.scene, t, g => it.gone.push(fill(g)));
+      if (next !== it.scene) {
+        for (const l of next.logs) if (l.source === undefined && !it.scene.logs.some(o => o.grain === l.grain)) {
+          it.added.push({ t, log: l, pieces: next.logs.length });
+        }
+      }
+      moving ||= next !== it.scene;
+      it.scene = next;
+      if (moving) wood.layout(it.scene, false, t);
+      it.flow = wood.step(t, it.scene.reach(0.9), supply, 0);
+    }
+  };
+  const hand = (scene: Scene | undefined) => {
+    it.scene = scene ?? it.scene;
+    wood.layout(it.scene, false, it.steps * DT);
+  };
+  const litres = () => it.scene.logs.reduce((s, l) => {
+    const { dry, parts } = wood.material(l.grain);
+    return s + 1e3 * volume(dry) * parts.reduce((a, p) => a + p.left, 0) / parts.reduce((a, p) => a + p.capacity, 0);
+  }, 0);
+  return Object.assign(it, { run, hand, litres, goal: () => goal(wood.target, it.scene.reach(0.9), wood.autoKind) });
+}
+
+test('the goal grows with the bed and the size, and a narrow fire never gets a piece of more than 60% of it', () => {
+  const [narrow, wide] = [0.2, 0.7].map(r => goal('medium', r));
+  assert.ok(wide.volume > 3 * narrow.volume && wide.pieces > narrow.pieces);
+  assert.ok(goal('small', 0.5).volume < goal('medium', 0.5).volume && goal('medium', 0.5).volume < goal('large', 0.5).volume);
+  const sizes = { log: 1.5e-3, split: 0.6e-3, twig: 0.07e-3 };
+  const pick = (heat: number, roll: number, room = 8e-3) => choose('mixed', heat, roll, room, k => sizes[k]);
+  assert.equal(pick(0.1, 0.9), 'twig');
+  assert.equal(pick(0.3, 0.9), 'split');
+  assert.equal(pick(1, 0.9), 'log');
+  assert.equal(pick(1, 0.1), 'split');
+  assert.equal(pick(1, 0.9, 2.4e-3), 'split');
+  assert.equal(pick(1, 0.9, 0.9e-3), 'twig');
+  assert.equal(choose('log', 0, 0, 1e-4, k => sizes[k]), 'log');
+});
+
+test('a widening bed takes long rounds more often and builds its reserve gradually', () => {
+  for (const size of ['medium', 'large'] as const) {
+    // Widen the lit bed a centimetre at a time.
+    const goals = Array.from({ length: 71 }, (_, i) => goal(size, (80 + i) / 200));
+    for (const [i, next] of goals.slice(1).entries()) {
+      const prev = goals[i];
+      assert.ok(next.volume > prev.volume && next.volume < 1.04 * prev.volume);
+      assert.ok(next.interval <= prev.interval && next.interval > 0.98 * prev.interval);
+    }
+    assert.equal(goals[0].longShare, 0);
+    assert.equal(goals.at(-1)!.longShare, 1);
+    assert.ok(goals.slice(1).every((g, i) => g.longShare >= goals[i].longShare && g.longShare - goals[i].longShare < 0.04));
+  }
+});
+
+test('a larger fire feeds sooner, as does a depleted one, with time between drops', () => {
+  const [small, medium, large] = (['small', 'medium', 'large'] as const).map(size => {
+    const want = goal(size, 0.75);
+    return gap('log', 0.5, want.volume / 2, want);
+  });
+  assert.ok(small > medium && medium > large);
+  const want = goal('medium', 0.75);
+  assert.ok(gap('log', 0.5, 0, want) < medium);
+  assert.ok(gap('split', 0, 0, want) >= 38);
+});
+
+test('a wide twig fire slows down over the opening logs and catches up on low stock', () => {
+  const want = goal('large', 1.46, 'twig');
+  const wait = (fraction: number) => gap('branch', 0.5, fraction * want.volume, want);
+  assert.ok(wait(0.8) > wait(0.2) && wait(0.2) > wait(0.05));
+});
+
+test('a depleted wide twig fire gets distinct loads even with spent wood left in place', () => {
+  const amounts = (['small', 'medium', 'large'] as const).map(target => {
+    const f = fire(7, 2520, 1080, { autoKind: 'twig', target, clearSpent: false });
+    f.wood.step(0, 1, 1e6, 0);
+    f.run(240);
+    assert.ok(f.flow > 0 && f.added.every(a => a.log.kind === 'twig' && a.pieces <= f.goal().pieces));
+    return f.added.reduce((sum, a) => sum + volume(a.log), 0);
+  });
+  const [small, medium, large] = amounts;
+  assert.ok(small > 0 && medium > 1.15 * small && large > 1.15 * medium, amounts.join(', '));
+});
+
+test('unattended, the fire keeps its goal with occasional pieces and never fills the bed', () => {
+  const f = fire(21, 900, 900);
+  const warmup = soak ? 300 : 60, minutes = soak ? 20 : 4;
+  f.run(warmup);
+  const want = f.goal();
+  for (let m = 0; m < minutes; m++) {
+    f.run(60);
+    assert.ok(f.flow > 0);
+    assert.ok(f.litres() > 0.5e3 * want.volume && f.litres() < 1.5e3 * want.volume, `${f.litres()} litres`);
+    assert.ok(f.scene.logs.length <= want.pieces + 2);
+  }
+  const late = f.added.filter(a => a.t >= warmup);
+  assert.ok(late.length >= 2 && late.length <= Math.ceil(0.6 * minutes), `${late.length} pieces in ${minutes} minutes`);
+  assert.ok(late.slice(1).every((a, i) => a.t - late[i].t >= 38));
+});
+
+if (soak) test('a wide mixed fire keeps burning on both sides after the opening wood is spent', () => {
+  const f = fire(1, 1280, 720);
+  f.run(900);
+  let full = 0;
+  for (let i = 0; i < 60; i++) {
+    f.run(10);
+    const parts = f.scene.logs.flatMap(l => f.wood.material(l.grain).parts);
+    const burning = (side: number) => parts.some(p => side * p.x > 0.4 && f.wood.data[4 * p.owner + 1] > 0.002);
+    if (f.flow > 0.06 && burning(-1) && burning(1)) full++;
+  }
+  assert.ok(full >= 45, `${full} of 60 samples`);
+  assert.ok(f.added.slice(1).every((a, i) => a.t - f.added[i].t >= 38));
+});
+
+test('a narrow hearth and a twig-only tender keep burning without overfilling', () => {
+  const narrow = fire(53, 390, 844, { target: 'small' });
+  narrow.run(soak ? 900 : 180);
+  assert.ok(narrow.flow > 0);
+  assert.ok(narrow.added.length > 0);
+  assert.ok(narrow.added.every(a => volume(a.log) <= 0.6 * narrow.goal().volume));
+
+  const twigs = fire(7, 390, 844, { autoKind: 'twig', target: 'large' });
+  twigs.run(soak ? 900 : 300);
+  for (let m = 0; m < (soak ? 10 : 2); m++) {
+    twigs.run(60);
+    assert.ok(twigs.flow > 0);
+  }
+  // Several twigs can snap between drops. Count every arrival, including fragments already there.
+  assert.ok(twigs.added.every(a => a.pieces <= twigs.goal().pieces));
+  assert.ok(twigs.added.some(a => a.pieces === twigs.goal().pieces));
+  assert.ok(twigs.added.length > (soak ? 10 : 4) && twigs.added.every(a => a.log.kind === 'twig'));
+});
+
+test('after rotation the tender aims at the current bed even while the old pile is hot', () => {
+  const f = fire(3, 844, 390, { autoKind: 'twig', target: 'large' });
+  f.hand(f.scene.fit(390, 844));
+  f.run(180);
+  assert.ok(f.added.length > 0);
+  assert.ok(f.added.every(({ log }) => Math.abs(log.a[0] + log.b[0]) / 2 < f.scene.halfWidth));
+});
+
+test('an oversized next log can restart a small fire after the opening pile burns out', () => {
+  const f = fire(18, 390, 844, { target: 'small', autoKind: 'log' });
+  const next = f.scene.fresh('tender')!;
+  assert.ok(0.6 * volume(next) > f.goal().volume);
+  f.wood.step(0, 1, 1e6, 0);
+  f.run(60);
+  assert.deepEqual(f.added.map(a => a.log.grain), [next.grain]);
+  assert.equal(f.added[0].log.kind, 'log');
+});
+
+test('after removing all but one piece, a twig fits the first minute of recovery but a log does not', () => {
+  for (const kind of ['twig', 'log'] as const) {
+    const f = fire(7, 900, 900);
+    f.run(5);
+    f.wood.autoKind = kind;
+    let s = f.scene;
+    for (const log of s.logs.slice(1)) s = s.remove(log.grain, 'hand');
+    f.hand(s);
+    f.run(60);
+    assert.ok(f.added.every(a => a.t >= 5 + 38));
+    assert.equal(f.added.length > 0, kind === 'twig');
+  }
+});
+
+test('taking wood out holds the tender back, then it fills back up to the goal', () => {
+  const f = fire(7, 900, 900);
+  f.run(soak ? 600 : 5);
+  const t0 = f.steps * DT, before = f.litres();
+  let s = f.scene;
+  for (const l of s.logs.slice(0, 3)) s = s.remove(l.grain, 'hand');
+  f.hand(s);
+  const after = f.litres();
+  f.run(120);
+  const fed = () => f.added.filter(a => a.t > t0).map(a => a.t - t0);
+  assert.ok(fed().every(t => t >= 38), `${fed()}`);
+  // Two minutes refill at most a fifth of the goal, give or take the last piece.
+  assert.ok(f.litres() < after + 0.2e3 * f.goal().volume + 1.6, `${after} ${f.litres()}`);
+  // Isolate the tender's clock from further fuel loss. The soak burns through the whole recovery.
+  if (!soak) f.steps += Math.round(775 / DT);
+  f.run(soak ? 780 : 5);
+  assert.ok(fed().some(t => t >= 120));
+  assert.ok(f.litres() > 0.8 * Math.min(before, 1e3 * f.goal().volume), `${before} ${f.litres()}`);
+});
+
+test('an emptied hearth waits for the visitor, and switching automatic on again hands it back', () => {
+  const f = fire(21, 1440, 900);
+  f.run(soak ? 120 : 5);
+  let s = f.scene;
+  for (const l of s.logs.slice()) s = s.remove(l.grain, 'hand');
+  f.hand(s);
+  f.run(1200);
+  assert.equal(f.scene.logs.length, 0);
+  f.wood.autoFeed = false;
+  f.run(5);
+  f.wood.autoFeed = true;
+  f.run(soak ? 120 : 5);
+  assert.ok(f.scene.logs.length > 0);
+});
+
+test('a long drag still leaves the visitor time after putting the piece down', () => {
+  const f = fire(21, 900, 900, { autoFeed: false });
+  let empty = f.scene;
+  for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
+  f.hand(empty);
+  f.run(5);
+  const log = empty.fresh()!, held = empty.hold(log, 0.5);
+  f.wood.layout(held, true, 5);
+  for (; f.steps < 50 * 60; f.steps++) {
+    const t = f.steps * DT;
+    f.wood.proceed(held, true, t, true);
+    f.wood.step(t, held.reach(0.9), 0.08, 0);
+  }
+  const placed = held.place(log)!;
+  f.wood.release(placed);
+  f.hand(placed);
+  f.wood.autoFeed = true;
+  f.run(60);
+  assert.ok(f.added[0]?.t >= 50 + 38, `first addition at ${f.added[0]?.t}`);
+});
+
+test('the visitor can lay wood past the goal in automatic, and the tender waits it out', () => {
+  const f = fire(53, 900, 900, { target: 'small' });
+  // On weak coals even a large pile looks short of live fuel. The soak starts with a hot pile.
+  if (!soak) {
+    f.wood.bedHeat = () => 0.1;
+    f.wood.step(0, 1, 1e6, 0);
+  }
+  f.run(soak ? 300 : 8);
+  let s = f.scene;
+  for (let i = 0; i < 8; i++) s = s.add(s.fresh()!) ?? s;
+  assert.equal(s.logs.length, f.scene.logs.length + 8);
+  f.hand(s);
+  assert.ok(f.litres() > 1e3 * f.goal().volume);
+  const mine = s.logs.slice(-8).map(l => l.grain), t0 = f.steps * DT;
+  f.run(soak ? 300 : 60);
+  assert.ok(mine.every(g => f.scene.logs.some(l => l.grain === g || l.source === g)));
+  assert.ok(!f.added.some(a => a.t > t0));
+});
+
+test('cold wood along the edges leaves room for a fire on the coals', () => {
+  const f = fire(7, 1200, 900, { target: 'small', autoKind: 'log', autoFeed: false });
+  let s = f.scene;
+  for (const l of f.scene.logs) s = s.remove(l.grain, 'hand');
+  for (const z of [-0.17, 0.18]) for (const x of [-0.39, 0, 0.39]) {
+    const l = s.fresh()!;
+    const yaw = Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+    s = s.place(grip(l, 0.5, [x, 0.21, z], -yaw))!;
+  }
+  f.hand(s);
+  f.run(60);
+  assert.ok(f.litres() > 1.5e3 * f.goal().volume);
+  assert.equal(f.flow, 0);
+  f.wood.autoFeed = true;
+  f.run(60);
+  assert.equal(f.added.length, 1);
+  assert.ok(f.flow > 0);
+});
+
+test('tidying takes a spent, cool piece early only when another piece glows', () => {
+  const removed = (fill: number, clearSpent: boolean, glowing = true) => {
+    const f = fire(53, 390, 844, { clearSpent });
+    const [first, ...others] = f.scene.logs;
+    assert.ok(others.length);
+    for (const p of f.wood.material(first.grain).parts) {
+      p.left = fill * p.capacity;
+      p.kelvin = 300;
+    }
+    if (!glowing) for (const log of others) for (const p of f.wood.material(log.grain).parts) p.kelvin = 300;
+    const next = f.wood.tend(f.scene, 1);
+    return !next.logs.some(l => l.grain === first.grain);
+  };
+  assert.ok(removed(0.03, false));
+  assert.ok(!removed(0.05, false));
+  assert.ok(removed(0.11, true));
+  assert.ok(!removed(0.13, true));
+  assert.ok(!removed(0.11, true, false));
+});
+
+if (soak) test('tidying takes nearly burned wood to the coals early, never sooner and never without it', () => {
+  const fills = (clearSpent: boolean) => {
+    const f = fire(53, 390, 844, { clearSpent });
+    // Burn three times as fast, so pieces come to their end within the test.
+    f.run(1200, 0.24);
+    return f.gone;
+  };
+  const kept = fills(false), tidied = fills(true);
+  assert.ok(kept.length && kept.every(v => v < 0.04));
+  assert.ok(tidied.some(v => v >= 0.04) && tidied.every(v => v < 0.12));
+});
+
+test('cold coals get no wood, weak coals get kindling and a hot bed gets logs or splits', () => {
+  const kinds = (heat: number) => {
+    const f = fire(21, 1440, 900, { bedHeat: () => heat });
+    // Burn the opening pile out at once: the hearth empties by itself, not by hand.
+    f.wood.step(0, 1, 1e6, 0);
+    f.run(soak ? 300 : 30);
+    return f.added.map(a => a.log.kind);
+  };
+  assert.deepEqual(kinds(0), []);
+  assert.equal(kinds(0.1)[0], 'twig');
+  assert.ok(['log', 'split'].includes(kinds(1)[0]!));
+});
+
+test('the same seed lays the same wood at the same moments', () => {
+  const lay = () => {
+    const f = fire(soak ? 21 : 53, 900, 900);
+    f.run(soak ? 600 : 100);
+    assert.ok(f.added.length >= 2);
+    return f.added.map(a => `${a.log.grain}:${a.log.kind}:${a.t.toFixed(4)}`).join();
+  };
+  assert.equal(lay(), lay());
+});
