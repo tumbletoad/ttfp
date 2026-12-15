@@ -57,14 +57,19 @@ function pull(p: Body, hand: Grip, dt: number, fall = 0) {
   const t = Math.atan2(b[2] - a[2], b[0] - a[0]);
   const turn = Math.atan2(p.dz, p.dx);
   const wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
-  const angle = wrap(t - turn);
+  // Crossing vertical reverses both the heading and the reference for bark
+  // roll in integrate(). Steer through the pole in the body's current frame.
+  const yaw = wrap(t - turn), roll = wrap((target.roll ?? 0) - p.roll);
+  const flip = Math.abs(yaw) > Math.PI / 2 && Math.abs(roll) > Math.PI / 2;
+  const span = Math.hypot(b[0] - a[0], b[2] - a[2]);
+  const pitch = Math.atan2(b[1] - a[1], flip ? -span : span);
   const aim = (error: number) => clamp(34 * error, 6);
   const steer = (wanted: number, speed: number) => speed + clamp(90 * dt * (wanted - speed), 165 * dt);
   if (!p.adjust) {
-    p.yawRate = steer(aim(angle), p.yawRate);
-    p.rollRate = steer(aim(wrap((target.roll ?? 0) - p.roll)), p.rollRate);
+    p.yawRate = steer(aim(flip ? wrap(yaw + Math.PI) : yaw), p.yawRate);
+    p.rollRate = steer(aim(flip ? wrap(roll + Math.PI) : roll), p.rollRate);
   }
-  const pitchSpeed = aim(Math.asin(clamp((b[1] - a[1]) / p.length, 1)) - Math.asin(p.sin));
+  const pitchSpeed = aim(wrap(pitch - Math.asin(p.sin)));
   p.pitchRate = steer(pitchSpeed, p.pitchRate);
   // A sliding hand leaves the picture-plane motion free while finishing a wheel turn.
   const slide = p.adjust?.slide;

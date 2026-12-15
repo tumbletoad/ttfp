@@ -5,9 +5,28 @@ import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from '.
 
 type Point = { x: number; y: number };
 type Sample = Point & { t: number; held?: boolean };
-type Trim = { pitch?: number; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
+type Tilt = { start: number; at: number; goal: number; sense: number };
+type Trim = { tilt?: Tilt; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
 
+const NOTCH = Math.PI / 40;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+
+// Keep a plain flip in one plane, then take four more flips to turn crosswise.
+// Beyond that, slow the swing by a sixteenth so later laps fill in the gaps.
+function swing(tilt?: Tilt) {
+  if (!tilt) return 0;
+  const d = tilt.at - tilt.start;
+  const heading = Math.max(0, Math.abs(d) - Math.PI) / 8;
+  return tilt.sense * Math.sign(d) * (heading - Math.max(0, heading - Math.PI / 2) / 16);
+}
+
+// Both sides of vertical give the same rise. Follow the side nearest the hand.
+function pitch(log: Log, at = 0) {
+  const rise = Math.atan2(log.b[1] - log.a[1], Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]));
+  const lap = (a: number) => a + 2 * Math.PI * Math.round((at - a) / (2 * Math.PI));
+  const up = lap(rise), over = lap(Math.PI - rise);
+  return Math.abs(over - at) < Math.abs(up - at) ? over : up;
+}
 
 const MOUSE_DRAG = 4;
 const STROKE = 0.05;
@@ -52,7 +71,7 @@ export function lift({ log, point, u }: Hit, hand: Point, fresh: boolean, basis 
   const axis = (i: number) => a[i] + u * (b[i] - a[i]);
   const reach = fresh ? 1 : smooth(Math.hypot(dx, dy) / 0.12);
   const turn = trim?.depth?.turn ?? (0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * yaw(log)));
-  const moved = grip(log, u, [axis(0) + dx, axis(1) + dy, axis(2)], turn, trim?.pitch);
+  const moved = grip(log, u, [axis(0) + dx, axis(1) + dy, axis(2)], turn + swing(trim?.tilt), trim?.tilt?.at);
   axes(basis, log);
   const local = (i: number) => (point[0] - a[0]) * basis[i] + (point[1] - a[1]) * basis[i + 1] + (point[2] - a[2]) * basis[i + 2];
   const along = local(0), side = local(3), up = local(6);
@@ -61,7 +80,9 @@ export function lift({ log, point, u }: Hit, hand: Point, fresh: boolean, basis 
   const near = Math.max(moved.a[2], moved.b[2]), far = Math.min(moved.a[2], moved.b[2]);
   const middle = (near + far) / 2;
   const { at, back, front } = trim?.depth ?? { at: 0.015, back: -0.18, front: 0.19 };
-  const z = (trim?.depth ? 1 : reach) * Math.max(back - far, Math.min(front - near, at - middle));
+  const home = (a[2] + b[2]) / 2;
+  const aim = trim?.tilt && !trim.depth ? home + reach * (at - home) : at;
+  const z = (trim ? 1 : reach) * Math.max(back - far, Math.min(front - near, aim - middle));
   const x = hand.x - moved.a[0] - offset(0);
   const y = hand.y + SLANT * (moved.a[2] + z + offset(2)) - moved.a[1] - offset(1);
   for (const end of [moved.a, moved.b]) {
@@ -158,7 +179,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   function sample(between = false) {
-    const e = latest;
+    const tilt = hand?.trim?.tilt;
+    const e = latest ?? (!between && tilt && tilt.at !== tilt.goal ? hand?.last : undefined);
     if (between && e?.type === 'pointerup') return;
     latest = undefined;
     if (!hand) {
@@ -168,7 +190,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     const { down, fresh, hit } = hand;
-    if (e && !fresh && !fire().scene.logs.some(l => l.grain === hit.log.grain)) return cancel();
+    const current = e && fire().scene.logs.find(l => l.grain === hit.log.grain);
+    if (e && !fresh && !current) return cancel();
     const dragged = hand.dragged || !!hand.trim;
     const up = e?.type === 'pointerup';
     if (up && dragged && !hand.trim && !moved(down, e)) return cancel();
@@ -181,13 +204,23 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (!between && !up) hand.trail[lastMove(hand.trail)].held = true;
       if (e) {
         add.classList.toggle('target', add.contains(target));
+        // Keep a burst just ahead of the physical angle so even a whole lap
+        // in one event takes the intended path. A support stops queued travel.
+        if (tilt && tilt.at !== tilt.goal) {
+          const at = current ? pitch(current, tilt.at) : tilt.at;
+          tilt.at = Math.max(at - 0.2, Math.min(at + 0.2, tilt.goal));
+          if (fire().scene.touching(hit.log.grain)) tilt.goal = tilt.at;
+        }
         const held = lift(hit, picture(e), fresh, hand.basis, hand.trim);
         fire().tend(fire().scene.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
       }
       const scene = fire().scene;
       const log = scene.logs.find(l => l.grain === hit.log.grain)!;
       const visible = inFrame(log, scene.halfWidth);
-      if (!add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
+      // An end grip can swing most of the wood out of sight while the hand stays inside.
+      const { clientX, clientY } = hand.last;
+      const turning = tilt && clientX >= 0 && clientX < canvas.clientWidth && clientY >= 0 && clientY < canvas.clientHeight;
+      if (!turning && !add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
         fire().depart(scene.place(log)!, log.grain);
         return end();
       }
@@ -218,8 +251,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const at = hand.trail[last];
       const v = fling(hand.trail, last);
       const now = e.timeStamp / 1000;
-      const by = hand.trim && now - hand.trim.wheel < STILL ?
-        { slide: moving(hand.trail, now), depth: !!hand.trim.depth } : 'hand';
+      // A long wheel burst can still be turning as the stationary hand lets go.
+      const slide = moving(hand.trail, now);
+      const by = hand.trim && (now - hand.trim.wheel < STILL || tilt && !slide) ?
+        { slide, depth: !!hand.trim.depth } : 'hand';
       if (!v.x && !v.y) next = scene.place(log, by);
       // Once the grip has followed the stroke, keep its real momentum, including a stop.
       else if (at.held && hand.trail.some(p => p.held && p !== at && at.t - p.t <= STROKE)) next = scene.place(log);
@@ -246,7 +281,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
     const scene = fire().scene, grain = hand.hit.log.grain;
     const pressed = scene.touching(grain);
-    const log = latest || (hand.trim && !pressed) ?
+    const log = !pressed && (latest || hand.trim) ?
       lift(hand.hit, picture(hand.last), hand.fresh, hand.basis, hand.trim) :
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
@@ -254,26 +289,36 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
+    const grouped = pressed && latest && trim.pending;
     const carry = pressed ? 1 - smooth((now - trim.wheel) / STILL) : 0;
     const wheel = (at: number, notch: number, ticks: number, previous = at) => {
       const step = notch * scale * ticks;
+      // Same-frame notches can add up until the wheel changes direction.
+      if (grouped && step * (previous - at) >= 0) return previous + step;
       const sign = Math.sign(step);
       const pending = Math.min(notch * carry, sign * (previous - at));
       return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), pending));
     };
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, trim.wheel);
-    if (turn || (pressed && trim.pitch !== undefined)) {
-      axes(hand.basis, log);
-      trim.pitch = wheel(hand.basis[1], 0.08, -turn, trim.pitch);
+    if (turn || (pressed && trim.tilt)) {
+      const angle = pitch(log, trim.tilt?.at);
+      const tilt = trim.tilt ??= { start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1 };
+      if (pressed) {
+        tilt.at = angle;
+        tilt.goal = wheel(tilt.at, NOTCH, -turn * tilt.sense, tilt.goal);
+      } else tilt.goal = wheel(tilt.goal, NOTCH, -turn * tilt.sense);
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
-    if (depth || (pressed && trim.depth)) trim.depth = {
-      at: wheel((log.a[2] + log.b[2]) / 2, 0.012, depth, trim.depth?.at),
-      back: Math.min(-0.18, log.a[2], log.b[2]),
-      front: Math.max(0.19, log.a[2], log.b[2]),
-      turn: yaw(log) - yaw(hand.hit.log),
-    };
+    if (depth || (pressed && trim.depth)) {
+      const heading = yaw(log) - yaw(hand.hit.log), over = trim.tilt && Math.cos(trim.tilt.at) < 0 ? Math.PI : 0;
+      trim.depth = {
+        at: wheel((log.a[2] + log.b[2]) / 2, 0.012, depth, trim.depth?.at),
+        back: Math.min(-0.18, log.a[2], log.b[2]),
+        front: Math.max(0.19, log.a[2], log.b[2]),
+        turn: Math.atan2(Math.sin(heading - over - swing(trim.tilt)), Math.cos(heading - over - swing(trim.tilt))),
+      };
+    }
     latest = hand.last;
   }, { passive: false });
   // A wheel press takes the piece straight out, as carrying it to Remove does.

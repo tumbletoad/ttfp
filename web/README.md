@@ -34,7 +34,9 @@ Press **A** or click **Add wood** to lay a log. You can also tap the button or f
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
-While you hold a log with the mouse, scroll to tilt it around the spot you picked. Use the side wheel to move it in depth, or hold Shift and scroll for finer adjustments. Right or down brings it closer. Left or up pushes it back. Setting the depth also holds the turn for the rest of the drag. Other logs can block the move. This also works when dragging a new log from **Add wood**.
+While you hold a log with the mouse, scroll to turn it around the spot you picked. Keep scrolling to turn it end over end. Each lap swings the ends a little in depth. Scroll back to retrace the turn.
+
+Use the side wheel to move it in depth, or hold Shift and scroll for finer adjustments. Right or down brings it closer. Left or up pushes it back. Setting the depth also stops sideways drags from turning the log. Other logs can block the move. This also works when dragging a new log from **Add wood**.
 
 When you drag a log more than halfway out of the picture, the part still in view fades away. The same happens when a log flies or falls past halfway. A log sliding on the hearth can go a little farther, until less than a third remains in view.
 
