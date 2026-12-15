@@ -57,12 +57,14 @@ function pull(p: Body, hand: Grip, dt: number, fall = 0) {
   const turn = Math.atan2(p.dz, p.dx);
   const wrap = (x: number) => Math.atan2(Math.sin(x), Math.cos(x));
   const angle = wrap(t - turn);
-  const steer = (error: number, speed: number) => speed + clamp(90 * dt * (clamp(34 * error, 6) - speed), 165 * dt);
+  const aim = (error: number) => clamp(34 * error, 6);
+  const steer = (wanted: number, speed: number) => speed + clamp(90 * dt * (wanted - speed), 165 * dt);
   if (!p.adjust) {
-    p.yawRate = steer(angle, p.yawRate);
-    p.rollRate = steer(wrap((target.roll ?? 0) - p.roll), p.rollRate);
+    p.yawRate = steer(aim(angle), p.yawRate);
+    p.rollRate = steer(aim(wrap((target.roll ?? 0) - p.roll)), p.rollRate);
   }
-  p.pitchRate = steer(Math.asin(clamp((b[1] - a[1]) / p.length, 1)) - Math.asin(p.sin), p.pitchRate);
+  const pitchSpeed = aim(Math.asin(clamp((b[1] - a[1]) / p.length, 1)) - Math.asin(p.sin));
+  p.pitchRate = steer(pitchSpeed, p.pitchRate);
   // A sliding hand leaves the picture-plane motion free while finishing a wheel turn.
   const slide = p.adjust?.slide;
   if (slide && !p.adjust?.depth) return;
@@ -74,6 +76,12 @@ function pull(p: Body, hand: Grip, dt: number, fall = 0) {
   const ay = slide ? 0 : 105 * (rate * y - p.vy - G * fall);
   const az = 105 * (rate * z - p.vz);
   const k = dt * Math.min(1, 53 * p.invMass / Math.sqrt(ax * ax + ay * ay + az * az));
+  // A contact can lever the picked end away. Let the pull counter it only up to the requested turn.
+  if (p.contacts.length && !p.bringing) {
+    const kick = k * h * p.mass * p.invPitch * (ay * p.cos - (ax * p.dx + az * p.dz) * p.sin);
+    const needed = pitchSpeed - p.pitchRate;
+    if (kick * needed > 0) p.pitchRate += clamp(kick, Math.abs(needed));
+  }
   p.vx += ax * k; p.vz += az * k;
   p.vy += slide ? SLANT * (az * k) : ay * k;
 }

@@ -101,6 +101,22 @@ test('lifting a pinched end makes progress as its load tips off', () => {
   assert.ok(log.b[1] > hit.log.b[1] + 0.15);
 });
 
+test('lifting the end of a split piece under load does not catapult its far end', () => {
+  const h = hearth(), { scene } = h.fire;
+  h.fire.scene = scene.erode(scene.logs[1], 0.67);
+  for (let i = 0; i < 120; i++) if (!h.fire.scene.advance(1 / 60)) break;
+  const x = -0.264, y = 0.211, hit = h.fire.scene.pick(x, y)!;
+  assert.ok(hit.u > 0.9);
+  h.press(x, y, 0, 1);
+  for (let i = 1; i <= 10; i++) {
+    h.send(h.window, 'pointermove', x, y + i * 0.007, { buttons: 1 });
+    h.step();
+  }
+  const lifted = h.fire.scene.logs.find(l => l.grain === hit.log.grain)!;
+  assert.ok(lifted.b[1] > hit.log.b[1] + 0.03);
+  assert.ok(lifted.b[1] > lifted.a[1]);
+});
+
 // Just enough of the page for the event handlers, which are what a user drives.
 class Classes extends Set<string> {
   toggle(name: string, on: boolean) { if (on) this.add(name); else this.delete(name); }
