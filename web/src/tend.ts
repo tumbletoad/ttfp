@@ -133,6 +133,7 @@ function pickWood({ scene, shown }: Fire, at: Point, reach: number) {
 interface Hand {
   down: PointerEvent;
   last: PointerEvent;
+  pendingMove?: boolean;
   basis: Float64Array<ArrayBuffer>;
   before: Scene;
   preview?: Scene;
@@ -484,7 +485,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const { down, fresh, hit } = hand;
     // Until the first tick, an Add preview has no physical pose to turn from.
     const source = hand.preview ?? fire().scene;
-    if (!between) hand.preview = undefined;
+    if (!between) {
+      hand.pendingMove = false;
+      hand.preview = undefined;
+    }
     const current = e && source.logs.find(l => l.grain === hit.log.grain);
     if (e && !fresh && !current) return cancel();
     const dragged = hand.dragged || !!hand.trim;
@@ -613,9 +617,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
     const scene = fire().scene, grain = hand.hit.log.grain;
     const pressed = scene.touching(grain);
-    // A draw can consume the move before the wheel event. Keep the requested
-    // angle of an offered log until a contact forces the hand back to the wood.
-    const log = !pressed && (latest || hand.trim || hand.hit.offer !== undefined) ?
+    // A preview can consume the move before the first notch. Until the next
+    // tick, turn from the hand's angle unless a support holds the wood back.
+    const log = !pressed && (hand.pendingMove || hand.trim || hand.hit.offer !== undefined) ?
       lift(hand.hit, picture(hand.last), hand.fresh, hand.basis, hand.trim) :
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
@@ -700,8 +704,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (hand.down.pointerId !== e.pointerId || hand.last.type === 'pointerup') return;
       if (e.type === 'pointermove' && e.pointerType === 'mouse' && e.buttons === 0) return cancel();
       const coalesced = e.getCoalescedEvents?.();
-      if (e.type === 'pointermove' && !coalesced?.length && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
+      if (e.type === 'pointermove' && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY &&
+          !coalesced?.some(p => p.clientX !== e.clientX || p.clientY !== e.clientY)) return;
       hand.last = e;
+      hand.pendingMove = e.type === 'pointermove';
       // A tilt still lets the log square up. Setting depth locks its heading.
       if (hand.hit.offer && !hand.trim?.depth) {
         const start = picture(hand.down), at = picture(e);
