@@ -3,6 +3,7 @@ import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE } from './life';
 import { type Key, noise, placeSeed, Rng } from './rng';
 import { FIRST_FRESH, grip, half, type Load, type Log, type Scene, smooth, type Strike } from './scene';
+import { kilograms } from './solid';
 
 // Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
@@ -75,19 +76,28 @@ class Section {
   }
 }
 
+// Each third carries its share of the weight uniformly. At a boundary only the change
+// in weight per unit length contributes a new bending moment about the cut.
+function overhang(u: number, a: number, b: number, c: number): number {
+  return 1.5 * (a * u * u + (b - a) * Math.max(0, u - 1 / 3) ** 2 + (c - b) * Math.max(0, u - 2 / 3) ** 2);
+}
+
 function fracture({ dry, parts }: Fuel, load: Load | Strike) {
   const log = 'log' in load ? load.log : dry;
   const span = Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]);
   const length = Math.hypot(span, log.b[1] - log.a[1]);
   const min = Math.max(CHUNK, CHUNK_RADII * Math.max(...log.girth.map((_, j) => radius(log, j))));
   const edge = Math.ceil(SAMPLES * min / length);
+  let ratio = 1, cut = 0;
+  if (edge > SAMPLES / 2) return { ratio, cut };
   const fill = parts.map(s => s.left / (0.6 * s.initial + 0.4 * s.capacity));
   const contacts = 'contacts' in load ? load.contacts : load.supports ?? [];
   const supports = contacts.filter(c => c.force > 0);
   const supported = supports.reduce((n, c) => n + c.force, 0);
   const reaction = Math.max(supported, contacts.reduce((n, c) => n - Math.min(0, c.force), 0));
   const bed = supports.every(s => s.other === undefined) ? BED : 1;
-  let ratio = 1, cut = 0;
+  const [first, middle, last] = parts.map(s => kilograms(s.capacity / STOCK, s.left / s.capacity));
+  const weight = 9.81 * load.mass / (first + middle + last);
   for (let k = edge; k <= SAMPLES - edge; k++) {
     const u = k / SAMPLES;
     const ring = Math.floor(3 * u), a = radius(dry, ring), b = radius(dry, ring + 1);
@@ -97,8 +107,8 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
     const strength = Math.PI * r ** 3 / 4 * (SOUND * f ** 3 + BRITTLE);
     let moment: number;
     if ('contacts' in load) {
-      const weight = 9.81 * load.mass;
-      let left = -weight * u * u / 2, right = -weight * (1 - u) ** 2 / 2, bearing = 0;
+      let left = -weight * overhang(u, first, middle, last);
+      let right = -weight * overhang(1 - u, last, middle, first), bearing = 0;
       for (const { u: at, force } of load.contacts) {
         if (at < u) left += force * (u - at);
         else right += force * (at - u);

@@ -505,6 +505,33 @@ test('sharing a support force between two contacts does not move the breaking po
   }
 });
 
+test('a tapered span on two crosspieces carries its own weight until it weakens', () => {
+  const splits = (stock: number) => {
+    const rng = new Rng(seedOf(53));
+    const wood = new Wood(new Life(rng).patches);
+    let s = new Scene(rng.next(), 1440, 900, 0.9);
+    for (const l of s.logs) s = s.remove(l.grain, 'hand');
+    const settle = () => {
+      for (let i = 0; i < 360; i++) if (!s.advance(DT)) return;
+      assert.fail('wood did not settle');
+    };
+    for (const x of [-0.1, 0.1]) s = s.place({ ...s.fresh()!, a: [x, 0.22, -0.115], b: [x, 0.22, 0.115],
+      ra: 0.036, rb: 0.036, kind: 0, girth: [1, 1, 1, 1] })!;
+    settle();
+    const beam = s.fresh()!;
+    beam.a = [-0.2, 0.32, 0]; beam.b = [0.2, 0.32, 0];
+    beam.ra = 0.05; beam.rb = 0.03; beam.kind = 0; beam.girth.fill(1);
+    beam.mass = s.mass(beam, stock);
+    s = s.place(beam)!;
+    settle();
+    wood.layout(s);
+    for (const p of wood.material(beam.grain).parts) p.left = stock * p.capacity;
+    return wood.tend(s, 1).logs.some(l => l.source === beam.grain);
+  };
+  assert.equal(splits(0.18), false);
+  assert.equal(splits(0.08), true);
+});
+
 test('a load beyond the supports breaks a uniform beam the same way at either end', () => {
   const overhang = (side: number) => {
     const rng = new Rng(seedOf(53));
