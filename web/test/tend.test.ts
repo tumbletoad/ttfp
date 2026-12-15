@@ -213,7 +213,7 @@ test('letting go during the final wheel turn completes it as the piece drops', (
     const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
     const height = () => (held().a[1] + held().b[1]) / 2 - SLANT * depth(held());
     h.scroll(-100);
-    h.scroll(0, 100);
+    h.scroll(0, 25);
     h.scroll(100, 0, { shiftKey: true });
     for (let i = 0; i < wait; i++) h.step();
     h.send(h.window, 'pointerup', 0, 0.6, { buttons: 0 });
@@ -234,7 +234,7 @@ test('a slight pointer drift as a wheel turns does not throw the log past its ma
   for (let i = 0; i < 20; i++) h.step();
   const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
   h.send(h.window, 'pointermove', 0.001, 0.6, { buttons: 1 });
-  h.scroll(-100, 100);
+  h.scroll(-100, 25);
   h.send(h.window, 'pointerup', 0.001, 0.6, { buttons: 0 });
   for (let i = 0; i < 10; i++) h.step();
   assert.ok(Math.abs(depth(held()) - depth(a) - 0.012) < 0.001);
@@ -255,18 +255,31 @@ test('a second grip can start after the last held step of a wheel turn', () => {
   assert.ok((held.a[1] + held.b[1]) / 2 > 0.45);
 });
 
-test('a side notch in small increments still moves a log resting on the pile', () => {
+test('small side wheel increments still move a log resting on the pile', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
   h.press(x, y, 0, 1);
   assert.ok(h.fire.scene.touching(start.grain));
   for (let i = 0; i < 5; i++) {
-    h.scroll(0, -20);
+    h.scroll(0, -5);
     h.step();
   }
   for (let i = 0; i < 8; i++) h.step();
   const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
   assert.ok(moved > 0.01 && moved < 0.013);
+});
+
+test('fast side turns do not build up behind a support', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  for (let i = 0; i < 3; i++) {
+    h.scroll(0, -37.5);
+    h.step();
+  }
+  for (let i = 0; i < 8; i++) h.step();
+  const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
+  assert.ok(moved > 0.02 && moved < 0.042);
 });
 
 test('a fine wheel turn lifts the far end of a log carrying weight', () => {
@@ -283,13 +296,13 @@ test('a fine wheel turn lifts the far end of a log carrying weight', () => {
   assert.ok(rise(held) > rise(start) + 0.01);
 });
 
-test('a last side notch against the pile does not send the wood sliding away', () => {
+test('a last depth adjustment against the pile does not send the wood sliding away', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
   h.press(x, y, 0, 1);
   for (let i = 0; i < 10; i++) h.step();
   assert.ok(h.fire.scene.touching(start.grain));
-  h.scroll(0, -100);
+  h.scroll(0, -25);
   h.send(h.window, 'pointerup', x, y, { buttons: 0 });
   for (let i = 0; i < 12; i++) h.step();
   const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
@@ -304,7 +317,7 @@ test('turning a sliding piece at release keeps its travel and finishes the turn'
   const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
   for (let i = 1; i <= 16; i++) {
     h.send(h.window, 'pointermove', 0.006 * i, 0.65, { buttons: 1 });
-    if (i === 15) h.scroll(-100, 100);
+    if (i === 15) h.scroll(-100, 25);
     h.step();
   }
   h.send(h.window, 'pointerup', 0.096, 0.65, { buttons: 0 });
@@ -383,7 +396,7 @@ test('scroll turns the picked end in place and the side wheel moves along the ca
     for (let i = 0; i < 40; i++) h.step();
     const b = held();
     assert.ok(rise(a) > 0 ? rise(b) < rise(a) : rise(b) > rise(a));
-    h.scroll(0, -100);
+    h.scroll(0, -25);
     for (let i = 0; i < 40; i++) h.step();
     const c = held();
     assert.ok(depth(c) < depth(b) && depth(c) > depth(b) - 0.025);
@@ -425,8 +438,28 @@ test('small cross-axis motion leaves the other end-drag control available', () =
   assert.ok(tilt.swing > 0.02 && side.lift > 0.04);
   assert.deepEqual(move(-20, 0.2), tilt);
   assert.deepEqual(move(-0.2, 20), side);
-  assert.deepEqual(move(20, -0.2, true), side);
-  close(move(-20, 5).depth, tilt.depth + 0.003);
+  assert.deepEqual(move(80, -0.2, true), side);
+  assert.deepEqual(move(0, 80, true), side);
+  close(move(-20, 5).depth, tilt.depth + 0.012);
+});
+
+test('eight side wheel notches cross the hearth and Shift still makes small corrections', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < 8; i++) {
+      h.scroll(0, sign * 100);
+      h.step();
+    }
+    for (let i = 0; i < 24; i++) h.step();
+    const edge = held();
+    const gap = sign < 0 ? Math.min(edge.a[2], edge.b[2]) + 0.18 : 0.19 - Math.max(edge.a[2], edge.b[2]);
+    assert.ok(Math.abs(gap) < 0.001);
+    h.scroll(-sign * 100, 0, { shiftKey: true });
+    for (let i = 0; i < 24; i++) h.step();
+    assert.ok(Math.abs(sign * (depth(edge) - depth(held())) - 0.012) < 0.001);
+  }
 });
 
 test('a drag from Add accepts both wheel axes before the first tick and leaves browser zoom alone', () => {
