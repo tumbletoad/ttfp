@@ -110,9 +110,18 @@ fn double_flame(@builtin(global_invocation_id) id: vec3u) {
   textureStore(air_out, p + vec2u(1, 1), mid.value);
 }
 
+// Tone compression makes a sliver of bright fire fill the pixel.
+// Limit each channel separately and keep the optical coverage.
+fn through_gap(front: vec4f, behind: vec4f, open: f32) -> vec4f {
+  let excess = saturate(behind.rgb - front.rgb - vec3f(0.08));
+  let scale = vec3f(0.25) + front.rgb;
+  let weight = open * (scale / (scale + (1.0 - open) * excess));
+  return mix(front, behind, vec4f(weight, open));
+}
+
 // Match the depth sampled by each surface pixel across a silhouette.
 // In open air the usual filtered reconstruction suffices.
-fn flame_deep(g: vec2f, z: f32) -> vec4f {
+fn flame_deep(g: vec2f, z: f32, open: f32) -> vec4f {
   let a = g - 0.5;
   let base = vec2i(floor(a));
   let f = fract(a);
@@ -127,7 +136,15 @@ fn flame_deep(g: vec2f, z: f32) -> vec4f {
     let dn = abs(z - st.x);
     let df = abs(z - st.y);
     let ray = textureLoad(flame, cell, 0);
-    let l = select(ray, textureLoad(flame_near, cell, 0), dn <= df);
+    let front = textureLoad(flame_near, cell, 0);
+    var l = select(ray, front, dn <= df);
+    // Between two nearby stops on a sloping face, interpolate the light.
+    let span = st.x - st.y;
+    if (open == 0.0 && st.y > 0.0 && span > 0.0 && span < V.layer_depth) {
+      l = mix(front, ray, saturate((st.x - z) / span));
+    }
+    // Two logs can frame a flame. Only mix rays that stop at wood.
+    if (open < 0.0 && st.y > 0.0) { l = through_gap(front, ray, -open); }
     let w = wx * wy * min(0.035 / max(min(dn, df), 1e-4), 1.0);
     // At an open neighbour only the full ray holds flame opacity.
     sum += w * vec4f(l.rgb, select(l.a, ray.a, st.x == 0.0));
@@ -355,15 +372,10 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
   let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * max(room.r, 0.0) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;
   if (s.stop > 0.0) {
-    fl = flame_core(flame_deep(g, s.stop));
+    fl = flame_core(flame_deep(g, s.stop, s.open));
     if (s.open > 0.0) {
-      // Tone compression makes a sliver of bright fire fill the pixel.
-      // Limit each channel separately and keep the optical coverage.
       let behind = flame_core(textureSampleLevel(flame, lin, uv, 0.0));
-      let excess = saturate(behind.rgb - fl.rgb - vec3f(0.08));
-      let scale = vec3f(0.25) + fl.rgb;
-      let weight = s.open * (scale / (scale + (1.0 - s.open) * excess));
-      fl = mix(fl, behind, vec4f(weight, s.open));
+      fl = through_gap(fl, behind, s.open);
     }
   }
   else if (textureDimensions(air).x > V.nx) {

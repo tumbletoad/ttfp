@@ -160,6 +160,7 @@ fn surfaces(f: Full) -> Out {
   var fringe = vec3f(0.0);
   var wall_rays = 0.0;
   var wood_rays = 0.0;
+  var front_rays = 0.0;
   var wood_z = WALL;
   var depth = WALL;
   var most = 0.0;
@@ -194,7 +195,10 @@ fn surfaces(f: Full) -> Out {
     }
     if (hits[k].what >= 3u) {
       wood_rays += count;
-      wood_z = max(wood_z, hits[k].p.z);
+      if (hits[k].p.z > wood_z) {
+        wood_z = hits[k].p.z;
+        front_rays = count;
+      }
       s.front = 0.47;
       // When the room wins, the last sliver of wood contributes its
       // crust colour, never the material thresholds as RGB.
@@ -237,6 +241,10 @@ fn surfaces(f: Full) -> Out {
     // When the wall wins, its share also tells us the near light factor.
     // Keep the depth of the wood there, behind any nearer log in the cell.
     if (slot == 0.0) { sum.near = clamp((wood_z - WALL) / SPAN_Z, 0.0, 1.0); }
+  } else if (wood_rays == 4.0 && front_rays < 4.0) {
+    // At a crossing, negative bands count rays reaching the farther log.
+    // Leave the dominant depth in place for light and heat.
+    sum.heat -= 1024.0 * (4.0 - front_rays);
   }
   // Only c can hold the negative bed markers and temperature offsets.
   return Out(
