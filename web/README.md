@@ -38,6 +38,8 @@ Choose **Water** (W), **Fuel** (F) or **Blowtorch** (B) from **Tend the fire**. 
 
 With the keyboard, choose wood, a tool or **Sweep** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place one piece or use the tool. Keep the key down and move with the arrows to spray or sweep a path. Release to stop. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. Water, fuel and the blowtorch stay selected until you choose another action, press the same shortcut again or press Escape.
 
+With a remote that sends arrow, Enter and Escape keys, press an arrow or Enter to focus **Add**. Go left for **Tend the fire** or right for **Settings**. Press Enter to open a menu. In Settings, use Up and Down to move between rows, Left and Right to change a choice and Enter to toggle a switch. Escape backs out.
+
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add** becomes **Remove**. Drop it there to take it out. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
 Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep wood away** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
