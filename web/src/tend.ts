@@ -10,19 +10,10 @@ type Trim = { pitch?: number; depth?: { at: number; back: number; front: number;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 
 const MOUSE_DRAG = 4;
-const DEPTH_NOTCH = 0.012;
 const STROKE = 0.05;
 const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
 const FASTEST_THROW = 3;
-
-// A wheel can send a notch in many parts. While pressed, keep up to one
-// notch of unfinished travel. A reversal starts at the physical depth.
-function wheelDepth(at: number, step: number, previous = at) {
-  const sign = Math.sign(step);
-  const pending = sign * (previous - at);
-  return at + step + sign * Math.max(0, Math.min(DEPTH_NOTCH - Math.abs(step), pending));
-}
 
 function lastMove(trail: Sample[]) {
   const up = trail.at(-1)!;
@@ -254,16 +245,24 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!log) return cancel();
     const trim: Trim = hand.trim ??= { wheel: 0 };
     const now = e.timeStamp / 1000;
-    const previous = pressed && now - trim.wheel < STILL ? trim.depth?.at : undefined;
+    // A wheel may deliver a notch in many parts. Against a support keep at
+    // most one notch of unfinished travel. Reverse from the physical pose.
+    const carry = pressed ? 1 - smooth((now - trim.wheel) / STILL) : 0;
+    const wheel = (at: number, notch: number, ticks: number, previous = at) => {
+      const step = notch * scale * ticks;
+      const sign = Math.sign(step);
+      const pending = Math.min(notch * carry, sign * (previous - at));
+      return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), pending));
+    };
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, trim.wheel);
     if (turn || (pressed && trim.pitch !== undefined)) {
       axes(hand.basis, log);
-      trim.pitch = hand.basis[1] - 0.08 * scale * turn;
+      trim.pitch = wheel(hand.basis[1], 0.08, -turn, trim.pitch);
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (depth || (pressed && trim.depth)) trim.depth = {
-      at: wheelDepth((log.a[2] + log.b[2]) / 2, DEPTH_NOTCH * scale * depth, previous),
+      at: wheel((log.a[2] + log.b[2]) / 2, 0.012, depth, trim.depth?.at),
       back: Math.min(-0.18, log.a[2], log.b[2]),
       front: Math.max(0.19, log.a[2], log.b[2]),
       turn: yaw(log) - yaw(hand.hit.log),
