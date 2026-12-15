@@ -112,7 +112,7 @@ export function grip(l: Log, u: number, hand: V3, turn = 0, pitch?: number): Log
   return { ...l, a: end(-u), b: end(1 - u) };
 }
 
-type Placement = 'hand' | 'wheel' | 'tender' | 'add';
+type Placement = 'hand' | 'tender' | 'add' | { slide: boolean; depth: boolean };
 export type Hit = { log: Log; u: number; point: V3 };
 /** Sparks thrown at one point of the picture, meters. */
 export type Knock = { x: number; y: number; sparks: number };
@@ -244,7 +244,8 @@ export class Scene {
     this.crack = previous?.crack;
     this.pile = previous?.pile.map(snapshot) ?? [];
     const first = this.pile.length;
-    this.emptied = previous?.emptied ?? false;
+    this.emptied = !!previous?.emptied && (this.halfWidth <= previous.halfWidth ||
+      !this.pile.some(p => inFrame(p.log, this.halfWidth)));
     this.cleared = previous?.cleared ?? false;
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
     if (!previous || (!this.emptied && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
@@ -305,6 +306,11 @@ export class Scene {
       new Set(this.logs.map(l => l.source ?? l.grain)).size >= ADD_LIMIT);
   }
 
+  /** The visitor cleared the current view, leaving wood outside it. */
+  get clearedCrop(): boolean {
+    return this.emptied && this.logs.length > 0;
+  }
+
   /** A preview consumes no grain until the piece is laid. Integers must pack exactly in f32. */
   fresh(by: 'hand' | 'tender' = 'hand'): Log | undefined {
     if (this.full(by === 'tender') || this.nextGrain > 2 ** 24) return;
@@ -324,8 +330,8 @@ export class Scene {
       next.disturb(grain);
       next.pile.splice(index, 1);
       next.logs.splice(index, 1);
-      next.emptied = !next.pile.length;
-      next.cleared ||= by === 'hand' && next.emptied;
+      next.cleared ||= !next.pile.length && (by === 'hand' || next.emptied);
+      next.emptied ||= !next.pile.length || by === 'hand' && !next.logs.some(l => inFrame(l, this.halfWidth));
       if (next.hand?.target.grain === grain) next.hand = undefined;
       if (next.crack?.grain === grain) next.crack = undefined;
     }
@@ -401,7 +407,7 @@ export class Scene {
     const next = this.fit(this.width, this.height);
     const p = i >= 0 && this.logs[i] === log ? next.pile[i] : next.insert(log, by);
     next.hand = undefined;
-    if (by === 'wheel' && this.hand && !p.contacts.length) p.adjust = { ...this.hand, age: 0 };
+    if (this.hand && typeof by === 'object') p.adjust = { ...this.hand, ...by, age: 0 };
     next.emptied = false;
     if (fresh) next.nextGrain++;
     if (!held || ((vx || vy) && !p.contacts.length && !p.patches.length && Math.hypot(p.vx, p.vy, p.vz) < 0.05)) {
@@ -572,7 +578,11 @@ export class Scene {
       if (!p.awake) p.quiet = 0;
       if (exits && !p.bringing && this.hand?.target.grain !== p.log.grain) {
         const was = inFrame(old, this.halfWidth), now = inFrame(p.log, this.halfWidth);
-        if (leaves(was, now) || (was > 0 && now <= 0)) exits.push(p.log.grain);
+        // A landed log can slip past halfway. Keep a third in reach, even if it bounces.
+        if ((was > 0 && now <= 0) || (was >= 1 / 3 && now < 1 / 3) ||
+            (leaves(was, now) && !p.contacts.some(c => c.other === undefined))) {
+          exits.push(p.log.grain);
+        }
       }
     }
     return true;

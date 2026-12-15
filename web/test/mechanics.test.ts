@@ -117,6 +117,22 @@ test('a hard throw moves the struck log, more for a heavier throw, until frictio
   assert.ok(light > 0.01 && heavy > 2 * light);
 });
 
+test('a gentle set-down rests near the crown but rolls clear of either shoulder', () => {
+  const { scene } = hearth();
+  const foot = beam(scene, 0, 0.24);
+  const base = sleep(scene.place({ ...foot, roll: foot.roll! - Math.PI / 2 })!);
+  for (const side of [-1, 1]) {
+    const near = beam(base, 0, 0.24, side * 0.024);
+    assert.ok(Math.abs(middle(sleep(base.place(near)!).logs[1], 2) - middle(near, 2)) < 0.003);
+    for (const offset of [0.035, 0.037]) {
+      const piece = beam(base, 0, 0.24, side * offset);
+      const rolled = sleep(base.place(piece)!).logs[1];
+      assert.ok(side * middle(rolled, 2) > 0.07);
+      assert.ok(side * (piece.roll! - rolled.roll!) > 1);
+    }
+  }
+});
+
 test('a glancing drop rolls down the near side about its grain', () => {
   const { scene } = hearth();
   const base = sleep(scene.place(beam(scene, 0, 0.24))!);
@@ -159,6 +175,20 @@ test('gentle placements build a loaded tower, then erosion lowers it and removin
   assert.ok(top() < initial - 0.05);
 });
 
+test('a slightly offset tower comes to rest without sustained rocking', () => {
+  let { scene } = hearth(2);
+  for (let i = 0; i < 8; i++) {
+    const l = scene.fresh()!;
+    const yaw = Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+    const y = i ? middle(scene.logs.at(-1)!, 1) : 0.15;
+    const target = grip(l, 0.5, [0.002 * i, y + 0.086, 0.015], -0.4 * Math.sin(2 * yaw));
+    scene = scene.hold(target, 0.5);
+    for (let j = 0; j < 12; j++) scene.advance(DT);
+    scene = sleep(scene.place(scene.logs.at(-1)!)!);
+  }
+  assert.ok(middle(scene.logs.at(-1)!, 1) > 0.72);
+});
+
 test('tapping the top as a stack settles keeps the whole support chain awake', () => {
   let { scene } = hearth();
   for (let i = 0; i < 4; i++) scene = sleep(scene.place(beam(scene, 0, 0.24 + i * 0.086))!);
@@ -171,6 +201,22 @@ test('tapping the top as a stack settles keeps the whole support chain awake', (
     scene.advance(DT / 4);
   }
   assert.ok(scene.landing(bottom));
+});
+
+test('a hard landing cannot drive a resting log through its support', () => {
+  let { scene } = hearth();
+  for (const y of [0.24, 0.33]) scene = sleep(scene.place(beam(scene, 0, y))!);
+  const piece = beam(scene, 0, 0.48), k = key(scene);
+  const pressed = scene.hold(piece, 0.5).hold(grip(piece, 0.5, [0, 0.14, 0]), 0.5);
+  for (const pile of [pressed, scene.toss(piece, 0, -2.4, 0.5)!]) {
+    for (let i = 0; i < 10; i++) {
+      pile.advance(DT);
+      const [a, b] = pile.logs;
+      const gap = touch(shape(a, k), shape(b, k))?.gap ?? 0;
+      assert.ok(gap > -0.003, String(gap));
+    }
+    assert.ok(middle(pile.logs[2], 1) < 0.4);
+  }
 });
 
 test('a falling log leaves a sleeping one alone until it can reach it', () => {

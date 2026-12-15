@@ -293,7 +293,8 @@ export class Wood {
         const next = scene.remove(log.grain);
         spent?.(log.grain);
         this.coals += parts.reduce((sum, s) => sum + s.left, 0);
-        this.logs.delete(log.grain);
+        // In a cleared view, let layout count this loss against the wood still wanted.
+        if (!scene.clearedCrop) this.logs.delete(log.grain);
         return next;
       }
       live += fuel.share * Math.min(1, left / (0.25 * capacity));
@@ -309,7 +310,7 @@ export class Wood {
       if (fault.ratio > worst) { worst = fault.ratio; index = i; cut = fault.cut; }
     }
     if (index !== undefined) return this.erode(scene, index, cut, seconds);
-    if (seconds < this.nextFeed || this.wanted - live < 0.65) return scene;
+    if (seconds < this.nextFeed || scene.clearedCrop || this.wanted - live < 0.65) return scene;
     this.pending = { scene, work: this.feed(scene, seconds) };
     return this.proceed(scene, false, seconds);
   }
