@@ -178,6 +178,21 @@ test('an oversized next log can restart a small fire after the opening pile burn
   assert.equal(f.added[0].log.kind, 'log');
 });
 
+test('sweeping a spent piece pauses a due log without restarting recovery', () => {
+  for (const fill of [0.05, 0.25]) {
+    const f = fire(7, 390, 844, { target: 'small', autoKind: 'log', clearSpent: false });
+    const [first, ...rest] = f.scene.logs;
+    assert.ok(rest.length);
+    for (const log of f.scene.logs) for (const p of f.wood.material(log.grain).parts) {
+      p.left = p.capacity * (log === first ? fill : 0.06);
+    }
+    f.hand(f.scene.remove(first.grain, 'hand'));
+    f.run(60, 0);
+    assert.ok(f.added.every(a => a.t >= 38));
+    assert.equal(f.added.length, fill === 0.05 ? 1 : 0);
+  }
+});
+
 test('after removing all but one piece, a twig fits the first minute of recovery but a log does not', () => {
   for (const kind of ['twig', 'log'] as const) {
     const f = fire(7, 900, 900);

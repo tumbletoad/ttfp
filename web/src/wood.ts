@@ -46,12 +46,15 @@ const SETTLE = 15;
 export type Fuel = { dry: Log; parts: Section[]; settled: number };
 export type Tool = 'water' | 'fuel' | 'torch';
 
-function remainingMass(scene: Scene, fuel: Fuel): number {
+function reserves(fuel: Fuel) {
   const [a, b, c] = fuel.parts;
-  const full = a.capacity + b.capacity + c.capacity;
-  const fill = (a.left + b.left + c.left) / full;
+  return { left: a.left + b.left + c.left, capacity: a.capacity + b.capacity + c.capacity };
+}
+
+function remainingMass(scene: Scene, fuel: Fuel): number {
+  const { left, capacity } = reserves(fuel);
   // A whole log has its original taper. After a cut, only the fuel ledger preserves its volume.
-  return scene.mass(fuel.dry, fill, fuel.dry.source === undefined ? undefined : full / STOCK);
+  return scene.mass(fuel.dry, left / capacity, fuel.dry.source === undefined ? undefined : capacity / STOCK);
 }
 
 function radius(l: Log, i: number): number {
@@ -284,8 +287,10 @@ export class Wood {
     this.active.length = 0;
     // Natural entries and retirements already changed the ledger in tend.
     const live = new Set(scene.logs.map(l => l.grain));
-    let taken = false;
+    let taken = false, tookFuel = false;
     for (const grain of this.logs.keys()) if (!holding && !live.has(grain)) {
+      const { left, capacity } = reserves(this.material(grain));
+      if (left >= SPENT * capacity) tookFuel = true;
       this.logs.delete(grain);
       taken = true;
       // Give a deliberate removal the same breathing room as a fresh split.
@@ -327,8 +332,12 @@ export class Wood {
     // A wider view can reveal wood left outside a cleared crop. Only a new removal can pause it again.
     if (!holding && live.size && !scene.clearedCrop) this.cleared = false;
     else if (taken) this.cleared = true;
-    // Keep what the visitor left, then fill back up to the goal over RECOVER.
-    if (taken && live.size) this.ceiling = Math.min(this.ceiling, this.stock(scene).live);
+    if (taken && live.size) {
+      const { live: left } = this.stock(scene);
+      const want = goal(this.target, scene.reach(scene.spread), this.autoKind);
+      // If even a full-size delivery is due, sweeping spent wood costs only the usual pause.
+      if (tookFuel || this.cleared || !wants(want.volume - left, want.volume)) this.ceiling = Math.min(this.ceiling, left);
+    }
     const size = 4 * (1 + Math.max(0, ...this.active.map(s => s.owner)));
     if (this.data.length < size) this.data = new Float32Array(size);
     else this.data.fill(0);
@@ -424,16 +433,14 @@ export class Wood {
     let worn: { index: number; loss: number } | undefined;
     for (const [i, log] of scene.logs.entries()) {
       const fuel = this.logs.get(log.grain)!;
-      const { parts } = fuel;
-      const left = parts.reduce((sum, s) => sum + s.left, 0);
-      const capacity = parts.reduce((sum, s) => sum + s.capacity, 0);
+      const { left, capacity } = reserves(fuel);
       // Tidying never takes the last glowing piece.
       const done = tidy && left < SPENT * capacity && (crowded || !glowing(fuel)) &&
         scene.logs.some(l => l !== log && glowing(this.logs.get(l.grain)!));
       if (left < 0.04 * capacity || done) {
         const next = scene.remove(log.grain);
         spent?.(log.grain);
-        this.coals += parts.reduce((sum, s) => sum + s.left, 0);
+        this.coals += left;
         // In a cleared view, let layout count this loss as the visitor's.
         if (!this.cleared) this.logs.delete(log.grain);
         return next;

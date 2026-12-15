@@ -348,7 +348,8 @@ test('the tender waits for a wider view before topping up worn hidden wood', () 
   const wide = pile.fit(1440, 900);
   wood.layout(wide, false, 60);
   // The visitor emptied what they saw, so the tender eases back in.
-  assert.ok(fedBy(wood, wide, 61, 61 + 600) !== undefined);
+  const first = fedBy(wood, wide, 61, 61 + 600);
+  assert.ok(first !== undefined && first >= 60 + 38);
 });
 
 test('wood slipping into a cleared view cannot call the tender back', () => {
