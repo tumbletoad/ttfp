@@ -88,6 +88,31 @@ test("the meter and the governor get a frame's GPU time as the union of its pass
   assert.deepEqual(report?.passes, { front: 3, tone: 1 });
 });
 
+test("the meter keeps the last second's GPU time until the next second's first frame is read", async () => {
+  const now = [0n, 2_000_000n];
+  const timing = new Timing(device(now));
+  await frame(timing);
+  assert.equal(timing.report()?.mean, 2);
+  // The governor's report empties the window; the readbacks of the frames since are still out.
+  assert.equal(timing.recent(), 2);
+  now[1] = 5_000_000n;
+  await frame(timing);
+  assert.equal(timing.recent(), 5);
+  assert.equal(timing.report()?.mean, 5);
+});
+
+test('after forget, or a second with no frame read, the meter shows no GPU time', async () => {
+  const timing = new Timing(device(stamps));
+  await frame(timing);
+  timing.report();
+  timing.forget();
+  assert.equal(timing.recent(), undefined);
+  await frame(timing);
+  timing.report();
+  assert.equal(timing.report(), undefined);
+  assert.equal(timing.recent(), undefined);
+});
+
 test("a record gets the sum, the union, and each pass's span and own time", async () => {
   const timing = new Timing(device(overlapping));
   const got: unknown[] = [];
