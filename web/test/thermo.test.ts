@@ -26,7 +26,7 @@ function bytes(c: [number, number, number, number], front = 0, rise = 0, rows: n
   new Float32Array(b, 12).set([rise, ...rows]);
   return b;
 }
-const taken = (extra: Partial<Taken> = {}): Taken => ({ aim: 0, gen: 0, size: 16, gx: nx / 2, nx, cell, reach: 0.4, wood: ledger(), ...extra });
+const taken = (extra: Partial<Taken> = {}): Taken => ({ aim: 0, gen: 0, size: 16, gx: nx / 2, nx, cell, wood: ledger(), ...extra });
 
 test('a log reads its own sections, mixed along the grain as the composite mixes them', () => {
   assert.equal(material(bytes([0, plain(0), 0, 0], 0), taken()).kelvin, 900);
@@ -60,10 +60,13 @@ test('the embers read the heat their glow is drawn from, at the pixel\'s own spo
   }
 });
 
-test('floor and outlying coals have no reading, gas ranges from room air to the solver limit', () => {
+test('stone has no reading, cooled coals and gas reach room temperature', () => {
   const t = taken({ rows: { from: 360, count: 40, j: 66, fy: 0.5 } });
   assert.equal(material(bytes([0.2, halfBits(1), 0, 0], 0, 0, new Array(80).fill(900)), t).note, 'no temperature here');
-  assert.equal(material(bytes([-1.5, halfBits(1), 0, 0], 0, 0, new Array(80).fill(900)), { ...t, reach: 0 }).note, 'not burning here');
+  for (const [base, want] of [[300, 300], [820, 755]]) {
+    const b = bytes([-1.5, halfBits(1), 0, -100], 0, 0, new Array(80).fill(base));
+    assert.equal(material(b, t).kelvin, want);
+  }
   assert.equal(format(gas(0), 'C'), '≈ 30 °C');
   assert.equal(format(gas(900), 'C'), '≈ 930 °C');
   assert.equal(format(gas(1390), 'C'), '≈ 1420 °C');

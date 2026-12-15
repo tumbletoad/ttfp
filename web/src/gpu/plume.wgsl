@@ -98,7 +98,7 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   var fu = a.y;
   var soot = a.z;
   let x = (uv.x - 0.5) * span().x;
-  var hot = 700.0 * smooth01((S.reach - abs(x)) / 0.08);
+  var hot = 0.0;
   var release = 0.0;
   let vent = source[index3(id, d)];
   if (vent != 0u) {
@@ -106,6 +106,9 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
     let cell = 4.0 * G.h * G.h * SPAN_Z / f32(S.slices);
     release = s.rate * f32(vent & 65535u) / (cell * f32(max(s.vents, 1u)));
     hot = min(700.0, s.kelvin - AMBIENT);
+  } else if (material.z > 0.0) {
+    let i = G.bank + 2u * id.x;
+    hot = 350.0 * (F[i] + F[i + 1u]) * smooth01((S.reach - abs(x)) / 0.08);
   }
   let fresh = release * DT / (1.0 + release * DT);
   fu += fresh * (1.0 - fu);

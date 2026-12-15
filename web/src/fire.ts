@@ -1,3 +1,4 @@
+import { EmberBed } from './bed';
 import { FUEL_DEPTH, VIEW_HEIGHT } from './camera';
 import { DEPTH_CELLS, DT, Grid, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
@@ -80,6 +81,7 @@ export class Fire {
   private readonly gustKey: Key;
   private readonly wanderKey: Key;
   scene: Scene;
+  readonly bed = new EmberBed();
   private readonly poses: Poses;
   private readonly wood: Wood;
   private holding = false;
@@ -114,12 +116,13 @@ export class Fire {
     this.sparkBuffer = device.createBuffer({ size: 4 * SPARK_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
     this.wood = new Wood(this.life.patches);
+    this.wood.bedHeat = (x, z) => this.bed.at(x, z);
     this.poses = new Poses(device, this.wood);
     this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
     this.scene = new Scene(this.hearth, w, h, this.spread);
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
-    renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer);
+    renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.bed);
     renderer.setScene(this.scene, this.poses);
   }
 
@@ -181,13 +184,14 @@ export class Fire {
   }
 
   private layout(): void {
+    this.bed.fit(this.scene.bedHalf);
     this.wood.layout(this.scene, this.holding, this.steps * DT);
     this.poses.update(this.scene, true);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
   }
 
   probe() {
-    return { ...this.renderer.probe, grid: this.volume.grid, reach: this.reach(), wood: this.wood.data };
+    return { ...this.renderer.probe, grid: this.volume.grid, wood: this.wood.data };
   }
 
   /** The full bed smoulders before the flames have caught across it. */
@@ -212,7 +216,6 @@ export class Fire {
       this.rows = rows;
       if (nx !== old.grid.nx || ny !== old.grid.ny) {
         this.volume = new Volume(this.k, nx, ny, this.sparkBuffer, this.poses.wood);
-        this.renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.spread);
       }
     }
     cpu?.open('scene');
@@ -225,6 +228,7 @@ export class Fire {
       this.changed = false;
     }
     cpu?.close();
+    if (old !== this.volume) this.renderer.setGrid(this.volume.grid, before, this.sparkBuffer, this.bed, this.spread);
     if (redraw) this.renderer.setScene(this.scene, this.poses);
     else if (old !== this.volume) this.renderer.bindFrame();
     else return false;
@@ -306,6 +310,7 @@ export class Fire {
     split(t / 3.0, s, si, STEP.gust2i, STEP.gust2f);
     s[STEP.wander] = WANDER * fbm(this.wanderKey, t / WANDER_LIFE, 2);
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
+    if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));
     const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies, this.gustKey, this.wanderKey];

@@ -148,6 +148,7 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
 
 export class Wood {
   autoFeed = true;
+  bedHeat?: (x: number, z: number) => number;
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
   private readonly pairs: { a: Section; b: Section; path: number; toA: number; toB: number }[] = [];
@@ -421,7 +422,7 @@ export class Wood {
       total += debit / DT;
       this.data[4 * s.owner + 1] = debit / DT;
       this.data[4 * s.owner + 3] = s.spent;
-      const bed = lit * s.bed;
+      const bed = lit * s.bed * (this.bedHeat?.(s.x, s.z) ?? 1);
       s.base = 850 * bed;
       s.flame = debit / (debit + DT * FLAME_FLUX * area);
       // Indirect heat soaks in slowly until the section itself catches.

@@ -1,5 +1,6 @@
 // The projection carries light, heat and motion to the hearth, sparks and readback.
 
+import type { EmberBed } from './bed';
 import { VIEW_HEIGHT } from './camera';
 
 export const DT = 1 / 60;
@@ -27,7 +28,7 @@ function layout(nx: number, ny: number) {
   const at = {
     heat: alloc(n), burn: alloc(n),
     light: alloc(n), emb: alloc(n), air: alloc(n), mu: alloc(n), mv: alloc(n),
-    psi: alloc((nx + 1) * (ny / 4)), scalars: alloc(3), colsum: alloc(4 * nx), gust: alloc(nx),
+    psi: alloc((nx + 1) * (ny / 4)), scalars: alloc(3), colsum: alloc(4 * nx), gust: alloc(nx), bank: alloc(nx),
   };
   return { at, bytes: 4 * top };
 }
@@ -37,6 +38,7 @@ export class Grid {
   readonly bytes: number;
   readonly h: number;
   readonly buffer: GPUBuffer;
+  readonly bank: Float32Array<ArrayBuffer>;
   readonly gridUniform: GPUBuffer;
   readonly stepUniform: GPUBuffer;
   readonly step = new Float32Array(STEP_FLOATS);
@@ -48,13 +50,19 @@ export class Grid {
     this.at = at;
     this.bytes = bytes;
     this.h = VIEW_HEIGHT / ny;
-    this.buffer = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.bank = new Float32Array(nx);
+    this.buffer = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     const data = new Uint32Array([nx, ny, 0, ny / 2, ...Object.values(at)]);
     new Float32Array(data.buffer)[2] = this.h;
     this.gridUniform = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.gridUniform, 0, data);
     this.stepUniform = device.createBuffer({ size: this.step.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.stepUint[STEP.slices] = DEPTH_CELLS;
+  }
+
+  updateBank(device: GPUDevice, bed: EmberBed): void {
+    bed.project(this.bank, this.h);
+    device.queue.writeBuffer(this.buffer, 4 * this.at.bank, this.bank);
   }
 
   destroy(): void {

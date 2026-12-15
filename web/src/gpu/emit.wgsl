@@ -155,7 +155,7 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   // Sparks start where a flame takes hold or a visible coal glows.
   let surface = stop.z > 0.0;
   let lit = smooth01((V.reach - abs((uv.x - 0.5) * f32(V.nx) * V.cell)) / FIRE_EDGE);
-  F[V.emb + k] = max(stop.w, 0.0) * lit;
+  F[V.emb + k] = max(stop.w, 0.0) * lit * smoothstep(850.0, 1100.0, THERM[k]);
   // Near coals and stone catch a spark. It is drawn in front of wood, so there it flies on.
   F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || stop.w < 0.0 || ray.heat > 320.0);
   let glow = select(0.0, 0.17, surface) * dot(soot_color(THERM[k]), LUMA);
@@ -188,7 +188,6 @@ const FRONT_AIR: f32 = 0.8;
 const SMOULDER: vec2f = vec2f(1100.0, 280.0);
 const LICK: f32 = 260.0;
 const GAS_SHARE: f32 = 0.15;
-const COLD_CHAR: f32 = 750.0;
 /** Wood above the bed burns cooler than the embers: its char glows where the flames heat it. */
 const WOOD_COOL: f32 = 220.0;
 const FIRE_EDGE: f32 = 0.08;
@@ -216,7 +215,10 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
   let x = (f32(i) + 0.5 - 0.5 * f32(V.nx)) * V.cell;
   let lit = smooth01((V.reach - abs(x)) / FIRE_EDGE);
   let k = j * V.nx + i;
-  THERM[k] += (mix(COLD_CHAR, fire, lit) - THERM[k]) * V.therm_rate;
+  // The bank follows the gust row in the projection buffer. The surface
+  // still breathes with the draft as the underlying coals slowly cool.
+  let bank = F[V.gust + V.nx + i];
+  THERM[k] += (mix(AMBIENT, fire, lit * bank) - THERM[k]) * V.therm_rate;
   if (j >= ash_row() && j < ash_row() + V.ny / 4u) {
     // Wood shelters the flakes. A gust can clear them in a second,
     // then the burning coals take several seconds to grow a new skin.
@@ -243,7 +245,7 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
 fn carry_heat(@builtin(global_invocation_id) id: vec3u) {
   let relative = vec2f(id.xy) + 0.5 - vec2f(0.5 * f32(new_size.x), 0.0);
   let p = relative * (f32(old_size.y) / f32(new_size.y)) + vec2f(0.5 * f32(old_size.x), 0.0);
-  var temp = COLD_CHAR;
+  var temp = AMBIENT;
   if (p.x >= 0.0 && p.x < f32(old_size.x)) {
     let prior = u32(p.y) * old_size.x + u32(p.x);
     temp = old_heat[prior];

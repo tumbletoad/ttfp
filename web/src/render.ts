@@ -1,6 +1,7 @@
 // Project the volume once per step. At display time, blend its last two
 // projections and light the hearth at the canvas's own resolution.
 
+import type { EmberBed } from './bed';
 import { BED_TOP, cameraWgsl, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Volume } from './volume';
 import noiseWgsl from './gpu/noise.wgsl';
@@ -273,7 +274,7 @@ export class Renderer {
   }
 
   /** Seed the ash on opening. On resize only the newly visible bed needs embers. */
-  setGrid(grid: Grid, scene: Scene, sparks: GPUBuffer, spread?: number): void {
+  setGrid(grid: Grid, scene: Scene, sparks: GPUBuffer, bed: EmberBed, spread?: number): void {
     const d = this.device;
     const previous = this.perGrid;
     const old = this.grid;
@@ -282,6 +283,7 @@ export class Renderer {
     this.perGrid = owned;
     this.grid = grid;
     const { nx, ny, h } = grid;
+    grid.updateBank(d, bed);
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     this.flames = [tex(d, nx, ny, 'rgba16float', usage), tex(d, nx, ny, 'rgba16float', usage)];
     this.near = [tex(d, nx, ny, HDR, usage), tex(d, nx, ny, HDR, usage)];
@@ -315,7 +317,7 @@ export class Renderer {
         const bottom = smooth(1 + (y - FLOOR) / 0.05);
         // Keep the overlap at zero for carry_heat, including columns colder than the seed.
         for (let i = 0; i < nx; i++) {
-          if (hot[i] >= 0) temp[at + i] = 700 + hot[i] * top * bottom;
+          if (hot[i] >= 0) temp[at + i] = 300 + (400 + hot[i] * top * bottom) * grid.bank[i];
         }
         at += nx;
       }

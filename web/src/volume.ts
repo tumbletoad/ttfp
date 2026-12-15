@@ -123,7 +123,7 @@ export class Volume {
       const b = this.gas[1 - i];
       const input = { 0: g, 2: s, 3: this.velocity, 4: a, 9: linear };
       const predict = k.bind(pipes.predict, { ...input, 7: predicted }, nx / 8, ny / 8, nz / 2);
-      const burn = k.bind(pipes.burn, { ...input, 5: this.geometry, 6: predicted, 7: b, 10: source, 15: wood }, nx / 8, ny / 8, nz / 2);
+      const burn = k.bind(pipes.burn, { ...input, 1: f, 5: this.geometry, 6: predicted, 7: b, 10: source, 15: wood }, nx / 8, ny / 8, nz / 2);
       const transport = flow(pipes.transport, { ...input, 1: f, 4: b, 5: this.geometry, 6: curl, 7: advected });
       return (encoder, passes) => {
         let pass = passes.compute(encoder, 'sources');
