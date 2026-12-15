@@ -316,6 +316,7 @@ async function start(): Promise<void> {
   const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
   const supply = (): Tending => {
     recipe.textContent = option('load') + ' · ' + option('stock');
+    tray.querySelector('small')!.textContent = option('feed');
     return { autoFeed: mode.value === 'auto', target: amount.value as Tending['target'],
       autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked };
   };
