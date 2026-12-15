@@ -1,8 +1,10 @@
 import { BED_DEPTH, FLOOR } from './camera';
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE } from './life';
+import { STRIKE_SPEED } from './motion';
 import { type Key, noise, placeSeed, Rng } from './rng';
 import { FIRST_FRESH, grip, half, type Load, type Log, type Scene, smooth, type Strike } from './scene';
+import { kilograms } from './solid';
 
 // Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
@@ -17,7 +19,6 @@ const DROPS = 4;
 const KEEP = 0.5625;
 const STEP = 0.002;
 const IMPACT_TIME = 0.008;
-const STRIKE_SPEED = 1.4;
 // Effective bending strength in pascals of sound wood and of fissured charcoal. The sound
 // core shrinks and checks as it burns, so its share falls with the cube of the stock left.
 const SOUND = 134e3;
@@ -31,6 +32,14 @@ const SAMPLES = 24;
 // A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
 const SETTLE = 15;
 export type Fuel = { dry: Log; parts: Section[]; share: number; settled: number };
+
+function remainingMass(scene: Scene, fuel: Fuel): number {
+  const [a, b, c] = fuel.parts;
+  const full = a.capacity + b.capacity + c.capacity;
+  const fill = (a.left + b.left + c.left) / full;
+  // A whole log has its original taper. After a cut, only the fuel ledger preserves its volume.
+  return scene.mass(fuel.dry, fill, fuel.dry.source === undefined ? undefined : full / STOCK);
+}
 
 function radius(l: Log, i: number): number {
   return l.girth[i] * (l.ra + (l.rb - l.ra) * i / 3);
@@ -67,19 +76,28 @@ class Section {
   }
 }
 
+// Each third carries its share of the weight uniformly. At a boundary only the change
+// in weight per unit length contributes a new bending moment about the cut.
+function overhang(u: number, a: number, b: number, c: number): number {
+  return 1.5 * (a * u * u + (b - a) * Math.max(0, u - 1 / 3) ** 2 + (c - b) * Math.max(0, u - 2 / 3) ** 2);
+}
+
 function fracture({ dry, parts }: Fuel, load: Load | Strike) {
   const log = 'log' in load ? load.log : dry;
   const span = Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]);
   const length = Math.hypot(span, log.b[1] - log.a[1]);
   const min = Math.max(CHUNK, CHUNK_RADII * Math.max(...log.girth.map((_, j) => radius(log, j))));
   const edge = Math.ceil(SAMPLES * min / length);
+  let ratio = 1, cut = 0;
+  if (edge > SAMPLES / 2) return { ratio, cut };
   const fill = parts.map(s => s.left / (0.6 * s.initial + 0.4 * s.capacity));
   const contacts = 'contacts' in load ? load.contacts : load.supports ?? [];
   const supports = contacts.filter(c => c.force > 0);
   const supported = supports.reduce((n, c) => n + c.force, 0);
   const reaction = Math.max(supported, contacts.reduce((n, c) => n - Math.min(0, c.force), 0));
   const bed = supports.every(s => s.other === undefined) ? BED : 1;
-  let ratio = 1, cut = 0;
+  const [first, middle, last] = parts.map(s => kilograms(s.capacity / STOCK, s.left / s.capacity));
+  const weight = 9.81 * load.mass / (first + middle + last);
   for (let k = edge; k <= SAMPLES - edge; k++) {
     const u = k / SAMPLES;
     const ring = Math.floor(3 * u), a = radius(dry, ring), b = radius(dry, ring + 1);
@@ -89,8 +107,8 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
     const strength = Math.PI * r ** 3 / 4 * (SOUND * f ** 3 + BRITTLE);
     let moment: number;
     if ('contacts' in load) {
-      const weight = 9.81 * load.mass;
-      let left = -weight * u * u / 2, right = -weight * (1 - u) ** 2 / 2, bearing = 0;
+      let left = -weight * overhang(u, first, middle, last);
+      let right = -weight * overhang(1 - u, last, middle, first), bearing = 0;
       for (const { u: at, force } of load.contacts) {
         if (at < u) left += force * (u - at);
         else right += force * (at - u);
@@ -100,8 +118,9 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
       moment = bed * span * Math.abs(left + (right - left) * bearing / supported);
     } else {
       const bend = (at: number) => Math.max(0, u - at) - u * u * (0.5 + (at - 0.5) * (2 * u - 3));
-      let m = bend(load.u);
-      for (const c of supports) m -= bend(c.u) * c.force / reaction;
+      // A transmitted blow is spread over the rider's contacts.
+      let m = load.u === undefined ? 0 : bend(load.u);
+      for (const c of load.u === undefined ? contacts : supports) m -= bend(c.u) * c.force / reaction;
       const arm = Math.abs(m) * length;
       moment = arm * load.mass * load.speed / IMPACT_TIME * (1 - f);
     }
@@ -226,9 +245,10 @@ export class Wood {
   }
 
   /** Divide each tapered third by volume. Only a section crossing an old boundary mixes heat. */
-  private split(parent: Fuel, left: number, right: number, cut: number): void {
+  private split(parent: Fuel, left: number, right: number, cut: number, seconds: number): Fuel {
     const a = this.add(half(parent.dry, false, left, cut), parent.share * cut);
     const b = this.add(half(parent.dry, true, right, cut), parent.share - a.share);
+    a.settled = b.settled = seconds + SETTLE;
     const parts = [...a.parts, ...b.parts];
     for (const p of parts) p.initial = p.capacity = p.left = p.kelvin = 0;
     parent.parts.forEach((s, i) => {
@@ -249,6 +269,7 @@ export class Wood {
     });
     for (const p of parts) p.kelvin /= p.capacity;
     this.logs.delete(parent.dry.grain);
+    return a;
   }
 
   /** Once a simulated second, between gestures. Let each change settle before the next. `spent` hears of a piece burned out, before it goes. */
@@ -265,7 +286,8 @@ export class Wood {
         const next = scene.remove(log.grain);
         spent?.(log.grain);
         this.coals += parts.reduce((sum, s) => sum + s.left, 0);
-        this.logs.delete(log.grain);
+        // In a cleared view, let layout count this loss against the wood still wanted.
+        if (!scene.clearedCrop) this.logs.delete(log.grain);
         return next;
       }
       live += fuel.share * Math.min(1, left / (0.25 * capacity));
@@ -281,22 +303,15 @@ export class Wood {
       if (fault.ratio > worst) { worst = fault.ratio; index = i; cut = fault.cut; }
     }
     if (index !== undefined) return this.erode(scene, index, cut, seconds);
-    if (seconds < this.nextFeed || this.wanted - live < 0.65) return scene;
+    if (seconds < this.nextFeed || scene.clearedCrop || this.wanted - live < 0.65) return scene;
     this.pending = { scene, work: this.feed(scene, seconds) };
     return this.proceed(scene, false, seconds);
   }
 
   private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
     const log = scene.logs[i], fuel = this.logs.get(log.grain)!;
-    const left = fuel.parts.reduce((n, s) => n + s.left, 0), full = fuel.parts.reduce((n, s) => n + s.capacity, 0);
-    const mass = scene.mass(fuel.dry, left / full);
-    const next = scene.erode({ ...log, mass, girth: this.girth(log, fuel) }, cut);
-    if (next.logs.length > scene.logs.length) {
-      const [l, r] = next.logs.slice(i, i + 2);
-      this.split(fuel, Math.min(l.grain, r.grain), Math.max(l.grain, r.grain), cut);
-      this.logs.get(l.grain)!.settled = this.logs.get(r.grain)!.settled = seconds + SETTLE;
-    }
-    return next;
+    return scene.erode({ ...log, mass: remainingMass(scene, fuel), girth: this.girth(log, fuel) }, cut,
+      (l, r) => remainingMass(scene, this.split(fuel, l, r, cut, seconds)));
   }
 
   /** Drags are provisional. A cancelled gesture takes its strikes with it. */
