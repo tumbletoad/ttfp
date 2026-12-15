@@ -379,6 +379,10 @@ test('changing stock previews the same grain as a round log, a broad cleft or a 
     assert.deepEqual(scene.fresh('hand', 'twig'), twig);
     assert.equal(split.grain, log.grain);
     assert.equal(twig.grain, log.grain);
+    // The shader must distinguish bark-covered flats from exposed cuts.
+    const barkOn = (l: Log) => (scene.pack([l])[16 + 12] & 1) !== 0;
+    assert.ok(barkOn(log) && barkOn(twig) && !barkOn(split));
+    assert.ok(scene.logs.every(l => !barkOn(l)));
     assert.ok(timber(log, key).split > 0.75);
     const face = timber(split, key);
     assert.ok(face.split < 0.5 && Math.cos(face.roll - Math.atan(SLANT)) > 0.9);
