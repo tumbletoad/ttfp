@@ -4,7 +4,7 @@ import { axes } from './poses';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from './scene';
 
 type Point = { x: number; y: number };
-type Sample = Point & { t: number };
+type Sample = Point & { t: number; held?: boolean };
 type Trim = { pitch?: number; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
 
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
@@ -178,6 +178,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     const target = e ? document.elementFromPoint(e.clientX, e.clientY) : null;
     if (dragged) {
+      if (!between && !up) hand.trail[lastMove(hand.trail)].held = true;
       if (e) {
         add.classList.toggle('target', add.contains(target));
         const held = lift(hit, picture(e), fresh, hand.basis, hand.trim);
@@ -213,11 +214,16 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (!fresh) next = scene.remove(grain, 'hand');
     } else if (target === canvas) {
       const log = scene.logs.find(l => l.grain === grain)!;
-      const v = fling(hand.trail);
+      const last = lastMove(hand.trail);
+      const at = hand.trail[last];
+      const v = fling(hand.trail, last);
       const now = e.timeStamp / 1000;
       const by = hand.trim && now - hand.trim.wheel < STILL ?
         { slide: moving(hand.trail, now), depth: !!hand.trim.depth } : 'hand';
-      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log, by);
+      if (!v.x && !v.y) next = scene.place(log, by);
+      // Once the grip has followed the stroke, keep its real momentum, including a stop.
+      else if (at.held && hand.trail.some(p => p.held && p !== at && at.t - p.t <= STROKE)) next = scene.place(log);
+      else next = scene.toss(log, v.x, v.y, hit.u);
     }
     if (!next) return cancel();
     // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.

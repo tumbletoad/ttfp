@@ -327,6 +327,23 @@ test('a wheel adjustment immediately before a flick keeps the throw', () => {
   assert.ok(held().a[0] - x > 0.1);
 });
 
+test('releasing a braked drag does not launch the wood again', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
+  for (let i = 0; i < 20; i++) h.step();
+  for (const x of [0.05, 0.09, 0.11, 0.105]) {
+    h.send(h.window, 'pointermove', x, 0.6, { buttons: 1 });
+    h.step();
+  }
+  h.step();
+  h.step();
+  const x = held().a[0];
+  h.send(h.window, 'pointerup', 0.105, 0.6, { buttons: 0 });
+  for (let i = 0; i < 6; i++) h.step();
+  assert.ok(Math.abs(held().a[0] - x) < 0.01);
+});
+
 test('a quick stroke from a still grip throws equally far across event rates', () => {
   for (const count of [1, 2, 5, 40]) {
     const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
