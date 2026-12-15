@@ -271,7 +271,9 @@ export class Scene {
     this.crack = previous?.crack;
     this.pile = previous?.pile.map(snapshot) ?? [];
     const first = this.pile.length;
-    this.emptied = !!previous?.emptied && (this.halfWidth <= previous.halfWidth || !this.woodInView());
+    // A quality step rounds the canvas and its pixels shrink. Only a real widening may show wood left past a cleared crop.
+    const widened = !!previous && this.halfWidth > previous.halfWidth + 3 * Math.max(this.pitch, previous.pitch);
+    this.emptied = !!previous?.emptied && (!widened || !this.woodInView());
     this.cleared = previous?.cleared ?? false;
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
     if (!previous || (!this.emptied && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
