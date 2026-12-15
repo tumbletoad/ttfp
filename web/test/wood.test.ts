@@ -23,6 +23,116 @@ function hearth(seed = 77) {
   return { wood, scene };
 }
 
+const reference = 0.001 * gasPerMeter(0.6);
+
+function freshWood(radius = 0.045, split = false) {
+  const { wood, scene } = hearth();
+  const empty = scene.remove(scene.logs[0].grain).fit(1440, 900);
+  const pile = empty.place({ ...empty.fresh()!, a: [-0.135, 0.15, 0], b: [0.135, 0.15, 0],
+    ra: radius, rb: radius, cuts: split ? 2 : 0, girth: [1, 1, 1, 1] })!;
+  wood.layout(pile);
+  const log = pile.logs[0];
+  return { wood, pile, log, parts: wood.material(log.grain).parts };
+}
+
+test('a fresh face dries before giving gas, faster on hotter coals and with less wood behind it', () => {
+  function firstGas(radius: number, heat: number, split = false, reach = 0.6) {
+    const { wood } = freshWood(radius, split);
+    wood.bedHeat = () => heat;
+    for (let i = 0; i < 60 / DT; i++) {
+      if (wood.step(10 + i * DT, reach, reference, 0) > 0) return i * DT;
+    }
+    return Infinity;
+  }
+  const log = firstGas(0.045, 1), split = firstGas(0.025, 1, true), twig = firstGas(0.01, 1);
+  assert.ok(twig > 0 && twig < split && split < log);
+  assert.ok(split < firstGas(0.025, 1));
+  assert.ok(log > 5 && log < 15);
+  const weak = firstGas(0.045, 0.5);
+  assert.ok(weak > 2 * log && weak < 60);
+  assert.equal(firstGas(0.045, 0.25), Infinity);
+  assert.equal(firstGas(0.01, 0), Infinity);
+  assert.equal(firstGas(0.01, 1, false, 0), Infinity);
+});
+
+test('a close addition shields the fire at first, then catches from it and contributes gas', () => {
+  function stack(gap: number) {
+    const { wood, pile, log } = freshWood();
+    for (let i = 0; i < 20 / DT; i++) wood.step(10 + i * DT, 0.6, reference, 0);
+    const top = grip({ ...log, grain: pile.nextGrain }, 0.5, [0, log.a[1] + 2 * log.ra + gap, 0]);
+    wood.layout(pile.place(top)!);
+    wood.bedHeat = () => 0;
+    const parts = wood.material(top.grain).parts;
+    let caught = Infinity, first = 0, last = 0;
+    for (let i = 0; i < 40 / DT; i++) {
+      last = wood.step(30 + i * DT, 0.6, reference, 0);
+      if (!i) first = last;
+      if (caught === Infinity && parts.some(p => p.spent > 0)) caught = i * DT;
+    }
+    return { first, last, caught };
+  }
+  const close = stack(0.015), above = stack(0.07), far = stack(0.155);
+  assert.ok(close.first < above.first && above.first < far.first);
+  assert.ok(close.caught > 0 && close.caught < above.caught && above.caught < 40);
+  assert.equal(far.caught, Infinity);
+  assert.ok(close.last > 1.5 * far.last);
+});
+
+test('regripping during drying or burning cannot change ignition or give extra gas', () => {
+  function burn(shuffle: boolean) {
+    const { wood, pile, log, parts } = freshWood();
+    const stock = parts.reduce((n, p) => n + p.left, 0);
+    let gas = 0;
+    for (let i = 0; i < 25 / DT; i++) {
+      const t = 10 + i * DT;
+      if (shuffle && i % 30 === 0) {
+        const held = pile.hold(log, 0.5);
+        wood.layout(held, true, t);
+        const back = held.place(log)!;
+        wood.release(back);
+        wood.layout(back, false, t);
+      }
+      gas += wood.step(t, 0.6, reference, 0) * DT;
+    }
+    assert.ok(gas > 0 && Math.abs(stock - gas - parts.reduce((n, p) => n + p.left, 0)) < 1e-10);
+    return { gas, data: wood.data };
+  }
+  assert.deepEqual(burn(true), burn(false));
+});
+
+test('a cut conserves residual moisture and keeps a burning end dry', () => {
+  const { wood, pile, log, parts } = freshWood();
+  wood.bedHeat = x => x < -0.01 ? 1 : 0;
+  for (let i = 0; i < 15 / DT; i++) wood.step(10 + i * DT, 0.6, reference, 0);
+  assert.ok(parts[0].spent > 0 && parts[2].moisture > 0);
+  pile.crack = { grain: log.grain, cut: 5 / 12, ratio: 2 };
+  const broken = wood.proceed(pile, true, 25);
+  wood.layout(broken);
+  const pieces = broken.logs.flatMap(l => wood.material(l.grain).parts);
+  assert.equal(pieces.length, 6);
+  assert.equal(pieces[0].moisture, 0);
+  assert.ok(pieces[5].moisture > 0);
+  const water = (ps: typeof parts) => ps.reduce((n, p) => n + p.moisture, 0);
+  assert.ok(Math.abs(water(parts) - water(pieces)) < 1e-10);
+});
+
+test('the last volatile stock tapers to charcoal even on a hot face with a steady supply', () => {
+  function rate(fill: number, supply = reference) {
+    const { wood, parts } = freshWood();
+    for (const p of parts) {
+      p.kelvin = 1000;
+      p.moisture = 0;
+      p.left = p.capacity * fill;
+    }
+    return wood.step(30, 0.6, supply, 0);
+  }
+  const full = rate(1), half = rate(0.5), low = rate(0.2), coal = rate(0.04);
+  assert.ok(full > half && half > low && low > coal && coal > 0);
+  assert.ok(half > full * 0.6 && coal < full * 0.1);
+  assert.equal(rate(1, 0), 0);
+  assert.equal(rate(1, reference / 2), full / 2);
+});
+
 test('removing the last split keeps the bed empty, adding one lets it catch gradually', () => {
   const { wood, scene } = hearth();
   const empty = scene.remove(scene.logs[0].grain).fit(1440, 900);
@@ -92,7 +202,7 @@ test('a hot Add preview keeps its heat only if placed, even on an immediate retr
     wood.layout(empty);
     const log = grip(empty.fresh()!, 0.5, [0, 0.07, 0]);
     wood.layout(empty.hold(log, 0.5), true);
-    for (let i = 0; i < 400; i++) wood.step(10 + i * DT, empty.bedHalf, 0.08, 0);
+    for (let i = 0; i < 10 / DT; i++) wood.step(10 + i * DT, empty.bedHalf, 0.08, 0);
     const start = 4 + 12 * wood.slot(log.grain);
     const hot = wood.data[start], dose = wood.data[start + 3];
     assert.ok(dose > 0);
@@ -104,7 +214,7 @@ test('a hot Add preview keeps its heat only if placed, even on an immediate retr
     const placedAt = 4 + 12 * wood.slot(log.grain);
     assert.equal(wood.data[placedAt], cancel ? 300 : hot);
     assert.equal(wood.data[placedAt + 3], cancel ? 0 : dose);
-    assert.equal(wood.step(17, empty.bedHalf, 0.08, 0) === 0, cancel);
+    assert.equal(wood.step(20, empty.bedHalf, 0.08, 0) === 0, cancel);
   }
 });
 
@@ -168,11 +278,13 @@ test('burnt wood is announced with its glowing state, leaves its last stock in t
   assert.equal(wood.step(121, 1, 0.08, 0), 0);
 });
 
-function clearView(seed: number, supply: number) {
+function clearView(seed: number, fill: number) {
   const { wood, scene } = hearth(seed);
   const wide = scene.fit(1440, 900);
   wood.layout(wide);
-  wood.step(6, wide.bedHalf, supply, 0);
+  for (const log of wide.logs) {
+    for (const p of wood.material(log.grain).parts) p.left = fill * p.capacity;
+  }
   let empty = wide.fit(390, 844);
   for (const l of empty.logs) if (inFrame(l, empty.halfWidth)) empty = empty.remove(l.grain, 'hand');
   wood.layout(empty, false, 6);
@@ -180,7 +292,7 @@ function clearView(seed: number, supply: number) {
 }
 
 test('the tender waits for a wider view before topping up worn hidden wood', () => {
-  let { wood, empty: pile } = clearView(2, 4250);
+  let { wood, empty: pile } = clearView(2, 0.1);
   // Let worn pieces settle before the next feed is due.
   for (let t = 7; t < 25; t++) {
     for (let i = 0; i < 60; i++) pile.advance(DT);
@@ -194,7 +306,7 @@ test('the tender waits for a wider view before topping up worn hidden wood', () 
 });
 
 test('wood slipping into a cleared view cannot call the tender back', () => {
-  let { wood, empty } = clearView(1, 1e6);
+  let { wood, empty } = clearView(1, 0);
   const hidden = empty.logs.length;
   assert.ok(hidden > 1);
   assert.ok(!empty.logs.some(l => inFrame(l, empty.halfWidth)));
@@ -313,12 +425,12 @@ test('only the end that catches scorches, and cooling cannot undo it', () => {
   const start = 4 * (1 + 3 * wood.slot(log.grain));
   const end = start + 8;
   assert.equal(wood.data[end + 3], 0);
-  for (let i = 0; i < 360; i++) wood.step(10 + i * DT, 1, 0.08, 0);
+  for (let i = 0; i < 20 / DT; i++) wood.step(10 + i * DT, 1, 0.08, 0);
   const dose = wood.data[end + 3], heat = wood.data[end];
   assert.ok(dose > 0);
   assert.equal(wood.data[start + 3], 0);
   wood.layout(held.fit(720, 1280), true);
-  for (let i = 0; i < 1200; i++) wood.step(16 + i * DT, 0, 0, 0);
+  for (let i = 0; i < 1200; i++) wood.step(30 + i * DT, 0, 0, 0);
   assert.ok(wood.data[end] < heat);
   assert.equal(wood.data[end + 3], dose);
 });
@@ -420,11 +532,8 @@ function loadedSpan() {
   const wood = new Wood(new Life(rng).patches);
   const scene = new Scene(rng.next(), 1440, 900, 0.9);
   wood.layout(scene);
-  // Spend one loaded span while the other pieces keep all their stock.
-  let span = scene;
-  for (const l of scene.logs) if (l.grain !== -2) span = span.remove(l.grain);
-  wood.layout(span, true);
-  for (let i = 0; i <= 1200; i++) wood.step(i * DT, scene.bedHalf, 4, 0);
+  // Weaken just this span without exhausting it before the load is applied.
+  for (const p of wood.material(-2).parts) p.left = 0.1 * p.capacity;
   wood.layout(scene);
   return { wood, scene };
 }
