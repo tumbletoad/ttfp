@@ -12,6 +12,10 @@ const AREA = 0.56;
 const STOCK = 0.001 * gasPerMeter(0.6) * 2400 / (AREA * 0.045 / 2);
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
+// Gas flux at half response (m³/s per m²). A small flame can expose a hot face
+// to its neighbours well before it brings the wood itself to full heat.
+const FLAME_FLUX = 0.07;
+const COVER_FLUX = 0.002;
 const MIN_FEED_GAP = 38;
 // Spread the trial drops over several steps to keep a collapsing pile from stalling a frame.
 const DROPS = 4;
@@ -45,6 +49,10 @@ function radius(l: Log, i: number): number {
   return l.girth[i] * (l.ra + (l.rb - l.ra) * i / 3);
 }
 
+function heating(base: number, flame: number): number {
+  return base + flame * (760 - 0.67 * base);
+}
+
 class Section {
   readonly area: number;
   capacity: number;
@@ -56,7 +64,14 @@ class Section {
   z = 0;
   bed = 0;
   radius: number;
-  readonly near: { other: Section; weight: number }[] = [];
+  volume = 0;
+  exposure = 0;
+  share = 0;
+  flame = 0;
+  warm = 0;
+  radiant = 0;
+  base = 0;
+  heat = 0;
 
   // The first percent of stock lost blackens roughly half the skin.
   // Capacity includes what the opening pile has already burned.
@@ -137,6 +152,7 @@ export class Wood {
   autoFeed = true;
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
+  private readonly pairs: { a: Section; b: Section; path: number; toA: number; toB: number }[] = [];
   private preview?: number;
   private wanted = 0;
   private nextFeed = 0;
@@ -206,6 +222,11 @@ export class Wood {
         else this.wanted++;
       }
       const { parts } = fuel;
+      // The ledger uses round volumes. All thirds lose the same fraction to the axe.
+      if (!parts[0].volume) {
+        const ratio = scene.mass(log, 1, 1) / kilograms(1, 1);
+        for (const s of parts) s.volume = ratio * s.capacity / STOCK;
+      }
       parts.forEach((s, i) => {
         s.radius = (radius(log, i) + radius(log, i + 1)) / 2;
         const u = (i + 0.5) / 3;
@@ -228,24 +249,29 @@ export class Wood {
     for (const s of sorted) {
       this.data[4 * s.owner] = s.kelvin;
       this.data[4 * s.owner + 3] = s.dose;
-      s.near.length = 0;
+      s.exposure = 0;
     }
-    const link = (s: Section, other: Section, d: number, along: boolean) => {
-      const gap = d - s.radius - other.radius;
-      if (gap < 0.14 || along) {
-        const scale = s.y > other.y + 0.04 ? 0.095 : 0.045;
-        s.near.push({ other, weight: Math.max(along ? 0.78 : 0, Math.exp(-Math.max(0, gap) / scale)) });
-      }
-    };
+    this.pairs.length = 0;
+    const weight = (gap: number, along: boolean, up: boolean) =>
+      0.82 * Math.max(along ? 0.78 : 0, Math.exp(-gap / (up ? 0.095 : 0.045)));
     for (let i = 0; i < sorted.length; i++) {
       const a = sorted[i];
       for (let j = i + 1; j < sorted.length && sorted[j].x <= a.x + reach; j++) {
         const b = sorted[j];
         const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-        const along = Math.floor((a.owner - 1) / 3) === Math.floor((b.owner - 1) / 3) && Math.abs(a.owner - b.owner) === 1;
-        link(a, b, d, along);
-        link(b, a, d, along);
+        const same = Math.floor((a.owner - 1) / 3) === Math.floor((b.owner - 1) / 3);
+        const along = same && Math.abs(a.owner - b.owner) === 1;
+        const gap = Math.max(0, d - (a.radius + b.radius));
+        if (gap >= 0.14 && !along) continue;
+        // One symmetric path in both directions. Along the grain only adjacent thirds touch.
+        const r = Math.min(a.radius, b.radius);
+        const path = same && !along ? 0 : Math.min(1, r * r / (d * d));
+        a.exposure += path;
+        b.exposure += path;
+        this.pairs.push({ a, b, path,
+          toA: weight(gap, along, a.y > b.y + 0.04), toB: weight(gap, along, b.y > a.y + 0.04) });
       }
+      a.exposure = Math.max(1, a.exposure);
     }
   }
 
@@ -385,6 +411,7 @@ export class Wood {
     let total = 0;
     // Reach controls the kindling bed. A hot end can keep burning beyond it.
     const caught = smooth(t / 5);
+    if (!supply) reach = 0;
     for (const s of this.active) {
       const lit = smooth((reach - Math.abs(s.x)) / 0.08);
       const patch = noise(this.patches, (s.x + 0.55 * s.y + wander) / 0.16, t / PATCH_LIFE + s.z / 0.14);
@@ -395,17 +422,34 @@ export class Wood {
       const debit = Math.min(s.left, rate * DT);
       s.left -= debit;
       total += debit / DT;
-      let nearby = 0;
-      for (const { other, weight } of s.near) nearby = Math.max(nearby, weight * (other.kelvin - 300));
-      const base = Math.max(850 * lit * s.bed, 0.82 * nearby);
-      const flame = debit / (debit + DT * 0.07 * area);
-      const target = 300 + base + flame * (760 - 0.67 * base);
-      this.data[4 * s.owner] = s.kelvin + (target - s.kelvin) * (target > s.kelvin ? WARM : COOL);
       this.data[4 * s.owner + 1] = debit / DT;
       this.data[4 * s.owner + 3] = s.dose;
+      const bed = lit * s.bed;
+      s.base = 850 * bed;
+      s.flame = debit / (debit + DT * FLAME_FLUX * area);
+      // Indirect heat soaks in slowly until the section itself catches.
+      s.warm = COOL + (WARM - COOL) * Math.max(bed, s.flame);
+      // Only local sources sustain radiation. A receding fire covers less of the original face.
+      const cover = debit / (debit + DT * COVER_FLUX * s.area);
+      s.radiant = Math.min(s.kelvin - 300, heating(s.base, cover));
+      s.heat = 0;
+      // All exchanges combined can use at most one cooling step of this section.
+      s.share = kilograms(s.volume, s.left / s.capacity) / s.exposure;
     }
-    // Every neighbour saw the same instant, including when scene order changed.
-    for (const s of this.active) s.kelvin = this.data[4 * s.owner];
+    // Exchange stored heat once per pair. Flames and externally heated faces also supply heat.
+    for (const { a, b, path, toA, toB } of this.pairs) {
+      const heat = path * Math.min(a.share, b.share) * (b.kelvin - a.kelvin);
+      a.heat += heat;
+      b.heat -= heat;
+      a.base = Math.max(a.base, toA * b.radiant);
+      b.base = Math.max(b.base, toB * a.radiant);
+    }
+    for (const s of this.active) {
+      const target = 300 + heating(s.base, s.flame);
+      const rate = target > s.kelvin ? s.warm : COOL;
+      this.data[4 * s.owner] = s.kelvin + (target - s.kelvin) * rate + COOL * s.heat / (s.share * s.exposure);
+      s.kelvin = this.data[4 * s.owner];
+    }
     return total;
   }
 }
