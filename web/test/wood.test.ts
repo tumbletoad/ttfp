@@ -224,6 +224,9 @@ test('a quality step keeps a cleared crop that only a real widening can reveal',
     kept++;
     assert.ok(empty.fit(774, 1677).clearedCrop, `${d}`);
     assert.ok(!empty.fit(900, 1677).clearedCrop);
+    let slow = empty.fit(774, 1677);
+    for (let w = 780; w <= 900; w += 6) slow = slow.fit(w, 1677);
+    assert.ok(!slow.clearedCrop);
   }
   assert.ok(kept > 10);
 });

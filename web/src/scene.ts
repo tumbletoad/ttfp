@@ -234,7 +234,7 @@ export class Scene {
   private hand?: Grip;
   private tenderY = 0;
   private nextGrain: number;
-  private emptied: boolean;
+  private emptied?: { halfWidth: number; pitch: number };
   /** The visitor took the last piece. Wider views reveal no more wood until a fresh fire. */
   private cleared: boolean;
   readonly strikes: Strike[];
@@ -271,9 +271,11 @@ export class Scene {
     this.crack = previous?.crack;
     this.pile = previous?.pile.map(snapshot) ?? [];
     const first = this.pile.length;
-    // A quality step rounds the canvas and its pixels shrink. Only a real widening may show wood left past a cleared crop.
-    const widened = !!previous && this.halfWidth > previous.halfWidth + 3 * Math.max(this.pitch, previous.pitch);
-    this.emptied = !!previous?.emptied && (!widened || !this.woodInView());
+    // A quality step can round the canvas a few pixels wider. Measure from the
+    // cleared view so that a series of small window changes still adds up.
+    this.emptied = previous?.emptied;
+    if (this.emptied && this.halfWidth > this.emptied.halfWidth + 3 * Math.max(this.pitch, this.emptied.pitch) &&
+        this.woodInView()) this.emptied = undefined;
     this.cleared = previous?.cleared ?? false;
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
     if (!previous || (!this.emptied && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
@@ -344,7 +346,7 @@ export class Scene {
 
   /** The visitor cleared the current view, leaving wood outside it. */
   get clearedCrop(): boolean {
-    return this.emptied && this.logs.length > 0;
+    return !!this.emptied && this.logs.length > 0;
   }
 
   /** A preview consumes no grain until the piece is laid. Integers must pack exactly in f32. */
@@ -371,8 +373,10 @@ export class Scene {
       next.disturb(grain);
       next.pile.splice(index, 1);
       next.logs.splice(index, 1);
-      next.cleared ||= !next.pile.length && (by === 'hand' || next.emptied);
-      next.emptied ||= !next.pile.length || by === 'hand' && !next.woodInView();
+      next.cleared ||= !next.pile.length && (by === 'hand' || !!next.emptied);
+      if (!next.pile.length || by === 'hand' && !next.woodInView()) {
+        next.emptied ??= { halfWidth: this.halfWidth, pitch: this.pitch };
+      }
       if (next.hand?.target.grain === grain) next.hand = undefined;
       if (next.crack?.grain === grain) next.crack = undefined;
     }
@@ -449,7 +453,7 @@ export class Scene {
     const p = i >= 0 && this.logs[i] === log ? next.pile[i] : next.insert(log, by);
     next.hand = undefined;
     if (this.hand && typeof by === 'object') p.adjust = { ...this.hand, ...by, age: 0 };
-    next.emptied = false;
+    next.emptied = undefined;
     if (fresh) next.nextGrain++;
     if (!held || ((vx || vy) && !p.contacts.length && !p.patches.length && Math.hypot(p.vx, p.vy, p.vz) < 0.05)) {
       p.vx = vx; p.vy = vy; p.vz = 0;
