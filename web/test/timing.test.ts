@@ -5,9 +5,9 @@ import { Timing, sweep } from '../src/timing';
 Object.assign(globalThis, { GPUBufferUsage: { QUERY_RESOLVE: 1, COPY_SRC: 2, MAP_READ: 4, COPY_DST: 8 }, GPUMapMode: { READ: 1 } });
 
 /** A device whose readback holds the given raw timestamps, ns. */
-function device(stamps: bigint[]): GPUDevice {
+function device(stamps: bigint[], mapAsync = async () => {}): GPUDevice {
   const buffer = () => ({
-    mapAsync: async () => {},
+    mapAsync,
     getMappedRange: (_: number, size: number) => new BigInt64Array(stamps.concat(Array(size / 8).fill(0n)).slice(0, size / 8)).buffer,
     unmap: () => {},
   });
@@ -113,6 +113,53 @@ test('after forget, or a second with no frame read, the meter shows no GPU time'
   assert.equal(timing.recent(), undefined);
 });
 
+test('a late read and a draw awaiting resolve survive a tab change only in the recording', async () => {
+  for (const method of [undefined, 'inside', 'split'] as const) {
+    const reads: (() => void)[] = [];
+    const timing = new Timing(device(overlapping, () => new Promise<void>(resolve => reads.push(resolve))), method);
+    const got: number[][] = [];
+    timing.onFrame = (tag, sum, union) => got.push([tag, sum, union]);
+    timing.pass('front');
+    timing.pass('tone');
+    timing.finish(0);
+    timing.pass('front');
+    timing.finish(1);
+    timing.forget();
+    timing.forget();
+    timing.pass('frame');
+    timing.finish(2);
+    const drained = timing.drain();
+
+    reads[1]();
+    await Promise.resolve();
+    assert.equal(timing.recent(), undefined);
+    reads[2]();
+    reads[0]();
+    await drained;
+    assert.deepEqual(got, [[1, 3, 3], [2, 3, 3], [0, 4, 3.5]]);
+    assert.equal(timing.recent(), 3);
+    const report = timing.report();
+    assert.deepEqual(report?.all, [3]);
+    assert.deepEqual(report?.passes, { frame: 3 });
+  }
+});
+
+test('an ordinary report keeps a read in flight for the next window', async () => {
+  const timing = new Timing(device(overlapping));
+  timing.pass('front');
+  timing.finish();
+  timing.pass('front');
+  timing.pass('tone');
+  timing.finish();
+  await Promise.resolve();
+  timing.flush();
+  assert.equal(timing.report()?.mean, 3);
+  assert.equal(timing.recent(), 3);
+  await Promise.resolve();
+  assert.equal(timing.recent(), 3.5);
+  assert.deepEqual(timing.report()?.all, [3.5]);
+});
+
 test("a record gets the sum, the union, and each pass's span and own time", async () => {
   const timing = new Timing(device(overlapping));
   const got: unknown[] = [];
@@ -175,6 +222,95 @@ test("a record's last frame is read when the record drains, with no frame after 
   timing.finish(7);
   await timing.drain();
   assert.deepEqual(got, [7, 2]);
+});
+
+test('ordinary timing includes moving wood in the union and resolves the preceding draw first', async () => {
+  const timing = new Timing(device(overlapping));
+  const got: unknown[] = [];
+  timing.onFrame = (tag, sum, union, spans) => got.push([tag, sum, union, spans.map(s => s.name)]);
+  const event = timing.event;
+  timing.pass('tone');
+  timing.finish(1);
+  event('wood');
+  timing.pass('front');
+  timing.finish(2);
+  await timing.drain();
+  assert.deepEqual(got, [[1, 3, 3, ['tone']], [2, 4, 3.5, ['event/wood', 'front']]]);
+  assert.equal(timing.report()?.mean, 3.25);
+  assert.equal(timing.recent(), 3.25);
+});
+
+test('two full rebuilds and three moving steps leave room for the entire draw', () => {
+  const { timing, log } = logged();
+  let queries = 0;
+  const check = (writes: GPUComputePassTimestampWrites | undefined) => {
+    assert.equal(writes?.beginningOfPassWriteIndex, queries++);
+    assert.equal(writes?.endOfPassWriteIndex, queries++);
+  };
+  for (let i = 0; i < 5; i++) {
+    const rebuild = i < 2;
+    for (const name of rebuild ? ['carry-heat', 'ground', 'resample'] : ['obstacles']) check(timing.event(name));
+    check(timing.event('fit'));
+    check(timing.event('carry-wood'));
+    for (let tile = 0; tile < 8 * 9; tile++) {
+      check(timing.event('wood-depth'));
+      check(timing.event(rebuild ? 'surfaces' : 'wood'));
+    }
+    if (!rebuild) for (const name of ['sources', 'front', 'sparks']) check(timing.pass(name));
+    check(timing.pass('light'));
+  }
+  for (const name of ['frame', 'composite', 'bloom', 'tone']) check(timing.pass(name));
+  timing.finish();
+  timing.flush();
+  assert.deepEqual(log, ['encoder', 'resolve 0 ' + queries, 'copy', 'submit']);
+});
+
+test('a full query set or switching timing off mid-frame cannot report a prefix as a draw', async () => {
+  const { timing, log } = logged();
+  const got: number[] = [];
+  timing.onFrame = (_tag, _sum, union) => got.push(union);
+  for (let i = 0; i < timing.queries.count / 2; i++) assert.ok(timing.event('wood'));
+  assert.equal(timing.pass('tone'), undefined);
+  timing.finish(1);
+  timing.event('ground');
+  timing.enabled = false;
+  assert.equal(timing.pass('frame'), undefined);
+  timing.finish(2);
+  await timing.drain();
+  assert.deepEqual(log, []);
+  assert.deepEqual(got, [NaN, NaN]);
+  assert.equal(timing.recent(), undefined);
+  timing.enabled = true;
+  assert.equal(timing.pass('tone')?.beginningOfPassWriteIndex, 0);
+  timing.finish(3);
+  await timing.drain();
+  assert.deepEqual(got, [NaN, NaN, 2]);
+});
+
+test('enabling timing after untimed layout work cannot report just the draw', async () => {
+  const { timing, log } = logged();
+  const got: number[] = [];
+  timing.onFrame = (_tag, _sum, union) => got.push(union);
+  timing.enabled = false;
+  timing.event('ground');
+  timing.enabled = true;
+  timing.forget();
+  timing.pass('tone');
+  timing.finish(1);
+  await timing.drain();
+  assert.deepEqual(log, []);
+  assert.deepEqual(got, [NaN]);
+  assert.equal(timing.recent(), undefined);
+
+  timing.enabled = false;
+  timing.pass('tone');
+  timing.finish(2);
+  timing.enabled = true;
+  timing.pass('tone');
+  timing.finish(3);
+  await timing.drain();
+  assert.deepEqual(got, [NaN, 2]);
+  assert.equal(timing.recent(), 2);
 });
 
 test('with every readback still out, a frame is dropped without an encoder, and a record is told', () => {

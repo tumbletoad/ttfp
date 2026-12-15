@@ -153,6 +153,10 @@ export class Timing {
   private readonly reads: GPUBuffer[] = [];
   private readonly busy: boolean[] = [];
   private used = 0;
+  private incomplete = false;
+  // A reset can come before the frame is resolved or while its buffer is mapping.
+  private generation = 0;
+  private frameGeneration = 0;
   /** The tag of the frame that ended, until its timestamps are resolved. */
   private ended: number | undefined;
   /** Without `method`: each pass's label, two queries each, as the page has always timed. */
@@ -185,8 +189,9 @@ export class Timing {
 
   /** `method` times the stages inside the passes too, with queries and readbacks to match. */
   constructor(private readonly device: GPUDevice, readonly method?: Method) {
-    // Allow for three solver steps, a draw and any layout changes, two queries per span.
-    this.count = method ? 1024 : 64;
+    // At 7680×4320 a full timber redraw takes 8×9 tile pairs. Budget the ordinary
+    // frame for three moving steps and two rebuilds, plus the solver and draw.
+    this.count = method ? 1024 : 1536;
     const ring = method ? 8 : 4;
     this.set = device.createQuerySet({ type: 'timestamp', count: this.count });
     this.resolve = device.createBuffer({ size: 8 * this.count, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
@@ -211,12 +216,19 @@ export class Timing {
     return { count: this.count, ring: this.reads.length };
   }
 
+  /** Motion and layout passes join the next draw, even when submitted separately. */
+  readonly event = (name: string) => this.pass(`event/${name}`);
+
   /** The timestamp writes for the next pass, or none once the frame's queries are used. */
   pass(label: string): GPUComputePassTimestampWrites | undefined {
     this.flush();
-    if (!this.enabled) return undefined;
+    if (!this.enabled || (!this.method && this.used === this.count)) {
+      // A rebuild can straddle a timing change or use up the queries before the draw.
+      this.incomplete = true;
+      return undefined;
+    }
+    if (this.used === 0) this.frameGeneration = this.generation;
     if (!this.method) {
-      if (this.used + 2 > this.count) return undefined;
       this.current.push(label);
       const writes = this.writes[this.used / 2];
       this.used += 2;
@@ -324,22 +336,26 @@ export class Timing {
     // record's end, so the page costs what it did when nobody records.
     const tagged = tag >= 0 && this.onFrame !== undefined;
     const stretches: readonly Stretch[] = this.method ? spans : tagged ? labels.map((l) => this.whole(l)) : NONE;
-    if (n === 0 && stretches.length === 0) return;
     const slot = this.ring;
-    if (n === 0 || this.busy[slot]) {
-      if (tagged) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
+    if (n === 0 || this.incomplete || this.busy[slot]) {
+      this.incomplete = false;
+      if (tagged && stretches.length) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
       return;
     }
     this.ring = (this.ring + 1) % this.reads.length;
     const encoder = this.device.createCommandEncoder();
+    const bytes = 8 * n;
     encoder.resolveQuerySet(this.set, 0, n, this.resolve, 0);
-    encoder.copyBufferToBuffer(this.resolve, 0, this.reads[slot], 0, 8 * n);
+    encoder.copyBufferToBuffer(this.resolve, 0, this.reads[slot], 0, bytes);
     this.device.queue.submit([encoder.finish()]);
     this.labels[slot] = labels;
     this.busy[slot] = true;
     const buf = this.reads[slot];
-    const read = buf.mapAsync(GPUMapMode.READ).then(() => {
-      const t = new BigInt64Array(buf.getMappedRange(0, 8 * n));
+    const generation = this.frameGeneration;
+    const read = buf.mapAsync(GPUMapMode.READ, 0, bytes).then(() => {
+      // A record still gets its frame even if the live meter and governor have reset.
+      const live = generation === this.generation;
+      const t = new BigInt64Array(buf.getMappedRange(0, bytes));
       let total = 0;
       let valid = 0;
       const staged = this.method !== undefined;
@@ -365,7 +381,7 @@ export class Timing {
         }
         total += ms;
         valid++;
-        if (!staged) {
+        if (live && !staged) {
           const l = this.labels[slot][i];
           this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
         }
@@ -380,7 +396,7 @@ export class Timing {
       this.busy[slot] = false;
       // Without `profile` a frame counts with the passes that were read, as it always has;
       // with it, only when every stretch was, so the meter and the governor see whole frames.
-      const counted = staged ? count > 0 && valid === count : valid > 0;
+      const counted = live && (staged ? count > 0 && valid === count : valid > 0);
       if (staged && counted) spans.forEach((s, i) => this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + (each as number[])[i]));
       // The frame's GPU time is the union: the time some pass of it ran.
       if (counted) {
@@ -432,6 +448,7 @@ export class Timing {
 
   /** Drops what was timed so far, so that what is read next was timed from now on. */
   forget(): void {
+    this.generation++;
     this.sums.clear();
     this.frames = [];
     this.framesInWindow = 0;

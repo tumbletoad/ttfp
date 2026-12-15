@@ -78,7 +78,7 @@ function perPass(r) {
     for (const key of ['ms', 'own']) {
       for (const [name, total] of Object.entries(g[key])) {
         const pass = name.split('/')[0];
-        // The work of a change is in no pass of the step or the frame, and only the profiled side times it.
+        // Changes count toward both frame totals, outside the regular step and draw passes.
         if (pass === 'event') continue;
         o[key][pass] = (o[key][pass] ?? 0) + total / g.frames;
       }

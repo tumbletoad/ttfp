@@ -168,7 +168,7 @@ export class Renderer {
   private alpha = 1;
   private streakGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
-  /** With `profile`: the timestamp writes for a pass of a change's work, by its name. */
+  /** Timestamp writes for a motion or layout pass. */
   timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
   private aux!: GPUTexture;
   private auxLevels: GPUTexture[] = [];
@@ -503,7 +503,7 @@ export class Renderer {
     encoder.copyTextureToTexture({ texture: this.stops, origin }, { texture: this.previousStops, origin }, [8 * w, 8 * h]);
     this.viewU[22] = x + 1;
     this.viewU[23] = y + 1;
-    const pass = encoder.beginComputePass();
+    const pass = encoder.beginComputePass({ timestampWrites: this.timeEvent?.('preview') });
     this.layStops(pass, w, h);
     pass.setPipeline(this.pipes.emit);
     pass.setBindGroup(0, this.emitGroups[this.cur]);
