@@ -44,7 +44,6 @@ export type RecordState = Volume['size'] & {
   timed: boolean;
 };
 
-/** What the loop changed: the governor's level, the state, a fresh fire, or an error. */
 export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
   | ({ kind: 'state' } & RecordState)
@@ -73,7 +72,7 @@ export interface Recording {
   duration: number;
   /** `performance.now()` at the first frame. */
   startedAt: number;
-  /** The fire: the number in `seed`, or null for a drawn seed, its key, the knobs, and its age at the start, seconds. */
+  /** Initial seed (null if drawn), key, fire parameters, tending choices and age in seconds. */
   fire: {
     seed: number | null;
     key: [number, number];
@@ -84,7 +83,7 @@ export interface Recording {
   start: RecordState;
   end: RecordState;
   frames: RecordFrame[];
-  /** Level changes, every change of state, fresh fires and errors, in order. A state event follows each level event. */
+  /** Level, state and tending changes, fresh fires and errors in order. A state event follows each level event. */
   events: RecordEvent[];
   gpu: {
     /** Whether the device has timestamp queries at all. */
