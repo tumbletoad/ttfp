@@ -1576,6 +1576,45 @@ test('a preview shows the turn without spending it before a reverse notch', () =
   }
 });
 
+test('a preview keeps the lift of a caught end before the first wheel notch', () => {
+  const turn = (draw: boolean) => {
+    const h = hearth(), { scene } = h.fire;
+    const log = grip(scene.fresh()!, 0.5, [0, 0.68, 0.015]);
+    h.fire.scene = scene.place(log)!;
+    h.step();
+    const { a, b } = h.fire.scene.logs.at(-1)!;
+    const end = b.map((v, i) => v + 0.06 * (a[i] - v));
+    const x = end[0], y = end[1] - SLANT * end[2];
+    assert.ok(h.fire.scene.pick(x, y)!.u > 0.8);
+    h.press(x, y, 0, 1);
+    h.send(h.window, 'pointermove', x, y + 0.011, { buttons: 1 }, 8);
+    if (draw) h.hands.between();
+    h.scroll(-100);
+    for (let i = 0; i < 15; i++) h.step();
+    return rise(h.fire.scene.logs.at(-1)!);
+  };
+  close(turn(true), turn(false));
+});
+
+test('a stationary coalesced sample cannot restart a lift after the tick', () => {
+  const turn = (repeat: boolean) => {
+    const h = hearth(), { scene } = h.fire;
+    h.fire.scene = scene.place(grip(scene.fresh()!, 0.5, [0, 0.68, 0.015]))!;
+    h.step();
+    h.press(0.09, 0.67, 0, 1);
+    h.send(h.window, 'pointermove', 0.13, 0.78, { buttons: 1 }, 8);
+    h.step();
+    if (repeat) h.send(h.window, 'pointermove', 0.13, 0.78, {
+      buttons: 1, getCoalescedEvents: () => [{ ...h.at(0.13, 0.78), timeStamp: 48 }],
+    }, 8);
+    h.hands.between();
+    h.scroll(-100);
+    for (let i = 0; i < 15; i++) h.step();
+    return rise(h.fire.scene.logs.at(-1)!);
+  };
+  close(turn(true), turn(false));
+});
+
 test('a preview on a support keeps the turn when a depth notch follows', () => {
   const turn = (draw: boolean) => {
     const h = hearth();
