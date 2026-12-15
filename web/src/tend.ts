@@ -512,6 +512,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         if (between && hand.fromAdd && !current) hand.preview = source;
         fire().tend(source.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
       }
+      // The first Add preview can come back inside before the next tick or release.
+      if (hand.preview) return;
       const scene = fire().scene;
       const log = scene.logs.find(l => l.grain === hit.log.grain)!;
       const visible = inFrame(log, scene.halfWidth);

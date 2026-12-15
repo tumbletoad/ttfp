@@ -1851,6 +1851,25 @@ test('a log dragged out by a side or the top goes once under half of it shows an
   }
 });
 
+test('a drag from Add can cross the edge and come back before its first tick', () => {
+  for (const back of [false, true]) {
+    const h = hearth(), edge = h.fire.scene.halfWidth;
+    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    const move = (x: number) => {
+      h.over(x > edge ? null : h.canvas);
+      h.send(h.window, 'pointermove', x, 0.7, { buttons: 1 });
+    };
+    move(edge - 0.01);
+    h.hands.between();
+    move(edge + 0.01);
+    h.hands.between();
+    if (back) move(edge - 0.01);
+    h.step();
+    assert.equal(h.hands.busy, back);
+    assert.equal(h.fire.departed.length, back ? 0 : 1);
+  }
+});
+
 test('a carried-out Add and the halves broken by its last blow have distinct grains', () => {
   const h = hearth(), parent = h.fire.scene.logs[0];
   const preview = h.fire.scene.fresh()!.grain;
