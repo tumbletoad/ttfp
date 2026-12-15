@@ -21,7 +21,7 @@ const key = (s: Scene) => new Uint32Array(s.pack().buffer)[8];
 const middle = (l: Log, i: number) => (l.a[i] + l.b[i]) / 2;
 
 function beam(scene: Scene, x: number, y: number, z = 0): Log {
-  const l = { ...scene.fresh()!, kind: 0 };
+  const l = { ...scene.fresh()!, cuts: 0 };
   return { ...l, a: [x - 0.135, y, z], b: [x + 0.135, y, z], ra: 0.043, rb: 0.043,
     girth: [1, 1, 1, 1], roll: -timber(l, key(scene)).roll };
 }
@@ -57,7 +57,7 @@ test('a narrow flat coming down on either lip settles and carries the weight', (
 test('a narrow split supports the weight of a heavier log at rest', () => {
   const { scene } = hearth();
   const split = beam(scene, 0, 0.24);
-  const base = sleep(scene.place({ ...split, kind: 2, roll: split.roll! + 1.7, ra: 0.025, rb: 0.025, mass: 0.1 })!);
+  const base = sleep(scene.place({ ...split, cuts: 2, roll: split.roll! + 1.7, ra: 0.025, rb: 0.025, mass: 0.1 })!);
   for (const y of [0.26, 0.31]) {
     const [, top] = sleep(base.place({ ...beam(base, 0, y), mass: 0.9 })!).loads();
     const support = top.contacts.reduce((sum, c) => sum + c.force, 0);
@@ -68,7 +68,7 @@ test('a narrow split supports the weight of a heavier log at rest', () => {
 test('a short split can rock on the slope of the bed and still go to sleep', () => {
   const { scene } = hearth(30);
   const piece = beam(scene, 0.19, 0.31);
-  const s = sleep(scene.place({ ...piece, ra: 0.04, rb: 0.04, kind: 2, roll: -3,
+  const s = sleep(scene.place({ ...piece, ra: 0.04, rb: 0.04, cuts: 2, roll: -3,
     a: [0.19, 0.28, -0.11], b: [0.19, 0.34, -0.09] })!);
   assert.ok(middle(s.logs[0], 1) < 0.24);
 });
@@ -404,7 +404,7 @@ test('a refit on end keeps the same split face through vertical', () => {
   const upright = beam(scene, 0.3, 0.4);
   upright.a = [0.3, 0.3, 0.1];
   upright.b = [0.3, 0.5, 0.1];
-  const p = shape({ ...upright, kind: 2, roll: 0 }, key(scene));
+  const p = shape({ ...upright, cuts: 2, roll: 0 }, key(scene));
   p.dx = -1;
   const s = scene.place(pose(p))!;
   let dx = 0, dz = 0, zx = 0, zz = 1;
