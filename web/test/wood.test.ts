@@ -55,12 +55,15 @@ test('a fresh face dries before giving gas, faster on hotter coals and with less
     }
     return Infinity;
   }
-  const log = firstGas(0.045, 1), split = firstGas(0.025, 1, true), twig = firstGas(0.01, 1);
+  const log = firstGas(0.045, 1), split = firstGas(0.03, 1, true), twig = firstGas(0.01, 1);
   assert.ok(twig > 0 && twig < split && split < log);
+  // Even a slightly narrower round has more wood behind its face.
   assert.ok(split < firstGas(0.025, 1));
   assert.ok(log > 5 && log < 15);
   const weak = firstGas(0.045, 0.5);
   assert.ok(weak > 2 * log && weak < 60);
+  assert.ok(Number.isFinite(firstGas(0.025, 0.4, true)));
+  assert.equal(firstGas(0.025, 0.4), Infinity);
   assert.equal(firstGas(0.045, 0.25), Infinity);
   assert.equal(firstGas(0.01, 0), Infinity);
   assert.equal(firstGas(0.01, 1, false, 0), Infinity);
