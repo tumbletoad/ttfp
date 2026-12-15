@@ -597,6 +597,7 @@ async function start(): Promise<void> {
     const { x, y } = hands.picture(e);
     fire.stir(x, y);
   });
+  add.addEventListener('pointerdown', () => tray.hidePopover());
   // A used Add wood stays in reach for the next piece.
   add.addEventListener('pointerup', () => wake(TAP_REST));
   document.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideControls(); });
