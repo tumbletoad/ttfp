@@ -297,7 +297,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (hand?.last.type === 'pointerup' && !hand.next) hand.shortcut = run;
     else if (!busy()) run();
   }
-  function key(e: KeyboardEvent) {
+  function key(e: KeyboardEvent, pastTop?: HTMLElement) {
     if (e.key !== 'Escape') finishGrip();
     if (hand?.shortcut && e.target === canvas && (e.key === 'Enter' || e.key === ' ')) {
       if (!e.repeat) hand.next ??= { keyDown: e };
@@ -311,6 +311,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const from = aim;
       aim = { x: aim.x + dx * step, y: aim.y + dy * step };
       showAim();
+      if (pastTop && !heldKey && aim.y === from.y) pastTop.focus();
       if (heldKey && armed === 'sweep' && (aim.x !== from.x || aim.y !== from.y)) erase(aim, from);
     } else if (e.key === 'Enter' || e.key === ' ') {
       if (!e.repeat && !heldKey) {
