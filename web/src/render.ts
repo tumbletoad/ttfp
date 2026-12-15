@@ -78,7 +78,8 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const tone = module(toneWgsl);
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
-  const add: GPUBlendState = { color: { srcFactor: 'one', dstFactor: 'one', operation: 'add' }, alpha: { srcFactor: 'one', dstFactor: 'one', operation: 'add' } };
+  // A spark has zero opacity, so only ash attenuates the light behind it.
+  const streak: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
   const over: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' };
   return compile(device, {
     emit: compute(light, 'emit'),
@@ -107,7 +108,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     streak: {
       layout: 'auto',
       vertex: { module: composite, entryPoint: 'streak_vs' },
-      fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: lightTarget, blend: add }] },
+      fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: lightTarget, blend: { color: streak, alpha: streak } }] },
       primitive: { topology: 'triangle-strip' },
     },
     tone: {
@@ -291,10 +292,7 @@ export class Renderer {
     // The heat and light passes finish with this scratch image before the near-light blend.
     this.aux = tex(d, nx, ny, HDR, usage);
     const fresh = spread === undefined;
-    if (fresh) {
-      this.forget();
-      this.bindSparks(sparks);
-    }
+    if (fresh) this.forget();
     const reach = fresh ? scene.bedHalf : bedHalf(this.w * VIEW_HEIGHT / this.h, spread);
     const seed = fresh || (this.w * scene.height > this.h * scene.width && reach > scene.halfWidth);
     // Two quarter-height layers after the temperatures hold bare patches and the kick from impacts.
@@ -374,6 +372,7 @@ export class Renderer {
       const l = wanted[i];
       return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned, l === wanted[i + 1]);
     });
+    this.bindSparks(sparks);
     this.thermalGroup = d.createBindGroup({
       layout: this.pipes.thermal.getBindGroupLayout(0),
       entries: [
@@ -610,6 +609,8 @@ export class Renderer {
       entries: [
         { binding: 0, resource: { buffer: this.viewBuf } },
         { binding: 1, resource: { buffer: this.soot } },
+        { binding: 5, resource: this.lights[1].out.createView() },
+        { binding: 8, resource: this.linear },
         { binding: 15, resource: { buffer: sparks } },
       ],
     });
