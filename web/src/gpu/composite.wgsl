@@ -181,8 +181,8 @@ fn owner_of(y: f32) -> u32 { return select(u32(-y - 1.0), carried_bits(y) >> 5u,
 // Lift only their low light, including the reflection on nearby stone.
 fn ember_color(temp: f32, offset: f32) -> vec3f {
   let kelvin = temp + offset * saturate((temp - AMBIENT) / 800.0);
-  let red = saturate((kelvin - 550.0) / 650.0) * saturate(1.0 + offset / 230.0);
-  return max(soot_color(kelvin), vec3f(0.26, 0.015, 0.0007) * red);
+  let red = smoothstep(530.0, 980.0, kelvin) * saturate(1.0 + offset / 230.0);
+  return max(soot_color(kelvin), vec3f(0.125, 0.006, 0.0003) * red);
 }
 
 // One pixel of the surface cache, with temperature, fraction consumed and scorch on wood.
