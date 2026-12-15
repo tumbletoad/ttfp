@@ -364,21 +364,35 @@ test('a wheel adjustment immediately before a flick keeps the throw', () => {
   assert.ok(held().a[0] - x > 0.1);
 });
 
-test('a heavy log swept to the middle does not spring back on release', () => {
+function sweepHeavyLog(x: number, wheel = false) {
   const h = hearth();
   h.fire.scene = pile(102);
   h.send(h.add, 'pointerdown', 0.56, 0.82, { button: 0, buttons: 1 });
-  h.send(h.window, 'pointermove', 0.3, 0.6, { buttons: 1 });
+  h.send(h.window, 'pointermove', x, 0.6, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
+  const start = depth(h.fire.scene.logs.at(-1)!);
   for (let i = 1; i <= 6; i++) {
-    h.send(h.window, 'pointermove', 0.3 * (1 - i / 6), 0.6, { buttons: 1 });
+    h.send(h.window, 'pointermove', x * (1 - i / 6), 0.6, { buttons: 1 });
+    if (wheel && i >= 5) h.scroll(0, 100);
     h.step();
   }
-  for (let i = 0; i < 8; i++) h.step();
+  for (let i = 0; i < (wheel ? 4 : 8); i++) {
+    if (wheel && i === 3) h.scroll(0, 100);
+    h.step();
+  }
   h.send(h.window, 'pointerup', 0, 0.6, { buttons: 0 });
   for (let i = 0; i < 6; i++) h.step();
-  const { a, b } = h.fire.scene.logs.at(-1)!;
+  return { start, log: h.fire.scene.logs.at(-1)! };
+}
+
+test('a heavy log swept to the middle does not spring back on release', () => {
+  const { a, b } = sweepHeavyLog(0.3).log;
   assert.ok(Math.abs((a[0] + b[0]) / 2) < 0.015);
+});
+
+test('sideways motion leaves the last depth adjustment free to finish', () => {
+  const { start, log } = sweepHeavyLog(0.5, true);
+  assert.ok(Math.abs(depth(log) - start - 3 * 0.048) < 0.001);
 });
 
 test('releasing a braked drag does not launch the wood again', () => {

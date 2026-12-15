@@ -79,7 +79,7 @@ function pull(p: Body, hand: Grip, dt: number, fall = 0) {
   const z = depthError(p, hand);
   // Brake when the stopping distance at the grip's force limit reaches the hand.
   const limit = 53 * p.invMass;
-  const speed = Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
+  const speed = slide ? Math.abs(p.vz) : Math.sqrt(p.vx * p.vx + p.vy * p.vy + p.vz * p.vz);
   const rate = Math.min(42, 3.2 / Math.sqrt(x * x + y * y + z * z), 2 * limit / speed);
   const ax = slide ? 0 : 105 * (rate * x - p.vx);
   const ay = slide ? 0 : 105 * (rate * y - p.vy - G * fall);
