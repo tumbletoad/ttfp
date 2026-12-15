@@ -54,7 +54,7 @@ export class Material {
 
   prepare(encoder: GPUCommandEncoder, poses: Poses): void {
     const { logs, tick, shown } = poses;
-    if (!this.painted && (shown || poses.picked === undefined)) return;
+    if (!this.painted && poses.picked === undefined) return;
     const u = this.data, v = this.values;
     u.fill(0, HEADER);
     const used = new Set<number>();
@@ -71,7 +71,8 @@ export class Material {
       let visit = this.visits.get(id);
       const w = visit ? Math.exp((visit.tick - tick) / TAU) : 0;
       while (used.has(free)) free++;
-      if (shown?.has(l.grain) && visit) {
+      // Before the first fixed move, a zero fade uses the old pose without reading a bank.
+      if (shown?.has(l.grain) && (visit || (poses.picked === l.grain && free < BANKS))) {
         showing = true;
         u[j] = tick;
         u[j + 1] = 2;
