@@ -389,6 +389,16 @@ export function simulate(scene: Scene, pile: Body[], dt: number, hand?: Grip, fr
   substeps(dt, fraction, (step, travel) => move(scene, pile, step, hand, travel));
 }
 
+// On a single support the reaction at rest must equal the weight. Its
+// lever about the grain must overcome rolling resistance.
+function rollsOff(a: Body, c: Contact) {
+  if (a.contacts.length !== 1 || a.vy >= 0) return false;
+  const crown = a.rollRate * a.width - (a.dx * a.vz - a.dz * a.vx);
+  if (Math.abs(crown) * REST <= 0.001) return false;
+  const lever = arm(a, c.p, 0, 1, 0).spin;
+  return Math.sign(crown) * lever > ROLL * c.radius * Math.abs(c.n.y);
+}
+
 function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, travel: number) {
   const contacts: Contact[] = [];
   let fastest = 0;
@@ -448,7 +458,11 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
   let mixed: boolean;
   do {
     mixed = false;
-    for (const { a, b } of contacts) if (b && a.quiet !== b.quiet) {
+    for (const c of contacts) {
+      const { a, b } = c;
+      if (!b) continue;
+      if (a.quiet >= REST && b.quiet >= REST && c.p.normal > 0 && (rollsOff(a, c) || rollsOff(b, c))) a.quiet = 0;
+      if (a.quiet === b.quiet) continue;
       mixed ||= (a.quiet >= REST) !== (b.quiet >= REST);
       a.quiet = b.quiet = Math.min(a.quiet, b.quiet);
     }
