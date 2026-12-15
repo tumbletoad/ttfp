@@ -135,6 +135,7 @@ interface Hand {
   last: PointerEvent;
   basis: Float64Array<ArrayBuffer>;
   before: Scene;
+  preview?: Scene;
   hit: HandHit;
   fresh: boolean;
   fromAdd: boolean;
@@ -463,7 +464,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   function sampleHand(between = false) {
     if (stroke) return;
     const tilt = hand?.trim?.tilt;
-    const e = latest ?? (!between && tilt && tilt.at !== tilt.goal ? hand?.last : undefined);
+    const queued = tilt && (tilt.delta || tilt.at !== tilt.goal);
+    const e = latest ?? (!between && queued ? hand?.last : undefined);
     if (between && e?.type === 'pointerup') return;
     latest = undefined;
     if (!hand) {
@@ -473,7 +475,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     const { down, fresh, hit } = hand;
-    const current = e && fire().scene.logs.find(l => l.grain === hit.log.grain);
+    // Until the first tick, an Add preview has no physical pose to turn from.
+    const source = hand.preview ?? fire().scene;
+    if (!between) hand.preview = undefined;
+    const current = e && source.logs.find(l => l.grain === hit.log.grain);
     if (e && !fresh && !current) return cancel();
     const dragged = hand.dragged || !!hand.trim;
     const up = e?.type === 'pointerup';
@@ -489,17 +494,23 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         add.classList.toggle('target', add.contains(target));
         // Keep a burst just ahead of the physical angle so even a whole lap
         // in one event takes the intended path. A support stops queued travel.
-        if (tilt && (tilt.delta || tilt.at !== tilt.goal)) {
+        let trim = hand.trim;
+        if (trim && tilt && queued) {
           const at = current ? pitch(current, hit.log, tilt.at) : tilt.at;
-          // Sum this frame's input before deciding whether it reverses an earlier burst.
-          if (tilt.delta * (tilt.goal - tilt.at) < 0) tilt.goal = at;
-          tilt.goal += tilt.delta;
-          tilt.delta = 0;
-          tilt.at = Math.max(at - 0.2, Math.min(at + 0.2, tilt.goal));
-          if (fire().scene.touching(hit.log.grain)) tilt.goal = tilt.at;
+          const goal = (tilt.delta * (tilt.goal - tilt.at) < 0 ? at : tilt.goal) + tilt.delta;
+          const next = Math.max(at - 0.2, Math.min(at + 0.2, goal));
+          const pressed = fire().scene.touching(hit.log.grain);
+          // Preview the turn, but let the whole tick's input decide whether it reverses a burst.
+          if (between && !pressed) trim = { ...trim, tilt: { ...tilt, at: next } };
+          else {
+            tilt.at = next;
+            tilt.goal = pressed ? next : goal;
+            tilt.delta = 0;
+          }
         }
-        const held = lift(hit, picture(e), fresh, hand.basis, hand.trim);
-        fire().tend(fire().scene.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
+        const held = lift(hit, picture(e), fresh, hand.basis, trim);
+        if (between && hand.fromAdd && !current) hand.preview = source;
+        fire().tend(source.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
       }
       const scene = fire().scene;
       const log = scene.logs.find(l => l.grain === hit.log.grain)!;
@@ -603,7 +614,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
-    const grouped = pressed && latest && trim.pending;
+    const grouped = pressed && trim.pending;
     const carry = pressed ? 1 - smooth((now - trim.wheel) / STILL) : 0;
     const wheel = (at: number, notch: number, ticks: number, previous = at) => {
       const step = notch * scale * ticks;
