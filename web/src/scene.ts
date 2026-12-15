@@ -41,6 +41,7 @@ export const smooth = (x: number): number => {
 
 /** How a log shows its side: bark and char, or a split face. */
 const ROUND = 0;
+const BARK_ON = 1;
 const SPLIT = 2;
 const BROKEN_A = 4;
 const BROKEN_B = 8;
@@ -64,7 +65,7 @@ export interface Log {
   girth: [number, number, number, number];
   /** Opening logs have no stock label. Any log may already have a cut face. */
   kind?: WoodKind;
-  /** Split plane and broken ends, packed as the shader's numeric kind. */
+  /** Bark, split plane and broken ends, packed as the shader's numeric kind. */
   cuts: number;
   /** Permanent within a fire. The opening uses signed slot numbers, including zero. */
   grain: number;
@@ -109,7 +110,8 @@ function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span
     // Keep the middle rings convex even at full taper.
     girth: twig ? [0.98, 1.04, 1.04, 0.98] :
       [rng.uniform(0.86, 0.96), rng.uniform(1.06, 1.13), rng.uniform(1.06, 1.13), rng.uniform(0.86, 0.96)],
-    cuts: kind === 'split' || (!kind && rng.uniform(0, 1) < 0.25) ? SPLIT : ROUND, kind, grain, core,
+    cuts: kind ? (kind === 'split' ? SPLIT : BARK_ON) : (rng.uniform(0, 1) < 0.25 ? SPLIT : ROUND),
+    kind, grain, core,
   };
 }
 

@@ -43,6 +43,7 @@ struct Sweep { count: vec4f, pieces: array<Capsule> }
 @group(0) @binding(9) var<storage, read> poses: array<Pose>;
 @group(0) @binding(10) var<storage, read> feet: array<u32>;
 
+const BARK_ON: u32 = 1u;
 const SPLIT: u32 = 2u;
 const BROKEN_A: u32 = 4u;
 const BROKEN_B: u32 = 8u;
@@ -548,6 +549,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   let face = f.basis * normalize(slope);
   let hot = exposure(world, n);
   let end = d.z >= max(d.x, d.y);
+  let intact = (l.kind & BARK_ON) != 0u;
   let rim = smoothstep(-0.012, 0.0, min(d.z, max(d.x, d.y)));
   // Keep the seam under the log whichever way the grain runs.
   let up = normalize(vec2f(f.basis[1].y, f.basis[2].y));
@@ -583,7 +585,8 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let sap = smoothstep(0.52, 0.84, out + 0.14 * wobble);
     let bark = smoothstep(0.84, 0.98, length(q.yz) / r + 0.04 * dust);
     // The bark stops where the cleave crosses the growth rings.
-    let shell = bark * smoothstep(-0.003, 0.005, d.x - d.y);
+    let shell = select(bark * smoothstep(-0.003, 0.005, d.x - d.y),
+      smoothstep(-0.15, -0.02, max(d.x, d.y) / r + 0.04 * dust), intact);
     let early = (1.0 - late) * smoothstep(-0.52, 0.18, wobble);
     tone = 0.68 + 0.25 * wobble + (1.0 - shell) * early * (0.68 + sap);
     raw = (0.47 + 0.16 * sap - 0.24 * late + 0.12 * dust + 0.09 * wobble) * (1.0 - 0.72 * bark) * (1.0 - 0.85 * depth);
@@ -594,7 +597,6 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     weathering = coal_noise(seed + 5u, grain_uv / vec2f(0.05, 0.029));
     var grain_slope: vec2f;
     let h = char_relief(seed, grain_uv, &grain_slope);
-    let tangent = cross(normal, f.basis[0]);
     // Only the most charred patches break into separate scales.
     let scale = grain_uv / vec2f(0.024, 0.012);
     let c = chunks(seed + 10u, scale);
@@ -602,7 +604,12 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let broken = smoothstep(-0.42, 0.46, weathering + 0.18 * curl - 0.27 * crown);
     let tilt = (scale - c.at) * broken * (0.78 - 0.53 * ridge);
     let relief = tilt - 0.68 * grain_slope;
-    normal = normalize(face + relief.x * f.basis[0] + relief.y * tangent);
+    // On unsplit stock the shallow flats are still covered in bark.
+    // Let the ridges follow the curve across those flats.
+    let radial = f.basis * vec3f(0.0, q.yz / r);
+    let flank = select(face, mix(face, radial, 0.65), intact);
+    let tangent = cross(flank, f.basis[0]);
+    normal = normalize(flank + relief.x * f.basis[0] + relief.y * tangent);
     let crack = 1.0 - smoothstep(0.0, 0.19, h.y);
     let open = smoothstep(-0.42, 0.5, curl + 0.34 * h.z + 0.25 * dust);
     // The lip of each scale screens a different stretch of the rift.
@@ -616,7 +623,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let cut = smoothstep(-0.008, 0.009, peel);
     let exposed = smoothstep(0.0, 0.26, warp + 0.36 * curl + 0.16 * fibres);
     tone *= 0.68 + cut * (0.18 + 0.34 * exposed);
-    raw = mix(bark, split, cut) * (1.0 - 0.28 * rim);
+    raw = select(mix(bark, split, cut), bark * (0.8 + 0.32 * warp), intact) * (1.0 - 0.28 * rim);
     weathering += 0.24 * fibres + 0.21 * curl;
   }
 
