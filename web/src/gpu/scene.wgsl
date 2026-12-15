@@ -47,6 +47,9 @@ const BARK_ON: u32 = 1u;
 const SPLIT: u32 = 2u;
 const BROKEN_A: u32 = 4u;
 const BROKEN_B: u32 = 8u;
+const WEDGE: u32 = 16u;
+const BENT: u32 = 32u;
+const BOW: f32 = 0.45;
 
 fn log_at(n: u32) -> Log {
   let o = LOGS_AT + n * LOG_LEN;
@@ -101,8 +104,8 @@ fn bed_base(b: BedRow, z: f32) -> f32 {
 
 // ---- The wood ----
 
-// Local x follows the grain. The split faces roll with the section in yz.
-struct Timber { basis: mat3x3f, len: f32, seed: u32, split: f32 }
+// Local x follows the grain. The split faces roll with the section in yz. As timber in solid.ts.
+struct Timber { basis: mat3x3f, len: f32, seed: u32, split: f32, bow: vec2f, crook: f32 }
 
 fn timber(l: Log) -> Timber {
   let ab = l.b - l.a;
@@ -111,8 +114,24 @@ fn timber(l: Log) -> Timber {
   let roll = 2.4 * (f32(seed & 1023u) / 1024.0 - 0.42);
   let side = normalize(cross(axis, vec3f(0.0, 1.0, 0.0)));
   let across = side * cos(roll) + cross(side, axis) * sin(roll);
-  let split = select(0.8, 0.28, (l.kind & SPLIT) != 0u) + 0.17 * f32(seed >> 22u) / 1024.0;
-  return Timber(mat3x3f(axis, across, cross(across, axis)), length(ab), seed, split);
+  let rand = f32(seed >> 22u) / 1024.0;
+  let split = select(select(0.8, 0.28, (l.kind & SPLIT) != 0u) + 0.17 * rand, 0.02 + 0.08 * rand, (l.kind & WEDGE) != 0u);
+  var bow = vec2f(0.0);
+  var crook = 0.0;
+  if ((l.kind & BENT) != 0u) {
+    let lean = roll + 0.8 * (f32((seed >> 10u) & 1023u) / 1024.0 - 0.5);
+    bow = BOW * 0.5 * (l.ra + l.rb) * vec2f(sin(lean), cos(lean));
+    crook = 0.5 * (f32((seed >> 20u) & 1023u) / 1024.0 - 0.5);
+  }
+  return Timber(mat3x3f(axis, across, cross(across, axis)), length(ab), seed, split, bow, crook);
+}
+
+// Where a twig's grain lies in the section at `x` along it. The ends stay on the axis.
+fn bend(f: Timber, x: f32) -> vec2f {
+  // Every section test calls this. Skip the sines on straight wood.
+  if (f.bow.x == 0.0 && f.bow.y == 0.0) { return vec2f(0.0); }
+  let u = clamp(x / f.len, 0.0, 1.0);
+  return f.bow * (sin(0.5 * TAU * u) + f.crook * sin(TAU * u));
 }
 
 // Round the join in max(a, b) within the relief of the bark.
@@ -127,8 +146,9 @@ fn edge_wear(delta: f32) -> f32 {
 // section sets the visible outline, contact and the layer of fuel around the wood.
 fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
   let r = radius_at(l, q.x / f.len);
-  let c = q.yz / r;
-  let flank = vec2f(q.x + l.offset, q.z + 0.34 * q.y);
+  let yz = q.yz - bend(f, q.x);
+  let c = yz / r;
+  let flank = vec2f(q.x + l.offset, yz.y + 0.34 * yz.x);
   let ridge = coal_noise(f.seed, flank / vec2f(0.035, 0.009));
   let chips = coal_noise(f.seed + 1u, flank / vec2f(0.009, 0.004));
   let rough = 0.063 * ridge + 0.031 * chips;
@@ -165,8 +185,10 @@ fn outside(l: Log, f: Timber, q: vec3f) -> f32 {
 }
 
 // Bark at its full relief reaches 0.995 + 0.063 + 0.031 times the local radius.
+// A twig's bow adds up to 1.25 times its size, as bound in poses.ts.
 fn log_bound(l: Log) -> f32 {
-  return 1.09 * max(l.ra, l.rb) * max(max(l.girth.x, l.girth.y), max(l.girth.z, l.girth.w));
+  let bow = select(0.0, 0.625 * BOW * (l.ra + l.rb), (l.kind & BENT) != 0u);
+  return 1.09 * max(l.ra, l.rb) * max(max(l.girth.x, l.girth.y), max(l.girth.z, l.girth.w)) + bow;
 }
 
 // PCG hash for the wood and coals.
@@ -561,6 +583,8 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   let ray = view * f.basis;
   q -= ray * clamp(0.002 * outside(l, f, q) / max(dot(slope, ray), 0.0004), -0.0015, 0.0015);
   let d = section(l, f, q);
+  // A twig's bow moves its section off the axis.
+  let yz = q.yz - bend(f, q.x);
   let face = f.basis * normalize(slope);
   let hot = exposure(world, n);
   let end = d.z >= max(d.x, d.y);
@@ -568,11 +592,11 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   let rim = smoothstep(-0.012, 0.0, min(d.z, max(d.x, d.y)));
   // Keep the seam under the log whichever way the grain runs.
   let up = normalize(vec2f(f.basis[1].y, f.basis[2].y));
-  let angle = atan2(up.x * q.z - up.y * q.y, dot(up, q.yz));
+  let angle = atan2(up.x * yz.y - up.y * yz.x, dot(up, yz));
   let along = q.x + l.offset;
-  let uv = select(vec2f(along, angle * 0.045), q.yz, end);
+  let uv = select(vec2f(along, angle * 0.045), yz, end);
   let r = radius_at(l, q.x / f.len);
-  let crown = dot(up, q.yz) / r;
+  let crown = dot(up, yz) / r;
   let dust = coal_fbm(seed + 2u, uv / 0.00185, 2);
   var normal = face;
   var depth = 0.0;
@@ -581,12 +605,16 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   var vent = 0.0;
   var raw: f32;
   if (end) {
-    let grain = q.yz - 0.68 * (vec2f(fhash(seed, 1, 0), fhash(seed, 2, 0)) - 0.5) * r;
+    // A wedge was cleft from a larger round. Its rings centre beyond the ridge, where the pith was.
+    let wedge = (l.kind & WEDGE) != 0u;
+    let pith = select(0.68 * (vec2f(fhash(seed, 1, 0), fhash(seed, 2, 0)) - 0.5),
+      vec2f(f.split, (0.45 + 0.72 * f.split) / 0.95) + (0.3 + 0.2 * fhash(seed, 1, 0)) * vec2f(0.58, 0.81), wedge) * r;
+    let grain = yz - pith;
     let dir = grain / max(length(grain), 1e-6);
     let wobble = coal_noise(seed + 3u, grain / 0.012);
     let ring = length(grain) / mix(0.0032, 0.0048, fhash(seed, 3, 0)) + 0.17 * wobble + 0.028 * dust;
     let late = smoothstep(0.25, 0.48, abs(fract(ring) - 0.5));
-    let out = length(grain) / r;
+    let out = length(grain) / (r + select(0.0, length(pith), wedge));
     for (var k = 0; k < 6; k++) {
       let turn = TAU * fhash(seed, k, 1);
       let way = vec2f(cos(turn), sin(turn));
@@ -598,7 +626,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     normal = normalize(normal + f.basis * vec3f(0.0, dir * (0.09 * late + 0.15 * dust)));
     weathering = wobble;
     let sap = smoothstep(0.52, 0.84, out + 0.14 * wobble);
-    let bark = smoothstep(0.84, 0.98, length(q.yz) / r + 0.04 * dust);
+    let bark = smoothstep(0.84, 0.98, length(yz) / r + 0.04 * dust);
     // The bark stops where the cleave crosses the growth rings.
     let shell = select(bark * smoothstep(-0.003, 0.005, d.x - d.y),
       smoothstep(-0.15, -0.02, max(d.x, d.y) / r + 0.04 * dust), intact);
@@ -621,7 +649,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let relief = tilt - 0.68 * grain_slope;
     // On unsplit stock the shallow flats are still covered in bark.
     // Let the ridges follow the curve across those flats.
-    let radial = f.basis * vec3f(0.0, q.yz / r);
+    let radial = f.basis * vec3f(0.0, yz / r);
     let flank = select(face, mix(face, radial, 0.65), intact);
     let tangent = cross(flank, f.basis[0]);
     normal = normalize(flank + relief.x * f.basis[0] + relief.y * tangent);

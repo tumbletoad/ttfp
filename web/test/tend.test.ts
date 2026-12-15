@@ -6,6 +6,7 @@ import { Life } from '../src/life';
 import { axes } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Hit, Scene, type Log } from '../src/scene';
+import { BENT } from '../src/solid';
 import { lift, tending } from '../src/tend';
 
 function pile(seed = 17) {
@@ -360,9 +361,10 @@ function phone(...rows: number[]) {
   h.canvas.clientHeight = 390;
   let scene = h.fire.scene.fit(3 * h.canvas.clientWidth, 3 * h.canvas.clientHeight);
   const y = (row: number) => 0.55 + row * VIEW_HEIGHT / h.canvas.clientHeight;
+  // Measure the reach from a straight edge, without the bow of fresh twigs.
   for (const row of rows) {
-    scene = scene.place({ ...scene.fresh('hand', 'twig')!, ra: 0.01, rb: 0.01,
-      a: [-0.1, y(row), 0], b: [0.1, y(row), 0] })!;
+    const twig = scene.fresh('hand', 'twig')!;
+    scene = scene.place({ ...twig, cuts: twig.cuts & ~BENT, ra: 0.01, rb: 0.01, a: [-0.1, y(row), 0], b: [0.1, y(row), 0] })!;
   }
   h.fire.scene = scene;
   const down = (row: number, pointerType = 'touch') =>
@@ -433,6 +435,78 @@ test('choosing wood arms one press and grips it at the cursor before any motion 
     h.send(h.window, 'pointerup', 0.033, 0.244, { button: 0, buttons: 0 });
     assert.equal(h.taps(), 1);
   }
+});
+
+test('a chosen log shows an end in open air and squares up for placement on mouse and touch', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+    const stock = h.fire.scene.fresh()!;
+    const length = (l: Log) => Math.hypot(...l.b.map((v, i) => v - l.a[i]));
+    const press = (y: number) => {
+      h.hands.select('log');
+      h.send(h.canvas, 'pointerdown', 0, y, { pointerType, button: 0, buttons: 1 });
+    };
+    press(0.45);
+    const flat = basis(held());
+    h.hands.cancel();
+    press(0.62);
+    assert.ok(Math.abs(basis(held())[2]) > 0.25);
+    close(length(held()), length(stock));
+    close((held().a[0] + held().b[0]) / 2, 0);
+    close((held().a[1] + held().b[1]) / 2 - SLANT * depth(held()), 0.62);
+    h.send(h.window, 'pointermove', 0, 0.45, { pointerType, buttons: 1 });
+    for (let i = 0; i < 30; i++) h.step();
+    basis(held()).forEach((v, i) => close(v, flat[i]));
+    h.send(h.window, 'pointerup', 0, 0.45, { pointerType, buttons: 0 });
+    assert.ok(!h.hands.busy && !h.canvas.captured.size);
+    basis(held()).forEach((v, i) => close(v, flat[i]));
+  }
+});
+
+test('a draw between a move and a side scroll keeps the offered end at the same angle', () => {
+  function turn(draw: boolean) {
+    const h = hearth();
+    h.hands.select('log');
+    h.press(0, 0.65, 0, 1);
+    for (let i = 0; i < 4; i++) h.step();
+    h.send(h.window, 'pointermove', 0.12, 0.65, { buttons: 1 });
+    if (draw) h.hands.between();
+    h.scroll(0, 25);
+    for (let i = 0; i < 40; i++) h.step();
+    return basis(h.fire.scene.logs.at(-1)!);
+  }
+  const expected = turn(false);
+  turn(true).forEach((v, i) => close(v, expected[i]));
+});
+
+test('a tilted log squares up on a drag and a long spin reverses to the new heading', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.hands.select('log');
+  h.press(0, 0.45, 0, 1);
+  const flat = basis(held());
+  h.hands.cancel();
+  h.hands.select('log');
+  h.press(0, 0.62, 0, 1);
+  h.scroll(-100);
+  h.send(h.window, 'pointermove', -0.16, 0.62, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const tilted = basis(held());
+  close(tilted[1], Math.sin(Math.PI / 40));
+  close(Math.atan2(tilted[2], tilted[0]), Math.atan2(flat[2], flat[0]));
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < 240; i++) {
+      h.scroll(sign * 100);
+      h.step();
+    }
+    for (let i = 0; i < 30; i++) h.step();
+    if (sign < 0) assert.ok(Math.abs(basis(held())[2]) > 0.6);
+  }
+  basis(held()).forEach((v, i) => close(v, tilted[i]));
+  h.scroll(100);
+  for (let i = 0; i < 30; i++) h.step();
+  basis(held()).forEach((v, i) => close(v, flat[i]));
+  close((held().a[0] + held().b[0]) / 2, -0.16);
+  h.hands.cancel();
 });
 
 test('a newly gripped piece turns and moves in depth without a drag, then cancels cleanly', () => {

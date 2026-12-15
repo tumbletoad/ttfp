@@ -5,7 +5,7 @@ import { kilograms } from '../src/solid';
 import { DT } from '../src/grid';
 import { gasPerMeter, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { FIRST_FRESH, grip, inFrame, Scene } from '../src/scene';
+import { FIRST_FRESH, grip, inFrame, Scene, type Stock } from '../src/scene';
 import { Wood } from '../src/wood';
 
 /** Let the tender finish within the second, as a quiet fire does. */
@@ -67,6 +67,34 @@ test('a fresh face dries before giving gas, faster on hotter coals and with less
   assert.equal(firstGas(0.045, 0.25), Infinity);
   assert.equal(firstGas(0.01, 0), Infinity);
   assert.equal(firstGas(0.01, 1, false, 0), Infinity);
+});
+
+test('hand kindling catches first and the tender brings fuller splits and twigs', () => {
+  for (const seed of [3, 7, 17, 53]) {
+    const light = (stock: Stock, by: 'hand' | 'tender' = 'hand') => {
+      const { wood, scene } = hearth(seed);
+      let empty = scene;
+      for (const l of scene.logs) empty = empty.remove(l.grain, 'hand');
+      // Give each piece the same landing over the hot centre.
+      const log = empty.fresh(by, stock)!;
+      const pile = empty.add(log)!;
+      wood.layout(pile, false, 10);
+      const fuel = wood.material(log.grain).parts.reduce((sum, p) => sum + p.capacity, 0);
+      for (let i = 0; i < 30 / DT; i++) {
+        const t = 10 + i * DT;
+        if (pile.advance(DT)) wood.layout(pile, false, t);
+        if (wood.step(t, pile.reach(0.9), reference, 0) > 0) return { fuel, mass: empty.mass(log), i };
+      }
+      assert.fail(`${stock} did not catch on seed ${seed}`);
+    };
+    const twig = light('twig'), split = light('split'), log = light('log');
+    assert.ok(twig.i > 0 && twig.i < split.i && split.i < log.i);
+    const kindling = light('twig', 'tender'), branch = light('branch', 'tender');
+    assert.ok(kindling.fuel > 1.25 * twig.fuel && branch.fuel > kindling.fuel);
+    assert.ok(branch.fuel < split.fuel && split.fuel < log.fuel);
+    const chunk = light('split', 'tender');
+    assert.ok(split.mass < chunk.mass && chunk.mass < log.mass && split.i < chunk.i);
+  }
 });
 
 test('a close addition shields the fire at first, then catches from it and contributes gas', () => {

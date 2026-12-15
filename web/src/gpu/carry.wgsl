@@ -70,7 +70,8 @@ fn memory(n: u32, visit: Visit, p: vec3f, end: bool, low: bool) -> Point {
   let l = log_at(n);
   let f = timber(l);
   let q = (p - l.a) * f.basis;
-  let turn = f32(angles) * fract(atan2(q.z, q.y) / TAU + 1.0);
+  let yz = q.yz - bend(f, q.x);
+  let turn = f32(angles) * fract(atan2(yz.y, yz.x) / TAU + 1.0);
   let j = u32(turn) % angles;
   let k = (j + 1u) % angles;
   let t = fract(turn);
@@ -85,7 +86,9 @@ fn memory(n: u32, visit: Visit, p: vec3f, end: bool, low: bool) -> Point {
       let base = n * sites() + select(r, 2u * cap + body - r, second) * angles;
       let a = (fitted[base + j].xyz - l.a) * f.basis;
       let b = (fitted[base + k].xyz - l.a) * f.basis;
-      u = min(f32(cap), f32(r) * length(q.yz) / mix(length(a.yz), length(b.yz), t));
+      let ra = length(a.yz - bend(f, a.x));
+      let rb = length(b.yz - bend(f, b.x));
+      u = min(f32(cap), f32(r) * length(yz) / mix(ra, rb, t));
     }
     ring = select(u, f32(2u * cap + body) - u, second);
   }

@@ -1,6 +1,6 @@
 import { BED_TOP, FLOOR, SLANT } from './camera';
 import type { Log, Scene } from './scene';
-import { endRing, kilograms, type Piece, rim, type Touch, touch } from './solid';
+import { crook, endRing, kilograms, type Piece, rim, type Touch, touch } from './solid';
 
 export const STRIKE_SPEED = 1.4;
 const G = 9.81;
@@ -253,9 +253,16 @@ function ground(scene: Scene, contacts: Contact[], a: Body, dt: number, margin: 
       let r = a.radii[j] + (i / 3 - j) * (a.radii[j + 1] - a.radii[j]);
       let s = a.start + i * a.length / 9;
       if (i === 0 || i === 9) ({ r, s } = endRing(a, i / 3, r, foot));
-      const h = a.cos * s - a.sin * r * foot.up, w = r * foot.side;
+      let h = a.cos * s - a.sin * r * foot.up, w = r * foot.side;
+      let y = a.cy + a.sin * s + a.cos * r * foot.up;
+      if (a.bow) {
+        const bend = crook((s - a.start) / a.length, a.bow.k);
+        const up = bend * (a.s * a.bow.x + a.c * a.bow.y);
+        h -= a.sin * up;
+        y += a.cos * up;
+        w += bend * (a.c * a.bow.x - a.s * a.bow.y);
+      }
       const x = a.cx + a.dx * h - a.dz * w, z = a.cz + a.dz * h + a.dx * w;
-      const y = a.cy + a.sin * s + a.cos * r * foot.up;
       if (y > BED_TOP + margin) continue;
       const gap = y - Math.max(FLOOR, scene.bedBase(x, z) - 0.36 * r);
       const k = l < feet.length ? 2 * Math.round(i / 3) + (w < 0 ? 1 : 0) : 8 + l - feet.length;
