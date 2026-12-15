@@ -143,6 +143,10 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
 }
 @media (prefers-reduced-motion: reduce) { #panel, #add, #gear { transition: none; } }
 @media (forced-colors: active) {
+  #panel form, #panel form > section { background: Canvas; }
+  #panel svg { stroke: CanvasText; }
+  #shortcuts { mask: none; }
+  [role=tab][aria-selected=true]::after { display: none; }
   .choices label:has(:checked), [role=tab][aria-selected=true] { outline: 2px solid Highlight; outline-offset: -2px; }
   .row input { appearance: auto; width: 20px; height: 20px; }
   .row input::before { display: none; }
