@@ -114,6 +114,14 @@ fn timber(l: Log) -> Timber {
   return Timber(mat3x3f(axis, across, cross(across, axis)), length(ab), seed, split);
 }
 
+// Round the join in max(a, b) within the relief of the bark.
+// The correction peaks at two percent of the radius where a == b.
+fn edge_wear(delta: f32) -> f32 {
+  const width = 0.08;
+  let h = max(width - abs(delta), 0.0);
+  return (0.25 / width) * h * h;
+}
+
 // Signed distances to the bark, split planes and end, in meters. The same chipped
 // section sets the visible outline, contact and the layer of fuel around the wood.
 fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
@@ -124,7 +132,11 @@ fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
   let chips = coal_noise(f.seed + 1u, flank / vec2f(0.009, 0.004));
   let rough = 0.063 * ridge + 0.031 * chips;
   let bark = length(c) - 0.995 + rough;
-  let plane = max(c.x - f.split, dot(c, vec2f(-0.32, 0.95)) - (0.45 + 0.4 * f.split)) + 0.6 * rough;
+  let side = c.x - f.split;
+  let top = dot(c, vec2f(-0.32, 0.95)) - (0.45 + 0.4 * f.split);
+  let plane = max(side, top) + edge_wear(side - top) + 0.6 * rough;
+  // Keep the bark-to-split material boundary where the two faces meet.
+  let wear = edge_wear(bark - plane);
 
   let along = min(q.x, f.len - q.x);
   var cut = -along;
@@ -140,9 +152,10 @@ fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
     } else {
       relief = 0.07 * coal_noise(f.seed + select(3u, 4u, b), 8.0 * c);
     }
-    cut += min(r, 0.35 * f.len) * (0.16 + 0.55 * max(radial - 0.78, 0.0) + relief);
+    let lip = radial - 0.78;
+    cut += min(r, 0.35 * f.len) * (0.16 + 0.55 * (max(lip, 0.0) + edge_wear(lip)) + relief);
   }
-  return vec3f(r * bark, r * plane, cut);
+  return vec3f(r * (bark + wear), r * (plane + wear), cut);
 }
 
 fn outside(l: Log, f: Timber, q: vec3f) -> f32 {
@@ -518,7 +531,7 @@ fn grain(seed: u32, uv: vec2f, cell: vec2f) -> vec3f {
 }
 
 // Average the normal across 1.2 mm. The nearer crack can swap at a junction.
-fn char_relief(seed: u32, uv: vec2f, slope: ptr<function, vec2f>) -> vec3f {
+fn char_relief(seed: u32, uv: vec2f, slope: ptr<function, vec2f>) -> vec4f {
   let fibre = grain(seed + 6u, uv, vec2f(0.012, 0.002));
   let rift = grain(seed + 7u, uv, vec2f(0.042, 0.009)) + 0.14 * fibre;
   let check = grain(seed + 8u, uv, vec2f(0.018, 0.032)) + 0.1 * fibre;
@@ -527,7 +540,9 @@ fn char_relief(seed: u32, uv: vec2f, slope: ptr<function, vec2f>) -> vec3f {
   let h = smoothstep(vec4f(0.0), vec4f(0.32), min(abs(r), 1.8 * abs(c)));
   *slope = (h.xy - h.zw + 0.46 * fibre.yz) * (0.0008 / 0.0012);
   let edge = min(abs(rift.x), 1.8 * abs(check.x));
-  return vec3f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre.x, edge, fibre.x);
+  // Fresh bark follows the long rifts. Cross-grain checks darken as it chars.
+  let bark = smoothstep(0.0, 0.32, abs(rift.x)) + 0.23 * fibre.x;
+  return vec4f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre.x, edge, fibre.x, bark);
 }
 
 fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function, vec4f>) -> Surface {
@@ -567,8 +582,8 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let grain = q.yz - 0.68 * (vec2f(fhash(seed, 1, 0), fhash(seed, 2, 0)) - 0.5) * r;
     let dir = grain / max(length(grain), 1e-6);
     let wobble = coal_noise(seed + 3u, grain / 0.012);
-    let ring = length(grain) / mix(0.0031, 0.0049, fhash(seed, 3, 0)) + 0.38 * wobble + 0.085 * dust;
-    let late = smoothstep(0.22, 0.49, abs(fract(ring) - 0.5));
+    let ring = length(grain) / mix(0.0032, 0.0048, fhash(seed, 3, 0)) + 0.17 * wobble + 0.028 * dust;
+    let late = smoothstep(0.25, 0.48, abs(fract(ring) - 0.5));
     let out = length(grain) / r;
     for (var k = 0; k < 6; k++) {
       let turn = TAU * fhash(seed, k, 1);
@@ -578,15 +593,15 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
       let open = smoothstep(start, start + 0.22, dot(grain, way) / r);
       depth = max(depth, open * (1.0 - smoothstep(0.0, 0.0009 + 0.0021 * out, abs(side))));
     }
-    normal = normalize(normal + f.basis * vec3f(0.0, dir * (0.19 * late + 0.27 * dust)));
+    normal = normalize(normal + f.basis * vec3f(0.0, dir * (0.09 * late + 0.15 * dust)));
     weathering = wobble;
     let sap = smoothstep(0.52, 0.84, out + 0.14 * wobble);
     let bark = smoothstep(0.84, 0.98, length(q.yz) / r + 0.04 * dust);
     // The bark stops where the cleave crosses the growth rings.
     let shell = bark * smoothstep(-0.003, 0.005, d.x - d.y);
     let early = (1.0 - late) * smoothstep(-0.52, 0.18, wobble);
-    tone = 0.68 + 0.25 * wobble + (1.0 - shell) * early * (0.68 + sap);
-    raw = (0.47 + 0.16 * sap - 0.24 * late + 0.12 * dust + 0.09 * wobble) * (1.0 - 0.72 * bark) * (1.0 - 0.85 * depth);
+    tone = 0.68 + 0.25 * wobble + (1.0 - shell) * early * (0.40 + 0.65 * sap);
+    raw = (0.508 + 0.14 * sap - 0.23 * late + 0.073 * dust + 0.068 * wobble) * (1.0 - 0.72 * shell) * (1.0 - 0.85 * depth);
   } else {
     let warp = coal_fbm(seed + 4u, uv / vec2f(0.052, 0.021), 3);
     let curl = coal_fbm(seed + 9u, uv / vec2f(0.018, 0.008), 2);
@@ -610,7 +625,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     depth = max(crack * smoothstep(-0.52, 0.38, warp), broken * (1.0 - ridge) * open * 0.78);
     tone = (0.41 + 0.67 * h.x) * (1.0 + 0.33 * h.z) * mix(1.0, (0.52 + 0.56 * ridge) * (0.55 + 0.94 * c.id), broken);
     let fibres = coal_noise(seed + 13u, vec2f(along, uv.y + 0.0024 * warp + 0.0004 * curl) / vec2f(0.055, 0.0016));
-    let bark = (0.205 + 0.1 * curl + 0.084 * fibres + 0.079 * dust) * (0.36 + 0.67 * h.x);
+    let bark = (0.205 + 0.1 * curl + 0.084 * fibres + 0.079 * dust) * (0.36 + 0.67 * h.w);
     let split = (0.49 + 0.21 * fibres + 0.22 * warp + 0.09 * dust) * (0.82 + 0.18 * h.x);
     let peel = d.y - d.x + 0.013 * warp + 0.006 * curl + 0.002 * fibres;
     let cut = smoothstep(-0.008, 0.009, peel);
