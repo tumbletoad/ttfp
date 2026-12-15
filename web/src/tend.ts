@@ -5,7 +5,7 @@ import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from '.
 
 type Point = { x: number; y: number };
 type Sample = Point & { t: number; held?: boolean };
-type Tilt = { start: number; at: number; goal: number; sense: number };
+type Tilt = { start: number; at: number; goal: number; sense: number; pivot: PointerEvent };
 type Trim = { tilt?: Tilt; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
 
 const NOTCH = Math.PI / 40;
@@ -20,12 +20,16 @@ function swing(tilt?: Tilt) {
   return tilt.sense * Math.sign(d) * (heading - Math.max(0, heading - Math.PI / 2) / 16);
 }
 
-// Both sides of vertical give the same rise. Follow the side nearest the hand.
-function pitch(log: Log, at = 0) {
-  const rise = Math.atan2(log.b[1] - log.a[1], Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]));
-  const lap = (a: number) => a + 2 * Math.PI * Math.round((at - a) / (2 * Math.PI));
-  const up = lap(rise), over = lap(Math.PI - rise);
-  return Math.abs(over - at) < Math.abs(up - at) ? over : up;
+// At a pole the body flips its heading and roll together. A support can
+// hold it on the near side even when the hand has already crossed.
+function inverted(log: Log, start: Log) {
+  return Math.cos((log.roll ?? 0) - (start.roll ?? 0)) < 0;
+}
+
+function pitch(log: Log, start: Log, at = 0) {
+  const span = Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]);
+  const angle = Math.atan2(log.b[1] - log.a[1], inverted(log, start) ? -span : span);
+  return angle + 2 * Math.PI * Math.round((at - angle) / (2 * Math.PI));
 }
 
 const MOUSE_DRAG = 4;
@@ -207,7 +211,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         // Keep a burst just ahead of the physical angle so even a whole lap
         // in one event takes the intended path. A support stops queued travel.
         if (tilt && tilt.at !== tilt.goal) {
-          const at = current ? pitch(current, tilt.at) : tilt.at;
+          const at = current ? pitch(current, hit.log, tilt.at) : tilt.at;
           tilt.at = Math.max(at - 0.2, Math.min(at + 0.2, tilt.goal));
           if (fire().scene.touching(hit.log.grain)) tilt.goal = tilt.at;
         }
@@ -217,9 +221,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const scene = fire().scene;
       const log = scene.logs.find(l => l.grain === hit.log.grain)!;
       const visible = inFrame(log, scene.halfWidth);
-      // An end grip can swing most of the wood out of sight while the hand stays inside.
+      // An end can swing out while the grip stays inside. Let the hand bring it back.
       const { clientX, clientY } = hand.last;
-      const turning = tilt && clientX >= 0 && clientX < canvas.clientWidth && clientY >= 0 && clientY < canvas.clientHeight;
+      const inside = clientX >= 0 && clientX < canvas.clientWidth && clientY >= 0 && clientY < canvas.clientHeight;
+      const turning = tilt && !up && inside && (!moved(tilt.pivot, hand.last) || visible >= hand.visible - 1e-9);
       if (!turning && !add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
         fire().depart(scene.place(log)!, log.grain);
         return end();
@@ -251,7 +256,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const at = hand.trail[last];
       const v = fling(hand.trail, last);
       const now = e.timeStamp / 1000;
-      // A long wheel burst can still be turning as the stationary hand lets go.
+      // Brake at a stationary release. The wood can still be catching up to the last angle.
       const slide = moving(hand.trail, now);
       const by = hand.trim && (now - hand.trim.wheel < STILL || tilt && !slide) ?
         { slide, depth: !!hand.trim.depth } : 'hand';
@@ -302,16 +307,27 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, trim.wheel);
     if (turn || (pressed && trim.tilt)) {
-      const angle = pitch(log, trim.tilt?.at);
-      const tilt = trim.tilt ??= { start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1 };
+      const angle = pitch(log, hand.hit.log, trim.tilt?.at);
+      const tilt = trim.tilt ??= {
+        start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1, pivot: hand.last,
+      };
+      if (turn) tilt.pivot = hand.last;
+      const ticks = -turn * tilt.sense;
       if (pressed) {
         tilt.at = angle;
-        tilt.goal = wheel(tilt.at, NOTCH, -turn * tilt.sense, tilt.goal);
-      } else tilt.goal = wheel(tilt.goal, NOTCH, -turn * tilt.sense);
+        tilt.goal = wheel(angle, NOTCH, ticks, tilt.goal);
+      } else {
+        // Reversing the wheel cancels the rest of a burst.
+        if (ticks * (tilt.goal - tilt.at) < 0) {
+          const current = scene.logs.find(l => l.grain === grain);
+          tilt.goal = current ? pitch(current, hand.hit.log, tilt.at) : tilt.at;
+        }
+        tilt.goal = wheel(tilt.goal, NOTCH, ticks);
+      }
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (depth || (pressed && trim.depth)) {
-      const heading = yaw(log) - yaw(hand.hit.log), over = trim.tilt && Math.cos(trim.tilt.at) < 0 ? Math.PI : 0;
+      const heading = yaw(log) - yaw(hand.hit.log), over = trim.tilt && inverted(log, hand.hit.log) ? Math.PI : 0;
       trim.depth = {
         at: wheel((log.a[2] + log.b[2]) / 2, 0.012, depth, trim.depth?.at),
         back: Math.min(-0.18, log.a[2], log.b[2]),

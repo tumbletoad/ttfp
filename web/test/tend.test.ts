@@ -602,6 +602,76 @@ test('an end can swing above the picture while held, and dragging the grip out s
   assert.deepEqual(h.fire.departed, [hit.log.grain]);
 });
 
+test('a wheel adjustment still lets a drag carry the log out inside a full window', () => {
+  const h = hearth(), grain = h.fire.scene.pick(-0.18, 0.235)!.log.grain;
+  h.press(-0.18, 0.235, 0, 1);
+  h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  h.scroll(-100);
+  for (let i = 0; i < 10; i++) h.step();
+  h.send(h.window, 'pointermove', h.fire.scene.halfWidth - 0.002, 0.6, { buttons: 1 });
+  for (let i = 0; i < 50; i++) h.step();
+  assert.deepEqual(h.fire.departed, [grain]);
+  assert.equal(h.hands.busy, false);
+});
+
+test('a swing past the edge lets the hand bring the wood back or let it go there', () => {
+  for (const back of [false, true]) {
+    const h = hearth(), grain = h.fire.scene.pick(-0.18, 0.235)!.log.grain;
+    h.press(-0.18, 0.235, 0, 1);
+    h.send(h.window, 'pointermove', 0, 0.84, { buttons: 1 });
+    for (let i = 0; i < 50; i++) h.step();
+    h.scroll(-2000);
+    for (let i = 0; i < 45; i++) h.step();
+    assert.ok(h.hands.busy);
+    if (back) {
+      h.send(h.window, 'pointermove', 0, 0.48, { buttons: 1 });
+      for (let i = 0; i < 45; i++) h.step();
+      assert.ok(h.hands.busy);
+    }
+    h.send(h.window, 'pointerup', 0, back ? 0.48 : 0.84, { buttons: 0 });
+    h.step();
+    assert.deepEqual(h.fire.departed, back ? [] : [grain]);
+  }
+});
+
+test('one notch back cancels the rest of a fast spin in the air', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  h.scroll(-8000);
+  for (let i = 0; i < 10; i++) h.step();
+  const before = basis(held());
+  h.scroll(100);
+  for (let i = 0; i < 25; i++) {
+    h.step();
+    const now = basis(held());
+    assert.ok(now[0] > 0 && now[1] > 0);
+  }
+  assert.ok(basis(held())[1] < before[1]);
+});
+
+test('a depth notch just short of vertical keeps the same side of the bark up', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', -0.1, 0.4, { buttons: 1 });
+  for (let i = 0; i < 40; i++) h.step();
+  h.scroll(-3000);
+  for (let i = 0; i < 18; i++) h.step();
+  const before = basis(held());
+  assert.ok(before[0] > 0 && before[1] > 0.99);
+  assert.ok(h.fire.scene.touching(held().grain));
+  h.scroll(0, 25);
+  for (let i = 0; i < 40; i++) h.step();
+  assert.ok(basis(held()).every((v, i) => Math.abs(v - before[i]) < 0.3));
+  h.send(h.window, 'pointermove', -0.1, 0.66, { buttons: 1 });
+  for (let i = 0; i < 40; i++) h.step();
+  for (let i = 0; i < 6; i++) { h.scroll(-100); h.step(); }
+  for (let i = 0; i < 30; i++) h.step();
+  assert.ok(basis(held())[0] < -0.2);
+});
+
 test('a wheel burst on Add takes the long way around and the last notch can cross vertical on release', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
