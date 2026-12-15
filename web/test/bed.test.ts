@@ -4,7 +4,7 @@ import { EmberBed } from '../src/bed';
 import { DT } from '../src/grid';
 import { gasPerMeter, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { Scene } from '../src/scene';
+import { grip, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 function cleared() {
@@ -74,6 +74,27 @@ test('a water hit and a hot spot stay local and survive crop and widening', () =
   assert.deepEqual(wider.subarray(150, 451), bank);
   bed.disturb(0.4, 0.08, 2, 0.12);
   assert.equal(bed.at(0.4, 0.08), 1);
+});
+
+test('a burning log reheats the coals up close but lets them cool when held high', () => {
+  function change(y: number) {
+    const { bed, wood, scene } = cleared();
+    wood.autoFeed = false;
+    bed.disturb(0, 0, -0.2);
+    const start = bed.at(0, 0);
+    const pile = scene.place(grip(scene.fresh()!, 0.5, [0, y, 0]))!;
+    wood.layout(pile);
+    wood.spray('torch', pile.pick(0, y)!);
+    let gas = 0;
+    for (let i = 0; i < 1 / DT; i++) {
+      gas += DT * wood.step(10 + i * DT, pile.bedHalf, 0.001 * gasPerMeter(0.6), 0);
+      bed.step(pile, wood);
+    }
+    assert.ok(gas > 0);
+    return bed.at(0, 0) - start;
+  }
+  assert.ok(change(0.23) > 0);
+  assert.ok(change(0.5) < 0);
 });
 
 function relight(x?: number) {
