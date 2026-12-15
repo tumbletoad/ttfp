@@ -212,6 +212,17 @@ test('wood slipping into a cleared view cannot call the tender back', () => {
   assert.equal(tended(wood, added, 240).logs.length, 1);
 });
 
+test('wood that slides in after a small widening cannot restart deliveries', () => {
+  const { scene } = hearth(1);
+  let empty = scene.fit(1440, 900).fit(390, 900);
+  for (const l of empty.logs) if (inFrame(l, empty.halfWidth)) empty = empty.remove(l.grain, 'hand');
+  empty = empty.fit(410, 900);
+  assert.ok(empty.clearedCrop);
+  for (let i = 0; i < 180; i++) empty.advance(DT);
+  assert.ok(empty.logs.some(l => inFrame(l, empty.halfWidth)));
+  assert.ok(empty.fit(410, 900).clearedCrop);
+});
+
 test('a quality step keeps a cleared crop that only a real widening can reveal', () => {
   // Two governor levels of a 393 by 852 phone at 2.625 device pixels. A log ends at the edge.
   const coarse = hearth().scene.fit(619, 1342), fresh = coarse.fresh()!;

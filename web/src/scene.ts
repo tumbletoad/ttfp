@@ -274,8 +274,10 @@ export class Scene {
     // A quality step can round the canvas a few pixels wider. Measure from the
     // cleared view so that a series of small window changes still adds up.
     this.emptied = previous?.emptied;
-    if (this.emptied && this.halfWidth > this.emptied.halfWidth + 3 * Math.max(this.pitch, this.emptied.pitch) &&
-        this.woodInView()) this.emptied = undefined;
+    if (this.emptied && this.halfWidth > this.emptied.halfWidth + 3 * Math.max(this.pitch, this.emptied.pitch)) {
+      // If widening revealed nothing, a log drifting in later is still part of the cleared view.
+      this.emptied = this.woodInView() ? undefined : { halfWidth: this.halfWidth, pitch: this.pitch };
+    }
     this.cleared = previous?.cleared ?? false;
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
     if (!previous || (!this.emptied && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
