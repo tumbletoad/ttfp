@@ -499,7 +499,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (!turning && !add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
         if (fresh && !hand.fromAdd) return cancel();
         fire().depart(scene.place(log)!, log.grain);
-        return end();
+        return release(hand);
       }
       hand.visible = visible;
       if (!between && hand.trim?.pending) {
@@ -540,7 +540,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!next) return cancel();
     // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.
     fire().tend(next, false, fresh ? undefined : grain);
-    const { shortcut: queued, next: press } = hand;
+    release(hand);
+  }
+
+  function release({ shortcut: queued, next: press }: Hand) {
     end();
     queued?.();
     if (press && 'down' in press) {

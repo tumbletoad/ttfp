@@ -1313,15 +1313,20 @@ test('a wheel adjustment still lets a drag carry the log out inside a full windo
   assert.equal(h.hands.busy, false);
 });
 
+function swingPastEdge() {
+  const h = hearth(), grain = h.fire.scene.pick(-0.18, 0.235)!.log.grain;
+  h.press(-0.18, 0.235, 0, 1);
+  h.send(h.window, 'pointermove', 0, 0.84, { buttons: 1 });
+  for (let i = 0; i < 50; i++) h.step();
+  h.scroll(-2000);
+  for (let i = 0; i < 45; i++) h.step();
+  assert.ok(h.hands.busy);
+  return { h, grain };
+}
+
 test('a swing past the edge lets the hand bring the wood back or let it go there', () => {
   for (const back of [false, true]) {
-    const h = hearth(), grain = h.fire.scene.pick(-0.18, 0.235)!.log.grain;
-    h.press(-0.18, 0.235, 0, 1);
-    h.send(h.window, 'pointermove', 0, 0.84, { buttons: 1 });
-    for (let i = 0; i < 50; i++) h.step();
-    h.scroll(-2000);
-    for (let i = 0; i < 45; i++) h.step();
-    assert.ok(h.hands.busy);
+    const { h, grain } = swingPastEdge();
     if (back) {
       // A small pull inward leaves the far end outside while the grip settles.
       h.send(h.window, 'pointermove', 0, 0.835, { buttons: 1 });
@@ -1335,6 +1340,21 @@ test('a swing past the edge lets the hand bring the wood back or let it go there
     h.step();
     assert.deepEqual(h.fire.departed, back ? [] : [grain]);
   }
+});
+
+test('letting go beyond the edge keeps the next press while the last notch settles', () => {
+  const { h, grain } = swingPastEdge();
+  h.send(h.window, 'pointermove', 0.012, 0.84, { buttons: 1 }, 1);
+  h.scroll(-25);
+  h.send(h.window, 'pointerup', 0.012, 0.84, { buttons: 0 }, 1);
+  h.hands.shortcut(() => h.hands.select('water', true));
+  h.press(0.59, 0.27, 0, 1);
+  h.step();
+  h.step();
+  assert.deepEqual(h.fire.departed, [grain]);
+  assert.equal(h.fire.strokes[0]?.[0], 'water');
+  h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
+  assert.ok(!h.hands.busy && !h.canvas.captured.size);
 });
 
 test('opposite wheel notches in the same frame add up before the log starts to turn', () => {
