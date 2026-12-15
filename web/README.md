@@ -34,7 +34,7 @@ Press **A** or click **Add wood** to lay a log. You can also tap the button or f
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
-While you hold a log with the mouse, scroll to turn it around the spot you picked. Keep scrolling to turn it end over end. Each lap swings the ends a little in depth. Scroll back to retrace the turn or stop a fast spin.
+While you hold a log with the mouse, scroll up or down to turn it end over end around the spot you picked. Keep scrolling past the first half turn to swing the ends in depth as well. Scroll back to retrace the turn or stop a fast spin.
 
 Use the side wheel to move it in depth, or hold Shift and scroll for finer adjustments. Right or down brings it closer. Left or up pushes it back. Setting the depth also stops sideways drags from turning the log. Other logs can block the move. This also works when dragging a new log from **Add wood**.
 
@@ -44,9 +44,9 @@ Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or 
 
 The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-**Settings** has two groups. Fire offers Calm, Gentle or Brisk airflow and an action to light a fresh fire. Display holds quality, frame rate, interface size, the meter and the thermometer. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons. You can also double-click open air to reach Settings.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
-**Shortcuts**, at the bottom of Settings, lists the keys and the mouse and touch controls. Its back button returns to Settings.
+**Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
 | Key | Action |
 |---|---|

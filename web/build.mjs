@@ -7,7 +7,7 @@
 //   node build.mjs --dev        readable, with GPU timing on by default
 //   node build.mjs --serve      builds, then serves dist/ on http://localhost:8080
 
-import { build } from 'esbuild';
+import { build, transformSync } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -52,7 +52,7 @@ let css = (s) => s;
 if (!readable) {
   css = (s) =>
     s.replace(/<style>([\s\S]*?)<\/style>/, (_, body) =>
-      `<style>${body.replace(/\s+/g, ' ').replace(/ ?([{};:,>]) ?/g, '$1').replace(/;}/g, '}').trim()}</style>`,
+      `<style>${transformSync(body, { loader: 'css', minify: true }).code.trim()}</style>`,
     );
 }
 const js = out.outputFiles[0].text.replace(/<\/script/g, '<\\/script');
