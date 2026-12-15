@@ -411,7 +411,6 @@ export class Wood {
     let total = 0;
     // Reach controls the kindling bed. A hot end can keep burning beyond it.
     const caught = smooth(t / 5);
-    if (!supply) reach = 0;
     for (const s of this.active) {
       const lit = smooth((reach - Math.abs(s.x)) / 0.08);
       const patch = noise(this.patches, (s.x + 0.55 * s.y + wander) / 0.16, t / PATCH_LIFE + s.z / 0.14);
