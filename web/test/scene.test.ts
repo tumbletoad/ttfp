@@ -601,6 +601,25 @@ test('wood leaves the picture by a throw or a fall, but not where it was laid', 
   assert.deepEqual(exits(held.place(held.logs.find(l => l.grain === fresh.grain)!)!), [fresh.grain]);
 });
 
+test('a split end settling on the hearth stays when half of it slips past the edge', () => {
+  let scene = hearth(1, 320, 1200);
+  for (const l of scene.logs) scene = scene.remove(l.grain, 'hand');
+  const log = scene.fresh()!;
+  const level = grip(log, 0.5, [0.05, 0.24, 0], -Math.atan2(log.b[2] - log.a[2], log.b[0] - log.a[0]));
+  const laid = finish(scene.place(level)!);
+  const split = laid.erode(laid.logs[0], 0.45);
+  assert.ok(inFrame(split.logs[1], split.halfWidth) > 0.5);
+  assert.deepEqual(exits(split), []);
+  const end = finish(split).logs[1];
+  const shown = inFrame(end, split.halfWidth);
+  assert.ok(shown > 0.4 && shown < 0.5);
+  // A low throw would otherwise stop with only a sliver still showing.
+  const sliding = split.toss(end, 0.75, 0, 0.5)!;
+  assert.deepEqual(exits(sliding), [end.grain]);
+  const left = inFrame(sliding.logs[1], sliding.halfWidth);
+  assert.ok(left > 0 && left <= 1 / 3);
+});
+
 test('going back to the pile before a gesture keeps wood that left gone and other throws in flight', () => {
   const scene = hearth(17, 1440, 900, 1), a = scene.fresh()!;
   const thrown = scene.toss(a, 3, 0.5, 0.5)!, b = thrown.fresh()!;
