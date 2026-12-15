@@ -120,7 +120,7 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
       // Blue shows at the root of a fresh jet before much soot forms.
       let clean = saturate((s.x - 660.0) / 150.0) * saturate(1.0 - 120.0 * s.z);
       let jet = clean * smoothstep(0.5, 1.5, s.w) * smoothstep(BED_SURFACE, BED_SURFACE + 0.04, q.y * VIEW_HEIGHT);
-      let front = (FRONT_LIGHT + 0.014 * jet) * s.w * thickness * path / FUEL_DEPTH;
+      let front = (FRONT_LIGHT + 0.034 * jet) * s.w * thickness * path / FUEL_DEPTH;
       let light = a * color + front * V.front.rgb;
       let part = (1.0 - rad.a) * vec4f(light, a);
       moment += z * dot(part.rgb, LUMA);
