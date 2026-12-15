@@ -100,7 +100,7 @@ test('regripping during drying or burning cannot change ignition or give extra g
         const held = pile.hold(log, 0.5);
         wood.layout(held, true, t);
         const back = held.place(log)!;
-        wood.release(back);
+        wood.release(back, t);
         wood.layout(back, false, t);
       }
       gas += wood.step(t, 0.6, reference, 0) * DT;
@@ -218,9 +218,9 @@ test('a hot Add preview keeps its heat only if placed, even on an immediate retr
     const hot = wood.data[start], dose = wood.data[start + 3];
     assert.ok(dose > 0);
     assert.ok(hot > 600);
-    if (cancel) wood.release(empty);
+    if (cancel) wood.release(empty, 20);
     const placed = empty.place(log)!;
-    wood.release(placed);
+    wood.release(placed, 20);
     wood.layout(placed);
     const placedAt = 4 + 12 * wood.slot(log.grain);
     assert.equal(wood.data[placedAt], cancel ? 300 : hot);
@@ -238,7 +238,7 @@ test('an Add piece that leaves before it is held costs the tender no feed', () =
     if (leaves) {
       // Fire.depart releases the hand, then lays out the scene that still carries the piece.
       const away = scene.hold(scene.fresh()!, 0.5);
-      wood.release(away);
+      wood.release(away, 0);
       wood.layout(away);
     }
     wood.layout(scene, false, 1);
@@ -259,7 +259,7 @@ test('cancelling Add during a natural vacancy still lets the tender refill it', 
   const empty = wood.tend(scene, 6);
   wood.layout(empty);
   wood.layout(empty.hold(empty.fresh()!, 0.5), true);
-  wood.release(empty);
+  wood.release(empty, 6);
   wood.layout(empty);
   assert.equal(tended(wood, empty, 8).logs.length, 1);
 });

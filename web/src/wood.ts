@@ -272,7 +272,7 @@ export class Wood {
   }
 
   /** A cancelled addition can reuse the same grain before another step runs. */
-  release(scene: Scene, seconds = 0): void {
+  release(scene: Scene, seconds: number): void {
     const log = this.preview;
     if (!log) return;
     if (scene.logs.some(l => l.grain === log.grain)) this.added(log, seconds);
