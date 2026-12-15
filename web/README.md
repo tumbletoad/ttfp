@@ -30,7 +30,7 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 Move the pointer or tap the hearth to show **Add wood** and **Settings**. Tab reaches both buttons. Sweep the mouse through a flame to bend it briefly.
 
-Click or tap **Add wood** to lay a log, or press Enter with the button focused. Drag from the button to place the log yourself.
+Press **A** or click **Add wood** to lay a log. You can also tap the button or focus it and press Enter. Drag from the button to place the log yourself.
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add wood** becomes **Remove**. Drop it there to take it out. With a mouse, middle-click a log to take it out at once. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
@@ -51,6 +51,7 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 | ? | Show the shortcuts |
 | H | Open Settings |
 | Escape | Close Settings or cancel a drag |
+| A | Add a log |
 | R | Light a fresh fire |
 | M | Toggle the meter |
 | T | Toggle the thermometer |
