@@ -712,6 +712,31 @@ test('a hard strike splits brittle wood once and carries its fuel and heat throu
   assert.ok(hit(0.05, 3)! < 0.4);
 });
 
+test('a balanced span tips toward the end with more wood left as it burns', () => {
+  for (const side of [-1, 1]) {
+    const { wood, scene } = hearth();
+    let s = scene.remove(scene.logs[0].grain).fit(1440, 900);
+    const settle = () => {
+      for (let i = 0; i < 360; i++) if (!s.advance(DT)) return;
+      assert.fail('wood did not settle');
+    };
+    s = s.place({ ...s.fresh()!, a: [0, 0.215, -0.115], b: [0, 0.215, 0.115],
+      ra: 0.036, rb: 0.036, kind: 0, girth: [1, 1, 1, 1] })!;
+    settle();
+    s = s.place({ ...s.fresh()!, a: [-0.16, 0.302, 0], b: [0.16, 0.302, 0],
+      ra: 0.04, rb: 0.04, kind: 0, girth: [1, 1, 1, 1] })!;
+    settle();
+    const span = s.logs[1];
+    assert.ok(Math.abs(span.a[1] - span.b[1]) < 0.01);
+    wood.layout(s);
+    wood.material(span.grain).parts.forEach((p, i) => { p.left = p.capacity * (0.45 + side * (i - 1) * 0.075); });
+    s = wood.tend(s, 1);
+    settle();
+    const { a, b } = s.logs[1];
+    assert.ok(side * (a[1] - b[1]) > 0.08);
+  }
+});
+
 test('cutting unevenly burned wood twice preserves its remaining mass', () => {
   const rng = new Rng(seedOf(53));
   const wood = new Wood(new Life(rng).patches);

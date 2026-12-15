@@ -44,15 +44,17 @@ export function shape(log: Log, key: number) {
   const y = log.b[1] - log.a[1], length = y ? Math.hypot(span, y) : span;
   const sin = y / length, cos = span / length;
   const radii = log.girth.map((g, i) => g * (log.ra + (log.rb - log.ra) * i / 3));
-  let mass = 0, moment = 0;
+  let size = 0, mass = 0, moment = 0;
   for (let i = 0; i < 3; i++) {
     const a = radii[i], b = radii[i + 1], volume = a * a + a * b + b * b;
-    mass += volume;
-    moment += i * volume + (a * a + 2 * a * b + 3 * b * b) / 4;
+    const density = log.thirds ? log.thirds[i] / volume : 1;
+    size += volume;
+    mass += density * volume;
+    moment += density * (i * volume + (a * a + 2 * a * b + 3 * b * b) / 4);
   }
   const start = -length * moment / (3 * mass), end = start + length;
   const cx = log.a[0] - start * dx * cos, cz = log.a[2] - start * dz * cos;
-  const volume = length * mass * sectionArea(cut) / 9;
+  const volume = length * size * sectionArea(cut) / 9;
   const holds: Hold[] = [];
   const caps = [cut, (0.45 + 0.4 * cut) / Math.hypot(0.32, 0.95), 0.89]
     .filter(h => h > 0.78 && h < BARK).map(h => section(cut, h));
