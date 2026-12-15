@@ -312,6 +312,14 @@ fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   return vec4f(hearth(pos, unpack(a, b, c, grid_at(pos), state, R.decay)), 1.0);
 }
 
+fn flame_core(fl: vec4f) -> vec4f {
+  // Soot at 1400 K emits about 0.15 green per unit opacity. Only the
+  // excess pushes hot folds toward white, leaving thick cool gas orange.
+  let hot = smoothstep(0.05, 0.27, fl.g - 0.15 * fl.a);
+  let core = smoothstep(0.08, 0.40, fl.g) + 0.4 * hot;
+  return vec4f(fl.rgb + core * vec3f(0.0, 0.16, 0.08), fl.a);
+}
+
 // The hearth at this pixel, lit by the fire, behind the flames.
 fn hearth(pos: vec4f, s: Surf) -> vec3f {
   let px = vec2i(pos.xy);
@@ -324,17 +332,23 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
   let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * max(room.r, 0.0) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;
   if (s.stop > 0.0) {
-    fl = flame_deep(g, s.stop);
-    if (s.open > 0.0) { fl = mix(fl, textureSampleLevel(flame, lin, uv, 0.0), s.open); }
+    fl = flame_core(flame_deep(g, s.stop));
+    if (s.open > 0.0) {
+      // Tone compression makes a sliver of bright fire fill the pixel.
+      // Limit each channel separately and keep the optical coverage.
+      let behind = flame_core(textureSampleLevel(flame, lin, uv, 0.0));
+      let excess = saturate(behind.rgb - fl.rgb - vec3f(0.08));
+      let scale = vec3f(0.25) + fl.rgb;
+      let weight = s.open * (scale / (scale + (1.0 - s.open) * excess));
+      fl = mix(fl, behind, vec4f(weight, s.open));
+    }
   }
   else if (textureDimensions(air).x > V.nx) {
     // Texel zero sits at the first cell centre, a quarter cell past normal.
-    fl = textureSampleLevel(air, lin, (g - 0.25) / vec2f(f32(V.nx), f32(V.ny)), 0.0);
-  } else { fl = flame_at(g); }
+    fl = flame_core(textureSampleLevel(air, lin, (g - 0.25) / vec2f(f32(V.nx), f32(V.ny)), 0.0));
+  } else { fl = flame_core(flame_at(g)); }
   var cover = clamp(fl.a, 0.0, 1.0);
-  // In the hottest folds the short wavelengths catch up with the red.
-  let core = smoothstep(0.08, 0.40, fl.g);
-  var rgb = fl.rgb + core * vec3f(0.0, 0.16, 0.08) + HAZE * V.tint.rgb * fl.a * i_far;
+  var rgb = fl.rgb + HAZE * V.tint.rgb * fl.a * i_far;
 
   let n = s.normal;
   let front = s.front * max(0.0, n.z);
