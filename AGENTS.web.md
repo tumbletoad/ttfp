@@ -3,6 +3,10 @@
 The web fireplace uses TypeScript and WebGPU. Keep the build self-contained.
 `dist/index.html` must open offline without runtime dependencies.
 
+Use [VISION.md](VISION.md) to judge the fire's appearance and motion. Only the
+owner edits it. Update [the status of step 5a](docs/planning/STATUS.md) in the
+pull request that completes the web version.
+
 Work in `web/`, alongside `package.json`. See [the web README](web/README.md)
 for controls, simulation settings and capture tools. If `local/AGENTS.md` exists
 at the repository root, read it for checkout-specific instructions.
