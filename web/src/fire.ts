@@ -142,6 +142,11 @@ export class Fire {
     return fits;
   }
 
+  get tending(): Tending {
+    const { autoFeed, target, autoKind, clearSpent } = this.wood;
+    return { autoFeed, target, autoKind, clearSpent };
+  }
+
   set tending(options: Tending) {
     Object.assign(this.wood, options);
   }

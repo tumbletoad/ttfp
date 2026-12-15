@@ -102,7 +102,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. The seed, all five fire parameters, the quality and the window size together fix how a fire starts. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. Stirring the flames or moving wood changes the fire, and a `record` does not note it. After a lost device the page holds later visits at a lower level until one burns for a minute. A `record` then says so among its errors.
+`grid` or `scale` turns off the automatic quality steps. Match the seed, the four fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices. It omits gestures and changes to airflow during the run. After a lost device the page holds later visits at a lower level until one burns for a minute. A `record` then says so among its errors.
 
 ## Grids and captures
 
@@ -116,7 +116,7 @@ URL parameters, all optional:
 
 `slices` counts layers through the depth. The solver advances once per 1/60 second, so the record's `fire.substeps` is 1. `ttfp.size.gas` also gives the dimensions of `volume`. Changing grids carries the gas, flow and wood heat to the new cells at the same physical positions.
 
-For a frame after 12 seconds of fire, open the file with `?seed=17&still=1`, wait for `window.ttfp?.ready`, then call `await ttfp.run(12)` and `await ttfp.capture()`. The capture returns the canvas width, height and RGBA bytes. Pass a fraction from 0 to 1 to `capture` to see the blend from the preceding step to the latest one. `readFront()`, `lightRows()` and `flameTop()` measure the projection.
+For a frame after 12 seconds of fire, open the file with `?seed=17&still=1`, wait for `window.ttfp?.ready`, then call `await ttfp.run(12)` and `await ttfp.capture()`. The capture returns the canvas width, height, RGBA bytes and the tending settings for that frame. Pass a fraction from 0 to 1 to `capture` to see the blend from the preceding step to the latest one. `readFront()`, `lightRows()` and `flameTop()` measure the projection.
 
 ## Host
 

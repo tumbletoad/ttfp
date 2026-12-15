@@ -101,7 +101,7 @@ try {
   await tab.waitForFunction(() => window.ttfp?.ready || !document.getElementById('message').hidden, null, { timeout: 30000 });
   const failed = await tab.evaluate(() => !document.getElementById('message').hidden && document.getElementById('message').textContent);
   if (failed) throw new Error(`the page failed: ${failed}`);
-  const info = await tab.evaluate(() => ({ adapter: window.ttfp.adapter, size: window.ttfp.size }));
+  const info = await tab.evaluate(() => ({ adapter: window.ttfp.adapter, size: window.ttfp.size, tending: window.ttfp.tending }));
   console.log(JSON.stringify(info));
   if (bench) {
     const r = await tab.evaluate((s) => window.ttfp.bench(s), Number(bench));
