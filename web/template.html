@@ -235,6 +235,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
 }
 canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #tray, #aim) { display: none; }
 #thermo, #aim { pointer-events: none; }
+.carrying #thermo-read { visibility: hidden; }
 #thermo i, #aim {
   position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
