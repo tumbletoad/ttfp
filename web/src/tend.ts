@@ -241,7 +241,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const scale = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 1 / 100;
     // Ignore small cross-axis motion so a straight swipe only locks one angle.
     const x = Math.abs(e.deltaX), y = Math.abs(e.deltaY);
-    const depth = e.shiftKey && y > x ? e.deltaY : x * 8 < y ? 0 : e.deltaX;
+    // Thumb wheels often report much less travel. Keep Shift as the fine adjustment.
+    const depth = e.shiftKey ? (y > x ? e.deltaY : e.deltaX) : x * 8 < y ? 0 : 4 * e.deltaX;
     const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
     const scene = fire().scene, grain = hand.hit.log.grain;
     const pressed = scene.touching(grain);
