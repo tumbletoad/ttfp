@@ -44,7 +44,7 @@ Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or 
 
 The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, adjust the intensity, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. The lowest intensity keeps a small fire going. Lighting a fresh fire picks a new intensity. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 

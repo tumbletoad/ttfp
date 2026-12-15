@@ -317,6 +317,18 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
+  const intensity = panel.querySelector<HTMLInputElement>('#intensity')!;
+  const strength = panel.querySelector('#strength')!;
+  const showIntensity = () => {
+    const value = intensity.value + '%';
+    strength.textContent = value;
+    intensity.style.setProperty('--value', value);
+    intensity.setAttribute('aria-valuetext', value);
+  };
+  intensity.addEventListener('input', () => {
+    params.intensity = intensity.valueAsNumber / 100;
+    showIntensity();
+  });
   const feed = panel.querySelector<HTMLInputElement>('[name=feed]')!;
   feed.checked = true;
   const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on);
@@ -410,6 +422,8 @@ async function start(): Promise<void> {
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
+      intensity.valueAsNumber = Math.round(100 * params.intensity);
+      showIntensity();
       hideControls();
       choice.checked = true;
       qualityChoice.value = quality;

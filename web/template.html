@@ -94,6 +94,22 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 }
 .name { font-weight: 550; margin: 16px 0 7px; }
 .name:first-child { margin-top: 0; }
+.heat { display: flex; justify-content: space-between; }
+#strength { color: var(--gold); font-variant-numeric: tabular-nums; }
+#intensity { display: block; width: 100%; height: 44px; margin: -8px 0 -10px; cursor: pointer; accent-color: var(--gold); }
+@media (forced-colors: none) {
+  #intensity::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(90deg, #e18842, var(--gold) var(--value), #4a3b30 var(--value));
+  }
+  #intensity::-webkit-slider-thumb {
+    appearance: none; width: 18px; height: 18px; margin-top: -6px;
+    border-radius: 50%; background: #ffe2b7; border: 2px solid #d88a48; box-shadow: 0 1px 5px #000b;
+  }
+  @supports selector(input::-webkit-slider-thumb) {
+    #intensity { appearance: none; background: none; }
+  }
+}
 .choices { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #0e0d0b; box-shadow: 0 0 0 1px var(--line); }
 .choices label { position: relative; flex: 1; color: #d6c6b6; font-size: 13px; gap: 3px; }
 #fire .choices label { flex-direction: column; min-height: 70px; }
@@ -221,6 +237,8 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 <button type="button" role="tab" id="keys" aria-controls="shortcuts" aria-selected="false" tabindex="-1" aria-keyshortcuts="?">Shortcuts</button>
 </div>
 <section id="fire" role="tabpanel" aria-labelledby="hearth">
+<label class="heat name" for="intensity">Fire intensity<span id="strength" aria-hidden="true"></span></label>
+<input id="intensity" type="range" min="0" max="100">
 <div class="name" id="air">Airflow</div>
 <div class="choices" role="radiogroup" aria-labelledby="air">
 <label><input type="radio" name="draft" value="0.1"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M9 18c6 0 10-3 15-3 4 0 6 2 10 2M17 11l4-1M27 21l3 .5"/></svg>Calm</label>
