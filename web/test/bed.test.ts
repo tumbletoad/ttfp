@@ -45,6 +45,23 @@ test('switching tending changes the rate, leaving a small hot centre on a cleare
   assert.ok(edge() > 0.98 && bed.at(0, 0) > 0.98);
 });
 
+test('clearing the last piece lets automatic coals cool until the visitor adds wood', () => {
+  const { bed, wood, scene } = cleared();
+  const log = scene.fresh()!;
+  const pile = scene.add(log)!;
+  wood.layout(pile);
+  const empty = pile.remove(log.grain, 'hand');
+  wood.layout(empty);
+  assert.ok(wood.autoFeed);
+  for (let i = 0; i < 300 / DT; i++) bed.step(empty, wood);
+  assert.ok(bed.at(0, 0) > 0.5 && bed.at(0, 0) < 0.6);
+  assert.ok(bed.at(0.5, 0) < 0.01);
+  const fresh = empty.add(empty.fresh()!)!;
+  wood.layout(fresh, false, 300);
+  for (let i = 0; i < 60 / DT; i++) bed.step(fresh, wood);
+  assert.ok(bed.at(0.5, 0) > 0.98);
+});
+
 test('a recovered automatic bed stops uploading and can take another hit', () => {
   const { bed, wood, scene } = cleared();
   bed.disturb(0, 0, -1);

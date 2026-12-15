@@ -145,7 +145,10 @@ test('only exposed coals take water and brush heat, once per tick even across pa
   const y = BED_TOP - 0.08 * SLANT;
   const front = () => fire.bed.at(0, 0.08);
   let scene = fire.scene;
-  for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
+  // Keep the tender active so only the spray changes the heat at the centre.
+  const side = scene.logs.find(l => Math.min(l.a[0], l.b[0]) > 0.2);
+  assert.ok(side);
+  for (const log of scene.logs) if (log !== side) scene = scene.remove(log.grain, 'hand');
   fire.tend(scene);
   fire.spray('water', 0, y);
   assert.equal(fire.advance(0, params, 3), 0);
