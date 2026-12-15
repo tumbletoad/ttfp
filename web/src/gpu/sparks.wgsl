@@ -306,9 +306,7 @@ var<workgroup> batch: u32;
 // the last drops finish their flight. A negative kind marks this tail so a
 // second tap with the same tool starts a fresh arc.
 fn incoming(k: u32, s: u32, kind: f32) {
-  let aim = vec2f(X[k], X[k + 1u]);
   var age = X[k + 4u] + 1.0;
-  var prev = aim;
   if (S.tool == 0u) {
     X[k + 7u] = select(-abs(kind), 0.0, age >= 8.0);
   } else {
@@ -321,13 +319,10 @@ fn incoming(k: u32, s: u32, kind: f32) {
       X[k + 5u] = uniform_in(&r, -1.0, 1.0);
       X[k + 6u] = uniform01(&r);
     }
-    if (start || distance(aim, S.aim) > 0.14) { prev = S.aim; }
     X[k] = S.aim.x;
     X[k + 1u] = S.aim.y;
     X[k + 7u] = f32(S.tool);
   }
-  X[k + 2u] = prev.x;
-  X[k + 3u] = prev.y;
   X[k + 4u] = age;
 }
 
