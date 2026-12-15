@@ -442,7 +442,8 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let fill = facing * i_far + 0.27 * under * below / (0.13 + below);
     // The local coals come into view as a piece lifts. Their projected
     // area shrinks with height, while the wider strip already accounts for it.
-    let lift = max(y + SLANT * z - BED_TOP, 0.0) / BED_SPAN;
+    let height = max(y + SLANT * z - BED_TOP, 0.0);
+    let lift = height / BED_SPAN;
     let d2 = 1.0 + lift * lift;
     let bank = lift / (d2 + 6.0 * b.room.r);
     let local = (0.56 * coal + b.room * bank * (0.30 + 0.46 * under)) / d2;
@@ -452,7 +453,12 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let floor_view = mix(0.052, 1.0, 1.0 / d2);
     let indirect = (0.36 + 1.18 * facing) * reflected / (floor_view + 12.0 * reflected);
     let scattered = mix(V.tint.rgb, vec3f(1.0), 0.15) * indirect;
-    let bounce = V.tint.rgb * fill + scattered + 0.56 * strip + local;
+    // At flame exposure the last coals barely register on bark. Let their
+    // reflection fill the shadows near the bed until the flames take over.
+    let nearby = 1.0 - smoothstep(0.09, 0.16, max(abs(z), 0.5 * height));
+    let dim = max(0.12 - b.room.r, 0.0) / (0.004 + b.room.r);
+    let embers = 0.56 * strip;
+    let bounce = max(V.tint.rgb * fill + scattered, embers * (nearby * dim)) + embers + local;
     // Keep detail in the split when several bright tongues overlap.
     let reflection = direct * inverseSqrt(1.0 + 36.0 * direct * direct);
     light = mix(light, bounce + vec3f(11.4, 4.6, 0.65) * reflection, s.timber);
