@@ -550,6 +550,16 @@ fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
   // Bend each strand back to the exact pick. Stretch along its tangent.
   let bend = vec2f(spread * scatter, bow + 0.6 * spread * scatter);
   let p = aim + (1.0 - t) * (source + 4.0 * t * bend);
+  if (kind == 1.0) {
+    // Let the outer strands catch the fire while the centre stays cool.
+    let uv = p / (V.cell * vec2f(f32(V.nx), f32(V.ny))) + vec2f(0.5, 0.0);
+    let lit = smoothstep(0.008, 0.045, light_at(far0, uv));
+    let rim = smoothstep(0.35, 0.95, abs(scatter));
+    let silver = mix(vec3f(0.06, 0.105, 0.17), vec3f(0.19, 0.185, 0.18), rim);
+    light = vec4f(mix(0.55 * WATER_GLINT.rgb, silver, lit), 1.0);
+    // Keep the flame from washing through the middle of the stream.
+    if (!loose) { strength = mix(strength, 1.0, 0.75 * lit); }
+  }
   let axis = normalize(source + 4.0 * (2.0 * t - 1.0) * bend);
   let radius = max(0.54, width * (0.66 + 0.6 * shine) / V.pitch);
   let along = max(radius, span * (0.6 + shine) / V.pitch);
