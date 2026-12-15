@@ -18,7 +18,7 @@ const CHAR: vec3f = vec3f(0.028, 0.026, 0.025);
 /** Fine ash and dust between the lumps of charcoal. */
 const DUST: vec3f = vec3f(0.17, 0.155, 0.14);
 const STONE: vec3f = vec3f(0.18, 0.15, 0.12);
-const WALL_LIGHT: f32 = 0.8;
+const WALL_LIGHT: f32 = 1.24;
 const TAU: f32 = 6.2831853;
 
 const LOGS_AT: u32 = 16u;
@@ -403,50 +403,90 @@ fn exposure(p: vec3f, own: u32) -> f32 {
   return contact_heat(bed, nearest_wood(p, 32u + strip, own, min(bed, CONTACT)));
 }
 
-// The worn lower edges of the bricks face the fire.
+// Each joint moves within its own interval. Either side therefore finds the
+// same broken edge without searching the neighbouring stones.
+struct Joint { distance: f32, stone: i32 }
+
+fn joint(seed: u32, p: f32, span: f32) -> Joint {
+  let k = floor(p / span + 0.5);
+  let d = p - span * (k + 0.54 * (fhash(seed, i32(k), 0) - 0.5));
+  return Joint(d, i32(k) - select(0, 1, d < 0.0));
+}
+
+// The same cleaved rock stands upright on the wall and lies flat under the
+// fire. A rise along the second axis tilts the face toward the bed.
+struct Rock { wear: f32, chip: f32, grit: f32, slope: f32 }
+
+fn rock(seed: u32, p: vec2f, pixel: f32) -> Rock {
+  let wear = grain_sample(seed, (p + vec2f(-p.y, p.x) * 0.18) / vec2f(0.052, 0.026));
+  let chip = grain_sample(seed + 1u, vec2f(p.x, p.y - 0.12 * p.x + 0.006 * wear.x) / vec2f(0.012, 0.006));
+  let grit = coal_noise(seed + 2u, (p + vec2f(p.y, -p.x) * 0.53) / 0.0021) * (1.0 - smoothstep(0.001, 0.003, pixel));
+  return Rock(wear.x, chip.x, grit, 0.068 * wear.z + 0.085 * chip.z);
+}
+
+// Each stone splits at a different layer, so a ledge ends at the joint.
+fn cleft(r: Rock, face: f32) -> f32 {
+  let split = r.wear + 0.31 * r.chip + 0.12 * r.grit + 0.78 * (face - 0.5);
+  let ledge = 1.0 - smoothstep(0.0, 0.13 + 36.0 * pitch(), abs(split));
+  return clamp(r.slope * (1.0 + 2.4 * ledge), -0.75, 0.75);
+}
+
 fn wall(x: f32, y: f32) -> Surface {
   let seed = bricks_key().x;
   let p = vec2f(x, y - FLOOR);
   let plume = coal_noise(seed, (p + vec2f(0.13 * p.y, 0.0)) / vec2f(0.118, 0.245));
-  let scorch = coal_noise(seed + 1u, p / vec2f(0.038, 0.067));
-  let grain = coal_noise(seed + 2u, (p + vec2f(p.y, -p.x) * 0.45) / 0.007);
-  let grit = coal_noise(seed + 3u, p / 0.0018);
-  let worn = 0.0025 * scorch + 0.0013 * grain + 0.0007 * grit;
-  let v = (p.y + worn) / 0.096;
-  let row = i32(floor(v));
-  let u = (x + 0.009 * plume + worn) / 0.285 + 0.48 * f32(row) + 0.27 * fhash(seed, row, 0);
-  let face = fhash(seed, i32(floor(u)), row);
-  let edge = (0.5 - abs(fract(vec2f(u, v)) - 0.5)) * vec2f(0.285, 0.096);
-  let joint = 1.0 - smoothstep(0.001, 0.006 + pitch(), min(edge.x, edge.y));
-  let lip = smoothstep(0.0, 0.004, edge.y) * (1.0 - smoothstep(0.004, 0.009, edge.y));
-  let relief = 1.0 - 0.24 * joint + 0.145 * lip * sign(0.5 - fract(v));
-  let soot = smoothstep(0.085, 0.54, p.y + 0.18 * plume + 0.07 * scorch);
-  let tone = (0.65 + 0.25 * face + 0.14 * scorch + 0.115 * grain + 0.07 * grit) * relief;
-  let albedo = mix(vec3f(0.121, 0.092, 0.067), CHAR, soot) * tone * smoothstep(-0.017, 0.048, p.y + 0.005 * scorch);
-  return Surface(albedo, vec3f(0.0, 0.0, 1.0), 0.0, WALL_LIGHT, 1.0, 0.0, 0.0, 0.0, 1.0);
+  let r = rock(seed + 1u, p, pitch());
+  let worn = 0.006 * r.wear + 0.003 * r.chip + 0.001 * r.grit;
+  let row = joint(seed + 4u, p.y + 0.017 + worn + 0.012 * plume, 0.155);
+  let span = 0.265 + 0.215 * fhash(seed + 5u, row.stone, 0);
+  let stagger = 0.41 * fhash(seed + 5u, row.stone, 1);
+  let block = joint(cell_hash(seed, row.stone, 1), x + stagger + 0.012 * plume + worn, span);
+  let face = fhash(seed + 6u, block.stone, row.stone);
+  let edge = abs(vec2f(block.distance, row.distance));
+  let corner = 0.7 * (edge.x + edge.y - (0.008 + 0.011 * face));
+  let d = min(min(edge.x, edge.y), corner) - 0.006 * max(0.0, r.chip + 0.34 * r.grit - 0.23);
+  let stone = smoothstep(0.0004, 0.005 + pitch(), d);
+  let lip = stone * (1.0 - smoothstep(0.005, 0.016, d)) * smoothstep(-0.01, 0.01, edge.x - edge.y);
+  let slope = cleft(r, face) + sign(row.distance) * lip * (0.49 + 0.38 * r.wear);
+  let soot = smoothstep(0.095, 0.56, p.y + 0.17 * plume + 0.062 * r.wear + 0.024 * r.chip);
+  let tone = (0.69 + 0.28 * face + 0.135 * r.wear + 0.084 * r.chip + 0.087 * r.grit) * (0.68 + 0.32 * stone);
+  // The higher the course, the more obliquely the flames light it from below.
+  let n = normalize(vec3f(0.0, -slope, 1.0));
+  let relief = 1.0 - n.y * (0.32 + 0.62 * smoothstep(0.0, 0.26, p.y));
+  let albedo = mix(vec3f(0.142, 0.118, 0.092), CHAR, 0.72 * soot) * tone * relief * smoothstep(-0.012, 0.047, p.y + 0.006 * r.wear);
+  return Surface(albedo, n, 0.0, WALL_LIGHT, 1.0 - max(n.y, 0.0), 0.0, 0.0, 0.0, 1.0);
 }
 
-// A single course of flags. Loose ash drifts out from the broken edge of the bed.
+// Loose ash drifts over the inner flags from the broken edge of the bed.
 fn floor_surface(x: f32, z: f32, b: BedRow) -> Surface {
   let seed = bricks_key().y;
-  let p = vec2f(x * (1.0 - z / 1.5), z);
-  let wear = coal_noise(seed, p / vec2f(0.059, 0.047));
-  let chip = coal_noise(seed + 1u, (p + vec2f(0.21 * z, -0.21 * x)) / 0.013);
-  let grit = coal_noise(seed + 2u, (p + vec2f(z, -x) * 0.38) / vec2f(0.0015, 0.0022));
-  let u = (p.x + 0.0028 * wear + 0.0017 * chip + 0.0008 * grit) / 0.49 + 0.35;
-  let slab = fhash(seed, i32(floor(u)), 0);
-  let edge = (0.5 - abs(fract(u) - 0.5)) * 0.49;
-  let joint = 1.0 - smoothstep(0.0007, 0.004 + pitch(), edge);
-  let stone = (0.62 + 0.19 * slab + 0.115 * wear + 0.13 * chip + 0.095 * grit) * (1.0 - 0.43 * joint);
-  let drift = b.outer * smoothstep(-0.145, 0.038, b.front - z + 0.071 * wear + 0.038 * chip) * smoothstep(0.0, 0.09, z);
-  let ash = drift * smoothstep(0.09, 0.79, 0.32 * wear + 0.44 * chip + 0.58 * grit);
-  let albedo = mix(STONE * stone, DUST * (1.04 + 0.31 * grit), ash) * smoothstep(WALL - 0.02, WALL + 0.074, z + 0.018 * wear);
-  let out = max(z - BED_FRONT, 0.0);
-  let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + out * out);
+  let p = vec2f(x * (1.0 - z / 1.5), 0.65 * z);
+  let r = rock(seed, p, pitch() * 0.65 / SLANT);
+  let worn = 0.004 * r.wear + 0.002 * r.chip + 0.001 * r.grit;
+  // The flags run into the hearth. Each ends at a different depth.
+  let seam = joint(seed + 3u, p.x + 0.13 + worn, 0.325);
+  let end = 0.19 * fhash(seed + 5u, seam.stone, 0);
+  let course = joint(cell_hash(seed, seam.stone, 3), z + end + 1.8 * worn, 0.326);
+  let slab = fhash(seed + 4u, seam.stone, course.stone);
+  let corner = 0.7 * (abs(seam.distance) + abs(course.distance) - 0.012);
+  let d = min(corner, min(abs(seam.distance), abs(course.distance))) - 0.005 * max(r.chip + 0.36 * r.grit - 0.2, 0.0);
+  let joint_shade = 0.52 + 0.48 * smoothstep(0.0006, 0.005 + pitch(), d);
+  let stone = 0.59 + 0.23 * slab + 0.15 * r.wear + 0.14 * r.chip + 0.14 * r.grit;
+  let drift = b.outer * smoothstep(-0.145, 0.038, b.front - z + 0.071 * r.wear + 0.038 * r.chip) * smoothstep(0.0, 0.09, z);
+  let ash = drift * smoothstep(0.09, 0.79, 0.32 * r.wear + 0.44 * r.chip + 0.58 * r.grit);
+  let dusted = mix(STONE * stone, DUST * (1.04 + 0.31 * r.grit), ash);
+  let albedo = dusted * joint_shade * smoothstep(WALL - 0.02, WALL + 0.074, z + 0.018 * r.wear);
+  let out = max(z - b.front, 0.0);
+  // The upright normal identifies the floor in the cache. Put the response
+  // of the shallow facets in the two light weights, strongest at grazing angles.
+  let lip = sign(course.distance) * (1.0 - smoothstep(0.002, 0.012, d)) * smoothstep(0.0, 0.01, abs(seam.distance));
+  let slope = (cleft(r, slab) + 0.26 * lip) * (1.0 - 0.7 * ash);
+  let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + 1.65 * out * out);
   let beyond = max(abs(x) - bed_half(), 0.0);
   let seen = 0.4 * BED_DEPTH / (BED_DEPTH + out) * smooth01(z / 0.03) * LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + beyond * beyond);
-  return Surface(albedo, vec3f(0.0, 1.0, 0.0), lit, lit, 0.5, 0.0, 0.0,
-    EMISSIVITY * seen, 1.0);
+  let facing = max(0.15, 1.0 + slope * z / LIGHT_HEIGHT);
+  return Surface(albedo, vec3f(0.0, 1.0, 0.0), lit, lit * facing, 0.5, 0.0, 0.0,
+    EMISSIVITY * seen * (1.0 + 0.75 * slope), 1.0);
 }
 
 fn bed_surface(x: f32, y: f32, z: f32, coal: vec3f, normal: vec3f, b: BedRow) -> Surface {
