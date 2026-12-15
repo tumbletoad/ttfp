@@ -226,6 +226,28 @@ test('keyboard placement drops one piece at the crosshair and keeps Add instant'
   }
 });
 
+test('keyboard placement accepts each kind of wood at all four corners', () => {
+  for (const kind of ['log', 'split', 'twig'] as const) {
+    for (const x of ['ArrowLeft', 'ArrowRight']) for (const y of ['ArrowDown', 'ArrowUp']) {
+      const h = hearth(), count = h.grains().length;
+      h.hands.select(kind, true);
+      for (let i = 0; i < 20; i++) {
+        h.key(x, { shiftKey: true });
+        h.key(y, { shiftKey: true });
+      }
+      h.key('Enter');
+      h.up('Enter');
+      assert.equal(h.full(), 0);
+      assert.equal(h.grains().length, count + 1);
+      const log = h.fire.scene.logs.at(-1)!;
+      assert.equal(log.kind ?? 'log', kind);
+      const edge = (x === 'ArrowLeft' ? -1 : 1) * h.fire.scene.halfWidth;
+      assert.ok(log.a[0] < edge && log.b[0] > edge);
+      assert.equal((log.a[1] + log.b[1]) / 2 > VIEW_HEIGHT / 2, y === 'ArrowUp');
+    }
+  }
+});
+
 test('holding Enter on Add lays one piece per press', () => {
   const h = hearth(), count = h.grains().length;
   h.hands.select('twig', true);
@@ -320,7 +342,9 @@ test('losing a key release cannot leave a tool running or replay a tap', () => {
     h.key(' ', { repeat: true });
     h.up(' ');
     h.step();
-    assert.ok(!h.hands.busy && !h.hands.armed && h.mark.hidden);
+    assert.ok(!h.hands.busy);
+    assert.equal(h.hands.armed, stop === 'timeout' ? 'fuel' : undefined);
+    assert.equal(h.mark.hidden, stop !== 'timeout');
     assert.equal(h.fire.strokes.length, 0);
   }
 });

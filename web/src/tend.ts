@@ -38,6 +38,7 @@ function pitch(log: Log, start: Log, at = 0) {
 }
 
 const MOUSE_DRAG = 4;
+const AIM_STEP = VIEW_HEIGHT * 0.01;
 const STROKE = 0.05;
 const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
@@ -181,17 +182,19 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     return false;
   };
   const label = add.querySelector('span')!;
-  function showAim() {
-    const half = fire().scene.halfWidth;
-    aim.x = Math.max(-half, Math.min(half, aim.x));
-    aim.y = Math.max(0, Math.min(VIEW_HEIGHT, aim.y));
+  function showAim(action = armed) {
+    // At a corner a sloping piece can touch the picture at just one point.
+    const inset = action && action !== 'sweep' && !isTool(action) ? AIM_STEP : 0;
+    const half = fire().scene.halfWidth, side = Math.max(0, half - inset);
+    aim.x = Math.max(-side, Math.min(side, aim.x));
+    aim.y = Math.max(inset, Math.min(VIEW_HEIGHT - inset, aim.y));
     mark.style.setProperty('--u', String(0.5 + aim.x / (2 * half)));
     mark.style.setProperty('--v', String(1 - aim.y / VIEW_HEIGHT));
     mark.hidden = false;
   }
   function select(action?: Action, keyboard = false) {
     if (hand || stroke || heldKey) return;
-    if (action && keyboard) showAim();
+    if (action && keyboard) showAim(action);
     else mark.hidden = true;
     if (armed === action) return;
     armed = action;
@@ -233,9 +236,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
   function addWood(at?: Point) {
     if (busy()) return;
-    select();
     const scene = fire().scene, log = scene.fresh('hand', kind);
     const next = log && (at ? scene.place(lift(middle(log), at, true)) : scene.add(log));
+    if (log && !next) return;
+    select();
     if (next) fire().tend(next);
     else changed?.(undefined, kind, true);
   }
@@ -254,7 +258,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
     const dy = Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown');
     if (dx || dy) {
-      const step = VIEW_HEIGHT * (e.shiftKey ? 0.05 : 0.01);
+      const step = e.shiftKey ? VIEW_HEIGHT * 0.05 : AIM_STEP;
       const from = aim;
       aim = { x: aim.x + dx * step, y: aim.y + dy * step };
       showAim();
@@ -273,7 +277,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (heldKey) {
       // Some remotes lose the release even when focus stays on the fire.
       clearTimeout(expiry);
-      expiry = window.setTimeout(cancel, 5000);
+      expiry = window.setTimeout(isTool(armed) ? releaseKey : cancel, 5000);
     }
     return true;
   }

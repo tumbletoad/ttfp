@@ -493,7 +493,10 @@ async function start(): Promise<void> {
   };
   gear.addEventListener('click', () => openPanel());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
-  panel.addEventListener('close', () => canvas.focus());
+  panel.addEventListener('close', () => {
+    // The next panel can already have focus when the close event arrives.
+    if (!panel.open && !tray.matches(':popover-open')) canvas.focus();
+  });
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
