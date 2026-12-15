@@ -623,7 +623,7 @@ async function start(): Promise<void> {
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
           '[aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
-        )).filter(el => el.getClientRects().length);
+        )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
         rows[i + step].focus();
