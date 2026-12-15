@@ -477,6 +477,8 @@ async function start(): Promise<void> {
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
+      // Let the dialog restore focus before the next key, even if its close event comes later.
+      canvas.focus();
       panel.showModal();
     }
     selectTab(shortcuts ? 2 : 0);
@@ -497,10 +499,6 @@ async function start(): Promise<void> {
   };
   gear.addEventListener('click', () => openPanel());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
-  panel.addEventListener('close', () => {
-    // The next panel can already have focus when the close event arrives.
-    if (!panel.open && !tray.matches(':popover-open')) canvas.focus();
-  });
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
@@ -544,31 +542,44 @@ async function start(): Promise<void> {
     }
   });
   const rack = document.querySelector<HTMLButtonElement>('#rack')!;
+  const thermoClose = document.querySelector<HTMLButtonElement>('#thermo [data-close]')!;
   const bar: HTMLElement[] = [rack, add, gear];
   for (const button of [add, gear]) button.addEventListener('focus', () => tray.hidePopover());
   const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
   let remote = false;
+  const setRemote = (on: boolean) => {
+    remote = on;
+    document.body.classList.toggle('remote', on);
+  };
   let heldArrow = '';
   window.addEventListener('keydown', (e) => {
     if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toLowerCase();
-    if (hands.key(e)) {
+    // Holding Up must still reach and use the very top of the fire.
+    const pastTop = remote && key === 'arrowup' && !e.repeat && !e.shiftKey;
+    if (hands.key(e, pastTop ? intent : undefined)) {
       e.preventDefault();
       return;
     }
     const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
     const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
+    if (remote && (dx || dy) && (e.target === intent || e.target === thermoClose)) {
+      if (!e.repeat && dy !== -1) canvas.focus();
+      e.preventDefault();
+      return;
+    }
     const navigating = (dx || dy) && (bar.includes(e.target as HTMLElement) || tray.matches(':popover-open'));
     if (thermo.on && !panel.open && !hands.busy && (dx || dy) && !navigating) {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
-      thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
+      if (pastTop && thermo.v === 0 && e.target === canvas) thermoClose.focus();
+      else thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
       e.preventDefault();
       return;
     }
-    if (key === 'tab' || key === 'h' || key === '?') remote = false;
+    if (key === 'tab' || key === 'h' || key === '?' || /^[123wfbx]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
     if (e.repeat) {
-      if (remote && (key === 'enter' || (dy && panel.open && e.target !== pages[2]))) e.preventDefault();
+      if (key === 'enter' || (remote && dy && panel.open && e.target !== pages[2])) e.preventDefault();
       return;
     }
     if (key === 'escape' && tray.matches(':popover-open')) return;
@@ -603,10 +614,10 @@ async function start(): Promise<void> {
       e.preventDefault();
     } else if ((!hands.armed || navigating) && !e.shiftKey && !document.body.matches(':active')) {
       const target = e.target as HTMLElement;
-      if ((dx || dy) && target instanceof HTMLButtonElement) remote = true;
+      if ((dx || dy) && target instanceof HTMLButtonElement) setRemote(true);
       if (!panel.open && !tray.matches(':popover-open') && (target === canvas || target === document.body)) {
         if (!dx && !dy && key !== 'enter') return;
-        remote = true;
+        setRemote(true);
         add.focus();
       } else if (!remote) return;
       else if (panel.open) {
@@ -620,15 +631,21 @@ async function start(): Promise<void> {
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy;
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          '[aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
+          '.close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
         rows[i + step].focus();
       } else if (tray.matches(':popover-open')) {
         const i = items.indexOf(target);
-        if ((!dx && !dy) || (target !== rack && i < 0)) return;
-        items[i < 0 ? 0 : Math.max(0, Math.min(items.length - 1, i + dx + 3 * dy))].focus();
+        if (target === rack && key === 'enter') {
+          tray.hidePopover();
+          hideControls();
+          canvas.focus();
+        } else if (dy < 0 && i >= 0 && i < 3) rack.focus();
+        else if ((dx || dy) && (target === rack || i >= 0)) {
+          items[i < 0 ? 0 : Math.max(0, Math.min(items.length - 1, i + dx + 3 * dy))].focus();
+        } else return;
       } else {
         const i = bar.indexOf(target);
         if (i < 0) return;
@@ -679,7 +696,8 @@ async function start(): Promise<void> {
   }
   document.addEventListener('visibilitychange', stopStirring);
   window.addEventListener('pointerdown', (e) => {
-    remote = false;
+    // Keep the cancel button under the pointer until the click lands.
+    if (!intent.contains(e.target as Node)) setRemote(false);
     stopStirring();
     if (e.pointerType === 'mouse') wake(MOUSE_REST);
   });
