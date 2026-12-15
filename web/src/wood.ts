@@ -190,7 +190,7 @@ export class Wood {
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
   private readonly pairs: { a: Section; b: Section; path: number; toA: number; toB: number }[] = [];
-  private preview?: { grain: number; seconds: number };
+  private preview?: Log;
   private nextFeed = 0;
   /** The visitor emptied the hearth. Nothing comes until they add wood or switch automatic on again. */
   private cleared = false;
@@ -275,11 +275,11 @@ export class Wood {
   }
 
   /** A cancelled addition can reuse the same grain before another step runs. */
-  release(scene: Scene): void {
-    if (!this.preview) return;
-    const { grain, seconds } = this.preview;
-    if (scene.logs.some(l => l.grain === grain)) this.added(this.logs.get(grain)!.dry, seconds);
-    else this.logs.delete(grain);
+  release(scene: Scene, seconds: number): void {
+    const log = this.preview;
+    if (!log) return;
+    if (scene.logs.some(l => l.grain === log.grain)) this.added(log, seconds);
+    else this.logs.delete(log.grain);
     this.preview = undefined;
   }
 
@@ -304,7 +304,7 @@ export class Wood {
         fuel = log.grain < FIRST_FRESH
           ? this.add(log, new Rng(placeSeed(scene.key, log.grain, 7)).uniform(0.32, 0.92), 730)
           : this.add(log);
-        if (holding && scene.isFresh(log)) this.preview = { grain: log.grain, seconds };
+        if (holding && scene.isFresh(log)) this.preview = log;
         else if (log.grain >= FIRST_FRESH) this.added(log, seconds);
       }
       const { parts } = fuel;
@@ -465,6 +465,7 @@ export class Wood {
   private added(log: Log, seconds: number): void {
     if (this.cleared) this.ceiling = 0;
     this.cleared = false;
+    this.restart = false;
     this.ceiling += volume(log);
     this.nextFeed = Math.max(this.nextFeed, seconds + MIN_FEED_GAP);
   }

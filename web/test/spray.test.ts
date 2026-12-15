@@ -66,7 +66,7 @@ test('a wet twig stays wet through regrips, then catches under the brush', () =>
   for (let i = 0; i < 10; i++) {
     const held = scene.hold(hit.log, 0.5);
     wood.layout(held, true);
-    wood.release(scene);
+    wood.release(scene, 10 + 30 * DT);
     wood.layout(scene);
   }
   assert.ok(damp > 0.85 && b.moisture > 0);
