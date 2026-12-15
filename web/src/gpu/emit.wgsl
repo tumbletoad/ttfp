@@ -75,6 +75,7 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
   let layers = i32(textureDimensions(gas3).z);
   let distance = length(vec2f(1.0, SLANT)) * SPAN_Z / f32(layers);
   var rad = vec4f(0.0);
+  var condensate = 0.0;
   var near = vec4f(0.0);
   var heat = 0.0;
   var burned = 0.0;
@@ -97,10 +98,15 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
       flow += w * vec2f(v.x, v.y - SLANT * v.z);
       weight += w;
     }
+    // Thin the optical path where gas escapes through the open top.
+    let path = distance * smoothstep(0.0, 0.09, (1.0 - q.y) * VIEW_HEIGHT);
+    if (stop.x == 0.0) {
+      // Some unburned vapour can condense as it falls below the reaction
+      // range. Leave dilute air and gas already rich in soot clear.
+      let cool = saturate((520.0 - s.x) / 290.0);
+      condensate += path * cool * max(0.0, s.y - 0.0015 - 64.0 * s.z);
+    }
     if (s.x > 320.0) {
-      // Thin the optical path where gas escapes through the open top.
-      // Keep the full heat and flow for transport and ember lift.
-      let path = distance * smoothstep(0.0, 0.09, (1.0 - q.y) * VIEW_HEIGHT);
       let a = 1.0 - exp(-79.0 * path * thickness * s.z);
       // The soot to fuel ratio picks out folds in the gas. Keep a minimum
       // width in dilute tips and let optically thick cores keep their heat.
@@ -121,6 +127,9 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
     }
   }
   textureStore(flame, p, rad);
+  // Open air has no second stop. A negative alpha there carries the
+  // thin condensate separately from the flame and its light pyramid.
+  if (stop.x == 0.0) { near.a = -0.16 * condensate / (condensate + 0.00020); }
   textureStore(near_out, p, near);
   return Front(heat, burned, flow / max(weight, 1.0), dot(rad.rgb, LUMA));
 }

@@ -126,9 +126,11 @@ fn flame_deep(g: vec2f, z: f32) -> vec4f {
     let wy = select(1.0 - f.y, f.y, (k >> 1) == 1);
     let dn = abs(z - st.x);
     let df = abs(z - st.y);
-    let l = select(textureLoad(flame, cell, 0), textureLoad(flame_near, cell, 0), dn <= df);
+    let ray = textureLoad(flame, cell, 0);
+    let l = select(ray, textureLoad(flame_near, cell, 0), dn <= df);
     let w = wx * wy * min(0.035 / max(min(dn, df), 1e-4), 1.0);
-    sum += w * l;
+    // At an open neighbour only the full ray holds flame opacity.
+    sum += w * vec4f(l.rgb, select(l.a, ray.a, st.x == 0.0));
     total += w;
   }
   return sum / total;
@@ -310,7 +312,8 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
   let uv = g / vec2f(f32(V.nx), f32(V.ny));
 
   let broad = textureSampleLevel(far0, lin, uv, 0.0).rg;
-  let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * light_at(far1, uv) + FAR_SHARE.z * light_at(far2, uv);
+  let room = textureSampleLevel(far1, lin, uv, 0.0).rg;
+  let i_far = FAR_SHARE.x * max(broad.r, 0.0) + FAR_SHARE.y * max(room.r, 0.0) + FAR_SHARE.z * light_at(far2, uv);
   var fl: vec4f;
   if (s.stop > 0.0) {
     fl = flame_deep(g, s.stop);
@@ -320,7 +323,7 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     // Texel zero sits at the first cell centre, a quarter cell past normal.
     fl = textureSampleLevel(air, lin, (g - 0.25) / vec2f(f32(V.nx), f32(V.ny)), 0.0);
   } else { fl = flame_at(g); }
-  let cover = clamp(fl.a, 0.0, 1.0);
+  var cover = clamp(fl.a, 0.0, 1.0);
   // In the hottest folds the short wavelengths catch up with the red.
   let core = smoothstep(0.08, 0.40, fl.g);
   var rgb = fl.rgb + core * vec3f(0.0, 0.16, 0.08) + HAZE * V.tint.rgb * fl.a * i_far;
@@ -345,6 +348,20 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
   let seen = 0.5 * (1.0 - h / sqrt(h * h + BED_SPAN * BED_SPAN));
   let facing = clamp(0.6 - 0.6 * s.normal.y, 0.0, 1.0);
   let b = bed[px.x];
+  // Only cool, open rays can carry condensed vapour in the spare alpha.
+  if (s.stop == 0.0 && room.g < 0.001) {
+    let mist = -textureSampleLevel(flame_near, lin, uv, 0.0).a;
+    if (mist > 0.0) {
+      let cool = 1.0 - smoothstep(0.0, 0.001, room.g);
+      // Let the plume thin behind the bed before the wall meets the floor.
+      let exposed = smoothstep(FLOOR, BED_TOP, y + SLANT * WALL);
+      let vapour = (1.0 - cover) * cool * mist * exposed;
+      cover += vapour;
+      let lamp = max(i_far, cool * seen * dot(b.room, LUMA));
+      let scatter = 0.88 * vapour * cover / max(cover + 90.0 * dot(fl.rgb, LUMA), 1e-6);
+      rgb += scatter * lamp * mix(vec3f(1.0), V.tint.rgb, 0.45);
+    }
+  }
   let ember = b.floor * s.floor_light + BED_EMISSIVITY * 2.5 * b.room * seen * facing;
   var light = V.tint.rgb * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * ember;
   if (s.timber > 0.0) {
