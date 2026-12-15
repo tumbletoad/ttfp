@@ -470,8 +470,7 @@ test('fracture keeps the stock, cut face and mass while exposing two new ends', 
 });
 
 test('a log sliding clear of a bevel stays at the height of the hand', () => {
-  // The tender's stock keeps its seeded heading. A hand piece turns to show an end and would touch the bevel.
-  const scene = hearth(17, 1440, 900), log = scene.fresh('tender')!;
+  const scene = hearth(17, 1440, 900), log = scene.fresh()!;
   for (const x of [0.1599, 0.16, 0.1601]) {
     const held = grip(log, 0.5, [x, 0.266, 0.115], 0.5);
     assert.ok(Math.abs(middle(scene.hold(held, 0.5).logs.at(-1)!)[1] - 0.266) < 0.0001);

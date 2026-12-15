@@ -477,21 +477,32 @@ test('a draw between a move and a side scroll keeps the offered end at the same 
   turn(true).forEach((v, i) => close(v, expected[i]));
 });
 
-test('the first wheel turn takes over the offered angle and reverses even after a drag', () => {
+test('a tilted log squares up on a drag and a long spin reverses to the new heading', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.hands.select('log');
+  h.press(0, 0.45, 0, 1);
+  const flat = basis(held());
+  h.hands.cancel();
+  h.hands.select('log');
   h.press(0, 0.62, 0, 1);
-  const start = basis(held());
+  h.scroll(-100);
+  h.send(h.window, 'pointermove', -0.16, 0.62, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const tilted = basis(held());
+  close(tilted[1], Math.sin(Math.PI / 40));
+  close(Math.atan2(tilted[2], tilted[0]), Math.atan2(flat[2], flat[0]));
   for (const sign of [-1, 1]) {
     for (let i = 0; i < 240; i++) {
       h.scroll(sign * 100);
-      if (i === 0) h.send(h.window, 'pointermove', -0.16, 0.62, { buttons: 1 });
       h.step();
     }
     for (let i = 0; i < 30; i++) h.step();
     if (sign < 0) assert.ok(Math.abs(basis(held())[2]) > 0.6);
   }
-  basis(held()).forEach((v, i) => close(v, start[i]));
+  basis(held()).forEach((v, i) => close(v, tilted[i]));
+  h.scroll(100);
+  for (let i = 0; i < 30; i++) h.step();
+  basis(held()).forEach((v, i) => close(v, flat[i]));
   close((held().a[0] + held().b[0]) / 2, -0.16);
   h.hands.cancel();
 });

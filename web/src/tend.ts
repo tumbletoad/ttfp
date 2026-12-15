@@ -612,8 +612,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const coalesced = e.getCoalescedEvents?.();
       if (e.type === 'pointermove' && !coalesced?.length && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY) return;
       hand.last = e;
-      // Square up as the hand moves away. Once the wheel takes over, keep its plane.
-      if (hand.hit.offer && !hand.trim) {
+      // A tilt still lets the log square up. Setting depth locks its heading.
+      if (hand.hit.offer && !hand.trim?.depth) {
         const start = picture(hand.down), at = picture(e);
         hand.hit.offer = Math.min(hand.hit.offer, 1 - smooth(Math.hypot(at.x - start.x, at.y - start.y) / 0.12));
       }
