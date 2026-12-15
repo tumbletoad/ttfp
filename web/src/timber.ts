@@ -15,6 +15,7 @@ const body = 120;
 const count = angles * (2 * cap + body + 1);
 const tile_w = 1024;
 const tile_h = 512;
+const stripWords = 64 * 8;
 export const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
 
 class Box {
@@ -56,7 +57,7 @@ type Timer = (name: string) => GPUComputePassTimestampWrites | undefined;
 
 /** Fit the log sections and resolve the four hearth samples at each pixel. */
 export class Timber {
-  private readonly low = new Uint32Array(64 * 8);
+  private readonly low = new Uint32Array(stripWords + 64 * Math.ceil(3 * MAX_LOGS / 32));
   private readonly feet: GPUBuffer;
   private readonly idView: GPUTextureView;
   private readonly depthView: GPUTextureView;
@@ -192,8 +193,10 @@ export class Timber {
     const pad = 1 + FOOTING / scene.pitch;
     const reach = CONTACT + scene.pitch;
     const margin = reach / scene.pitch;
-    const rise = margin * Math.sqrt(1 + SLANT * SLANT);
-    this.low.fill(0);
+    const scale = Math.sqrt(1 + SLANT * SLANT);
+    const rise = margin * scale;
+    const words = stripWords + 64 * Math.ceil(b[1] / 32);
+    this.low.fill(0, 0, words);
     for (let i = 0; i < logs.length; i++) {
       const box = this.boxes[i];
       const list = (row: number, from: number, to: number) => {
@@ -204,12 +207,25 @@ export class Timber {
       if (box.low <= FLOOR + CONTACT) list(0, (box.left - pad) / width, (box.right + pad) / width);
       list(32, (box.left - margin) / width, (box.right + margin) / width);
     }
-    this.d.queue.writeBuffer(this.feet, 0, this.low);
+    const mark = (row: number, bit: number, a: number, b: number, radius: number, size: number) => {
+      const from = Math.max(0, Math.floor(32 * (Math.min(a, b) - radius) / size));
+      const to = Math.min(32, Math.ceil(32 * (Math.max(a, b) + radius) / size));
+      for (let j = from; j < to; j++) this.low[row + j] |= bit;
+    };
     if (b[1]) { left = width; top = height; right = bottom = 0; }
-    for (let i = 4; i < 4 + 8 * b[1]; i += 8) {
+    for (let n = 0, i = 4; n < b[1]; n++, i += 8) {
+      // changed() tests a round capsule before clipping its ends. Enclose
+      // that whole projection, including the floor shadow and rounding.
+      const r = b[i + 3] / scene.pitch + pad + 1;
+      const ax = width / 2 + b[i] / scene.pitch, bx = width / 2 + b[i + 4] / scene.pitch;
+      const ay = height - (b[i + 1] - SLANT * b[i + 2]) / scene.pitch;
+      const by = height - (b[i + 5] - SLANT * b[i + 6]) / scene.pitch;
+      const row = stripWords + (n >> 5) * 64, bit = 1 << (n & 31);
+      mark(row, bit, ax, bx, r, width);
+      mark(row + 32, bit, ay, by, r * scale, height);
       project(this.box, scene, b[i], b[i + 1], b[i + 2], b[i + 4], b[i + 5], b[i + 6], b[i + 3]);
       const dx = this.box.low <= FLOOR + CONTACT ? pad : 0;
-      const dy = dx * Math.sqrt(1 + SLANT * SLANT);
+      const dy = dx * scale;
       left = Math.min(left, this.box.left - dx); top = Math.min(top, this.box.top - dy);
       right = Math.max(right, this.box.right + dx); bottom = Math.max(bottom, this.box.bottom + dy);
       // Separation in height leaves less reach along the hearth.
@@ -226,6 +242,7 @@ export class Timber {
         top = Math.min(top, Math.max(box.top, y0)); bottom = Math.max(bottom, Math.min(box.bottom, y1));
       }
     }
+    this.d.queue.writeBuffer(this.feet, 0, this.low, 0, words);
     left = Math.max(0, Math.floor(left)); top = Math.max(0, Math.floor(top));
     right = Math.min(width, Math.ceil(right)); bottom = Math.min(height, Math.ceil(bottom));
     if (right <= left || bottom <= top) return;
