@@ -234,10 +234,17 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     clearTimeout(expiry);
     heldKey = '';
   }
+  function quickAdd(log: Log) {
+    const { scene, bed, tending } = fire();
+    const [x, , z] = middle(log).point;
+    // Keep the seeded spot unless a sparse pile has much warmer coals in the middle.
+    const centre = !tending.autoFeed && scene.logs.length < 6 && bed.at(0, 0) > bed.at(x, z) + 0.3;
+    return scene.add(log, centre);
+  }
   function addWood(at?: Point) {
     if (busy()) return;
     const scene = fire().scene, log = scene.fresh('hand', kind);
-    const next = log && (at ? scene.place(lift(middle(log), at, true)) : scene.add(log));
+    const next = log && (at ? scene.place(lift(middle(log), at, true)) : quickAdd(log));
     if (log && !next) return;
     select();
     if (next) fire().tend(next);
@@ -476,7 +483,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const grain = hit.log.grain;
     let next: Scene | undefined;
     if (!dragged) {
-      if (fresh) next = scene.add(hit.log);
+      if (fresh) next = quickAdd(hit.log);
       else {
         const d = hit.u < 0.5 ? -0.014 : 0.014;
         next = hand.caught ? scene.place(hit.log) : scene.nudge(grain, hit.u, d);
