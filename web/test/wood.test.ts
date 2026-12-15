@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { SLANT } from '../src/camera';
 import { kilograms } from '../src/solid';
 import { DT } from '../src/grid';
-import { Life } from '../src/life';
+import { gasPerMeter, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
 import { FIRST_FRESH, grip, inFrame, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
@@ -218,6 +218,62 @@ test('after a crop the tender replaces the last burning log close enough to catc
   }
   assert.ok(scene.logs.every(log => log.grain !== last));
   assert.ok(wood.step(60, reach, 0.08, 0) > 0);
+});
+
+test('a cold stack catches from below and stays hottest near the bed', () => {
+  const burn = (power: number) => {
+    const { wood, scene } = hearth();
+    let pile = scene.remove(scene.logs[0].grain).fit(1440, 900);
+    // Hold the geometry fixed so a falling log cannot catch early on the bed.
+    for (let i = 0; i < 6; i++) {
+      const y = 0.215 + i * 0.08;
+      pile = pile.place({ ...pile.fresh()!, a: [-0.15, y, 0], b: [0.15, y, 0],
+        ra: 0.04, rb: 0.04, kind: 0, girth: [1, 1, 1, 1] })!;
+    }
+    wood.layout(pile);
+    const supply = 0.001 * gasPerMeter(power);
+    const tiers = pile.logs.map(l => wood.material(l.grain).parts);
+    const caught = tiers.map(() => Infinity);
+    for (let step = 1; step <= 120 / DT; step++) {
+      wood.step(10 + step * DT, pile.bedHalf, supply, 0);
+      tiers.forEach((parts, i) => {
+        if (caught[i] === Infinity && parts.some(p => p.kelvin >= 830)) caught[i] = step * DT;
+      });
+    }
+    assert.ok(Number.isFinite(caught[5]));
+    for (let i = 1; i < tiers.length; i++) assert.ok(caught[i] > caught[i - 1]);
+    const hottest = tiers.map(parts => Math.max(...parts.map(p => p.kelvin)));
+    assert.ok(hottest[0] > hottest[5] + 50, 'keep a temperature gradient up the stack');
+    return caught[5];
+  };
+  const gentle = burn(0.3), lower = burn(0.4), higher = burn(0.45), strong = burn(0.6);
+  assert.ok(gentle > lower && lower > higher && higher > strong);
+  assert.ok(lower < 1.5 * higher);
+});
+
+test('a cut through unevenly burned wood preserves heat as the pieces warm a neighbour', () => {
+  const { wood, scene } = hearth(61);
+  const pair = scene.place(grip(scene.fresh()!, 0.5, [0, 0.26, 0]))!;
+  for (let i = 0; i < 180; i++) pair.advance(DT);
+  wood.layout(pair);
+  const [hot, cold] = pair.logs.map(l => wood.material(l.grain));
+  hot.parts.forEach((s, i) => { s.left = i * 0.5 * s.capacity; s.kelvin = 1250; });
+  pair.crack = { grain: hot.dry.grain, cut: 5 / 12, ratio: 2 };
+  const split = wood.proceed(pair, true, 10);
+  wood.layout(split);
+  assert.equal(split.logs.length, 3);
+  const pieces = split.logs.flatMap(l => {
+    const { dry, parts } = l.source === hot.dry.grain ? hot : cold;
+    const full = parts.reduce((n, s) => n + s.capacity, 0);
+    return wood.material(l.grain).parts.map(s => ({
+      s, kg: scene.mass(dry, s.left / s.capacity) * s.capacity / full,
+    }));
+  });
+  const heat = () => pieces.reduce((n, { s, kg }) => n + kg * (s.kelvin - 300), 0);
+  const before = heat();
+  for (let i = 0; i < 360; i++) assert.equal(wood.step(10 + i * DT, 0, 0, 0), 0);
+  assert.ok(Math.abs(heat() / before - Math.exp(-360 * DT / 16)) < 0.0001, 'exchange must conserve heat');
+  assert.ok(cold.parts.some(s => s.kelvin > 300));
 });
 
 test('only the end that catches scorches, and cooling cannot undo it', () => {
