@@ -5,7 +5,7 @@ import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth } from '.
 
 type Point = { x: number; y: number };
 type Sample = Point & { t: number; held?: boolean };
-type Tilt = { start: number; at: number; goal: number; sense: number; pivot: PointerEvent };
+type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
 type Trim = { tilt?: Tilt; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
 
 const NOTCH = Math.PI / 40;
@@ -129,6 +129,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     x: (2 * e.clientX / canvas.clientWidth - 1) * fire().scene.halfWidth,
     y: (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT,
   });
+  const clearance = (e: PointerEvent) => {
+    const { x, y } = picture(e);
+    return Math.min(fire().scene.halfWidth - Math.abs(x), y, VIEW_HEIGHT - y);
+  };
   // A mouse can shift a few pixels as the wheel clicks.
   const moving = (trail: Sample[], now: number) => {
     const end = trail.at(-1)!;
@@ -210,8 +214,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         add.classList.toggle('target', add.contains(target));
         // Keep a burst just ahead of the physical angle so even a whole lap
         // in one event takes the intended path. A support stops queued travel.
-        if (tilt && tilt.at !== tilt.goal) {
+        if (tilt && (tilt.delta || tilt.at !== tilt.goal)) {
           const at = current ? pitch(current, hit.log, tilt.at) : tilt.at;
+          // Sum this frame's input before deciding whether it reverses an earlier burst.
+          if (tilt.delta * (tilt.goal - tilt.at) < 0) tilt.goal = at;
+          tilt.goal += tilt.delta;
+          tilt.delta = 0;
           tilt.at = Math.max(at - 0.2, Math.min(at + 0.2, tilt.goal));
           if (fire().scene.touching(hit.log.grain)) tilt.goal = tilt.at;
         }
@@ -221,10 +229,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const scene = fire().scene;
       const log = scene.logs.find(l => l.grain === hit.log.grain)!;
       const visible = inFrame(log, scene.halfWidth);
-      // An end can swing out while the grip stays inside. Let the hand bring it back.
-      const { clientX, clientY } = hand.last;
-      const inside = clientX >= 0 && clientX < canvas.clientWidth && clientY >= 0 && clientY < canvas.clientHeight;
-      const turning = tilt && !up && inside && (!moved(tilt.pivot, hand.last) || visible >= hand.visible - 1e-9);
+      // A turn can swing the far end out. Wait for the grip to move another
+      // half radius toward the edge, so a small wobble never drops the piece.
+      const room = tilt ? clearance(hand.last) : 0;
+      if (tilt) tilt.room = Math.max(tilt.room, room);
+      const turning = tilt && !up && room >= 0 && tilt.room - room < 0.5 * Math.min(log.ra, log.rb);
       if (!turning && !add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
         fire().depart(scene.place(log)!, log.grain);
         return end();
@@ -309,21 +318,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (turn || (pressed && trim.tilt)) {
       const angle = pitch(log, hand.hit.log, trim.tilt?.at);
       const tilt = trim.tilt ??= {
-        start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1, pivot: hand.last,
+        start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1, delta: 0, room: 0,
       };
-      if (turn) tilt.pivot = hand.last;
+      if (turn) tilt.room = clearance(hand.last);
       const ticks = -turn * tilt.sense;
       if (pressed) {
         tilt.at = angle;
         tilt.goal = wheel(angle, NOTCH, ticks, tilt.goal);
-      } else {
-        // Reversing the wheel cancels the rest of a burst.
-        if (ticks * (tilt.goal - tilt.at) < 0) {
-          const current = scene.logs.find(l => l.grain === grain);
-          tilt.goal = current ? pitch(current, hand.hit.log, tilt.at) : tilt.at;
-        }
-        tilt.goal = wheel(tilt.goal, NOTCH, ticks);
-      }
+      } else tilt.delta += ticks * scale * NOTCH;
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (depth || (pressed && trim.depth)) {

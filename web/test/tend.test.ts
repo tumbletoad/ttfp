@@ -625,6 +625,10 @@ test('a swing past the edge lets the hand bring the wood back or let it go there
     for (let i = 0; i < 45; i++) h.step();
     assert.ok(h.hands.busy);
     if (back) {
+      // A small pull inward leaves the far end outside while the grip settles.
+      h.send(h.window, 'pointermove', 0, 0.835, { buttons: 1 });
+      for (let i = 0; i < 45; i++) h.step();
+      assert.ok(h.hands.busy);
       h.send(h.window, 'pointermove', 0, 0.48, { buttons: 1 });
       for (let i = 0; i < 45; i++) h.step();
       assert.ok(h.hands.busy);
@@ -635,6 +639,22 @@ test('a swing past the edge lets the hand bring the wood back or let it go there
   }
 });
 
+test('opposite wheel notches in the same frame add up before the log starts to turn', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const start = basis(held());
+  h.scroll(-100);
+  h.scroll(100);
+  for (let i = 0; i < 40; i++) h.step();
+  basis(held()).forEach((value, i) => close(value, start[i]));
+  h.scroll(-300);
+  h.scroll(100);
+  for (let i = 0; i < 40; i++) h.step();
+  close(basis(held())[1], Math.sin(Math.PI / 20));
+});
+
 test('one notch back cancels the rest of a fast spin in the air', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
@@ -643,6 +663,7 @@ test('one notch back cancels the rest of a fast spin in the air', () => {
   h.scroll(-8000);
   for (let i = 0; i < 10; i++) h.step();
   const before = basis(held());
+  h.send(h.window, 'pointermove', 0, 0.681, { buttons: 1 });
   h.scroll(100);
   for (let i = 0; i < 25; i++) {
     h.step();
