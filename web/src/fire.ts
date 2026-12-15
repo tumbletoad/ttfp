@@ -1,6 +1,7 @@
 import { FUEL_DEPTH, VIEW_HEIGHT } from './camera';
 import { DEPTH_CELLS, DT, Grid, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
+import { Clock } from './pace';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm } from './rng';
 import { type Knock, type Log, MARGIN, Scene } from './scene';
@@ -92,7 +93,7 @@ export class Fire {
   private spread: number;
   age = 0;
   steps = 0;
-  private pending = 0;
+  private readonly clock = new Clock();
   private stroke?: { x: number; y: number; toX: number; toY: number };
   /** Bursts the wood threw since the last step. */
   private knocks: Knock[] = [];
@@ -325,10 +326,8 @@ export class Fire {
   advance(dt: number, params: Params, most: number): number {
     const aim = Math.min(Math.max(params.spread, 0), 1);
     if (this.steps === 0) this.spread = aim;
-    this.pending = Math.min(this.pending + Math.max(dt, 0), most * DT);
-    let ran = 0;
-    while (this.pending >= DT) {
-      this.pending -= DT;
+    const steps = this.clock.take(dt, most);
+    for (let i = 1; i <= steps; i++) {
       this.beforeStep?.();
       // Keep the widest layout for cancellation while the flame reach still follows aim.
       if (this.scene.spread !== aim && (!this.holding || aim > this.scene.spread)) {
@@ -337,14 +336,13 @@ export class Fire {
         cpu?.close();
       }
       this.stepOnce(params, aim);
-      ran++;
     }
-    return ran;
+    return steps;
   }
 
   /** How far the display has come from the last step toward the next, 0 to 1. */
   get alpha(): number {
-    return Math.min(this.pending / DT, 1);
+    return this.clock.alpha;
   }
 
   private stepOnce(params: Params, aim: number): void {
