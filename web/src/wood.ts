@@ -134,6 +134,7 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
 }
 
 export class Wood {
+  autoFeed = true;
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
   private preview?: number;
@@ -310,7 +311,7 @@ export class Wood {
       if (fault.ratio > worst) { worst = fault.ratio; index = i; cut = fault.cut; }
     }
     if (index !== undefined) return this.erode(scene, index, cut, seconds);
-    if (seconds < this.nextFeed || scene.clearedCrop || this.wanted - live < 0.65) return scene;
+    if (!this.autoFeed || seconds < this.nextFeed || scene.clearedCrop || this.wanted - live < 0.65) return scene;
     this.pending = { scene, work: this.feed(scene, seconds) };
     return this.proceed(scene, false, seconds);
   }
@@ -324,7 +325,7 @@ export class Wood {
 
   /** Drags are provisional. A cancelled gesture takes its strikes with it. */
   proceed(scene: Scene, moving: boolean, seconds = 0, holding = false, exits?: readonly number[]): Scene {
-    if (moving || holding || this.pending?.scene !== scene) this.pending = undefined;
+    if (!this.autoFeed || moving || holding || this.pending?.scene !== scene) this.pending = undefined;
     if (scene.strikes.length) {
       for (const hit of scene.strikes) {
         const fuel = this.logs.get(hit.grain);

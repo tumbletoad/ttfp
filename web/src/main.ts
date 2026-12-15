@@ -317,6 +317,8 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
+  const feed = panel.querySelector<HTMLInputElement>('[name=feed]')!;
+  feed.checked = true;
   const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on);
   const light = (): void => {
     hands.cancel();
@@ -324,6 +326,7 @@ async function start(): Promise<void> {
     governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params);
+    fire.autoFeed = feed.checked;
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -444,6 +447,8 @@ async function start(): Promise<void> {
     if (!(t instanceof HTMLInputElement)) return;
     if (t.name === 'draft') {
       params.draft = Number(t.value);
+    } else if (t === feed) {
+      fire.autoFeed = feed.checked;
     } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;

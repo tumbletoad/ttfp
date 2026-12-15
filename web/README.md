@@ -63,7 +63,7 @@ The keys also act while Settings is open. With the thermometer open and the fire
 
 To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
 
-The fire adds wood as logs burn down. If you remove every log, the hearth stays empty until you add wood or light a fresh fire.
+The fire adds wood as logs burn down. To watch a stack burn through on its own, turn off **Add wood automatically** in **Fire**. You can still add logs by hand. This choice lasts until you reload the page. If you remove every log, the hearth stays empty until you add wood or light a fresh fire.
 
 Each visit starts at 60% intensity and spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values and an intensity from 20% to 80%, keeping the spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
 
