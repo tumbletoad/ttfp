@@ -197,6 +197,19 @@ test('wood slipping into a cleared view cannot call the tender back', () => {
   assert.equal(tended(wood, added, 240).logs.length, 1);
 });
 
+test('a cropped bevel with no wood to pick cannot keep deliveries going after a clear', () => {
+  const { scene } = hearth();
+  const x = scene.halfWidth - 0.003;
+  const pile = scene.place({ ...scene.fresh()!, a: [x, 0.35, 0], b: [x + 0.25, 0.35, 0] })!;
+  const empty = pile.remove(scene.logs[0].grain, 'hand');
+  assert.ok(inFrame(empty.logs[0], empty.halfWidth));
+  assert.equal(empty.pick(empty.halfWidth, empty.logs[0].a[1]), undefined);
+  assert.ok(empty.clearedCrop);
+  assert.ok(empty.fit(321, 1200).clearedCrop);
+  assert.ok(!empty.fit(390, 844).clearedCrop);
+  assert.ok(!empty.add(empty.fresh()!)!.clearedCrop);
+});
+
 test('after a crop the tender replaces the last burning log close enough to catch', () => {
   const rng = new Rng(seedOf(53));
   const wood = new Wood(new Life(rng).patches);
