@@ -156,7 +156,7 @@ export class Fire {
   tend(scene: Scene, holding = false, picked?: number): void {
     if (picked !== undefined) this.poses.picked = picked;
     this.knocks.push(...scene.knocks.splice(0));
-    if (this.holding && !holding) this.wood.release(scene);
+    if (this.holding && !holding) this.wood.release(scene, this.steps * DT);
     this.holding = holding;
     const { width, height, spread } = this.scene;
     this.scene = scene.width === width && scene.height === height && scene.spread === spread

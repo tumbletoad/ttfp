@@ -238,25 +238,38 @@ test('moving an existing log delays the next automatic delivery', () => {
   assert.ok(f.added[0]?.t >= 38, `first addition at ${f.added[0]?.t}`);
 });
 
-test('a long drag still leaves the visitor time after putting the piece down', () => {
+for (const mode of ['manual', 'restart', 'regrip', 'cancel']) test(`automatic delivery after a long drag (${mode})`, () => {
   const f = fire(21, 900, 900, { autoFeed: false });
   let empty = f.scene;
   for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
   f.hand(empty);
   f.run(5);
-  const log = empty.fresh()!, held = empty.hold(log, 0.5);
-  f.wood.layout(held, true, 5);
-  for (; f.steps < 50 * 60; f.steps++) {
+  if (mode !== 'manual') {
+    f.wood.autoFeed = true;
+    f.run(DT); // Interrupt the first automatic delivery.
+  }
+  const log = empty.fresh()!;
+  if (mode === 'regrip') f.hand(empty.place(log));
+  const held = f.scene.hold(log, 0.5);
+  f.wood.layout(held, true, f.steps * DT);
+  for (let end = f.steps + 45 * 60; f.steps < end; f.steps++) {
     const t = f.steps * DT;
     f.wood.proceed(held, true, t, true);
     f.wood.step(t, held.reach(0.9), 0.08, 0);
   }
-  const placed = held.place(log)!;
-  f.wood.release(placed);
-  f.hand(placed);
+  const released = f.steps * DT;
+  const next = mode === 'cancel' ? empty.resume(held, log.grain) : held.place(log)!;
+  f.wood.release(next, released);
+  f.hand(next);
+  if (mode === 'cancel') {
+    assert.equal(f.wood.remnant(log.grain), undefined);
+    f.run(5 * DT);
+    assert.equal(f.added.length, 1);
+    return;
+  }
   f.wood.autoFeed = true;
   f.run(60);
-  assert.ok(f.added[0]?.t >= 50 + 38, `first addition at ${f.added[0]?.t}`);
+  assert.ok(f.added[0]?.t >= released + 38, `first addition at ${f.added[0]?.t}`);
 });
 
 test('the visitor can lay wood past the goal in automatic, and the tender waits it out', () => {
