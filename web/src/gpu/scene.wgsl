@@ -530,7 +530,7 @@ fn char_relief(seed: u32, uv: vec2f, slope: ptr<function, vec2f>) -> vec3f {
   return vec3f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre.x, edge, fibre.x);
 }
 
-fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function, vec3f>) -> Surface {
+fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function, vec4f>) -> Surface {
   let f = timber(l);
   let seed = f.seed;
   var q = (p - l.a) * f.basis;
@@ -636,8 +636,11 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   let glow = (core * core + 0.026 * below * hot + select(0.0, 0.22 * rim, torn)) * (1.0 - 0.66 * crumb);
   // Low wood reads the hotter bed through the same marker as a coal.
   let low = marked(world.y, hot);
+  // The powder stays on the same scales as the log rolls. A break exposes fresh char.
+  let upper = dot(up, (normal * f.basis).yz);
+  let hold = select(smoothstep(0.04, 0.68, upper), 0.0, torn);
   // Close to the bed, only exposed gaps catch its full heat.
-  *terms = vec3f(hot, select(126.0 * (vent - core), 0.0, torn), select(0.0, 1.0, end));
+  *terms = vec4f(hot, select(126.0 * (vent - core), 0.0, torn), select(0.0, 1.0, end), hold);
   let opening = mix(core, vent, influence(hot).y);
   let heat = 126.0 * select(opening, core, torn) + 94.0 * weathering - HOT_GAIN * (1.0 - hot) - select(86.0, 86.0 + LOW_GAIN, low);
   return Surface(albedo, normal, 0.87, 1.25, clamp(q.x / f.len, 0.0, 1.0),
@@ -664,7 +667,7 @@ fn first_hit(x: f32, y: f32, bh: BedHit, piece: u32, z: f32) -> Hit {
   return hit;
 }
 
-fn shade(h: Hit, b: BedRow, terms: ptr<function, vec3f>) -> Surface {
+fn shade(h: Hit, b: BedRow, terms: ptr<function, vec4f>) -> Surface {
   var s: Surface;
   if (h.what == 0u) {
     s = wall(h.p.x, h.p.y);

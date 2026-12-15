@@ -119,9 +119,8 @@ export class Fire {
     this.scene = new Scene(this.hearth, w, h, this.spread);
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
-    renderer.setGrid(this.volume.grid, this.scene);
+    renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer);
     renderer.setScene(this.scene, this.poses);
-    renderer.bindSparks(this.sparkBuffer);
   }
 
   destroy(): void {
@@ -213,7 +212,7 @@ export class Fire {
       this.rows = rows;
       if (nx !== old.grid.nx || ny !== old.grid.ny) {
         this.volume = new Volume(this.k, nx, ny, this.sparkBuffer, this.poses.wood);
-        this.renderer.setGrid(this.volume.grid, this.scene, this.spread);
+        this.renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.spread);
       }
     }
     cpu?.open('scene');
@@ -255,7 +254,7 @@ export class Fire {
     this.knocks.push({ x, y, sparks: TAP_SPARKS });
   }
 
-  /** Hand the step's largest bursts to the sparks, which clear each slot they take. */
+  /** The step's largest knocks scuff the ash before the sparks clear their slots. */
   private throwKnocks(): void {
     this.knocks.push(...this.scene.knocks.splice(0));
     if (!this.knocks.length) return;

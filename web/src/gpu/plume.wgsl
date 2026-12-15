@@ -11,7 +11,7 @@
 @group(0) @binding(12) var<storage, read_write> p_in: array<f32>;
 @group(0) @binding(13) var<storage, read_write> p_out: array<f32>;
 @group(0) @binding(14) var<storage, read_write> rhs: array<f32>;
-struct Section { kelvin: f32, rate: f32, vents: u32, dose: f32 }
+struct Section { kelvin: f32, rate: f32, vents: u32, spent: f32 }
 @group(0) @binding(15) var<storage, read> wood: array<Section>;
 
 fn span() -> vec3f { return vec3f(f32(G.nx) * G.h, VIEW_HEIGHT, SPAN_Z); }

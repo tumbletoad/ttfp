@@ -73,11 +73,9 @@ class Section {
   base = 0;
   heat = 0;
 
-  // The first percent of stock lost blackens roughly half the skin.
-  // Capacity includes what the opening pile has already burned.
-  get dose(): number {
-    const spent = this.capacity - this.left;
-    return spent / (spent + 0.01 * this.capacity);
+  // The opening pile has already burned some of its dry capacity.
+  get spent(): number {
+    return 1 - this.left / this.capacity;
   }
 
   constructor(log: Log, readonly owner: number, i: number, stock: number, kelvin: number) {
@@ -159,7 +157,7 @@ export class Wood {
   private pending?: { scene: Scene; work: Generator<void, Scene> };
   /** Gas-equivalent stock locked in the coals, no longer volatile. */
   coals = 0;
-  // Kelvin, m³/s, a fresh zero for the GPU's vent weights, and cumulative scorch.
+  // Kelvin, m³/s, a fresh zero for the GPU's vent weights, and fraction consumed.
   data = new Float32Array(4);
 
   constructor(private readonly patches: Key) {}
@@ -248,7 +246,7 @@ export class Wood {
       ...scene.logs.map(l => Math.abs(l.a[0] - l.b[0]) / 3 + 1e-6));
     for (const s of sorted) {
       this.data[4 * s.owner] = s.kelvin;
-      this.data[4 * s.owner + 3] = s.dose;
+      this.data[4 * s.owner + 3] = s.spent;
       s.exposure = 0;
     }
     this.pairs.length = 0;
@@ -422,7 +420,7 @@ export class Wood {
       s.left -= debit;
       total += debit / DT;
       this.data[4 * s.owner + 1] = debit / DT;
-      this.data[4 * s.owner + 3] = s.dose;
+      this.data[4 * s.owner + 3] = s.spent;
       const bed = lit * s.bed;
       s.base = 850 * bed;
       s.flame = debit / (debit + DT * FLAME_FLUX * area);

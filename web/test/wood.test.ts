@@ -70,6 +70,21 @@ test('widening reveals partly burned wood and keeps a fresh addition cold', () =
   assert.deepEqual([...wood.data.slice(at, at + 4)], [300, 0, 0, 0]);
 });
 
+test('the surface tracks the share burned from each section, including the opening and a departing log', () => {
+  const { wood, scene } = hearth();
+  const grain = scene.logs[0].grain;
+  const { parts } = wood.material(grain);
+  const remaining = () => parts.reduce((sum, p) => sum + p.capacity * (1 - wood.data[4 * p.owner + 3]), 0);
+  const opening = remaining();
+  assert.ok(Math.abs(opening - parts.reduce((sum, p) => sum + p.initial, 0)) < 1e-6);
+  let spent = 0;
+  for (let i = 0; i < 600; i++) spent += wood.step(5 + i * DT, 1, 2, 0) * DT;
+  assert.ok(spent > 0 && spent < opening);
+  assert.ok(Math.abs(remaining() + spent - opening) < 1e-6);
+  const { state } = wood.remnant(grain)!;
+  parts.forEach((p, i) => assert.equal(state[4 * i + 3], Math.fround(1 - p.left / p.capacity)));
+});
+
 test('a hot Add preview keeps its heat only if placed, even on an immediate retry', () => {
   for (const cancel of [true, false]) {
     const { wood, scene } = hearth();

@@ -10,3 +10,7 @@ struct View {
 }
 
 @group(0) @binding(0) var<uniform> V: View;
+
+// The projected bed, from its scattered front edge to the back, fits
+// in a quarter of the grid starting just above the bottom of the picture.
+fn ash_row() -> u32 { return V.ny / 32u; }

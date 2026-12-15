@@ -164,7 +164,7 @@ fn surfaces(f: Full) -> Out {
   var depth = WALL;
   var most = 0.0;
   var winner = 0u;
-  var terms: vec3f;
+  var terms: vec4f;
   for (var k = 0u; k < 4u; k++) {
     if (((done >> k) & 1u) != 0u) { continue; }
     var count = 0.0;
@@ -175,7 +175,7 @@ fn surfaces(f: Full) -> Out {
       }
     }
     if (hits[k].what == 0u) { wall_rays = count; }
-    var grain: vec3f;
+    var grain: vec4f;
     var s = shade(hits[k], b, &grain);
     if (hits[k].what == 1u || hits[k].what == 2u) {
       fringe -= 0.25 * count * s.albedo * footing(hits[k].p, u32(32.0 * f.pos.x / scn(14u)));
@@ -202,20 +202,23 @@ fn surfaces(f: Full) -> Out {
     }
     sum = surface_add(sum, s, 0.25 * count);
   }
-  // Wood has constant front and far factors. Keep the winning sample's material there.
+  sum.normal = select(vec3f(0.0, 0.0, 1.0), sum.normal, dot(sum.normal, sum.normal) > 1e-8);
   if (slot < 0.0) {
     sum.far = slot;
     sum.front = axial;
+    // Each level of ash shortens the largest component by one unorm byte.
+    // Its direction still lights the grain, including the backs of ridges.
+    let m = abs(sum.normal);
+    let peak = 1.0 - round(ASH_STEPS * terms.w) * (2.0 / 255.0);
+    sum.normal *= peak / max(m.x, max(m.y, m.z));
+    sum.near = sum.normal.z * 0.5 + 0.5;
   } else {
+    sum.normal = normalize(sum.normal);
     sum.albedo += fringe;
   }
   // Depth and ember position both follow the dominant ray.
   sum.depth = clamp((depth - WALL) / SPAN_Z, 0.0, 1.0);
   sum.ember_light = select(sum.ember_light, mark, mark < 0.0 || sum.ember_light < 0.0);
-  sum.normal = select(vec3f(0.0, 0.0, 1.0), normalize(sum.normal), dot(sum.normal, sum.normal) > 1e-8);
-  // Looking down, we can see the backs of ridges. Wood's constant near
-  // factor leaves room for the signed third component.
-  if (slot < 0.0) { sum.near = sum.normal.z * 0.5 + 0.5; }
   if (slot < 0.0) {
     let owner = u32(-slot - 1.0);
     let visit = visits.piece[owner];
@@ -224,7 +227,7 @@ fn surfaces(f: Full) -> Out {
       // the floor light there, leaving the full first channel for the correction.
       let floor_code = select(u32(round(clamp(sum.ember_light, 0.0, 0.51) * (30.0 / 0.51))), 31u, sum.ember_light < 0.0);
       sum.far = unpack2x16float(0x8400u + owner * 32u + floor_code).x;
-      sum.ember_light = correction(hits[winner], terms, visit, vec2f(x, y));
+      sum.ember_light = correction(hits[winner], terms.xyz, visit, vec2f(x, y));
     }
   }
   // A silhouette needs both flame depths. Heat offsets stay between
