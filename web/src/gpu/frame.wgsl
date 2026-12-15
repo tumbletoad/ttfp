@@ -52,13 +52,17 @@ fn blend(@builtin(workgroup_id) g: vec3u, @builtin(local_invocation_id) l: vec3u
   if (l.y < 2u || l.y >= 30u || y >= i32(V.ny)) { return; }
 
   var light = rows[i];
-  let h = min(V.layer_height * f32(V.ny) / 3.0, 1.75);
+  // Match the projected strip's variance. Keep the centre at least as
+  // bright as each neighbour for an impulse, up to five equal weights.
+  let width = V.layer_height * f32(V.ny);
+  let variance = min(width * width / 12.0, 2.0);
+  let w2 = max(0.0, 0.15 * variance - 0.1);
   if (z + depth[i - 8u] + depth[i + 8u] == 0.0 &&
-      (h <= 1.0 || depth[i - 16u] + depth[i + 16u] == 0.0)) {
+      (w2 == 0.0 || depth[i - 16u] + depth[i + 16u] == 0.0)) {
     let a = rows[i - 8u] + rows[i + 8u];
     let b = rows[i - 16u] + rows[i + 16u];
-    let sides = select(mix(2.0 * light, a, h), mix(a, b, h - 1.0), h > 1.0);
-    light = 0.5 * light + 0.25 * sides;
+    let w1 = 0.5 * variance - 4.0 * w2;
+    light = (1.0 - 2.0 * (w1 + w2)) * light + w1 * a + w2 * b;
   }
   textureStore(dst, p, light);
   var front = textureLoad(near_cur, p, 0);
