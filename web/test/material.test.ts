@@ -102,6 +102,21 @@ test('a drawn preview reads the last tick\'s memory and leaves the ledger to the
   assert.equal(h.row(0).tick, stamped);
 });
 
+test('the first lift can show the old heat before a fixed step starts its memory', () => {
+  const h = hearth(2);
+  h.step([], 0);
+  assert.deepEqual(h.preview(0, 1), []);
+  assert.deepEqual(h.row(0), { tick: h.tick(), mode: 2, fade: 0, bank: 0 });
+  assert.equal(h.row(1).mode, 0);
+  // Cancelling before the tick leaves no visit behind.
+  h.step();
+  assert.equal(h.row(0).mode, 0);
+  h.poses.picked = 1;
+  h.preview(1);
+  assert.deepEqual(h.step([1], 1), [1]);
+  assert.deepEqual(h.row(1), { tick: h.tick(), mode: 3, fade: 0, bank: 0 });
+});
+
 test('a new grid can shade remembered wood before another fixed step', () => {
   const h = hearth(1);
   h.step([0], 0);
