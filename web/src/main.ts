@@ -426,11 +426,12 @@ async function start(): Promise<void> {
     light();
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
   };
-  gear.addEventListener('click', () => openPanel());
-  panel.querySelector('#lay')!.addEventListener('click', () => {
+  const addWood = (): void => {
     panel.close();
     add.click();
-  });
+  };
+  gear.addEventListener('click', () => openPanel());
+  panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.addEventListener('close', () => canvas.focus());
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
@@ -486,7 +487,7 @@ async function start(): Promise<void> {
     if (key === 'escape' && hands.busy) hands.cancel();
     else if (key === 'r') relight();
     else if (hands.busy) return;
-    else if (key === 'a') add.click();
+    else if (key === 'a') addWood();
     else if (key === 't') {
       thermo.toggle();
       showThermo.checked = thermo.on;
