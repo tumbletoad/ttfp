@@ -74,6 +74,8 @@ function split(x: number, out: Float32Array, int: Int32Array, i: number, f: numb
   out[f] = x - n;
 }
 
+export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent'>;
+
 export class Fire {
   private readonly life: Life;
   private readonly hearth: Key;
@@ -140,8 +142,8 @@ export class Fire {
     return fits;
   }
 
-  set autoFeed(enabled: boolean) {
-    this.wood.autoFeed = enabled;
+  set tending(options: Tending) {
+    Object.assign(this.wood, options);
   }
 
   /** Accept the last proposal before the next fixed step. */

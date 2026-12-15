@@ -73,6 +73,13 @@ test('a short split can rock on the slope of the bed and still go to sleep', () 
   assert.ok(middle(s.logs[0], 1) < 0.24);
 });
 
+test('a twig rocking on the bed settles without blocking the next delivery', () => {
+  const { scene } = hearth(3);
+  const twig = grip(scene.fresh('hand', 'twig')!, 0.5, [0.55, 0.24, -0.04], -0.1);
+  const [load] = sleep(scene.place(twig)!).loads();
+  assert.ok(load.contacts.some(c => c.force > 0));
+});
+
 test('the edge of the flat cut separates a stable stance from a slow fall', () => {
   let scene = new Scene(seedOf(17), 1440, 900, 0);
   for (const l of scene.logs) scene = scene.remove(l.grain, 'hand');

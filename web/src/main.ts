@@ -3,7 +3,7 @@
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
 import { BED_SURFACE, BED_TOP } from './camera';
-import { Fire } from './fire';
+import { Fire, type Tending } from './fire';
 import { Governor } from './govern';
 import { Kernels } from './volume';
 import { type Params, defaults } from './life';
@@ -52,17 +52,18 @@ function chosen<T extends string>(key: string, all: readonly T[]): T | undefined
   return all.find((a) => a === v);
 }
 
-/** What a visit leaves for the next: how the page runs and shows. The fire starts from its defaults every time. */
+/** Keep the tending choices and display settings between fires. */
 interface Stored {
   level?: number;
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
   ui?: UiSize;
+  tending?: Tending;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'losses'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'tending', 'losses'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -297,8 +298,24 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
-  const feed = panel.querySelector<HTMLInputElement>('[name=feed]')!;
-  feed.checked = true;
+  const choices = panel.querySelector('form')!.elements;
+  const mode = choices.namedItem('feed') as RadioNodeList;
+  const amount = choices.namedItem('load') as RadioNodeList;
+  const stock = choices.namedItem('stock') as RadioNodeList;
+  const clear = panel.querySelector<HTMLInputElement>('[name=clear]')!;
+  const recipe = panel.querySelector('#recipe')!;
+  if (stored.tending) {
+    mode.value = stored.tending.autoFeed === false ? 'manual' : 'auto';
+    amount.value = stored.tending.target;
+    stock.value = stored.tending.autoKind;
+    clear.checked = stored.tending.clearSpent !== false;
+  }
+  const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
+  const supply = (): Tending => {
+    recipe.textContent = option('load') + ' · ' + option('stock');
+    return { autoFeed: mode.value === 'auto', target: amount.value as Tending['target'],
+      autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked };
+  };
   const tray = document.querySelector<HTMLElement>('#tray')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
   const said = document.querySelector('#tend-said')!;
@@ -330,7 +347,7 @@ async function start(): Promise<void> {
     governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params);
-    fire.autoFeed = feed.checked;
+    fire.tending = supply();
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -351,7 +368,6 @@ async function start(): Promise<void> {
 
   // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
-  const choices = panel.querySelector('form')!.elements;
   const fpsChoice = choices.namedItem('fps') as RadioNodeList;
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
@@ -483,8 +499,10 @@ async function start(): Promise<void> {
     if (!(t instanceof HTMLInputElement)) return;
     if (t.name === 'draft') {
       params.draft = Number(t.value);
-    } else if (t === feed) {
-      fire.autoFeed = feed.checked;
+    } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t === clear) {
+      const tending = supply();
+      fire.tending = tending;
+      save({ tending });
     } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;

@@ -15,6 +15,17 @@ function tended(wood: Wood, scene: Scene, seconds: number): Scene {
   return next;
 }
 
+/** The second from `from` at which the tender first adds a piece, tending once a second until `to`. */
+function fedBy(wood: Wood, scene: Scene, from: number, to: number): number | undefined {
+  for (let t = from; t < to; t++) {
+    const next = tended(wood, scene, t);
+    if (next.nextGrain !== scene.nextGrain) return t;
+    if (next !== scene) for (let i = 0; i < 60; i++) next.advance(DT);
+    scene = next;
+    wood.layout(scene, false, t);
+  }
+}
+
 function hearth(seed = 77) {
   const rng = new Rng(seedOf(seed));
   const wood = new Wood(new Life(rng).patches);
@@ -219,22 +230,27 @@ test('a hot Add preview keeps its heat only if placed, even on an immediate retr
 });
 
 test('an Add piece that leaves before it is held costs the tender no feed', () => {
-  const rng = new Rng(seedOf(53));
-  const wood = new Wood(new Life(rng).patches);
-  const scene = new Scene(rng.next(), 1440, 900, 0.9);
-  wood.layout(scene);
-  // Fire.depart releases the hand, then lays out the scene that still carries the piece.
-  const away = scene.hold(scene.fresh()!, 0.5);
-  wood.release(away);
-  wood.layout(away);
-  wood.layout(scene, false, 1);
-  wood.step(2, 1, 1e6, 0);
-  let s = wood.tend(scene, 3);
-  for (let t = 4; t < 4000; t++) {
-    wood.layout(s, false, t);
-    s = tended(wood, s, t);
-  }
-  assert.equal(s.logs.length, scene.logs.length);
+  const refill = (leaves: boolean) => {
+    const rng = new Rng(seedOf(53));
+    const wood = new Wood(new Life(rng).patches);
+    const scene = new Scene(rng.next(), 1440, 900, 0.9);
+    wood.layout(scene);
+    if (leaves) {
+      // Fire.depart releases the hand, then lays out the scene that still carries the piece.
+      const away = scene.hold(scene.fresh()!, 0.5);
+      wood.release(away);
+      wood.layout(away);
+    }
+    wood.layout(scene, false, 1);
+    wood.step(2, 1, 1e6, 0);
+    let s = wood.tend(scene, 3);
+    for (let t = 4; t < 4000; t++) {
+      wood.layout(s, false, t);
+      s = tended(wood, s, t);
+    }
+    return s.logs.length;
+  };
+  assert.equal(refill(true), refill(false));
 });
 
 test('cancelling Add during a natural vacancy still lets the tender refill it', () => {
@@ -291,6 +307,32 @@ function clearView(seed: number, fill: number) {
   return { wood, empty };
 }
 
+test('switching back to automatic starts a cleared fire on the first quiet steps', () => {
+  for (const crop of [false, true]) {
+    const { wood, empty } = clearView(2, 1);
+    let scene = empty;
+    if (!crop) for (const l of scene.logs) scene = scene.remove(l.grain, 'hand');
+    wood.layout(scene, false, 6);
+    assert.equal(scene.clearedCrop, crop);
+    Object.assign(wood, { autoFeed: true, target: 'large' });
+    const t = crop ? 60 : 7;
+    assert.equal(tended(wood, scene, t), scene);
+
+    wood.autoFeed = false;
+    if (crop) assert.equal(wood.proceed(scene, false, t + DT), scene);
+    wood.autoFeed = true;
+    for (let i = 2; i < 6; i++) assert.equal(wood.proceed(scene, false, t + i * DT, true), scene);
+    assert.equal(wood.proceed(scene, false, t + 6 * DT), scene);
+    if (crop) {
+      scene = scene.fit(391, 844);
+      wood.layout(scene, false, t + 7 * DT);
+    }
+    const fresh = scene.fresh()!;
+    for (let i = 7; i < 15 && scene.isFresh(fresh); i++) scene = wood.proceed(scene, false, t + i * DT);
+    assert.ok(scene.logs.some(l => l.grain === fresh.grain));
+  }
+});
+
 test('the tender waits for a wider view before topping up worn hidden wood', () => {
   let { wood, empty: pile } = clearView(2, 0.1);
   // Let worn pieces settle before the next feed is due.
@@ -302,7 +344,8 @@ test('the tender waits for a wider view before topping up worn hidden wood', () 
   assert.equal(tended(wood, pile, 60).nextGrain, pile.nextGrain);
   const wide = pile.fit(1440, 900);
   wood.layout(wide, false, 60);
-  assert.equal(tended(wood, wide, 61).nextGrain, wide.nextGrain + 1);
+  // The visitor emptied what they saw, so the tender eases back in.
+  assert.ok(fedBy(wood, wide, 61, 61 + 600) !== undefined);
 });
 
 test('wood slipping into a cleared view cannot call the tender back', () => {
@@ -319,9 +362,11 @@ test('wood slipping into a cleared view cannot call the tender back', () => {
     assert.equal(empty.logs.length, hidden - i - 1);
   }
   assert.equal(tended(wood, empty, 180).logs.length, 0);
+  assert.equal(fedBy(wood, empty, 181, 3600), undefined);
+  // The visitor's own piece restarts the fire, and the tender lets it settle first.
   const added = empty.add(empty.fresh()!)!;
-  wood.layout(added, false, 180);
-  assert.equal(tended(wood, added, 240).logs.length, 1);
+  wood.layout(added, false, 3600);
+  assert.ok(fedBy(wood, added, 3601, 4800)! >= 3638);
 });
 
 test('wood that slides in after a small widening cannot restart deliveries', () => {
@@ -365,6 +410,28 @@ test('a cropped bevel with no wood to pick cannot keep deliveries going after a 
   assert.ok(empty.fit(321, 1200).clearedCrop);
   assert.ok(!empty.fit(390, 844).clearedCrop);
   assert.ok(!empty.add(empty.fresh()!)!.clearedCrop);
+});
+
+test('only automatic supply revives a log that burned and went cold off the coals', () => {
+  const { wood, scene } = hearth();
+  const log = scene.logs[0];
+  assert.ok(wood.step(6, scene.bedHalf, 0.08, 0) > 0);
+  const cold = scene.place(grip(log, 0.5, [0, 0.2, 0.18]))!;
+  for (let i = 0; i < 180; i++) cold.advance(DT);
+  wood.layout(cold);
+  for (let i = 0; i < 60 * 60; i++) wood.step(6 + i * DT, cold.bedHalf, 0.001, 0);
+  assert.equal(wood.step(66, cold.bedHalf, 0.5, 0), 0);
+  wood.autoFeed = false;
+  assert.equal(tended(wood, cold, 67), cold);
+  wood.autoFeed = true;
+  const fed = tended(wood, cold, 68);
+  assert.equal(fed.logs.length, 2);
+  wood.layout(fed);
+  for (let i = 0; i < 600; i++) {
+    if (fed.advance(DT)) wood.layout(fed);
+    wood.step(68 + i * DT, fed.bedHalf, 0.5, 0);
+  }
+  assert.ok(wood.step(78, fed.bedHalf, 0.5, 0) > 0);
 });
 
 test('after a crop the tender replaces the last burning log close enough to catch', () => {
@@ -568,7 +635,7 @@ function loadedSpan() {
   return { wood, scene };
 }
 
-test('removing a fragment preserves the fractional target and delays refilling a lone stub', () => {
+test('removing a fragment delays refilling a lone stub', () => {
   const { wood, scene } = loadedSpan();
   const broken = tended(wood, scene, 20);
   const children = broken.logs.filter(l => l.source === -2);
@@ -586,7 +653,7 @@ test('removing a fragment preserves the fractional target and delays refilling a
   for (let i = 0; i < 60; i++) last.advance(DT);
   wood.layout(last, false, 121);
   assert.equal(fed(tended(wood, last, 122)), 0);
-  assert.equal(fed(tended(wood, last, 200)), 1);
+  assert.ok(fedBy(wood, last, 123, 123 + 600)! >= 121 + 38);
 });
 
 test('a cancelled lift keeps the stock, heat and slot of the absent piece', () => {
@@ -609,6 +676,7 @@ test('a cancelled lift keeps the stock, heat and slot of the absent piece', () =
 function spend(grain: number, without: number[] = []) {
   const rng = new Rng(seedOf(53));
   const wood = new Wood(new Life(rng).patches);
+  wood.autoFeed = false;
   let scene = new Scene(rng.next(), 1440, 900, 0.9);
   for (const g of without) scene = scene.remove(g);
   for (let i = 0; i < 120; i++) scene.advance(DT);
@@ -799,6 +867,7 @@ test('a load beyond the supports breaks a uniform beam the same way at either en
 test('spent wood keeps three quarters of its girth and is redrawn in small steps', () => {
   const rng = new Rng(seedOf(77));
   const wood = new Wood(new Life(rng).patches);
+  wood.autoFeed = false;
   const scene = new Scene(rng.next(), 320, 1200, 0.9);
   wood.layout(scene);
   let now = scene;

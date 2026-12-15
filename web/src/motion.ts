@@ -6,6 +6,7 @@ export const STRIKE_SPEED = 1.4;
 const G = 9.81;
 const SKIN = 0.0002;
 const REST = 0.18;
+const REST_SPEED = 0.028;
 const DEPTH = 0.1;
 const DEPTH_DRAG = 7;
 const YAW = 0.2;
@@ -478,7 +479,14 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     const rolling = a.quiet + dt >= REST && Math.abs(a.rollRate) * a.width * REST > 0.001 &&
       Math.abs(a.dx * a.vz - a.dz * a.vx) * REST > 0.001 && a.contacts[0]?.other !== undefined &&
       a.contacts.every(c => c.other === a.contacts[0].other);
-    a.quiet = !a.bringing && !tipping && !rolling && v < 0.028 ** 2 ? a.quiet + dt : 0;
+    if (a.bringing || tipping || rolling) a.quiet = 0;
+    else if (v < REST_SPEED ** 2) a.quiet += dt;
+    else {
+      // A twig rocking on the bed can briefly exceed the limit every cycle. Pause the count at each peak.
+      const rocking = a.log.kind === 'twig' && !hand && v < (2 * REST_SPEED) ** 2 &&
+        a.contacts.length && a.contacts.every(c => c.other === undefined);
+      if (!rocking) a.quiet = 0;
+    }
   }
   // A contact that goes to sleep on just one side wakes the pile again.
   let mixed: boolean;
