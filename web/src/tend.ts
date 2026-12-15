@@ -9,6 +9,7 @@ type Trim = { pitch?: number; depth?: { at: number; back: number; front: number;
 
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 
+const MOUSE_DRAG = 4;
 const STROKE = 0.05;
 const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
@@ -91,7 +92,7 @@ interface Hand {
 }
 
 function moved(down: PointerEvent, e: PointerEvent) {
-  return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : 4);
+  return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : MOUSE_DRAG);
 }
 
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean) {
@@ -103,8 +104,19 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     x: (2 * e.clientX / canvas.clientWidth - 1) * fire().scene.halfWidth,
     y: (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT,
   });
+  // A mouse can shift a few pixels as the wheel clicks.
+  const moving = (trail: Sample[], now: number) => {
+    const end = trail.at(-1)!;
+    for (let i = trail.length - 1; i > 0 && now - trail[i].t < STILL; i--) {
+      const p = trail[i - 1];
+      if (Math.round(Math.hypot(end.x - p.x, end.y - p.y) * canvas.clientHeight / VIEW_HEIGHT) > MOUSE_DRAG) return true;
+    }
+    return false;
+  };
   const label = add.querySelector('span')!;
   const begin = (e: PointerEvent) => {
+    // Once the last notch had its held step, a new press needn't wait for the next frame.
+    if (hand?.last.type === 'pointerup' && !hand.trim?.pending) sample();
     if (hand || !e.isPrimary || e.button !== 0) return;
     const fresh = e.currentTarget === add;
     touchedWood = false;
@@ -201,10 +213,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (!fresh) next = scene.remove(grain, 'hand');
     } else if (target === canvas) {
       const log = scene.logs.find(l => l.grain === grain)!;
-      const last = lastMove(hand.trail), v = fling(hand.trail, last);
+      const v = fling(hand.trail);
       const now = e.timeStamp / 1000;
-      const still = hand.trim && now - hand.trim.wheel < STILL && now - hand.trail[last].t >= STILL;
-      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log, still ? 'wheel' : 'hand');
+      const by = hand.trim && now - hand.trim.wheel < STILL ?
+        { slide: moving(hand.trail, now), depth: !!hand.trim.depth } : 'hand';
+      next = v.x || v.y ? scene.toss(log, v.x, v.y, hit.u) : scene.place(log, by);
     }
     if (!next) return cancel();
     // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.
@@ -220,7 +233,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     e.preventDefault();
     // Shift can arrive as either axis. One wheel notch is about three lines or 100 CSS pixels.
     const scale = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 1 / 100;
-    const depth = e.deltaX || (e.shiftKey ? e.deltaY : 0);
+    // Ignore small cross-axis motion so a straight swipe only locks one angle.
+    const x = Math.abs(e.deltaX), y = Math.abs(e.deltaY);
+    const depth = e.shiftKey && y > x ? e.deltaY : x * 8 < y ? 0 : e.deltaX;
+    const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
     const scene = fire().scene, grain = hand.hit.log.grain;
     const pressed = scene.touching(grain);
     const log = latest || (hand.trim && !pressed) ?
@@ -228,16 +244,25 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
     const trim: Trim = hand.trim ??= { wheel: 0 };
-    trim.wheel = e.timeStamp / 1000;
-    trim.pending = pressed || trim.wheel - hand.trail[lastMove(hand.trail)].t < STILL;
-    const turn = e.shiftKey ? 0 : e.deltaY;
+    const now = e.timeStamp / 1000;
+    // A wheel may deliver a notch in many parts. Against a support keep at
+    // most one notch of unfinished travel. Reverse from the physical pose.
+    const carry = pressed ? 1 - smooth((now - trim.wheel) / STILL) : 0;
+    const wheel = (at: number, notch: number, ticks: number, previous = at) => {
+      const step = notch * scale * ticks;
+      const sign = Math.sign(step);
+      const pending = Math.min(notch * carry, sign * (previous - at));
+      return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), pending));
+    };
+    trim.wheel = now;
+    trim.pending = pressed || moving(hand.trail, trim.wheel);
     if (turn || (pressed && trim.pitch !== undefined)) {
       axes(hand.basis, log);
-      trim.pitch = hand.basis[1] - 0.08 * scale * turn;
+      trim.pitch = wheel(hand.basis[1], 0.08, -turn, trim.pitch);
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (depth || (pressed && trim.depth)) trim.depth = {
-      at: (log.a[2] + log.b[2]) / 2 + 0.012 * scale * depth,
+      at: wheel((log.a[2] + log.b[2]) / 2, 0.012, depth, trim.depth?.at),
       back: Math.min(-0.18, log.a[2], log.b[2]),
       front: Math.max(0.19, log.a[2], log.b[2]),
       turn: yaw(log) - yaw(hand.hit.log),

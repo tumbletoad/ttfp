@@ -101,6 +101,22 @@ test('lifting a pinched end makes progress as its load tips off', () => {
   assert.ok(log.b[1] > hit.log.b[1] + 0.15);
 });
 
+test('lifting the end of a split piece under load does not catapult its far end', () => {
+  const h = hearth(), { scene } = h.fire;
+  h.fire.scene = scene.erode(scene.logs[1], 0.67);
+  for (let i = 0; i < 120; i++) if (!h.fire.scene.advance(1 / 60)) break;
+  const x = -0.264, y = 0.211, hit = h.fire.scene.pick(x, y)!;
+  assert.ok(hit.u > 0.9);
+  h.press(x, y, 0, 1);
+  for (let i = 1; i <= 10; i++) {
+    h.send(h.window, 'pointermove', x, y + i * 0.007, { buttons: 1 });
+    h.step();
+  }
+  const lifted = h.fire.scene.logs.find(l => l.grain === hit.log.grain)!;
+  assert.ok(lifted.b[1] > hit.log.b[1] + 0.03);
+  assert.ok(lifted.b[1] > lifted.a[1]);
+});
+
 // Just enough of the page for the event handlers, which are what a user drives.
 class Classes extends Set<string> {
   toggle(name: string, on: boolean) { if (on) this.add(name); else this.delete(name); }
@@ -211,6 +227,93 @@ test('letting go during the final wheel turn completes it as the piece drops', (
   }
 });
 
+test('a slight pointer drift as a wheel turns does not throw the log past its mark', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
+  for (let i = 0; i < 20; i++) h.step();
+  const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
+  h.send(h.window, 'pointermove', 0.001, 0.6, { buttons: 1 });
+  h.scroll(-100, 100);
+  h.send(h.window, 'pointerup', 0.001, 0.6, { buttons: 0 });
+  for (let i = 0; i < 10; i++) h.step();
+  assert.ok(Math.abs(depth(held()) - depth(a) - 0.012) < 0.001);
+  assert.ok(Math.abs(rise(held()) / length - 0.08) < 0.005);
+});
+
+test('a second grip can start after the last held step of a wheel turn', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const grain = h.fire.scene.pick(x, y)!.log.grain;
+  h.press(x, y, 0, 1);
+  h.scroll(0, -100);
+  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+  h.step();
+  h.press(x, y, 0, 1);
+  h.send(h.window, 'pointermove', 0.34, 0.61, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const held = h.fire.scene.logs.find(l => l.grain === grain)!;
+  assert.ok((held.a[1] + held.b[1]) / 2 > 0.45);
+});
+
+test('a side notch in small increments still moves a log resting on the pile', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  assert.ok(h.fire.scene.touching(start.grain));
+  for (let i = 0; i < 5; i++) {
+    h.scroll(0, -20);
+    h.step();
+  }
+  for (let i = 0; i < 8; i++) h.step();
+  const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
+  assert.ok(moved > 0.01 && moved < 0.013);
+});
+
+test('a fine wheel turn lifts the far end of a log carrying weight', () => {
+  const h = hearth(), x = -0.26, y = 0.275;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  assert.ok(h.fire.scene.loads().some(l => l.log.grain === start.grain && l.contacts.some(c => c.force < 0)));
+  for (let i = 0; i < 5; i++) {
+    h.scroll(-20);
+    h.step();
+  }
+  for (let i = 0; i < 8; i++) h.step();
+  const held = h.fire.scene.logs.find(l => l.grain === start.grain)!;
+  assert.ok(rise(held) > rise(start) + 0.01);
+});
+
+test('a last side notch against the pile does not send the wood sliding away', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  for (let i = 0; i < 10; i++) h.step();
+  assert.ok(h.fire.scene.touching(start.grain));
+  h.scroll(0, -100);
+  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+  for (let i = 0; i < 12; i++) h.step();
+  const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
+  assert.ok(moved > 0.005 && moved < 0.018);
+});
+
+test('turning a sliding piece at release keeps its travel and finishes the turn', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.65, { buttons: 1 });
+  for (let i = 0; i < 20; i++) h.step();
+  const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
+  for (let i = 1; i <= 16; i++) {
+    h.send(h.window, 'pointermove', 0.006 * i, 0.65, { buttons: 1 });
+    if (i === 15) h.scroll(-100, 100);
+    h.step();
+  }
+  h.send(h.window, 'pointerup', 0.096, 0.65, { buttons: 0 });
+  for (let i = 0; i < 9; i++) h.step();
+  assert.ok((held().a[0] + held().b[0]) / 2 > 0.125);
+  assert.ok(Math.abs(depth(held()) - depth(a) - 0.012) < 0.001);
+  assert.ok(Math.abs(rise(held()) / length - 0.08) < 0.005);
+});
+
 test('a wheel adjustment immediately before a flick keeps the throw', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
@@ -284,6 +387,29 @@ test('scroll turns the picked end in place and the side wheel moves along the ca
     close(rise(held()), rise(c));
     assert.equal(h.hands.busy, false);
   }
+});
+
+test('small cross-axis motion leaves the other end-drag control available', () => {
+  const move = (dy: number, dx: number, shiftKey = false) => {
+    const h = hearth(), grain = h.fire.scene.pick(0.1, 0.33)!.log.grain;
+    const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+    h.press(0.1, 0.33, 0, 1);
+    h.send(h.window, 'pointermove', 0.1, 0.52, { buttons: 1 });
+    for (let i = 0; i < 40; i++) h.step();
+    for (let i = 0; i < 5; i++) h.scroll(dy, dx, { shiftKey });
+    for (let i = 0; i < 40; i++) h.step();
+    const before = held();
+    h.send(h.window, 'pointermove', -0.1, 0.59, { buttons: 1 });
+    for (let i = 0; i < 40; i++) h.step();
+    const after = held();
+    return { swing: after.a[2] - before.a[2], lift: rise(after) - rise(before), depth: depth(after) };
+  };
+  const tilt = move(-20, 0), side = move(0, 20);
+  assert.ok(tilt.swing > 0.02 && side.lift > 0.04);
+  assert.deepEqual(move(-20, 0.2), tilt);
+  assert.deepEqual(move(-0.2, 20), side);
+  assert.deepEqual(move(20, -0.2, true), side);
+  close(move(-20, 5).depth, tilt.depth + 0.003);
 });
 
 test('a drag from Add accepts both wheel axes before the first tick and leaves browser zoom alone', () => {
