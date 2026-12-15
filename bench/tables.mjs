@@ -49,7 +49,8 @@ export const COLUMNS = {
 /** What was asked, on which machine, whatever the build. */
 export const caseOf = (r) => [r.machine, r.version, r.case.size,
   `fps ${r.mode.fps}`, r.mode.quality && `quality ${r.mode.quality}`, r.mode.solver && `solver ${r.mode.solver}`, r.mode.glyphs,
-  `seed ${r.mode.seed}`, `intensity ${r.mode.intensity}`, ...r.mode.flags.filter((f) => f !== 'screen' && f !== 'no-screen')]
+  `seed ${r.mode.seed}`, r.mode.intensity != null && `intensity ${r.mode.intensity}`,
+  ...r.mode.flags.filter((f) => f !== 'screen' && f !== 'no-screen')]
   .filter(Boolean).join(' ');
 /** Runs that measured the same thing: machine, version, build, size, settings and workload. */
 export const cellOf = (r) => caseOf(r).replace(`${r.machine} ${r.version} `, `${r.machine} ${r.version} ${(r.commit?.slice(0, 8) ?? 'unbuilt') + (r.dirty ? '+' : '')} `);

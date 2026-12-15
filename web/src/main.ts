@@ -34,8 +34,7 @@ const LEVELS: { scale: number; rows: number }[] = [
 const STORE = 'ttfp-web';
 const MOUSE_REST = 1200;
 const TAP_REST = 4000;
-const KNOBS = ['intensity', 'spread', 'draft', 'chimney', 'sparks'] as const;
-type Knob = (typeof KNOBS)[number];
+const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -105,29 +104,11 @@ function fail(why: string, next?: string): void {
   if (panel.open) panel.close();
 }
 
-const clamp01 = (x: number): number => Math.min(Math.max(x, 0), 1);
-
-/**
- * A start value from the address. The intensity is in percent, as `60` or `60%`, and a
- * fraction below 1, as `0.6`, reads as before. The other knobs run from 0 to 1.
- */
-function fromQuery(k: Knob, q: string): number | undefined {
-  const n = Number(q.replace(/%$/, ''));
-  if (q === '' || !Number.isFinite(n)) return undefined;
-  if (k !== 'intensity') return clamp01(n);
-  const fraction = !q.endsWith('%') && !Number.isInteger(n) && n < 1;
-  return clamp01(Math.round(fraction ? n * 100 : n) / 100);
-}
-
-/**
- * The draft, chimney and sparks a fire with `seed` starts from, each a tenth from 0.2 to
- * 0.8, and the intensity a fresh fire draws, a whole percent from 20% to 80%. They come
- * from the seed, so an address with a seed lights the same fire.
- */
-function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks' | 'intensity'> {
+/** Air and sparks come from the seed so a saved address lights the same fire. */
+function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks'> {
   const rng = new Rng([(seed[0] ^ 0x5bd1e995) >>> 0, (seed[1] ^ 0x27d4eb2f) >>> 0]);
   const between = (): number => (2 + Math.floor(rng.uniform(0, 7))) / 10;
-  return { draft: between(), chimney: between(), sparks: between(), intensity: (20 + Math.floor(rng.uniform(0, 61))) / 100 };
+  return { draft: between(), chimney: between(), sparks: between() };
 }
 
 function randomSeed(): Key {
@@ -165,13 +146,12 @@ async function start(): Promise<void> {
   const stored = load();
   let seedNumber = query.has('seed') ? Number(query.get('seed')) : null;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : randomSeed();
-  // A visit starts at 60% and the default spread, with the rest drawn from the seed.
-  const { draft, chimney, sparks } = drawn(seed);
-  const params: Params = { ...defaults(), draft, chimney, sparks };
+  const params: Params = { ...defaults(), ...drawn(seed) };
   for (const k of KNOBS) {
     const q = query.get(k);
-    const v = q === null ? undefined : fromQuery(k, q);
-    if (v !== undefined) params[k] = v;
+    if (!q) continue;
+    const value = Number(q.replace(/%$/, ''));
+    if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
   }
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = (stored.losses ?? 0) > 0 ? Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1) : 0;
@@ -317,18 +297,6 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
-  const intensity = panel.querySelector<HTMLInputElement>('#intensity')!;
-  const strength = panel.querySelector('#strength')!;
-  const showIntensity = () => {
-    const value = intensity.value + '%';
-    strength.textContent = value;
-    intensity.style.setProperty('--value', value);
-    intensity.setAttribute('aria-valuetext', value);
-  };
-  intensity.addEventListener('input', () => {
-    params.intensity = intensity.valueAsNumber / 100;
-    showIntensity();
-  });
   const feed = panel.querySelector<HTMLInputElement>('[name=feed]')!;
   feed.checked = true;
   const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on);
@@ -422,8 +390,6 @@ async function start(): Promise<void> {
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
-      intensity.valueAsNumber = Math.round(100 * params.intensity);
-      showIntensity();
       hideControls();
       choice.checked = true;
       qualityChoice.value = quality;
@@ -753,7 +719,7 @@ async function start(): Promise<void> {
     fire: (): Recording['fire'] => ({
       seed: seedNumber,
       key: [seed[0], seed[1]] as [number, number],
-      params: { intensity: params.intensity, spread: params.spread, draft: params.draft, chimney: params.chimney, sparks: params.sparks },
+      params: { ...params },
       substeps: 1,
       age: fire.age,
     }),
@@ -780,7 +746,7 @@ async function start(): Promise<void> {
       running = false;
     },
     set(p: Partial<Params>): void {
-      Object.assign(params, p);
+      for (const k of KNOBS) if (p[k] !== undefined) params[k] = p[k];
     },
     relight(n: number): void {
       seedNumber = n;

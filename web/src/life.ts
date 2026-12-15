@@ -6,7 +6,6 @@ import { FUEL_DEPTH } from './camera';
 import { type Key, Rng, fbm } from './rng';
 
 export interface Params {
-  intensity: number;
   spread: number;
   draft: number;
   chimney: number;
@@ -14,19 +13,15 @@ export interface Params {
 }
 
 /** The fire a visit starts from. In a browser window the bed looks best a little short of the full width. */
-export const defaults = (): Params => ({ intensity: 0.6, spread: 0.9, draft: 0.3, chimney: 0.8, sparks: 0.4 });
+export const defaults = (): Params => ({ spread: 0.9, draft: 0.3, chimney: 0.8, sparks: 0.4 });
 
-/**
- * Gas the wood gives off, litres a second per meter of burning bed, at 0%, 50% and 100%
- * of the intensity. Between them it grows as 1 + A (e^(k p) - 1) with `p` in percent,
- * nearly by the same factor with each percent above the low end, so a percent changes
- * the flames about as much near smouldering as near roaring. A meter of bed gives off
- * the same gas at every spread.
- */
+// The opening fire ramps up to this reference burn as the vents catch.
+// Each piece releases only the gas its heat and remaining fuel allow.
+export const STEADY = 0.6;
 const GAS_AT_0 = 1;
 const GAS_AT_50 = 50;
 const GAS_AT_100 = 500;
-/** e^(50 k), and A, from the three anchors. */
+// Two equal steps up the exponential curve pass through all three gas flows.
 const HALF_RISE = (GAS_AT_100 - GAS_AT_0) / (GAS_AT_50 - GAS_AT_0) - 1;
 const GAS_SCALE = (GAS_AT_50 - GAS_AT_0) / (HALF_RISE - 1);
 export const VENTS = 0.01;
@@ -43,9 +38,9 @@ export const EDDY_RISE = 0.3;
 const STILL_AIR = 0.15;
 const UNREST_LIFE = 40;
 
-/** Gas the wood gives off at `intensity`, from 0 to 1, in litres a second per meter of burning bed. */
-export function gasPerMeter(intensity: number): number {
-  const i = Number.isNaN(intensity) ? 0 : Math.min(Math.max(intensity, 0), 1);
+/** Reference flow in litres a second per metre at a given degree of combustion. */
+export function gasPerMeter(burn: number): number {
+  const i = Number.isNaN(burn) ? 0 : Math.min(Math.max(burn, 0), 1);
   return GAS_AT_0 + GAS_SCALE * (HALF_RISE ** (2 * i) - 1);
 }
 
@@ -81,11 +76,11 @@ export class Life {
     this.eddies = rng.next();
   }
 
-  weather(t: number, intensity: number, draft: number, out: Weather): void {
+  weather(t: number, kindled: number, draft: number, out: Weather): void {
     draft = Math.min(Math.max(draft, 0), 1);
     const supply = Math.exp(SUPPLY_SPREAD * fbm(this.supply, t / SUPPLY_LIFE, 3));
     const perVent = 1e-3 / (VENTS * FUEL_DEPTH);
-    const wood = gasPerMeter(intensity) * perVent;
+    const wood = gasPerMeter(STEADY * kindled) * perVent;
     const unrest = STILL_AIR + draft * (1 + 0.5 * fbm(this.unrestKey, t / UNREST_LIFE, 2));
     const gust = fbm(this.gust, t / GUST_LIFE, 3);
     const shear = fbm(this.shear, t / (1.7 * GUST_LIFE), 2);

@@ -1,6 +1,6 @@
 import { BED_DEPTH, FLOOR } from './camera';
 import { DT } from './grid';
-import { gasPerMeter, PATCH_LIFE } from './life';
+import { gasPerMeter, PATCH_LIFE, STEADY } from './life';
 import { STRIKE_SPEED } from './motion';
 import { type Key, noise, placeSeed, Rng } from './rng';
 import { FIRST_FRESH, grip, half, type Load, type Log, type Scene, smooth, type Strike } from './scene';
@@ -9,7 +9,7 @@ import { kilograms } from './solid';
 // Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
 const AREA = 0.56;
-const STOCK = 0.001 * gasPerMeter(0.6) * 2400 / (AREA * 0.045 / 2);
+const STOCK = 0.001 * gasPerMeter(STEADY) * 2400 / (AREA * 0.045 / 2);
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
 // Gas flux at half response (m³/s per m²). A small flame can expose a hot face

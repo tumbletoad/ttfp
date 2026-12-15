@@ -30,7 +30,7 @@ const seconds = Number(opt('seconds', '20'));
 const warmup = Number(opt('warmup', '10'));
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const profile = opt('profile', '');
-const fire = `seed=1&intensity=60&spread=0.9&draft=0.5&chimney=0.5&sparks=0.5&quality=high&fps=60${opt('extra', '')}`;
+const fire = `seed=1&spread=0.9&draft=0.5&chimney=0.5&sparks=0.5&quality=high&fps=60${opt('extra', '')}`;
 const { executablePath, args } = chrome(opt('chrome'));
 
 const page = readFileSync(new URL('../dist/index.html', import.meta.url));

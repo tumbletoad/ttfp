@@ -44,10 +44,8 @@ function caught(age: number): number {
   return 1 - (1 - KNEE_SHARE) * left * left;
 }
 
-/** The share of its intensity the fire burns at `age` seconds into the opening. */
+/** The first vents catch quickly, then the rest of the pile warms more gradually. */
 function kindled(age: number): number {
-  // Gas release rises exponentially with intensity. Let the first vents catch
-  // early, then ease into the requested setting as the fire spreads.
   const t = Math.min(Math.max(age / KINDLED, 0), 1);
   return Math.sqrt(t * (2 - t));
 }
@@ -365,7 +363,7 @@ export class Fire {
     this.age += DT;
     const t = this.steps * DT;
     this.spread += Math.min(Math.max(aim - this.spread, -SPREAD_RATE * DT), SPREAD_RATE * DT);
-    this.life.weather(t, params.intensity * kindled(this.age), params.draft, this.weather);
+    this.life.weather(t, kindled(this.age), params.draft, this.weather);
     this.writeStep(params);
     cpu?.close();
 
