@@ -6,10 +6,12 @@ import { type Key, noise, placeSeed, Rng } from './rng';
 import { FIRST_FRESH, grip, half, type Load, type Log, type Scene, smooth, type Strike } from './scene';
 import { kilograms } from './solid';
 
-// Reference area per metre of bed. A 45 mm radius split holds 40 minutes'
+// Air-exposed area per metre of bed. A 45 mm radius log holds eight minutes'
 // gas at its initial flux. As the surface recedes, the remainder lasts longer.
-const AREA = 0.56;
-const STOCK = 0.001 * gasPerMeter(STEADY) * 2400 / (AREA * 0.045 / 2);
+const AREA = 0.5;
+const STOCK = 0.001 * gasPerMeter(STEADY) * 480 / (AREA * 0.045 / 2);
+// Drying a fresh face takes as much heat as raising the wood by this many kelvin.
+const DRYING = 260;
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
 // Gas flux at half response (m³/s per m²). A small flame can expose a hot face
@@ -59,6 +61,8 @@ class Section {
   initial: number;
   left: number;
   kelvin: number;
+  // Heat still needed to dry this section, in kg·K on the same round basis as capacity.
+  moisture: number;
   x = 0;
   y = 0;
   z = 0;
@@ -66,6 +70,7 @@ class Section {
   radius: number;
   volume = 0;
   exposure = 0;
+  air = 1;
   share = 0;
   flame = 0;
   warm = 0;
@@ -86,6 +91,7 @@ class Section {
     this.capacity = STOCK * Math.PI * length * (a * a + a * b + b * b) / 3;
     this.left = this.initial = stock * this.capacity;
     this.kelvin = kelvin;
+    this.moisture = stock === 1 ? DRYING * sectionMass(this) : 0;
   }
 }
 
@@ -224,7 +230,11 @@ export class Wood {
       // The ledger uses round volumes. All thirds lose the same fraction to the axe.
       if (!parts[0].volume) {
         const ratio = scene.mass(log, 1, 1) / kilograms(1, 1);
-        for (const s of parts) s.volume = ratio * s.capacity / STOCK;
+        for (const s of parts) {
+          s.volume = ratio * s.capacity / STOCK;
+          // A 40 mm radius round has a ten-second time constant. Thin and split faces warm faster.
+          s.warm = -Math.expm1(-DT * 0.02 * s.area / (10 * s.volume));
+        }
       }
       parts.forEach((s, i) => {
         s.radius = (radius(log, i) + radius(log, i + 1)) / 2;
@@ -249,6 +259,7 @@ export class Wood {
       this.data[4 * s.owner] = s.kelvin;
       this.data[4 * s.owner + 3] = s.spent;
       s.exposure = 0;
+      s.air = 1;
     }
     this.pairs.length = 0;
     const weight = (gap: number, along: boolean, up: boolean) =>
@@ -265,6 +276,11 @@ export class Wood {
         // One symmetric path in both directions. Along the grain only adjacent thirds touch.
         const r = Math.min(a.radius, b.radius);
         const path = same && !along ? 0 : Math.min(1, r * r / (d * d));
+        // A neighbour screens about r²/(4d²) of the air around a face.
+        if (!same) {
+          a.air *= 1 - path / 4;
+          b.air *= 1 - path / 4;
+        }
         a.exposure += path;
         b.exposure += path;
         this.pairs.push({ a, b, path,
@@ -280,7 +296,7 @@ export class Wood {
     const b = this.add(half(parent.dry, true, right.grain, cut), parent.share - a.share);
     a.settled = b.settled = seconds + SETTLE;
     const parts = [...a.parts, ...b.parts];
-    for (const p of parts) p.initial = p.capacity = p.left = p.kelvin = 0;
+    for (const p of parts) p.initial = p.capacity = p.left = p.kelvin = p.moisture = 0;
     parent.parts.forEach((s, i) => {
       const lo = radius(parent.dry, i), hi = radius(parent.dry, i + 1);
       const heat = sectionMass(s) * s.kelvin;
@@ -295,6 +311,7 @@ export class Wood {
         p.initial += f * s.initial;
         p.left += f * s.left;
         p.kelvin += f * heat;
+        p.moisture += f * s.moisture;
         prior = volume;
       });
     });
@@ -413,20 +430,20 @@ export class Wood {
     for (const s of this.active) {
       const lit = smooth((reach - Math.abs(s.x)) / 0.08);
       const patch = noise(this.patches, (s.x + 0.55 * s.y + wander) / 0.16, t / PATCH_LIFE + s.z / 0.14);
-      const active = smooth((s.kelvin - 570) / 260) * (0.15 + 0.85 * smooth(s.left / (0.15 * s.capacity)));
+      // Ease out of full flux into a charcoal tail proportional to the last volatile stock.
+      const fuel = Math.min(1, s.left / (0.4 * s.capacity));
+      const active = s.moisture ? 0 : smooth((s.kelvin - 570) / 260) * fuel * (2 - fuel);
       const area = s.area * Math.sqrt(0.1 + 0.9 * s.left / s.initial);
       const burning = Math.max(lit, smooth((s.kelvin - 600) / 170) * caught);
-      const rate = supply * area / AREA * burning * active * Math.exp(0.85 * patch - 0.08);
+      const rate = supply * s.air * area / AREA * burning * active * Math.exp(0.85 * patch - 0.08);
       const debit = Math.min(s.left, rate * DT);
       s.left -= debit;
       total += debit / DT;
       this.data[4 * s.owner + 1] = debit / DT;
       this.data[4 * s.owner + 3] = s.spent;
-      const bed = lit * s.bed * (this.bedHeat?.(s.x, s.z) ?? 1);
-      s.base = 850 * bed;
+      const bed = this.bedHeat?.(s.x, s.z) ?? 1;
+      s.base = 850 * lit * s.bed * bed * (1 - 0.6 * (1 - bed) * smooth((2 * s.volume / s.area - 0.015) / 0.012));
       s.flame = debit / (debit + DT * FLAME_FLUX * area);
-      // Indirect heat soaks in slowly until the section itself catches.
-      s.warm = COOL + (WARM - COOL) * Math.max(bed, s.flame);
       // Only local sources sustain radiation. A receding fire covers less of the original face.
       const cover = debit / (debit + DT * COVER_FLUX * s.area);
       s.radiant = Math.min(s.kelvin - 300, heating(s.base, cover));
@@ -444,8 +461,17 @@ export class Wood {
     }
     for (const s of this.active) {
       const target = 300 + heating(s.base, s.flame);
-      const rate = target > s.kelvin ? s.warm : COOL;
-      this.data[4 * s.owner] = s.kelvin + (target - s.kelvin) * rate + COOL * s.heat / (s.share * s.exposure);
+      const warm = Math.max(s.warm, WARM * s.flame);
+      const rate = target > s.kelvin ? warm : COOL;
+      let next = s.kelvin + (target - s.kelvin) * rate + COOL * s.heat / (s.share * s.exposure);
+      // Only heat above boiling can drive off moisture. Cooling cannot put it back.
+      if (s.moisture > 0 && next > 373) {
+        const mass = sectionMass(s);
+        const used = Math.min(s.moisture, (next - 373) * mass);
+        s.moisture -= used;
+        next -= used / mass;
+      }
+      this.data[4 * s.owner] = next;
       s.kelvin = this.data[4 * s.owner];
     }
     return total;

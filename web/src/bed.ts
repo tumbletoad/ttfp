@@ -87,7 +87,7 @@ export class EmberBed {
         const flow = wood.data[4 * s.owner + 1];
         if (flow > 0) {
           const gap = Math.max(0, s.y - s.radius - BED_TOP);
-          this.disturb(s.x, s.z, FEED * flow / (1 + (gap / 0.12) ** 2));
+          this.disturb(s.x, s.z, FEED * flow / (1 + (gap / 0.08) ** 4));
         }
       }
     }
