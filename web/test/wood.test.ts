@@ -619,6 +619,24 @@ test('loads stay on pieces still in the scene after a nudge and after a snap', (
   check(settled(spend(-2).next));
 });
 
+test('switching off automatic wood lets the pile burn out and cancels a pending refill', () => {
+  const { wood, scene } = hearth();
+  wood.autoFeed = false;
+  wood.step(5, 1, 1e6, 0);
+  const empty = wood.tend(scene, 6);
+  wood.layout(empty);
+  assert.equal(empty.logs.length, 0);
+  assert.equal(tended(wood, empty, 600), empty);
+  assert.ok(empty.add(empty.fresh()!)?.logs.length);
+
+  wood.autoFeed = true;
+  assert.equal(wood.tend(empty, 601), empty);
+  wood.autoFeed = false;
+  assert.equal(tended(wood, empty, 602), empty);
+  wood.autoFeed = true;
+  assert.equal(tended(wood, empty, 603).logs.length, 1);
+});
+
 test('a hold or a resize interrupts the tender before it commits a log or its fuel', () => {
   for (const hold of [true, false]) {
     const { wood, scene } = hearth();

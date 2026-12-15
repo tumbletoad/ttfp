@@ -140,6 +140,10 @@ export class Fire {
     return fits;
   }
 
+  set autoFeed(enabled: boolean) {
+    this.wood.autoFeed = enabled;
+  }
+
   /** Accept the last proposal before the next fixed step. */
   tend(scene: Scene, holding = false, picked?: number): void {
     if (picked !== undefined) this.poses.picked = picked;
