@@ -157,6 +157,8 @@ function hearth(open = false) {
   let taps = 0;
   const fire = {
     scene: pile(),
+    tending: { autoFeed: false },
+    bed: { at: (_x: number, _z: number) => 1 },
     tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
     tap() { taps++; },
     strokes: [] as [string, number, number][],
@@ -451,6 +453,33 @@ test('a newly gripped piece turns and moves in depth without a drag, then cancel
     assert.deepEqual(h.fire.scene.pack(), before);
     assert.equal(h.fire.scene.fresh()!.grain, grain);
     assert.ok(!h.hands.busy && !h.canvas.captured.size && !h.add.captured.size);
+  }
+});
+
+test('Quick Add avoids cold edges when restarting a sparse Manual fire', () => {
+  for (const mode of ['dying', 'hot', 'automatic', 'pile']) {
+    const h = hearth(), { fire } = h;
+    if (mode !== 'pile') for (const grain of h.grains().slice(1)) fire.scene = fire.scene.remove(grain, 'hand');
+    fire.tending.autoFeed = mode === 'automatic';
+    fire.bed.at = x => mode === 'hot' || Math.abs(x) < 0.1 ? 0.6 : 0;
+    function checkSpot(piece: Log) {
+      const x = (piece.a[0] + piece.b[0]) / 2;
+      assert.ok(Math.abs(x) > 0.1);
+      const laid = fire.scene.logs.at(-1)!;
+      assert.equal(laid.grain, piece.grain);
+      close((laid.a[0] + laid.b[0]) / 2, mode === 'dying' ? 0 : x);
+      close(depth(laid), mode === 'dying' ? 0 : depth(piece));
+    }
+    const twig = fire.scene.fresh('hand', 'twig')!;
+    h.hands.select('twig');
+    h.hands.addWood();
+    checkSpot(twig);
+    h.hands.select('split');
+    const split = fire.scene.fresh('hand', 'split')!;
+    h.over(h.add);
+    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointerup', 0.6, 0.86, { button: 0, buttons: 0 });
+    checkSpot(split);
   }
 });
 
