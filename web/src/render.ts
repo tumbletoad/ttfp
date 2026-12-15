@@ -197,7 +197,7 @@ export class Renderer {
     this.soot = device.createBuffer({ size: table.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.soot, 0, table);
     this.view.set([...flameFront(), SLANT * SPAN_Z / (DEPTH_CELLS * VIEW_HEIGHT)], 24);
-    this.view.set([...tint(table), 0], 28);
+    this.view.set([...tint(table), 1 / DEPTH_CELLS], 28);
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   }
 
