@@ -4,7 +4,7 @@
 // the viewer from the middle of the fire's depth, all in meters. The viewer looks a
 // little down, so a point `z` toward them shows `SLANT * z` lower in the picture.
 
-import { BED_DEPTH, BED_TOP, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
+import { BED_DEPTH, BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, wake } from './motion';
 import { extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch } from './solid';
 export { timber } from './solid';
@@ -99,17 +99,28 @@ function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span
   };
 }
 
-/** Lift the point u of the way along the grain to the hand, turning about it in plan. */
+/** Lift the point u along the grain. An explicit pitch in radians can pass through vertical. */
 export function grip(l: Log, u: number, hand: V3, turn = 0, pitch?: number): Log {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
-  const length = Math.hypot(x, y, z), yaw = Math.atan2(z, x) + turn;
+  const length = Math.hypot(x, y, z), heading = Math.atan2(z, x);
   const lift = hand[1] - (l.a[1] + u * y);
-  const rise = pitch === undefined ? y + (2 * u - 1) * lift : pitch * length;
   const limit = Math.max(TILT * length, Math.abs(y));
-  const dy = Math.max(-limit, Math.min(limit, rise));
-  const span = Math.sqrt(Math.max(0, length * length - dy * dy));
+  const dy = pitch === undefined ? Math.max(-limit, Math.min(limit, y + (2 * u - 1) * lift)) : length * Math.sin(pitch);
+  let span = pitch === undefined ? Math.sqrt(Math.max(0, length * length - dy * dy)) : length * Math.cos(pitch);
+  // Keep the heading in the endpoints even at the pole, as in pose().
+  if (Math.abs(span) < length * 1e-9) span = length * 1e-9;
+  let yaw = heading + turn;
+  // A long beam can be wider than the hearth is deep. Limit its swing
+  // in plan without shortening the beam or stopping the wheel turn.
+  if (pitch !== undefined && length > SPAN_Z) {
+    const across = Math.round(heading / Math.PI) * Math.PI;
+    const room = Math.asin(SPAN_Z / length);
+    yaw = across + room * 2 / Math.PI * Math.asin(Math.sin((yaw - across) * Math.PI / (2 * room)));
+  }
   const end = (t: number): V3 => [hand[0] + t * span * Math.cos(yaw), hand[1] + t * dy, hand[2] + t * span * Math.sin(yaw)];
-  return { ...l, a: end(-u), b: end(1 - u) };
+  const moved = { ...l, a: end(-u), b: end(1 - u) };
+  if (span < 0) moved.roll = (l.roll ?? 0) + Math.PI;
+  return moved;
 }
 
 type Placement = 'hand' | 'tender' | 'add' | { slide: boolean; depth: boolean };

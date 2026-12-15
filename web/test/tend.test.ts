@@ -5,7 +5,7 @@ import type { Fire } from '../src/fire';
 import { Life } from '../src/life';
 import { axes } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
-import { grip, Scene, type Log } from '../src/scene';
+import { grip, type Hit, Scene, type Log } from '../src/scene';
 import { lift, tending } from '../src/tend';
 
 function pile(seed = 17) {
@@ -16,25 +16,30 @@ function pile(seed = 17) {
 
 const close = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} vs ${b}`);
 
+function basis(log: Log) {
+  const b = new Float64Array(9);
+  axes(b, log);
+  return b;
+}
+
+function patch(hit: Hit, held: Log) {
+  const a = basis(hit.log), b = basis(held);
+  const at = held.a.map((v, i) => hit.point.reduce((sum, p, j) =>
+    sum + (p - hit.log.a[j]) * (a[j] * b[i] + a[j + 3] * b[i + 3] + a[j + 6] * b[i + 6]), v));
+  return { x: at[0], y: at[1] - SLANT * at[2] };
+}
+
 test('the picked bark stays under the hand while either end swings', () => {
   const scene = pile();
-  const basis = (log: Log) => {
-    const b = new Float64Array(9);
-    axes(b, log);
-    return b;
-  };
   for (const [x, y] of [[-0.18, 0.235], [0.59, 0.27], [0.033, 0.244]]) {
     const hit = scene.pick(x, y)!;
-    const a = basis(hit.log);
     for (const [dx, dy] of [[0, 0], [0.01, 0.02], [-0.12, 0.26], [0.15, 0.21]]) {
       const hand = { x: x + dx, y: y + dy };
       const held = lift(hit, hand, false);
       if (!dy) for (const end of ['a', 'b'] as const) held[end].forEach((v, k) => close(v, hit.log[end][k]));
-      const b = basis(held);
-      const at = held.a.map((v, i) => hit.point.reduce((sum, p, j) =>
-        sum + (p - hit.log.a[j]) * (a[j] * b[i] + a[j + 3] * b[i + 3] + a[j + 6] * b[i + 6]), v));
-      close(at[0], hand.x);
-      close(at[1] - SLANT * at[2], hand.y);
+      const at = patch(hit, held);
+      close(at.x, hand.x);
+      close(at.y, hand.y);
     }
   }
 });
@@ -296,6 +301,25 @@ test('a fine wheel turn lifts the far end of a log carrying weight', () => {
   assert.ok(rise(held) > rise(start) + 0.01);
 });
 
+test('a fine reverse turn under load also works when another event shares its frame', () => {
+  for (const move of [true, false]) {
+    const h = hearth(), x = -0.26, y = 0.275;
+    const grain = h.fire.scene.pick(x, y)!.log.grain;
+    const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+    h.press(x, y, 0, 1);
+    for (let i = 0; i < 5; i++) {
+      h.scroll(-20);
+      h.step();
+    }
+    const before = rise(held());
+    if (move) h.send(h.window, 'pointermove', x + 0.0012, y, { buttons: 1 });
+    else h.scroll(-1);
+    h.scroll(20);
+    for (let i = 0; i < 8; i++) h.step();
+    assert.ok(rise(held()) < before);
+  }
+});
+
 test('a last depth adjustment against the pile does not send the wood sliding away', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
@@ -401,13 +425,9 @@ test('scroll turns the picked end in place and the side wheel moves along the ca
     const c = held();
     assert.ok(depth(c) < depth(b) && depth(c) > depth(b) - 0.025);
     close(rise(b), rise(c));
-    const old = new Float64Array(9), now = new Float64Array(9);
-    axes(old, hit.log);
-    axes(now, c);
-    const at = c.a.map((v, i) => hit.point.reduce((sum, p, j) =>
-      sum + (p - hit.log.a[j]) * (old[j] * now[i] + old[j + 3] * now[i + 3] + old[j + 6] * now[i + 6]), v));
-    close(at[0], x);
-    close(at[1] - SLANT * at[2], 0.5);
+    const at = patch(hit, c);
+    close(at.x, x);
+    close(at.y, 0.5);
     h.scroll(100, 0, { shiftKey: true });
     h.send(h.window, 'pointerup', x, 0.5, { button: 0, buttons: 0 });
     h.send(h.window, 'lostpointercapture', x, 0.5, {});
@@ -479,21 +499,279 @@ test('a drag from Add accepts both wheel axes before the first tick and leaves b
   assert.ok(!h.scroll(100).defaultPrevented);
 });
 
-test('scroll stops at the walls and the pitch limit, then reverses by a fraction of a notch', () => {
+test('each lap turns the picked wood through vertical, swings in depth and retraces on reversal', () => {
+  const h = hearth(), hit = h.fire.scene.pick(0.033, 0.244)!;
+  const held = () => h.fire.scene.logs.find(l => l.grain === hit.log.grain)!;
+  const mass = () => h.fire.scene.loads().find(l => l.log.grain === hit.log.grain)!.mass;
+  const before = mass();
+  h.press(0.033, 0.244, 0, 1);
+  h.send(h.window, 'pointermove', 0, 0.61, { buttons: 1 });
+  for (let i = 0; i < 40; i++) h.step();
+  const start = basis(held());
+  let last = start;
+  const lap = (sign: number) => {
+    let turned = 0, high = 0, low = 0;
+    for (let i = 0; i < 120; i++) {
+      if (i < 80) h.scroll(-sign * 100);
+      h.step();
+      const now = basis(held());
+      assert.ok(now.every((v, j) => Math.abs(v - last[j]) < 0.12));
+      const at = patch(hit, held());
+      assert.ok(Math.hypot(at.x, at.y - 0.61) < 0.01);
+      high = Math.max(high, now[1]);
+      low = Math.min(low, now[1]);
+      // Measure the arc in 3D. A lap need not return to its starting angle on screen.
+      turned += Math.acos(Math.min(1, last[0] * now[0] + last[1] * now[1] + last[2] * now[2]));
+      last = now;
+    }
+    assert.ok(high > 0.999 && low < -0.999);
+    assert.ok(Math.abs(turned - 2 * Math.PI) < 0.1);
+    const at = patch(hit, held());
+    close(at.x, 0);
+    close(at.y, 0.61);
+    return last;
+  };
+  const first = lap(1), second = lap(1);
+  assert.ok(Math.abs(first[2] - start[2]) > 0.05 && Math.abs(second[2] - first[2]) > 0.03);
+  lap(-1).forEach((v, i) => close(v, first[i]));
+  lap(-1).forEach((v, i) => close(v, start[i]));
+  assert.equal(mass(), before);
+  assert.equal(held().ra, hit.log.ra);
+  assert.equal(held().rb, hit.log.rb);
+  h.hands.cancel();
+  assert.deepEqual(held(), hit.log);
+});
+
+test('a fresh log flips flat, turns crosswise and carries on past the crosswise lay', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const start = basis(held());
+  for (let half = 1; half <= 13; half++) {
+    for (let i = 0; i < 40; i++) { h.scroll(-100); h.step(); }
+    for (let i = 0; i < 24; i++) h.step();
+    const now = basis(held());
+    close(now[1], 0);
+    if (half === 1) close(now[0], -start[0]);
+    if (half === 5) assert.ok(Math.abs(now[2]) > 0.99);
+    if (half === 7) assert.ok(Math.abs(now[0]) > 0.6);
+    // Four more laps bring a new angle between a crosswise lay and its neighbour.
+    if (half === 13) assert.ok(Math.abs(now[0]) > 0.15 && Math.abs(now[0]) < 0.25);
+    if (half === 6) {
+      h.scroll(0, 100);
+      for (let i = 0; i < 30; i++) h.step();
+      basis(held()).forEach((v, i) => close(v, now[i]));
+    }
+  }
+});
+
+test('the wheel still turns the same way after dropping and picking up a flipped log', () => {
+  const h = hearth();
+  for (const grain of h.grains()) h.fire.scene = h.fire.scene.remove(grain);
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  h.scroll(-4000);
+  for (let i = 0; i < 80; i++) h.step();
+  h.send(h.window, 'pointerup', 0, 0.62, { buttons: 0 });
+  for (let i = 0; i < 400; i++) h.step();
+  const log = h.fire.scene.logs[0];
+  assert.ok(log.a[0] > log.b[0]);
+  h.press((log.a[0] + log.b[0]) / 2, (log.a[1] + log.b[1]) / 2 - SLANT * depth(log), 0, 1);
+  h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
+  for (let i = 0; i < 60; i++) h.step();
+  const before = rise(h.fire.scene.logs[0]);
+  h.scroll(-500);
+  for (let i = 0; i < 30; i++) h.step();
+  assert.ok(rise(h.fire.scene.logs[0]) < before - 0.04);
+});
+
+test('an end can swing above the picture while held, and dragging the grip out still removes the log', () => {
+  const h = hearth(), hit = h.fire.scene.pick(-0.18, 0.235)!;
+  h.press(-0.18, 0.235, 0, 1);
+  h.send(h.window, 'pointermove', 0, 0.8, { buttons: 1 });
+  for (let i = 0; i < 60; i++) h.step();
+  for (let i = 0; i < 80; i++) {
+    h.scroll(-100);
+    for (let j = 0; j < 4; j++) h.step();
+  }
+  assert.deepEqual(h.fire.departed, []);
+  h.send(h.window, 'pointermove', 1.2, 0.8, { buttons: 1 });
+  for (let i = 0; i < 90; i++) h.step();
+  assert.deepEqual(h.fire.departed, [hit.log.grain]);
+});
+
+test('a wheel adjustment still lets a drag carry the log out inside a full window', () => {
+  const h = hearth(), grain = h.fire.scene.pick(-0.18, 0.235)!.log.grain;
+  h.press(-0.18, 0.235, 0, 1);
+  h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  h.scroll(-100);
+  for (let i = 0; i < 10; i++) h.step();
+  h.send(h.window, 'pointermove', h.fire.scene.halfWidth - 0.002, 0.6, { buttons: 1 });
+  for (let i = 0; i < 50; i++) h.step();
+  assert.deepEqual(h.fire.departed, [grain]);
+  assert.equal(h.hands.busy, false);
+});
+
+test('a swing past the edge lets the hand bring the wood back or let it go there', () => {
+  for (const back of [false, true]) {
+    const h = hearth(), grain = h.fire.scene.pick(-0.18, 0.235)!.log.grain;
+    h.press(-0.18, 0.235, 0, 1);
+    h.send(h.window, 'pointermove', 0, 0.84, { buttons: 1 });
+    for (let i = 0; i < 50; i++) h.step();
+    h.scroll(-2000);
+    for (let i = 0; i < 45; i++) h.step();
+    assert.ok(h.hands.busy);
+    if (back) {
+      // A small pull inward leaves the far end outside while the grip settles.
+      h.send(h.window, 'pointermove', 0, 0.835, { buttons: 1 });
+      for (let i = 0; i < 45; i++) h.step();
+      assert.ok(h.hands.busy);
+      h.send(h.window, 'pointermove', 0, 0.48, { buttons: 1 });
+      for (let i = 0; i < 45; i++) h.step();
+      assert.ok(h.hands.busy);
+    }
+    h.send(h.window, 'pointerup', 0, back ? 0.48 : 0.84, { buttons: 0 });
+    h.step();
+    assert.deepEqual(h.fire.departed, back ? [] : [grain]);
+  }
+});
+
+test('opposite wheel notches in the same frame add up before the log starts to turn', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const start = basis(held());
+  h.scroll(-100);
+  h.scroll(100);
+  for (let i = 0; i < 40; i++) h.step();
+  basis(held()).forEach((value, i) => close(value, start[i]));
+  h.scroll(-300);
+  h.scroll(100);
+  for (let i = 0; i < 40; i++) h.step();
+  close(basis(held())[1], Math.sin(Math.PI / 20));
+});
+
+test('one notch back cancels the rest of a fast spin in the air', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  h.scroll(-8000);
+  for (let i = 0; i < 10; i++) h.step();
+  const before = basis(held());
+  h.send(h.window, 'pointermove', 0, 0.681, { buttons: 1 });
+  h.scroll(100);
+  for (let i = 0; i < 25; i++) {
+    h.step();
+    const now = basis(held());
+    assert.ok(now[0] > 0 && now[1] > 0);
+  }
+  assert.ok(basis(held())[1] < before[1]);
+});
+
+test('a depth notch just short of vertical keeps the same side of the bark up', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', -0.1, 0.4, { buttons: 1 });
+  for (let i = 0; i < 40; i++) h.step();
+  h.scroll(-3000);
+  for (let i = 0; i < 18; i++) h.step();
+  const before = basis(held());
+  assert.ok(before[0] > 0 && before[1] > 0.99);
+  assert.ok(h.fire.scene.touching(held().grain));
+  h.scroll(0, 25);
+  for (let i = 0; i < 40; i++) h.step();
+  assert.ok(basis(held()).every((v, i) => Math.abs(v - before[i]) < 0.3));
+  h.send(h.window, 'pointermove', -0.1, 0.66, { buttons: 1 });
+  for (let i = 0; i < 40; i++) h.step();
+  for (let i = 0; i < 6; i++) { h.scroll(-100); h.step(); }
+  for (let i = 0; i < 30; i++) h.step();
+  assert.ok(basis(held())[0] < -0.2);
+});
+
+test('a wheel burst on Add takes the long way around and the last notch can cross vertical on release', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
+  for (let i = 0; i < 20; i++) h.step();
+  h.scroll(-100 * 99.5);
+  let inverted = false;
+  for (let i = 0; i < 120; i++) {
+    h.step();
+    inverted ||= basis(held())[0] < -0.9;
+  }
+  const before = basis(held());
+  assert.ok(inverted && before[0] > 0.03 && before[1] > 0.99);
+  h.scroll(-100);
+  h.send(h.window, 'pointerup', 0, 0.62, { buttons: 0 });
+  for (let i = 0; i < 9; i++) h.step();
+  const after = basis(held());
+  assert.ok(after[0] < -0.03 && after[1] > 0.99);
+  assert.ok(after.every((v, i) => Math.abs(v - before[i]) < 0.1));
+  const y = (held().a[1] + held().b[1]) / 2 - SLANT * depth(held());
+  assert.ok(y < 0.55);
+  assert.equal(h.fire.scene.pick(0, y)?.log.grain, held().grain);
+});
+
+test('a long wheel burst stops when a stationary hand releases the log', () => {
+  for (const delay of [5, 14, 70]) {
+    const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 });
+    for (let i = 0; i < 30; i++) h.step();
+    h.scroll(-8000);
+    for (let i = 0; i < delay; i++) h.step();
+    const before = basis(held());
+    h.send(h.window, 'pointerup', 0, 0.68, { buttons: 0 });
+    for (let i = 0; i < 12; i++) h.step();
+    const after = basis(held());
+    assert.ok(before[0] * after[0] + before[1] * after[1] + before[2] * after[2] > Math.cos(Math.PI / 12));
+    assert.ok((held().a[1] + held().b[1]) / 2 < 0.55);
+  }
+});
+
+test('scroll stops at the depth limits and reverses by a fraction of a notch', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
   for (const sign of [-1, 1]) {
-    for (let i = 0; i < 10; i++) h.scroll(-sign * 10, sign * 10, { deltaMode: 2 });
+    for (let i = 0; i < 10; i++) h.scroll(0, sign * 10, { deltaMode: 2 });
     for (let i = 0; i < 40; i++) h.step();
     const edge = held();
     assert.ok(Math.max(edge.a[2], edge.b[2]) <= 0.190001 && Math.min(edge.a[2], edge.b[2]) >= -0.180001);
-    assert.ok(sign * rise(edge) > 0.1 && sign * depth(edge) > 0.07);
-    h.scroll(sign * 8, -sign * 8);
+    assert.ok(sign * depth(edge) > 0.07);
+    h.scroll(0, -sign * 8);
     for (let i = 0; i < 40; i++) h.step();
-    assert.ok(sign * (rise(edge) - rise(held())) > 0);
+    close(rise(edge), rise(held()));
     assert.ok(sign * (depth(edge) - depth(held())) > 0);
   }
+});
+
+test('a long beam turning in place still fits between the lips of the hearth', () => {
+  const h = hearth();
+  for (const grain of h.grains()) h.fire.scene = h.fire.scene.remove(grain);
+  const log: Log = { ...h.fire.scene.fresh()!, a: [-0.19, 0.59, -0.163], b: [0.19, 0.59, 0.177] };
+  h.fire.scene = h.fire.scene.place(log)!;
+  h.press(0, 0.59 - SLANT * depth(log), 0, 1);
+  h.scroll(-100 * 40);
+  for (let i = 0; i < 80; i++) {
+    h.step();
+    const { a, b } = h.fire.scene.logs[0];
+    assert.ok(Math.max(a[2], b[2]) <= 0.19 && Math.min(a[2], b[2]) >= -0.18);
+  }
+  const { a, b } = h.fire.scene.logs[0];
+  assert.ok(a[0] > b[0] && a[2] > b[2]);
+  close(Math.hypot(...a.map((v, i) => v - b[i])), Math.hypot(0.38, 0.34));
+  h.scroll(0, -100);
+  for (let i = 0; i < 30; i++) h.step();
+  const shifted = h.fire.scene.logs[0];
+  assert.ok(shifted.a[2] < a[2] && shifted.b[2] < b[2]);
+  close(shifted.a[0], a[0]);
+  close(shifted.b[0], b[0]);
 });
 
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
