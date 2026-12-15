@@ -5,7 +5,7 @@ import type { Fire } from '../src/fire';
 import { Life } from '../src/life';
 import { axes } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
-import { grip, type Hit, Scene, type Log } from '../src/scene';
+import { grip, type Hit, inFrame, Scene, type Log } from '../src/scene';
 import { BENT } from '../src/solid';
 import { lift, tending } from '../src/tend';
 
@@ -799,6 +799,23 @@ test('a captured sweep past a narrower window leaves the hidden wood for when it
   h.fire.scene = h.fire.scene.fit(1440, 900);
   assert.ok(!h.grains().includes(crossed));
   assert.ok(h.grains().includes(hidden));
+});
+
+test('sweeping past the last visible end clears a narrow view', () => {
+  const h = hearth();
+  h.canvas.clientWidth = 372;
+  const crop = h.fire.scene.fit(372, 900), edge = crop.halfWidth;
+  const end = crop.pick(edge - 0.001, 0.29)!.log.grain;
+  h.fire.scene = crop;
+  for (const log of crop.logs) {
+    if (log.grain !== end && inFrame(log, edge)) h.fire.scene = h.fire.scene.remove(log.grain, 'hand');
+  }
+  assert.ok(!h.fire.scene.clearedCrop);
+  h.hands.select('sweep');
+  h.send(h.canvas, 'pointerdown', edge - 0.025, 0.29, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointerup', edge + 0.011, 0.29, { button: 0, buttons: 0 });
+  assert.ok(!h.grains().includes(end));
+  assert.ok(h.fire.scene.clearedCrop);
 });
 
 test('an ordinary drag, cancelled sweep or chord cannot sweep the pile', () => {

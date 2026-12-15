@@ -218,16 +218,20 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   function erase(at: Point, from = at, path?: PointerEvent[]) {
     const { scene, shown } = fire();
     const grains = new Set<number>();
+    const pick = (x: number, y: number) => {
+      if (Math.abs(x) > scene.halfWidth || y < 0 || y > VIEW_HEIGHT) return;
+      const hit = scene.pick(x, y, shown);
+      if (hit) grains.add(hit.log.grain);
+    };
     let a = from;
     const along = (b: Point) => {
-      const n = Math.min(256, Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 0.01)));
-      for (let i = 1; i <= n; i++) {
-        const x = a.x + (b.x - a.x) * i / n, y = a.y + (b.y - a.y) * i / n;
-        // Capture follows the pointer past the window, where a wider pile may still lie.
-        if (Math.abs(x) > scene.halfWidth || y < 0 || y > VIEW_HEIGHT) continue;
-        const hit = scene.pick(x, y, shown);
-        if (hit) grains.add(hit.log.grain);
+      const dx = b.x - a.x, dy = b.y - a.y;
+      // A cropped end between samples can keep automatic deliveries going.
+      for (const x of [-scene.halfWidth, scene.halfWidth]) {
+        if (Math.min(a.x, b.x) < x && x < Math.max(a.x, b.x)) pick(x, a.y + dy * (x - a.x) / dx);
       }
+      const n = Math.min(256, Math.max(1, Math.ceil(Math.hypot(dx, dy) / 0.01)));
+      for (let i = 1; i <= n; i++) pick(a.x + dx * i / n, a.y + dy * i / n);
       a = b;
     };
     if (path) for (const point of path) along(picture(point));
