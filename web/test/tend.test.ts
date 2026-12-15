@@ -713,6 +713,20 @@ test('a quick sweep crosses visible wood even between events and never allocates
   }
 });
 
+test('a captured sweep past a narrower window leaves the hidden wood for when it widens', () => {
+  const h = hearth();
+  const crossed = h.fire.scene.pick(0.19, 0.21)!.log.grain;
+  const hidden = h.fire.scene.pick(0.39, 0.21)!.log.grain;
+  h.canvas.clientWidth = 400;
+  h.fire.scene = h.fire.scene.fit(400, 900);
+  h.press(0.12, 0.21, 1, 4);
+  h.send(h.window, 'pointerup', 0.4, 0.21, { button: 1, buttons: 0 });
+  h.canvas.clientWidth = 1440;
+  h.fire.scene = h.fire.scene.fit(1440, 900);
+  assert.ok(!h.grains().includes(crossed));
+  assert.ok(h.grains().includes(hidden));
+});
+
 test('an ordinary drag, cancelled sweep or chord cannot sweep the pile', () => {
   for (const stop of ['ordinary', 'cancel', 'chord', 'lostpointercapture']) {
     const h = hearth();
