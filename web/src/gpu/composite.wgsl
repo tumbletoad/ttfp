@@ -514,7 +514,8 @@ fn glint(vi: u32, p: vec2f, axis: vec2f, along: f32, radius: f32, light: vec4f) 
 }
 
 fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
-  let aim = mix(vec2f(SPARKS[k + 2u], SPARKS[k + 3u]), vec2f(SPARKS[k], SPARKS[k + 1u]), V.alpha);
+  // The newest splash starts at this step's pick, even at zero blend.
+  let aim = vec2f(SPARKS[k], SPARKS[k + 1u]);
   let t = min(1.0, (SPARKS[k + 4u] + V.alpha) / 8.0);
   let scatter = SPARKS[k + 5u];
   let shine = SPARKS[k + 6u];
