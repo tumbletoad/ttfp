@@ -471,6 +471,7 @@ async function start(): Promise<void> {
     if (key === 'escape' && hands.busy) hands.cancel();
     else if (key === 'r') relight();
     else if (hands.busy) return;
+    else if (key === 'a') add.click();
     else if (key === 't') {
       thermo.toggle();
       showThermo.checked = thermo.on;
