@@ -1508,6 +1508,59 @@ test('one notch back cancels the rest of a fast spin in the air', () => {
   assert.ok(basis(held())[1] < before[1]);
 });
 
+test('a preview shows the turn without spending it before a reverse notch', () => {
+  for (const drift of [false, true]) {
+    const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+    h.hands.select('log');
+    h.press(0, 0.68, 0, 1);
+    h.scroll(-300);
+    if (drift) {
+      h.step();
+      h.step();
+      h.send(h.window, 'pointermove', 0.004, 0.68, { buttons: 1 });
+    }
+    const before = basis(held())[1];
+    h.hands.between();
+    assert.ok(basis(h.fire.scene.glide(1 / 60, 0.5)!.get(held().grain)!)[1] > before);
+    h.scroll(100);
+    for (let i = 0; i < 30; i++) h.step();
+    if (drift) assert.ok(basis(held())[1] < before);
+    else close(basis(held())[1], Math.sin(Math.PI / 20));
+  }
+});
+
+test('a preview on a support keeps the turn when a depth notch follows', () => {
+  const turn = (draw: boolean) => {
+    const h = hearth();
+    h.hands.select('log');
+    h.press(-0.288, 0.306, 0, 1);
+    for (let i = 0; i < 24; i++) h.step();
+    assert.ok(h.fire.scene.touching(h.grains().at(-1)!));
+    h.scroll(-100);
+    if (draw) h.hands.between();
+    h.scroll(0, 25);
+    h.send(h.window, 'pointerup', -0.288, 0.306, { buttons: 0 });
+    for (let i = 0; i < 5; i++) h.step();
+    assert.ok(!h.hands.busy);
+    return rise(h.fire.scene.logs.at(-1)!);
+  };
+  close(turn(true), turn(false));
+});
+
+test('a burst on the first move from Add starts at the same angle across draws', () => {
+  const turn = (draw: boolean) => {
+    const h = hearth();
+    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 }, 10);
+    h.scroll(-8000);
+    if (draw) h.hands.between();
+    h.scroll(100);
+    h.step();
+    return rise(h.fire.scene.logs.at(-1)!);
+  };
+  close(turn(true), turn(false));
+});
+
 test('a depth notch just short of vertical keeps the same side of the bark up', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
@@ -1809,6 +1862,25 @@ test('a log dragged out by a side or the top goes once under half of it shows an
     assert.deepEqual(h.fire.departed, [grain]);
     assert.equal(h.hands.busy, false);
     assert.equal(h.canvas.captured.size, 0);
+  }
+});
+
+test('a drag from Add can cross the edge and come back before its first tick', () => {
+  for (const back of [false, true]) {
+    const h = hearth(), edge = h.fire.scene.halfWidth;
+    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    const move = (x: number) => {
+      h.over(x > edge ? null : h.canvas);
+      h.send(h.window, 'pointermove', x, 0.7, { buttons: 1 });
+    };
+    move(edge - 0.01);
+    h.hands.between();
+    move(edge + 0.01);
+    h.hands.between();
+    if (back) move(edge - 0.01);
+    h.step();
+    assert.equal(h.hands.busy, back);
+    assert.equal(h.fire.departed.length, back ? 0 : 1);
   }
 });
 
