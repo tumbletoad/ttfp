@@ -59,7 +59,8 @@ cargo build --release
 ## Pull requests
 
 - One change per pull request, on its own branch. Title: `type(scope): subject`.
-- Every pull request needs at least one independent review before merging. If the head changes, have the reviewer check the new diff and previous findings.
+- Run CI by default. You may skip optional CI for trivial or non-code changes. Required checks must pass.
+- Get at least one independent review before merging. Only obvious fixes or corrections may skip review. Apply the same rule to later changes, focusing on the new diff and previous findings.
 - The body says why, what changed, and how you verified it. Attach or describe the frames you looked at for visual work.
 - Pull requests are squash-merged. Update `docs/planning/STATUS.md` in the pull request that finishes a step.
 

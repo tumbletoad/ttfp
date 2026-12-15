@@ -32,5 +32,9 @@ Keep one change per branch. Use `type(scope): subject` and explain why, what cha
 and what you checked. Include visual evidence for visible changes. Say which checks
 you could not run. Keep personal setup and scratch captures out of version control.
 
-Every pull request needs at least one independent review before merging. If the head
-changes, have the reviewer check the new diff and previous findings. Squash on merge.
+Run CI by default. You may skip optional CI for trivial or non-code changes.
+Required checks must pass.
+
+Get at least one independent review before merging. Only obvious fixes or corrections
+may skip review. Apply the same rule to later changes, focusing on the new diff and
+previous findings. Squash on merge.
