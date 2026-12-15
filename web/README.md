@@ -81,7 +81,7 @@ To build a tower, lay each log across two supports and let it settle before addi
 Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembers the mode and the wood supply settings.
 
 - **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim or the pile gets crowded.
-- **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the centre. Leave room around them for air.
+- **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the center. Leave room around them for air. On a medium hearth, two logs every eight minutes or so can keep a small fire going.
 
 Clearing the hearth by hand pauses new deliveries. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 

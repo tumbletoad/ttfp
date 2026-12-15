@@ -94,6 +94,7 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
   #tray.compact:not(.across) :is(#sweep, #tools) { margin-top: 2px; }
 }
 #tray h3 { margin: 1px 0 10px 4px; font: 500 18px/1.1 Georgia, serif; color: var(--cream); }
+#tray h3 small { float: right; color: var(--dim); font: 400 12px/20px system-ui; }
 #tray .choices { flex-wrap: wrap; }
 #tray .choices button { position: relative; flex: 1 1 52px; flex-direction: column; min-height: 66px; gap: 3px; }
 #tray .choices button:focus-visible { outline-offset: 0; }
@@ -274,7 +275,7 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 <svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="6" cy="16" r="4"/><circle cx="14" cy="16" r="4"/><circle cx="10" cy="9" r="4"/><path d="m3 13 4-6m1-1 6-3q4-1 6 3M17 19l3-2m0-7 3 3 3-3"/></svg>
 </button>
 <div id="tray" popover role="group" aria-labelledby="tray-heading">
-<h3 id="tray-heading">Tend the fire</h3>
+<h3 id="tray-heading">Tend the fire <small></small></h3>
 <div class="choices" role="group" aria-label="Wood to add">
 <button type="button" data-piece="log" aria-pressed="true" aria-keyshortcuts="1">
 <svg viewBox="0 0 36 26" aria-hidden="true"><ellipse cx="9" cy="17" rx="6" ry="7"/><path d="M6 11 22 4q6-2 8 5 1 5-3 7l-15 7M8 15q3 0 2 4m6-7 7-3m-5 8 3-1"/></svg>
@@ -298,7 +299,7 @@ Fuel<kbd aria-hidden="true">F</kbd></button>
 <svg viewBox="0 0 36 26" aria-hidden="true"><path d="M14 23c-7-3-5-9-2-13q0 4 3 5c-1-5 5-8 3-13 9 6 13 17 4 21M17 23q-3-3 3-9 4 6 0 9M9 4v5M6.5 6.5h5M27 3v3m-1.5-1.5h3"/></svg>
 Blowtorch<kbd aria-hidden="true">B</kbd></button>
 </div>
-<p>Hold to spray. Escape puts it away.</p>
+<p>Hold to spray. Fuel feeds flames. The blowtorch lights cold wood.</p>
 <button id="sweep" type="button" aria-keyshortcuts="X" aria-description="Drag to remove wood. Release to stop.">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 9 6-7M3 18q5-1 7-8l3-2 4 4-1 3-3 6q-6 1-10-3Zm7-8 6 5m-8 5 3-3"/></svg>
 Sweep wood away <kbd aria-hidden="true">X</kbd></button>
@@ -344,7 +345,7 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 <label><input type="radio" name="feed" value="auto" checked>Automatic</label>
 <label><input type="radio" name="feed" value="manual">Manual</label>
 </div>
-<p id="manual-note">Start with twigs over the glowing center. Add splits, then logs as the fire grows.</p>
+<p id="manual-note">Start with twigs over the glowing center. Add splits, then a log or two as the fire grows.</p>
 <details id="supply">
 <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="16" r="4"/><circle cx="15" cy="16" r="4"/><path d="m3.5 13 6-5M8 13a4 4 0 0 1 8 0m2 0 3-3m-6-5h7m-3.5-3.5v7"/></svg>Wood supply<span id="recipe"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
 <div class="name" id="load">Wood on the fire</div>
@@ -361,6 +362,7 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 <label><input type="radio" name="stock" value="twig">Twigs</label>
 </div>
 <label class="row">Clear spent wood<input type="checkbox" name="clear" checked></label>
+<p>Clearing the hearth pauses Automatic. Add a piece to start it again.</p>
 </details>
 <div class="name" id="air">Airflow</div>
 <div class="choices" role="radiogroup" aria-labelledby="air">
