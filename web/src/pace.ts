@@ -1,4 +1,30 @@
-/** Include callbacks the cap skips. Keep the shortest median so a run of
+import { DT } from './grid';
+
+const TIE = 1e-9;
+const ROUNDING = 0.0002 + TIE;
+
+export class Clock {
+  private pending = 0;
+
+  take(seconds: number, most: number): number {
+    if (seconds <= 0) return 0;
+    this.pending = Math.min(this.pending + seconds, most * DT);
+    // Two timestamps can round in opposite directions by up to 0.1 ms each.
+    // Only the first tick may borrow that difference. Keep the debt for the next frame.
+    let steps = 0;
+    while (this.pending >= DT - (steps ? TIE : ROUNDING)) {
+      this.pending -= DT;
+      steps++;
+    }
+    return steps;
+  }
+
+  get alpha(): number {
+    return Math.max(0, this.pending / DT);
+  }
+}
+
+/** Include callbacks the cap skips. Keep the fastest measured rate so a run of
  * missed callbacks cannot loosen the GPU budget. */
 export class Refresh {
   private last?: number;
@@ -9,9 +35,22 @@ export class Refresh {
   tick(now: number): void {
     if (this.last !== undefined && now > this.last) this.gaps.push(now - this.last);
     this.last = now;
-    if (this.gaps.length < 24) return;
+    const n = this.gaps.length;
+    if (n !== 24 && n < 72) return;
     this.gaps.sort((a, b) => a - b);
-    this.period = Math.min(this.period, this.gaps[11]);
+    // Settle a clean clock early. Give noisier timestamps a longer window.
+    if (n === 24 && this.gaps[23] - this.gaps[0] > 0.25) return;
+    // A late timestamp shortens the next gap. Sum both and count the
+    // refreshes, using the lower group when half the gaps are doubles.
+    const short = (this.gaps[n / 4 - 1] + this.gaps[n / 4]) / 2, middle = this.gaps[n / 2];
+    const step = middle > 1.5 * short ? short : middle;
+    let elapsed = 0, frames = 0;
+    for (const gap of this.gaps) {
+      if (gap > 3.5 * step) break;
+      elapsed += gap;
+      frames += Math.max(1, Math.floor(gap / step + 1 / 3));
+    }
+    this.period = Math.min(this.period, elapsed / frames);
     this.gaps.length = 0;
     // At 120 or 240 Hz the cap gives an even stride. At 75, 90 or 144 it cannot.
     const hz = 1000 / this.period;
@@ -33,9 +72,14 @@ export class Cap {
   constructor(private readonly period: number, private readonly slack = 2) {}
 
   /** Whether the display's frame at `now`, ms, is drawn. */
-  take(now: number): boolean {
+  take(now: number, automatic = false): boolean {
     if (now < this.due - this.slack) return false;
-    this.due = now - this.due > this.period ? now + this.period : this.due + this.period;
+    const late = now - this.due;
+    // An even stride at 119.88 Hz drifts slowly relative to 60 fps.
+    // Let only the default follow that drift, up to 0.1 ms per draw.
+    if (late > this.period) this.due = now;
+    else if (automatic && late <= this.slack) this.due += 0.05 * late;
+    this.due += this.period;
     return true;
   }
 
