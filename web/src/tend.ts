@@ -10,10 +10,19 @@ type Trim = { pitch?: number; depth?: { at: number; back: number; front: number;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 
 const MOUSE_DRAG = 4;
+const DEPTH_NOTCH = 0.012;
 const STROKE = 0.05;
 const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
 const FASTEST_THROW = 3;
+
+// A wheel can send a notch in many parts. While pressed, keep up to one
+// notch of unfinished travel. A reversal starts at the physical depth.
+function wheelDepth(at: number, step: number, previous = at) {
+  const sign = Math.sign(step);
+  const pending = sign * (previous - at);
+  return at + step + sign * Math.max(0, Math.min(DEPTH_NOTCH - Math.abs(step), pending));
+}
 
 function lastMove(trail: Sample[]) {
   const up = trail.at(-1)!;
@@ -244,7 +253,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
     const trim: Trim = hand.trim ??= { wheel: 0 };
-    trim.wheel = e.timeStamp / 1000;
+    const now = e.timeStamp / 1000;
+    const previous = pressed && now - trim.wheel < STILL ? trim.depth?.at : undefined;
+    trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, trim.wheel);
     if (turn || (pressed && trim.pitch !== undefined)) {
       axes(hand.basis, log);
@@ -252,7 +263,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (depth || (pressed && trim.depth)) trim.depth = {
-      at: (log.a[2] + log.b[2]) / 2 + 0.012 * scale * depth,
+      at: wheelDepth((log.a[2] + log.b[2]) / 2, DEPTH_NOTCH * scale * depth, previous),
       back: Math.min(-0.18, log.a[2], log.b[2]),
       front: Math.max(0.19, log.a[2], log.b[2]),
       turn: yaw(log) - yaw(hand.hit.log),
