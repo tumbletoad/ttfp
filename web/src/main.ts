@@ -295,12 +295,9 @@ async function start(): Promise<void> {
   let [w, h] = size();
   canvas.width = w;
   canvas.height = h;
-  // With `profile`, the GPU work of a change (a new size, spread or grid) is timed too.
-  if (staged) {
-    const event = (name: string): GPUComputePassTimestampWrites | undefined => staged.pass(`event/${name}`);
-    kernels.timeEvent = event;
-    renderer.timeEvent = event;
-  }
+  // Moving wood can cost more than the solver. Include it in the governor's frame.
+  kernels.timeEvent = timing?.event;
+  renderer.timeEvent = timing?.event;
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;

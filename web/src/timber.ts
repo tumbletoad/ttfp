@@ -177,7 +177,7 @@ export class Timber {
       });
     }
     const material = this.material!;
-    this.heat.prepare(encoder, poses);
+    this.heat.prepare(encoder, poses, time);
     const { width, height } = scene;
     let left = 0, top = 0, right = width, bottom = height;
     const b = poses.bounds;

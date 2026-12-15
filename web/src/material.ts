@@ -52,7 +52,7 @@ export class Material {
     return [...common, bind(5, this.points)];
   }
 
-  prepare(encoder: GPUCommandEncoder, poses: Poses): void {
+  prepare(encoder: GPUCommandEncoder, poses: Poses, time?: (name: string) => GPUComputePassTimestampWrites | undefined): void {
     const { logs, tick, shown } = poses;
     if (!this.painted && poses.picked === undefined) return;
     const u = this.data, v = this.values;
@@ -97,7 +97,7 @@ export class Material {
     if (showing || changes) poses.uploadPrior();
     this.d.queue.writeBuffer(this.table, 0, u);
     if (!changes) return;
-    const pass = encoder.beginComputePass();
+    const pass = encoder.beginComputePass({ timestampWrites: time?.('carry-wood') });
     pass.setPipeline(this.pipe);
     pass.setBindGroup(0, this.group);
     pass.dispatchWorkgroups(Math.ceil(this.count / 64), changes);
