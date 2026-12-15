@@ -96,24 +96,32 @@ fn footing(p: vec3f, strip: u32) -> f32 {
 }
 
 // A long diagonal or two disjoint poses leave much of the scissor empty.
-fn changed(p: vec2f, start: vec2i) -> bool {
+fn changed(p: vec2f, start: vec2i, pos: vec2f) -> bool {
   if (sweep.count.y == 0.0) { return true; }
   // In the plane perpendicular to the ray, the section projects to an
   // ellipse. Its width along the projected grain vanishes in a side view.
   let ray = normalize(vec3f(0.0, SLANT, 1.0));
   let scale = vec2f(1.0, ray.z);
-  for (var i = 0u; i < u32(sweep.count.y); i++) {
-    let c = sweep.pieces[i];
-    let axis = c.b - c.a;
-    let delta = (p - in_picture(c.a)) * scale;
-    let ab = in_picture(axis) * scale;
-    let u = clamp(dot(delta, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
-    let d = delta - u * ab;
-    let cap = c.radius * abs(dot(normalize(axis), ray));
-    let low = min(c.a.y, c.b.y) - c.radius <= FLOOR + CONTACT;
-    let z = min(c.a.z, c.b.z) - c.radius - FOOTING;
-    let pad = pitch() + select(0.0, FOOTING, low && p.y + SLANT * z < FLOOR + CONTACT);
-    if (length(d) <= c.radius + pad && abs(dot(d, ab)) <= length(ab) * (cap + pad)) { return true; }
+  // Intersect the column and row for each group of 32 swept poses.
+  let cell = min(vec2u(31u), vec2u(32.0 * pos / vec2f(scn(14u), scn(15u))));
+  for (var base = 0u; base < u32(sweep.count.y); base += 32u) {
+    let row = 512u + 2u * base;
+    var bits = feet[row + cell.x] & feet[row + 32u + cell.y];
+    while (bits != 0u) {
+      let i = base + firstTrailingBit(bits);
+      bits &= bits - 1u;
+      let c = sweep.pieces[i];
+      let axis = c.b - c.a;
+      let delta = (p - in_picture(c.a)) * scale;
+      let ab = in_picture(axis) * scale;
+      let u = clamp(dot(delta, ab) / max(dot(ab, ab), 1e-12), 0.0, 1.0);
+      let d = delta - u * ab;
+      let cap = c.radius * abs(dot(normalize(axis), ray));
+      let low = min(c.a.y, c.b.y) - c.radius <= FLOOR + CONTACT;
+      let z = min(c.a.z, c.b.z) - c.radius - FOOTING;
+      let pad = pitch() + select(0.0, FOOTING, low && p.y + SLANT * z < FLOOR + CONTACT);
+      if (length(d) <= c.radius + pad && abs(dot(d, ab)) <= length(ab) * (cap + pad)) { return true; }
+    }
   }
   // Beyond the footprint only wood can change. The floor gives
   // an upper bound on the bed distance used by exposure.
@@ -141,7 +149,7 @@ fn surfaces(f: Full) -> Out {
   let x = (f.pos.x - 0.5 * scn(14u)) * px;
   let y = (scn(15u) - f.pos.y) * px;
   let start = 2 * (vec2i(f.pos.xy) - vec2i(f.origin));
-  if (!changed(vec2f(x, y), start)) { discard; }
+  if (!changed(vec2f(x, y), start, f.pos.xy)) { discard; }
   let b = bed_row(x);
   let bed = bed_hit(x, y, b);
   var hits: array<Hit, 4>;
