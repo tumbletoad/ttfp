@@ -85,7 +85,7 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 - **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim or the pile gets crowded.
 - **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the center. Leave room around them for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going.
 
-Clearing the hearth by hand pauses new deliveries. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
+Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
 Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
 

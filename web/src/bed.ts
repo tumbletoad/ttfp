@@ -71,7 +71,7 @@ export class EmberBed {
 
   /** An undisturbed automatic fire keeps its opening heat without another upload. */
   step(scene: Scene, wood: Wood): boolean {
-    const tending = wood.autoFeed;
+    const tending = wood.tending;
     if (tending && this.undisturbed) return false;
     this.undisturbed = false;
     const rate = tending ? TEND : COOL;

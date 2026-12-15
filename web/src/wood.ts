@@ -226,6 +226,10 @@ export class Wood {
     }
   }
 
+  get tending(): boolean {
+    return this.autoFeed && !this.cleared;
+  }
+
   private add(dry: Log, stock = 1, kelvin = 300): Fuel {
     let first = 1;
     const used = new Set<number>();
@@ -427,7 +431,7 @@ export class Wood {
       if (this.ceiling >= want.volume) this.ceiling = Infinity;
     }
     this.last = seconds;
-    const tidy = this.autoFeed && this.clearSpent && !this.cleared;
+    const tidy = this.tending && this.clearSpent;
     const crowded = inView(scene) >= want.pieces;
     const glowing = (fuel: Fuel) => fuel.parts.some(s => s.kelvin > 650);
     let worn: { index: number; loss: number } | undefined;
@@ -494,7 +498,7 @@ export class Wood {
   }
 
   private schedule(scene: Scene, seconds: number, want: Goal): void {
-    const work = this.autoFeed && !this.cleared && seconds >= this.nextFeed && this.plan(scene, seconds, want);
+    const work = this.tending && seconds >= this.nextFeed && this.plan(scene, seconds, want);
     if (work) this.pending = { scene, work };
     else this.restart = false;
   }
