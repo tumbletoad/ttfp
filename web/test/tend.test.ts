@@ -2202,6 +2202,141 @@ test('a first diagonal notch on a tipped split keeps the same face and depth in 
   }
 });
 
+test('small turns throughout a descent bring a rear log back on the same face', () => {
+  for (const [seed, x, y, back] of [[7, 0.1, 0.252, -20], [32, -0.415, 0.291, 20]]) {
+    const h = hearth();
+    h.fire.scene = pile(seed);
+    const wait = (n: number) => { while (n--) h.step(); };
+    wait(60);
+    const { log } = h.fire.scene.pick(x, y)!;
+    assert.ok(depth(log) < -0.05);
+    h.press(x, y, 0, 1);
+    wait(2);
+    for (let i = 1; i <= 32; i++) {
+      h.send(h.window, 'pointermove', x, y + 0.015 * Math.min(i, 32 - i), { buttons: 1 });
+      if (i > 16 && i % 2 === 0) assert.ok(h.scroll(i % 4 === 0 ? back : -20).defaultPrevented);
+      h.step();
+      if (i === 16) wait(20);
+    }
+    wait(40);
+    h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+    wait(150);
+    const rest = h.fire.scene.logs.find(l => l.grain === log.grain)!;
+    assert.ok(Math.abs(depth(rest) - depth(log)) < 0.005);
+    const face = basis(log).slice(3, 6);
+    assert.ok(basis(rest).slice(3, 6).reduce((sum, v, i) => sum + v * face[i], 0) > 0.95);
+  }
+});
+
+test('a turn during a lift or descent lets the log return to the pile and come away again', () => {
+  for (const [x, y, rise, steps, from = 0] of [
+    [-0.381, 0.235, 0.06, 1],
+    [-0.381, 0.235, 0.27, 40],
+    [-0.1, 0.252, 0.045, 1],
+    [-0.381, 0.235, 0.035, 12, 0.24],
+    [-0.05, 0.267, 0.035, 8, 0.24],
+  ]) {
+    const h = hearth();
+    const wait = (n: number) => { while (n--) h.step(); };
+    const move = (rise: number) => {
+      h.send(h.window, 'pointermove', x, y + rise, { buttons: 1 });
+      h.step();
+    };
+    const { log } = h.fire.scene.pick(x, y)!;
+    const held = () => h.fire.scene.logs.find(l => l.grain === log.grain)!;
+    assert.ok(Math.abs(depth(log)) > 0.05);
+    h.press(x, y, 0, 1);
+    h.step();
+    if (from) {
+      for (let i = 1; i <= 20; i++) move(from * i / 20);
+      wait(24);
+    }
+    for (let i = 1; i <= steps; i++) move(from + (rise - from) * i / steps);
+    assert.ok(!h.fire.scene.touching(log.grain));
+    const z = depth(held());
+    h.scroll(-5);
+    wait(30);
+    assert.ok(Math.abs(depth(held()) - z) < 0.001);
+    for (let i = 1; i <= 24; i++) move(rise * (1 - i / 24));
+    wait(45);
+    assert.ok(Math.abs(depth(held()) - depth(log)) < 0.005);
+    assert.ok(h.fire.scene.touching(log.grain));
+    move(0.27);
+    wait(45);
+    assert.ok(Math.abs(depth(held()) - 0.015) < 0.001);
+    move(0);
+    wait(45);
+    h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+    wait(60);
+    assert.ok(Math.abs(depth(held()) - depth(log)) < 0.005);
+    assert.ok(h.fire.scene.touching(log.grain));
+  }
+});
+
+test('a lifted split keeps its face when the side wheel arrives a few steps later', () => {
+  for (const steps of [3, 4]) {
+    const turn = (gap: number) => {
+      const { h, held, wait } = regripSplit();
+      const pixel = (m: number) => Math.round(m * 1000) / 1000;
+      const move = (x: number, y: number) => {
+        h.send(h.window, 'pointermove', pixel(x), pixel(y), { buttons: 1 });
+        h.step();
+      };
+      for (let i = 1; i <= 22; i++) move(0.007 + (0.4 - 0.007) * i / 22, 0.473 + (0.22 - 0.473) * i / 22);
+      wait(6);
+      for (let i = 1; i <= steps; i++) move(0.4, 0.22 + (0.65 - 0.22) * i / 20);
+      assert.equal(h.fire.scene.touching(held().grain), steps === 3);
+      const before = basis(held()), z = depth(held());
+      h.scroll(-100, gap ? 0 : 25);
+      if (gap) {
+        wait(gap);
+        assert.ok(!h.fire.scene.touching(held().grain));
+        if (gap === 44) close(depth(held()), z);
+        h.scroll(0, 25);
+      }
+      wait(50);
+      const after = basis(held());
+      close(Math.asin(after[1]) - Math.asin(before[1]), Math.PI / 40);
+      close(depth(held()) - z, 0.012);
+      h.scroll(0, -25);
+      wait(2);
+      h.scroll(100);
+      wait(44);
+      close(depth(held()), z);
+      basis(held()).forEach((value, i) => close(value, before[i]));
+      return after;
+    };
+    const diagonal = turn(0);
+    for (const gap of [1, 3, 44]) turn(gap).forEach((value, i) => close(value, diagonal[i]));
+  }
+});
+
+test('a reverse notch takes the face from the new support and a lift frees the depth', () => {
+  const { h, held, wait } = regripSplit();
+  const move = (y: number) => h.send(h.window, 'pointermove', 0.15, y, { buttons: 1 });
+  move(0.65);
+  wait(40);
+  h.scroll(-5);
+  wait(36);
+  const clear = held();
+  move(0.23);
+  wait(38);
+  const rest = held();
+  assert.ok(h.fire.scene.touching(rest.grain));
+  assert.ok(Math.cos(rest.roll! - clear.roll!) < 0.99);
+  move(0.235);
+  h.scroll(5);
+  wait(2);
+  move(0.65);
+  wait(54);
+  assert.ok(!h.fire.scene.touching(rest.grain));
+  close(depth(held()), depth(clear));
+  close(Math.cos(held().roll! - rest.roll!), 1);
+  const heading = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+  close(heading(held()), heading(rest));
+  close(Math.asin(basis(held())[1]) - Math.asin(basis(rest)[1]), Math.PI / 800);
+});
+
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
   const h = hearth();
   h.fire.scene = pile(7);

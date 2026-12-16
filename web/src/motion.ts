@@ -37,6 +37,14 @@ export function body(p: Piece, fill = 1) {
 
 export type Body = ReturnType<typeof body>;
 
+function speedSquared(a: Body) {
+  return a.vx ** 2 + a.vy ** 2 + a.vz ** 2 + (a.pitchRate ** 2 + a.yawRate ** 2) * (0.5 * a.length) ** 2 + a.rollRate ** 2 * a.width ** 2;
+}
+
+export function still(a: Body) {
+  return speedSquared(a) < REST_SPEED ** 2;
+}
+
 export function snapshot(p: Body): Body {
   return { ...p, impacts: p.impacts.map(h => ({ ...h })) };
 }
@@ -502,7 +510,7 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
   for (const a of pile) if (a.awake) {
     if (a.impacts.length) impacts(scene, a, pile, dt);
     integrate(a, travel);
-    const v = a.vx ** 2 + a.vy ** 2 + a.vz ** 2 + (a.pitchRate ** 2 + a.yawRate ** 2) * (0.5 * a.length) ** 2 + a.rollRate ** 2 * a.width ** 2;
+    const v = speedSquared(a);
     // A long piece tipping outwards by a millimetre during the rest window
     // can still fall. Allow shorter pieces rocking within their own width to rest.
     const tipping = onEnd(a) && a.cos * a.length > a.width && -a.sin * a.pitchRate * a.length * REST > 0.001;
