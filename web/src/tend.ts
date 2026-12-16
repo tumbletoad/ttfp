@@ -744,6 +744,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       wheel: trim.wheel, turnTicks: 0, tilt: trim.tilt?.goal, depth: trim.resumeDepth ?? trim.depth?.at,
     };
     batch.turnTicks += Math.abs(turn * scale);
+    if (!pressed) trim.resumeDepth = undefined;
     const carry = pressed ? 1 - smooth((now - batch.wheel) / STILL) : 0;
     const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number, previous = at) => {
       // A slight turn may fall between two side reports. Only the next side
