@@ -227,6 +227,21 @@ test('cancelling a grip keeps the bed and wood revealed by an intermediate quali
   }
 });
 
+test('a cancelled preview counts only wood already visible when the last original leaves', () => {
+  let before = hearth(1, 469, 357);
+  for (const log of before.logs.slice(0, -1)) before = before.remove(log.grain, 'hand');
+  const last = before.logs[0].grain;
+  const log = grip(before.fresh()!, 0.5, [0, 0.6, 0]);
+  const held = before.hold(log, 0.5);
+  const wider = held.fit(399, 303);
+  const back = before.resume(wider.remove(last, 'hand'), log.grain);
+  assert.ok(back.woodInView());
+  assert.equal(back.clearedCrop, false);
+
+  const cleared = held.remove(last, 'hand').fit(399, 303);
+  assert.equal(before.resume(cleared, log.grain).logs.length, 0);
+});
+
 test('cancelling above the pile leaves newly exposed wood at rest on the bed', () => {
   const before = hearth(22, 1415, 772, 0.55);
   const log = grip(before.fresh()!, 0.5, [0, 0.72, 0]);
