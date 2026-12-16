@@ -1295,6 +1295,28 @@ test('a turn stops unfinished side travel even if its first report was small', (
   close(move(8, 8), move(1, 15));
 });
 
+test('a turn clear of the pile ends the previous side stroke', () => {
+  const h = hearth(), x = -0.18, y = 0.235;
+  const grain = h.fire.scene.pick(x, y)!.log.grain;
+  const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+  h.press(x, y, 0, 1);
+  h.scroll(0, -20);
+  h.step();
+  h.step();
+  for (const [turn, height] of [[5, y + 0.015], [20, y]]) {
+    h.scroll(turn);
+    h.send(h.window, 'pointermove', x, height, { buttons: 1 });
+    h.step();
+    assert.equal(h.fire.scene.touching(grain), height === y);
+  }
+  const at = depth(held());
+  h.scroll(0, -4);
+  for (let i = 0; i < 20; i++) h.step();
+  // Four pixels ask for 1.92 mm, with a little room for settling.
+  const moved = at - depth(held());
+  assert.ok(moved > 0.001 && moved < 0.003, String(moved));
+});
+
 test('fast side turns do not build up behind a support', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
