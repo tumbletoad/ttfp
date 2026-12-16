@@ -143,7 +143,7 @@ test('cutting a treated piece preserves both coatings on their own side of the c
 });
 
 // Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
-function hearth() {
+function hearth(seed = 17) {
   Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
   const noop = () => {};
   const pass = { end: noop };
@@ -164,7 +164,7 @@ function hearth() {
     sweepSpent: Renderer.prototype.sweepSpent, drop: Renderer.prototype['drop'], alpha: 0,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
-  return new Fire(kernels, renderer, passes, seedOf(17), 128, defaults());
+  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults());
 }
 
 function spentRider() {
@@ -214,25 +214,26 @@ test('a press takes a spent piece until its fade is halfway', () => {
   assert.ok(!fire.sweepSpent(x, y) && !renderer['fades'].length);
 });
 
-for (const by of ['hand', 'fire']) test(`a falling support shortens the fade only after handling (removed by ${by})`, () => {
-  const fire = hearth(), params = defaults();
+for (const cause of ['sweep', 'add', 'burnout']) test(`a support falls after ${cause} under a fading log`, () => {
+  const fire = hearth(cause === 'add' ? 3 : 17), params = defaults();
   fire.tending = { ...fire.tending, autoFeed: false };
-  const settle = () => { for (let i = 0; i < 180; i++) fire.advance(DT, params, 1); };
+  const settle = () => { for (let i = 0; i < 240; i++) fire.advance(DT, params, 1); };
   for (let i = 0; i < 2; i++) {
     fire.tend(fire.scene.add(fire.scene.fresh()!, true)!);
     settle();
   }
   const [base, rider] = fire.scene.logs.slice(-2);
   for (const part of fire['wood'].material(rider.grain).parts) part.left = 0;
-  settle();
+  fire.advance(DT, params, 1);
   const [fade] = fire['renderer']['fades'];
   assert.equal(fade.grain, rider.grain);
   assert.equal(fade.steps * DT, 10);
-  if (by === 'hand') fire.tend(fire.scene.remove(3, 'hand'));
+  if (cause === 'sweep') fire.tend(fire.scene.remove(3, 'hand'));
+  else if (cause === 'add') fire.tend(fire.scene.add(fire.scene.fresh()!, true)!);
   else for (const part of fire['wood'].material(3).parts) part.left = 0;
-  for (let i = 0; i < 12; i++) fire.advance(DT, params, 1);
+  settle();
   assert.ok(fire.scene.logs.find(l => l.grain === base.grain)!.a[1] < base.a[1] - 0.04);
-  assert.equal(fade.steps * DT, by === 'hand' ? 0.4 : 10);
+  assert.equal(fade.steps * DT, cause === 'burnout' ? 10 : 0.4);
 });
 
 test('a nearer log hides spent wood unless both faces reach the front of the depth buffer', () => {
