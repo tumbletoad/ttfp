@@ -484,7 +484,7 @@ export class Renderer {
     this.fades.push({ grain: log.grain, supports: supports ?? [], saved, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
   }
 
-  /** The first press takes the last layer drawn while it still contributes at least half the blend. */
+  /** Take the topmost spent piece under the press in the first half of its fade. */
   sweepSpent(scene: Scene, x: number, y: number): boolean {
     for (let i = this.fades.length - 1; i >= 0; i--) {
       const f = this.fades[i];

@@ -161,6 +161,7 @@ function hearth() {
     device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
     setScene(_scene: Scene, poses: unknown) { Object.assign(this, { poses }); },
     ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
+    sweepSpent: Renderer.prototype.sweepSpent, drop: Renderer.prototype['drop'], alpha: 0,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
   return new Fire(kernels, renderer, passes, seedOf(17), 128, defaults());
@@ -202,6 +203,17 @@ test('sweeping part of a broken support speeds up the fade of spent wood', () =>
   assert.ok(fade.steps > 0 && fade.steps * DT <= 0.4);
 });
 
+test('a press takes a spent piece until its fade is halfway', () => {
+  const { fire, fade } = spentRider();
+  const renderer = fire['renderer'], [x, y] = [-0.21, 0.19];
+  assert.equal(fire.scene.pickSaved(x, y, fade.saved!)!.log.grain, fade.grain);
+  renderer['ticks'] = fade.start + fade.steps / 2 + 1;
+  assert.ok(!fire.sweepSpent(x, y));
+  renderer['ticks']--;
+  assert.ok(fire.sweepSpent(x, y));
+  assert.ok(!fire.sweepSpent(x, y) && !renderer['fades'].length);
+});
+
 test('a nearer log hides spent wood unless both faces reach the front of the depth buffer', () => {
   const { scene, hit, wood } = fresh();
   const live = scene.fresh()!;
@@ -222,6 +234,12 @@ test('a nearer log hides spent wood unless both faces reach the front of the dep
     poses.logs = [];
     assert.equal(renderer.sweepSpent(scene, 0, 0.4), !clamped);
   }
+
+  // Moving away cannot uncover a part of the spent piece that was never copied.
+  poses.logs = [at(hit.log, 0), at(live, 0.18)];
+  renderer.fade(scene, poses.logs[0], slot, state, 10, []);
+  poses.logs = [];
+  assert.ok(!renderer.sweepSpent(scene, 0, 0.4));
 });
 
 test('only exposed coals take water and brush heat, once per tick even across pauses', () => {
