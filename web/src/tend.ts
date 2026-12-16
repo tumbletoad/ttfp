@@ -285,8 +285,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   function quickAdd(log: Log) {
     const { scene, bed, tending } = fire();
     const [x, , z] = middle(log).point;
-    // Keep the seeded spot unless a sparse pile has much warmer coals in the middle.
-    const centre = !tending.autoFeed && scene.logs.length < 6 && bed.at(0, 0) > bed.at(x, z) + 0.3;
+    // Cold fragments can outlast the fire. Trust the coals even under a full pile.
+    const centre = !tending.autoFeed && bed.at(0, 0) > bed.at(x, z) + 0.3;
     return scene.add(log, centre);
   }
   function addWood(at?: Point) {
