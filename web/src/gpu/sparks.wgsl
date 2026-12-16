@@ -357,6 +357,10 @@ fn spray(s: u32) {
       size = steam;
       life = 0.40;
       v = vec2f(-0.04, 0.32) + 0.44 * v;
+    } else if (kind == WATER) {
+      // Fine spray kicks up higher. Heavy beads fall close to the hit.
+      v *= 1.8 - 1000.0 * size;
+      life *= 0.75;
     } else if (kind == TORCH) {
       v *= 0.7;
       life *= 0.42;
@@ -385,7 +389,8 @@ fn spray(s: u32) {
   } else if (kind == TORCH) {
     v = mix(v, vec2f(0.0, 0.34) + 0.35 * gas.yz, 6.0 * DT);
   } else {
-    v += DT * (0.8 * (gas.yz - v) - vec2f(0.0, 5.8));
+    let gravity = select(5.8, GRAVITY, kind == WATER);
+    v += DT * (0.8 * (gas.yz - v) - vec2f(0.0, gravity));
   }
   p += DT * v;
   X[k] = p.x;
