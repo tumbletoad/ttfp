@@ -1330,7 +1330,7 @@ test('a diagonal wheel gesture under load works when its axes arrive separately'
   close(move('side first'), diagonal);
 });
 
-test('a small turn between side steps preserves travel only if the side wheel continues', () => {
+function checkSideStroke(pause: boolean) {
   const h = hearth(), x = -0.26, y = 0.275;
   const start = h.fire.scene.pick(x, y)!.log;
   const moved = () => depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
@@ -1340,47 +1340,20 @@ test('a small turn between side steps preserves travel only if the side wheel co
     h.step();
     h.scroll(1);
     h.step();
+    if (pause) h.step();
   }
-  assert.ok(moved() > 0.04 && moved() < 0.05, String(moved()));
   const at = moved();
+  assert.ok(at > 0.04 && at < 0.05, String(at));
   h.send(h.window, 'pointermove', x, 0.82, { buttons: 1 });
   for (let i = 0; i < 40; i++) h.step();
   assert.ok(!h.fire.scene.touching(start.grain));
   assert.ok(Math.abs(moved() - at) < 0.001);
-});
+}
 
-test('a quiet step between wheel reports keeps the side stroke under load', () => {
-  const h = hearth(), x = -0.26, y = 0.275;
-  const start = h.fire.scene.pick(x, y)!.log;
-  h.press(x, y, 0, 1);
-  for (let i = 0; i < 50; i++) {
-    h.scroll(0, -2);
-    h.step();
-    h.scroll(1);
-    h.step();
-    h.step();
-  }
-  const moved = depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
-  assert.ok(moved > 0.04 && moved < 0.05, String(moved));
-});
+test('a small turn between side steps preserves travel only if the side wheel continues', () => checkSideStroke(false));
+test('a quiet step between wheel reports keeps the side stroke under load', () => checkSideStroke(true));
 
-test('a fine Shift correction after a quiet step leaves the old side stroke behind', () => {
-  const h = hearth(), x = -0.26, y = 0.275;
-  const grain = h.fire.scene.pick(x, y)!.log.grain;
-  const at = () => depth(h.fire.scene.logs.find(l => l.grain === grain)!);
-  h.press(x, y, 0, 1);
-  h.scroll(0, -20);
-  h.step();
-  h.scroll(1);
-  h.step();
-  h.step();
-  const before = at();
-  h.scroll(-1, 0, { shiftKey: true });
-  for (let i = 0; i < 12; i++) h.step();
-  assert.ok(Math.abs(at() - before) < 0.001);
-});
-
-function interruptedSideStroke(piece: 'log' | 'split' = 'log') {
+function interruptedSideStroke(piece: 'log' | 'split' = 'log', pixels = piece === 'split' ? 2 : 25) {
   const h = hearth();
   if (piece === 'split') {
     h.hands.select('split');
@@ -1388,33 +1361,56 @@ function interruptedSideStroke(piece: 'log' | 'split' = 'log') {
     for (let i = 0; i < 32; i++) h.step();
   } else h.press(-0.26, 0.275, 0, 1);
   const start = piece === 'split' ? h.fire.scene.logs.at(-1)! : h.fire.scene.pick(-0.26, 0.275)!.log;
-  h.scroll(0, piece === 'split' ? -2 : -25);
+  h.scroll(0, -pixels);
   h.step();
   h.scroll(1);
   h.step();
-  const travel = () => {
-    for (let i = 0; i < 12; i++) h.step();
+  const travel = (steps = 12) => {
+    for (let i = 0; i < steps; i++) h.step();
     return depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
   };
   return { h, travel };
 }
 
 test('small turns between side reports preserve the stroke without extending it', () => {
-  const move = (turns: number[], side: number | 'shift' = -0.25) => {
+  const move = (turns: number[], side = -0.25) => {
     const { h, travel } = interruptedSideStroke();
     for (const turn of turns) {
       h.scroll(turn);
       h.step();
     }
-    if (side === 'shift') h.scroll(-1, 0, { shiftKey: true });
-    else h.scroll(0, side);
+    h.scroll(0, side);
     return travel();
   };
   assert.ok(move([1]) > 0.01);
   assert.ok(move([1], -0.001) < 0.007);
-  assert.ok(move([1], 'shift') < 0.007);
   assert.ok(move([6, 6]) < 0.007);
   assert.ok(move([1, 1, 1, 1, 1]) < 0.007);
+});
+
+test('a fine Shift correction after a quiet step leaves the old side stroke behind', () => {
+  const { h, travel } = interruptedSideStroke('log', 20);
+  h.step();
+  const before = travel(0);
+  h.scroll(-1, 0, { shiftKey: true });
+  assert.ok(Math.abs(travel() - before) < 0.001);
+});
+
+test('Shift continues the stroke immediately but stays fine after a pause or another turn', () => {
+  const move = (gap: 'none' | 'quiet' | 'turn', pixels: number, side = 0) => {
+    const { h, travel } = interruptedSideStroke();
+    if (gap === 'turn') h.scroll(1);
+    if (gap !== 'none') h.step();
+    if (pixels) h.scroll(-pixels, 0, { shiftKey: true });
+    if (side) h.scroll(0, side);
+    return travel();
+  };
+  assert.ok(move('none', 1) > 0.01);
+  for (const gap of ['quiet', 'turn'] as const) {
+    const fine = move(gap, 1);
+    assert.ok(fine > move(gap, 0) && fine < 0.007, gap);
+  }
+  assert.ok(Math.abs(move('quiet', 1, -0.001) - move('quiet', 1)) < 0.0001);
 });
 
 test('a Shift report in the same step as a continuing side stroke keeps both increments', () => {
@@ -1448,17 +1444,6 @@ test('a continuing side stroke and Shift share the same pause within a step', ()
     return travel();
   };
   close(move(true), move(false));
-});
-
-test('a trace of side motion after a quiet step leaves a Shift correction fine', () => {
-  const move = (side: number) => {
-    const { h, travel } = interruptedSideStroke();
-    h.step();
-    h.scroll(-1, 0, { shiftKey: true });
-    if (side) h.scroll(0, side);
-    return travel();
-  };
-  assert.ok(Math.abs(move(-0.001) - move(0)) < 0.0001);
 });
 
 test('steering and resuming a side stroke in one step work in either order', () => {
