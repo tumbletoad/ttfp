@@ -242,6 +242,7 @@ export class Scene {
   private tenderY = 0;
   private nextGrain: number;
   private emptied?: { halfWidth: number; pitch: number };
+  private reveal = 0;
   /** The visitor took the last piece. Wider views reveal no more wood until a fresh fire. */
   private cleared: boolean;
   readonly strikes: Strike[];
@@ -283,11 +284,12 @@ export class Scene {
     this.emptied = previous?.emptied;
     if (this.emptied && this.halfWidth > this.emptied.halfWidth + 3 * Math.max(this.pitch, this.emptied.pitch)) {
       // If widening revealed nothing, a log drifting in later is still part of the cleared view.
-      this.emptied = this.woodInView() ? undefined : { halfWidth: this.halfWidth, pitch: this.pitch };
+      if (this.woodInView()) this.reveal = previous?.reveal || 1;
+      else this.emptied = { halfWidth: this.halfWidth, pitch: this.pitch };
     }
     this.cleared = previous?.cleared ?? false;
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
-    if (!previous || (!this.emptied && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
+    if (!previous || ((!this.emptied || this.reveal) && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
     this.weigh(first);
     this.logs = this.pile.map(p => p.log);
   }
@@ -366,7 +368,7 @@ export class Scene {
     });
   }
 
-  /** The visitor cleared the current view, leaving wood outside it. */
+  /** Keep a cleared crop paused until a wider view is confirmed. */
   get clearedCrop(): boolean {
     return !!this.emptied && this.logs.length > 0;
   }
@@ -401,7 +403,8 @@ export class Scene {
       next.logs.splice(index, 1);
       next.cleared ||= !next.pile.length && (by === 'hand' || !!next.emptied);
       if (!next.pile.length || by === 'hand' && !next.woodInView()) {
-        next.emptied ??= { halfWidth: this.halfWidth, pitch: this.pitch };
+        if (!next.emptied || next.reveal) next.emptied = { halfWidth: this.halfWidth, pitch: this.pitch };
+        next.reveal = 0;
       }
       if (next.hand?.target.grain === grain) next.hand = undefined;
       if (next.crack?.grain === grain) next.crack = undefined;
@@ -480,6 +483,7 @@ export class Scene {
     next.hand = undefined;
     if (this.hand && typeof by === 'object') p.adjust = { ...this.hand, ...by, age: 0 };
     next.emptied = undefined;
+    next.reveal = 0;
     if (fresh) next.nextGrain++;
     if (!held || ((vx || vy) && !p.contacts.length && !p.patches.length && Math.hypot(p.vx, p.vy, p.vz) < 0.05)) {
       p.vx = vx; p.vy = vy; p.vz = 0;
@@ -652,7 +656,13 @@ export class Scene {
 
   /** One fixed physics tick. Sleeping bodies retain both their object identity and their last bearing forces. */
   advance(dt: number, exits?: number[]): boolean {
-    if (!this.pile.some(p => p.awake)) return false;
+    // A phone's bars can briefly reveal hidden wood. Confirm the wider view after one tending interval.
+    const revealed = this.reveal > 0 && this.reveal <= dt;
+    if (revealed) {
+      this.emptied = undefined;
+      this.reveal = 0;
+    } else if (this.reveal) this.reveal -= dt;
+    if (!this.pile.some(p => p.awake)) return revealed;
     simulate(this, this.pile, dt, this.hand);
     for (let i = 0; i < this.pile.length; i++) {
       const p = this.pile[i];
