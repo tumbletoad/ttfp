@@ -222,18 +222,18 @@ test('after a single twig, increasing the fire size never delays the next log', 
   assert.ok(large.t <= medium.t && medium.t <= small.t, [small.t, medium.t, large.t].join(', '));
 });
 
-test('a log catches within two minutes after four twigs fill just over half the bed', () => {
-  const f = fire(23, 390, 844, { autoKind: 'log' });
+test('a log catches within two minutes after six twigs crowd a narrow bed', () => {
+  const f = fire(1, 390, 844, { autoKind: 'log' });
   f.run(10);
   let empty = f.scene;
   for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
   f.hand(empty);
   f.run(1);
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 6; i++) {
     f.run(1);
     f.hand(f.scene.add(f.scene.fresh('hand', 'twig')!));
   }
-  assert.equal(f.scene.logs.length, 4);
+  assert.equal(f.scene.logs.length, 6);
   f.run(120);
   const log = f.added[0]?.log;
   assert.equal(log?.kind, 'log');
