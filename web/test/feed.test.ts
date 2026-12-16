@@ -193,6 +193,59 @@ test('sweeping a spent piece pauses a due log without restarting recovery', () =
   }
 });
 
+test('after a sweep the next log can start drying before the last hot remnant disappears', () => {
+  const f = fire(31, 390, 844, { target: 'small', autoKind: 'log', clearSpent: false });
+  const [first, ...rest] = f.scene.logs;
+  for (const log of rest) for (const p of f.wood.material(log.grain).parts) p.left = 0.05 * p.capacity;
+  f.hand(f.scene.remove(first.grain, 'hand'));
+  f.run(60, 0);
+  assert.equal(f.added.length, 0);
+  f.run(90, 0);
+  assert.ok(f.scene.logs.some(l => rest.some(r => r.grain === l.grain)));
+  assert.deepEqual(f.added.map(a => a.log.kind), ['log']);
+});
+
+function nextLog(seed: number, kind: 'twig' | 'split', target: Wood['target']) {
+  const f = fire(seed, 390, 844, { autoKind: 'log', target });
+  let empty = f.scene;
+  for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
+  f.hand(empty);
+  f.hand(empty.add(empty.fresh('hand', kind)!));
+  f.run(180);
+  return f.added[0];
+}
+
+test('after a single twig, increasing the fire size never delays the next log', () => {
+  const [small, medium, large] = (['small', 'medium', 'large'] as const).map(size => nextLog(17, 'twig', size));
+  assert.equal(large.log.grain, medium.log.grain);
+  assert.equal(medium.log.grain, small.log.grain);
+  assert.ok(large.t <= medium.t && medium.t <= small.t, [small.t, medium.t, large.t].join(', '));
+});
+
+test('a log catches within two minutes after six twigs crowd a narrow bed', () => {
+  const f = fire(1, 390, 844, { autoKind: 'log' });
+  f.run(10);
+  let empty = f.scene;
+  for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
+  f.hand(empty);
+  f.run(1);
+  for (let i = 0; i < 6; i++) {
+    f.run(1);
+    f.hand(f.scene.add(f.scene.fresh('hand', 'twig')!));
+  }
+  assert.equal(f.scene.logs.length, 6);
+  f.run(120);
+  const log = f.added[0]?.log;
+  assert.equal(log?.kind, 'log');
+  assert.ok(f.wood.material(log.grain).parts.some(p => f.wood.data[4 * p.owner + 1] > 0));
+});
+
+test('after a hand-laid split, Large takes the same next log sooner than Medium', () => {
+  const medium = nextLog(4, 'split', 'medium'), large = nextLog(4, 'split', 'large');
+  assert.equal(large.log.grain, medium.log.grain);
+  assert.ok(large.t < medium.t);
+});
+
 test('after removing all but one piece, a twig fits the first minute of recovery but a log does not', () => {
   for (const kind of ['twig', 'log'] as const) {
     const f = fire(7, 900, 900);
