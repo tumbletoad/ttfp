@@ -422,6 +422,36 @@ test('two sliding landings keep both bursts without an extra ash mark', () => {
   assert.ok(slots[2] > 0 && slots[5] > 0 && slots[8] === 0 && slots[11] === 0);
 });
 
+test('a tap can light a piece placed since the last step', () => {
+  const fire = hearth();
+  const log = fire.scene.fresh()!;
+  fire.tend(fire.scene.place(grip(log, 0.5, [0, 0.6, 0]))!);
+  assert.equal(fire.scene.pick(0, 0.6)?.log.grain, log.grain);
+  fire.spray('torch', 0, 0.6);
+  fire.advance(DT, defaults(), 1);
+  assert.ok(fire['wood'].material(log.grain).parts[1].kelvin > 570);
+});
+
+test('a water tap on a breaking log wets both sides of the crack once', () => {
+  const fire = hearth(), intact = hearth();
+  const x = -0.03, y = 0.244;
+  const { log, u } = fire.scene.pick(x, y)!;
+  assert.ok(Math.abs(u - 0.5) < 0.05);
+  fire.scene.crack = { grain: log.grain, cut: 0.5, ratio: 2 };
+  for (const f of [intact, fire]) {
+    f.spray('water', x, y);
+    f.advance(DT, defaults(), 1);
+  }
+  const dose = intact['wood'].material(log.grain).parts[1].damp;
+  assert.ok(dose > 0);
+  const pieces = fire.scene.logs.filter(l => l.source === log.grain);
+  assert.equal(pieces.length, 2);
+  const [left, right] = pieces.map(l => fire['wood'].material(l.grain).parts);
+  for (const end of [left[2], right[0]]) assert.ok(Math.abs(end.damp - dose) < 1e-10);
+  assert.equal(left[0].damp + right[2].damp, 0);
+  assert.ok(fire.volume.grid.step[STEP.steam] > 0);
+});
+
 test('a brush touch catches the visible twig before it falls past the pointer', () => {
   const fire = hearth();
   const params = defaults();
