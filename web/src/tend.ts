@@ -12,7 +12,13 @@ type Point = { x: number; y: number };
 type HandHit = Hit & { offer?: number };
 type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
-type Trim = { tilt?: Tilt; depth?: { at: number; back: number; front: number; turn: number; roll: number }; wheel: number; pending?: boolean };
+type Trim = {
+  origin?: Log;
+  tilt?: Tilt;
+  depth?: { at: number; back: number; front: number; turn: number; roll: number };
+  wheel: number;
+  pending?: { wheel: number; tilt?: number; depth?: number };
+};
 
 const NOTCH = Math.PI / 40;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
@@ -32,7 +38,7 @@ const beamLength = ({ a, b }: Log) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] 
 // Compare the physical grain to the requested heading before the end-over-end flip.
 function pitch(log: Log, hand: Hand, point: Point) {
   const start = hand.hit.log, tilt = hand.trim?.tilt;
-  const { turn } = drag(hand.hit, point, hand.fresh, hand.trim);
+  const { turn } = drag(hand.hit, point, hand.fresh, !tilt && hand.trim?.origin ? undefined : hand.trim);
   const target = tilt ? swingYaw(yaw(start), turn + swing(tilt), beamLength(start)) : yaw(start) + turn;
   const inverted = Math.cos(yaw(log) - target) < 0;
   const at = tilt?.at ?? 0;
@@ -574,6 +580,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!between) {
       hand.pendingMove = false;
       hand.preview = undefined;
+      if (hand.trim) hand.trim.origin = undefined;
     }
     const current = e && source.logs.find(l => l.grain === hit.log.grain);
     if (e && !fresh && !current) return cancel();
@@ -627,7 +634,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       }
       hand.visible = visible;
       if (!between && hand.trim?.pending) {
-        hand.trim.pending = false;
+        hand.trim.pending = undefined;
         if (up && target === canvas) { latest = e; return; }
       }
     }
@@ -719,25 +726,33 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       lift(hand.hit, point, hand.fresh, hand.basis, hand.trim) :
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
-    const capturePose = pressed || !hand.trim?.tilt;
-    const trim: Trim = hand.trim ??= { wheel: 0 };
+    // Both halves of the first diagonal notch start from the same face, even just clear of a support.
+    const origin = (turn && !hand.trim?.tilt) || (depth && !hand.trim?.depth) ? hand.trim?.origin : undefined;
+    const pose = origin ?? log;
+    const capturePose = pressed || !hand.trim?.tilt || !!origin;
+    const trim: Trim = hand.trim ??= { wheel: 0, origin: log };
     const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
     const grouped = pressed && trim.pending;
-    const carry = pressed ? 1 - smooth((now - trim.wheel) / STILL) : 0;
-    const wheel = (at: number, notch: number, ticks: number, previous = at) => {
+    // The axes can arrive separately. Keep each previous goal until that axis reports or the step ends.
+    const batch = trim.pending ?? { wheel: trim.wheel, tilt: trim.tilt?.goal, depth: trim.depth?.at };
+    const carry = pressed ? 1 - smooth((now - batch.wheel) / STILL) : 0;
+    const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number, previous = at) => {
+      if (!ticks) return grouped || origin ? previous : at;
+      const prior = batch[axis];
+      batch[axis] = undefined;
       const step = notch * scale * ticks;
       // Same-frame notches can add up until the wheel changes direction.
-      if (grouped && step * (previous - at) >= 0) return previous + step;
+      if (grouped && prior === undefined && step * (previous - at) >= 0) return previous + step;
       const sign = Math.sign(step);
-      const pending = Math.min(notch * carry, sign * (previous - at));
+      const pending = Math.min(notch * carry, sign * ((prior ?? previous) - at));
       return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), pending));
     };
     trim.wheel = now;
-    trim.pending = pressed || moving(hand.trail, trim.wheel);
+    trim.pending = pressed || moving(hand.trail, trim.wheel) ? batch : undefined;
     if (turn || (pressed && trim.tilt)) {
-      const angle = pitch(log, hand, point);
+      const angle = pitch(pose, hand, point);
       const tilt = trim.tilt ??= {
         start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1, delta: 0, room: 0,
       };
@@ -745,18 +760,19 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const ticks = -turn * tilt.sense;
       if (pressed) {
         tilt.at = angle;
-        tilt.goal = wheel(angle, NOTCH, ticks, tilt.goal);
+        tilt.goal = wheel('tilt', angle, NOTCH, ticks, tilt.goal);
       } else tilt.delta += ticks * scale * NOTCH;
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
-    if (depth || (pressed && trim.depth)) {
+    if (depth || ((pressed || origin) && trim.depth)) {
+      const from = trim.depth ? log : pose;
       trim.depth = {
-        at: wheel((log.a[2] + log.b[2]) / 2, 0.012, depth, trim.depth?.at),
-        back: Math.min(-0.18, log.a[2], log.b[2]),
-        front: Math.max(0.19, log.a[2], log.b[2]),
-        turn: depthTurn(hand, point, log, trim.tilt, capturePose),
+        at: wheel('depth', (from.a[2] + from.b[2]) / 2, 0.012, depth, trim.depth?.at),
+        back: Math.min(-0.18, from.a[2], from.b[2]),
+        front: Math.max(0.19, from.a[2], from.b[2]),
+        turn: depthTurn(hand, point, pose, trim.tilt, capturePose),
         // A support can roll the wood independently of the turn. Keep that face when it lifts.
-        roll: capturePose ? (log.roll ?? 0) - (hand.hit.log.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0) : trim.depth?.roll ?? 0,
+        roll: capturePose ? (pose.roll ?? 0) - (hand.hit.log.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0) : trim.depth?.roll ?? 0,
       };
     }
     latest = hand.last;
