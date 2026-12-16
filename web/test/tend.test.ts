@@ -107,6 +107,61 @@ test('lifting a pinched end makes progress as its load tips off', () => {
   assert.ok(log.b[1] > hit.log.b[1] + 0.15);
 });
 
+test('pulling a twig across a support and lifting it does not spin it through the fingers', () => {
+  const h = hearth();
+  h.fire.scene = pile(185);
+  const wait = (n: number) => { while (n--) h.step(); };
+  h.hands.select('twig');
+  h.press(0.2, 0.47, 0, 1);
+  wait(36);
+  h.send(h.window, 'pointerup', 0.2, 0.47, { buttons: 0 });
+  wait(90);
+  const twig = () => h.fire.scene.logs.at(-1)!;
+  const grain = twig().grain;
+  assert.equal(h.fire.scene.pick(0.054, 0.275)!.log.grain, grain);
+  assert.ok(h.fire.scene.touching(grain));
+  h.press(0.054, 0.275, 0, 1);
+  h.step();
+  let last = basis(twig());
+  for (let i = 1; i <= 100; i++) {
+    if (i <= 23 || (i > 29 && i <= 52)) {
+      const x = 54 - Math.round(180 * Math.min(i, 23) / 23);
+      const y = 275 + Math.round(180 * Math.max(0, i - 29) / 23);
+      h.send(h.window, 'pointermove', x / 1000, y / 1000, { buttons: 1 });
+    }
+    h.step();
+    const now = basis(twig());
+    const side = last[3] * now[3] + last[4] * now[4] + last[5] * now[5];
+    assert.ok(side > Math.cos(Math.PI / 6), `turned over 30 degrees on tick ${i}`);
+    last = now;
+  }
+  assert.ok(!h.fire.scene.touching(grain));
+});
+
+test('lowering a tilted split onto the pile lets it roll without a sudden spin', () => {
+  const h = hearth();
+  h.fire.scene = pile(7);
+  const wait = (n: number) => { while (n--) h.step(); };
+  h.hands.select('split');
+  h.press(0, 0.565, 0, 1);
+  wait(12);
+  for (let i = 0; i < 12; i++) { h.scroll(-100); wait(3); }
+  wait(24);
+  const split = () => h.fire.scene.logs.at(-1)!;
+  const first = basis(split());
+  const side = (a: Float64Array, b: Float64Array) => a[3] * b[3] + a[4] * b[4] + a[5] * b[5];
+  let last = first;
+  for (let i = 1; i <= 15; i++) {
+    h.send(h.window, 'pointermove', 0, Math.round(565 - 325 * i / 15) / 1000, { buttons: 1 });
+    h.step();
+    const now = basis(split());
+    assert.ok(side(last, now) > Math.cos(Math.PI / 6), `turned over 30 degrees on tick ${i}`);
+    last = now;
+  }
+  assert.ok(h.fire.scene.touching(split().grain));
+  assert.ok(side(first, last) < Math.cos(Math.PI / 3));
+});
+
 test('lifting the end of a split piece under load does not catapult its far end', () => {
   const h = hearth(), { scene } = h.fire;
   h.fire.scene = scene.erode(scene.logs[1], 0.67);
