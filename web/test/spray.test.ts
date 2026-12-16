@@ -165,15 +165,32 @@ function hearth() {
   return new Fire(kernels, renderer, passes, seedOf(17), 128, defaults());
 }
 
-test('sweeping part of a broken support speeds up the fade of spent wood', () => {
+function spentRider() {
   const fire = hearth();
-  // In this pile the rider rests on the right half of the support.
-  const rider = 3, support = -1, unrelated = 8;
-  for (const part of fire['wood'].material(rider).parts) part.left = 0;
+  for (const part of fire['wood'].material(3).parts) part.left = 0;
   const params = defaults();
   for (let i = 0; i <= 60; i++) fire.advance(DT, params, 1);
   const [fade] = fire['renderer']['fades'];
-  assert.equal(fade.grain, rider);
+  assert.equal(fade.grain, 3);
+  return { fire, fade, params };
+}
+
+test('lifting a support speeds up the fade only when the grip reaches a step', () => {
+  const { fire, fade, params } = spentRider();
+  const before = fire.scene, log = before.logs.find(l => l.grain === 0)!;
+  const held = before.hold(grip(log, 0.5, [0, 0.5, 0]), 0.5);
+  fire.tend(held, true, log.grain);
+  fire.tend(before.resume(held, log.grain));
+  fire.advance(DT, params, 1);
+  assert.equal(fade.steps * DT, 10);
+  fire.tend(held, true, log.grain);
+  fire.advance(DT, params, 1);
+  assert.ok(fade.steps > 0 && fade.steps * DT <= 0.4);
+});
+
+test('sweeping part of a broken support speeds up the fade of spent wood', () => {
+  const { fire, fade, params } = spentRider();
+  const support = -1, unrelated = 8;
   fire.scene.crack = { grain: support, cut: 0.5, ratio: 2 };
   fire.advance(DT, params, 1);
   const pieces = fire.scene.logs.filter(l => l.source === support);
