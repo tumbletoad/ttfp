@@ -5,7 +5,7 @@ import { Rng, seedOf } from '../src/rng';
 import { DT } from '../src/grid';
 import { SLANT } from '../src/camera';
 import { grip, inFrame, leaves, type Log, Scene, timber, type WoodKind } from '../src/scene';
-import { BENT, extreme, sectionArea, shape } from '../src/solid';
+import { BENT, extreme, sectionArea, shape, touch } from '../src/solid';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -212,6 +212,117 @@ test('a grip has leverage, a preview is reversible and a piece keeps its dimensi
     assert.ok(Math.abs(length(now) - length(l)) < 1e-10);
     assert.deepEqual({ ...now, a: l.a, b: l.b, roll: l.roll }, { ...l, roll: l.roll });
   }
+});
+
+test('cancelling a grip keeps the bed and wood revealed by an intermediate quality level', () => {
+  for (const [w, h, scale] of [[643, 360, 1], [667, 364, 0.75], [390, 844, 0.75]]) {
+    const before = hearth(17, w, h, 0.55);
+    const resize = (s: Scene) => s.fit(Math.round(w * 0.85), Math.round(h * 0.85))
+      .fit(Math.round(w * scale), Math.round(h * scale));
+    const log = before.fresh()!;
+    const held = resize(before.hold(log, 0.5));
+    const back = before.resume(held, log.grain);
+    assert.equal(back.bedHalf, held.bedHalf);
+    assert.deepEqual(back.logs, resize(before).logs);
+  }
+});
+
+test('a cancelled preview counts only wood already visible when the last original leaves', () => {
+  let before = hearth(1, 469, 357);
+  for (const log of before.logs.slice(0, -1)) before = before.remove(log.grain, 'hand');
+  const last = before.logs[0].grain;
+  const log = grip(before.fresh()!, 0.5, [0, 0.6, 0]);
+  const held = before.hold(log, 0.5);
+  const wider = held.fit(399, 303);
+  const back = before.resume(wider.remove(last, 'hand'), log.grain);
+  assert.ok(back.woodInView());
+  assert.equal(back.clearedCrop, false);
+  assert.ok(back.fit(900, 357).logs.length > back.logs.length);
+
+  const cleared = held.remove(last, 'hand').fit(399, 303);
+  assert.equal(before.resume(cleared, log.grain).logs.length, 0);
+});
+
+test('a later quality step cannot change whether the last exit cleared the view', () => {
+  let before = hearth(401, 490, 723, 1);
+  for (const log of before.logs.slice(1)) before = before.remove(log.grain, 'hand');
+  const last = before.logs[0].grain;
+  const log = grip(before.fresh('hand', 'split')!, 0.5, [0, 0.64, 0]);
+  const held = before.hold(log, 0.5).fit(417, 615);
+
+  const hidden = held.remove(last, 'hand').fit(368, 542);
+  assert.ok(hidden.woodInView());
+  assert.ok(before.resume(hidden, log.grain).clearedCrop);
+
+  const seen = held.fit(368, 542).remove(last, 'hand').fit(294, 434);
+  assert.ok(!seen.woodInView());
+  assert.ok(!before.resume(seen, log.grain).clearedCrop);
+});
+
+test('cancelling above the pile leaves newly exposed wood at rest on the bed', () => {
+  const before = hearth(22, 1415, 772, 0.55);
+  const log = grip(before.fresh()!, 0.5, [0, 0.72, 0]);
+  const wider = before.hold(log, 0.5).fit(1203, 656);
+  const resting = before.fit(1203, 656);
+  assert.ok(resting.logs.length > before.logs.length);
+  const back = before.resume(wider, log.grain);
+  assert.equal(back.advance(DT), false);
+  assert.deepEqual(back.loads(), resting.loads());
+});
+
+test('a continuing throw leaves its old spot free for newly exposed wood', () => {
+  const start = hearth(12, 667, 364, 0.55);
+  const split = grip(start.fresh('hand', 'split')!, 0.5, [-0.56, 0.24, 0.015]);
+  const before = start.toss(split, 2, 1.4, 0.5)!;
+  const log = grip(before.fresh()!, 0.5, [0, 0.64, 0]);
+  const held = before.hold(log, 0.5);
+  for (let i = 0; i < 7; i++) held.advance(DT);
+  const wider = held.fit(567, 309);
+  wider.advance(DT);
+  const back = before.resume(wider, log.grain);
+  assert.ok(wider.logs.length > held.logs.length);
+  assert.deepEqual(back.logs, wider.logs.filter(l => l.grain !== log.grain));
+});
+
+test('cancelling over a crowded edge keeps each revealed piece and its dimensions', () => {
+  for (const [seed, w, h, spread, x] of [[19, 1415, 772, 0.55, 0.75], [3, 987, 353, 0.9, 0.9]]) {
+    const before = hearth(seed, w, h, spread);
+    const log = grip(before.fresh()!, 0.5, [x * before.halfWidth, 0.17, 0.04]);
+    const wider = before.hold(log, 0.5).fit(Math.round(w * 0.85), Math.round(h * 0.85));
+    const back = before.resume(wider, log.grain);
+    for (const piece of wider.logs) {
+      if (piece.grain === log.grain) continue;
+      const restored = back.logs.find(l => l.grain === piece.grain);
+      assert.ok(restored, `missing grain ${piece.grain}`);
+      assert.ok(Math.abs(length(restored) - length(piece)) < 1e-10);
+      assert.deepEqual(restored.girth, piece.girth);
+    }
+  }
+});
+
+test('cancelling a lift keeps revealed wood clear of the support put back under it', () => {
+  const before = hearth(9, 667, 364, 0.55);
+  const log = before.logs.find(l => l.grain === -4)!;
+  const held = before.hold(log, 0.5).hold(grip(log, 0.5, [0, 0.5, 0]), 0.5);
+  for (let i = 0; i < 30; i++) held.advance(DT);
+  const wider = held.fit(567, 309);
+  const back = before.resume(wider, log.grain);
+  assert.ok(back.logs.length > before.logs.length);
+  const key = new Uint32Array(back.pack().buffer)[8];
+  const pile = back.logs.map(l => shape(l, key));
+  for (const p of pile) for (const q of pile) {
+    if (p !== q) assert.ok(!touch(p, q, -0.002), `overlap between ${p.log.grain} and ${q.log.grain}`);
+  }
+});
+
+test('cancelling a grip leaves newly revealed wood that went out of frame gone', () => {
+  const before = hearth(1, 667, 364, 0.55), log = before.fresh()!;
+  const wider = before.hold(grip(log, 0.5, [0, 0.47, 0]), 0.5).fit(567, 309);
+  const revealed = wider.logs.find(l => l.grain !== log.grain && !before.logs.some(b => b.grain === l.grain))!;
+  const now = wider.remove(revealed.grain, 'hand').fit(500, 273);
+  const back = before.resume(now, log.grain);
+  assert.ok(!back.logs.some(l => l.grain === revealed.grain));
+  assert.equal(back.bedHalf, wider.bedHalf);
 });
 
 test('resize extends a tended bed once, remembers removals, and respects an empty fire', () => {

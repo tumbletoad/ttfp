@@ -253,22 +253,22 @@ export class Scene {
   /** Bursts this scene threw since the fire last took them. A copy starts with none. */
   readonly knocks: Knock[] = [];
 
-  constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene) {
+  constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene, layout = previous) {
     const rng = new Rng(key);
     this.width = width;
     this.height = height;
     this.spread = spread;
     this.pitch = VIEW_HEIGHT / Math.max(height, 1);
     // Narrow views crop the same hearth. Only newly exposed slots add wood.
-    const old = previous?.bedHalf ?? 0;
+    const old = layout?.bedHalf ?? 0;
     this.bedHalf = Math.max(old, bedHalf(width * this.pitch, spread));
     this.bedSlope = Math.min(BED_SLOPE, 0.5 * this.bedHalf);
     // lumps, pieces, blocks, bricks
     this.keys = [rng.next(), rng.next(), rng.next(), rng.next()];
     const r = Math.ceil((this.halfWidth + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
-    if (previous && r <= previous.bedRadius) {
-      this.bed = previous.bed;
-      this.bedRadius = previous.bedRadius;
+    if (layout && r <= layout.bedRadius) {
+      this.bed = layout.bed;
+      this.bedRadius = layout.bedRadius;
     } else {
       this.bed = new Float32Array(6 * (2 * r + 1));
       this.bedRadius = r;
@@ -365,6 +365,7 @@ export class Scene {
   // The axis can reach into the picture while the bevel leaves less than a pixel to pick.
   woodInView(): boolean {
     return this.pile.some(p => {
+      if (this.isFresh(p.log)) return false;
       const inward = p.cx < 0 ? 1 : -1;
       return inFrame(p.log, this.halfWidth) && this.halfWidth + inward * extreme(p, inward, 0, 0, true).x >= this.pitch;
     });
@@ -519,7 +520,8 @@ export class Scene {
 
   /** Cancel a grip. Keep pieces that were already in flight moving unless the hand caught them. */
   resume(now: Scene, held: number): Scene {
-    let next = this.fit(this.width, this.height);
+    // Quality may have widened the bed and cropped it again during the grip.
+    let next = new Scene(this.key, now.width, now.height, now.spread, this, now);
     const flights = new Map<number, Body>();
     for (const p of this.pile) {
       const grain = p.log.grain;
@@ -527,16 +529,33 @@ export class Scene {
       if (!current) next = next.remove(grain, 'hand');
       else if (p.awake && grain !== held) flights.set(grain, current);
     }
-    for (const [grain, p] of flights) {
-      if (p.contacts.some(c => c.other !== undefined && !flights.has(c.other))) return next;
-      for (const q of next.pile) if (!flights.has(q.log.grain)) {
-        if (q.contacts.some(c => c.other === grain) || touch(p, q)) return next;
-      }
-    }
-    for (const [grain, p] of flights) {
+    // Resolve throws together before testing the space they left behind.
+    const blocked = [...flights].some(([grain, p]) =>
+      p.contacts.some(c => c.other !== undefined && !flights.has(c.other)) ||
+      next.pile.some(q => !flights.has(q.log.grain) && (q.contacts.some(c => c.other === grain) || touch(p, q))));
+    if (!blocked) for (const [grain, p] of flights) {
       const i = next.logs.findIndex(l => l.grain === grain);
       next.logs[i] = p.log;
       next.pile[i] = snapshot(p);
+    }
+    // Dropping the same slots on different supports can pick different wood.
+    if (now.bedHalf > this.bedHalf) for (const p of now.pile) {
+      const { log } = p;
+      if (log.grain === held || this.logs.some(l => l.grain === log.grain)) continue;
+      if (next.pile.some(q => touch(p, q, -BALANCE))) wake(next.insert(log));
+      else {
+        // A piece resting on the bed alone still has the same supports.
+        const resting = !p.awake && p.contacts.every(c => c.other === undefined);
+        const revealed = resting ? snapshot(p) : next.make({ ...p });
+        if (!resting) wake(revealed);
+        next.pile.push(revealed);
+        next.logs.push(log);
+      }
+    }
+    // Only the live pile saw which wood was visible when the last piece left.
+    if (now.bedHalf > this.bedHalf && !this.emptied && next.emptied && !now.emptied) {
+      next.emptied = undefined;
+      next.cleared = this.cleared;
     }
     return next;
   }
