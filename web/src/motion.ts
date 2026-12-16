@@ -12,6 +12,7 @@ const DEPTH_DRAG = 7;
 const YAW = 0.2;
 const ROLL = 0.34;
 const FRICTION = 0.78;
+const HAND_TURN = 6;
 
 const clamp = (x: number, limit: number) => Math.min(limit, Math.max(-limit, x));
 
@@ -65,7 +66,7 @@ function pull(p: Body, hand: Grip, dt: number, fall = 0) {
   const flip = Math.abs(yaw) > Math.PI / 2 && Math.abs(roll) > Math.PI / 2;
   const span = Math.hypot(b[0] - a[0], b[2] - a[2]);
   const pitch = Math.atan2(b[1] - a[1], flip ? -span : span);
-  const aim = (error: number) => clamp(34 * error, 6);
+  const aim = (error: number) => clamp(34 * error, HAND_TURN);
   const steer = (wanted: number, speed: number) => speed + clamp(90 * dt * (wanted - speed), 165 * dt);
   if (!p.adjust) {
     p.yawRate = steer(aim(flip ? wrap(yaw + Math.PI) : yaw), p.yawRate);
@@ -472,6 +473,12 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     a.contacts = [];
     a.patches = [];
   }
+  // Overlapping fingertips resist roll faster than the hand can steer.
+  // Allow 1 N per cm of overlap across a 5 cm span, up to 2 N.
+  const held = hand && pile.find(a => a.log.grain === hand.target.grain && a.awake);
+  const overlap = held ? 0.05 - 2 * held.width : 0;
+  const limit = held && overlap > 0 ? Math.min(2, 100 * overlap) * dt * held.width * held.invRoll : 0;
+  let brake = 0;
   for (const { a, b, p, n, u, v } of contacts) {
     if (!p.normal) continue;
     apply(a, b, n, p.normal);
@@ -479,7 +486,15 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     apply(a, b, v, p.along);
     torque(a, b, p.roll, p.pitch, p.yaw);
   }
-  for (let i = 0; i < 10; i++) for (const c of contacts) solve(c);
+  for (let i = 0; i < 10; i++) {
+    for (const c of contacts) solve(c);
+    if (held && limit) {
+      const free = held.rollRate - brake;
+      const next = clamp(clamp(free, HAND_TURN) - free, limit);
+      held.rollRate += next - brake;
+      brake = next;
+    }
+  }
   for (const c of contacts) record(scene, c, dt);
   for (const a of pile) if (a.awake) {
     if (a.impacts.length) impacts(scene, a, pile, dt);
