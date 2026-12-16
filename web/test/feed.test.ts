@@ -193,6 +193,33 @@ test('sweeping a spent piece pauses a due log without restarting recovery', () =
   }
 });
 
+test('after a sweep the next log can start drying before the last hot remnant disappears', () => {
+  const f = fire(31, 390, 844, { target: 'small', autoKind: 'log', clearSpent: false });
+  const [first, ...rest] = f.scene.logs;
+  for (const log of rest) for (const p of f.wood.material(log.grain).parts) p.left = 0.05 * p.capacity;
+  f.hand(f.scene.remove(first.grain, 'hand'));
+  f.run(60, 0);
+  assert.equal(f.added.length, 0);
+  f.run(90, 0);
+  assert.ok(f.scene.logs.some(l => rest.some(r => r.grain === l.grain)));
+  assert.deepEqual(f.added.map(a => a.log.kind), ['log']);
+});
+
+test('after a hand-laid split, Large takes the same next log sooner than Medium', () => {
+  const arrival = (target: 'medium' | 'large') => {
+    const f = fire(4, 390, 844, { autoKind: 'log', target });
+    let empty = f.scene;
+    for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
+    f.hand(empty);
+    f.hand(empty.add(empty.fresh('hand', 'split')!));
+    f.run(180);
+    return f.added[0];
+  };
+  const medium = arrival('medium'), large = arrival('large');
+  assert.equal(large.log.grain, medium.log.grain);
+  assert.ok(large.t < medium.t);
+});
+
 test('after removing all but one piece, a twig fits the first minute of recovery but a log does not', () => {
   for (const kind of ['twig', 'log'] as const) {
     const f = fire(7, 900, 900);
