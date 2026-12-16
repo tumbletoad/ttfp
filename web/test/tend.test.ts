@@ -2202,6 +2202,33 @@ test('a first diagonal notch on a tipped split keeps the same face and depth in 
   }
 });
 
+test('turning a rear log during a lift still lets it return to its original depth', () => {
+  for (const steps of [1, 40]) {
+    const h = hearth(), x = -0.381, y = 0.235;
+    const wait = (n: number) => { while (n--) h.step(); };
+    const move = (rise: number) => {
+      h.send(h.window, 'pointermove', x, y + rise, { buttons: 1 });
+      h.step();
+    };
+    const { log } = h.fire.scene.pick(x, y)!;
+    const held = () => h.fire.scene.logs.find(l => l.grain === log.grain)!;
+    assert.ok(depth(log) < -0.1);
+    h.press(x, y, 0, 1);
+    h.step();
+    const rise = steps === 1 ? 0.06 : 0.27;
+    for (let i = 1; i <= steps; i++) move(rise * i / steps);
+    assert.ok(!h.fire.scene.touching(log.grain));
+    const z = depth(held());
+    h.scroll(-5);
+    wait(30);
+    assert.ok(Math.abs(depth(held()) - z) < 0.001);
+    for (let i = 1; i <= 24; i++) move(rise * (1 - i / 24));
+    wait(45);
+    assert.ok(Math.abs(depth(held()) - depth(log)) < 0.005);
+    assert.ok(h.fire.scene.touching(log.grain));
+  }
+});
+
 test('a lifted split keeps its face when the side wheel arrives a few steps later', () => {
   for (const steps of [3, 4]) {
     const turn = (gap: number) => {
@@ -2238,6 +2265,31 @@ test('a lifted split keeps its face when the side wheel arrives a few steps late
     const diagonal = turn(0);
     for (const gap of [1, 3, 44]) turn(gap).forEach((value, i) => close(value, diagonal[i]));
   }
+});
+
+test('a reverse notch takes the face from the new support and a lift frees the depth', () => {
+  const { h, held, wait } = regripSplit();
+  const move = (y: number) => h.send(h.window, 'pointermove', 0.15, y, { buttons: 1 });
+  move(0.65);
+  wait(40);
+  h.scroll(-5);
+  wait(36);
+  const clear = held();
+  move(0.23);
+  wait(38);
+  const rest = held();
+  assert.ok(h.fire.scene.touching(rest.grain));
+  assert.ok(Math.cos(rest.roll! - clear.roll!) < 0.99);
+  h.scroll(5);
+  wait(2);
+  move(0.65);
+  wait(54);
+  assert.ok(!h.fire.scene.touching(rest.grain));
+  close(depth(held()), depth(clear));
+  close(Math.cos(held().roll! - rest.roll!), 1);
+  const heading = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+  close(heading(held()), heading(rest));
+  close(Math.asin(basis(held())[1]) - Math.asin(basis(rest)[1]), Math.PI / 800);
 });
 
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
