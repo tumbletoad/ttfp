@@ -401,17 +401,18 @@ export function simulate(scene: Scene, pile: Body[], dt: number, hand?: Grip, fr
 // On a single support the reaction at rest must equal the weight. Its
 // lever about the grain must overcome rolling resistance.
 function rollsOff(a: Body, c: Contact) {
-  if (a.contacts.length > 2 || a.vy >= 0) return false;
+  if (a.contacts.length > 2) return false;
   const lateral = a.dx * a.vz - a.dz * a.vx;
   const crown = a.rollRate * a.width - lateral;
   if (Math.abs(crown) * REST <= 0.001) return false;
   const sign = Math.sign(crown), limit = ROLL * c.radius;
   const lever = sign * arm(a, c.p, 0, 1, 0).spin;
+  // The support can lift the centre briefly even as the rider rolls off.
   if (a.contacts.length === 1) return lever > limit * Math.abs(c.n.y);
 
   // A moving stack can carry the rider through a temporary tilt. Only
   // extend a two-point roll over an isolated footing on the bed.
-  if (-sign * lateral * REST <= 0.001) return false;
+  if (a.vy >= 0 || -sign * lateral * REST <= 0.001) return false;
   const base = a === c.a ? c.b! : c.a;
   if (!base.contacts.some(t => t.other === undefined) ||
     base.contacts.some(t => t.other !== undefined && t.other !== a.log.grain)) return false;
