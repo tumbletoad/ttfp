@@ -161,7 +161,11 @@ function hearth(open = false) {
     tending: { autoFeed: false },
     bed: { at: (_x: number, _z: number) => 1 },
     tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
-    tap() { taps++; },
+    ash: [] as [number, number][],
+    tap(x: number, y: number, surface = 'wood') {
+      if (surface === 'ash') this.ash.push([x, y]);
+      else taps++;
+    },
     sweepSpent(_x: number, _y: number) { return false; },
     strokes: [] as [string, number, number][],
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
@@ -207,6 +211,61 @@ function hearth(open = false) {
   const up = (key: string) => send(window, 'keyup', 0, 0, { key });
   return { canvas, add, mark, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
+
+test('a bare bed takes one scuff on a completed tap without taking the pointer', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = hearth();
+    for (const log of h.fire.scene.logs) h.fire.scene = h.fire.scene.remove(log.grain, 'hand');
+    const press = () => h.send(h.canvas, 'pointerdown', -0.06, 0.151, { pointerType, button: 0, buttons: 1 });
+    const release = (x: number, detail = 1) => {
+      h.send(h.window, 'pointerup', x, 0.151, { pointerType, buttons: 0 });
+      h.send(h.canvas, 'click', x, 0.151, { pointerType, detail });
+    };
+    press();
+    assert.ok(!h.hands.busy && !h.hands.touchedWood && !h.canvas.hasPointerCapture(1));
+    assert.equal(h.fire.ash.length, 0);
+    release(-0.06);
+    press();
+    release(-0.06, 2);
+    press();
+    release(0.06);
+    press();
+    h.send(h.window, 'pointermove', 0.06, 0.151, { pointerType, buttons: 1 });
+    release(-0.06);
+    press();
+    h.send(h.window, 'pointermove', -0.06, 0.151, {
+      pointerType, buttons: 1, getCoalescedEvents: () => [h.at(-0.048, 0.151), h.at(-0.06, 0.151)],
+    });
+    release(-0.06);
+    press();
+    h.hands.select();
+    release(-0.06);
+    press();
+    h.hands.cancel();
+    release(-0.06);
+    assert.equal(h.fire.ash.length, 1);
+    close(h.fire.ash[0][0], -0.06);
+    close(h.fire.ash[0][1], 0.151);
+    assert.equal(h.taps(), 0);
+  }
+});
+
+test('a bed click needs a matching release and tolerates capture loss only after it', () => {
+  for (const stop of ['normal', 'lost', 'cancel', 'missing', 'other', 'buttons']) {
+    const h = hearth();
+    for (const grain of h.grains()) h.fire.scene = h.fire.scene.remove(grain, 'hand');
+    const pointer = { pointerType: stop === 'buttons' ? 'mouse' : 'touch', pointerId: 7, button: 0 };
+    h.send(h.canvas, 'pointerdown', 0, 0.151, { ...pointer, buttons: 1 });
+    if (stop === 'lost') h.send(h.window, 'lostpointercapture', 0, 0.151, { ...pointer, buttons: 1 });
+    if (stop === 'buttons') h.send(h.window, 'pointermove', 0, 0.151, { ...pointer, buttons: 0 });
+    if (stop === 'cancel') h.send(h.window, 'pointercancel', 0, 0.151, pointer);
+    if (stop !== 'missing') h.send(h.window, 'pointerup', 0, 0.151, { ...pointer, buttons: 0 });
+    if (stop === 'normal') h.send(h.window, 'lostpointercapture', 0, 0.151, { ...pointer, buttons: 0 });
+    h.send(h.canvas, 'click', 0, 0.151, { ...pointer, pointerId: stop === 'other' ? 8 : 7, detail: 1 });
+    assert.equal(h.fire.ash.length, stop === 'normal' ? 1 : 0, stop);
+    assert.ok(!h.hands.busy && !h.taps());
+  }
+});
 
 test('keyboard placement drops one piece at the crosshair and keeps Add instant', () => {
   for (const kind of ['log', 'split', 'twig'] as const) {
