@@ -156,9 +156,8 @@ export class Fire {
   /** Accept the last proposal before the next fixed step. */
   tend(scene: Scene, holding = false, picked?: number): void {
     if (picked !== undefined) this.poses.picked = picked;
-    if (!holding && picked !== undefined) this.handMotion = true;
+    if (!holding) this.handMotion = true;
     if (scene.logs.length < this.scene.logs.length) {
-      this.handMotion = true;
       const live = new Set(scene.logs.map(l => l.grain));
       for (const log of this.scene.logs) if (!live.has(log.grain)) this.renderer.disturb(log);
     }
