@@ -1841,7 +1841,7 @@ test('a fine depth correction after a long log swings back from the lip keeps it
   basis(held()).forEach((value, i) => close(value, start[i]));
 });
 
-test('dragging a regripped beam past crosswise does not reverse the first wheel turn', () => {
+function crossedGrip(y: number) {
   const h = hearth();
   h.fire.scene = pile(185);
   const wait = (n: number) => { while (n--) h.step(); };
@@ -1858,16 +1858,35 @@ test('dragging a regripped beam past crosswise does not reverse the first wheel 
   assert.equal(h.fire.scene.pick(0.015, 0.481)!.log.grain, held().grain);
   h.press(0.015, 0.481, 0, 1);
   h.step();
-  h.send(h.window, 'pointermove', 0.28, 0.48, { buttons: 1 });
+  h.send(h.window, 'pointermove', 0.28, y, { buttons: 1 });
   wait(60);
   h.scroll(5, 0, { shiftKey: true });
   wait(40);
+  return { h, held, wait };
+}
+
+test('dragging a regripped beam past crosswise does not reverse the first wheel turn', () => {
+  const { h, held, wait } = crossedGrip(0.48);
   const before = basis(held());
   assert.ok(before[0] < 0 && before[2] > 0.98);
   h.scroll(-100);
   wait(80);
   const after = basis(held());
   assert.ok(after[2] > 0.95 && after[1] > before[1]);
+});
+
+test('a crossed grip on the pile turns from the supported pose on the first notch', () => {
+  const { h, held, wait } = crossedGrip(0.2);
+  assert.ok(h.fire.scene.touching(held().grain));
+  const before = basis(held());
+  assert.ok(before[0] < 0 && before[2] > 0.6);
+  h.scroll(-100);
+  wait(12);
+  h.send(h.window, 'pointermove', 0.28, 0.65, { buttons: 1 });
+  wait(65);
+  assert.ok(!h.fire.scene.touching(held().grain));
+  const after = basis(held());
+  assert.ok(after[2] > 0.6 && after[1] > before[1]);
 });
 
 test('a depth nudge on the pile preserves the heading and return swing of a long beam', () => {
