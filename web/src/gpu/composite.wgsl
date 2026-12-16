@@ -583,7 +583,8 @@ fn drop(vi: u32, s: u32) -> Streak {
   let left = max(0.0, SPARKS[k + 5u] - V.alpha * SPARKS[k + 6u]);
   var radius = max(0.52, SPARKS[k + 4u] / V.pitch);
   let speed = length(v);
-  var blur = select(0.0036, 0.0016, kind >= 3.0) * speed / V.pitch;
+  // Keep the quick water glints short so they don't form spokes at impact.
+  var blur = select(0.0016, 0.0036, kind == 2.0) * speed / V.pitch;
   var light = WATER_GLINT;
   if (kind == 2.0) { light = AMBER_GLINT; }
   if (kind == 3.0) { light = vec4f(1.50, 0.31, 0.014, 0.0) * left; }
