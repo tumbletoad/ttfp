@@ -5,7 +5,7 @@
 // little down, so a point `z` toward them shows `SLANT * z` lower in the picture.
 
 import { BED_DEPTH, BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
-import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, wake } from './motion';
+import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, still, wake } from './motion';
 import { BENT, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
 export { timber } from './solid';
 export type { Load, Strike } from './motion';
@@ -308,6 +308,10 @@ export class Scene {
 
   touching(grain: number): boolean {
     return this.pile.some(p => p.log.grain === grain && p.contacts.length);
+  }
+
+  still(grain: number): boolean {
+    return this.pile.some(p => p.log.grain === grain && still(p));
   }
 
   tenderHeight(): number {

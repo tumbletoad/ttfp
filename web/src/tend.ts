@@ -26,7 +26,6 @@ type Trim = {
 
 const NOTCH = Math.PI / 40;
 const CARRY_DEPTH = 0.015;
-const reachOf = (dx: number, dy: number) => smooth(Math.hypot(dx, dy) / 0.12);
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 const flip = (tilt: Tilt) => Math.cos(tilt.at) < 0 ? Math.PI : 0;
 
@@ -89,7 +88,7 @@ function project([x, y, z]: Log['a']): Point {
 
 function drag({ log, point, u, offer }: HandHit, hand: Point, fresh: boolean, trim?: Trim) {
   const dx = hand.x - point[0], dy = hand.y - (point[1] - SLANT * point[2]);
-  const reach = fresh ? 1 : reachOf(dx, dy);
+  const reach = fresh ? 1 : smooth(Math.hypot(dx, dy) / 0.12);
   const heading = yaw(log), home = (log.a[2] + log.b[2]) / 2;
   let steer = 0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * heading);
   if (offer) steer += offer * ((heading < 0 ? -0.3 : 0.3) - heading - steer);
@@ -743,10 +742,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // Both halves of the first diagonal notch start from the same face, even just clear of a support.
     const origin = (turn && !hand.trim?.tilt) || (depth && !hand.trim?.depth) ? hand.trim?.origin : undefined;
     const pose = origin ?? log;
+    const now = e.timeStamp / 1000;
+    // The pointer can stop while the wood is still rolling.
+    const anchor = !aiming && !hand.fresh && (!hand.trim || scene.still(grain));
     const capturePose = pressed || !hand.trim?.tilt || !!origin;
     const trim: Trim = hand.trim ??= { wheel: 0, origin: log, turn: 0, roll: 0 };
     const { steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
-    const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
     const grouped = pressed && trim.pending;
@@ -775,7 +776,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), pending));
     };
     trim.wheel = now;
-    trim.pending = pressed || moving(hand.trail, trim.wheel) ? batch : undefined;
+    trim.pending = pressed || moving(hand.trail, now) ? batch : undefined;
     if (turn || (pressed && trim.tilt)) {
       const angle = pitch(start, pose, origin && !trim.tilt ? steer : heading, trim.tilt);
       const tilt = trim.tilt ??= {
@@ -791,13 +792,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // A picked piece can leave its support between wheel reports. Steer
     // from that face until depth locks. New wood follows the offered pose.
     const lock = depth || ((pressed || origin) && trim.depth);
-    if (lock || (!aiming && !hand.fresh)) {
+    if (lock || anchor) {
       if (capturePose) {
         trim.turn = poseTurn(start, pose, heading, trim.tilt) - (lock ? 0 : steer);
         trim.roll = (pose.roll ?? 0) - (start.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0);
       } else trim.turn = heading;
       const z = (pose.a[2] + pose.b[2]) / 2;
-      trim.pivot = lock ? undefined : trim.pivot ?? { ...point, z };
+      trim.pivot = lock ? undefined : { ...point, z };
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (lock) {
