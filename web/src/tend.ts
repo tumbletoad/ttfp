@@ -1,7 +1,7 @@
-import { SLANT, VIEW_HEIGHT } from './camera';
+import { SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Fire, Tool } from './fire';
 import { axes } from './poses';
-import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, type WoodKind } from './scene';
+import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
 
 export type Action = WoodKind | 'sweep' | Tool;
 
@@ -12,10 +12,11 @@ type Point = { x: number; y: number };
 type HandHit = Hit & { offer?: number };
 type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
-type Trim = { tilt?: Tilt; depth?: { at: number; back: number; front: number; turn: number }; wheel: number; pending?: boolean };
+type Trim = { tilt?: Tilt; depth?: { at: number; back: number; front: number; turn: number; roll: number }; wheel: number; pending?: boolean };
 
 const NOTCH = Math.PI / 40;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
+const flip = (tilt: Tilt) => Math.cos(tilt.at) < 0 ? Math.PI : 0;
 
 // Keep a plain flip in one plane, then take four more flips to turn crosswise.
 // Beyond that, slow the swing by a sixteenth so later laps fill in the gaps.
@@ -26,15 +27,17 @@ function swing(tilt?: Tilt) {
   return tilt.sense * Math.sign(d) * (heading - Math.max(0, heading - Math.PI / 2) / 16);
 }
 
-// At a pole the body flips its heading and roll together. A support can
-// hold it on the near side even when the hand has already crossed.
-function inverted(log: Log, start: Log) {
-  return Math.cos((log.roll ?? 0) - (start.roll ?? 0)) < 0;
-}
+const beamLength = ({ a, b }: Log) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 
-function pitch(log: Log, start: Log, at = 0) {
+// Compare the physical grain to the requested heading before the end-over-end flip.
+function pitch(log: Log, hand: Hand, point: Point) {
+  const start = hand.hit.log, tilt = hand.trim?.tilt;
+  const { turn } = drag(hand.hit, point, hand.fresh, hand.trim);
+  const target = tilt ? swingYaw(yaw(start), turn + swing(tilt), beamLength(start)) : yaw(start) + turn;
+  const inverted = Math.cos(yaw(log) - target) < 0;
+  const at = tilt?.at ?? 0;
   const span = Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]);
-  const angle = Math.atan2(log.b[1] - log.a[1], inverted(log, start) ? -span : span);
+  const angle = Math.atan2(log.b[1] - log.a[1], inverted ? -span : span);
   return angle + 2 * Math.PI * Math.round((at - angle) / (2 * Math.PI));
 }
 
@@ -74,17 +77,43 @@ function project([x, y, z]: Log['a']): Point {
   return { x, y: y - SLANT * z };
 }
 
-// Turn the picked patch of bark with the piece. Tracking just the point on
-// the axis would let a cut end slip under the hand as the far end swings.
-export function lift({ log, point, u, offer }: HandHit, hand: Point, fresh: boolean, basis = new Float64Array(9), trim?: Trim): Log {
+function drag({ log, point, u, offer }: HandHit, hand: Point, fresh: boolean, trim?: Trim) {
   const dx = hand.x - point[0], dy = hand.y - (point[1] - SLANT * point[2]);
-  const { a, b } = log;
-  const axis = (i: number) => a[i] + u * (b[i] - a[i]);
   const reach = fresh ? 1 : smooth(Math.hypot(dx, dy) / 0.12);
   const heading = yaw(log);
   let turn = trim?.depth?.turn ?? (0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * heading));
   if (offer && !trim?.depth) turn += offer * ((heading < 0 ? -0.3 : 0.3) - heading - turn);
+  return { dx, dy, reach, turn };
+}
+
+function depthTurn(hand: Hand, point: Point, log: Log, tilt: Tilt | undefined, capturePose: boolean) {
+  const start = hand.hit.log, heading = yaw(start);
+  const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+  if (!tilt) return wrap(yaw(log) - heading);
+  const turn = drag(hand.hit, point, hand.fresh, hand.trim).turn;
+  if (!capturePose) return turn;
+  const actual = yaw(log) - flip(tilt);
+  const base = heading + swing(tilt);
+  const length = beamLength(start);
+  if (length <= SPAN_Z) return wrap(actual - base);
+  // Undo grip's reflection on the same pass between the lips. Contact
+  // changes the heading, but the return pass still runs the other way.
+  const across = Math.round(heading / Math.PI) * Math.PI;
+  const width = 2 * Math.asin(SPAN_Z / length);
+  const pass = Math.round((base + turn - across) / width);
+  const offset = wrap(actual - across);
+  return across + pass * width + (pass % 2 ? -offset : offset) - base;
+}
+
+// Turn the picked patch of bark with the piece. Tracking just the point on
+// the axis would let a cut end slip under the hand as the far end swings.
+export function lift(hit: HandHit, hand: Point, fresh: boolean, basis = new Float64Array(9), trim?: Trim): Log {
+  const { log, point, u } = hit;
+  const { dx, dy, reach, turn } = drag(hit, hand, fresh, trim);
+  const { a, b } = log;
+  const axis = (i: number) => a[i] + u * (b[i] - a[i]);
   const moved = grip(log, u, [axis(0) + dx, axis(1) + dy, axis(2)], turn + swing(trim?.tilt), trim?.tilt?.at);
+  if (trim?.depth?.roll) moved.roll = (moved.roll ?? 0) + trim.depth.roll;
   axes(basis, log);
   const local = (i: number) => (point[0] - a[0]) * basis[i] + (point[1] - a[1]) * basis[i + 1] + (point[2] - a[2]) * basis[i + 2];
   const along = local(0), side = local(3), up = local(6);
@@ -553,12 +582,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         add.classList.toggle('target', add.contains(target));
         // Keep a burst just ahead of the physical angle so even a whole lap
         // in one event takes the intended path. A support stops queued travel.
+        const point = picture(e);
         let trim = hand.trim;
         if (trim && tilt && queued) {
-          const at = current ? pitch(current, hit.log, tilt.at) : tilt.at;
+          const at = current ? pitch(current, hand, point) : tilt.at;
+          const pressed = fire().scene.touching(hit.log.grain);
           const goal = (tilt.delta * (tilt.goal - tilt.at) < 0 ? at : tilt.goal) + tilt.delta;
           const next = Math.max(at - 0.2, Math.min(at + 0.2, goal));
-          const pressed = fire().scene.touching(hit.log.grain);
           // Preview the turn, but let the whole tick's input decide whether it reverses a burst.
           if (between && !pressed) trim = { ...trim, tilt: { ...tilt, at: next } };
           else {
@@ -567,7 +597,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
             tilt.delta = 0;
           }
         }
-        const held = lift(hit, picture(e), fresh, hand.basis, trim);
+        const held = lift(hit, point, fresh, hand.basis, trim);
         if (between && hand.fromAdd && !current) hand.preview = source;
         fire().tend(source.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
       }
@@ -667,10 +697,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const pressed = scene.touching(grain);
     // A preview can consume the move before the first notch. Until the next
     // tick, turn from the hand's angle unless a support holds the wood back.
+    const point = picture(hand.last);
     const log = !pressed && (hand.pendingMove || hand.trim || hand.hit.offer !== undefined) ?
-      lift(hand.hit, picture(hand.last), hand.fresh, hand.basis, hand.trim) :
+      lift(hand.hit, point, hand.fresh, hand.basis, hand.trim) :
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
+    const capturePose = pressed || !hand.trim?.tilt;
     const trim: Trim = hand.trim ??= { wheel: 0 };
     const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
@@ -688,7 +720,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, trim.wheel);
     if (turn || (pressed && trim.tilt)) {
-      const angle = pitch(log, hand.hit.log, trim.tilt?.at);
+      const angle = pitch(log, hand, point);
       const tilt = trim.tilt ??= {
         start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1, delta: 0, room: 0,
       };
@@ -701,12 +733,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (depth || (pressed && trim.depth)) {
-      const heading = yaw(log) - yaw(hand.hit.log), over = trim.tilt && inverted(log, hand.hit.log) ? Math.PI : 0;
       trim.depth = {
         at: wheel((log.a[2] + log.b[2]) / 2, 0.012, depth, trim.depth?.at),
         back: Math.min(-0.18, log.a[2], log.b[2]),
         front: Math.max(0.19, log.a[2], log.b[2]),
-        turn: Math.atan2(Math.sin(heading - over - swing(trim.tilt)), Math.cos(heading - over - swing(trim.tilt))),
+        turn: depthTurn(hand, point, log, trim.tilt, capturePose),
+        // A support can roll the wood independently of the turn. Keep that face when it lifts.
+        roll: capturePose ? (log.roll ?? 0) - (hand.hit.log.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0) : trim.depth?.roll ?? 0,
       };
     }
     latest = hand.last;
