@@ -14,7 +14,7 @@ type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
 type Trim = {
   origin?: Log;
-  pivot?: Point & { z: number; lag: number };
+  pivot?: Point & { z: number };
   turn: number;
   roll: number;
   tilt?: Tilt;
@@ -134,10 +134,10 @@ export function lift(hit: HandHit, hand: Point, fresh: boolean, basis = new Floa
   const pivot = trim?.pivot;
   let aim = trim?.tilt && !trim.depth ? pull : at;
   if (pivot) {
-    // Keep the lag at the turn, then let the hand return the wood to its starting depth without overshooting.
-    const home = (a[2] + b[2]) / 2;
-    const lag = pivot.lag * (1 - reachOf(hand.x - pivot.x, hand.y - pivot.y));
-    aim = Math.max(Math.min(home, at, pivot.z), Math.min(Math.max(home, at, pivot.z), pull + lag));
+    // At the turn, hold the depth the wood reached. As the hand moves on,
+    // let the normal pull resume by at most that much travel in the picture.
+    const room = Math.hypot(hand.x - pivot.x, hand.y - pivot.y) / SLANT;
+    aim = Math.max(pivot.z - room, Math.min(pivot.z + room, pull));
   }
   const z = (trim ? 1 : reach) * Math.max(back - far, Math.min(front - near, aim - middle));
   const x = hand.x - moved.a[0] - offset(0);
@@ -745,7 +745,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const pose = origin ?? log;
     const capturePose = pressed || !hand.trim?.tilt || !!origin;
     const trim: Trim = hand.trim ??= { wheel: 0, origin: log, turn: 0, roll: 0 };
-    const { pull, steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
+    const { steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
     const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
@@ -797,7 +797,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         trim.roll = (pose.roll ?? 0) - (start.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0);
       } else trim.turn = heading;
       const z = (pose.a[2] + pose.b[2]) / 2;
-      trim.pivot = lock ? undefined : { ...point, z, lag: z - pull };
+      trim.pivot = lock ? undefined : { ...point, z };
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (lock) {
