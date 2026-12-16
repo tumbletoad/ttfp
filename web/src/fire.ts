@@ -98,7 +98,7 @@ export class Fire {
   steps = 0;
   private readonly clock = new Clock();
   private stroke?: { x: number; y: number; toX: number; toY: number };
-  private tip?: { tool: Tool; x: number; y: number; hit?: Hit };
+  private tip?: { tool: Tool; x: number; y: number; hit?: Hit; steam?: number };
   /** Bursts the wood threw since the last step. */
   private knocks: Knock[] = [];
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
@@ -121,6 +121,11 @@ export class Fire {
     device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
     this.wood = new Wood(this.life.patches);
     this.wood.bedHeat = (x, z) => this.bed.at(x, z);
+    // A hit belongs to the face the hand saw. Divide its dose with the wood.
+    this.wood.beforeSplit = grain => {
+      const tip = this.tip;
+      if (tip?.hit?.log.grain === grain) tip.steam = this.wood.spray(tip.tool, tip.hit);
+    };
     this.poses = new Poses(device, this.wood);
     this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
     this.scene = new Scene(this.hearth, w, h, this.spread);
@@ -345,7 +350,7 @@ export class Fire {
     const tip = this.tip;
     this.tip = undefined;
     su[STEP.tool] = tip ? TOOL[tip.tool] : 0;
-    s[STEP.steam] = 0;
+    s[STEP.steam] = tip?.steam ?? 0;
     if (tip) {
       s[STEP.aim] = tip.x;
       s[STEP.aim + 1] = tip.y;

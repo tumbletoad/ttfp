@@ -187,6 +187,7 @@ export class Wood {
   clearSpent = true;
   /** How hot the coals are under a point of the bed, from 0 to 1. */
   bedHeat?: (x: number, z: number) => number;
+  beforeSplit?: (grain: number) => void;
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
   private readonly pairs: { a: Section; b: Section; path: number; toA: number; toB: number }[] = [];
@@ -390,6 +391,7 @@ export class Wood {
 
   /** Divide each tapered third by volume. Only a section crossing an old boundary mixes heat. */
   private split(parent: Fuel, left: Log, right: Log, cut: number, seconds: number): Fuel {
+    this.beforeSplit?.(parent.dry.grain);
     const a = this.add(half(parent.dry, false, left.grain, cut));
     const b = this.add(half(parent.dry, true, right.grain, cut));
     a.settled = b.settled = seconds + SETTLE;
