@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLOOR } from '../src/camera';
 import type { Fire } from '../src/fire';
+import { Renderer } from '../src/render';
 import { type Taken, Thermometer, format, gas, half, material } from '../src/thermo';
 
 const nx = 768, ny = 384, cell = 0.9 / ny;
@@ -40,30 +41,41 @@ test('a log reads its own sections, mixed along the grain as the composite mixes
   assert.equal(material(bytes([0.3, carried, 0, 0], 0), taken()).kelvin, 500);
 });
 
-test('the foremost spent log reads its saved heat through holes in later fades, until live wood covers it', () => {
-  const b = new ArrayBuffer(16 + 2 * 16 + 4);
-  new Uint8Array(b).set(new Uint8Array(bytes([0, plain(0), 0, 0])));
-  const state = new Float32Array(12);
-  state[0] = 450;
-  state[4] = 650;
-  state[8] = 700;
-  const t = { ...taken(), size: b.byteLength, spent: [{ slot: 0, state }, { slot: 1, state }] };
-  // Each saved pixel has depth, grain and owner. Slot zero is already in use again.
-  const saved = (at: number, front: number, owner: number) => {
-    const pixel = new DataView(b, at);
-    pixel.setUint8(3, 120);
-    pixel.setUint8(6, front);
-    pixel.setUint16(10, owner, true);
+test('the probe reads the foremost saved log through holes until live wood takes over', () => {
+  // One texel per surface. The live pile has already reused slot zero.
+  const pixel = (owner: number, front: number, depth: number) => [
+    Uint8Array.of(0, 0, 0, depth), Uint8Array.of(0, 0, front, 0),
+    Object.assign(new Uint8Array(bytes([0, owner, 0, 0]), 0, 8), { width: 100, height: 100 }),
+  ];
+  const fade = { start: 0, steps: 600, saved: [], rect: [38, 70, 13, 11] };
+  const fades = [
+    { ...fade, slot: 0, state: ledger().slice(-12), textures: pixel(plain(0), 85, 120) },
+    { ...fade, slot: 1, state: ledger().slice(4, 16), textures: pixel(0x8400 + (1 << 5) + 7, 255, 120) },
+  ];
+  const read = (depth: number, alpha = 0) => {
+    const surfaces: Uint8Array[] = pixel(plain(0), 0, depth);
+    const renderer = Object.assign(Object.create(Renderer.prototype), { surfaces, fades, ticks: 300, alpha });
+    const grid = { nx, ny, h: cell, at: { heat: 0 } };
+    const fire = { probe: () => ({ ...renderer.probe, wood: ledger(), grid }) } as unknown as Fire;
+    const buffer = new Uint8Array(512);
+    const meter: Thermometer = Object.assign(Object.create(Thermometer.prototype), {
+      on: true, u: 0.5, v: 0.8, due: 0, buffer: { size: buffer.length },
+    });
+    meter.encode({
+      copyBufferToBuffer() {},
+      copyTextureToBuffer({ texture, origin }: { texture: Uint8Array; origin: number[] }, { offset = 0 }) {
+        assert.deepEqual(origin, surfaces.includes(texture) ? [50, 80] : [12, 10]);
+        buffer.set(texture, offset);
+      },
+    } as unknown as GPUCommandEncoder, fire);
+    const t = meter['taken']!;
+    return material(buffer.buffer.slice(0, t.size), t).kelvin;
   };
-  saved(16, 85, plain(0));
-  saved(32, 255, 0x8400 + (1 << 5) + 7);
-  const live = new Uint8Array(b, 48);
-  live[3] = 121;
-  assert.equal(material(b, t).kelvin, 700);
-  saved(32, 255, plain(2));
-  assert.equal(material(b, t).kelvin, 550);
-  live[3] = 122;
-  assert.equal(material(b, t).kelvin, 900);
+  assert.equal(read(121), 1300);
+  fades[1].textures = pixel(plain(2), 255, 120);
+  assert.equal(read(121), 600);
+  assert.equal(read(122), 900);
+  assert.equal(read(121, 0.01), 900);
 });
 
 test('a burned-out or unknown slot reads as an edge, with no number', () => {
