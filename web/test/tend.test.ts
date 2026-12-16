@@ -1966,6 +1966,33 @@ test('a fine depth adjustment keeps the same cleft face after the pile tips a sp
   basis(held()).forEach((value, i) => close(value, before[i]));
 });
 
+test('a first diagonal notch keeps the cleft face when a regripped split tips past vertical', () => {
+  const h = hearth(), wait = (n: number) => { while (n--) h.step(); };
+  const held = () => h.fire.scene.logs.at(-1)!;
+  h.hands.select('split');
+  h.press(0, 0.565, 0, 1);
+  wait(12);
+  for (let i = 0; i < 21; i++) { h.scroll(-100); wait(3); }
+  wait(24);
+  h.send(h.window, 'pointerup', 0, 0.565, { buttons: 0 });
+  wait(2);
+  assert.equal(h.fire.scene.pick(0.007, 0.473)!.log.grain, held().grain);
+  h.press(0.007, 0.473, 0, 1);
+  h.step();
+  h.send(h.window, 'pointermove', 0.4, 0.22, { buttons: 1 });
+  wait(7);
+  assert.ok(h.fire.scene.touching(held().grain));
+  const before = basis(held());
+  h.scroll(-100, 25);
+  wait(12);
+  h.send(h.window, 'pointermove', 0.4, 0.65, { buttons: 1 });
+  wait(60);
+  assert.ok(!h.fire.scene.touching(held().grain));
+  const after = basis(held());
+  assert.ok(after[1] > before[1]);
+  assert.ok(after.slice(3, 6).reduce((sum, v, i) => sum + v * before[3 + i], 0) > 0.99);
+});
+
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
   const h = hearth();
   h.fire.scene = pile(7);
