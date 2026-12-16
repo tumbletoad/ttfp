@@ -504,6 +504,7 @@ struct Streak {
   @builtin(position) pos: vec4f,
   @location(0) local: vec2f,
   @location(1) light: vec4f,
+  @location(2) @interpolate(flat) curl: vec2f,
 }
 
 fn mark(at: u32, p: f32) -> vec4f {
@@ -518,7 +519,7 @@ fn glint(vi: u32, p: vec2f, axis: vec2f, along: f32, radius: f32, light: vec4f) 
   let q = 3.2 * (2.0 * vec2f(f32(vi & 1u), f32(vi >> 1u)) - 1.0);
   let xy = p / V.pitch + axis * (along * q.x) + vec2f(-axis.y, axis.x) * (radius * q.y);
   let pos = vec4f(2.0 * xy / vec2f(f32(V.w), f32(V.h)) - vec2f(0.0, 1.0), 0.0, 1.0);
-  return Streak(pos, q, light);
+  return Streak(pos, q, light, vec2f(0.0));
 }
 
 fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
@@ -608,7 +609,16 @@ fn drop(vi: u32, s: u32) -> Streak {
   }
   let axis = select(vec2f(1.0, 0.0), v / max(speed, 0.0001), speed > 0.0001);
   let along = sqrt(radius * radius + blur * blur);
-  return glint(vi, p, axis, along, radius, light * (smoothstep(0.0, 0.5, left) * radius / along));
+  out = glint(vi, p, axis, along, radius, light * (smoothstep(0.0, 0.5, left) * radius / along));
+  if (kind == 4.0) {
+    // Vary the fold by slot and let it turn as the wisp spreads. Ease it
+    // out as the air stalls, when the travel axis can reverse in one step.
+    let turn = 0.43 * f32(s * s) + SPARKS[k + 4u] + 2.4 * (1.0 - left);
+    let pull = smoothstep(0.0, 0.3, speed);
+    out.local.y *= 1.0 + 1.4 * pull;
+    out.curl = pull * vec2f(3.4 * sin(turn), 2.9 * cos(turn));
+  }
+  return out;
 }
 
 @vertex
@@ -663,5 +673,10 @@ fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) ->
 
 @fragment
 fn streak_fs(in: Streak) -> @location(0) vec4f {
-  return in.light * exp(-0.5 * dot(in.local, in.local));
+  var q = in.local;
+  if (any(in.curl != vec2f(0.0))) {
+    // Bend across the flow, flattening the tails inside the quad.
+    q.y -= q.x * (q.x * in.curl.x + in.curl.y) / (1.0 + q.x * q.x);
+  }
+  return in.light * exp(-0.5 * dot(q, q));
 }
