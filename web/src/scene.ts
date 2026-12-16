@@ -252,6 +252,8 @@ export class Scene {
   readonly logs: Log[];
   /** Bursts this scene threw since the fire last took them. A copy starts with none. */
   readonly knocks: Knock[] = [];
+  /** Only the strongest slip on coals can brush ash in a step. */
+  scrape?: { x: number; z: number; power: number };
 
   constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene, layout = previous) {
     const rng = new Rng(key);
@@ -677,6 +679,7 @@ export class Scene {
 
   /** One fixed physics tick. Sleeping bodies retain both their object identity and their last bearing forces. */
   advance(dt: number, exits?: number[]): boolean {
+    this.scrape = undefined;
     // A phone's bars can briefly reveal hidden wood. Confirm the wider view after one tending interval.
     const revealed = this.reveal > 0 && this.reveal <= dt;
     if (revealed) {
