@@ -373,6 +373,55 @@ test('one sample per fixed step, identical with one, two or three steps per draw
   assert.deepEqual(play(3), single);
 });
 
+test('only dragging against the coals brushes ash, without a spark burst', () => {
+  const slide = (y: number, z: number) => {
+    const fire = hearth(), params = defaults();
+    let scene = fire.scene;
+    for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
+    const log = scene.fresh()!;
+    const hold = (x: number) => {
+      fire.tend(scene.hold(grip(log, 0.5, [x, y, z]), 0.5), true);
+      fire.advance(DT, params, 1);
+      scene = fire.scene;
+    };
+    for (let i = 0; i < 60; i++) hold(-0.15);
+    const marks: number[] = [];
+    fire['k'].device.queue.writeBuffer = (buffer, offset, data) => {
+      if (buffer === fire['sparkBuffer'] && offset === 16) marks.push((data as Float32Array)[2]);
+    };
+    for (let i = 1; i <= 60; i++) hold(-0.15 + i * 0.005);
+    const count = marks.length;
+    for (let i = 0; i < 60; i++) hold(0.15);
+    const settled = marks.length;
+    for (let i = 0; i < 30; i++) hold(0.15);
+    assert.equal(marks.length, settled);
+    assert.ok(marks.every(force => force < 0));
+    return count;
+  };
+  assert.equal(slide(0.4, 0), 0);
+  assert.equal(slide(0.17, 0.17), 0);
+  assert.ok(slide(0.17, 0) > 0);
+});
+
+test('two sliding landings keep both bursts without an extra ash mark', () => {
+  const fire = hearth(), params = defaults();
+  let scene = fire.scene;
+  for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
+  for (const x of [-0.47, 0.18]) {
+    const log = grip(scene.fresh()!, 0.5, [x, 0.52, 0]);
+    scene = scene.toss(log, 0.8, 0, 0.5)!;
+  }
+  fire.tend(scene);
+  const bursts: Float32Array[] = [];
+  fire['k'].device.queue.writeBuffer = (buffer, offset, data) => {
+    if (buffer === fire['sparkBuffer'] && offset === 16) bursts.push(data as Float32Array);
+  };
+  for (let i = 0; i < 30 && !bursts.length; i++) fire.advance(DT, params, 1);
+  assert.equal(bursts.length, 1);
+  const slots = bursts[0];
+  assert.ok(slots[2] > 0 && slots[5] > 0 && slots[8] === 0 && slots[11] === 0);
+});
+
 test('a brush touch catches the visible twig before it falls past the pointer', () => {
   const fire = hearth();
   const params = defaults();
