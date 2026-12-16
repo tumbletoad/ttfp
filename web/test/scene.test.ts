@@ -588,6 +588,18 @@ test('a log sliding clear of a bevel stays at the height of the hand', () => {
   }
 });
 
+test('dragging a twig by its tip across a log keeps it from sinking through', () => {
+  const scene = hearth(17, 1440, 900), key = new Uint32Array(scene.pack().buffer)[8];
+  const twig = grip(scene.fresh('hand', 'twig')!, 0.5, [0, 0.565, 0.015], 0, Math.PI / 2);
+  const drag = scene.hold(twig, 0.5).hold(grip(twig, 1, [0.4, 0.22, 0.015]), 1);
+  for (let i = 0; i < 12; i++) {
+    drag.advance(DT);
+    const pile = drag.logs.map(log => shape(log, key)), piece = pile.pop()!;
+    for (const log of pile) assert.ok(!touch(log, piece, -Math.max(twig.ra, twig.rb)), `buried on step ${i + 1}`);
+  }
+  assert.ok(drag.logs.at(-1)!.b[0] > 0.3);
+});
+
 test('thrown wood flies an arc and comes to rest clear of the pile at its own length', () => {
   const scene = hearth(17, 1440, 900), log = scene.fresh()!;
   for (const [vx, vy, u] of [[2, 0.5, 0.5], [-2.5, 1, 0.5], [0, 2.5, 0.95]]) {

@@ -5,6 +5,7 @@ import { crook, endRing, kilograms, type Piece, rim, type Touch, touch } from '.
 export const STRIKE_SPEED = 1.4;
 const G = 9.81;
 const SKIN = 0.0002;
+const PATCH_RADIUS = 0.014;
 const REST = 0.18;
 const REST_SPEED = 0.028;
 const DEPTH = 0.1;
@@ -226,8 +227,10 @@ function pair(contacts: Contact[], a: Body, b: Body, dt: number, margin: number)
   let near: Patch | undefined, far: Patch | undefined;
   for (const p of a.patches) {
     if (p.other !== b.log.grain || p.nx * hit.nx + p.ny * hit.ny + p.nz * hit.nz < 0.95) continue;
-    if (distance(p, hit) < 0.014 ** 2) near = p;
-    else if (p.gap < 0.0006 && p.slip < 0.002 && (!far || p.normal > far.normal)) far = p;
+    // When the ends take turns sinking, keep the buried end bearing until it slides off its patch.
+    const slip = p.gap < -0.0006 ? PATCH_RADIUS : 0.002;
+    if (distance(p, hit) < PATCH_RADIUS ** 2) near = p;
+    else if (p.gap < 0.0006 && p.slip < slip && (!far || p.normal > far.normal)) far = p;
   }
   const c = contact(a, b, hit, near, dt);
   // Across a gap, wake a sleeper only for an impact this step. Adding
