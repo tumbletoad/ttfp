@@ -516,8 +516,7 @@ export class Wood {
     const { all, live, hot } = this.stock(scene);
     const reach = scene.reach(scene.spread);
     const overstocked = all > OVERSTOCK * want.volume;
-    const pieces = inView(scene);
-    if (pieces >= want.pieces || (overstocked && live >= 0.25 * want.volume)) return;
+    if (inView(scene) >= want.pieces || (overstocked && live >= 0.25 * want.volume)) return;
     const rng = new Rng(placeSeed(scene.key, first.grain, seconds));
     // Heat to catch from: hot wood, or coals.
     const heat = Math.max(hot / (0.3 * want.volume), ...[-0.5, 0, 0.5].map(u => this.bedHeat?.(u * reach, 0) ?? 1));
@@ -532,11 +531,8 @@ export class Wood {
     const kind = choose(this.autoKind, heat, roll, want.volume, k => volume(fresh(k)));
     const log = fresh(kind);
     const allowed = Math.min(want.volume, this.ceiling);
-    // Give hand-laid wood more time when the next piece would crowd the bed.
-    // Let that delay burn away with the fuel, even if a twig breaks into more pieces.
-    const fill = (pieces + 1) / want.pieces;
-    const floor = 0.25 * goal('small', reach).volume + live * Math.max(0, 2 * fill - 1);
-    const limit = Math.max(allowed, floor);
+    // Let a large log fit the recovering supply, but give hand-laid kindling time to catch.
+    const limit = Math.max(allowed, 0.25 * goal('small', reach).volume);
     if (!wants(allowed - live, Math.min(volume(log), limit)) && scene.woodInView()) return;
     return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want), overstocked, long);
   }
