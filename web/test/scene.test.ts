@@ -237,6 +237,7 @@ test('a cancelled preview counts only wood already visible when the last origina
   const back = before.resume(wider.remove(last, 'hand'), log.grain);
   assert.ok(back.woodInView());
   assert.equal(back.clearedCrop, false);
+  assert.ok(back.fit(900, 357).logs.length > back.logs.length);
 
   const cleared = held.remove(last, 'hand').fit(399, 303);
   assert.equal(before.resume(cleared, log.grain).logs.length, 0);
