@@ -150,8 +150,9 @@ interface Hand {
   next?: { down: PointerEvent; path: (PointerEvent | WheelEvent)[] } | { keyDown: KeyboardEvent; up?: boolean };
 }
 
-function moved(down: PointerEvent, e: PointerEvent) {
-  return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= (down.pointerType === 'touch' ? 8 : MOUSE_DRAG);
+function moved(down: PointerEvent, e: PointerEvent, scale = 1) {
+  const distance = down.pointerType === 'touch' ? 8 : MOUSE_DRAG;
+  return Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) >= distance * scale;
 }
 
 // Divide the distance left to travel, so a catch-up step can land on a
@@ -184,6 +185,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   changed?: (action: Action | undefined, kind: WoodKind, full?: boolean) => void) {
   let hand: Hand | undefined;
   let sweep: PointerEvent | undefined;
+  let spentStart = false;
   let stroke: { pointerId: number; path: Point[]; fired: boolean } | undefined;
   const taps: (Point & { tool: Tool })[] = [];
   let kind: WoodKind = 'log';
@@ -245,7 +247,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   };
   // Sample the stroke even when the browser sends only its endpoints. Pick
   // against one pile so a single crossing doesn't drill through every layer.
-  function erase(at: Point, from = at, path?: PointerEvent[]) {
+  function erase(at: Point, from?: Point, path?: PointerEvent[]) {
+    if (!from && fire().sweepSpent(at.x, at.y)) return 'spent';
     const { scene, shown } = fire();
     const grains = new Set<number>();
     const pick = (x: number, y: number) => {
@@ -253,7 +256,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const hit = scene.pick(x, y, shown);
       if (hit) grains.add(hit.log.grain);
     };
-    let a = from;
+    let a = from ?? at;
     const along = (b: Point) => {
       const dx = b.x - a.x, dy = b.y - a.y;
       // A cropped end between samples can keep automatic deliveries going.
@@ -269,7 +272,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     let next = scene;
     for (const grain of grains) next = next.remove(grain, 'hand');
     if (next !== scene) fire().tend(next);
-    return next !== scene;
+    return next !== scene ? 'wood' : undefined;
   }
   function releaseKey() {
     clearTimeout(expiry);
@@ -398,7 +401,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     if (wheel || (!fromAdd && armed === 'sweep')) {
-      if (!erase(picture(e)) && wheel) return;
+      const hit = erase(picture(e));
+      if (!hit && wheel) return;
+      spentStart = hit === 'spent';
       sweep = e;
       latest = undefined;
       touchedWood = true;
@@ -744,7 +749,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (sweep) {
       if (e.pointerId !== sweep.pointerId) return;
       if (e.type === 'pointermove' && e.buttons !== sweep.buttons) return cancel();
-      if (moved(sweep, e)) {
+      // Give a tap on a fading piece room to wobble before cutting into the wood behind it.
+      if (moved(sweep, e, spentStart ? 2 : 1)) {
+        spentStart = false;
         erase(picture(e), picture(sweep), e.getCoalescedEvents?.());
         sweep = e;
       }

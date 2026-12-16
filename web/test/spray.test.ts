@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { BED_TOP, SLANT } from '../src/camera';
+import { BED_TOP, SLANT, SPAN_Z, WALL } from '../src/camera';
 import { Fire } from '../src/fire';
 import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
@@ -157,9 +157,10 @@ function hearth() {
   };
   const kernels = { device, pipes: {}, bind: () => noop } as unknown as Kernels;
   const renderer = {
-    w: 1440, h: 900, setGrid: noop, setScene: noop, move: noop, project: noop, bindFrame: noop,
+    w: 1440, h: 900, setGrid: noop, move: noop, project: noop, bindFrame: noop,
     device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
-    poses: { tick: 0 }, ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
+    setScene(_scene: Scene, poses: unknown) { Object.assign(this, { poses }); },
+    ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
   return new Fire(kernels, renderer, passes, seedOf(17), 128, defaults());
@@ -199,6 +200,28 @@ test('sweeping part of a broken support speeds up the fade of spent wood', () =>
   assert.equal(fade.steps * DT, 10);
   fire.tend(fire.scene.remove(pieces[1].grain, 'hand'));
   assert.ok(fade.steps > 0 && fade.steps * DT <= 0.4);
+});
+
+test('a nearer log hides spent wood unless both faces reach the front of the depth buffer', () => {
+  const { scene, hit, wood } = fresh();
+  const live = scene.fresh()!;
+  const at = (log: typeof live, z: number) => grip(log, 0.5, [0, 0.4 + SLANT * z, z]);
+  const poses = { logs: [at(live, 0.18)] };
+  const renderer: Renderer = Object.assign(Object.create(Renderer.prototype), hearth()['renderer'], { poses, alpha: 0 });
+  const { slot, state } = wood.remnant(hit.log.grain)!;
+  const depth = () => scene.pickSaved(0, 0.4, poses.logs)!.point[2];
+  const front = depth();
+  for (const [z, clamped] of [[0, false], [0.15, true]] as const) {
+    poses.logs = [at(hit.log, z)];
+    const saved = depth();
+    assert.ok(front > saved);
+    assert.equal(saved >= WALL + SPAN_Z, clamped);
+    renderer.fade(scene, poses.logs[0], slot, state, 10, []);
+    poses.logs = [at(live, 0.18)];
+    assert.equal(renderer.sweepSpent(scene, 0, 0.4), clamped);
+    poses.logs = [];
+    assert.equal(renderer.sweepSpent(scene, 0, 0.4), !clamped);
+  }
 });
 
 test('only exposed coals take water and brush heat, once per tick even across pauses', () => {

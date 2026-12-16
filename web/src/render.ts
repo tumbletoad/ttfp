@@ -2,7 +2,7 @@
 // projections and light the hearth at the canvas's own resolution.
 
 import type { EmberBed } from './bed';
-import { BED_TOP, cameraWgsl, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
+import { BED_TOP, cameraWgsl, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT, WALL } from './camera';
 import type { Volume } from './volume';
 import noiseWgsl from './gpu/noise.wgsl';
 import viewWgsl from './gpu/view.wgsl';
@@ -51,6 +51,7 @@ const lightFormat = (device: GPUDevice): GPUTextureFormat => device.features.has
 interface Fade {
   grain: number;
   supports: Log[];
+  saved?: Log[];
   rect: [number, number, number, number];
   textures: GPUTexture[];
   uniform: GPUBuffer;
@@ -452,7 +453,7 @@ export class Renderer {
    * Fade a piece's pixels, as the surfaces hold them now, over `seconds` of the fire's time. Call before the
    * surfaces are drawn without it, outside a frame's encoder. `state` holds its sections' rows of the wood buffer.
    */
-  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number, supports: Log[]): void {
+  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number, supports?: Log[]): void {
     const rect = footprint(scene, log);
     if (!rect) return;
     const [x, y, w, h] = rect;
@@ -475,7 +476,33 @@ export class Renderer {
       layout: this.pipes.remnant.getBindGroupLayout(1),
       entries: [{ binding: 0, resource: { buffer: uniform } }, ...textures.map((t, i) => ({ binding: i + 1, resource: t.createView() }))],
     });
-    this.fades.push({ grain: log.grain, supports, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
+    // The copy has holes where other wood stood in front, even after that wood moves.
+    const saved = supports ? this.poses.logs.map(l => this.poses.shown?.get(l.grain) ?? l).filter(l => {
+      const box = footprint(scene, l);
+      return box && box[0] < x + w && x < box[0] + box[2] && box[1] < y + h && y < box[1] + box[3];
+    }) : undefined;
+    this.fades.push({ grain: log.grain, supports: supports ?? [], saved, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
+  }
+
+  /** The first press takes the last layer drawn while it still contributes at least half the blend. */
+  sweepSpent(scene: Scene, x: number, y: number): boolean {
+    for (let i = this.fades.length - 1; i >= 0; i--) {
+      const f = this.fades[i];
+      if (!f.saved || this.ticks + this.alpha > f.start + f.steps / 2) continue;
+      const [left, top, w, h] = f.rect;
+      const u = (x + scene.halfWidth) / scene.pitch, v = (VIEW_HEIGHT - y) / scene.pitch;
+      if (u < left || u >= left + w || v < top || v >= top + h) continue;
+      const old = scene.pickSaved(x, y, f.saved);
+      if (!old || old.log.grain !== f.grain) continue;
+      // Match the last drawn pile and the one-code depth tolerance in remnant().
+      const live = scene.pickSaved(x, y, this.poses.logs.map(l => this.poses.shown?.get(l.grain) ?? l));
+      const depth = (z: number) => Math.round(255 * Math.max(0, Math.min(1, (z - WALL) / SPAN_Z)));
+      if (live && depth(live.point[2]) > depth(old.point[2]) + 1) continue;
+      this.drop(f);
+      this.fades.splice(i, 1);
+      return true;
+    }
+    return false;
   }
 
   /** Spent wood cannot fall when the hand lifts or sweeps away its support. Finish its fade in place. */

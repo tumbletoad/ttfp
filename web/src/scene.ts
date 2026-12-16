@@ -310,8 +310,16 @@ export class Scene {
 
   /** Nearest smooth wood on the camera ray, in picture metres. Ignore individual bark chips. */
   pick(x: number, y: number, shown?: ReadonlyMap<number, Log>): Hit | undefined {
+    return this.pickFrom(x, y, this.pile, shown);
+  }
+
+  pickSaved(x: number, y: number, logs: readonly Log[]): Hit | undefined {
+    return this.pickFrom(x, y, logs.map(l => shape(l, this.keys[2][0])));
+  }
+
+  private pickFrom(x: number, y: number, pile: readonly Piece[], shown?: ReadonlyMap<number, Log>): Hit | undefined {
     let hit: Hit | undefined;
-    for (const rest of this.pile) {
+    for (const rest of pile) {
       const visible = shown?.get(rest.log.grain);
       const p = visible ? shape(visible, this.keys[2][0]) : rest;
       const { log, width } = p, { a, b } = log;

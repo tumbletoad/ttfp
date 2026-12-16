@@ -162,6 +162,7 @@ function hearth(open = false) {
     bed: { at: (_x: number, _z: number) => 1 },
     tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
     tap() { taps++; },
+    sweepSpent(_x: number, _y: number) { return false; },
     strokes: [] as [string, number, number][],
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
     departed: [] as number[],
@@ -838,6 +839,32 @@ test('both quick add and cursor placement report when the hearth has no room', (
   assert.equal(h.full(), 3);
   assert.ok(h.mark.hidden && !h.hands.armed);
   assert.equal(h.tended.length, 0);
+});
+
+test('a shaky press on a spent piece leaves the wood behind it alone', () => {
+  for (const pointerType of ['mouse', 'pen', 'touch']) {
+    const h = hearth(), before = h.grains();
+    h.fire.sweepSpent = () => true;
+    h.hands.select('sweep');
+    const dx = pointerType === 'touch' ? 0.006 : 0.003;
+    h.send(h.canvas, 'pointerdown', -0.18, 0.235, { pointerType, button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', -0.18 + dx, 0.235 + dx, { pointerType, buttons: 1 });
+    h.send(h.window, 'pointerup', -0.18, 0.235, { pointerType, buttons: 0 });
+    assert.deepEqual(h.grains(), before);
+    assert.ok(!h.hands.busy && !h.canvas.captured.size);
+  }
+});
+
+test('a spent piece takes the first press and the rest of the sweep still clears live wood', () => {
+  const h = hearth(), before = h.grains();
+  const crossed = h.fire.scene.pick(0.033, 0.244)!.log.grain;
+  let presses = 0;
+  h.fire.sweepSpent = () => { presses++; return true; };
+  h.press(-0.18, 0.235, 1, 4);
+  assert.deepEqual(h.grains(), before);
+  h.send(h.window, 'pointerup', 0.033, 0.244, { button: 1, buttons: 0 });
+  assert.equal(presses, 1);
+  assert.ok(!h.grains().includes(crossed) && !h.hands.busy);
 });
 
 test('a quick sweep crosses visible wood even between events and never allocates a piece', () => {
