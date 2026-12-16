@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Governor, type Level } from '../src/govern';
+import { Governor, type Level, recoveryLevel } from '../src/govern';
 import { Refresh } from '../src/pace';
 
 const LEVELS: Level[] = [
@@ -15,6 +15,28 @@ const LEVELS: Level[] = [
 const CAPPED = 1000 / 60;
 /** 70% of a 60 Hz frame. */
 const TARGET = 0.7 * CAPPED;
+
+test('Auto honors the limit it started with until the next visit', () => {
+  const saved = { losses: 1, level: 3 };
+  const last = LEVELS.length - 1;
+  const floor = recoveryLevel(saved, last);
+  assert.equal(floor, 3);
+  const governor = new Governor(LEVELS, floor);
+  let level = governor.judge(4, undefined);
+  assert.equal(level, 4);
+  saved.losses = 0;
+  for (let i = 0; i < 60; i++) level = governor.judge(level, 1);
+  assert.equal(level, 3);
+  assert.equal(recoveryLevel(saved, last), 0);
+});
+
+test('a second tab retrying from High cannot undo a retry below Low', () => {
+  const last = LEVELS.length - 1;
+  const saved = { losses: 1, level: 5 };
+  assert.equal(recoveryLevel(saved, last, 1), 5);
+  assert.equal(recoveryLevel(saved, last, 6), 6);
+  assert.equal(recoveryLevel({ ...saved, losses: 0 }, last, 1), 1);
+});
 
 /**
  * A GPU whose time at a level is a fixed part, and `ms` more at the best level, split

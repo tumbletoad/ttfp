@@ -19,6 +19,12 @@ export interface Level {
   rows: number;
 }
 
+/** A retry in one tab must respect the lower quality another tab already needs. */
+export function recoveryLevel(saved: { losses?: number; level?: number }, last: number, requested = 0): number {
+  const floor = (saved.losses ?? 0) > 0 ? saved.level ?? 0 : 0;
+  return Math.min(last, Math.max(requested, floor));
+}
+
 /**
  * How much more each level may cost than the one below it: the larger of its ratios of
  * grid cells and of pixels, since the GPU's time is a sum of the two. A fixed cost the

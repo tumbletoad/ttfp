@@ -4,7 +4,8 @@
 
 import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire, type Tending } from './fire';
-import { Governor } from './govern';
+import { Governor, recoveryLevel } from './govern';
+import { DT } from './grid';
 import { Kernels } from './volume';
 import { type Params, defaults } from './life';
 import { Meter } from './meter';
@@ -62,8 +63,10 @@ interface Stored {
   tending?: Tending;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
+  /** Different losses can leave the same count and level. */
+  lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'tending', 'losses'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'tending', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -81,6 +84,7 @@ function load(): Stored {
     if (typeof stored.meter !== 'boolean') delete stored.meter;
     if (!Number.isInteger(stored.level)) delete stored.level;
     if (!Number.isSafeInteger(stored.losses) || (stored.losses ?? 0) < 0) delete stored.losses;
+    if (typeof stored.lossId !== 'string') delete stored.lossId;
     return stored;
   } catch {
     return {};
@@ -92,9 +96,9 @@ function load(): Stored {
  * Says whether it was stored: private windows may refuse storage, and the fire burns the
  * same without it.
  */
-function save(change: Stored): boolean {
+function save(change: Stored, current = load()): boolean {
   try {
-    localStorage.setItem(STORE, JSON.stringify({ ...load(), ...change }));
+    localStorage.setItem(STORE, JSON.stringify({ ...current, ...change }));
     return true;
   } catch {
     return false;
@@ -151,6 +155,14 @@ async function start(): Promise<void> {
     },
   });
   const stored = load();
+  // Another tab giving up cannot grant this visit extra retries.
+  let priorLosses = stored.losses ?? 0;
+  // Neither success nor giving up in this tab should clear another tab's retry.
+  const clearRecovery = (current = load()): void => {
+    if (current.lossId === stored.lossId && current.losses === stored.losses && current.level === stored.level) {
+      save({ losses: 0, level: undefined, lossId: undefined }, current);
+    }
+  };
   let seedNumber = query.has('seed') ? Number(query.get('seed')) : null;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : randomSeed();
   const params: Params = { ...defaults(), ...drawn(seed) };
@@ -161,7 +173,7 @@ async function start(): Promise<void> {
     if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
   }
   // Each visit starts at the best level, or after a lost device where the loss left it.
-  const floor = (stored.losses ?? 0) > 0 ? Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1) : 0;
+  const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
   // The address's frame rate and quality hold for the visit, and are not stored.
   let refresh = new Refresh();
@@ -177,12 +189,7 @@ async function start(): Promise<void> {
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
   const rowsNow = (): number => pinnedRows ?? LEVELS[level].rows;
   const scaleNow = (): number => pinnedScale ?? LEVELS[level].scale;
-  // The same address then does less work than it asks for, which a record must say.
-  const asked = quality === 'auto' ? 0 : QUALITY_LEVEL[quality];
-  const lowered =
-    floor > asked && (pinnedRows === undefined || pinnedScale === undefined)
-      ? `a device lost on an earlier visit holds this visit to level ${floor} or worse (0 is the best), where the address asks for level ${asked}`
-      : undefined;
+  const limited = floor > 0 && (pinnedRows === undefined || pinnedScale === undefined);
 
   const format = navigator.gpu.getPreferredCanvasFormat();
   const context = canvas.getContext('webgpu') as GPUCanvasContext;
@@ -192,7 +199,12 @@ async function start(): Promise<void> {
   const meter = new Meter(digits);
   const timeAlways = query.has('timing') || query.has('profile') || __DEV__;
   const governor = new Governor(LEVELS, floor);
-  (document.getElementById('untimed') as HTMLParagraphElement).hidden = timing !== undefined;
+  const help = document.getElementById('untimed')!;
+  help.hidden = !limited && timing !== undefined;
+  if (limited) {
+    help.textContent = 'A graphics problem limits quality for this visit. You can still choose a setting for later visits.' +
+      (timing ? '' : ' Auto keeps the current quality on this device.');
+  }
   // Passes are timed for the meter, when asked for, and for the governor while it
   // chooses the quality or keeps to a budget.
   const timeWhenWanted = (): void => {
@@ -203,6 +215,15 @@ async function start(): Promise<void> {
   };
   // The record of the loop that `record` keeps, while one runs.
   let rec: Recorder | undefined;
+  const recordLimit = (): void => {
+    const asked = quality === 'auto' ? 0 : QUALITY_LEVEL[quality];
+    if (limited && floor > asked) {
+      rec?.change({
+        kind: 'error',
+        message: `a device lost on an earlier visit limits quality to level ${floor} or worse (0 is the best), while ${quality} requests level ${asked}`,
+      });
+    }
+  };
   const showMeter = (on: boolean): void => {
     meter.show(on);
     timeWhenWanted();
@@ -264,14 +285,16 @@ async function start(): Promise<void> {
     }
     // Start again one level lower, so a device that could not keep up gets a lighter
     // load, a few times at most, and not again from the lowest level.
-    const losses = (load().losses ?? 0) + 1;
+    const current = load();
+    const losses = Math.max(priorLosses, current.losses ?? 0) + 1;
     if (losses > MOST_RECOVERIES || level >= LEVELS.length - 1) {
-      save({ losses: 0, level: undefined });
+      clearRecovery(current);
       fail('The graphics device stopped, and the fire could not restart by itself.');
       return;
     }
     // Without the count stored, every reload would look like the first.
-    if (!save({ level: Math.min(level + 1, LEVELS.length - 1), losses })) {
+    const retry = recoveryLevel(current, LEVELS.length - 1, level + 1);
+    if (!save({ level: retry, losses, lossId: crypto.randomUUID() }, current)) {
       fail('The graphics device stopped, and the fire could not restart by itself.');
       return;
     }
@@ -367,12 +390,6 @@ async function start(): Promise<void> {
   const refused = await device.popErrorScope();
   if (lost) return;
   if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
-
-  if ((stored.losses ?? 0) > 0) {
-    window.setTimeout(() => {
-      if (!lost) save({ losses: 0, level: undefined });
-    }, RECOVERED * 1000);
-  }
 
   // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
@@ -525,8 +542,9 @@ async function start(): Promise<void> {
       rec?.change({ kind: 'state', ...state() });
     } else if (t.name === 'quality') {
       quality = t.value as Quality;
-      if (quality !== 'auto') level = QUALITY_LEVEL[quality];
+      if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
       save({ quality });
+      recordLimit();
       governor.reset();
       timeWhenWanted();
       const [nw, nh] = size();
@@ -722,6 +740,8 @@ async function start(): Promise<void> {
   window.addEventListener('blur', hideControls);
 
   // ---- Pacing ----
+  // A hidden tab can outlive the recovery window without drawing a single frame.
+  let recoverySteps = priorLosses > 0 ? RECOVERED / DT : 0;
   let last = performance.now();
   let resizeAt = Infinity;
   const observer = new ResizeObserver(() => {
@@ -828,6 +848,17 @@ async function start(): Promise<void> {
     cpu?.open('draw');
     draw(undefined, i, running && !steps && fps === 'uncapped');
     cpu?.close();
+    if (recoverySteps > 0) {
+      recoverySteps -= steps;
+      if (recoverySteps <= 0) {
+        // The last batch can still fail.
+        void device.queue.onSubmittedWorkDone().then(() => {
+          if (lost) return;
+          priorLosses = 0;
+          clearRecovery();
+        }, console.error);
+      }
+    }
     const spans = cpu;
     if (spans && !drawnOnce) {
       drawnOnce = true;
@@ -947,7 +978,7 @@ async function start(): Promise<void> {
           rec = undefined;
           resolve(r);
         });
-        if (lowered) rec.change({ kind: 'error', message: lowered });
+        recordLimit();
       });
     },
     /** Steps the fire `steps` solver steps, handed to it `per` at a time as a display's frames would. */
