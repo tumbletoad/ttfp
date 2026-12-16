@@ -797,7 +797,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         trim.roll = (pose.roll ?? 0) - (start.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0);
       } else trim.turn = heading;
       const z = (pose.a[2] + pose.b[2]) / 2;
-      trim.pivot = lock ? undefined : { ...point, z };
+      trim.pivot = lock ? undefined : trim.pivot ?? { ...point, z };
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (lock) {
