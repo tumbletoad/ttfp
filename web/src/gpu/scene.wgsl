@@ -17,7 +17,7 @@ const EMISSIVITY: f32 = 0.8;
 const CHAR: vec3f = vec3f(0.028, 0.026, 0.025);
 /** Fine ash and dust between the lumps of charcoal. */
 const DUST: vec3f = vec3f(0.17, 0.155, 0.14);
-const STONE: vec3f = vec3f(0.18, 0.15, 0.12);
+const STONE: vec3f = vec3f(0.164, 0.222, 0.155);
 const WALL_LIGHT: f32 = 1.24;
 const TAU: f32 = 6.2831853;
 
