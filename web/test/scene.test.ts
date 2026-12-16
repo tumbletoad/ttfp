@@ -242,6 +242,22 @@ test('a cancelled preview counts only wood already visible when the last origina
   assert.equal(before.resume(cleared, log.grain).logs.length, 0);
 });
 
+test('a later quality step cannot change whether the last exit cleared the view', () => {
+  let before = hearth(401, 490, 723, 1);
+  for (const log of before.logs.slice(1)) before = before.remove(log.grain, 'hand');
+  const last = before.logs[0].grain;
+  const log = grip(before.fresh('hand', 'split')!, 0.5, [0, 0.64, 0]);
+  const held = before.hold(log, 0.5).fit(417, 615);
+
+  const hidden = held.remove(last, 'hand').fit(368, 542);
+  assert.ok(hidden.woodInView());
+  assert.ok(before.resume(hidden, log.grain).clearedCrop);
+
+  const seen = held.fit(368, 542).remove(last, 'hand').fit(294, 434);
+  assert.ok(!seen.woodInView());
+  assert.ok(!before.resume(seen, log.grain).clearedCrop);
+});
+
 test('cancelling above the pile leaves newly exposed wood at rest on the bed', () => {
   const before = hearth(22, 1415, 772, 0.55);
   const log = grip(before.fresh()!, 0.5, [0, 0.72, 0]);
