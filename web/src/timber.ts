@@ -15,7 +15,7 @@ const body = 120;
 const count = angles * (2 * cap + body + 1);
 const tile_w = 1024;
 const tile_h = 512;
-const stripWords = 64 * 8;
+const stripWords = 3 * 64;
 export const SURFACE_FORMATS: GPUTextureFormat[] = ['rgba8unorm-srgb', 'rgba8unorm', 'rgba16float'];
 
 class Box {
@@ -26,6 +26,8 @@ class Box {
   bottom = 0;
   low = 0;
   high = 0;
+  back = 0;
+  front = 0;
 }
 
 function project(box: Box, scene: Scene, ax: number, ay: number, az: number, bx: number, by: number, bz: number, r: number): void {
@@ -38,6 +40,8 @@ function project(box: Box, scene: Scene, ax: number, ay: number, az: number, bx:
   const ry = k * Math.sqrt((1 + SLANT * SLANT) * dx * dx + (dz + SLANT * dy) ** 2);
   box.low = Math.min(ay, by) - r;
   box.high = Math.max(ay, by) + r;
+  box.back = Math.min(az, bz) - r;
+  box.front = Math.max(az, bz) + r;
   box.left = width / 2 + (Math.min(ax, bx) - rx) / pitch;
   box.right = width / 2 + (Math.max(ax, bx) + rx) / pitch;
   box.top = height - (Math.max(a, b) + ry) / pitch;
@@ -57,7 +61,7 @@ type Timer = (name: string) => GPUComputePassTimestampWrites | undefined;
 
 /** Fit the log sections and resolve the four hearth samples at each pixel. */
 export class Timber {
-  private readonly low = new Uint32Array(stripWords + 64 * Math.ceil(3 * MAX_LOGS / 32));
+  private readonly low = new Uint32Array(stripWords * Math.ceil(MAX_LOGS / 32) + 64 * Math.ceil(3 * MAX_LOGS / 32));
   private readonly feet: GPUBuffer;
   private readonly idView: GPUTextureView;
   private readonly depthView: GPUTextureView;
@@ -195,23 +199,30 @@ export class Timber {
     const margin = reach / scene.pitch;
     const scale = Math.sqrt(1 + SLANT * SLANT);
     const rise = margin * scale;
-    const words = stripWords + 64 * Math.ceil(b[1] / 32);
+    const sweepStart = stripWords * Math.ceil(logs.length / 32);
+    const words = sweepStart + 64 * Math.ceil(b[1] / 32);
     this.low.fill(0, 0, words);
-    for (let i = 0; i < logs.length; i++) {
-      const box = this.boxes[i];
-      const list = (row: number, from: number, to: number) => {
-        for (let j = Math.max(0, Math.floor(32 * from)); j < Math.min(32, Math.ceil(32 * to)); j++) this.low[8 * (row + j) + (i >> 5)] |= 1 << (i & 31);
-      };
-      // Each of 32 strips knows only the low pieces that could shade its stone or coals, and then all that could
-      // shade its wood.
-      if (box.low <= FLOOR + CONTACT) list(0, (box.left - pad) / width, (box.right + pad) / width);
-      list(32, (box.left - margin) / width, (box.right + margin) / width);
-    }
+    const fill = (row: number, bit: number, from: number, to: number) => {
+      for (let j = from; j < to; j++) this.low[row + j] |= bit;
+    };
     const mark = (row: number, bit: number, a: number, b: number, radius: number, size: number) => {
       const from = Math.max(0, Math.floor(32 * (Math.min(a, b) - radius) / size));
       const to = Math.min(32, Math.ceil(32 * (Math.max(a, b) + radius) / size));
-      for (let j = from; j < to; j++) this.low[row + j] |= bit;
+      fill(row, bit, from, to);
     };
+    // The outer height and depth bins extend beyond the usual view.
+    const bin = (u: number) => Math.min(31, Math.max(0, Math.floor(32 * u)));
+    for (let i = 0; i < logs.length; i++) {
+      const box = this.boxes[i];
+      const base = (i >> 5) * stripWords, bit = 1 << (i & 31);
+      const contact = (row: number, pixels: number, meters: number) => {
+        mark(row, bit, box.left, box.right, pixels, width);
+        fill(row + 64, bit, bin(box.low - meters), 1 + bin(box.high + meters));
+        fill(row + 128, bit, bin(0.5 + 2 * (box.back - meters)), 1 + bin(0.5 + 2 * (box.front + meters)));
+      };
+      if (box.low <= FLOOR + CONTACT) contact(base, pad, FOOTING + scene.pitch);
+      contact(base + 32, margin, reach);
+    }
     if (b[1]) { left = width; top = height; right = bottom = 0; }
     for (let n = 0, i = 4; n < b[1]; n++, i += 8) {
       // changed() tests a round capsule before clipping its ends. Enclose
@@ -220,7 +231,7 @@ export class Timber {
       const ax = width / 2 + b[i] / scene.pitch, bx = width / 2 + b[i + 4] / scene.pitch;
       const ay = height - (b[i + 1] - SLANT * b[i + 2]) / scene.pitch;
       const by = height - (b[i + 5] - SLANT * b[i + 6]) / scene.pitch;
-      const row = stripWords + (n >> 5) * 64, bit = 1 << (n & 31);
+      const row = sweepStart + (n >> 5) * 64, bit = 1 << (n & 31);
       mark(row, bit, ax, bx, r, width);
       mark(row + 32, bit, ay, by, r * scale, height);
       project(this.box, scene, b[i], b[i + 1], b[i + 2], b[i + 4], b[i + 5], b[i + 6], b[i + 3]);

@@ -105,7 +105,7 @@ fn changed(p: vec2f, start: vec2i, pos: vec2f) -> bool {
   // Intersect the column and row for each group of 32 swept poses.
   let cell = min(vec2u(31u), vec2u(32.0 * pos / vec2f(scn(14u), scn(15u))));
   for (var base = 0u; base < u32(sweep.count.y); base += 32u) {
-    let row = 512u + 2u * base;
+    let row = STRIP_WORDS * ((log_count() + 31u) / 32u) + 2u * base;
     var bits = feet[row + cell.x] & feet[row + 32u + cell.y];
     while (bits != 0u) {
       let i = base + firstTrailingBit(bits);
