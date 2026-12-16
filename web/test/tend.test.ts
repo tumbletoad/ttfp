@@ -2202,6 +2202,28 @@ test('a first diagonal notch on a tipped split keeps the same face and depth in 
   }
 });
 
+test('small turns throughout a descent let a rear log reach its old depth', () => {
+  const h = hearth();
+  h.fire.scene = pile(7);
+  const wait = (n: number) => { while (n--) h.step(); };
+  wait(60);
+  const x = 0.1, y = 0.252, { log } = h.fire.scene.pick(x, y)!;
+  assert.ok(depth(log) < -0.05);
+  h.press(x, y, 0, 1);
+  wait(2);
+  for (let i = 1; i <= 32; i++) {
+    h.send(h.window, 'pointermove', x, y + 0.015 * Math.min(i, 32 - i), { buttons: 1 });
+    if (i > 16 && i % 2 === 0) assert.ok(h.scroll(-20).defaultPrevented);
+    h.step();
+    if (i === 16) wait(20);
+  }
+  wait(40);
+  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+  wait(150);
+  const rest = h.fire.scene.logs.find(l => l.grain === log.grain)!;
+  assert.ok(Math.abs(depth(rest) - depth(log)) < 0.005);
+});
+
 test('a turn during a lift or descent lets the log return to the pile and come away again', () => {
   for (const [x, y, rise, steps, from = 0] of [
     [-0.381, 0.235, 0.06, 1],
