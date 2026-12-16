@@ -19,12 +19,13 @@ type Trim = {
   roll: number;
   tilt?: Tilt;
   depth?: { at: number; back: number; front: number };
-  resumeDepth?: number;
+  resume?: { goal: number; idleSince?: number; turnTicks: number };
   wheel: number;
-  pending?: { wheel: number; turnTicks: number; tilt?: number; depth?: number };
+  pending?: { wheel: number; side: number; extra: number; tilt?: number; depth?: number };
 };
 
 const NOTCH = Math.PI / 40;
+const PIXELS_PER_NOTCH = 100;
 const CARRY_DEPTH = 0.015;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 const flip = (tilt: Tilt) => Math.cos(tilt.at) < 0 ? Math.PI : 0;
@@ -586,12 +587,20 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // Until the first tick, an Add preview has no physical pose to turn from.
     const source = hand.preview ?? fire().scene;
     if (!between) {
+      const trim = hand.trim;
+      if (trim) {
+        trim.origin = undefined;
+        // A move on its own ends the stroke. A move and a wheel report
+        // in one step steer together, whichever arrives first.
+        const { resume, pending } = trim;
+        if (resume) {
+          if (pending?.side || pending?.extra || resume.turnTicks >= 1 / 8 ||
+              (!pending && hand.pendingMove) || !source.touching(hit.log.grain)) trim.resume = undefined;
+          else if (!pending) resume.idleSince ??= trim.wheel;
+        }
+      }
       hand.pendingMove = false;
       hand.preview = undefined;
-      if (hand.trim) {
-        hand.trim.origin = undefined;
-        if (!hand.trim.pending) hand.trim.resumeDepth = undefined;
-      }
     }
     const current = e && source.logs.find(l => l.grain === hit.log.grain);
     if (e && !fresh && !current) return cancel();
@@ -723,7 +732,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hand || hand.last.type === 'pointerup' || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged)) return;
     e.preventDefault();
     // Shift can arrive as either axis. One wheel notch is about three lines or 100 CSS pixels.
-    const scale = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 1 / 100;
+    const scale = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 1 / PIXELS_PER_NOTCH;
     // Ignore small cross-axis motion so a straight swipe only locks one angle.
     const x = Math.abs(e.deltaX), y = Math.abs(e.deltaY);
     // Thumb wheels often report much less travel. Keep Shift as the fine adjustment.
@@ -751,29 +760,54 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
     const grouped = pressed && trim.pending;
-    // The axes can arrive separately. Keep each previous goal until that axis reports or the step ends.
+    if (!pressed) trim.resume = undefined;
+    const resume = trim.resume;
+    // The axes can arrive separately. Start both from their goals before this step.
     const batch = trim.pending ?? {
-      wheel: trim.wheel, turnTicks: 0, tilt: trim.tilt?.goal, depth: trim.resumeDepth ?? trim.depth?.at,
+      wheel: trim.wheel, side: 0, extra: 0,
+      tilt: trim.tilt?.goal,
+      depth: resume && resume.idleSince === undefined ? resume.goal : trim.depth?.at,
     };
-    batch.turnTicks += Math.abs(turn * scale);
-    if (!pressed) trim.resumeDepth = undefined;
-    const carry = pressed ? 1 - smooth((now - batch.wheel) / STILL) : 0;
+    // After a quiet step or a second turn, only the side wheel can reclaim
+    // the old goal. Its allowance still ages from the first turn.
+    if (resume && !depth) resume.idleSince ??= trim.wheel;
     const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number, previous = at) => {
-      // A slight turn may fall between two side reports. Only the next side
-      // report can resume that travel. Lifting or letting go must not play it back.
-      if (axis === 'depth') {
-        if (ticks || batch.turnTicks >= 1 / 8) trim.resumeDepth = undefined;
-        else if (!grouped) trim.resumeDepth = Math.abs(previous - at) < notch * carry ? previous : undefined;
+      const since = axis === 'depth' && resume?.idleSince !== undefined ?
+        Math.min(batch.wheel, resume.idleSince) : batch.wheel;
+      const carry = pressed ? 1 - smooth((now - since) / STILL) : 0;
+      if (axis === 'depth' && !ticks && pressed) {
+        if (!grouped && Math.abs(previous - at) < notch * carry) trim.resume ??= { goal: previous, turnTicks: 0 };
+        if (trim.resume) trim.resume.turnTicks += Math.abs(turn * scale);
       }
       if (!ticks) return grouped || origin ? previous : at;
-      const prior = batch[axis];
-      batch[axis] = undefined;
-      const step = notch * scale * ticks;
+      const sign = Math.sign(ticks);
+      let prior = batch[axis], step = notch * scale * ticks;
       // Same-frame notches can add up until the wheel changes direction.
       if (grouped && prior === undefined && step * (previous - at) >= 0) return previous + step;
-      const sign = Math.sign(step);
+      batch[axis] = undefined;
+      let room = notch - Math.abs(step);
+      if (axis === 'depth' && pressed && prior !== undefined) {
+        if ((batch.side + batch.extra) * step < 0) return at + step;
+        const unit = notch / PIXELS_PER_NOTCH;
+        // Once the side stroke resumes, further reports add travel.
+        // Only the old goal keeps decaying until the last depth report.
+        if (Math.abs(batch.side) >= unit) batch.extra += step;
+        else if (e.shiftKey) {
+          if (!batch.extra && sign * (prior - at) + Math.abs(step) > notch) {
+            trim.resume ??= { goal: prior, turnTicks: 0 };
+            prior = at + sign * Math.max(0, room);
+          }
+          batch.extra += step;
+        } else batch.side += step;
+        const intent = smooth(Math.abs(batch.side) / unit);
+        batch.depth = prior;
+        step = batch.side + batch.extra;
+        room = notch - Math.abs(batch.side);
+        const left = sign * ((trim.resume?.goal ?? prior) - prior);
+        if (left > 0) prior += sign * Math.min(left, notch * intent);
+      }
       const pending = Math.min(notch * carry, sign * ((prior ?? previous) - at));
-      return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), pending));
+      return at + step + sign * Math.max(0, Math.min(room, pending));
     };
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, now) ? batch : undefined;
