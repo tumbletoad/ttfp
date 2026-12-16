@@ -533,8 +533,12 @@ export class Wood {
     const allowed = Math.min(want.volume, this.ceiling);
     // Let a large log fit the recovering supply, but give hand-laid kindling time to catch.
     const limit = Math.max(allowed, 0.25 * goal('small', reach).volume);
-    if (!wants(allowed - live, Math.min(volume(log), limit)) && scene.woodInView()) return;
-    return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want), overstocked, long);
+    // Let the next piece dry while the last scraps are still burning.
+    const early = !wants(allowed - live, Math.min(volume(log), limit)) && scene.woodInView();
+    const fading = allowed < want.volume && this.active.every(s =>
+      Math.abs(s.x) > scene.halfWidth || (s.left < SPENT * s.capacity && s.flame > 0));
+    if (early && !fading) return;
+    return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want), overstocked, long, early);
   }
 
   private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
@@ -586,7 +590,7 @@ export class Wood {
     return log.girth.map((g, j) => Math.min(g, dry.girth[j] * Math.sqrt(KEEP + (1 - KEEP) * fill[j]))) as Log['girth'];
   }
 
-  private *feed(scene: Scene, seconds: number, log: Log, rng: Rng, wait: number, overstocked: boolean, long: boolean): Generator<void, Scene> {
+  private *feed(scene: Scene, seconds: number, log: Log, rng: Rng, wait: number, overstocked: boolean, long: boolean, early: boolean): Generator<void, Scene> {
     // The pile remembers the widest view after a resize. Aim at the bed that's lit now.
     const reach = scene.reach(scene.spread);
     const side = Math.max(0, reach - 0.14);
@@ -602,13 +606,15 @@ export class Wood {
       const pile = scene.place(held, 'tender');
       if (!pile) continue;
       if (overstocked && pile.tenderHeight() > BED_TOP + 2 * Math.max(log.ra, log.rb)) continue;
+      // The coals run farther back. Keep the front end away from the shallow edge as dying supports give way.
+      const front = early ? Math.max(held.a[2], held.b[2]) : 0;
       // A litre close to the landing counts like another 28 mm of pile height.
       let near = 0;
       if (wide) for (const s of this.active) near += Math.max(0, 1 - Math.abs(s.x - x) / 0.28) * s.left / STOCK;
       // Leave kindling within reach when a similar landing is free.
       const covers = log.kind !== 'twig' && scene.logs.some(l => l.kind === 'twig' &&
         Math.abs(l.a[0] + l.b[0] - 2 * x) < held.b[0] - held.a[0] && l.a[2] + l.b[2] < 2 * z);
-      const height = pile.tenderHeight() + 0.12 * (1 - this.warmth(x)) + 28 * near + (covers ? log.ra : 0);
+      const height = front + pile.tenderHeight() + 0.12 * (1 - this.warmth(x)) + 28 * near + (covers ? log.ra : 0);
       if (height < lowest) { lowest = height; best = pile; }
     }
     this.nextFeed = seconds + wait;
