@@ -472,24 +472,40 @@ fn wall(x: f32, y: f32) -> Surface {
   let p = vec2f(x, y - FLOOR);
   let plume = coal_noise(seed, (p + vec2f(0.13 * p.y, 0.0)) / vec2f(0.118, 0.245));
   let r = rock(seed + 1u, p, pitch());
-  let worn = 0.006 * r.wear + 0.003 * r.chip + 0.001 * r.grit;
-  let row = joint(seed + 4u, p.y + 0.017 + worn + 0.012 * plume, 0.155);
-  let span = 0.265 + 0.215 * fhash(seed + 5u, row.stone, 0);
-  let stagger = 0.41 * fhash(seed + 5u, row.stone, 1);
-  let block = joint(cell_hash(seed, row.stone, 1), x + stagger + 0.012 * plume + worn, span);
+  // Only the broad grain bends the joints. Fine grit changes with pixel size.
+  let worn = 0.0025 * r.wear + 0.011 * plume;
+  const height = 0.22;
+  let level = p.y + worn;
+  let k = floor(level / height);
+  let seam = level - height * (k + 0.5) - 0.058 * (fhash(seed + 4u, i32(k), 0) - 0.5);
+  let course = i32(k) + select(0, 1, seam >= 0.0);
+  let key = cell_hash(seed, course, 1);
+  let span = 0.315 + 0.115 * f32(key & 65535u) / 65536.0;
+  let stagger = span * f32(key >> 16u) / 65536.0;
+  let block = joint(key, x + worn + stagger, span);
+  // Fit two shallower stones where the ends close in. Use both end joints
+  // so the split stays put whichever end is nearer.
+  let left = fhash(key, block.stone, 0);
+  let right = fhash(key, block.stone + 1, 0);
+  let pair = course > 0 && left - right > 0.1;
+  let mid = level - height * f32(course) - 0.015 * (left + right - 1.0);
+  let row = Joint(select(seam, mid, pair && abs(mid) < abs(seam)),
+                  2 * course + select(0, 1, pair && mid >= 0.0));
   let face = fhash(seed + 6u, block.stone, row.stone);
   let edge = abs(vec2f(block.distance, row.distance));
   let corner = 0.7 * (edge.x + edge.y - (0.008 + 0.011 * face));
   let d = min(min(edge.x, edge.y), corner) - 0.006 * max(0.0, r.chip + 0.34 * r.grit - 0.23);
   let stone = smoothstep(0.0004, 0.005 + pitch(), d);
   let lip = stone * (1.0 - smoothstep(0.005, 0.016, d)) * smoothstep(-0.01, 0.01, edge.x - edge.y);
-  let slope = cleft(r, face) + sign(row.distance) * lip * (0.49 + 0.38 * r.wear);
-  let soot = smoothstep(0.095, 0.56, p.y + 0.17 * plume + 0.062 * r.wear + 0.024 * r.chip);
+  // A chipped lower edge catches the light in short facets.
+  let broken = smoothstep(-0.15, 0.40, r.wear + 0.55 * r.chip + 0.30 * (face - 0.5));
+  let slope = cleft(r, face) + sign(row.distance) * lip * (0.09 + 0.72 * broken);
+  let soot = smoothstep(0.055, 0.50, p.y + 0.24 * plume + 0.073 * r.wear + 0.024 * r.chip);
   let tone = (0.69 + 0.28 * face + 0.135 * r.wear + 0.084 * r.chip + 0.087 * r.grit) * (0.68 + 0.32 * stone);
   // The higher the course, the more obliquely the flames light it from below.
   let n = normalize(vec3f(0.0, -slope, 1.0));
   let relief = 1.0 - n.y * (0.32 + 0.62 * smoothstep(0.0, 0.26, p.y));
-  let albedo = mix(vec3f(0.142, 0.118, 0.092), CHAR, 0.72 * soot) * tone * relief * smoothstep(-0.012, 0.047, p.y + 0.006 * r.wear);
+  let albedo = mix(vec3f(0.142, 0.118, 0.092), CHAR, 0.72 * soot) * tone * relief * smoothstep(-0.006, 0.074, p.y + 0.015 * r.wear + 0.014 * plume);
   return Surface(albedo, n, 0.0, WALL_LIGHT, 1.0 - max(n.y, 0.0), 0.0, 0.0, 0.0, 1.0);
 }
 
