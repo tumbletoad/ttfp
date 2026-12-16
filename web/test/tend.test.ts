@@ -2202,6 +2202,44 @@ test('a first diagonal notch on a tipped split keeps the same face and depth in 
   }
 });
 
+test('a lifted split keeps its face when the side wheel arrives a few steps later', () => {
+  for (const steps of [3, 4]) {
+    const turn = (gap: number) => {
+      const { h, held, wait } = regripSplit();
+      const pixel = (m: number) => Math.round(m * 1000) / 1000;
+      const move = (x: number, y: number) => {
+        h.send(h.window, 'pointermove', pixel(x), pixel(y), { buttons: 1 });
+        h.step();
+      };
+      for (let i = 1; i <= 22; i++) move(0.007 + (0.4 - 0.007) * i / 22, 0.473 + (0.22 - 0.473) * i / 22);
+      wait(6);
+      for (let i = 1; i <= steps; i++) move(0.4, 0.22 + (0.65 - 0.22) * i / 20);
+      assert.equal(h.fire.scene.touching(held().grain), steps === 3);
+      const before = basis(held()), z = depth(held());
+      h.scroll(-100, gap ? 0 : 25);
+      if (gap) {
+        wait(gap);
+        assert.ok(!h.fire.scene.touching(held().grain));
+        if (gap === 44) close(depth(held()), z);
+        h.scroll(0, 25);
+      }
+      wait(50);
+      const after = basis(held());
+      close(Math.asin(after[1]) - Math.asin(before[1]), Math.PI / 40);
+      close(depth(held()) - z, 0.012);
+      h.scroll(0, -25);
+      wait(2);
+      h.scroll(100);
+      wait(44);
+      close(depth(held()), z);
+      basis(held()).forEach((value, i) => close(value, before[i]));
+      return after;
+    };
+    const diagonal = turn(0);
+    for (const gap of [1, 3, 44]) turn(gap).forEach((value, i) => close(value, diagonal[i]));
+  }
+});
+
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
   const h = hearth();
   h.fire.scene = pile(7);
