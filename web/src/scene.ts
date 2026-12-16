@@ -528,28 +528,28 @@ export class Scene {
       if (!current) next = next.remove(grain, 'hand');
       else if (p.awake && grain !== held) flights.set(grain, current);
     }
+    // Resolve throws together before testing the space they left behind.
+    const blocked = [...flights].some(([grain, p]) =>
+      p.contacts.some(c => c.other !== undefined && !flights.has(c.other)) ||
+      next.pile.some(q => !flights.has(q.log.grain) && (q.contacts.some(c => c.other === grain) || touch(p, q))));
+    if (!blocked) for (const [grain, p] of flights) {
+      const i = next.logs.findIndex(l => l.grain === grain);
+      next.logs[i] = p.log;
+      next.pile[i] = snapshot(p);
+    }
     // Dropping the same slots on different supports can pick different wood.
     if (now.bedHalf > this.bedHalf) for (const p of now.pile) {
       const { log } = p;
       if (log.grain === held || this.logs.some(l => l.grain === log.grain)) continue;
       if (next.pile.some(q => touch(p, q, -BALANCE))) wake(next.insert(log));
       else {
-        const revealed = next.make(shape(log, this.keys[2][0]));
-        wake(revealed);
+        // A piece resting on the bed alone still has the same supports.
+        const resting = !p.awake && p.contacts.every(c => c.other === undefined);
+        const revealed = resting ? snapshot(p) : next.make({ ...p });
+        if (!resting) wake(revealed);
         next.pile.push(revealed);
         next.logs.push(log);
       }
-    }
-    for (const [grain, p] of flights) {
-      if (p.contacts.some(c => c.other !== undefined && !flights.has(c.other))) return next;
-      for (const q of next.pile) if (!flights.has(q.log.grain)) {
-        if (q.contacts.some(c => c.other === grain) || touch(p, q)) return next;
-      }
-    }
-    for (const [grain, p] of flights) {
-      const i = next.logs.findIndex(l => l.grain === grain);
-      next.logs[i] = p.log;
-      next.pile[i] = snapshot(p);
     }
     return next;
   }
