@@ -351,7 +351,7 @@ export class Scene {
   }
 
   // The axis can reach into the picture while the bevel leaves less than a pixel to pick.
-  private woodInView(): boolean {
+  woodInView(): boolean {
     return this.pile.some(p => {
       const inward = p.cx < 0 ? 1 : -1;
       return inFrame(p.log, this.halfWidth) && this.halfWidth + inward * extreme(p, inward, 0, 0, true).x >= this.pitch;

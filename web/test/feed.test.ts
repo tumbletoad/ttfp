@@ -4,7 +4,7 @@ import { choose, gap, goal } from '../src/feed';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { grip, type Log, Scene } from '../src/scene';
+import { grip, inFrame, type Log, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 // TTFP_SOAK=1 npm test runs the same checks through full cycles of burning and replacement.
@@ -240,6 +240,25 @@ test('an emptied hearth waits for the visitor, and switching automatic on again 
   f.wood.autoFeed = true;
   f.run(soak ? 120 : 5);
   assert.ok(f.scene.logs.length > 0);
+});
+
+test('a log follows the last twig to burn out even with wood outside the picture', () => {
+  for (const crop of [false, true]) {
+    const f = fire(2, 1440, 900, { target: 'small', autoKind: 'log', clearSpent: false });
+    let empty = f.scene.fit(390, 844);
+    for (const log of empty.logs) if (!crop || inFrame(log, empty.halfWidth)) empty = empty.remove(log.grain, 'hand');
+    f.hand(empty);
+    f.run(180);
+    assert.equal(f.added.length, 0);
+    assert.equal(f.scene.logs.length > 0, crop);
+    f.hand(f.scene.add(f.scene.fresh('hand', 'twig')!));
+    f.run(60);
+    assert.equal(f.added.length, 0);
+    f.run(240);
+    const log = f.added[0]?.log;
+    assert.equal(log?.kind, 'log');
+    assert.ok(f.wood.material(log.grain).parts.some(p => f.wood.data[4 * p.owner + 1] > 0));
+  }
 });
 
 test('moving an existing log delays the next automatic delivery', () => {
