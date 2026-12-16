@@ -205,17 +205,43 @@ test('after a sweep the next log can start drying before the last hot remnant di
   assert.deepEqual(f.added.map(a => a.log.kind), ['log']);
 });
 
+function nextLog(seed: number, kind: 'twig' | 'split', target: Wood['target']) {
+  const f = fire(seed, 390, 844, { autoKind: 'log', target });
+  let empty = f.scene;
+  for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
+  f.hand(empty);
+  f.hand(empty.add(empty.fresh('hand', kind)!));
+  f.run(180);
+  return f.added[0];
+}
+
+test('after a single twig, increasing the fire size never delays the next log', () => {
+  const [small, medium, large] = (['small', 'medium', 'large'] as const).map(size => nextLog(17, 'twig', size));
+  assert.equal(large.log.grain, medium.log.grain);
+  assert.equal(medium.log.grain, small.log.grain);
+  assert.ok(large.t <= medium.t && medium.t <= small.t, [small.t, medium.t, large.t].join(', '));
+});
+
+test('a log catches within two minutes after four twigs fill just over half the bed', () => {
+  const f = fire(23, 390, 844, { autoKind: 'log' });
+  f.run(10);
+  let empty = f.scene;
+  for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
+  f.hand(empty);
+  f.run(1);
+  for (let i = 0; i < 4; i++) {
+    f.run(1);
+    f.hand(f.scene.add(f.scene.fresh('hand', 'twig')!));
+  }
+  assert.equal(f.scene.logs.length, 4);
+  f.run(120);
+  const log = f.added[0]?.log;
+  assert.equal(log?.kind, 'log');
+  assert.ok(f.wood.material(log.grain).parts.some(p => f.wood.data[4 * p.owner + 1] > 0));
+});
+
 test('after a hand-laid split, Large takes the same next log sooner than Medium', () => {
-  const arrival = (target: 'medium' | 'large') => {
-    const f = fire(4, 390, 844, { autoKind: 'log', target });
-    let empty = f.scene;
-    for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
-    f.hand(empty);
-    f.hand(empty.add(empty.fresh('hand', 'split')!));
-    f.run(180);
-    return f.added[0];
-  };
-  const medium = arrival('medium'), large = arrival('large');
+  const medium = nextLog(4, 'split', 'medium'), large = nextLog(4, 'split', 'large');
   assert.equal(large.log.grain, medium.log.grain);
   assert.ok(large.t < medium.t);
 });
