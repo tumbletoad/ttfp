@@ -530,7 +530,8 @@ export class Wood {
     const log = fresh(kind);
     // A fixed kind can exceed the entire goal. The same piece stays next until it is laid.
     const short = Math.min(want.volume, this.ceiling) - live;
-    if (!wants(short, Math.min(volume(log), want.volume))) return;
+    // With no wood in view, let the first piece through while the supply builds back up.
+    if (!wants(short, Math.min(volume(log), want.volume)) && scene.woodInView()) return;
     return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want), overstocked, long);
   }
 
