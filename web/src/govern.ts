@@ -19,6 +19,11 @@ export interface Level {
   rows: number;
 }
 
+export function recoveryLevel(saved: { losses?: number; level?: number }, last: number, requested?: number): number {
+  const floor = (saved.losses ?? 0) > 0 ? saved.level ?? 0 : 0;
+  return Math.min(last, Math.max(0, requested ?? floor));
+}
+
 /**
  * How much more each level may cost than the one below it: the larger of its ratios of
  * grid cells and of pixels, since the GPU's time is a sum of the two. A fixed cost the

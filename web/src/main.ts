@@ -4,7 +4,7 @@
 
 import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire, type Tending } from './fire';
-import { Governor } from './govern';
+import { Governor, recoveryLevel } from './govern';
 import { Kernels } from './volume';
 import { type Params, defaults } from './life';
 import { Meter } from './meter';
@@ -161,7 +161,7 @@ async function start(): Promise<void> {
     if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
   }
   // Each visit starts at the best level, or after a lost device where the loss left it.
-  const floor = (stored.losses ?? 0) > 0 ? Math.min(Math.max(stored.level ?? 0, 0), LEVELS.length - 1) : 0;
+  const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
   // The address's frame rate and quality hold for the visit, and are not stored.
   let refresh = new Refresh();
@@ -271,7 +271,7 @@ async function start(): Promise<void> {
       return;
     }
     // Without the count stored, every reload would look like the first.
-    if (!save({ level: Math.min(level + 1, LEVELS.length - 1), losses })) {
+    if (!save({ level: recoveryLevel(stored, LEVELS.length - 1, level + 1), losses })) {
       fail('The graphics device stopped, and the fire could not restart by itself.');
       return;
     }
