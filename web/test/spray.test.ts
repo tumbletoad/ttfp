@@ -143,7 +143,7 @@ test('cutting a treated piece preserves both coatings on their own side of the c
 });
 
 // Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
-function hearth(seed = 17) {
+function hearth(seed = 17, w = 1440, h = 900) {
   Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
   const noop = () => {};
   const pass = { end: noop };
@@ -157,7 +157,7 @@ function hearth(seed = 17) {
   };
   const kernels = { device, pipes: {}, bind: () => noop } as unknown as Kernels;
   const renderer = {
-    w: 1440, h: 900, setGrid: noop, move: noop, project: noop, bindFrame: noop,
+    w, h, setGrid: noop, move: noop, project: noop, bindFrame: noop,
     device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
     setScene(_scene: Scene, poses: unknown) { Object.assign(this, { poses }); },
     ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
@@ -166,6 +166,19 @@ function hearth(seed = 17) {
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
   return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults());
 }
+
+test('after a late sweep the first replacement gives off gas within a minute', () => {
+  const fire = hearth(2, 390, 844), params = defaults();
+  fire.tending = { autoFeed: true, target: 'small', autoKind: 'log', clearSpent: true };
+  const run = (seconds: number) => { for (let i = 0; i < seconds * 60; i++) fire.advance(DT, params, 1); };
+  run(420);
+  const top = fire.scene.logs.at(-1)!;
+  const next = fire.scene.fresh('tender')!.grain;
+  fire.tend(fire.scene.remove(top.grain, 'hand'));
+  run(60);
+  const wood = fire['wood'];
+  assert.ok(wood.material(next)?.parts.some(p => wood.data[4 * p.owner + 1] > 0));
+});
 
 function spentRider() {
   const fire = hearth();

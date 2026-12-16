@@ -469,3 +469,28 @@ test('the same seed lays the same wood at the same moments', () => {
   };
   assert.equal(lay(), lay());
 });
+
+test('after a late sweep the replacement catches while the last wood still burns', () => {
+  const f = fire(31, 390, 844, { target: 'small', autoKind: 'log', clearSpent: false });
+  f.run(750);
+  const [last, top] = f.scene.logs;
+  f.hand(f.scene.remove(top.grain, 'hand'));
+  f.run(60);
+  const flow = (l: Log) => f.wood.material(l.grain).parts.reduce((sum, p) => sum + f.wood.data[4 * p.owner + 1], 0);
+  assert.ok(flow(last) > 0);
+  assert.ok(f.scene.logs.some(l => l.grain !== last.grain && l.source === undefined && flow(l) > 0.002));
+});
+
+test('after narrowing the hearth, wood outside the picture does not delay a late replacement', () => {
+  const f = fire(5, 1920, 1080, { target: 'small', autoKind: 'log' });
+  f.run(860);
+  const crop = f.scene.fit(390, 844);
+  const top = crop.logs.find(l => inFrame(l, crop.halfWidth) === 1)!;
+  f.hand(crop.remove(top.grain, 'hand'));
+  const before = f.added.length;
+  f.run(60);
+  const delivery = f.added[before];
+  assert.ok(delivery && delivery.t >= 860 + 38);
+  assert.ok(f.scene.logs.some(l => l.grain === delivery.log.grain && inFrame(l, crop.halfWidth)));
+  assert.ok(f.wood.material(delivery.log.grain).parts.some(p => f.wood.data[4 * p.owner + 1] > 0));
+});
