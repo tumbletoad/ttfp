@@ -214,6 +214,45 @@ test('a grip has leverage, a preview is reversible and a piece keeps its dimensi
   }
 });
 
+test('cancelling a grip keeps the bed and wood revealed by an intermediate quality level', () => {
+  for (const [w, h, scale] of [[643, 360, 1], [667, 364, 0.75], [390, 844, 0.75]]) {
+    const before = hearth(17, w, h, 0.55);
+    const resize = (s: Scene) => s.fit(Math.round(w * 0.85), Math.round(h * 0.85))
+      .fit(Math.round(w * scale), Math.round(h * scale));
+    const log = before.fresh()!;
+    const held = resize(before.hold(log, 0.5));
+    const back = before.resume(held, log.grain);
+    assert.equal(back.bedHalf, held.bedHalf);
+    assert.deepEqual(back.logs, resize(before).logs);
+  }
+});
+
+test('cancelling over a crowded edge keeps each revealed piece and its dimensions', () => {
+  for (const [seed, w, h, spread, x] of [[19, 1415, 772, 0.55, 0.75], [3, 987, 353, 0.9, 0.9]]) {
+    const before = hearth(seed, w, h, spread);
+    const log = grip(before.fresh()!, 0.5, [x * before.halfWidth, 0.17, 0.04]);
+    const wider = before.hold(log, 0.5).fit(Math.round(w * 0.85), Math.round(h * 0.85));
+    const back = before.resume(wider, log.grain);
+    for (const piece of wider.logs) {
+      if (piece.grain === log.grain) continue;
+      const restored = back.logs.find(l => l.grain === piece.grain);
+      assert.ok(restored, `missing grain ${piece.grain}`);
+      assert.ok(Math.abs(length(restored) - length(piece)) < 1e-10);
+      assert.deepEqual(restored.girth, piece.girth);
+    }
+  }
+});
+
+test('cancelling a grip leaves newly revealed wood that went out of frame gone', () => {
+  const before = hearth(1, 667, 364, 0.55), log = before.fresh()!;
+  const wider = before.hold(grip(log, 0.5, [0, 0.47, 0]), 0.5).fit(567, 309);
+  const revealed = wider.logs.find(l => l.grain !== log.grain && !before.logs.some(b => b.grain === l.grain))!;
+  const now = wider.remove(revealed.grain, 'hand').fit(500, 273);
+  const back = before.resume(now, log.grain);
+  assert.ok(!back.logs.some(l => l.grain === revealed.grain));
+  assert.equal(back.bedHalf, wider.bedHalf);
+});
+
 test('resize extends a tended bed once, remembers removals, and respects an empty fire', () => {
   const start = hearth(17, 1440, 900);
   const tended = finish(start.remove(0));
