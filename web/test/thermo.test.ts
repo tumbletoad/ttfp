@@ -69,13 +69,14 @@ test('the probe reads the foremost saved log through holes until live wood takes
       },
     } as unknown as GPUCommandEncoder, fire);
     const t = meter['taken']!;
-    return material(buffer.buffer.slice(0, t.size), t).kelvin;
+    const { label, kelvin } = material(buffer.buffer.slice(0, t.size), t);
+    return [label, kelvin];
   };
-  assert.equal(read(121), 1300);
+  assert.deepEqual(read(121), ['Spent log', 1300]);
   fades[1].textures = pixel(plain(2), 255, 120);
-  assert.equal(read(121), 600);
-  assert.equal(read(122), 900);
-  assert.equal(read(121, 0.01), 900);
+  assert.deepEqual(read(121), ['Spent log', 600]);
+  assert.deepEqual(read(122), ['Log', 900]);
+  assert.deepEqual(read(121, 0.01), ['Log', 900]);
 });
 
 test('a burned-out or unknown slot reads as an edge, with no number', () => {
