@@ -4,7 +4,7 @@ import { BED_TOP, SLANT } from '../src/camera';
 import { Fire } from '../src/fire';
 import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
-import type { Renderer } from '../src/render';
+import { Renderer } from '../src/render';
 import { seedOf } from '../src/rng';
 import { grip, Scene, type WoodKind } from '../src/scene';
 import type { Passes } from '../src/timing';
@@ -152,13 +152,37 @@ function hearth() {
     createBuffer: ({ size }: { size: number }) => ({ size, getMappedRange: () => new ArrayBuffer(size), unmap: noop, destroy: noop }),
     createTexture: ({ size }: { size: number[] }) => ({ width: size[0], height: size[1], depthOrArrayLayers: size[2], destroy: noop }),
     createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }),
+    createBindGroup: noop,
     queue: { writeBuffer: noop, submit: noop },
   };
   const kernels = { device, pipes: {}, bind: () => noop } as unknown as Kernels;
-  const renderer = { w: 1440, h: 900, setGrid: noop, setScene: noop, move: noop, project: noop, bindFrame: noop } as unknown as Renderer;
+  const renderer = {
+    w: 1440, h: 900, setGrid: noop, setScene: noop, move: noop, project: noop, bindFrame: noop,
+    device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
+    poses: { tick: 0 }, ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
+  } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
   return new Fire(kernels, renderer, passes, seedOf(17), 128, defaults());
 }
+
+test('sweeping part of a broken support speeds up the fade of spent wood', () => {
+  const fire = hearth();
+  // In this pile the rider rests on the right half of the support.
+  const rider = 3, support = -1, unrelated = 8;
+  for (const part of fire['wood'].material(rider).parts) part.left = 0;
+  const params = defaults();
+  for (let i = 0; i <= 60; i++) fire.advance(DT, params, 1);
+  const [fade] = fire['renderer']['fades'];
+  assert.equal(fade.grain, rider);
+  fire.scene.crack = { grain: support, cut: 0.5, ratio: 2 };
+  fire.advance(DT, params, 1);
+  const pieces = fire.scene.logs.filter(l => l.source === support);
+  assert.equal(pieces.length, 2);
+  fire.tend(fire.scene.remove(unrelated, 'hand'));
+  assert.equal(fade.steps * DT, 10);
+  fire.tend(fire.scene.remove(pieces[1].grain, 'hand'));
+  assert.ok(fade.steps > 0 && fade.steps * DT <= 0.4);
+});
 
 test('only exposed coals take water and brush heat, once per tick even across pauses', () => {
   const fire = hearth();

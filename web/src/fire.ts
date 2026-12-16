@@ -19,7 +19,7 @@ const KNEE_SHARE = 0.7;
 const KNEE = 1.5;
 const CAUGHT = 4;
 const KINDLED = 8;
-const SPENT_FADE = 2;
+const SPENT_FADE = 10;
 const LEAVE_FADE = 1.2;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
@@ -155,6 +155,10 @@ export class Fire {
   /** Accept the last proposal before the next fixed step. */
   tend(scene: Scene, holding = false, picked?: number): void {
     if (picked !== undefined) this.poses.picked = picked;
+    if (scene.logs.length < this.scene.logs.length) {
+      const live = new Set(scene.logs.map(l => l.grain));
+      for (const log of this.scene.logs) if (!live.has(log.grain)) this.renderer.disturb(log);
+    }
     this.knocks.push(...scene.knocks.splice(0));
     if (this.holding && !holding) this.wood.release(scene, this.steps * DT);
     this.holding = holding;
@@ -171,10 +175,10 @@ export class Fire {
   }
 
   /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
-  fade(grain: number, seconds: number): void {
+  private fade(grain: number, seconds: number, supports: Log[] = []): void {
     const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
     const left = this.wood.remnant(grain);
-    if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds);
+    if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds, supports);
   }
 
   get shown(): ReadonlyMap<number, Log> | undefined {
@@ -387,10 +391,19 @@ export class Fire {
   }
 
   private stepOnce(params: Params, aim: number): void {
+    // A grip can be previewed and cancelled without ever moving the support.
+    if (this.changed && this.poses.picked !== undefined && (this.holding || this.exits.includes(this.poses.picked))) {
+      const lifted = this.scene.logs.find(l => l.grain === this.poses.picked);
+      if (lifted) this.renderer.disturb(lifted);
+    }
     let moving = this.scene.advance(DT, this.exits) || this.changed;
     let next = this.wood.proceed(this.scene, moving, this.steps * DT, this.holding, this.exits);
     if (next === this.scene && !moving && !this.holding && this.steps && this.steps % 60 === 0) {
-      next = this.wood.tend(this.scene, this.steps * DT, grain => this.fade(grain, SPENT_FADE));
+      next = this.wood.tend(this.scene, this.steps * DT, grain => {
+        const load = this.scene.loads().find(l => l.log.grain === grain)!;
+        const supports = this.scene.logs.filter(l => load.contacts.some(c => c.force > 0 && c.other === l.grain));
+        this.fade(grain, SPENT_FADE, supports);
+      });
     }
     moving ||= next !== this.scene;
     this.scene = next;

@@ -50,12 +50,22 @@ const lightFormat = (device: GPUDevice): GPUTextureFormat => device.features.has
 /** A piece leaving the scene: its pixels from the surface cache, where they were, and its wood as it left. */
 interface Fade {
   grain: number;
+  supports: Log[];
   rect: [number, number, number, number];
   textures: GPUTexture[];
   uniform: GPUBuffer;
   group: GPUBindGroup;
   start: number;
   steps: number;
+}
+
+// A support can break more than once. Follow only the pieces cut from its span of grain.
+function partOf(log: Log, base: Log): boolean {
+  if (log.grain === base.grain) return true;
+  if (log.source === undefined || log.source !== (base.source ?? base.grain)) return false;
+  const length = ({ a, b }: Log) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const mid = (log.grainOffset ?? 0) + length(log) / 2 - (base.grainOffset ?? 0);
+  return mid > 0 && mid < length(base);
 }
 
 interface Blur {
@@ -442,7 +452,7 @@ export class Renderer {
    * Fade a piece's pixels, as the surfaces hold them now, over `seconds` of the fire's time. Call before the
    * surfaces are drawn without it, outside a frame's encoder. `state` holds its sections' rows of the wood buffer.
    */
-  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number): void {
+  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number, supports: Log[]): void {
     const rect = footprint(scene, log);
     if (!rect) return;
     const [x, y, w, h] = rect;
@@ -465,7 +475,18 @@ export class Renderer {
       layout: this.pipes.remnant.getBindGroupLayout(1),
       entries: [{ binding: 0, resource: { buffer: uniform } }, ...textures.map((t, i) => ({ binding: i + 1, resource: t.createView() }))],
     });
-    this.fades.push({ grain: log.grain, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
+    this.fades.push({ grain: log.grain, supports, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
+  }
+
+  /** Spent wood cannot fall when the hand lifts or sweeps away its support. Finish its fade in place. */
+  disturb(log: Log): void {
+    const steps = 0.4 / DT;
+    for (const f of this.fades) {
+      if (f.steps <= steps || !f.supports.some(base => partOf(log, base))) continue;
+      // Preserve the current point on the curve.
+      f.start = this.ticks - (this.ticks - f.start) * steps / f.steps;
+      f.steps = steps;
+    }
   }
 
   private drop(f: Fade): void {
