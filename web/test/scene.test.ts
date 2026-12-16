@@ -227,6 +227,31 @@ test('cancelling a grip keeps the bed and wood revealed by an intermediate quali
   }
 });
 
+test('cancelling above the pile leaves newly exposed wood at rest on the bed', () => {
+  const before = hearth(22, 1415, 772, 0.55);
+  const log = grip(before.fresh()!, 0.5, [0, 0.72, 0]);
+  const wider = before.hold(log, 0.5).fit(1203, 656);
+  const resting = before.fit(1203, 656);
+  assert.ok(resting.logs.length > before.logs.length);
+  const back = before.resume(wider, log.grain);
+  assert.equal(back.advance(DT), false);
+  assert.deepEqual(back.loads(), resting.loads());
+});
+
+test('a continuing throw leaves its old spot free for newly exposed wood', () => {
+  const start = hearth(12, 667, 364, 0.55);
+  const split = grip(start.fresh('hand', 'split')!, 0.5, [-0.56, 0.24, 0.015]);
+  const before = start.toss(split, 2, 1.4, 0.5)!;
+  const log = grip(before.fresh()!, 0.5, [0, 0.64, 0]);
+  const held = before.hold(log, 0.5);
+  for (let i = 0; i < 7; i++) held.advance(DT);
+  const wider = held.fit(567, 309);
+  wider.advance(DT);
+  const back = before.resume(wider, log.grain);
+  assert.ok(wider.logs.length > held.logs.length);
+  assert.deepEqual(back.logs, wider.logs.filter(l => l.grain !== log.grain));
+});
+
 test('cancelling over a crowded edge keeps each revealed piece and its dimensions', () => {
   for (const [seed, w, h, spread, x] of [[19, 1415, 772, 0.55, 0.75], [3, 987, 353, 0.9, 0.9]]) {
     const before = hearth(seed, w, h, spread);
