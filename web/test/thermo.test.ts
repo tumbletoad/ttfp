@@ -40,6 +40,32 @@ test('a log reads its own sections, mixed along the grain as the composite mixes
   assert.equal(material(bytes([0.3, carried, 0, 0], 0), taken()).kelvin, 500);
 });
 
+test('the foremost spent log reads its saved heat through holes in later fades, until live wood covers it', () => {
+  const b = new ArrayBuffer(16 + 2 * 16 + 4);
+  new Uint8Array(b).set(new Uint8Array(bytes([0, plain(0), 0, 0])));
+  const state = new Float32Array(12);
+  state[0] = 450;
+  state[4] = 650;
+  state[8] = 700;
+  const t = { ...taken(), size: b.byteLength, spent: [{ slot: 0, state }, { slot: 1, state }] };
+  // Each saved pixel has depth, grain and owner. Slot zero is already in use again.
+  const saved = (at: number, front: number, owner: number) => {
+    const pixel = new DataView(b, at);
+    pixel.setUint8(3, 120);
+    pixel.setUint8(6, front);
+    pixel.setUint16(10, owner, true);
+  };
+  saved(16, 85, plain(0));
+  saved(32, 255, 0x8400 + (1 << 5) + 7);
+  const live = new Uint8Array(b, 48);
+  live[3] = 121;
+  assert.equal(material(b, t).kelvin, 700);
+  saved(32, 255, plain(2));
+  assert.equal(material(b, t).kelvin, 550);
+  live[3] = 122;
+  assert.equal(material(b, t).kelvin, 900);
+});
+
 test('a burned-out or unknown slot reads as an edge, with no number', () => {
   assert.deepEqual(material(bytes([0, plain(1), 0, 0]), taken()), { label: 'Log', note: 'edge' });
   assert.equal(material(bytes([0, plain(9), 0, 0]), taken()).kelvin, undefined);
@@ -97,7 +123,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   const live = { textContent: '' } as HTMLElement;
   const thermometer = new Thermometer(device, root, live);
   const fire = {
-    probe: () => ({ c: { width: 1920, height: 1200 }, reach: 0.4, wood: ledger(), grid: { nx, ny, h: cell, at: { heat: 0 } } }),
+    probe: () => ({ c: { width: 1920, height: 1200 }, spent: () => [], wood: ledger(), grid: { nx, ny, h: cell, at: { heat: 0 } } }),
   } as unknown as Fire;
   const encoder = { copyTextureToBuffer() {}, copyBufferToBuffer() {} } as unknown as GPUCommandEncoder;
   const frame = (ms: number) => {
