@@ -302,6 +302,18 @@ test('a remote Sweep tap offers another aim and a second OK safely returns to Ad
   assert.equal(h.grains().length, count - 1);
 });
 
+test('switching from a remote Sweep tap to the mouse keeps the next piece', () => {
+  const h = hearth();
+  h.hands.select('sweep', true);
+  h.hands.key({ key: 'Enter', target: h.canvas } as unknown as KeyboardEvent, { focus() {} } as HTMLElement);
+  h.up('Enter');
+  const left = h.grains();
+  assert.ok(h.fire.scene.pick(-0.08, 0.122));
+  h.press(-0.08, 0.122, 0, 1);
+  assert.deepEqual(h.grains(), left);
+  assert.ok(!h.hands.armed);
+});
+
 test('repeating OK or sweeping with arrows ends a remote sweep on release', () => {
   for (const key of ['Enter', 'ArrowRight']) {
     const h = hearth();
