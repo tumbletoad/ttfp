@@ -284,6 +284,48 @@ test('a keyboard sweep takes only the visible piece per press and follows the ar
   assert.ok(h.mark.hidden && !h.hands.armed && !h.hands.busy);
 });
 
+test('a remote Sweep tap offers another aim and a second OK safely returns to Add', () => {
+  const h = hearth(), count = h.grains().length;
+  let focus = 'fire';
+  const exit = { focus() { focus = 'exit'; } } as HTMLElement;
+  Object.assign(h.add, { focus() { focus = 'add'; } });
+  const ok = (target: unknown) => h.hands.key({ key: 'Enter', target } as KeyboardEvent, exit);
+  h.hands.select('sweep', true);
+  ok(h.canvas);
+  h.up('Enter');
+  assert.equal(focus, 'exit');
+  assert.equal(h.hands.armed, 'sweep');
+  assert.ok(!h.hands.busy);
+  assert.ok(ok(exit));
+  assert.equal(focus, 'add');
+  assert.ok(!h.hands.armed);
+  assert.equal(h.grains().length, count - 1);
+});
+
+test('switching from a remote Sweep tap to the mouse keeps the next piece', () => {
+  const h = hearth();
+  h.hands.select('sweep', true);
+  h.hands.key({ key: 'Enter', target: h.canvas } as unknown as KeyboardEvent, { focus() {} } as HTMLElement);
+  h.up('Enter');
+  const left = h.grains();
+  assert.ok(h.fire.scene.pick(-0.08, 0.122));
+  h.press(-0.08, 0.122, 0, 1);
+  assert.deepEqual(h.grains(), left);
+  assert.ok(!h.hands.armed);
+});
+
+test('repeating OK or sweeping with arrows ends a remote sweep on release', () => {
+  for (const key of ['Enter', 'ArrowRight']) {
+    const h = hearth();
+    const exit = { focus() { assert.fail('held sweep offered another tap'); } } as HTMLElement;
+    h.hands.select('sweep', true);
+    h.hands.key({ key: 'Enter', target: h.canvas } as unknown as KeyboardEvent, exit);
+    h.key(key, { repeat: key === 'Enter' });
+    h.up('Enter');
+    assert.ok(!h.hands.armed && !h.hands.busy);
+  }
+});
+
 test('Tab can return to an armed hearth and restore its aim', () => {
   const h = hearth();
   h.hands.select('water', true);

@@ -191,6 +191,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   const mark = document.querySelector<HTMLElement>('#aim')!;
   let aim = { x: 0, y: 0.24 };
   let heldKey = '', keyFired = false;
+  let sweepExit: HTMLElement | undefined;
   let expiry = 0;
   const busy = () => !!hand || !!sweep || !!stroke || !!heldKey;
   let latest: PointerEvent | undefined;
@@ -226,6 +227,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
   function select(action?: Action, keyboard = false) {
     if (hand || stroke || heldKey) return;
+    sweepExit = undefined;
     if (action && keyboard) showAim(action);
     else mark.hidden = true;
     if (armed === action) return;
@@ -273,6 +275,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     clearTimeout(expiry);
     heldKey = '';
   }
+  function leaveRemote() {
+    if (heldKey) sweepExit = undefined;
+    else if (sweepExit) select();
+  }
   function quickAdd(log: Log) {
     const { scene, bed, tending } = fire();
     const [x, , z] = middle(log).point;
@@ -298,13 +304,23 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (hand?.last.type === 'pointerup' && !hand.next) hand.shortcut = run;
     else if (!busy()) run();
   }
-  function key(e: KeyboardEvent, pastTop?: HTMLElement) {
+  function key(e: KeyboardEvent, remoteExit?: HTMLElement) {
     if (e.key !== 'Escape') finishGrip();
+    if (sweepExit && e.target === sweepExit) {
+      // Only Down resumes. Left and Right could be attempts to reach the toolbar.
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') return true;
+      if (e.key === 'Enter' && !e.repeat) {
+        select();
+        add.focus();
+        return true;
+      }
+    }
     if (hand?.shortcut && e.target === canvas && (e.key === 'Enter' || e.key === ' ')) {
       if (!e.repeat) hand.next ??= { keyDown: e };
       return true;
     }
     if (e.target !== canvas || !armed || !enabled() || hand || sweep || stroke) return false;
+    if (heldKey) sweepExit = undefined;
     const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
     const dy = Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown');
     if (dx || dy) {
@@ -312,7 +328,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const from = aim;
       aim = { x: aim.x + dx * step, y: aim.y + dy * step };
       showAim();
-      if (pastTop && !heldKey && aim.y === from.y) pastTop.focus();
+      if (remoteExit && !heldKey && aim.y === from.y) remoteExit.focus();
       if (heldKey && armed === 'sweep' && (aim.x !== from.x || aim.y !== from.y)) erase(aim, from);
     } else if (e.key === 'Enter' || e.key === ' ') {
       if (!e.repeat && !heldKey) {
@@ -321,7 +337,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         else {
           heldKey = e.key;
           keyFired = false;
-          if (armed === 'sweep') erase(aim);
+          if (armed === 'sweep') {
+            sweepExit = e.key === 'Enter' ? remoteExit : undefined;
+            erase(aim);
+          }
         }
       }
     } else return false;
@@ -337,7 +356,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (press && 'keyDown' in press && press.keyDown.key === value) press.up = true;
     if (!heldKey || value !== heldKey) return;
     releaseKey();
-    if (armed === 'sweep') select();
+    // On a remote without chords, offer another aim. A second OK must not dig deeper.
+    if (sweepExit) sweepExit.focus();
+    else if (armed === 'sweep') select();
     else if (!keyFired && isTool(armed)) taps.push({ tool: armed, ...aim });
   }
   window.addEventListener('keyup', e => keyUp(e.key));
@@ -360,6 +381,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       capture(canvas, e.pointerId);
       return;
     }
+    leaveRemote();
     if (busy() || !e.isPrimary) return;
     const fromAdd = e.currentTarget === add;
     const wheel = !fromAdd && e.button === 1 && e.buttons === 4;
@@ -768,7 +790,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', cancel);
-  return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, shortcut, addWood,
+  return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, leaveRemote, shortcut, addWood,
     get busy() { return busy(); },
     get armed() { return armed; }, get touchedWood() { return touchedWood; } };
 }

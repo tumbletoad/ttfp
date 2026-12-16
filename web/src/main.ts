@@ -344,7 +344,8 @@ async function start(): Promise<void> {
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
-    said.textContent = action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
+    said.textContent = action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
+      action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
   const light = (): void => {
@@ -548,6 +549,7 @@ async function start(): Promise<void> {
   const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
   let remote = false;
   const setRemote = (on: boolean) => {
+    if (!on) hands.leaveRemote();
     remote = on;
     document.body.classList.toggle('remote', on);
   };
@@ -557,7 +559,7 @@ async function start(): Promise<void> {
     const key = e.key.toLowerCase();
     // Holding Up must still reach and use the very top of the fire.
     const pastTop = remote && key === 'arrowup' && !e.repeat && !e.shiftKey;
-    if (hands.key(e, pastTop ? intent : undefined)) {
+    if (hands.key(e, pastTop || (remote && key === 'enter') ? intent : undefined)) {
       e.preventDefault();
       return;
     }
@@ -577,6 +579,7 @@ async function start(): Promise<void> {
       e.preventDefault();
       return;
     }
+    const armed = hands.armed; // Leaving remote mode can put Sweep away before X toggles it.
     if (key === 'tab' || key === 'h' || key === '?' || /^[123wfbx]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
     if (e.repeat) {
       if (key === 'enter' || (remote && dy && panel.open && e.target !== pages[2])) e.preventDefault();
@@ -590,7 +593,7 @@ async function start(): Promise<void> {
     } else if (key === 'w' || key === 'f' || key === 'b' || key === 'x') {
       const tool = key === 'w' ? 'water' : key === 'f' ? 'fuel' : key === 'b' ? 'torch' : 'sweep';
       hands.shortcut(() => {
-        if (hands.armed === tool) hands.cancel();
+        if (armed === tool) hands.cancel();
         else choose(tool, true);
       });
     } else if (key === 'a') hands.shortcut(addWood);
