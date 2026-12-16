@@ -1,4 +1,4 @@
-import { SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
+import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Fire, Tool } from './fire';
 import { axes } from './poses';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
@@ -226,6 +226,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let expiry = 0;
   const busy = () => !!hand || !!sweep || !!stroke || !!heldKey;
   let latest: PointerEvent | undefined;
+  let ash: { down: PointerEvent; released: boolean } | undefined;
   let touchedWood = false;
   const sampled = (e: PointerEvent): Sample => ({ ...picture(e), t: e.timeStamp / 1000 });
   const picture = (e: MouseEvent): Point => ({
@@ -257,6 +258,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = false;
   }
   function select(action?: Action, keyboard = false) {
+    ash = undefined;
     if (hand || stroke || heldKey) return;
     sweepExit = undefined;
     if (action && keyboard) showAim(action);
@@ -406,6 +408,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = true;
   });
   const begin = (e: PointerEvent) => {
+    ash = undefined;
     finishGrip();
     // Keep one new press while the last notch still needs its held step.
     if (hand?.last.type === 'pointerup' && !hand.next && e.currentTarget === canvas && e.isPrimary && e.button === 0) {
@@ -449,7 +452,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (fresh && !log) return changed?.(undefined, kind, true);
     const reach = e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0;
     const hit: HandHit | undefined = fresh ? log && middle(log) : pickWood(fire(), at, reach);
-    if (!hit) return;
+    if (!hit) {
+      if (Math.abs(at.x) < before.bedHalf && at.y >= FLOOR - SLANT * 0.08 && at.y <= BED_TOP + SLANT * 0.10) {
+        ash = { down: e, released: false };
+      }
+      return;
+    }
     touchedWood = true;
     latest = undefined;
     const shown = inFrame(hit.log, before.halfWidth);
@@ -520,6 +528,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   function cancel() {
+    ash = undefined;
     stopSpraying();
     endSweep();
     if (armed) select();
@@ -675,6 +684,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   canvas.addEventListener('pointerdown', begin);
+  canvas.addEventListener('click', e => {
+    const down = ash?.released && ash.down;
+    ash = undefined;
+    if (!down || e.detail !== 1 || (e.pointerId > 0 && e.pointerId !== down.pointerId) ||
+        moved(down, e) || busy() || armed || !enabled()) return;
+    const { x, y } = picture(down);
+    fire().tap(x, y, 'ash');
+  });
   add.addEventListener('pointerdown', begin);
   function scroll(e: WheelEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey || !(e.deltaX || e.deltaY)) return;
@@ -754,6 +771,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   });
   add.addEventListener('click', e => { if (!e.detail) shortcut(addWood); });
   function track(e: PointerEvent) {
+    if (ash?.down.pointerId === e.pointerId && !ash.released) {
+      const { down } = ash;
+      if ((e.type === 'pointermove' && !(e.buttons & 1)) || moved(down, e) ||
+          e.getCoalescedEvents?.().some(p => moved(down, p))) ash = undefined;
+      else if (e.type === 'pointerup') ash.released = true;
+    }
     if (heldKey) return;
     const press = waitingPointer(e.pointerId);
     if (press) {
@@ -821,6 +844,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   window.addEventListener('pointerup', track);
   for (const event of ['pointercancel', 'lostpointercapture'] as const) {
     window.addEventListener(event, e => {
+      // Touch releases its implicit capture after pointerup, before click.
+      if (ash?.down.pointerId === e.pointerId && (!ash.released || event === 'pointercancel')) ash = undefined;
       if (waitingPointer(e.pointerId)) forgetPress();
       if (sweep?.pointerId === e.pointerId ||
           stroke?.pointerId === e.pointerId ||

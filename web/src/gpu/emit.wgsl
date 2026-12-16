@@ -164,13 +164,18 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
 
 // The step's taps and landings, before the sparks consume them. Only a
 // strike near the coals reaches them, and overlapping blows share the same dust.
-fn scuff(p: vec2f) -> f32 {
+fn scuff(p: vec2f, seam: f32) -> f32 {
   var amount = 0.0;
   for (var i = 4u; i < 16u; i += 3u) {
     let force = sparks[i + 2u];
     if (force == 0.0) { break; }
+    // A fingertip reaches less powder than a piece of wood.
+    let radius = select(0.08, 0.04, force < 0.0);
     let d = p - vec2f(sparks[i], sparks[i + 1u]);
-    amount = max(amount, 0.30 * force * (1.0 - smoothstep(0.0, 0.08 * 0.08, dot(d, d))));
+    var push = 0.30 * abs(force);
+    // The glowing seams between flakes hold little loose powder.
+    if (force < 0.0) { push *= 1.0 - 0.8 * smoothstep(0.02, 0.18, seam); }
+    amount = max(amount, push * (1.0 - smoothstep(0.0, radius * radius, dot(d, d))));
   }
   return amount;
 }
@@ -227,9 +232,10 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
     let cells = V.nx * V.ny;
     let index = cells + k - ash_row() * V.nx;
     // Spread a blow over the following fraction of a second to avoid a flash.
-    let kick = max(THERM[index + cells / 4u], scuff(vec2f(x, height)));
+    let surface = textureLoad(stop_in, id.xy, 0).w;
+    let kick = max(THERM[index + cells / 4u], scuff(vec2f(x, height), surface));
     THERM[index + cells / 4u] = max(0.0, 0.90 * kick - 0.001);
-    let sheltered = textureLoad(stop_in, id.xy, 0).w < 0.0;
+    let sheltered = surface < 0.0;
     // The updraft weakens on cooling coals. Disturbing the surface
     // directly still lifts the powder after the fire has died down.
     let draft = mix(0.08, 1.3, smoothstep(840.0, 1220.0, THERM[k]));

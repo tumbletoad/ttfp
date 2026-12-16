@@ -280,8 +280,9 @@ export class Fire {
       ? { tool, x, y, hit: this.scene.pick(x, y, this.shown) } : undefined;
   }
 
-  tap(x: number, y: number): void {
-    this.knocks.push({ x, y, sparks: TAP_SPARKS });
+  tap(x: number, y: number, surface: 'wood' | 'ash' = 'wood'): void {
+    // A negative count scuffs the powder without throwing sparks, even in hot gas.
+    this.knocks.push({ x, y, sparks: surface === 'ash' ? -18 : TAP_SPARKS });
   }
 
   /** The step's largest knocks scuff the ash before the sparks clear their slots. */
