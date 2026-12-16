@@ -36,7 +36,7 @@ const COAL_SPREAD: f32 = 0.08;
 const BED_SPAN: f32 = 0.2;
 const BED_EMISSIVITY: f32 = 0.5;
 /** Where along the bed the light on a surface is gathered from, meters apart. */
-const ROOM_STEP: f32 = 0.05;
+const ROOM_STEP: f32 = 0.01;
 
 struct Full { @builtin(position) pos: vec4f }
 
@@ -292,11 +292,15 @@ fn bed_light(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= V.w) { return; }
   let x = grid_x(f32(id.x) + 0.5);
   var light: BedLight;
-  for (var k = -4; k <= 4; k++) {
-    let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
+  // Sample the strip finely so a narrow bank of hot coals casts one reflection on the wood.
+  for (var k = -22; k <= 22; k++) {
+    let w = exp(-0.5 * f32(k * k) / 100.0) / 25.014;
     let color = ember_color(therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)), 0.0);
     if (k == 0) { light.floor = color; }
     light.room += w * color;
+  }
+  for (var k = -4; k <= 4; k++) {
+    let w = exp(-0.5 * f32(k * k) / 4.0) / 5.01;
     let u = (f32(id.x) + 0.5 + f32(k) * 0.007 / V.pitch) / f32(V.w);
     light.shadow += w * blocks_light(u);
     let fx = (x + f32(k) * 0.04 / V.cell) / f32(V.nx);
@@ -456,7 +460,11 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     // At flame exposure the last coals barely register on bark. Let their
     // reflection fill the shadows near the bed until the flames take over.
     let nearby = 1.0 - smoothstep(0.09, 0.16, max(abs(z), 0.5 * height));
-    let dim = max(0.12 - b.room.r, 0.0) / (0.004 + b.room.r);
+    // Dark bark and faces turned away from the coals lose the grain
+    // first. Give them more of the strip without washing out pale cuts.
+    let response = s.albedo.r * facing;
+    let limit = max(0.12, 0.44 * inverseSqrt(1.0 + 256.0 * response * response));
+    let dim = max(limit - b.room.r, 0.0) / (0.004 + b.room.r);
     let embers = 0.56 * strip;
     let bounce = max(V.tint.rgb * fill + scattered, embers * (nearby * dim)) + embers + local;
     // Keep detail in the split when several bright tongues overlap.
