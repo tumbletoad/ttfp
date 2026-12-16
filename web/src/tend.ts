@@ -14,7 +14,7 @@ type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
 type Trim = {
   origin?: Log;
-  pivot?: Point & { z: number };
+  pivot?: Point & { z: number; lag: number };
   turn: number;
   roll: number;
   tilt?: Tilt;
@@ -25,6 +25,7 @@ type Trim = {
 };
 
 const NOTCH = Math.PI / 40;
+const CARRY_DEPTH = 0.015;
 const reachOf = (dx: number, dy: number) => smooth(Math.hypot(dx, dy) / 0.12);
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 const flip = (tilt: Tilt) => Math.cos(tilt.at) < 0 ? Math.PI : 0;
@@ -89,10 +90,11 @@ function project([x, y, z]: Log['a']): Point {
 function drag({ log, point, u, offer }: HandHit, hand: Point, fresh: boolean, trim?: Trim) {
   const dx = hand.x - point[0], dy = hand.y - (point[1] - SLANT * point[2]);
   const reach = fresh ? 1 : reachOf(dx, dy);
-  const heading = yaw(log);
+  const heading = yaw(log), home = (log.a[2] + log.b[2]) / 2;
   let steer = 0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * heading);
   if (offer) steer += offer * ((heading < 0 ? -0.3 : 0.3) - heading - steer);
-  return { dx, dy, reach, steer, turn: trim?.depth ? trim.turn : steer + (trim?.turn ?? 0) };
+  const pull = home + reach * (CARRY_DEPTH - home);
+  return { dx, dy, reach, pull, steer, turn: trim?.depth ? trim.turn : steer + (trim?.turn ?? 0) };
 }
 
 function poseTurn(start: Log, log: Log, turn: number, tilt?: Tilt) {
@@ -116,7 +118,7 @@ function poseTurn(start: Log, log: Log, turn: number, tilt?: Tilt) {
 // the axis would let a cut end slip under the hand as the far end swings.
 export function lift(hit: HandHit, hand: Point, fresh: boolean, basis = new Float64Array(9), trim?: Trim): Log {
   const { log, point, u } = hit;
-  const { dx, dy, reach, turn } = drag(hit, hand, fresh, trim);
+  const { dx, dy, reach, pull, turn } = drag(hit, hand, fresh, trim);
   const { a, b } = log;
   const axis = (i: number) => a[i] + u * (b[i] - a[i]);
   const moved = grip(log, u, [axis(0) + dx, axis(1) + dy, axis(2)], turn + swing(trim?.tilt), trim?.tilt?.at);
@@ -128,11 +130,15 @@ export function lift(hit: HandHit, hand: Point, fresh: boolean, basis = new Floa
   axes(basis, moved);
   const near = Math.max(moved.a[2], moved.b[2]), far = Math.min(moved.a[2], moved.b[2]);
   const middle = (near + far) / 2;
-  const { at, back, front } = trim?.depth ?? { at: 0.015, back: -0.18, front: 0.19 };
+  const { at, back, front } = trim?.depth ?? { at: CARRY_DEPTH, back: -0.18, front: 0.19 };
   const pivot = trim?.pivot;
-  const home = pivot?.z ?? (a[2] + b[2]) / 2;
-  const travel = pivot ? reachOf(hand.x - pivot.x, hand.y - pivot.y) : reach;
-  const aim = trim?.tilt && !trim.depth ? home + travel * (at - home) : at;
+  let aim = trim?.tilt && !trim.depth ? pull : at;
+  if (pivot) {
+    // Keep the lag at the turn, then let the hand return the wood to its starting depth without overshooting.
+    const home = (a[2] + b[2]) / 2;
+    const lag = pivot.lag * (1 - reachOf(hand.x - pivot.x, hand.y - pivot.y));
+    aim = Math.max(Math.min(home, at, pivot.z), Math.min(Math.max(home, at, pivot.z), pull + lag));
+  }
   const z = (trim ? 1 : reach) * Math.max(back - far, Math.min(front - near, aim - middle));
   const x = hand.x - moved.a[0] - offset(0);
   const y = hand.y + SLANT * (moved.a[2] + z + offset(2)) - moved.a[1] - offset(1);
@@ -739,7 +745,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const pose = origin ?? log;
     const capturePose = pressed || !hand.trim?.tilt || !!origin;
     const trim: Trim = hand.trim ??= { wheel: 0, origin: log, turn: 0, roll: 0 };
-    const { steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
+    const { pull, steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
     const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
@@ -790,7 +796,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         trim.turn = poseTurn(start, pose, heading, trim.tilt) - (lock ? 0 : steer);
         trim.roll = (pose.roll ?? 0) - (start.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0);
       } else trim.turn = heading;
-      trim.pivot = lock ? undefined : { ...point, z: (pose.a[2] + pose.b[2]) / 2 };
+      const z = (pose.a[2] + pose.b[2]) / 2;
+      trim.pivot = lock ? undefined : { ...point, z, lag: z - pull };
     }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
     if (lock) {
