@@ -1822,6 +1822,192 @@ test('a long beam turning in place still fits between the lips of the hearth', (
   close(shifted.b[0], b[0]);
 });
 
+function heldBeam() {
+  const h = hearth(), grain = h.fire.scene.pick(0.405, 0.284)!.log.grain;
+  const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+  const wait = (n: number) => { while (n--) h.step(); };
+  const move = (x: number, y: number, steps = 65) => {
+    h.send(h.window, 'pointermove', x, y, { buttons: 1 });
+    wait(steps);
+  };
+  const spin = (notches: number, settle = 40) => {
+    for (let i = 0; i < Math.abs(notches); i++) {
+      h.scroll(Math.sign(notches) * 100);
+      h.step();
+      assert.ok(!h.fire.scene.touching(grain));
+    }
+    wait(settle);
+  };
+  h.press(0.405, 0.284, 0, 1);
+  return { h, grain, held, wait, move, spin };
+}
+
+test('a fine depth correction after a long log swings back from the lip keeps its return path', () => {
+  const { h, held, wait, move, spin } = heldBeam();
+  move(0, 0.565, 50);
+  const start = basis(held());
+  spin(-160);
+  const before = depth(held());
+  h.scroll(5, 0, { shiftKey: true });
+  wait(30);
+  close(depth(held()) - before, 0.0006);
+  spin(160);
+  basis(held()).forEach((value, i) => close(value, start[i]));
+});
+
+function crossedGrip(y: number) {
+  const h = hearth();
+  h.fire.scene = pile(185);
+  const wait = (n: number) => { while (n--) h.step(); };
+  h.hands.select('log');
+  h.press(0, 0.565, 0, 1);
+  wait(50);
+  h.scroll(5, 0, { shiftKey: true });
+  wait(10);
+  for (let i = 0; i < 160; i++) { h.scroll(-100); h.step(); }
+  wait(50);
+  h.send(h.window, 'pointerup', 0, 0.565, { buttons: 0 });
+  wait(2);
+  const held = () => h.fire.scene.logs.at(-1)!;
+  assert.equal(h.fire.scene.pick(0.015, 0.481)!.log.grain, held().grain);
+  h.press(0.015, 0.481, 0, 1);
+  h.step();
+  h.send(h.window, 'pointermove', 0.28, y, { buttons: 1 });
+  wait(60);
+  h.scroll(5, 0, { shiftKey: true });
+  wait(40);
+  return { h, held, wait };
+}
+
+test('dragging a regripped beam past crosswise does not reverse the first wheel turn', () => {
+  const { h, held, wait } = crossedGrip(0.48);
+  const before = basis(held());
+  assert.ok(before[0] < 0 && before[2] > 0.98);
+  h.scroll(-100);
+  wait(80);
+  const after = basis(held());
+  assert.ok(after[2] > 0.95 && after[1] > before[1]);
+});
+
+test('a crossed grip on the pile turns from the supported pose on the first notch', () => {
+  const { h, held, wait } = crossedGrip(0.2);
+  assert.ok(h.fire.scene.touching(held().grain));
+  const before = basis(held());
+  assert.ok(before[0] < 0 && before[2] > 0.6);
+  h.scroll(-100);
+  wait(12);
+  h.send(h.window, 'pointermove', 0.28, 0.65, { buttons: 1 });
+  wait(65);
+  assert.ok(!h.fire.scene.touching(held().grain));
+  const after = basis(held());
+  assert.ok(after[2] > 0.6 && after[1] > before[1]);
+});
+
+test('a depth nudge on the pile preserves the heading and return swing of a long beam', () => {
+  for (const laps of [2, 7]) {
+    const { h, grain, held, wait, move, spin } = heldBeam();
+    const heading = () => Math.atan2(held().b[2] - held().a[2], held().b[0] - held().a[0]);
+    move(0, 0.565);
+    const start = heading();
+    spin(-80 * laps);
+    move(0, 0.29);
+    assert.ok(h.fire.scene.touching(grain));
+    const resting = heading();
+    h.scroll(5, 0, { shiftKey: true });
+    wait(35);
+    move(0, 0.565);
+    assert.ok(!h.fire.scene.touching(grain));
+    close(heading(), resting);
+    spin(80 * laps);
+    assert.ok(Math.abs(heading() - start) < 0.02);
+  }
+});
+
+test('a fine depth adjustment keeps the direction of a beam that rolled against the pile', () => {
+  const { h, grain, held, wait, move, spin } = heldBeam();
+  move(0, 0.565);
+  spin(-141, 50);
+  move(0.14, 0.24);
+  assert.ok(h.fire.scene.touching(grain));
+  const resting = basis(held());
+  h.scroll(5, 0, { shiftKey: true });
+  wait(35);
+  move(0.14, 0.65);
+  assert.ok(!h.fire.scene.touching(grain));
+  basis(held()).forEach((value, i) => close(value, resting[i]));
+});
+
+function uprightSplit() {
+  const h = hearth(), wait = (n: number) => { while (n--) h.step(); };
+  const held = () => h.fire.scene.logs.at(-1)!;
+  h.hands.select('split');
+  h.press(0, 0.565, 0, 1);
+  wait(12);
+  for (let i = 0; i < 21; i++) { h.scroll(-100); wait(3); }
+  wait(24);
+  return { h, held, wait };
+}
+
+test('a fine depth adjustment keeps the same cleft face after the pile tips a split', () => {
+  const { h, held, wait } = uprightSplit();
+  const move = (x: number, y: number) => h.send(h.window, 'pointermove', x, y, { buttons: 1 });
+  for (let i = 1; i <= 13; i++) {
+    move(0.14 * i / 13, 0.565 - 0.325 * i / 13);
+    h.step();
+  }
+  wait(24);
+  assert.ok(h.fire.scene.touching(held().grain));
+  const before = basis(held());
+  h.scroll(5, 0, { shiftKey: true });
+  move(0.152, 0.248);
+  wait(12);
+  move(0.14, 0.65);
+  wait(55);
+  assert.ok(!h.fire.scene.touching(held().grain));
+  basis(held()).forEach((value, i) => close(value, before[i]));
+});
+
+function regripSplit() {
+  const { h, held, wait } = uprightSplit();
+  h.send(h.window, 'pointerup', 0, 0.565, { buttons: 0 });
+  wait(2);
+  assert.equal(h.fire.scene.pick(0.007, 0.473)!.log.grain, held().grain);
+  h.press(0.007, 0.473, 0, 1);
+  h.step();
+  return { h, held, wait };
+}
+
+test('a first diagonal notch keeps the cleft face when a regripped split tips past vertical', () => {
+  const { h, held, wait } = regripSplit();
+  h.send(h.window, 'pointermove', 0.4, 0.22, { buttons: 1 });
+  wait(7);
+  assert.ok(h.fire.scene.touching(held().grain));
+  const before = basis(held());
+  h.scroll(-100, 25);
+  wait(12);
+  h.send(h.window, 'pointermove', 0.4, 0.65, { buttons: 1 });
+  wait(60);
+  assert.ok(!h.fire.scene.touching(held().grain));
+  const after = basis(held());
+  assert.ok(after[1] > before[1]);
+  assert.ok(after.slice(3, 6).reduce((sum, v, i) => sum + v * before[3 + i], 0) > 0.99);
+});
+
+test('a diagonal notch just clear of the pile holds the face the support left up', () => {
+  const { h, held, wait } = regripSplit();
+  h.send(h.window, 'pointermove', 0.4, 0.22, { buttons: 1 });
+  wait(12);
+  assert.ok(h.fire.scene.touching(held().grain));
+  h.send(h.window, 'pointermove', 0.4, 0.65, { buttons: 1 });
+  wait(2);
+  assert.ok(!h.fire.scene.touching(held().grain));
+  const before = basis(held());
+  h.scroll(-100, 25);
+  wait(44);
+  const after = basis(held());
+  assert.ok(after.slice(3, 6).reduce((sum, v, i) => sum + v * before[3 + i], 0) > 0.99);
+});
+
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
   const h = hearth();
   h.fire.scene = pile(7);

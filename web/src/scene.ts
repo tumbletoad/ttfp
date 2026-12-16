@@ -122,6 +122,15 @@ function wood(rng: Rng, grain: number, core: boolean, x: number, z: number, span
   };
 }
 
+// A long beam can be wider than the hearth is deep. Reflect its heading at
+// each lip without shortening the beam or stopping the wheel turn.
+export function swingYaw(heading: number, turn: number, length: number) {
+  if (length <= SPAN_Z) return heading + turn;
+  const across = Math.round(heading / Math.PI) * Math.PI;
+  const room = Math.asin(SPAN_Z / length);
+  return across + room * 2 / Math.PI * Math.asin(Math.sin((heading + turn - across) * Math.PI / (2 * room)));
+}
+
 /** Lift the point u along the grain. An explicit pitch in radians can pass through vertical. */
 export function grip(l: Log, u: number, hand: V3, turn = 0, pitch?: number): Log {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
@@ -132,14 +141,7 @@ export function grip(l: Log, u: number, hand: V3, turn = 0, pitch?: number): Log
   let span = pitch === undefined ? Math.sqrt(Math.max(0, length * length - dy * dy)) : length * Math.cos(pitch);
   // Keep the heading in the endpoints even at the pole, as in pose().
   if (Math.abs(span) < length * 1e-9) span = length * 1e-9;
-  let yaw = heading + turn;
-  // A long beam can be wider than the hearth is deep. Limit its swing
-  // in plan without shortening the beam or stopping the wheel turn.
-  if (pitch !== undefined && length > SPAN_Z) {
-    const across = Math.round(heading / Math.PI) * Math.PI;
-    const room = Math.asin(SPAN_Z / length);
-    yaw = across + room * 2 / Math.PI * Math.asin(Math.sin((yaw - across) * Math.PI / (2 * room)));
-  }
+  const yaw = pitch === undefined ? heading + turn : swingYaw(heading, turn, length);
   const end = (t: number): V3 => [hand[0] + t * span * Math.cos(yaw), hand[1] + t * dy, hand[2] + t * span * Math.sin(yaw)];
   const moved = { ...l, a: end(-u), b: end(1 - u) };
   if (span < 0) moved.roll = (l.roll ?? 0) + Math.PI;
