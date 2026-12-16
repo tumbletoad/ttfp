@@ -391,9 +391,9 @@ test('only dragging against the coals brushes ash, without a spark burst', () =>
     };
     for (let i = 1; i <= 60; i++) hold(-0.15 + i * 0.005);
     const count = marks.length;
-    for (let i = 0; i < 60; i++) hold(0.15);
+    for (let i = 0; i < 60; i++) fire.advance(DT, params, 1);
     const settled = marks.length;
-    for (let i = 0; i < 30; i++) hold(0.15);
+    for (let i = 0; i < 30; i++) fire.advance(DT, params, 1);
     assert.equal(marks.length, settled);
     assert.ok(marks.every(force => force < 0));
     return count;

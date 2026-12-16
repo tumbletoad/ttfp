@@ -252,6 +252,7 @@ export class Scene {
   readonly logs: Log[];
   /** Bursts this scene threw since the fire last took them. A copy starts with none. */
   readonly knocks: Knock[] = [];
+  /** Only the strongest slip on coals can brush ash in a step. */
   scrape?: { x: number; z: number; power: number };
 
   constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene, layout = previous) {
