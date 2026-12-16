@@ -19,7 +19,7 @@ type Trim = {
   roll: number;
   tilt?: Tilt;
   depth?: { at: number; back: number; front: number };
-  resume?: { goal: number; idleSince?: number; turnTicks: number };
+  resume?: { from: number; goal: number; idleSince?: number; turnTicks: number };
   wheel: number;
   pending?: { wheel: number; side: number; extra: number; tilt?: number; depth?: number };
 };
@@ -762,11 +762,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const grouped = pressed && trim.pending;
     if (!pressed) trim.resume = undefined;
     const resume = trim.resume;
+    // Once the wood passes the saved goal, a reversal starts from the wood.
+    const z = (log.a[2] + log.b[2]) / 2;
+    const goal = resume && (resume.goal - resume.from) * (resume.goal - z) > 0 ? resume.goal : z;
     // The axes can arrive separately. Start both from their goals before this step.
     const batch = trim.pending ?? {
       wheel: trim.wheel, side: 0, extra: 0,
       tilt: trim.tilt?.goal,
-      depth: resume && resume.idleSince === undefined ? resume.goal : trim.depth?.at,
+      depth: resume && resume.idleSince === undefined ? goal : trim.depth?.at,
     };
     // After a quiet step or a second turn, only the side wheel can reclaim
     // the old goal. Its allowance still ages from the first turn.
@@ -776,7 +779,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         Math.min(batch.wheel, resume.idleSince) : batch.wheel;
       const carry = pressed ? 1 - smooth((now - since) / STILL) : 0;
       if (axis === 'depth' && !ticks && pressed) {
-        if (!grouped && Math.abs(previous - at) < notch * carry) trim.resume ??= { goal: previous, turnTicks: 0 };
+        if (!grouped && !resume) {
+          // Fade out by three depth notches of lag, before a fully blocked
+          // side notch (four) can ride along on a small correction.
+          const lag = previous - at;
+          const room = Math.max(0, notch * carry - Math.abs(lag) / 3);
+          const goal = Math.abs(lag) <= room ? previous : at + Math.sign(lag) * room;
+          trim.resume = { from: at, goal, turnTicks: 0 };
+        }
         if (trim.resume) trim.resume.turnTicks += Math.abs(turn * scale);
       }
       if (!ticks) return grouped || origin ? previous : at;
@@ -794,7 +804,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         if (Math.abs(batch.side) >= unit) batch.extra += step;
         else if (e.shiftKey) {
           if (!batch.extra && sign * (prior - at) + Math.abs(step) > notch) {
-            trim.resume ??= { goal: prior, turnTicks: 0 };
+            trim.resume ??= { from: at, goal: prior, turnTicks: 0 };
             prior = at + sign * Math.max(0, room);
           }
           batch.extra += step;
@@ -803,7 +813,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         batch.depth = prior;
         step = batch.side + batch.extra;
         room = notch - Math.abs(batch.side);
-        const left = sign * ((trim.resume?.goal ?? prior) - prior);
+        const left = resume ? sign * (goal - prior) : 0;
         if (left > 0) prior += sign * Math.min(left, notch * intent);
       }
       const pending = Math.min(notch * carry, sign * ((prior ?? previous) - at));
