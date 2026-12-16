@@ -196,10 +196,12 @@ fn owner_of(y: f32) -> u32 { return select(u32(-y - 1.0), carried_bits(y) >> 5u,
 
 // At flame exposure the last red seams fall below one display code.
 // Lift only their low light, including the reflection on nearby stone.
-fn ember_color(temp: f32, offset: f32) -> vec3f {
+fn ember_color(temp: f32, offset: f32, direct: bool) -> vec3f {
   let kelvin = temp + offset * saturate((temp - AMBIENT) / 800.0);
   let red = smoothstep(530.0, 980.0, kelvin) * saturate(1.0 + offset / 230.0);
-  return max(soot_color(kelvin), vec3f(0.125, 0.006, 0.0003) * red);
+  // Let the coals turn orange as they heat without tinting the whole hearth.
+  let green = 0.006 + select(0.0, 0.00001 * max(kelvin - 700.0, 0.0), direct);
+  return max(soot_color(kelvin), vec3f(0.125, green, 0.0003) * red);
 }
 
 // One pixel of the surface cache, with temperature, fraction consumed and scorch on wood.
@@ -261,7 +263,7 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> S
     albedo = mix(0.76 * albedo, vec3f(0.74 * a.r / (a.r + 0.077)), ash);
     // The hot rim scales with perimeter. Sparks still sample open area in c.z.
     let rim = sqrt(c.z * BED_EMISSIVITY);
-    glow = ember_color(therm_at(at), heat) * rim * mix(1.0 + 0.45 * bare, 0.14, ash);
+    glow = ember_color(therm_at(at), heat, true) * rim * mix(1.0 + 0.45 * bare, 0.14, ash);
   } else if (c.z > 0.0) {
     glow = soot_color(max(therm_at(at) + heat, 0.0)) * c.z;
   }
@@ -295,7 +297,7 @@ fn bed_light(@builtin(global_invocation_id) id: vec3u) {
   // Sample the strip finely so a narrow bank of hot coals casts one reflection on the wood.
   for (var k = -22; k <= 22; k++) {
     let w = exp(-0.5 * f32(k * k) / 100.0) / 25.014;
-    let color = ember_color(therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)), 0.0);
+    let color = ember_color(therm_at(vec2f(x + f32(k) * ROOM_STEP / V.cell, BED_MIDDLE / V.cell)), 0.0, false);
     if (k == 0) { light.floor = color; }
     light.room += w * color;
   }
