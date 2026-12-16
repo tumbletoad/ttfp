@@ -175,10 +175,14 @@ export class Fire {
   }
 
   /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
-  private fade(grain: number, seconds: number, supports: Log[] = []): void {
+  private fade(grain: number, seconds: number, supports?: Log[]): void {
     const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
     const left = this.wood.remnant(grain);
     if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds, supports);
+  }
+
+  sweepSpent(x: number, y: number): boolean {
+    return this.renderer.sweepSpent(this.scene, x, y);
   }
 
   get shown(): ReadonlyMap<number, Log> | undefined {
