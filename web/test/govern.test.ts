@@ -101,6 +101,15 @@ test('a second spike after returning to a level that fit still lets Auto recover
   assert.ok(levels.slice(60).every((l) => l === 0));
 });
 
+test('Auto can climb back through an intermediate level after two bursts', () => {
+  const quiet = gpuOf(7.4);
+  const levels = run({
+    gpu: (l, i) => quiet(l) * ((i >= 10 && i < 15) || (i >= 21 && i < 24) ? 1.8 : 1),
+  });
+  assert.deepEqual([levels[14], levels[20], levels[23]], [2, 1, 2]);
+  assert.ok(levels.slice(60).every((l) => l === 0));
+});
+
 test('a failed climb at 144 Hz leaves room to recover with a longer draw period', () => {
   for (const [period, full, low] of [
     [undefined, 6, 4.4],
