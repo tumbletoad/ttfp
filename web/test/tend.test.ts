@@ -1238,6 +1238,26 @@ test('small side wheel increments still move a log resting on the pile', () => {
   assert.ok(moved > 0.01 && moved < 0.013);
 });
 
+test('a diagonal wheel gesture under load works when its axes arrive separately', () => {
+  const move = (order: 'both' | 'vertical first' | 'side first') => {
+    const h = hearth(), x = -0.26, y = 0.275;
+    const start = h.fire.scene.pick(x, y)!.log;
+    h.press(x, y, 0, 1);
+    for (let i = 0; i < 50; i++) {
+      if (order === 'vertical first') h.scroll(1);
+      h.scroll(order === 'both' ? 1 : 0, -2);
+      if (order === 'side first') h.scroll(1);
+      h.step();
+    }
+    const held = h.fire.scene.logs.find(l => l.grain === start.grain)!;
+    return depth(start) - depth(held);
+  };
+  const diagonal = move('both');
+  assert.ok(diagonal > 0.04 && diagonal < 0.05);
+  close(move('vertical first'), diagonal);
+  close(move('side first'), diagonal);
+});
+
 test('fast side turns do not build up behind a support', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
@@ -2036,35 +2056,36 @@ function regripSplit() {
   return { h, held, wait };
 }
 
-test('a first diagonal notch keeps the cleft face when a regripped split tips past vertical', () => {
-  const { h, held, wait } = regripSplit();
-  h.send(h.window, 'pointermove', 0.4, 0.22, { buttons: 1 });
-  wait(7);
-  assert.ok(h.fire.scene.touching(held().grain));
-  const before = basis(held());
-  h.scroll(-100, 25);
-  wait(12);
-  h.send(h.window, 'pointermove', 0.4, 0.65, { buttons: 1 });
-  wait(60);
-  assert.ok(!h.fire.scene.touching(held().grain));
-  const after = basis(held());
-  assert.ok(after[1] > before[1]);
-  assert.ok(after.slice(3, 6).reduce((sum, v, i) => sum + v * before[3 + i], 0) > 0.99);
-});
-
-test('a diagonal notch just clear of the pile holds the face the support left up', () => {
-  const { h, held, wait } = regripSplit();
-  h.send(h.window, 'pointermove', 0.4, 0.22, { buttons: 1 });
-  wait(12);
-  assert.ok(h.fire.scene.touching(held().grain));
-  h.send(h.window, 'pointermove', 0.4, 0.65, { buttons: 1 });
-  wait(2);
-  assert.ok(!h.fire.scene.touching(held().grain));
-  const before = basis(held());
-  h.scroll(-100, 25);
-  wait(44);
-  const after = basis(held());
-  assert.ok(after.slice(3, 6).reduce((sum, v, i) => sum + v * before[3 + i], 0) > 0.99);
+test('a first diagonal notch on a tipped split keeps the same face and depth in either event order', () => {
+  const orders = [
+    [[-100, 25]], [[0, 25], [-100, 0]], [[-100, 0], [0, 25]], [[0, 10], [-100, 15]],
+  ];
+  for (const clear of [false, true]) for (const reports of orders) {
+    const { h, held, wait } = regripSplit();
+    h.send(h.window, 'pointermove', 0.4, 0.22, { buttons: 1 });
+    wait(clear ? 12 : 7);
+    assert.ok(h.fire.scene.touching(held().grain));
+    if (clear) {
+      h.send(h.window, 'pointermove', 0.4, 0.65, { buttons: 1 });
+      wait(2);
+      assert.ok(!h.fire.scene.touching(held().grain));
+    }
+    const before = basis(held()), z = depth(held());
+    for (const [i, [dy, dx]] of reports.entries()) {
+      if (i) h.hands.between();
+      h.scroll(dy, dx);
+    }
+    if (!clear) {
+      wait(12);
+      h.send(h.window, 'pointermove', 0.4, 0.65, { buttons: 1 });
+    }
+    wait(clear ? 44 : 60);
+    assert.ok(!h.fire.scene.touching(held().grain));
+    const after = basis(held());
+    assert.ok(after[1] > before[1]);
+    assert.ok(after.slice(3, 6).reduce((sum, v, i) => sum + v * before[3 + i], 0) > 0.99);
+    close(depth(held()) - z, 0.012);
+  }
 });
 
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
