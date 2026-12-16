@@ -365,6 +365,7 @@ export class Scene {
   // The axis can reach into the picture while the bevel leaves less than a pixel to pick.
   woodInView(): boolean {
     return this.pile.some(p => {
+      if (this.isFresh(p.log)) return false;
       const inward = p.cx < 0 ? 1 : -1;
       return inFrame(p.log, this.halfWidth) && this.halfWidth + inward * extreme(p, inward, 0, 0, true).x >= this.pitch;
     });
@@ -550,6 +551,11 @@ export class Scene {
         next.pile.push(revealed);
         next.logs.push(log);
       }
+    }
+    // Only the live pile saw which wood was visible when the last piece left.
+    if (now.bedHalf > this.bedHalf && !this.emptied && next.emptied && !now.emptied) {
+      next.emptied = undefined;
+      next.cleared = this.cleared;
     }
     return next;
   }
