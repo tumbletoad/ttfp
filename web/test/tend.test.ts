@@ -1817,6 +1817,82 @@ test('a long beam turning in place still fits between the lips of the hearth', (
   close(shifted.b[0], b[0]);
 });
 
+test('a fine depth correction after a long log swings back from the lip keeps its return path', () => {
+  const h = hearth(), grain = h.fire.scene.pick(0.405, 0.284)!.log.grain;
+  const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+  h.press(0.405, 0.284, 0, 1);
+  h.send(h.window, 'pointermove', 0, 0.565, { buttons: 1 });
+  for (let i = 0; i < 50; i++) h.step();
+  const start = basis(held());
+  for (const sign of [-1, 1]) {
+    for (let i = 0; i < 160; i++) {
+      h.scroll(sign * 100);
+      h.step();
+      assert.ok(!h.fire.scene.touching(grain));
+    }
+    for (let i = 0; i < 40; i++) h.step();
+    if (sign < 0) {
+      const before = depth(held());
+      h.scroll(5, 0, { shiftKey: true });
+      for (let i = 0; i < 30; i++) h.step();
+      close(depth(held()) - before, 0.0006);
+    }
+  }
+  basis(held()).forEach((value, i) => close(value, start[i]));
+});
+
+test('a depth nudge on the pile preserves the heading and return swing of a long beam', () => {
+  for (const laps of [2, 7]) {
+    const h = hearth(), grain = h.fire.scene.pick(0.405, 0.284)!.log.grain;
+    const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+    const heading = () => Math.atan2(held().b[2] - held().a[2], held().b[0] - held().a[0]);
+    const move = (y: number) => {
+      h.send(h.window, 'pointermove', 0, y, { buttons: 1 });
+      for (let i = 0; i < 65; i++) h.step();
+    };
+    const spin = (sign: number) => {
+      for (let i = 0; i < laps * 80; i++) { h.scroll(sign * 100); h.step(); }
+      for (let i = 0; i < 40; i++) h.step();
+    };
+    h.press(0.405, 0.284, 0, 1);
+    move(0.565);
+    const start = heading();
+    spin(-1);
+    move(0.29);
+    assert.ok(h.fire.scene.touching(grain));
+    const resting = heading();
+    h.scroll(5, 0, { shiftKey: true });
+    for (let i = 0; i < 35; i++) h.step();
+    move(0.565);
+    assert.ok(!h.fire.scene.touching(grain));
+    close(heading(), resting);
+    spin(1);
+    assert.ok(Math.abs(heading() - start) < 0.02);
+  }
+});
+
+test('a fine depth adjustment keeps the direction of a beam that rolled against the pile', () => {
+  const h = hearth(), grain = h.fire.scene.pick(0.405, 0.284)!.log.grain;
+  const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+  const move = (x: number, y: number) => {
+    h.send(h.window, 'pointermove', x, y, { buttons: 1 });
+    for (let i = 0; i < 65; i++) h.step();
+  };
+  h.press(0.405, 0.284, 0, 1);
+  move(0, 0.565);
+  for (let i = 0; i < 141; i++) { h.scroll(-100); h.step(); }
+  for (let i = 0; i < 50; i++) h.step();
+  move(0.14, 0.24);
+  assert.ok(h.fire.scene.touching(grain));
+  const direction = basis(held()).slice(0, 3);
+  h.scroll(5, 0, { shiftKey: true });
+  for (let i = 0; i < 35; i++) h.step();
+  move(0.14, 0.65);
+  assert.ok(!h.fire.scene.touching(grain));
+  const lifted = basis(held());
+  direction.forEach((v, i) => close(v, lifted[i]));
+});
+
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
   const h = hearth();
   h.fire.scene = pile(7);
