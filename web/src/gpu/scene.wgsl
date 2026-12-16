@@ -405,11 +405,16 @@ fn gap_to_wood(p: vec3f, n: u32, limit: f32, start: u32) -> f32 {
   return min(limit, max(outside(l, f, (point - l.a) * f.basis), gap));
 }
 
-// The gap to the nearest log in a list other than `own`, up to `limit`.
+// Each axis has 32 strips for footing and 32 for exposure per group of logs.
+const STRIP_WORDS = 192u;
+
 fn nearest_wood(p: vec3f, list: u32, own: u32, limit: f32) -> f32 {
   var nearest = limit;
+  let yz = vec2u(clamp(32.0 * vec2f(p.y, 0.5 + 2.0 * p.z), vec2f(0.0), vec2f(31.0)));
   for (var j = 0u; j < log_count(); j += 32u) {
-    var bits = feet[8u * list + j / 32u];
+    let base = STRIP_WORDS * (j / 32u);
+    let row = base + (list & 32u);
+    var bits = feet[base + list] & feet[row + 64u + yz.x] & feet[row + 128u + yz.y];
     while (bits != 0u) {
       let n = j + firstTrailingBit(bits);
       if (n != own) { nearest = gap_to_wood(p, n, nearest, 0u); }
