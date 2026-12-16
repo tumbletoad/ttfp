@@ -1388,6 +1388,27 @@ test('small turns between side reports preserve the stroke without extending it'
   assert.ok(move([1, 1, 1, 1, 1]) < 0.007);
 });
 
+test('a small correction after two turns keeps nearby side strokes close and leaves a full notch behind', () => {
+  const move = (pixels: number, correct = true) => {
+    const { h, travel } = interruptedSideStroke('log', pixels);
+    h.scroll(1);
+    h.step();
+    h.step();
+    if (correct) h.scroll(0, -0.25);
+    return travel();
+  };
+  assert.ok(Math.abs(move(38) - move(37)) < 0.001);
+  assert.ok(Math.abs(move(100) - move(100, false)) < 0.001);
+});
+
+test('a fine reversal starts at the wood after it passes the saved depth', () => {
+  const { h, travel } = interruptedSideStroke('log', 85);
+  const before = travel(0);
+  h.scroll(0, 0.25);
+  const back = before - travel();
+  assert.ok(back > 0 && back < 0.001, String(back));
+});
+
 test('a fine Shift correction after a quiet step leaves the old side stroke behind', () => {
   const { h, travel } = interruptedSideStroke('log', 20);
   h.step();
