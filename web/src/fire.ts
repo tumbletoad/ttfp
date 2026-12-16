@@ -88,6 +88,7 @@ export class Fire {
   private readonly wood: Wood;
   private holding = false;
   private changed = false;
+  private handMotion = false;
   private readonly exits: number[] = [];
   beforeStep?: (remaining: number) => void;
   volume: Volume;
@@ -155,7 +156,9 @@ export class Fire {
   /** Accept the last proposal before the next fixed step. */
   tend(scene: Scene, holding = false, picked?: number): void {
     if (picked !== undefined) this.poses.picked = picked;
+    if (!holding && picked !== undefined) this.handMotion = true;
     if (scene.logs.length < this.scene.logs.length) {
+      this.handMotion = true;
       const live = new Set(scene.logs.map(l => l.grain));
       for (const log of this.scene.logs) if (!live.has(log.grain)) this.renderer.disturb(log);
     }
@@ -175,10 +178,10 @@ export class Fire {
   }
 
   /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
-  private fade(grain: number, seconds: number, supports?: Log[]): void {
+  private fade(grain: number, seconds: number, supports?: Log[], onBed = false): void {
     const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
     const left = this.wood.remnant(grain);
-    if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds, supports);
+    if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds, supports, onBed);
   }
 
   sweepSpent(x: number, y: number): boolean {
@@ -398,15 +401,20 @@ export class Fire {
     // A grip can be previewed and cancelled without ever moving the support.
     if (this.changed && this.poses.picked !== undefined && (this.holding || this.exits.includes(this.poses.picked))) {
       const lifted = this.scene.logs.find(l => l.grain === this.poses.picked);
-      if (lifted) this.renderer.disturb(lifted);
+      if (lifted) {
+        this.handMotion = true;
+        this.renderer.disturb(lifted);
+      }
     }
     let moving = this.scene.advance(DT, this.exits) || this.changed;
+    // Once the pile rests, a later collapse belongs to the fire.
+    if (!moving) this.handMotion = false;
     let next = this.wood.proceed(this.scene, moving, this.steps * DT, this.holding, this.exits);
     if (next === this.scene && !moving && !this.holding && this.steps && this.steps % 60 === 0) {
       next = this.wood.tend(this.scene, this.steps * DT, grain => {
         const load = this.scene.loads().find(l => l.log.grain === grain)!;
         const supports = this.scene.logs.filter(l => load.contacts.some(c => c.force > 0 && c.other === l.grain));
-        this.fade(grain, SPENT_FADE, supports);
+        this.fade(grain, SPENT_FADE, supports, load.contacts.some(c => c.force > 0 && c.other === undefined));
       });
     }
     moving ||= next !== this.scene;
@@ -426,6 +434,7 @@ export class Fire {
     cpu?.open('encode');
     const encoder = this.k.device.createCommandEncoder();
     if (moving && this.poses.update(this.scene)) {
+      this.renderer.disturb(this.handMotion ? 'hand' : 'fire');
       if (this.poses.bounds[0]) this.volume.move(encoder);
       this.renderer.move(encoder, this.scene, this.poses);
     }

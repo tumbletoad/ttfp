@@ -51,6 +51,7 @@ const lightFormat = (device: GPUDevice): GPUTextureFormat => device.features.has
 interface Fade {
   grain: number;
   supports: Log[];
+  perch?: Log;
   saved?: Log[];
   rect: [number, number, number, number];
   textures: GPUTexture[];
@@ -453,7 +454,7 @@ export class Renderer {
    * Fade a piece's pixels, as the surfaces hold them now, over `seconds` of the fire's time. Call before the
    * surfaces are drawn without it, outside a frame's encoder. `state` holds its sections' rows of the wood buffer.
    */
-  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number, supports?: Log[]): void {
+  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number, supports?: Log[], onBed = false): void {
     const rect = footprint(scene, log);
     if (!rect) return;
     const [x, y, w, h] = rect;
@@ -481,7 +482,8 @@ export class Renderer {
       const box = footprint(scene, l);
       return box && box[0] < x + w && x < box[0] + box[2] && box[1] < y + h && y < box[1] + box[3];
     }) : undefined;
-    this.fades.push({ grain: log.grain, supports: supports ?? [], saved, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
+    const perch = !onBed && supports?.length === 1 ? supports[0] : undefined;
+    this.fades.push({ grain: log.grain, supports: supports ?? [], perch, saved, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
   }
 
   /** Take the topmost spent piece under the press in the first half of its fade. */
@@ -505,11 +507,24 @@ export class Renderer {
     return false;
   }
 
-  /** Spent wood cannot fall when the hand lifts or sweeps away its support. Finish its fade in place. */
-  disturb(log: Log): void {
+  /** Finish a spent piece in place when the hand takes its support or the pile drops beneath it. */
+  disturb(change: Log | 'hand' | 'fire'): void {
     const steps = 0.4 / DT;
     for (const f of this.fades) {
-      if (f.steps <= steps || !f.supports.some(base => partOf(log, base))) continue;
+      if (f.steps <= steps) continue;
+      if (typeof change !== 'string') {
+        if (!f.supports.some(base => partOf(change, base))) continue;
+      } else {
+        // Wait for both ends to fall clear of ordinary settling and pivoting.
+        const base = f.perch;
+        if (!base) continue;
+        const now = this.poses.material(base)?.now;
+        if (change === 'fire') {
+          f.perch = now;
+          continue;
+        }
+        if (!now || base.a[1] - now.a[1] < 0.02 || base.b[1] - now.b[1] < 0.02) continue;
+      }
       // Preserve the current point on the curve.
       f.start = this.ticks - (this.ticks - f.start) * steps / f.steps;
       f.steps = steps;
