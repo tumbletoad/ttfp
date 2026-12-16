@@ -91,7 +91,7 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
-Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level each visit.
+Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 
@@ -114,7 +114,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. Match the seed, the four fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices. It omits gestures and changes to airflow during the run. After a lost device the page holds later visits at a lower level until one burns for a minute. A `record` then says so among its errors.
+`grid` or `scale` turns off the automatic quality steps. Match the seed, the four fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices. It omits gestures and changes to airflow during the run. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
 
 ## Grids and captures
 

@@ -19,9 +19,10 @@ export interface Level {
   rows: number;
 }
 
-export function recoveryLevel(saved: { losses?: number; level?: number }, last: number, requested?: number): number {
+/** A retry in one tab must respect the lower quality another tab already needs. */
+export function recoveryLevel(saved: { losses?: number; level?: number }, last: number, requested = 0): number {
   const floor = (saved.losses ?? 0) > 0 ? saved.level ?? 0 : 0;
-  return Math.min(last, Math.max(0, requested ?? floor));
+  return Math.min(last, Math.max(requested, floor));
 }
 
 /**
