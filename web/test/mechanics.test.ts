@@ -206,6 +206,25 @@ test('wear on a shoulder releases a rolling rider but leaves the crown stable', 
   }
 });
 
+test('a rider balanced on a split rolls off when the split shifts under it', () => {
+  let { scene } = hearth(5);
+  const split = grip(scene.fresh('hand', 'split')!, 0.5, [0, 0.22, 0.015]);
+  scene = sleep(scene.place(split)!);
+  const rider = grip(scene.fresh()!, 0.5, [0.09, 0.25, 0.03], 0, -0.08);
+  scene = sleep(scene.place(rider)!);
+  const [foot, top] = scene.logs;
+  assert.ok(scene.loads()[1].contacts.every(c => c.other === foot.grain));
+  for (let i = 1; i <= 16; i++) {
+    const x = middle(foot, 0) + 0.05 * i / 16;
+    scene = scene.hold(grip(foot, 0.5, [x, middle(foot, 1), middle(foot, 2)]), 0.5);
+    scene.advance(DT);
+  }
+  for (let i = 0; i < 12; i++) scene.advance(DT);
+  scene = sleep(scene.place(scene.logs[0])!);
+  assert.ok(middle(scene.logs[1], 2) < middle(top, 2) - 0.05);
+  assert.ok(scene.loads()[1].contacts.some(c => c.other === undefined));
+});
+
 test('a glancing drop rolls down the near side about its grain', () => {
   const { scene } = hearth();
   const base = sleep(scene.place(beam(scene, 0, 0.24))!);
