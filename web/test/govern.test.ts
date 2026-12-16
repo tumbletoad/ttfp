@@ -91,6 +91,109 @@ test('a step up that fails is not tried again under the same load', () => {
   assert.ok(levels.slice(20).every((l) => l === 3), levels.slice(0, 40).join(' '));
 });
 
+test('a second spike after returning to a level that fit still lets Auto recover', () => {
+  const levels = run({
+    gpu: (l, i) => ([10, 11, 20, 21].includes(i) ? 14 : l ? 7 : 9),
+  });
+  assert.deepEqual([levels[11], levels[19], levels[21]], [1, 0, 1]);
+  assert.equal(ups(levels).length, 2);
+  assert.ok(levels.slice(22, 28).every((l) => l === 1));
+  assert.ok(levels.slice(60).every((l) => l === 0));
+});
+
+test('Auto can climb back through an intermediate level after two bursts', () => {
+  const quiet = gpuOf(7.4);
+  const levels = run({
+    gpu: (l, i) => quiet(l) * ((i >= 10 && i < 15) || (i >= 21 && i < 24) ? 1.8 : 1),
+  });
+  assert.deepEqual([levels[14], levels[20], levels[23]], [2, 1, 2]);
+  assert.ok(levels.slice(60).every((l) => l === 0));
+});
+
+test('a failed climb at 144 Hz leaves room to recover with a longer draw period', () => {
+  for (const [period, full, low] of [
+    [undefined, 6, 4.4],
+    [1000 / 60.04, 6, 4.4],
+    [1000 / 90, 4.2, 3.1],
+    [CAPPED, 8.57, 6.8],
+  ] as const) {
+    const g = new Governor(LEVELS, 0);
+    g.reset();
+    let level = 0;
+    for (let i = 0; i < 60; i++) {
+      const cost = [10, 11, 20, 21].includes(i) ? [6, 4.6] : i >= 34 && i < 38 ? [6.8, 4.55] : [4, 2.88];
+      level = g.judge(level, cost[level], undefined, 1000 / 144);
+    }
+    assert.equal(level, 1);
+    g.reset();
+    for (let i = 0; i < 60; i++) level = g.judge(level, level ? low : full, undefined, period);
+    assert.equal(level, 0);
+  }
+});
+
+test('a spike during a retry does not hold Auto down in a smaller window', () => {
+  const g = new Governor(LEVELS, 0);
+  let level = 0;
+  for (let i = 0; i < 120; i++) {
+    if (i === 36) {
+      assert.equal(level, 1);
+      g.reset();
+    }
+    const cost = [10, 11, 20, 21].includes(i) ? [14.18, 11.25] : i >= 34 && i < 42 ? [16, 12.36] : [8.57, 6.8];
+    level = g.judge(level, cost[level] * (i < 36 ? 1 : 0.65));
+  }
+  assert.equal(level, 0);
+});
+
+test('a level that ran steadily gets one retry even if both settled windows are slow', () => {
+  for (const lasting of [false, true]) {
+    const slow = (i: number) => lasting ? i >= 10 : [10, 11, 19, 20].includes(i);
+    const levels = run({ gpu: (l, i) => l ? 7 : slow(i) ? 14 : 9 });
+    assert.equal(ups(levels).length, 2);
+    assert.equal(levels.at(-1), lasting ? 1 : 0);
+  }
+});
+
+test('relighting during a failed climb cannot restart the same climb every time', () => {
+  const g = new Governor(LEVELS, 0);
+  let level = 0;
+  let climbs = 0;
+  for (let i = 0; i < 300; i++) {
+    if (i % 10 === 0) g.reset();
+    const next = g.judge(level, level ? 4.4 : 14);
+    if (next < level) climbs++;
+    level = next;
+  }
+  assert.equal(climbs, 1);
+  assert.equal(level, 1);
+});
+
+test('Auto tries a costly level only once per frame rate across repeated switches and resizes', () => {
+  const g = new Governor(LEVELS, 0);
+  let level = 1;
+  let climbs = 0;
+  for (let i = 0; i < 600; i++) {
+    const capped = i % 120 >= 60;
+    if (i % 20 === 0) g.reset();
+    const gpu = capped ? [14, 4.4] : [6.8, 2.88];
+    const next = g.judge(level, gpu[level], undefined, capped ? undefined : 1000 / 144);
+    if (next < level) climbs++;
+    level = next;
+  }
+  assert.equal(climbs, 2);
+  assert.equal(level, 1);
+});
+
+test('one cheap window after settling does not earn another try at an expensive level', () => {
+  let full = 0;
+  const levels = run({
+    start: 1,
+    gpu: (l) => (l ? 7 : ++full === 2 ? 9 : 14),
+  });
+  assert.equal(ups(levels).length, 1);
+  assert.equal(levels.at(-1), 1);
+});
+
 test('a budget is kept to', () => {
   const gpu = gpuOf(8);
   const levels = run({ gpu, budget: 3, windows: 120 });

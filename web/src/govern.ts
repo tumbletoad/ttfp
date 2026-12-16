@@ -35,14 +35,16 @@ export function costRatios(levels: Level[]): number[] {
  * Steps the quality down when the GPU's mean time per frame has been over its target for
  * two windows of about a second, and up when the time foreseen for the level above,
  * from the time measured now and that level's cost ratio, leaves a margin. A step up
- * that fails raises that ratio to what it cost, and doubles the wait before the next
- * try. The target is a share of the draw period, or the budget asked for. Without the GPU's
- * times it holds the level, and a window without them breaks a run.
+ * that fails doubles the wait before the next try. A level that ran steadily gets
+ * one retry before a failure raises its ratio. The target is a share of the draw
+ * period or the budget asked for. A window without GPU times breaks a run.
  */
 export class Governor {
-  private readonly ratios: number[];
+  private readonly costs: { nominal: number; ratio: number; missed: number }[];
   private over = 0;
   private room = 0;
+  private windowsInBudget = 0;
+  private stableLevel = Infinity;
   private wait = WAIT;
   private sinceUp = Infinity;
   /** The GPU's time at the level the last step up left, and the level it went to. */
@@ -52,16 +54,18 @@ export class Governor {
 
   /** `best` is the highest level it may climb to: the first, or where a lost device left it. */
   constructor(levels: Level[], private readonly best: number) {
-    this.ratios = costRatios(levels);
+    this.costs = costRatios(levels).map(nominal => ({ nominal, ratio: nominal, missed: 0 }));
   }
 
   /**
    * The level for the next window, from the window just closed at `level`: the GPU's
    * mean milliseconds per frame if timed, and the budget asked for, if any.
+   * Pass the measured period when matching the display. Omit it for the 60 fps cap.
    */
   judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60): number {
     this.sinceUp++;
     if (gpu === undefined || !Number.isFinite(gpu) || gpu <= 0) {
+      this.windowsInBudget = 0;
       this.over = 0;
       this.room = 0;
       return level;
@@ -73,17 +77,28 @@ export class Governor {
     }
     const target = budget ?? SHARE * period;
     if (gpu > target) {
+      this.windowsInBudget = 0;
       this.room = 0;
-      if (++this.over < OVER || level >= this.ratios.length - 1) return level;
-      if (this.sinceUp <= FAILED && level === this.upTo && this.upFrom > 0) {
-        // The step up did not hold.
-        this.ratios[level] = Math.max(this.ratios[level], gpu / this.upFrom);
+      if (++this.over < OVER || level >= this.costs.length - 1) return level;
+      if (this.sinceUp <= FAILED && level === this.upTo) {
+        if (level >= this.stableLevel) {
+          this.stableLevel = Infinity;
+        } else if (this.upFrom > 0) {
+          // The climb crossed the target. The peak itself may have lasted only two windows.
+          const cost = this.costs[level];
+          cost.ratio = Math.max(cost.ratio, target / this.upFrom);
+          cost.missed = Math.max(cost.missed, target);
+        }
         this.wait = Math.min(2 * this.wait, LONGEST_WAIT);
       }
       return this.move(level + 1);
     }
     this.over = 0;
-    const roomAbove = level > this.best && gpu * this.ratios[level - 1] <= MARGIN * target;
+    if (++this.windowsInBudget >= WAIT && this.sinceUp > FAILED) this.stableLevel = Math.min(this.stableLevel, level);
+    // A longer draw period may already cover every target this climb missed.
+    const above = this.costs[level - 1];
+    const limit = MARGIN * target;
+    const roomAbove = level > this.best && gpu * (limit >= above.missed ? above.nominal : above.ratio) <= limit;
     if (!roomAbove) {
       this.room = 0;
       return level;
@@ -96,19 +111,20 @@ export class Governor {
   }
 
   /**
-   * Forgets the windows in progress and the last step up, after a change it did not make:
-   * the quality or frame rate chosen by hand, a new size, a fresh fire, a hidden tab.
+   * A new scene, clock or quality breaks the cost comparison. Keep the retry delay
+   * if the level just tried still fails, even when a relight interrupts the climb.
    */
   reset(): void {
+    this.windowsInBudget = 0;
+    this.stableLevel = Infinity;
     this.over = 0;
     this.room = 0;
-    this.sinceUp = Infinity;
     this.upFrom = 0;
-    this.upTo = -1;
     this.settling = 1;
   }
 
   private move(level: number): number {
+    this.windowsInBudget = 0;
     this.over = 0;
     this.room = 0;
     this.settling = 1;
