@@ -530,13 +530,13 @@ fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
   var width = 0.00086;
   var light = WATER_GLINT;
   if (kind == 2.0) {
-    source = vec2f(-0.185, 0.155);
-    bow = 0.035;
-    // The central strands shade the fire behind them. The later, finer
-    // drops catch the light against that dark edge and the wood.
-    spread = select(0.0018, 0.005, loose);
-    width = select(0.0021, 0.0011, loose);
-    span = select(0.009, 0.0047, loose);
+    source = vec2f(-0.140, 0.155);
+    bow = 0.030;
+    // Keep a continuous dark edge against the flame. Fine glints break
+    // into shorter beads as the stream stretches near the wood.
+    spread = select(0.0015, 0.0045, loose);
+    width = select(0.0031, 0.00115, loose);
+    span = select(0.0105, 0.006 - 0.0026 * smoothstep(0.65, 0.95, t), loose);
     strength = select(1.0, 0.26 + 0.74 * shine, loose);
     light = select(vec4f(0.027, 0.006, 0.0005, 1.0), vec4f(0.56, 0.10, 0.01, 1.0), loose);
   } else if (kind == 3.0) {
