@@ -1941,6 +1941,31 @@ test('a fine depth adjustment keeps the direction of a beam that rolled against 
   direction.forEach((v, i) => close(v, lifted[i]));
 });
 
+test('a fine depth adjustment keeps the same cleft face after the pile tips a split', () => {
+  const h = hearth(), wait = (n: number) => { while (n--) h.step(); };
+  const held = () => h.fire.scene.logs.at(-1)!;
+  const move = (x: number, y: number) => h.send(h.window, 'pointermove', x, y, { buttons: 1 });
+  h.hands.select('split');
+  h.press(0, 0.565, 0, 1);
+  wait(12);
+  for (let i = 0; i < 21; i++) { h.scroll(-100); wait(3); }
+  wait(24);
+  for (let i = 1; i <= 13; i++) {
+    move(0.14 * i / 13, 0.565 - 0.325 * i / 13);
+    h.step();
+  }
+  wait(24);
+  assert.ok(h.fire.scene.touching(held().grain));
+  const before = basis(held());
+  h.scroll(5, 0, { shiftKey: true });
+  move(0.152, 0.248);
+  wait(12);
+  move(0.14, 0.65);
+  wait(55);
+  assert.ok(!h.fire.scene.touching(held().grain));
+  basis(held()).forEach((value, i) => close(value, before[i]));
+});
+
 test('scrolling back on a crowded pile can meet resistance but never pulls the wood forward', () => {
   const h = hearth();
   h.fire.scene = pile(7);
