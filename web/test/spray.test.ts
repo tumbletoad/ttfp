@@ -214,6 +214,27 @@ test('a press takes a spent piece until its fade is halfway', () => {
   assert.ok(!fire.sweepSpent(x, y) && !renderer['fades'].length);
 });
 
+for (const by of ['hand', 'fire']) test(`a falling support shortens the fade only after handling (removed by ${by})`, () => {
+  const fire = hearth(), params = defaults();
+  fire.tending = { ...fire.tending, autoFeed: false };
+  const settle = () => { for (let i = 0; i < 180; i++) fire.advance(DT, params, 1); };
+  for (let i = 0; i < 2; i++) {
+    fire.tend(fire.scene.add(fire.scene.fresh()!, true)!);
+    settle();
+  }
+  const [base, rider] = fire.scene.logs.slice(-2);
+  for (const part of fire['wood'].material(rider.grain).parts) part.left = 0;
+  settle();
+  const [fade] = fire['renderer']['fades'];
+  assert.equal(fade.grain, rider.grain);
+  assert.equal(fade.steps * DT, 10);
+  if (by === 'hand') fire.tend(fire.scene.remove(3, 'hand'));
+  else for (const part of fire['wood'].material(3).parts) part.left = 0;
+  for (let i = 0; i < 12; i++) fire.advance(DT, params, 1);
+  assert.ok(fire.scene.logs.find(l => l.grain === base.grain)!.a[1] < base.a[1] - 0.04);
+  assert.equal(fade.steps * DT, by === 'hand' ? 0.4 : 10);
+});
+
 test('a nearer log hides spent wood unless both faces reach the front of the depth buffer', () => {
   const { scene, hit, wood } = fresh();
   const live = scene.fresh()!;
