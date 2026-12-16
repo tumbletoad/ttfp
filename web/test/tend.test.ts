@@ -2267,6 +2267,40 @@ test('wood carried over Remove goes there, wherever it is', () => {
   assert.ok(!h.grains().includes(grain));
 });
 
+test('tapping an end nudges toward that side of the picture even after a flip', () => {
+  for (const pitch of [0, Math.PI]) for (const u of [0.2, 0.8]) {
+    const h = hearth();
+    for (const grain of h.grains()) h.fire.scene = h.fire.scene.remove(grain);
+    const log = grip(h.fire.scene.fresh()!, 0.5, [0, 0.25, 0], 0, pitch);
+    h.fire.scene = h.fire.scene.place(log)!;
+    for (let i = 0; i < 120; i++) h.step();
+    const { a, b } = h.fire.scene.landing(log.grain)!;
+    const at = (i: number) => a[i] + u * (b[i] - a[i]);
+    const x = at(0), y = at(1) - SLANT * at(2);
+    h.press(x, y, 0, 1);
+    h.send(h.window, 'pointerup', x, y, { button: 0, buttons: 0 });
+    h.step();
+    const moved = h.fire.scene.logs[0];
+    const centre = (a[0] + b[0]) / 2;
+    assert.ok((x - centre) * ((moved.a[0] + moved.b[0]) / 2 - centre) > 0);
+  }
+});
+
+test('a split standing on the pile nudges toward the tapped side of its bark', () => {
+  for (const x of [-0.014, 0.014]) {
+    const { h, held, wait } = uprightSplit();
+    h.send(h.window, 'pointerup', 0, 0.565, { button: 0, buttons: 0 });
+    wait(120);
+    const log = held();
+    assert.equal(h.fire.scene.pick(x, 0.45)?.log.grain, log.grain);
+    h.press(x, 0.45, 0, 1);
+    h.send(h.window, 'pointerup', x, 0.45, { button: 0, buttons: 0 });
+    h.step();
+    const centre = (log.a[0] + log.b[0]) / 2;
+    assert.ok((x - centre) * ((held().a[0] + held().b[0]) / 2 - centre) > 0);
+  }
+});
+
 test('a second tap nudges settling wood without lifting it through its load', () => {
   for (const [x, y] of [[-0.08, 0.122], [0.033, 0.244]]) {
     const h = hearth();
