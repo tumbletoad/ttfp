@@ -81,7 +81,7 @@ export class Governor {
       this.room = 0;
       if (++this.over < OVER || level >= this.costs.length - 1) return level;
       if (this.sinceUp <= FAILED && level === this.upTo) {
-        if (level === this.stableLevel) {
+        if (level >= this.stableLevel) {
           this.stableLevel = Infinity;
         } else if (this.upFrom > 0) {
           // The climb crossed the target. The peak itself may have lasted only two windows.
@@ -98,8 +98,7 @@ export class Governor {
     // A longer draw period may already cover every target this climb missed.
     const above = this.costs[level - 1];
     const limit = MARGIN * target;
-    const roomAbove = level > this.best && gpu * above.nominal <= limit &&
-      (limit >= above.missed || gpu * above.ratio <= limit);
+    const roomAbove = level > this.best && gpu * (limit >= above.missed ? above.nominal : above.ratio) <= limit;
     if (!roomAbove) {
       this.room = 0;
       return level;
