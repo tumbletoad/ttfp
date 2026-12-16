@@ -596,7 +596,8 @@ export class Wood {
     let lowest = Infinity, best: Scene | undefined;
     for (let i = 0; i < trials; i++) {
       const x = wide ? side * ((2 / trials) * (i + rng.uniform(0, 1)) - 1) : rng.uniform(-side, side);
-      const held = grip(log, 0.5, [x, 0.18, rng.uniform(-0.055, 0.055)], rng.uniform(-0.4, 0.4));
+      const z = rng.uniform(-0.055, 0.055);
+      const held = grip(log, 0.5, [x, 0.18, z], rng.uniform(-0.4, 0.4));
       yield;
       const pile = scene.place(held, 'tender');
       if (!pile) continue;
@@ -604,7 +605,10 @@ export class Wood {
       // A litre close to the landing counts like another 28 mm of pile height.
       let near = 0;
       if (wide) for (const s of this.active) near += Math.max(0, 1 - Math.abs(s.x - x) / 0.28) * s.left / STOCK;
-      const height = pile.tenderHeight() + 0.12 * (1 - this.warmth(x)) + 28 * near;
+      // Leave kindling within reach when a similar landing is free.
+      const covers = log.kind !== 'twig' && scene.logs.some(l => l.kind === 'twig' &&
+        Math.abs(l.a[0] + l.b[0] - 2 * x) < held.b[0] - held.a[0] && l.a[2] + l.b[2] < 2 * z);
+      const height = pile.tenderHeight() + 0.12 * (1 - this.warmth(x)) + 28 * near + (covers ? log.ra : 0);
       if (height < lowest) { lowest = height; best = pile; }
     }
     this.nextFeed = seconds + wait;
