@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { SLANT } from '../src/camera';
 import { choose, gap, goal } from '../src/feed';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
@@ -220,6 +221,23 @@ test('after a single twig, increasing the fire size never delays the next log', 
   assert.equal(large.log.grain, medium.log.grain);
   assert.equal(medium.log.grain, small.log.grain);
   assert.ok(large.t <= medium.t && medium.t <= small.t, [small.t, medium.t, large.t].join(', '));
+});
+
+test('a delivery can catch while leaving the twig within reach', () => {
+  for (const [seed, kind] of [[23, 'split'], [100, 'log']] as const) {
+    const f = fire(seed, 390, 844);
+    let empty = f.scene;
+    for (const log of empty.logs) empty = empty.remove(log.grain, 'hand');
+    f.hand(empty);
+    f.hand(empty.add(empty.fresh('hand', 'twig')!));
+    f.run(75);
+    const delivery = f.added[0].log;
+    assert.equal(delivery.kind, kind);
+    assert.ok(f.wood.material(delivery.grain).parts.some(p => f.wood.data[4 * p.owner + 1] > 0));
+    const { a, b, grain } = f.scene.logs.find(l => l.kind === 'twig')!;
+    const hit = f.scene.pick((a[0] + b[0]) / 2, (a[1] + b[1] - SLANT * (a[2] + b[2])) / 2);
+    assert.equal(hit?.log.grain, grain);
+  }
 });
 
 test('a log catches within two minutes after six twigs crowd a narrow bed', () => {
