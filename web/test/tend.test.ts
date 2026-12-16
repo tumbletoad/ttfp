@@ -2202,9 +2202,15 @@ test('a first diagonal notch on a tipped split keeps the same face and depth in 
   }
 });
 
-test('turning a rear log during a lift still lets it return to its original depth', () => {
-  for (const steps of [1, 40]) {
-    const h = hearth(), x = -0.381, y = 0.235;
+test('a turn during a lift or descent lets the log return to the pile and come away again', () => {
+  for (const [x, y, rise, steps, from = 0] of [
+    [-0.381, 0.235, 0.06, 1],
+    [-0.381, 0.235, 0.27, 40],
+    [-0.1, 0.252, 0.045, 1],
+    [-0.381, 0.235, 0.035, 12, 0.24],
+    [-0.05, 0.267, 0.035, 8, 0.24],
+  ]) {
+    const h = hearth();
     const wait = (n: number) => { while (n--) h.step(); };
     const move = (rise: number) => {
       h.send(h.window, 'pointermove', x, y + rise, { buttons: 1 });
@@ -2212,11 +2218,14 @@ test('turning a rear log during a lift still lets it return to its original dept
     };
     const { log } = h.fire.scene.pick(x, y)!;
     const held = () => h.fire.scene.logs.find(l => l.grain === log.grain)!;
-    assert.ok(depth(log) < -0.1);
+    assert.ok(Math.abs(depth(log)) > 0.05);
     h.press(x, y, 0, 1);
     h.step();
-    const rise = steps === 1 ? 0.06 : 0.27;
-    for (let i = 1; i <= steps; i++) move(rise * i / steps);
+    if (from) {
+      for (let i = 1; i <= 20; i++) move(from * i / 20);
+      wait(24);
+    }
+    for (let i = 1; i <= steps; i++) move(from + (rise - from) * i / steps);
     assert.ok(!h.fire.scene.touching(log.grain));
     const z = depth(held());
     h.scroll(-5);
@@ -2224,6 +2233,15 @@ test('turning a rear log during a lift still lets it return to its original dept
     assert.ok(Math.abs(depth(held()) - z) < 0.001);
     for (let i = 1; i <= 24; i++) move(rise * (1 - i / 24));
     wait(45);
+    assert.ok(Math.abs(depth(held()) - depth(log)) < 0.005);
+    assert.ok(h.fire.scene.touching(log.grain));
+    move(0.27);
+    wait(45);
+    assert.ok(Math.abs(depth(held()) - 0.015) < 0.001);
+    move(0);
+    wait(45);
+    h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+    wait(60);
     assert.ok(Math.abs(depth(held()) - depth(log)) < 0.005);
     assert.ok(h.fire.scene.touching(log.grain));
   }
