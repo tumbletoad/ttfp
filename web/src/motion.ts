@@ -329,10 +329,15 @@ function impacts(scene: Scene, a: Body, pile: Body[], dt: number) {
   if (a.impacts.length && a.impacts[0].age > 0.07) a.impacts.shift();
 }
 
-function record(c: Contact, dt: number) {
+function record(scene: Scene, c: Contact, dt: number) {
   const { a, b, p, n, u, v, impact } = c;
   const fy = (p.normal * n.y + p.across * u.y + p.along * v.y) / dt;
+  const slip = Math.sqrt(speed(a, b, u) ** 2 + speed(a, b, v) ** 2);
   if (p.normal > 0) {
+    // Keep the strongest sliding contact above the stone. A rolling foot can be still.
+    if (!b && p.y - p.gap > FLOOR && slip > 0.04 && fy * slip > (scene.scrape?.power ?? 0.25)) {
+      scene.scrape = { x: p.x, z: p.z, power: fy * slip };
+    }
     a.contacts.push({ u: along(a, p), force: fy, other: b?.log.grain });
     if (b) b.contacts.push({ u: along(b, p), force: -fy, other: a.log.grain });
     const hit = a.impacts.find(h => h.point.other === p.other);
@@ -344,7 +349,7 @@ function record(c: Contact, dt: number) {
     }
   }
   p.gap += dt * speed(a, b, n);
-  p.slip += dt * Math.sqrt(speed(a, b, u) ** 2 + speed(a, b, v) ** 2);
+  p.slip += dt * slip;
   p.x += dt * 0.5 * (a.vx + (b?.vx ?? 0));
   p.y += dt * 0.5 * (a.vy + (b?.vy ?? 0));
   p.z += dt * 0.5 * (a.vz + (b?.vz ?? 0));
@@ -475,7 +480,7 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
     torque(a, b, p.roll, p.pitch, p.yaw);
   }
   for (let i = 0; i < 10; i++) for (const c of contacts) solve(c);
-  for (const c of contacts) record(c, dt);
+  for (const c of contacts) record(scene, c, dt);
   for (const a of pile) if (a.awake) {
     if (a.impacts.length) impacts(scene, a, pile, dt);
     integrate(a, travel);

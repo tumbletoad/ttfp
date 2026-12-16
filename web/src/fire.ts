@@ -288,6 +288,12 @@ export class Fire {
   /** The step's largest knocks scuff the ash before the sparks clear their slots. */
   private throwKnocks(): void {
     this.knocks.push(...this.scene.knocks.splice(0));
+    const rub = this.scene.scrape;
+    if (rub && !this.knocks.length) {
+      // Show the scrape at the surface, above the sunken contact.
+      const { x, z, power } = rub;
+      this.knocks.push({ x, y: this.scene.bedBase(x, z) - SLANT * z, sparks: -Math.min(1.8, 0.32 * power) });
+    }
     if (!this.knocks.length) return;
     const slots = new Float32Array(3 * KNOCK_SLOTS);
     this.knocks.sort((a, b) => b.sparks - a.sparks).slice(0, KNOCK_SLOTS)
