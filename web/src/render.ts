@@ -50,6 +50,8 @@ const lightFormat = (device: GPUDevice): GPUTextureFormat => device.features.has
 /** A piece leaving the scene: its pixels from the surface cache, where they were, and its wood as it left. */
 interface Fade {
   grain: number;
+  slot: number;
+  state: Float32Array;
   supports: Log[];
   perch?: Log;
   saved?: Log[];
@@ -59,6 +61,12 @@ interface Fade {
   group: GPUBindGroup;
   start: number;
   steps: number;
+}
+
+// Sweep and the thermometer follow a spent piece until the live surface takes over.
+function spentAt(f: Fade, now: number, x: number, y: number): Log[] | undefined {
+  const [left, top, w, h] = f.rect;
+  if (now <= f.start + f.steps / 2 && x >= left && x < left + w && y >= top && y < top + h) return f.saved;
 }
 
 // A support can break more than once. Follow only the pieces cut from its span of grain.
@@ -407,9 +415,10 @@ export class Renderer {
     this.cur = 0;
   }
 
-  /** What the thermometer copies from: the ember heat field and the surface cache's wood and ember texels. */
-  get probe(): { therm: GPUBuffer; b: GPUTexture; c: GPUTexture } {
-    return { therm: this.therm, b: this.surfaces[1], c: this.surfaces[2] };
+  get probe() {
+    const [a, b, c] = this.surfaces;
+    const spent = (x: number, y: number) => this.fades.filter(f => spentAt(f, this.ticks + this.alpha, x, y));
+    return { therm: this.therm, a, b, c, spent };
   }
 
   /** The textures at the canvas's resolution. */
@@ -463,7 +472,8 @@ export class Renderer {
       this.drop(this.fades.shift()!);
     }
     const d = this.device;
-    const textures = this.surfaces.map(t => tex(d, w, h, t.format, GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING));
+    const usage = GPUTextureUsage.COPY_DST | GPUTextureUsage.TEXTURE_BINDING | (supports ? GPUTextureUsage.COPY_SRC : 0);
+    const textures = this.surfaces.map(t => tex(d, w, h, t.format, usage));
     const encoder = d.createCommandEncoder();
     textures.forEach((t, i) => encoder.copyTextureToTexture({ texture: this.surfaces[i], origin: [x, y] }, { texture: t }, [w, h]));
     d.queue.submit([encoder.finish()]);
@@ -483,18 +493,18 @@ export class Renderer {
       return box && box[0] < x + w && x < box[0] + box[2] && box[1] < y + h && y < box[1] + box[3];
     }) : undefined;
     const perch = !onBed && supports?.length === 1 ? supports[0] : undefined;
-    this.fades.push({ grain: log.grain, supports: supports ?? [], perch, saved, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT });
+    this.fades.push({
+      grain: log.grain, slot, state, supports: supports ?? [], perch, saved, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT,
+    });
   }
 
   /** Take the topmost spent piece under the press in the first half of its fade. */
   sweepSpent(scene: Scene, x: number, y: number): boolean {
     for (let i = this.fades.length - 1; i >= 0; i--) {
       const f = this.fades[i];
-      if (!f.saved || this.ticks + this.alpha > f.start + f.steps / 2) continue;
-      const [left, top, w, h] = f.rect;
-      const u = (x + scene.halfWidth) / scene.pitch, v = (VIEW_HEIGHT - y) / scene.pitch;
-      if (u < left || u >= left + w || v < top || v >= top + h) continue;
-      const old = scene.pickSaved(x, y, f.saved);
+      const saved = spentAt(f, this.ticks + this.alpha, (x + scene.halfWidth) / scene.pitch, (VIEW_HEIGHT - y) / scene.pitch);
+      if (!saved) continue;
+      const old = scene.pickSaved(x, y, saved);
       if (!old || old.log.grain !== f.grain) continue;
       // Match the last drawn pile and the one-code depth tolerance in remnant().
       const live = scene.pickSaved(x, y, this.poses.logs.map(l => this.poses.shown?.get(l.grain) ?? l));

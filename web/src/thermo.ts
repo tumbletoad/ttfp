@@ -8,10 +8,11 @@ const BED_SEEN = BED_SURFACE + SLANT * 0.2;
 
 export interface Reading { label: string; kelvin?: number; note: string }
 
-// One map covers both surface texels, the gas peak and two short rows of ember heat.
+// One map covers the surface, gas peak, two short rows of ember heat and any spent wood.
 export interface Taken {
   aim: number; gen: number; size: number; gx: number; nx: number;
   cell: number; wood: Float32Array;
+  spent?: { slot: number; state: Float32Array }[];
   rows?: { from: number; count: number; j: number; fy: number };
 }
 
@@ -21,16 +22,30 @@ export function half(bits: number): number {
 }
 
 // Keep the owner bits and the blend along the grain in step with composite.wgsl.
+function owner(bits: number): number {
+  const y = half(bits);
+  return y >= 0 ? -1 : y > -1 ? (bits - 0x8400) >> 5 : Math.floor(-y - 1);
+}
+
+function log(wood: Float32Array, start: number, front: number, label = 'Log'): Reading {
+  const u = Math.min(Math.max(3 * (front / 255) - 0.5, 0), 2), i = Math.min(Math.floor(u), 1), k = start + 4 * i;
+  const a = wood[k], b = wood[k + 4];
+  if (!(a > 0 && b > 0)) return { label, note: 'edge' };
+  return { label, kelvin: a + (b - a) * (u - i), note: 'wood model' };
+}
+
 export function material(bytes: ArrayBuffer, t: Taken): Reading {
-  const bits = new Uint16Array(bytes, 0, 4), c = Array.from(bits, half);
-  if (c[1] < 0) {
-    const owner = c[1] > -1 ? (bits[1] - 0x8400) >> 5 : Math.floor(-c[1] - 1);
-    const front = new Uint8Array(bytes)[10] / 255;
-    const u = Math.min(Math.max(3 * front - 0.5, 0), 2), i = Math.min(Math.floor(u), 1), k = 4 * (1 + 3 * owner + i);
-    const a = t.wood[k], b = t.wood[k + 4];
-    if (!(a > 0 && b > 0)) return { label: 'Log', note: 'edge' };
-    return { label: 'Log', kelvin: a + (b - a) * (u - i), note: 'wood model' };
+  const bits = new Uint16Array(bytes), pixel = new Uint8Array(bytes);
+  // Last drawn first. Match remnant() at holes in the copy and within one depth code.
+  if (t.spent) for (let i = t.spent.length - 1, at = t.size - 4; i >= 0; i--) {
+    at -= 16;
+    const f = t.spent[i];
+    if (pixel[t.size - 1] > pixel[at + 3] + 1 || owner(bits[at / 2 + 5]) !== f.slot) continue;
+    return log(f.state, 0, pixel[at + 6], 'Spent log');
   }
+  const slot = owner(bits[1]);
+  if (slot >= 0) return log(t.wood, 4 * (1 + 3 * slot), pixel[10]);
+  const c = Array.from(bits.subarray(0, 4), half);
   const r = t.rows;
   if (!r || !(c[0] >= -2 && c[0] <= -1)) return { label: 'Surface', note: 'no temperature here' };
   const ax = Math.min(Math.max(t.gx + (-c[0] - 1.5) * COAL_SPREAD / t.cell - 0.5, 0), t.nx - 1.001), i = Math.floor(ax);
@@ -161,7 +176,8 @@ export class Thermometer {
       const from = x(gx - 0.5 - COAL_SPREAD / 2 / cell);
       rows = { from, count: x(gx - 0.5 + COAL_SPREAD / 2 / cell) + 2 - from, j: Math.floor(a), fy: a - Math.floor(a) };
     }
-    const size = 16 + 8 * (rows?.count ?? 0);
+    const spent = p.spent(px, py), base = 16 + 8 * (rows?.count ?? 0);
+    const size = base + (spent.length ? 16 * spent.length + 4 : 0);
     if (!this.buffer || this.buffer.size < size) {
       this.buffer?.destroy();
       this.buffer = this.device.createBuffer({ size: Math.max(size, 512), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
@@ -173,7 +189,13 @@ export class Thermometer {
     if (rows) for (let k = 0; k < 2; k++) {
       encoder.copyBufferToBuffer(p.therm, 4 * ((rows.j + k) * nx + rows.from), buffer, 16 + 4 * k * rows.count, 4 * rows.count);
     }
-    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, wood: p.wood.slice(), rows };
+    // Append each saved A/B/C pixel (4/4/8 bytes), then live A for the depth test.
+    spent.forEach(({ rect, textures }, i) => {
+      const origin = [px - rect[0], py - rect[1]];
+      textures.forEach((texture, j) => encoder.copyTextureToBuffer({ texture, origin }, { buffer, offset: base + 16 * i + 4 * j }, [1, 1]));
+    });
+    if (spent.length) encoder.copyTextureToBuffer({ texture: p.a, origin: [px, py] }, { buffer, offset: size - 4 }, [1, 1]);
+    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, wood: p.wood.slice(), rows, spent };
   }
 
   submitted(): void {
