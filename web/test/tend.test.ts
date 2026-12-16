@@ -1402,7 +1402,9 @@ test('a small correction after two turns keeps nearby side strokes close and lea
 });
 
 test('a fine reversal starts at the wood after it passes the saved depth', () => {
-  const { h, travel } = interruptedSideStroke('log', 85);
+  const { h, travel } = interruptedSideStroke('log', 100);
+  h.scroll(1);
+  h.step();
   const before = travel(0);
   h.scroll(0, 0.25);
   const back = before - travel();
