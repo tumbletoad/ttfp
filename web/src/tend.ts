@@ -14,14 +14,18 @@ type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
 type Trim = {
   origin?: Log;
+  pivot?: Point & { z: number };
+  turn: number;
+  roll: number;
   tilt?: Tilt;
-  depth?: { at: number; back: number; front: number; turn: number; roll: number };
+  depth?: { at: number; back: number; front: number };
   resumeDepth?: number;
   wheel: number;
   pending?: { wheel: number; turnTicks: number; tilt?: number; depth?: number };
 };
 
 const NOTCH = Math.PI / 40;
+const reachOf = (dx: number, dy: number) => smooth(Math.hypot(dx, dy) / 0.12);
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 const flip = (tilt: Tilt) => Math.cos(tilt.at) < 0 ? Math.PI : 0;
 
@@ -37,9 +41,7 @@ function swing(tilt?: Tilt) {
 const beamLength = ({ a, b }: Log) => Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
 
 // Compare the physical grain to the requested heading before the end-over-end flip.
-function pitch(log: Log, hand: Hand, point: Point) {
-  const start = hand.hit.log, tilt = hand.trim?.tilt;
-  const { turn } = drag(hand.hit, point, hand.fresh, !tilt && hand.trim?.origin ? undefined : hand.trim);
+function pitch(start: Log, log: Log, turn: number, tilt?: Tilt) {
   const target = tilt ? swingYaw(yaw(start), turn + swing(tilt), beamLength(start)) : yaw(start) + turn;
   const inverted = Math.cos(yaw(log) - target) < 0;
   const at = tilt?.at ?? 0;
@@ -86,19 +88,17 @@ function project([x, y, z]: Log['a']): Point {
 
 function drag({ log, point, u, offer }: HandHit, hand: Point, fresh: boolean, trim?: Trim) {
   const dx = hand.x - point[0], dy = hand.y - (point[1] - SLANT * point[2]);
-  const reach = fresh ? 1 : smooth(Math.hypot(dx, dy) / 0.12);
+  const reach = fresh ? 1 : reachOf(dx, dy);
   const heading = yaw(log);
-  let turn = trim?.depth?.turn ?? (0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * heading));
-  if (offer && !trim?.depth) turn += offer * ((heading < 0 ? -0.3 : 0.3) - heading - turn);
-  return { dx, dy, reach, turn };
+  let steer = 0.32 * (2 * u - 1) * Math.tanh(4 * dx) - 0.4 * reach * Math.sin(2 * heading);
+  if (offer) steer += offer * ((heading < 0 ? -0.3 : 0.3) - heading - steer);
+  return { dx, dy, reach, steer, turn: trim?.depth ? trim.turn : steer + (trim?.turn ?? 0) };
 }
 
-function depthTurn(hand: Hand, point: Point, log: Log, tilt: Tilt | undefined, capturePose: boolean) {
-  const start = hand.hit.log, heading = yaw(start);
+function poseTurn(start: Log, log: Log, turn: number, tilt?: Tilt) {
+  const heading = yaw(start);
   const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
   if (!tilt) return wrap(yaw(log) - heading);
-  const turn = drag(hand.hit, point, hand.fresh, hand.trim).turn;
-  if (!capturePose) return turn;
   const actual = yaw(log) - flip(tilt);
   const base = heading + swing(tilt);
   const length = beamLength(start);
@@ -120,7 +120,7 @@ export function lift(hit: HandHit, hand: Point, fresh: boolean, basis = new Floa
   const { a, b } = log;
   const axis = (i: number) => a[i] + u * (b[i] - a[i]);
   const moved = grip(log, u, [axis(0) + dx, axis(1) + dy, axis(2)], turn + swing(trim?.tilt), trim?.tilt?.at);
-  if (trim?.depth?.roll) moved.roll = (moved.roll ?? 0) + trim.depth.roll;
+  if (trim?.roll) moved.roll = (moved.roll ?? 0) + trim.roll;
   axes(basis, log);
   const local = (i: number) => (point[0] - a[0]) * basis[i] + (point[1] - a[1]) * basis[i + 1] + (point[2] - a[2]) * basis[i + 2];
   const along = local(0), side = local(3), up = local(6);
@@ -129,8 +129,10 @@ export function lift(hit: HandHit, hand: Point, fresh: boolean, basis = new Floa
   const near = Math.max(moved.a[2], moved.b[2]), far = Math.min(moved.a[2], moved.b[2]);
   const middle = (near + far) / 2;
   const { at, back, front } = trim?.depth ?? { at: 0.015, back: -0.18, front: 0.19 };
-  const home = (a[2] + b[2]) / 2;
-  const aim = trim?.tilt && !trim.depth ? home + reach * (at - home) : at;
+  const pivot = trim?.pivot;
+  const home = pivot?.z ?? (a[2] + b[2]) / 2;
+  const travel = pivot ? reachOf(hand.x - pivot.x, hand.y - pivot.y) : reach;
+  const aim = trim?.tilt && !trim.depth ? home + travel * (at - home) : at;
   const z = (trim ? 1 : reach) * Math.max(back - far, Math.min(front - near, aim - middle));
   const x = hand.x - moved.a[0] - offset(0);
   const y = hand.y + SLANT * (moved.a[2] + z + offset(2)) - moved.a[1] - offset(1);
@@ -605,7 +607,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         const point = picture(e);
         let trim = hand.trim;
         if (trim && tilt && queued) {
-          const at = current ? pitch(current, hand, point) : tilt.at;
+          const { turn } = drag(hit, point, fresh, trim);
+          const at = current ? pitch(hit.log, current, turn, tilt) : tilt.at;
           const pressed = fire().scene.touching(hit.log.grain);
           const goal = (tilt.delta * (tilt.goal - tilt.at) < 0 ? at : tilt.goal) + tilt.delta;
           const next = Math.max(at - 0.2, Math.min(at + 0.2, goal));
@@ -721,12 +724,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // Thumb wheels often report much less travel. Keep Shift as the fine adjustment.
     const depth = e.shiftKey ? (y > x ? e.deltaY : e.deltaX) : x * 8 < y ? 0 : 4 * e.deltaX;
     const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
-    const scene = fire().scene, grain = hand.hit.log.grain;
+    const scene = fire().scene, start = hand.hit.log, grain = start.grain;
     const pressed = scene.touching(grain);
     // A preview can consume the move before the first notch. Until the next
     // tick, turn from the hand's angle unless a support holds the wood back.
     const point = picture(hand.last);
-    const log = !pressed && (hand.pendingMove || hand.trim || hand.hit.offer !== undefined) ?
+    const aiming = !pressed && (hand.pendingMove || hand.trim || hand.hit.offer !== undefined);
+    const log = aiming ?
       lift(hand.hit, point, hand.fresh, hand.basis, hand.trim) :
       scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
@@ -734,7 +738,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const origin = (turn && !hand.trim?.tilt) || (depth && !hand.trim?.depth) ? hand.trim?.origin : undefined;
     const pose = origin ?? log;
     const capturePose = pressed || !hand.trim?.tilt || !!origin;
-    const trim: Trim = hand.trim ??= { wheel: 0, origin: log };
+    const trim: Trim = hand.trim ??= { wheel: 0, origin: log, turn: 0, roll: 0 };
+    const { steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
     const now = e.timeStamp / 1000;
     // A wheel may deliver a notch in many parts. Against a support keep at
     // most one notch of unfinished travel. Reverse from the physical pose.
@@ -766,9 +771,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, trim.wheel) ? batch : undefined;
     if (turn || (pressed && trim.tilt)) {
-      const angle = pitch(pose, hand, point);
+      const angle = pitch(start, pose, origin && !trim.tilt ? steer : heading, trim.tilt);
       const tilt = trim.tilt ??= {
-        start: angle, at: angle, goal: angle, sense: Math.cos(yaw(hand.hit.log)) < 0 ? -1 : 1, delta: 0, room: 0,
+        start: angle, at: angle, goal: angle, sense: Math.cos(yaw(start)) < 0 ? -1 : 1, delta: 0, room: 0,
       };
       if (turn) tilt.room = clearance(hand.last);
       const ticks = -turn * tilt.sense;
@@ -777,16 +782,23 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         tilt.goal = wheel('tilt', angle, NOTCH, ticks, tilt.goal);
       } else tilt.delta += ticks * scale * NOTCH;
     }
+    // A picked piece can leave its support between wheel reports. Steer
+    // from that face until depth locks. New wood follows the offered pose.
+    const lock = depth || ((pressed || origin) && trim.depth);
+    if (lock || (!aiming && !hand.fresh)) {
+      if (capturePose) {
+        trim.turn = poseTurn(start, pose, heading, trim.tilt) - (lock ? 0 : steer);
+        trim.roll = (pose.roll ?? 0) - (start.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0);
+      } else trim.turn = heading;
+      trim.pivot = lock ? undefined : { ...point, z: (pose.a[2] + pose.b[2]) / 2 };
+    }
     // A trapped piece can already be past the lip. Permit a return without forcing a jump.
-    if (depth || ((pressed || origin) && trim.depth)) {
+    if (lock) {
       const from = trim.depth ? log : pose;
       trim.depth = {
         at: wheel('depth', (from.a[2] + from.b[2]) / 2, 0.012, depth, trim.depth?.at),
         back: Math.min(-0.18, from.a[2], from.b[2]),
         front: Math.max(0.19, from.a[2], from.b[2]),
-        turn: depthTurn(hand, point, pose, trim.tilt, capturePose),
-        // A support can roll the wood independently of the turn. Keep that face when it lifts.
-        roll: capturePose ? (pose.roll ?? 0) - (hand.hit.log.roll ?? 0) - (trim.tilt ? flip(trim.tilt) : 0) : trim.depth?.roll ?? 0,
       };
     }
     latest = hand.last;
