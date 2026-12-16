@@ -5,7 +5,7 @@ import { Rng, seedOf } from '../src/rng';
 import { DT } from '../src/grid';
 import { SLANT } from '../src/camera';
 import { grip, inFrame, leaves, type Log, Scene, timber, type WoodKind } from '../src/scene';
-import { BENT, extreme, sectionArea, shape } from '../src/solid';
+import { BENT, extreme, sectionArea, shape, touch } from '../src/solid';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
   const rng = new Rng(seedOf(seed));
@@ -265,6 +265,21 @@ test('cancelling over a crowded edge keeps each revealed piece and its dimension
       assert.ok(Math.abs(length(restored) - length(piece)) < 1e-10);
       assert.deepEqual(restored.girth, piece.girth);
     }
+  }
+});
+
+test('cancelling a lift keeps revealed wood clear of the support put back under it', () => {
+  const before = hearth(9, 667, 364, 0.55);
+  const log = before.logs.find(l => l.grain === -4)!;
+  const held = before.hold(log, 0.5).hold(grip(log, 0.5, [0, 0.5, 0]), 0.5);
+  for (let i = 0; i < 30; i++) held.advance(DT);
+  const wider = held.fit(567, 309);
+  const back = before.resume(wider, log.grain);
+  assert.ok(back.logs.length > before.logs.length);
+  const key = new Uint32Array(back.pack().buffer)[8];
+  const pile = back.logs.map(l => shape(l, key));
+  for (const p of pile) for (const q of pile) {
+    if (p !== q) assert.ok(!touch(p, q, -0.002), `overlap between ${p.log.grain} and ${q.log.grain}`);
   }
 });
 
