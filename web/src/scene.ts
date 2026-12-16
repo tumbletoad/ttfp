@@ -253,22 +253,22 @@ export class Scene {
   /** Bursts this scene threw since the fire last took them. A copy starts with none. */
   readonly knocks: Knock[] = [];
 
-  constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene) {
+  constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene, layout = previous) {
     const rng = new Rng(key);
     this.width = width;
     this.height = height;
     this.spread = spread;
     this.pitch = VIEW_HEIGHT / Math.max(height, 1);
     // Narrow views crop the same hearth. Only newly exposed slots add wood.
-    const old = previous?.bedHalf ?? 0;
+    const old = layout?.bedHalf ?? 0;
     this.bedHalf = Math.max(old, bedHalf(width * this.pitch, spread));
     this.bedSlope = Math.min(BED_SLOPE, 0.5 * this.bedHalf);
     // lumps, pieces, blocks, bricks
     this.keys = [rng.next(), rng.next(), rng.next(), rng.next()];
     const r = Math.ceil((this.halfWidth + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
-    if (previous && r <= previous.bedRadius) {
-      this.bed = previous.bed;
-      this.bedRadius = previous.bedRadius;
+    if (layout && r <= layout.bedRadius) {
+      this.bed = layout.bed;
+      this.bedRadius = layout.bedRadius;
     } else {
       this.bed = new Float32Array(6 * (2 * r + 1));
       this.bedRadius = r;
@@ -519,13 +519,26 @@ export class Scene {
 
   /** Cancel a grip. Keep pieces that were already in flight moving unless the hand caught them. */
   resume(now: Scene, held: number): Scene {
-    let next = this.fit(this.width, this.height);
+    // Quality may have widened the bed and cropped it again during the grip.
+    let next = new Scene(this.key, now.width, now.height, now.spread, this, now);
     const flights = new Map<number, Body>();
     for (const p of this.pile) {
       const grain = p.log.grain;
       const current = now.pile.find(q => q.log.grain === grain);
       if (!current) next = next.remove(grain, 'hand');
       else if (p.awake && grain !== held) flights.set(grain, current);
+    }
+    // Dropping the same slots on different supports can pick different wood.
+    if (now.bedHalf > this.bedHalf) for (const p of now.pile) {
+      const { log } = p;
+      if (log.grain === held || this.logs.some(l => l.grain === log.grain)) continue;
+      if (next.pile.some(q => touch(p, q, -BALANCE))) wake(next.insert(log));
+      else {
+        const revealed = next.make(shape(log, this.keys[2][0]));
+        wake(revealed);
+        next.pile.push(revealed);
+        next.logs.push(log);
+      }
     }
     for (const [grain, p] of flights) {
       if (p.contacts.some(c => c.other !== undefined && !flights.has(c.other))) return next;
