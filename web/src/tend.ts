@@ -16,8 +16,9 @@ type Trim = {
   origin?: Log;
   tilt?: Tilt;
   depth?: { at: number; back: number; front: number; turn: number; roll: number };
+  resumeDepth?: number;
   wheel: number;
-  pending?: { wheel: number; tilt?: number; depth?: number };
+  pending?: { wheel: number; turnTicks: number; tilt?: number; depth?: number };
 };
 
 const NOTCH = Math.PI / 40;
@@ -580,7 +581,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!between) {
       hand.pendingMove = false;
       hand.preview = undefined;
-      if (hand.trim) hand.trim.origin = undefined;
+      if (hand.trim) {
+        hand.trim.origin = undefined;
+        if (!hand.trim.pending) hand.trim.resumeDepth = undefined;
+      }
     }
     const current = e && source.logs.find(l => l.grain === hit.log.grain);
     if (e && !fresh && !current) return cancel();
@@ -736,9 +740,18 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // most one notch of unfinished travel. Reverse from the physical pose.
     const grouped = pressed && trim.pending;
     // The axes can arrive separately. Keep each previous goal until that axis reports or the step ends.
-    const batch = trim.pending ?? { wheel: trim.wheel, tilt: trim.tilt?.goal, depth: trim.depth?.at };
+    const batch = trim.pending ?? {
+      wheel: trim.wheel, turnTicks: 0, tilt: trim.tilt?.goal, depth: trim.resumeDepth ?? trim.depth?.at,
+    };
+    batch.turnTicks += Math.abs(turn * scale);
     const carry = pressed ? 1 - smooth((now - batch.wheel) / STILL) : 0;
     const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number, previous = at) => {
+      // A slight turn may fall between two side reports. Only the next side
+      // report can resume that travel. Lifting or letting go must not play it back.
+      if (axis === 'depth') {
+        if (ticks || batch.turnTicks >= 1 / 8) trim.resumeDepth = undefined;
+        else if (!grouped) trim.resumeDepth = Math.abs(previous - at) < notch * carry ? previous : undefined;
+      }
       if (!ticks) return grouped || origin ? previous : at;
       const prior = batch[axis];
       batch[axis] = undefined;
