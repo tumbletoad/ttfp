@@ -78,7 +78,9 @@ Open **Settings** with H, the sliders button or a double-click in open air. In *
 
 Choose **Display → Fire brightness → Dim** for a dark room or **Bright** to see more detail in the shadows. **Normal** restores the original light. The browser remembers your choice. It changes the exposure of the picture without changing the controls, the heat or the pace of the fire.
 
-Press **P** or choose **Pause for a photo** in Settings → Fire. The fire stops moving and burning wood. The timer for adding wood keeps counting. **Save photo** downloads the picture as `hearth.png` at the current rendering resolution, without the controls, meter or thermometer. Choose **Resume**, press **P** again or press Escape to continue from that moment. The photo also holds its fire, the wood, the coals and the seed, in a part of the PNG that image viewers skip. Drop it on the page, choose **Light the fire in a photo** in Settings → Fire or **Open photo** while paused, and the same pile burns on. If the picture holds no fire or a damaged one, a message says so and your own fire stays. Programs that shrink or convert pictures remove that part. A photo keeps working in later versions of the page until the way a fire is saved changes. A pause ends a running `ttfp.record` with a `pause` event.
+Press **P** or choose **Pause for a photo** in Settings → Fire. The fire stops moving and burning wood. The timer for adding wood keeps counting. Tap **Next frame** or press **.** to advance by one sixtieth of a second. Hold either for slow motion. Let go to prepare a new photo of the moment you stopped on. You can only go forward.
+
+**Save photo** downloads the picture as `hearth.png` at the current rendering resolution, without the controls, meter or thermometer. Choose **Resume**, press **P** again or press Escape to continue from that moment. The photo also holds its fire, the wood, the coals and the seed, in a part of the PNG that image viewers skip. Drop it on the page, choose **Light the fire in a photo** in Settings → Fire or **Open photo** while paused, and the same pile burns on. If the picture holds no fire or a damaged one, a message says so and your own fire stays. Programs that shrink or convert pictures remove that part. A photo keeps working in later versions of the page until the way a fire is saved changes. A pause ends a running `ttfp.record` with a `pause` event.
 
 Press **V** or choose **Save a clip** in Settings → Fire for ten seconds of your fire as a video. The fire burns on meanwhile. The end melts into the moment before the start, so a player that repeats the clip shows no jump. Film a steady fire. If yours is still growing or dying down, each round starts back where the clip began. It holds the bare fire without the controls or sound, at thirty frames a second and up to 1920 by 1080 pixels. The file is `hearth.mp4`, about 10 MB. The button is missing in a browser that cannot encode H.264. Pausing, hiding the page or changing the shape of the window stops the clip.
 
@@ -105,6 +107,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | P | Pause for a photo or resume |
+| . | While paused, advance one frame or hold for slow motion |
 | V | Save a clip |
 | M | Toggle the meter |
 | S | Fill the screen or return to the window |
