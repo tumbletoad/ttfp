@@ -27,7 +27,9 @@ function bytes(c: [number, number, number, number], front = 0, rise = 0, rows: n
   new Float32Array(b, 12).set([rise, ...rows]);
   return b;
 }
-const taken = (extra: Partial<Taken> = {}): Taken => ({ aim: 0, gen: 0, size: 16, gx: nx / 2, nx, cell, wood: ledger(), ...extra });
+const taken = (extra: Partial<Taken> = {}): Taken => ({
+  aim: 0, gen: 0, size: 16, gx: nx / 2, nx, cell, wood: ledger(), conditions: Array(10).fill('burning'), ...extra,
+});
 
 test('a log reads its own sections, mixed along the grain as the composite mixes them', () => {
   assert.equal(material(bytes([0, plain(0), 0, 0], 0), taken()).kelvin, 900);
@@ -39,6 +41,20 @@ test('a log reads its own sections, mixed along the grain as the composite mixes
   const carried = 0x8400 + (2 << 5) + 7;
   assert.ok(half(carried) > -1 && half(carried) < 0);
   assert.equal(material(bytes([0.3, carried, 0, 0], 0), taken()).kelvin, 500);
+});
+
+test('fuel and condition follow the pointed third of the visible log', () => {
+  const t = taken();
+  t.conditions.splice(7, 3, 'wet', 'burning', 'drying');
+  t.wood[4 * 7 + 3] = 0.25;
+  t.wood[4 * 8 + 3] = 0.998;
+  const aim = (at: number) => material(bytes([0, plain(2), 0, 0], at), t).fuel;
+  assert.equal(aim(84), '75% fuel left · wet');
+  assert.equal(aim(85), '<1% fuel left · burning');
+  assert.equal(aim(169), '<1% fuel left · burning');
+  assert.equal(aim(170), '100% fuel left · drying');
+  t.wood[4 * 7 + 3] = 1;
+  assert.equal(aim(0), '0% fuel left · wet');
 });
 
 test('the probe reads the foremost saved log through holes until live wood takes over', () => {
@@ -56,7 +72,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
     const surfaces: Uint8Array[] = pixel(plain(0), 0, depth);
     const renderer = Object.assign(Object.create(Renderer.prototype), { surfaces, fades, ticks: 300, alpha });
     const grid = { nx, ny, h: cell, at: { heat: 0 } };
-    const fire = { probe: () => ({ ...renderer.probe, wood: ledger(), grid }) } as unknown as Fire;
+    const fire = { probe: () => ({ ...renderer.probe, wood: ledger(), conditions: taken().conditions, grid }) } as unknown as Fire;
     const buffer = new Uint8Array(512);
     const meter: Thermometer = Object.assign(Object.create(Thermometer.prototype), {
       on: true, u: 0.5, v: 0.8, due: 0, buffer: { size: buffer.length },
@@ -69,7 +85,8 @@ test('the probe reads the foremost saved log through holes until live wood takes
       },
     } as unknown as GPUCommandEncoder, fire);
     const t = meter['taken']!;
-    const { label, kelvin } = material(buffer.buffer.slice(0, t.size), t);
+    const { label, kelvin, fuel } = material(buffer.buffer.slice(0, t.size), t);
+    assert.equal(!!fuel, label === 'Log', 'a fading piece never borrows the new owner’s fuel');
     return [label, kelvin];
   };
   assert.deepEqual(read(121), ['Spent log', 1300]);
@@ -116,17 +133,17 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 }, GPUMapMode: { READ: 1 } });
   let now = 0, requests = 0, destroyed = 0, finish!: () => void;
   Object.defineProperty(performance, 'now', { value: () => now, configurable: true });
-  let rise = 900;
+  let rise = 900, surface = plain(0);
   const device = {
     createBuffer: ({ size }: { size: number }) => ({
       size,
       mapAsync: () => new Promise<void>(resolve => { requests++; finish = resolve; }),
-      getMappedRange: () => bytes([0, plain(0), 0, 0], 0, rise),
+      getMappedRange: () => bytes([0, surface, 0, 0], 0, rise),
       unmap() {},
       destroy: () => destroyed++,
     }),
   } as unknown as GPUDevice;
-  const cells = Array.from({ length: 4 }, () => ({ textContent: '' }));
+  const cells = Array.from({ length: 5 }, () => ({ textContent: '' }));
   const root = {
     querySelectorAll: () => cells,
     querySelector: () => ({ addEventListener() {}, setAttribute() {} }),
@@ -136,7 +153,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   const live = { textContent: '' } as HTMLElement;
   const thermometer = new Thermometer(device, root, live);
   const fire = {
-    probe: () => ({ c: { width: 1920, height: 1200 }, spent: () => [], wood: ledger(), grid: { nx, ny, h: cell, at: { heat: 0 } } }),
+    probe: () => ({ c: { width: 1920, height: 1200 }, spent: () => [], wood: ledger(), conditions: taken().conditions, grid: { nx, ny, h: cell, at: { heat: 0 } } }),
   } as unknown as Fire;
   const encoder = { copyTextureToBuffer() {}, copyBufferToBuffer() {} } as unknown as GPUCommandEncoder;
   const frame = (ms: number) => {
@@ -159,6 +176,8 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   frame(420);
   await complete();
   assert.match(live.textContent!, /Pinned\. Log ≈ 630 °C, Peak gas ≈ 930 °C/);
+  assert.equal(cells[4].textContent, '100% fuel left · burning');
+  assert.match(live.textContent!, /100% fuel left · burning/);
   frame(635);
   assert.equal(requests, 2, 'at most four reads per second');
   rise = 100;
@@ -169,6 +188,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   assert.notEqual(cooling, format(gas(100), 'C'));
   thermometer.nudge(0.01, 0);
   assert.equal(cells[1].textContent, '—', 'moving a pin clears its previous log');
+  assert.equal(cells[4].textContent, '');
   frame(950);
   await complete();
   assert.equal(cells[3].textContent, format(gas(100), 'C'));
@@ -200,9 +220,11 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   assert.equal(cells[3].textContent, format(gas(240), 'C'));
   thermometer.settle();
   assert.equal(cells[3].textContent, '—', 'key release commits the final aim');
+  surface = 0;
   frame(2250);
   await complete();
-  assert.match(live.textContent!, /Peak gas ≈ 270 °C/);
+  assert.match(live.textContent!, /Surface no temperature here, Peak gas ≈ 270 °C/);
+  assert.equal(cells[4].textContent, '', 'the fuel line stays clear in open air');
   frame(2510);
   thermometer.reset();
   await complete();
