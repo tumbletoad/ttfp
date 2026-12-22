@@ -46,7 +46,7 @@ const SPLIT = 2;
 const BROKEN_A = 4;
 const BROKEN_B = 8;
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 
 export type Opening = 'stack' | 'embers' | 'cabin' | 'unlit';
 export type WoodKind = 'log' | 'split' | 'twig' | 'cone';
