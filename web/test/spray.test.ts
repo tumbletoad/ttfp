@@ -168,6 +168,33 @@ function hearth(seed = 17, w = 1440, h = 900, start?: Opening | SavedFire) {
   return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), start);
 }
 
+test('a cross draft moves both layers of air without changing the wood or the gusts', () => {
+  const fire = hearth(17, 960, 600);
+  const base = defaults();
+  const wind = (breeze: number) => {
+    const trial = hearth(17, 960, 600);
+    trial.advance(DT, { ...base, breeze }, 1);
+    const s = trial.volume.grid.step;
+    return { low: s[STEP.wind0], high: s[STEP.wind1], gust: s[STEP.gustAmp], wood: trial.save().wood };
+  };
+  const left = wind(0), off = wind(base.breeze), right = wind(1);
+  const softLeft = wind(0.25), softRight = wind(0.75);
+  assert.ok(left.low < 0 && left.high < left.low && right.low > 0 && right.high > right.low);
+  assert.ok(Math.abs((left.low + right.low) / 2 - off.low) < 1e-6);
+  assert.ok(Math.abs((left.high + right.high) / 2 - off.high) < 1e-6);
+  for (const layer of ['low', 'high'] as const) {
+    assert.ok(Math.abs((left[layer] + off[layer]) / 2 - softLeft[layer]) < 1e-6);
+    assert.ok(Math.abs((right[layer] + off[layer]) / 2 - softRight[layer]) < 1e-6);
+  }
+  for (const draft of [left, softLeft, softRight, right]) {
+    assert.equal(draft.gust, off.gust);
+    assert.deepEqual(draft.wood, off.wood);
+  }
+  fire.advance(DT, { ...base, breeze: 1 }, 1);
+  fire.advance(DT, { ...base, breeze: 0 }, 1);
+  assert.ok(fire.volume.grid.step[STEP.wind0] < 0);
+});
+
 test('returning to an earlier pile keeps the full flame reach instead of starting the opening again', () => {
   const fire = hearth(), params = defaults();
   for (let i = 0; i < 30; i++) fire.advance(DT, params, 1);

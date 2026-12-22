@@ -153,7 +153,7 @@ Save a photo or a favorite before lighting to try the same arrangement again. An
 
 For a square stack, choose **Manual → Start a log cabin fire**. Each pair of splits rests across the two below, leaving the middle open for the rising flames. The stack stays in the center if you widen the window. Remove a support to see the pieces above tip and settle.
 
-A recording identifies the opening as `stack`, `embers`, `cabin` or `unlit` in `fire.opening` and in each `relight` event. The event also gives the five fire parameters in `params`, including any choices kept from the previous fire. Lighting an `unlit` pile records `kindle` and the pile then burns on as `embers`.
+A recording identifies the opening as `stack`, `embers`, `cabin` or `unlit` in `fire.opening` and in each `relight` event. The event also gives the fire parameters in `params`, including any choices kept from the previous fire. Lighting an `unlit` pile records `kindle` and the pile then burns on as `embers`.
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
@@ -163,9 +163,10 @@ Open **Flames and sparks** to change the rest of the fire as it burns.
 
 - **Heated area** sets how far the bed heats the wood. Choose Center and light a fresh fire to start with a smaller pile. Narrowing the heat on a live fire leaves the logs in place. Hot wood can keep burning beyond the new edges.
 - **Chimney opening** changes how the air draws the flames up. A narrow opening pulls them in toward the middle. A wide one lets them rise more freely across the hearth.
+- **Cross draft** carries the flames and sparks to the left or right, as if you had opened a door beside the fire. Try Soft for a gentle lean or Strong for a steady pull. The logs stay put. Choose Off to leave the usual gusts alone.
 - **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
 
-A fresh fire keeps your flame setting and uses your chosen heated area, or the usual width if you have no preference. A restored fire uses its own settings until you change them or light a fresh fire. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears all five choices and restores the usual width and this fire's own draw.
+A fresh fire keeps your flame setting and uses your chosen heated area, or the usual width if you have no preference. A restored fire uses its own settings until you change them or light a fresh fire. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears these choices and restores the usual width and this fire's own draw.
 
 An address with a seed starts from that seed and the usual spread of 0.9, ignoring remembered fire controls. An explicit setting in the address always wins at startup. The address itself never changes your saved choices.
 
@@ -183,6 +184,7 @@ URL parameters, all optional:
 |---|---|
 | `seed=N` | starts with the same logs and drawn settings at the same window size |
 | `burn`, `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1. Normal flames are a `burn` of 0.6 |
+| `breeze` | 0 and 1 draw strongly left and right, 0.25 and 0.75 gently, 0.5 is off by default |
 | `grid=ROWS` | rows of the light projection, rounded to a multiple of 64 with a minimum of 128. The page reduces this to fit device limits |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
 | `fps=30`, `fps=60`, `fps=uncapped` | choose 30 fps, 60 fps or Match display for this visit only |
@@ -193,7 +195,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. Match the seed, the five fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices and fire parameters in Settings. It omits gestures. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
+`grid` or `scale` turns off the automatic quality steps. Match the seed, the fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices and fire parameters in Settings. It omits gestures. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
 
 ## Grids and captures
 
