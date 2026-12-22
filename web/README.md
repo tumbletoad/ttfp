@@ -147,7 +147,11 @@ URL parameters, all optional:
 
 `slices` counts layers through the depth. The solver advances once per 1/60 second, so the record's `fire.substeps` is 1. `ttfp.size.gas` also gives the dimensions of `volume`. Changing grids carries the gas, flow and wood heat to the new cells at the same physical positions.
 
-For a frame after 12 seconds of fire, open the file with `?seed=17&still=1`, wait for `window.ttfp?.ready`, then call `await ttfp.run(12)` and `await ttfp.capture()`. The capture returns the canvas width, height, RGBA bytes and the tending settings for that frame. Pass a fraction from 0 to 1 to `capture` to see the blend from the preceding step to the latest one. `readFront()`, `lightRows()` and `flameTop()` measure the projection.
+For a frame after 12 seconds of fire, open the file with `?seed=17&still=1`, wait for `window.ttfp?.ready`, then call `await ttfp.run(12)` and `await ttfp.capture()`. The capture returns the canvas width, height, RGBA bytes and the tending settings for that frame. Pass a fraction from 0 to 1 to `capture` to see the blend from the preceding step to the latest one.
+
+`readFront()` returns the full projection. `lightRows(start, end)` reads visible light from row `start` up to, but excluding, row `end`. Give it at least one row, all within the grid.
+
+Use `?still=1` and keep the view and grid fixed for `flameTop(seconds, every)`. It advances the fire for the requested time and samples every 0.1 s by default. It rounds each reading to the nearest solver step, samples at most once per step and takes the last reading at the end.
 
 ## Host
 

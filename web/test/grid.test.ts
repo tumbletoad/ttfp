@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { gridFor, gridWithin } from '../src/fire';
-import { Grid } from '../src/grid';
+import { Grid, sampleSteps } from '../src/grid';
 
 const MIB = 1024 * 1024;
+
+test('one second of flame readings covers exactly sixty steps', () => {
+  assert.deepEqual([...sampleSteps(1, 0.1)], Array(10).fill(6));
+  assert.deepEqual([...sampleSteps(1, 0.125)], [8, 7, 8, 7, 8, 7, 8, 7]);
+});
 
 test('a wide window on a device that binds 20 MiB gets a grid that fits it', () => {
   const asked = gridFor(1440, 300, 384);

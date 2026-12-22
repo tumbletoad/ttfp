@@ -11,6 +11,23 @@ export const SPARKS = 256;
 export const DROPS = 128;
 export const PARTICLE_FLOATS = 16 + SPARKS * 48 + DROPS * 8;
 
+/** Round the time of each flame reading, so fractional steps don't accumulate. */
+export function* sampleSteps(seconds: number, every: number): Generator<number> {
+  const end = Math.round(seconds / DT);
+  if (!(seconds > 0 && Number.isSafeInteger(end) && every > 0 && Number.isFinite(every))) {
+    throw new RangeError('Expected positive sample times');
+  }
+  const stride = Math.max(1, every / DT);
+  let step = 0;
+  let reading = 1;
+  do {
+    const next = Math.min(end, Math.round(reading * stride));
+    yield next - step;
+    reading++;
+    step = next;
+  } while (step < end);
+}
+
 /** The Step uniform in grid.wgsl. */
 const STEP_FLOATS = 52;
 export const STEP = {
@@ -68,6 +85,20 @@ export class Grid {
   updateBank(device: GPUDevice, bed: EmberBed): void {
     bed.project(this.bank, this.h);
     device.queue.writeBuffer(this.buffer, 4 * this.at.bank, this.bank);
+  }
+
+  /** Read just the projection fields a measurement needs. Offsets and lengths are in floats. */
+  async read(device: GPUDevice, start = 0, count = this.bytes / 4 - start): Promise<Float32Array> {
+    const buf = device.createBuffer({ size: 4 * count, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(this.buffer, 4 * start, buf, 0, 4 * count);
+      device.queue.submit([encoder.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      return new Float32Array(buf.getMappedRange().slice(0));
+    } finally {
+      buf.destroy();
+    }
   }
 
   destroy(): void {
