@@ -1048,12 +1048,25 @@ async function start(): Promise<void> {
      * the quarter of the columns in sight where it stands tallest on average.
      */
     async flameTop(seconds: number, every = 0.1): Promise<{ mean: number; half: number; tenth: number }> {
+      const end = Math.round(seconds / DT);
+      if (!(seconds > 0 && Number.isSafeInteger(end) && every > 0 && Number.isFinite(every))) {
+        throw new RangeError('Expected positive sample times');
+      }
+      const grid = fire.volume.grid;
+      const { nx, ny, h: cell } = grid;
+      const half = fire.scene.halfWidth / cell;
+      if (half < 1) throw new RangeError('No full column of the flame is in view');
       const rows: number[][] = [];
-      for (let s = 0; s < seconds; s += every) {
-        await hooks.run(every);
-        const grid = fire.volume.grid;
-        const { nx, ny, h: cell } = grid;
-        const half = fire.scene.halfWidth / cell;
+      // Round the time of each reading to a solver step so fractional steps don't accumulate.
+      const stride = Math.max(1, every / DT);
+      let step = 0;
+      do {
+        const next = Math.min(end, Math.round((rows.length + 1) * stride));
+        await hooks.run((next - step) * DT);
+        step = next;
+        if (grid !== fire.volume.grid || half !== fire.scene.halfWidth / cell) {
+          throw new Error('The view changed while measuring the flame');
+        }
         const light = await grid.read(device, grid.at.light, nx * ny);
         const tops: number[] = [];
         for (let i = Math.ceil(0.5 * nx - half); i < Math.floor(0.5 * nx + half); i++) {
@@ -1067,7 +1080,7 @@ async function start(): Promise<void> {
           tops.push(top);
         }
         rows.push(tops);
-      }
+      } while (step < end);
       const sums = rows[0].map((_, i) => rows.reduce((a, r) => a + r[i], 0));
       const axes = sums.map((_, i) => i).sort((a, b) => sums[b] - sums[a]).slice(0, Math.ceil(sums.length / 4));
       const tops = rows.flatMap((r) => axes.map((i) => r[i])).sort((a, b) => a - b);
@@ -1077,6 +1090,9 @@ async function start(): Promise<void> {
     /** The flames' light, as the dump measures it, in rows `j0` to `j1` of the columns in sight. */
     async lightRows(j0: number, j1: number): Promise<{ light: Float32Array; cols: number; rows: number; cell: number; bedSurface: number }> {
       const g = fire.volume.grid;
+      if (!Number.isInteger(j0) || !Number.isInteger(j1) || j0 < 0 || j1 > g.ny || j1 <= j0) {
+        throw new RangeError('Expected rows within the grid');
+      }
       const half = Math.floor(fire.scene.halfWidth / g.h);
       const f = await g.read(device, g.at.light + j0 * g.nx, (j1 - j0) * g.nx);
       const i0 = Math.ceil(0.5 * g.nx - half);
