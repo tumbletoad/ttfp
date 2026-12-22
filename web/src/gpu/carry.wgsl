@@ -8,8 +8,16 @@ struct Point {
 
 @group(0) @binding(5) var<storage, read> points: array<Point>;
 @group(0) @binding(6) var<storage, read> THERM: array<f32>;
-@group(0) @binding(12) var<storage, read> fitted: array<vec4f>;
 @group(0) @binding(11) var<storage, read_write> ledger: array<Point>;
+
+// Match the float32x3 vertex stride. A vec3f in a storage array would take 16 bytes.
+struct Position { x: f32, y: f32, z: f32 }
+@group(0) @binding(12) var<storage, read> positions: array<Position>;
+
+fn fitted(i: u32) -> vec3f {
+  let p = positions[i];
+  return vec3f(p.x, p.y, p.z);
+}
 
 fn posed(t: Pose, p: vec3f) -> vec3f {
   if (t.moved > 0.0) { return t.rotation * p + t.offset; }
@@ -45,7 +53,7 @@ fn carry(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= sites()) { return; }
   let n = visits.jobs[id.y];
   let visit = visits.piece[log_slot(n)];
-  let p = fitted[n * sites() + id.x].xyz;
+  let p = fitted(n * sites() + id.x);
   let old = posed(poses[visits.prior + n], p);
   let h = prior_exposure(old, n);
   let m = marked(old.y, h);
@@ -84,8 +92,8 @@ fn memory(n: u32, visit: Visit, p: vec3f, end: bool, low: bool) -> Point {
     for (var pass_index = 0u; pass_index < 2u; pass_index++) {
       let r = max(1u, u32(round(u)));
       let base = n * sites() + select(r, 2u * cap + body - r, second) * angles;
-      let a = (fitted[base + j].xyz - l.a) * f.basis;
-      let b = (fitted[base + k].xyz - l.a) * f.basis;
+      let a = (fitted(base + j) - l.a) * f.basis;
+      let b = (fitted(base + k) - l.a) * f.basis;
       let ra = length(a.yz - bend(f, a.x));
       let rb = length(b.yz - bend(f, b.x));
       u = min(f32(cap), f32(r) * length(yz) / mix(ra, rb, t));
@@ -107,7 +115,7 @@ fn memory(n: u32, visit: Visit, p: vec3f, end: bool, low: bool) -> Point {
     // with its correction, then subtract the pixel's own reading below.
     let pose = poses[select(n, visits.prior + n, visit.mode == 2u)];
     for (var r = 0u; r < 3u; r++) {
-      let site = posed(pose, fitted[n * sites() + ids[r]].xyz);
+      let site = posed(pose, fitted(n * sites() + ids[r]));
       field.x += w[r] * heat_at(heat_grid(site), visits.dims);
     }
   }
