@@ -500,6 +500,7 @@ async function start(): Promise<void> {
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
+      full.checked = !!document.fullscreenElement;
       // Let the dialog restore focus before the next key, even if its close event comes later.
       canvas.focus();
       panel.showModal();
@@ -521,6 +522,16 @@ async function start(): Promise<void> {
     hands.addWood();
   };
   gear.addEventListener('click', () => openPanel());
+  const full = panel.querySelector<HTMLInputElement>('[name=full]')!;
+  // An iPhone gives full screen to videos only.
+  panel.querySelectorAll<HTMLElement>('.full').forEach(el => { el.hidden = !document.fullscreenEnabled; });
+  const fillScreen = (): void => {
+    if (!document.fullscreenEnabled) return;
+    // The page would cover its own open dialog.
+    panel.close();
+    if (document.fullscreenElement) void document.exitFullscreen();
+    else void document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+  };
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
@@ -564,6 +575,8 @@ async function start(): Promise<void> {
     } else if (t === keepOn) {
       keepAwake();
       save({ awake: t.checked });
+    } else if (t === full) {
+      fillScreen();
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
     }
@@ -635,6 +648,7 @@ async function start(): Promise<void> {
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
+    else if (key === 's') fillScreen();
     else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
