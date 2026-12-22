@@ -320,6 +320,44 @@ function spentRider() {
   return { fire, fade, params };
 }
 
+test('grip light follows a fresh piece or grain zero down, and stops on removal', () => {
+  for (const action of ['cancel', 'place', 'remove']) {
+    const fire = hearth(), before = fire.scene, params = defaults();
+    const log = action === 'cancel' ? before.logs.find(l => l.grain === 0)! : before.fresh()!;
+    const poses = fire['poses'];
+    fire.tend(before.hold(grip(log, 0.5, [0, 0.6, 0]), 0.5), true);
+    fire.advance(DT, params, 1);
+    assert.equal(poses.gripSlot, 1 + fire['wood'].slot(log.grain));
+    assert.equal(poses.gripLight(1), 1);
+    const held = fire.scene.logs.find(l => l.grain === log.grain)!;
+    fire.tend(action === 'place' ? fire.scene.place(held)! : action === 'remove' ?
+      fire.scene.remove(log.grain, 'hand') : before.resume(fire.scene, log.grain));
+    fire.advance(DT, params, 1);
+    if (action !== 'remove') {
+      assert.equal(poses.gripSlot, 1 + fire['wood'].slot(log.grain));
+      assert.equal(poses.gripLight(0), 1);
+      for (let i = 0; i < 10; i++) fire.advance(DT, params, 1);
+      assert.ok(poses.gripLight(1) > 0 && poses.gripLight(1) < 1);
+      for (let i = 0; i < 15; i++) fire.advance(DT, params, 1);
+    }
+    assert.equal(poses.gripLight(1), 0);
+  }
+});
+
+test('a fresh log cannot inherit light from a cancelled grip in the same slot', () => {
+  const fire = hearth(), before = fire.scene, log = before.fresh()!;
+  fire.tend(before.hold(grip(log, 0.5, [0, 0.6, 0]), 0.5), true);
+  fire.advance(DT, defaults(), 1);
+  const slot = fire['poses'].gripSlot;
+  fire.tend(before.resume(fire.scene, log.grain));
+  const replacement = fire.scene.fresh()!;
+  assert.equal(replacement.grain, log.grain);
+  fire.tend(fire.scene.add(replacement)!);
+  fire.advance(DT, defaults(), 1);
+  assert.equal(1 + fire['wood'].slot(replacement.grain), slot);
+  assert.equal(fire['poses'].gripLight(1), 0);
+});
+
 test('lifting a support speeds up the fade only when the grip reaches a step', () => {
   const { fire, fade, params } = spentRider();
   const before = fire.scene, log = before.logs.find(l => l.grain === 0)!;

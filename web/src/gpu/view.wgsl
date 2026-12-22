@@ -9,6 +9,7 @@ struct View {
   tint: vec3f, layer_depth: f32,
   // Where copper salt falls, how much this step, and which copy of SALT is the newest from 1. Zero for none.
   salt: vec4f,
+  held: u32, grip_light: f32,
 }
 
 @group(0) @binding(0) var<uniform> V: View;

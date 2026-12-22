@@ -491,6 +491,10 @@ export class Scene {
     return p;
   }
 
+  get held(): number | undefined {
+    return this.hand?.target.grain;
+  }
+
   /** Hold a material point. Only the fixed-step solver moves the piece. */
   hold(target: Log, u: number): Scene {
     const next = this.fit(this.width, this.height);
