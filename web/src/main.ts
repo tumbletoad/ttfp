@@ -55,6 +55,8 @@ function chosen<T extends string>(key: string, all: readonly T[]): T | undefined
 /** Keep the tending choices and display settings between fires. */
 interface Stored {
   level?: number;
+  /** The level Auto last settled at. */
+  settled?: number;
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
@@ -67,7 +69,7 @@ interface Stored {
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'burn', 'losses', 'lossId'] as const;
+const STORED = ['level', 'settled', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'burn', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -85,6 +87,7 @@ function load(): Stored {
     if (typeof stored.meter !== 'boolean') delete stored.meter;
     if (!(stored.burn! >= 0 && stored.burn! <= 1)) delete stored.burn;
     if (!Number.isInteger(stored.level)) delete stored.level;
+    if (!LEVELS.some((_, i) => i === stored.settled)) delete stored.settled;
     if (!Number.isSafeInteger(stored.losses) || (stored.losses ?? 0) < 0) delete stored.losses;
     if (typeof stored.lossId !== 'string') delete stored.lossId;
     return stored;
@@ -176,7 +179,7 @@ async function start(): Promise<void> {
     const value = Number(q.replace(/%$/, ''));
     if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
   }
-  // Each visit starts at the best level, or after a lost device where the loss left it.
+  // The best level this visit may reach: the first, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
   // The address's frame rate and quality hold for the visit, and are not stored.
@@ -192,6 +195,8 @@ async function start(): Promise<void> {
   // A cap on the GPU's milliseconds per frame, below what the display's rate allows,
   // to keep a laptop cool: the quality steps down until the fire fits it.
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
+  const governor = new Governor(LEVELS, floor, stored.settled);
+  if (timed && governed() && budget === undefined) level = governor.start;
   const rowsNow = (): number => pinnedRows ?? LEVELS[level].rows;
   const scaleNow = (): number => pinnedScale ?? LEVELS[level].scale;
   const limited = floor > 0 && (pinnedRows === undefined || pinnedScale === undefined);
@@ -203,7 +208,6 @@ async function start(): Promise<void> {
   const digits = document.getElementById('meter') as HTMLCanvasElement;
   const meter = new Meter(digits);
   const timeAlways = query.has('timing') || query.has('profile') || __DEV__;
-  const governor = new Governor(LEVELS, floor);
   const help = document.getElementById('untimed')!;
   help.hidden = !limited && timing !== undefined;
   if (limited) {
@@ -818,7 +822,9 @@ async function start(): Promise<void> {
   // The governor, once a second, as the GPU's times for that second come in.
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
+    const { settled } = governor;
     const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period);
+    if (budget === undefined && governor.settled !== settled) save({ settled: governor.settled });
     if (next === level) return;
     rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;

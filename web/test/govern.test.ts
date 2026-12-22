@@ -101,6 +101,42 @@ test('a steady load settles at a level that fits, from any level, and stays ther
   }
 });
 
+/** A visit after one that left `settled`: its windows with frames over 60 Hz, and what it leaves. */
+function visit(gpu: Run['gpu'], settled: number, windows = 60): { late: number; settled: number } {
+  const g = new Governor(LEVELS, 0, settled);
+  let level = g.start;
+  let late = 0;
+  for (let i = 0; i < windows; i++) {
+    const ms = gpu(level, i);
+    if (ms !== undefined && ms > CAPPED) late++;
+    level = g.judge(level, ms);
+  }
+  return { late, settled: g.settled };
+}
+
+test('a slower GPU stutters its way down on the first visit only, also after short ones', () => {
+  for (const ms of [18, 30, 45]) {
+    let last = visit(gpuOf(ms), 0);
+    assert.ok(last.late > 0, `${ms} ms`);
+    for (const windows of [60, 2, 2, 2, 2, 2, 2, 60]) {
+      last = visit(gpuOf(ms), last.settled, windows);
+      assert.equal(last.late, 0, `${ms} ms`);
+    }
+  }
+});
+
+test('detail lost to a passing load comes back over the next visits', () => {
+  let { settled } = visit((l, i) => gpuOf(i < 8 ? 30 : 11)(l), 0);
+  assert.ok(settled > 0);
+  for (let i = 1; i < LEVELS.length; i++) settled = visit(gpuOf(11), settled).settled;
+  assert.equal(settled, 0);
+  assert.equal(visit(gpuOf(11), 3, 4).settled, 3, 'before the better level held');
+});
+
+test('a visit without GPU times leaves what the last one settled at', () => {
+  assert.equal(visit(() => undefined, 5).settled, 5);
+});
+
 test('a GPU too slow for the best level steps down and settles', () => {
   const gpu = gpuOf(25);
   const levels = run({ gpu, windows: 120 });
