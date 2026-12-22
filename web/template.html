@@ -64,16 +64,19 @@ body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) > :is(#gear, #rack),
   #add span { position: absolute; clip-path: inset(50%); }
   #rack { right: calc(var(--right) + 96px); }
 }
-#tray, #intent, #turn, #tend-said:not(.said) {
+#tray, #intent, #turn, #kindle, #tend-said:not(.said) {
   position: fixed; inset: var(--tray-top) var(--right) auto auto; margin: 0;
   border: 1px solid #a36940; border-radius: 12px; box-shadow: 0 8px 24px #0009;
   background: linear-gradient(160deg, #2d2119, #191613 65%); color: var(--cream);
   transform: scale(var(--panel-scale, 1)); transform-origin: 100% 0;
   font-size: 13px; z-index: 2;
 }
-#intent { padding-inline: 14px; color: var(--gold); }
+#intent, #kindle { padding-inline: 14px; color: var(--gold); }
+#kindle { background: #61371e; color: #fff3db; }
+#kindle:hover { background: #78411f; }
+body:is(.aiming, .carrying, :has(dialog[open], #tray:popover-open, #thermo:not([hidden]), #tend-said:not(.said))) #kindle { visibility: hidden; }
 #tend-said:not(.said) { padding: 12px; pointer-events: none; }
-#meter:not([hidden]) ~ :is(#intent, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
+#meter:not([hidden]) ~ :is(#intent, #kindle, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
 #intent svg { width: 15px; }
 #turn {
   display: grid; grid-template-columns: repeat(2, 44px) repeat(2, 59px);
@@ -422,6 +425,9 @@ Roast <kbd aria-hidden="true">Y</kbd></button>
 <i id="depth" role="meter" aria-label="Target depth from back to front" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></i>
 </div>
 <button id="intent" type="button" hidden><span></span><span class="said"> — cancel</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
+<button id="kindle" type="button" aria-keyshortcuts="L" hidden>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c-4 0-7-3-7-7 0-2 1-4 3-6 0 2 1 3 2 3 2-2 3-5 2-9 4 3 7 8 7 12 0 4-3 7-7 7Z"/></svg>
+Light the fire<kbd aria-hidden="true">L</kbd></button>
 <p id="tend-said" class="said" role="status"></p>
 <i id="aim" hidden aria-hidden="true"></i>
 <i id="cut" hidden aria-hidden="true"></i>
@@ -481,6 +487,10 @@ Roast <kbd aria-hidden="true">Y</kbd></button>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 2-4 5-1 3 4-2 3H4Zm9-4 4-3 5 1 2 5-3 3h-6M6 9l-1-2m6 2 1-5m6 3 1-2"/></svg>
 Start with embers</button>
 <p id="kindling">This clears the pile. Lay twigs over the glowing center, then add splits and logs as the fire grows. If the glow fades, hold on the coals to blow on them.</p>
+<button id="arrange" type="button" aria-describedby="unlit">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M4 9l8-5 8 5m-8-5v12M8 12l4 4 4-4"/></svg>
+Build before lighting</button>
+<p id="unlit">Start with an empty bed. Stack the wood at your own pace, then choose Light the fire or press L. Using Fuel, Blowtorch or Automatic also starts the fire.</p>
 <button id="cabin" type="button" aria-describedby="courses">
 <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="4" rx="1.5"/><rect x="3" y="13" width="18" height="4" rx="1.5"/><circle cx="7" cy="11" r="2"/><circle cx="17" cy="11" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="19" r="2"/></svg>
 Start a log cabin fire</button>
@@ -625,6 +635,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Place a piece</dt><dd>Choose, then press and hold on the hearth</dd>
 <dt>Add selected wood</dt><dd><kbd>A</kbd> or tap Add</dd>
 <dt>Place another</dt><dd>Drag from Add</dd>
+<dt>Light a pile you built</dt><dd><kbd>L</kbd> after Build before lighting</dd>
 <dt>Nudge or move</dt><dd>Tap or drag a log</dd>
 <dt>Roast a marshmallow</dt><dd><kbd>Y</kbd></dd>
 <dt>Move without dragging</dt><dd><kbd>G</kbd> then tap twice, or aim and press Enter to pick up and put down</dd>

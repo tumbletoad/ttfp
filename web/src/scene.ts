@@ -48,7 +48,7 @@ const BROKEN_B = 8;
 
 type V3 = [number, number, number];
 
-export type Opening = 'stack' | 'embers' | 'cabin';
+export type Opening = 'stack' | 'embers' | 'cabin' | 'unlit';
 export type WoodKind = 'log' | 'split' | 'twig' | 'cone';
 // For a fire of twigs alone, pick longer, thicker ones. They still taper and keep their bark.
 export type Stock = WoodKind | 'branch' | 'long';

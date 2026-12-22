@@ -785,6 +785,7 @@ export class Renderer {
     v[20] = 1 / near.size[0];
     v[21] = 1 / near.size[1];
     v[37] = this.poses.gripLight(alpha) * this.gripExposure;
+    v[38] = this.poses.pileLight(alpha) * this.gripExposure;
     u[36] = v[37] ? this.poses.gripSlot : 0;
     this.alpha = alpha;
 

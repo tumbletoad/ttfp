@@ -120,6 +120,8 @@ function save(change: Stored, current = load()): boolean {
 /** The fire this tab last burned, for a reload or a tab the browser put away. */
 interface Kept extends Held {
   version: string;
+  /** A pile opened unlit stays in Manual even after it catches. */
+  manual?: boolean;
   /** The choice under Stop adding wood and when it ends. JSON turns no end into null. */
   hours: string;
   stopAt: number | null;
@@ -363,6 +365,7 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
+  const woodChanges = panel.querySelector<HTMLElement>('#history')!;
   const choices = panel.querySelector('form')!.elements;
   const mode = choices.namedItem('feed') as RadioNodeList;
   const amount = choices.namedItem('load') as RadioNodeList;
@@ -379,6 +382,9 @@ async function start(): Promise<void> {
     if (typeof stored.tending.autoKind === 'string') stock.value = stored.tending.autoKind;
     clear.checked = stored.tending.clearSpent !== false;
   }
+  // Opening a cold pile changes the feed for this fire alone.
+  let preferredFeed = mode.value;
+  if (kept?.manual) mode.value = 'manual';
   const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
   const supply = (): Tending => {
     recipe.textContent = option('load') + ' · ' + option('stock') +
@@ -390,6 +396,7 @@ async function start(): Promise<void> {
   const tray = document.querySelector<HTMLElement>('#tray')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
   const turns = Array.from(document.querySelectorAll<HTMLButtonElement>('#turn button'));
+  const kindle = document.querySelector<HTMLButtonElement>('#kindle')!;
   const said = document.querySelector('#tend-said')!;
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
@@ -443,6 +450,15 @@ async function start(): Promise<void> {
       fire.keepFlames(old);
       old.destroy();
     }
+    kindle.hidden = fire.opening !== 'unlit';
+    if (!kindle.hidden) mode.value = 'manual';
+    fire.onKindle = () => {
+      kindle.hidden = true;
+      // Undoing a placement after lighting must not turn the fire off.
+      hands.clearUndo();
+      woodChanges.hidden = true;
+      rec?.change({ kind: 'kindle' });
+    };
     fire.tending = supply();
     fire.up = tilt.up;
     if (typeof start === 'object') {
@@ -609,7 +625,7 @@ async function start(): Promise<void> {
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
-      undoWood.parentElement!.hidden = !hands.undos && !hands.redos;
+      woodChanges.hidden = !hands.undos && !hands.redos;
       undoWood.disabled = !hands.undos;
       redoWood.disabled = !hands.redos;
       undoWood.querySelector('span')!.textContent = String(hands.undos);
@@ -648,6 +664,7 @@ async function start(): Promise<void> {
   const relight = (opening?: Opening): void => {
     const resumes = Date.now() >= stopAt;
     feedOn();
+    if (!opening) mode.value = preferredFeed;
     tray.hidePopover();
     panel.close();
     seed = randomSeed();
@@ -691,6 +708,18 @@ async function start(): Promise<void> {
   redoWood.addEventListener('click', () => undo(true));
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
+  panel.querySelector('#arrange')!.addEventListener('click', () => relight('unlit'));
+  const lightPile = () => {
+    if (kindle.hidden || hands.busy) return;
+    panel.close();
+    tray.hidePopover();
+    hands.cancel();
+    canvas.focus();
+    if (!fire.scene.logs.length) return tell('Add some wood to light first.');
+    fire.kindle();
+    tell('The coals are heating the wood.');
+  };
+  kindle.addEventListener('click', lightPile);
   panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
@@ -709,7 +738,8 @@ async function start(): Promise<void> {
     } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
       if (t.name === 'hours') stopAt = Number(t.value) ? Date.now() + Number(t.value) * 3_600_000 : Infinity;
       else if (t.name === 'feed' && Date.now() >= stopAt) feedOn();
-      save({ tending: { ...applySupply(), autoFeed: mode.value === 'auto' } });
+      if (t.name === 'feed') preferredFeed = mode.value;
+      save({ tending: { ...applySupply(), autoFeed: preferredFeed === 'auto' } });
     } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
@@ -750,7 +780,7 @@ async function start(): Promise<void> {
   const rack = document.querySelector<HTMLButtonElement>('#rack')!;
   const thermoClose = document.querySelector<HTMLButtonElement>('#thermo [data-close]')!;
   const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#thermo button'));
-  const bar: HTMLElement[] = [rack, add, gear];
+  const toolbar: HTMLElement[] = [rack, add, gear];
   for (const button of [add, gear]) button.addEventListener('focus', () => tray.hidePopover());
   const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
   let remote = false;
@@ -810,6 +840,7 @@ async function start(): Promise<void> {
       e.preventDefault();
       return;
     }
+    const bar = kindle.hidden || !said.classList.contains('said') || thermo.on ? toolbar : [...toolbar, kindle];
     const navigating = (dx || dy) && (bar.includes(e.target as HTMLElement) || tray.matches(':popover-open'));
     if (thermo.on && !panel.open && !hands.busy && (dx || dy) && !navigating) {
       const step = e.shiftKey ? 0.05 : 0.01;
@@ -838,6 +869,7 @@ async function start(): Promise<void> {
       });
     } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
+    else if (key === 'l') lightPile();
     else if (key === 'z') undo(e.shiftKey);
     else if (key === 'p') pause();
     else if (key === 'v') record();
@@ -1195,7 +1227,8 @@ async function start(): Promise<void> {
     if (!keeps || (e.type === 'visibilitychange' && !document.hidden)) return;
     hands.rest();
     try {
-      sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save(), hours: hours.value, stopAt } satisfies Kept));
+      const manual = mode.value === 'manual' && preferredFeed === 'auto';
+      sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save(), manual, hours: hours.value, stopAt } satisfies Kept));
     } catch { /* Without storage a reload lights a fresh fire. */ }
   };
   document.addEventListener('visibilitychange', keep);
@@ -1321,6 +1354,7 @@ async function start(): Promise<void> {
     seed = held.seed;
     seedNumber = null;
     Object.assign(params, knobs);
+    mode.value = preferredFeed;
     light(next);
     showKnobs();
   };

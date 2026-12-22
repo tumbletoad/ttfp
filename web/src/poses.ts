@@ -51,6 +51,8 @@ export class Poses {
   picked?: number;
   private lit?: Slot;
   private released?: number;
+  /** While arranging a pile, soften the light on it over the first three seconds after lighting. */
+  kindledAt = -Infinity;
   tick = 0;
   private readonly prior = new Float32Array(16 * MAX_LOGS);
   refit = 0;
@@ -109,6 +111,10 @@ export class Poses {
 
   get gripSlot(): number {
     return this.lit ? this.lit.owner + 1 : 0;
+  }
+
+  pileLight(alpha: number): number {
+    return 0.65 * Math.max(0, Math.min(1, 1 - (this.tick - 1 + alpha - this.kindledAt) / 180));
   }
 
   update(scene: Scene, layout = false): boolean {

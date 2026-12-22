@@ -66,7 +66,8 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
       if (saved) {
         const n = saved.fire.scene.logs.length;
         const when = new Date(saved.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-        status.textContent = `${n ? n + (n === 1 ? ' piece' : ' pieces') : 'Bare coals'} · ${when}`;
+        const unlit = saved.fire.opening === 'unlit' ? 'Unlit · ' : '';
+        status.textContent = `${unlit}${n ? n + (n === 1 ? ' piece' : ' pieces') : 'Bare coals'} · ${when}`;
       }
       save.disabled = false;
       return saved;

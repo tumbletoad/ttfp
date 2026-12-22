@@ -4,6 +4,7 @@ import { BED_TOP, SLANT, SPAN_Z, WALL } from '../src/camera';
 import { Fire, type SavedFire } from '../src/fire';
 import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
+import { FORMAT, sound } from '../src/photo';
 import { Renderer } from '../src/render';
 import { seedOf } from '../src/rng';
 import { grip, inFrame, type Opening, Scene, type WoodKind } from '../src/scene';
@@ -295,6 +296,59 @@ test('wood laid on embers grows into a fire on Normal and hardly flames on Smoul
     return gas;
   });
   assert.ok(glow > 0 && glow < 0.25 * fire);
+});
+
+test('a pile built before lighting settles and reopens without warming, drying or losing fuel', () => {
+  const fire = hearth(17, 960, 600, 'unlit'), params = { ...defaults(), burn: 0.6 };
+  assert.equal(fire.tending.autoFeed, false);
+  const twig = fire.scene.fresh('hand', 'twig')!;
+  fire.tend(fire.scene.place(grip(twig, 0.5, [0, 0.55, 0]))!);
+  fire.advance(DT, params, 1);
+  const cold = fire.save();
+  for (let i = 0; i < 600; i++) fire.advance(DT, params, 1);
+  assert.ok(fire.scene.logs[0].a[1] < 0.3);
+  const photo = JSON.parse(JSON.stringify({ format: FORMAT, seed: seedOf(17), params, fire: fire.save() }));
+  assert.ok(sound(photo));
+  assert.deepEqual(photo.fire.wood.fuel[0].parts, cold.wood.fuel[0].parts);
+  assert.deepEqual(photo.fire.bed, cold.bed);
+  const back = hearth(17, 960, 600, photo.fire);
+  for (let i = 0; i < 300; i++) back.advance(DT, params, 1);
+  assert.equal(back.opening, 'unlit');
+  assert.deepEqual(back.save().wood.fuel[0].parts, cold.wood.fuel[0].parts);
+  const pile = back.scene;
+  const light = () => back['poses'].pileLight(1);
+  const full = light();
+  assert.ok(full > 0);
+  back.kindle();
+  assert.equal(light(), full);
+  assert.equal(back.scene, pile);
+  assert.equal(back.save().opening, 'embers');
+  for (let i = 0; i < 90; i++) back.advance(DT, params, 1);
+  assert.ok(light() > 0 && light() < full);
+  for (let i = 90; i < 360; i++) back.advance(DT, params, 1);
+  assert.equal(light(), 0);
+  assert.ok(back.burning);
+  assert.ok(back.save().wood.fuel[0].parts.some(p => p.left < p.initial));
+});
+
+test('fuel, a blowtorch or automatic feeding starts the prepared fire once', () => {
+  for (const start of ['fuel', 'torch', 'auto'] as const) {
+    const fire = hearth(17, 960, 600, 'unlit');
+    let lights = 0;
+    fire.onKindle = () => lights++;
+    fire.spray('water', 0, BED_TOP);
+    fire.advance(DT, defaults(), 1);
+    assert.ok(fire.bed.at(0, 0) < 1);
+    fire.spray('torch', 3, 3);
+    fire.spray('copper', 0, BED_TOP);
+    assert.equal(lights, 0);
+    if (start === 'auto') fire.tending = { ...fire.tending, autoFeed: true };
+    else fire.spray(start, 0, BED_TOP);
+    assert.equal(lights, 1);
+    fire.kindle();
+    assert.equal(lights, 1);
+    assert.equal(fire.tending.autoFeed, start === 'auto');
+  }
 });
 
 test('copper salt falls onto the wood below and burns no differently', () => {
