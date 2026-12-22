@@ -25,6 +25,7 @@ type Trim = {
 };
 
 const NOTCH = Math.PI / 40;
+const DEPTH_NOTCH = 0.012;
 const PIXELS_PER_NOTCH = 100;
 const CARRY_DEPTH = 0.015;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
@@ -177,6 +178,7 @@ function pickWood({ scene, shown }: Fire, at: Point, reach: number) {
 interface Hand {
   down: PointerEvent;
   last: PointerEvent;
+  pinch?: ReturnType<typeof fingers>;
   pendingMove?: boolean;
   basis: Float64Array<ArrayBuffer>;
   before: Scene;
@@ -192,6 +194,11 @@ interface Hand {
   trim?: Trim;
   shortcut?: () => void;
   next?: { down: PointerEvent; path: (PointerEvent | WheelEvent)[] } | { keyDown: KeyboardEvent; up?: boolean };
+}
+
+function fingers(first: PointerEvent, other: PointerEvent) {
+  const x = other.clientX - first.clientX, y = other.clientY - first.clientY;
+  return { other, angle: Math.atan2(y, x), span: Math.hypot(x, y) };
 }
 
 function moved(down: PointerEvent, e: PointerEvent, scale = 1) {
@@ -425,6 +432,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   const begin = (e: PointerEvent) => {
     ash = undefined;
     finishGrip();
+    if (!e.isPrimary && e.pointerType === 'touch' && e.currentTarget === canvas && hand?.down.pointerType === 'touch' &&
+        hand.last.type !== 'pointerup' && (!hand.fromAdd || hand.dragged)) {
+      hand.pinch ??= fingers(hand.last, e);
+      return;
+    }
     // Keep one new press while the last notch still needs its held step.
     if (hand?.last.type === 'pointerup' && !hand.next && e.currentTarget === canvas && e.isPrimary && e.button === 0) {
       hand.next = { down: e, path: [] };
@@ -572,6 +584,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   function sampleHand(between = false) {
     if (stroke) return;
+    if (!between && hand?.pinch) twist(hand, hand.pinch);
     const tilt = hand?.trim?.tilt;
     const queued = tilt && (tilt.delta || tilt.at !== tilt.goal);
     const e = latest ?? (!between && queued ? hand?.last : undefined);
@@ -738,6 +751,28 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // Thumb wheels often report much less travel. Keep Shift as the fine adjustment.
     const depth = e.shiftKey ? (y > x ? e.deltaY : e.deltaX) : x * 8 < y ? 0 : 4 * e.deltaX;
     const turn = e.shiftKey || y * 8 < x ? 0 : e.deltaY;
+    adjust(hand, e.timeStamp / 1000, turn * scale, depth * scale, e.shiftKey);
+  }
+  // Sample both fingers together so translating the grip doesn't turn it.
+  function twist(hand: Hand, pinch: ReturnType<typeof fingers>) {
+    const { angle, span } = fingers(hand.last, pinch.other);
+    const radius = Math.min(span, pinch.span);
+    const delta = angle - pinch.angle;
+    const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+    // At a crossing the slightest wobble can reverse the angle.
+    if (radius < 24 || Math.abs(turn) > 0.9 * Math.PI) {
+      pinch.span = span;
+      pinch.angle = angle;
+      return;
+    }
+    // Accumulate small corrections on each axis without locking the other one.
+    const tilt = Math.abs(turn) * radius >= 3 ? turn / NOTCH : 0;
+    const depth = Math.abs(span - pinch.span) >= 3 ? (span - pinch.span) * VIEW_HEIGHT / canvas.clientHeight / DEPTH_NOTCH : 0;
+    if (tilt) pinch.angle = angle;
+    if (depth) pinch.span = span;
+    if (tilt || depth) adjust(hand, Math.max(hand.last.timeStamp, pinch.other.timeStamp) / 1000, tilt, depth);
+  }
+  function adjust(hand: Hand, now: number, turn: number, depth: number, fine = false) {
     const scene = fire().scene, start = hand.hit.log, grain = start.grain;
     const pressed = scene.touching(grain);
     // A preview can consume the move before the first notch. Until the next
@@ -751,7 +786,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // Both halves of the first diagonal notch start from the same face, even just clear of a support.
     const origin = (turn && !hand.trim?.tilt) || (depth && !hand.trim?.depth) ? hand.trim?.origin : undefined;
     const pose = origin ?? log;
-    const now = e.timeStamp / 1000;
     // The pointer can stop while the wood is still rolling.
     const anchor = !aiming && !hand.fresh && (!hand.trim || scene.still(grain));
     const capturePose = pressed || !hand.trim?.tilt || !!origin;
@@ -787,11 +821,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
           const goal = Math.abs(lag) <= room ? previous : at + Math.sign(lag) * room;
           trim.resume = { from: at, goal, turnTicks: 0 };
         }
-        if (trim.resume) trim.resume.turnTicks += Math.abs(turn * scale);
+        if (trim.resume) trim.resume.turnTicks += Math.abs(turn);
       }
       if (!ticks) return grouped || origin ? previous : at;
       const sign = Math.sign(ticks);
-      let prior = batch[axis], step = notch * scale * ticks;
+      let prior = batch[axis], step = notch * ticks;
       // Same-frame notches can add up until the wheel changes direction.
       if (grouped && prior === undefined && step * (previous - at) >= 0) return previous + step;
       batch[axis] = undefined;
@@ -802,7 +836,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         // Once the side stroke resumes, further reports add travel.
         // Only the old goal keeps decaying until the last depth report.
         if (Math.abs(batch.side) >= unit) batch.extra += step;
-        else if (e.shiftKey) {
+        else if (fine) {
           if (!batch.extra && sign * (prior - at) + Math.abs(step) > notch) {
             trim.resume ??= { from: at, goal: prior, turnTicks: 0 };
             prior = at + sign * Math.max(0, room);
@@ -831,7 +865,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (pressed) {
         tilt.at = angle;
         tilt.goal = wheel('tilt', angle, NOTCH, ticks, tilt.goal);
-      } else tilt.delta += ticks * scale * NOTCH;
+      } else tilt.delta += ticks * NOTCH;
     }
     // A picked piece can leave its support between wheel reports. Steer
     // from that face until depth locks. New wood follows the offered pose.
@@ -848,7 +882,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (lock) {
       const from = trim.depth ? log : pose;
       trim.depth = {
-        at: wheel('depth', (from.a[2] + from.b[2]) / 2, 0.012, depth, trim.depth?.at),
+        at: wheel('depth', (from.a[2] + from.b[2]) / 2, DEPTH_NOTCH, depth, trim.depth?.at),
         back: Math.min(-0.18, from.a[2], from.b[2]),
         front: Math.max(0.19, from.a[2], from.b[2]),
       };
@@ -909,7 +943,17 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     if (hand) {
-      if (hand.down.pointerId !== e.pointerId || hand.last.type === 'pointerup') return;
+      if (hand.last.type === 'pointerup') return;
+      if (hand.pinch?.other.pointerId === e.pointerId) {
+        const pinch = hand.pinch;
+        pinch.other = e;
+        if (e.type === 'pointerup') {
+          hand.pinch = undefined;
+          twist(hand, pinch);
+        }
+        return;
+      }
+      if (hand.down.pointerId !== e.pointerId) return;
       if (e.type === 'pointermove' && e.pointerType === 'mouse' && e.buttons === 0) return cancel();
       const coalesced = e.getCoalescedEvents?.();
       if (e.type === 'pointermove' && hand.last.clientX === e.clientX && hand.last.clientY === e.clientY &&
@@ -941,6 +985,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       // Touch releases its implicit capture after pointerup, before click.
       if (ash?.down.pointerId === e.pointerId && (!ash.released || event === 'pointercancel')) ash = undefined;
       if (waitingPointer(e.pointerId)) forgetPress();
+      if (hand?.pinch?.other.pointerId === e.pointerId) hand.pinch = undefined;
       if (sweep?.pointerId === e.pointerId ||
           stroke?.pointerId === e.pointerId ||
           (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup')) cancel();
