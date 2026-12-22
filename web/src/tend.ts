@@ -266,7 +266,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!saved || busy()) return;
     // Capture the fire as it is now, including whatever has burned since the last change.
     const other = snapshot();
+    // Restoring a pile puts the tools away. Keep a builder ready to correct the last drop.
+    const piece = repeating ? kind : undefined, aiming = !mark.hidden;
     restore(saved);
+    if (piece) select(piece, aiming, true);
     from.pop();
     to.push(other);
   }

@@ -32,7 +32,7 @@ Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Sett
 
 Open **Tend the fire** and choose **Log**, **Split**, **Twig** or **Cone**, or press **1**, **2**, **3** or **4**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it.
 
-To lay several pieces of the same kind, choose **Keep placing** or press the same number twice. Tap each spot or aim with the arrows and press Enter for each piece. Tap the × or press Escape to go back to moving the pile. You can undo the drops one at a time.
+To lay several pieces of the same kind, choose **Keep placing** or press the same number twice. Tap each spot or aim with the arrows and press Enter for each piece. If a piece lands badly, press **Z** and try another spot. Tap the × or press Escape to go back to moving the pile.
 
 **Add** remembers your choice, starting with a log. Press **A**, tap **Add** or focus it and press Enter to lay that kind of wood on the pile. Drag from **Add** to place another piece yourself.
 

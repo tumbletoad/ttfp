@@ -500,6 +500,37 @@ test('Keep placing leaves the aim ready, one undo per press, until the last sing
   assert.ok(!h.hands.armed && !h.hands.repeating && h.mark.hidden);
 });
 
+test('Undo and Redo keep the next piece ready for a correction with the same aim', () => {
+  for (const keyboard of [true, false]) {
+    const h = hearth(), first = h.fire.scene;
+    h.hands.select('split', keyboard, true);
+    if (keyboard) {
+      h.key('ArrowRight', { shiftKey: true });
+      h.key('Enter');
+    } else {
+      h.press(0.1, 0.6, 0, 1);
+      h.send(h.window, 'pointerup', 0.1, 0.6, { button: 0, buttons: 0 });
+      h.step();
+    }
+    const placed = h.fire.scene;
+    for (const redo of [false, true, false]) {
+      h.hands.reverse(() => {
+        h.hands.cancel();
+        h.fire.scene = redo ? placed : first;
+      }, redo);
+      assert.equal(h.hands.armed, 'split');
+      assert.ok(h.hands.repeating);
+      assert.equal(h.mark.hidden, !keyboard);
+    }
+    h.key('ArrowRight', { shiftKey: true });
+    h.key('Enter');
+    assert.equal(h.hands.redos, 0);
+    const piece = h.fire.scene.logs.at(-1)!;
+    assert.equal(piece.kind, 'split');
+    if (keyboard) close((piece.a[0] + piece.b[0]) / 2, VIEW_HEIGHT * 0.1);
+  }
+});
+
 test('quick taps place separate pieces and cancelling the next ends the series', () => {
   for (const pointerType of ['touch', 'mouse']) {
     const h = hearth(), count = h.grains().length;
