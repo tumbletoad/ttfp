@@ -48,7 +48,7 @@ test('fuel and condition follow the pointed third of the visible log', () => {
   t.conditions.splice(7, 3, 'wet', 'burning', 'drying');
   t.wood[4 * 7 + 3] = 0.25;
   t.wood[4 * 8 + 3] = 0.998;
-  const aim = (at: number) => material(bytes([0, plain(2), 0, 0], at), t).note;
+  const aim = (at: number) => material(bytes([0, plain(2), 0, 0], at), t).fuel;
   assert.equal(aim(84), '75% fuel left · wet');
   assert.equal(aim(85), '<1% fuel left · burning');
   assert.equal(aim(169), '<1% fuel left · burning');
@@ -85,8 +85,8 @@ test('the probe reads the foremost saved log through holes until live wood takes
       },
     } as unknown as GPUCommandEncoder, fire);
     const t = meter['taken']!;
-    const { label, kelvin, note } = material(buffer.buffer.slice(0, t.size), t);
-    assert.equal(note.includes('fuel'), label === 'Log', 'a fading piece never borrows the new owner’s fuel');
+    const { label, kelvin, fuel } = material(buffer.buffer.slice(0, t.size), t);
+    assert.equal(!!fuel, label === 'Log', 'a fading piece never borrows the new owner’s fuel');
     return [label, kelvin];
   };
   assert.deepEqual(read(121), ['Spent log', 1300]);
@@ -97,7 +97,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
 });
 
 test('a burned-out or unknown slot reads as an edge, with no number', () => {
-  assert.deepEqual(material(bytes([0, plain(1), 0, 0]), taken()), { label: 'Log', note: 'Log edge' });
+  assert.deepEqual(material(bytes([0, plain(1), 0, 0]), taken()), { label: 'Log', note: 'edge' });
   assert.equal(material(bytes([0, plain(9), 0, 0]), taken()).kelvin, undefined);
 });
 
@@ -118,7 +118,7 @@ test('the embers read the heat their glow is drawn from, at the pixel\'s own spo
 
 test('stone has no reading, cooled coals and gas reach room temperature', () => {
   const t = taken({ rows: { from: 360, count: 40, j: 66, fy: 0.5 } });
-  assert.equal(material(bytes([0.2, halfBits(1), 0, 0], 0, 0, new Array(80).fill(900)), t).note, 'No surface reading');
+  assert.equal(material(bytes([0.2, halfBits(1), 0, 0], 0, 0, new Array(80).fill(900)), t).note, 'no temperature here');
   for (const [base, want] of [[300, 300], [820, 755]]) {
     const b = bytes([-1.5, halfBits(1), 0, -100], 0, 0, new Array(80).fill(base));
     assert.equal(material(b, t).kelvin, want);
@@ -133,12 +133,12 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 }, GPUMapMode: { READ: 1 } });
   let now = 0, requests = 0, destroyed = 0, finish!: () => void;
   Object.defineProperty(performance, 'now', { value: () => now, configurable: true });
-  let rise = 900;
+  let rise = 900, surface = plain(0);
   const device = {
     createBuffer: ({ size }: { size: number }) => ({
       size,
       mapAsync: () => new Promise<void>(resolve => { requests++; finish = resolve; }),
-      getMappedRange: () => bytes([0, plain(0), 0, 0], 0, rise),
+      getMappedRange: () => bytes([0, surface, 0, 0], 0, rise),
       unmap() {},
       destroy: () => destroyed++,
     }),
@@ -220,9 +220,11 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   assert.equal(cells[3].textContent, format(gas(240), 'C'));
   thermometer.settle();
   assert.equal(cells[3].textContent, '—', 'key release commits the final aim');
+  surface = 0;
   frame(2250);
   await complete();
-  assert.match(live.textContent!, /Peak gas ≈ 270 °C/);
+  assert.match(live.textContent!, /Surface no temperature here, Peak gas ≈ 270 °C/);
+  assert.equal(cells[4].textContent, '', 'the fuel line stays clear in open air');
   frame(2510);
   thermometer.reset();
   await complete();

@@ -6,7 +6,7 @@ const COAL_SPREAD = 0.08;
 const BED_MIDDLE = FLOOR + 0.015;
 const BED_SEEN = BED_SURFACE + SLANT * 0.2;
 
-export interface Reading { label: string; kelvin?: number; note: string }
+export interface Reading { label: string; kelvin?: number; note: string; fuel?: string }
 
 // One map covers the surface, gas peak, two short rows of ember heat and any spent wood.
 export interface Taken {
@@ -31,14 +31,15 @@ function log(wood: Float32Array, start: number, front: number, conditions?: stri
   const label = conditions ? 'Log' : 'Spent log';
   const u = Math.min(Math.max(3 * (front / 255) - 0.5, 0), 2), i = Math.min(Math.floor(u), 1), k = start + 4 * i;
   const a = wood[k], b = wood[k + 4];
-  if (!(a > 0 && b > 0)) return { label, note: 'Log edge' };
-  const kelvin = a + (b - a) * (u - i);
-  if (!conditions) return { label, kelvin, note: 'Last wood temperature' };
+  if (!(a > 0 && b > 0)) return { label, note: 'edge' };
+  const reading: Reading = { label, kelvin: a + (b - a) * (u - i), note: 'wood model' };
+  if (!conditions) return reading;
   // Temperature varies smoothly. Fuel and moisture belong to the third under the tip.
   const section = start / 4 + Math.round(u);
   const left = 100 * (1 - wood[4 * section + 3]);
   const percent = left > 0 && left < 1 ? '<1' : Math.round(left);
-  return { label, kelvin, note: `${percent}% fuel left · ${conditions[section]}` };
+  reading.fuel = `${percent}% fuel left · ${conditions[section]}`;
+  return reading;
 }
 
 export function material(bytes: ArrayBuffer, t: Taken): Reading {
@@ -54,14 +55,14 @@ export function material(bytes: ArrayBuffer, t: Taken): Reading {
   if (slot >= 0) return log(t.wood, 4 * (1 + 3 * slot), pixel[10], t.conditions);
   const c = Array.from(bits.subarray(0, 4), half);
   const r = t.rows;
-  if (!r || !(c[0] >= -2 && c[0] <= -1)) return { label: 'Surface', note: 'No surface reading' };
+  if (!r || !(c[0] >= -2 && c[0] <= -1)) return { label: 'Surface', note: 'no temperature here' };
   const ax = Math.min(Math.max(t.gx + (-c[0] - 1.5) * COAL_SPREAD / t.cell - 0.5, 0), t.nx - 1.001), i = Math.floor(ax);
   const f = new Float32Array(bytes, 16, 2 * r.count), at = (row: number, n: number) => f[row * r.count + n - r.from];
   const row = (k: number) => at(k, i) + (at(k, i + 1) - at(k, i)) * (ax - i);
   const offset = c[3] - Math.floor((c[3] + 640) / 1024) * 1024;
   const temp = row(0) + (row(1) - row(0)) * r.fy;
   const kelvin = temp + offset * Math.min(1, Math.max(0, (temp - AMBIENT) / 800));
-  return { label: 'Embers', kelvin, note: 'Estimated temperature' };
+  return { label: 'Embers', kelvin, note: 'estimated' };
 }
 
 export function gas(rise: number, previous?: number): Reading {
@@ -217,7 +218,7 @@ export class Thermometer {
       const last = this.sample === t.aim ? this.shown?.[1].kelvin : undefined;
       this.sample = t.aim;
       const peak = t.gx < 0 || t.gx >= t.nx
-        ? { label: 'Peak gas', note: 'Peak gas outside the fire' }
+        ? { label: 'Peak gas', note: 'outside the fire' }
         : gas(new Float32Array(bytes, 12, 1)[0], last);
       this.shown = [material(bytes, t), peak];
       this.paint();
@@ -233,9 +234,9 @@ export class Thermometer {
 
   private words(): string {
     if (!this.shown) return '';
-    const [m] = this.shown;
-    const readings = this.shown.map(r => r.kelvin === undefined ? r.note : `${r.label} ${format(r, this.unit)}`).join(', ');
-    return readings + '.' + (m.kelvin === undefined ? '' : ` ${m.note}.`);
+    const fuel = this.shown[0].fuel;
+    const readings = this.shown.map(r => `${r.label} ${r.kelvin === undefined ? r.note : format(r, this.unit)}`).join(', ');
+    return readings + '.' + (fuel ? ` ${fuel}.` : '');
   }
 
   private tell(text: string): void {
@@ -244,7 +245,7 @@ export class Thermometer {
 
   private paint(): void {
     const [m, g] = this.shown ?? [{ label: 'Surface', note: '' }, { label: 'Peak gas', note: '' }];
-    [m.label, format(m, this.unit), g.label, format(g, this.unit), m.note]
+    [m.label, format(m, this.unit), g.label, format(g, this.unit), m.fuel ?? '']
       .forEach((text, k) => { this.cells[k].textContent = text; });
     const other = this.unit === 'C' ? 'F' : 'C', unit = this.root.querySelector('[data-unit]')!;
     unit.textContent = `°${other}`;
