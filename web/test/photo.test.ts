@@ -103,6 +103,14 @@ test('the page takes its own fires and refuses one with anything missing, wrong 
     if (was && typeof was === 'object') for (const k of Object.keys(was)) if (!(Number(k) > 1)) damage([...path, k]);
   };
   for (const k of Object.keys(whole)) damage([k]);
+  // Each of these once stopped the gas for good.
+  const [part] = whole.fire.wood.fuel[0].parts, [log] = whole.fire.scene.logs;
+  for (const [at, key, wrong] of [[part, 'capacity', 0], [part, 'initial', 0], [part, 'damp', 255], [log, 'cuts', 144]] as const) {
+    const was = at[key];
+    at[key] = wrong;
+    assert.ok(!sound(whole), `${key} of ${wrong}`);
+    at[key] = was;
+  }
   assert.ok(sound(whole));
   for (const [a, b] of [[whole.fire.scene.logs, 'grain'], [whole.fire.wood.fuel.map((f: { dry: object }) => f.dry), 'grain']]) {
     const was = a[0][b];

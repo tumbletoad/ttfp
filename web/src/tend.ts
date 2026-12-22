@@ -8,7 +8,7 @@ import { chopAt } from './wood';
 export type Action = WoodKind | 'sweep' | 'chop' | 'move' | 'roast' | Tool;
 
 function isPiece(action?: Action): action is WoodKind {
-  return action === 'log' || action === 'split' || action === 'twig';
+  return action === 'log' || action === 'split' || action === 'twig' || action === 'cone';
 }
 
 function isTool(action?: Action): action is Tool {

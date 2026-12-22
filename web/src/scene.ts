@@ -6,7 +6,7 @@
 
 import { BED_DEPTH, BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, still, wake } from './motion';
-import { BENT, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
+import { BENT, CONE, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
 export { timber } from './solid';
 export type { Load, Strike } from './motion';
 import { type Key, Rng, fade, lattice, placeSeed } from './rng';
@@ -49,7 +49,7 @@ const BROKEN_B = 8;
 type V3 = [number, number, number];
 
 export type Opening = 'stack' | 'embers' | 'cabin';
-export type WoodKind = 'log' | 'split' | 'twig';
+export type WoodKind = 'log' | 'split' | 'twig' | 'cone';
 // For a fire of twigs alone, pick longer, thicker ones. They still taper and keep their bark.
 export type Stock = WoodKind | 'branch' | 'long';
 
@@ -59,6 +59,7 @@ const STOCK: Record<Stock, { span: [number, number]; depth: number; radius: [num
   twig:  { span: [0.14, 0.23], depth: 0.09, radius: [0.01, 0.015] },
   branch: { span: [0.25, 0.34], depth: 0.09, radius: [0.022, 0.026] },
   long: { span: [0.34, 0.46], depth: 0.14, radius: [0.042, 0.054] },
+  cone: { span: [0.084, 0.106], depth: 0.045, radius: [0.029, 0.035] },
 };
 
 // The hand gets a fine, bent twig. The tender needs the extra fuel, and its branches snap along a straight axis.
@@ -423,6 +424,13 @@ export class Scene {
     const l = wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075),
       rng.uniform(...span), rng.uniform(-depth, depth), rng.uniform(...radius), kind);
     if (fine) l.cuts |= BENT;
+    if (kind === 'cone') {
+      l.cuts |= CONE;
+      // The scales point from a to b. The base is broad, and the widest ring lies a third of the way up.
+      l.ra = l.rb = Math.max(l.ra, l.rb);
+      l.girth = [0.62, 1, 0.86, 0.42];
+      if (rng.uniform(-1, 1) < 0) [l.a, l.b] = [l.b, l.a];
+    }
     if (kind === 'split') {
       // Show both cleft faces in the hand. The tender offers the broad face of a fuller split.
       if (hand) l.cuts |= WEDGE;

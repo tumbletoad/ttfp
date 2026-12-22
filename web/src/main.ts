@@ -815,7 +815,7 @@ async function start(): Promise<void> {
     }
     const armed = hands.armed; // Leaving remote mode can put Sweep away before X toggles it.
     const tool = toolKeys.get(key);
-    if (key === 'tab' || key === 'h' || key === '?' || /^[123]$/.test(key) || tool || (key === 't' && !panel.open)) setRemote(false);
+    if (key === 'tab' || key === 'h' || key === '?' || /^[1-4]$/.test(key) || tool || (key === 't' && !panel.open)) setRemote(false);
     if (e.repeat) {
       if (key === 'enter' || (remote && dy && panel.open && e.target !== pages[2])) e.preventDefault();
       return;
@@ -823,8 +823,8 @@ async function start(): Promise<void> {
     if (key === 'escape' && tray.matches(':popover-open')) return;
     if ((key === 'escape' && (hands.busy || hands.armed)) || (hands.lifting && tool === armed)) hands.cancel();
     else if (key === 'r') relight();
-    else if (key === '1' || key === '2' || key === '3') {
-      hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
+    else if (/^[1-4]$/.test(key)) {
+      hands.shortcut(() => choose((['log', 'split', 'twig', 'cone'] as const)[+key - 1], true));
     } else if (tool) {
       hands.shortcut(() => {
         if (armed === tool) hands.cancel();

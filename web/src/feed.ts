@@ -3,7 +3,7 @@ import { smooth, type Stock, type WoodKind } from './scene';
 /** How big a fire the automatic tender keeps. */
 export type Size = 'small' | 'medium' | 'large';
 /** What the tender adds: one kind, or a mix it picks by the state of the fire. */
-export type AutoKind = WoodKind | 'mixed';
+export type AutoKind = Exclude<WoodKind, 'cone'> | 'mixed';
 
 // Unburned wood, in litres, per metre of lit bed.
 const LITRES: Record<Size, number> = { small: 3.2, medium: 5.9, large: 8.6 };
@@ -23,7 +23,7 @@ const ADD_AT = 0.6;
 // Seconds between rounds on a 1.5 m hearth. A round gives about twice the gas of a split.
 const PACE: Record<Size, number> = { small: 180, medium: 130, large: 85 };
 export const MIN_FEED_GAP = 38;
-const SMALLER: Record<WoodKind, WoodKind> = { log: 'split', split: 'twig', twig: 'twig' };
+const SMALLER: Record<WoodKind, WoodKind> = { log: 'split', split: 'twig', twig: 'twig', cone: 'cone' };
 
 export interface Goal {
   /** Fraction of rounds long enough to bridge gaps in a wide fire. */

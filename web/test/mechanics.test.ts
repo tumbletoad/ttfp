@@ -89,6 +89,21 @@ test('a short piece dropped on either cut end comes to rest', () => {
   }
 });
 
+test('pine cones dropped on each other and on end come to rest on the bed, whole and too short to chop', () => {
+  let { scene } = hearth(4);
+  const { wood } = hearth(4);
+  for (let i = 0; i < 5; i++) {
+    const cone = scene.fresh('hand', 'cone')!;
+    scene = sleep(scene.place(grip(cone, 0.5, [0.02 * i - 0.04, 0.3, 0.01 * i], 0.7 * i, i === 2 ? 1.5 : undefined))!);
+  }
+  wood.layout(scene);
+  assert.equal(scene.logs.length, 5);
+  for (const l of scene.logs) {
+    assert.ok(scene.touching(l.grain) && middle(l, 1) > FLOOR + 0.02, `rests ${middle(l, 1) - FLOOR} m above the hearth`);
+    assert.equal(wood.chop(scene, { log: l, u: 0.5, point: l.a }, 0), 'short');
+  }
+});
+
 test('a narrow flat coming down on either lip settles and carries the weight', () => {
   const { scene } = hearth(75);
   const piece = grip(scene.fresh()!, 0.5, [0.42, 0.31, 0.02]);

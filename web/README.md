@@ -30,7 +30,7 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Settings**. Tab reaches all three. Sweep the mouse through a flame to bend it briefly. With a finger or pen, start in open air and swipe through the flames. The starting point matters. Drag from a log to move it or from bare coals to blow on them.
 
-Open **Tend the fire** and choose **Log**, **Split** or **Twig**, or press **1**, **2** or **3**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it. Tap the × or press Escape to leave placement mode. Once you place or cancel, you can move the pile as usual.
+Open **Tend the fire** and choose **Log**, **Split**, **Twig** or **Cone**, or press **1**, **2**, **3** or **4**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it. Tap the × or press Escape to leave placement mode. Once you place or cancel, you can move the pile as usual.
 
 **Add** remembers your choice, starting with a log. Press **A**, tap **Add** or focus it and press Enter to lay that kind of wood on the pile. Drag from **Add** to place another piece yourself.
 
@@ -78,7 +78,7 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 
 **Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose how high the flames burn and Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, fire brightness, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose how high the flames burn and Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. A pine cone catches like a twig, flames up almost like a split and is gone in about five minutes. It is too short to chop, and Automatic never adds one. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, fire brightness, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
 Choose **Display → Fire brightness → Dim** for a dark room or **Bright** to see more detail in the shadows. **Normal** restores the original light. The browser remembers your choice. It changes the exposure of the picture without changing the controls, the heat or the pace of the fire.
 
@@ -103,7 +103,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | ? | Show the shortcuts |
 | H | Open Settings |
 | Escape | Close a menu, cancel placement or stop sweeping |
-| 1, 2, 3 | Choose a log, split or twig to place |
+| 1, 2, 3, 4 | Choose a log, split, twig or pine cone to place |
 | W, F, B, C | Choose water, fuel, the blowtorch or copper |
 | X | Sweep wood away |
 | K | Chop a log in two |

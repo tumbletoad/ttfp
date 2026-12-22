@@ -6,6 +6,8 @@ export const WEDGE = 16;
 /** A fresh twig arches by BOW mean radii at its middle. Keep the hollow under its convex contact hull shallow. */
 export const BENT = 32;
 export const BOW = 0.45;
+/** A pine cone. Its scales go all the way around, so no split plane reaches them. */
+export const CONE = 128;
 const BARK = 0.995;
 const polar = (a: number) => ({ x: Math.cos(a), y: Math.sin(a) });
 
@@ -16,7 +18,7 @@ export function timber(l: Log, blocksKey: number) {
   const seed = (w >>> 22) ^ w;
   const turn = 2.4 * ((seed & 1023) / 1024 - 0.42);
   const wedge = (l.cuts & WEDGE) !== 0;
-  const split = wedge ? 0.02 + 0.08 * (seed >>> 22) / 1024 : (l.cuts & SPLIT ? 0.28 : 0.8) + 0.17 * (seed >>> 22) / 1024;
+  const split = l.cuts & CONE ? 1.4 : wedge ? 0.02 + 0.08 * (seed >>> 22) / 1024 : (l.cuts & SPLIT ? 0.28 : 0.8) + 0.17 * (seed >>> 22) / 1024;
   return { roll: turn + (l.roll ?? 0), split, wedge, turn, seed };
 }
 
@@ -46,7 +48,7 @@ function section(cut: number, radius: number) {
 type Hold = { h: number; base?: number; at?: number };
 
 export function sectionArea(cut: number, wedge = false): number {
-  const lost = (h: number) => Math.acos(h) - h * Math.sqrt(1 - h * h);
+  const lost = (h: number) => h < 1 ? Math.acos(h) - h * Math.sqrt(1 - h * h) : 0;
   const bevel = (0.45 + 0.4 * cut) / Math.hypot(0.95, 0.32);
   const area = Math.PI - lost(cut) - lost(bevel);
   if (!wedge) return area;
