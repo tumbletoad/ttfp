@@ -221,6 +221,8 @@ function hearth(open = false) {
       if (surface === 'ash') this.ash.push([x, y]);
       else taps++;
     },
+    breaths: [] as number[],
+    blow(x: number) { this.breaths.push(x); },
     sweepSpent(_x: number, _y: number) { return false; },
     strokes: [] as [string, number, number][],
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
@@ -266,6 +268,51 @@ function hearth(open = false) {
   const up = (key: string) => send(window, 'keyup', 0, 0, { key });
   return { canvas, add, mark, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
+
+test('a hold or a drag on bare coals blows there until it lifts and leaves no scuff', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = hearth();
+    for (const log of h.fire.scene.logs) h.fire.scene = h.fire.scene.remove(log.grain, 'hand');
+    const steps = (n: number) => { for (let i = 0; i < n; i++) h.step(); return h.fire.breaths.splice(0); };
+    const press = () => h.send(h.canvas, 'pointerdown', -0.06, 0.151, { pointerType, button: 0, buttons: 1 });
+    const move = (x: number, y = 0.151) => h.send(h.window, 'pointermove', x, y, { pointerType, buttons: 1 });
+    const release = (x: number) => {
+      h.send(h.window, 'pointerup', x, 0.151, { pointerType, buttons: 0 });
+      h.send(h.canvas, 'click', x, 0.151, { pointerType, detail: 1 });
+    };
+    press();
+    assert.equal(steps(8).length, 0);
+    release(-0.06);
+    assert.equal(h.fire.ash.length, 1);
+    assert.equal(steps(60).length, 0);
+
+    press();
+    const held = steps(60);
+    assert.ok(held.length > 30 && held.every(x => Math.abs(x + 0.06) < 1e-9));
+    assert.ok(h.hands.touchedWood);
+    move(0.2);
+    assert.ok(steps(5).every(x => Math.abs(x - 0.2) < 1e-9));
+    // Off the coals the breath waits. Back on them it goes on.
+    move(0.2, 0.6);
+    assert.equal(steps(5).length, 0);
+    move(0.1);
+    assert.equal(steps(5).length, 5);
+    release(0.1);
+    assert.equal(steps(60).length, 0);
+
+    press();
+    move(0.1);
+    assert.equal(steps(5).length, 5);
+    h.hands.cancel();
+    assert.equal(steps(60).length, 0);
+    release(0.1);
+    assert.equal(h.fire.ash.length, 1);
+
+    h.hands.select('torch');
+    press();
+    assert.equal(steps(60).length, 0);
+  }
+});
 
 test('a bare bed takes one scuff on a completed tap without taking the pointer', () => {
   for (const pointerType of ['mouse', 'touch']) {

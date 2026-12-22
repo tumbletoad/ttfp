@@ -4,7 +4,7 @@ import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
-import { type Key, Rng, fbm } from './rng';
+import { type Key, Rng, fbm, placeSeed } from './rng';
 import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
 import { type Tool, Wood } from './wood';
 import { Poses } from './poses';
@@ -33,6 +33,9 @@ const GUST_STRENGTH_LIFE = 10;
 /** The spark header's slots for bursts: x, y and a count each, from float 4. */
 const KNOCK_SLOTS = 4;
 const TAP_SPARKS = 6;
+/** Seconds a breath takes to build and to die away, and how fast it wakes the coals, per second. */
+const BREATH_BUILDS = 0.25;
+const WAKE = 2;
 
 /** How far the flames have caught across the bed `age` seconds into the opening. */
 function caught(age: number): number {
@@ -101,6 +104,9 @@ export class Fire {
   private readonly clock = new Clock();
   private stroke?: { x: number; y: number; toX: number; toY: number };
   private tip?: { tool: Tool; x: number; y: number; hit?: Hit; steam?: number };
+  /** Where a breath lands along the bed, and how hard it blows, from 0 to 1. */
+  private readonly breath = { x: 0, force: 0 };
+  private blowing = false;
   /** Bursts the wood threw since the last step. */
   private knocks: Knock[] = [];
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
@@ -309,6 +315,29 @@ export class Fire {
     this.knocks.push({ x, y, sparks: surface === 'ash' ? -18 : TAP_SPARKS });
   }
 
+  /** Blows on the coals at `x` for the next fixed step. Call again while the breath lasts. */
+  blow(x: number): void {
+    this.breath.x = x;
+    this.blowing = true;
+  }
+
+  private breathe(step: Float32Array): void {
+    const { breath } = this;
+    breath.force += (Number(this.blowing) - breath.force) * DT / BREATH_BUILDS;
+    this.blowing = false;
+    if (breath.force < 0.01) breath.force = 0;
+    const { x, force } = breath;
+    step[STEP.breath] = x;
+    step[STEP.breath + 1] = force;
+    if (!force) return;
+    this.bed.blow(x, WAKE * DT * force);
+    if (this.steps % 8) return;
+    const rng = new Rng(placeSeed(this.hearth, this.steps, 11));
+    const at = x + rng.uniform(-0.1, 0.1);
+    const sparks = Math.round(3 * force * this.bed.at(at, 0) * rng.uniform(0, 1));
+    if (sparks) this.knocks.push({ x: at, y: BED_TOP, sparks });
+  }
+
   /** The step's largest knocks scuff the ash before the sparks clear their slots. */
   private throwKnocks(): void {
     this.knocks.push(...this.scene.knocks.splice(0));
@@ -385,6 +414,7 @@ export class Fire {
         if (contact) this.bed.disturb(tip.x, z, (tip.tool === 'water' ? -1.6 : 2) * DT * contact);
       }
     }
+    this.breathe(s);
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
     if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);

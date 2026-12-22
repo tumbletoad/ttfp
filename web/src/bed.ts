@@ -13,6 +13,11 @@ const TEND = -Math.expm1(-DT / 12);
 // At the reference release a hand's breadth of fire heats the coals in a few seconds.
 const FEED = DT / (4 * 0.001 * gasPerMeter(STEADY) * 0.10);
 
+/** Coals with less heat than this have gone out. */
+const LAST_GLOW = 0.06;
+/** How much of a breath reaches coals this far along the bed, as in fire.wgsl. */
+const breath = (offset: number) => Math.exp(-((offset / 0.12) ** 2));
+
 export class EmberBed {
   private heat = new Float64Array(0);
   private half = 0;
@@ -75,6 +80,16 @@ export class EmberBed {
         const k = 3 * (i + this.half) + 1 + j;
         this.heat[k] = Math.min(1, Math.max(0, this.heat[k] + delta * w));
       }
+    }
+  }
+
+  /** Air wakes the coals that still glow. Each grows from its own heat, so dead ones stay cold. */
+  blow(x: number, amount: number): void {
+    if (this.undisturbed) return;
+    for (let i = -this.half; i <= this.half; i++) {
+      const reach = amount * breath(i * PITCH - x);
+      const k = 3 * (i + this.half);
+      for (let j = k; j < k + 3; j++) this.heat[j] += reach * Math.max(0, this.heat[j] - LAST_GLOW) * (1 - this.heat[j]);
     }
   }
 

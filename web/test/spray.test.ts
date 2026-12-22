@@ -481,3 +481,40 @@ test('a brush touch catches the visible twig before it falls past the pointer', 
   assert.equal(fire.scene.pick(0, y), undefined);
   assert.ok(fire.probe().wood.some((value, i) => i % 4 === 0 && value > 570));
 });
+
+test('a breath wakes the coals that still glow, enough to light a twig', () => {
+  const params = defaults();
+  const revive = (seconds: number, breath: boolean) => {
+    const fire = hearth(17, 1440, 900, 'embers');
+    fire.tending = { ...fire.tending, autoFeed: false };
+    const run = (seconds: number, blow = false) => {
+      for (let i = 0; i < seconds * 60; i++) {
+        if (blow) fire.blow(0.4);
+        fire.advance(DT, params, 1);
+      }
+    };
+    run(seconds);
+    const before = fire['bed'].at(0.4, 0);
+    run(6, breath);
+    const breathing = () => fire['volume'].grid.step.slice(STEP.breath, STEP.breath + 2);
+    assert.equal(breathing()[1] > 0.9, breath);
+    // Auto can change the grid while the last of a breath fades.
+    fire.resize(1440, 900, 192);
+    run(DT);
+    assert.equal(Math.abs(breathing()[0] - 0.4) < 1e-6 && breathing()[1] > 0.8, breath);
+    const twig = fire.scene.fresh('hand', 'twig')!;
+    fire.tend(fire.scene.place(grip(twig, 0.5, [0.4, 0.2, 0], 0))!);
+    run(20);
+    assert.equal(breathing()[1], 0);
+    const parts = fire['wood'].material(fire.scene.logs[0].grain)!.parts;
+    return { before, after: fire['bed'].at(0.4, 0), aside: fire['bed'].at(-0.4, 0), left: parts.reduce((s, p) => s + p.left / p.initial, 0) };
+  };
+  const [idle, blown] = [false, true].map(b => revive(90, b));
+  assert.equal(blown.before, idle.before);
+  assert.equal(blown.aside, idle.aside);
+  assert.ok(idle.after < idle.before && blown.after > 3 * blown.before);
+  assert.ok(idle.left === 3 && blown.left < 3);
+  // Nothing wakes a bed that has gone out.
+  const [cold, still] = [true, false].map(b => revive(240, b));
+  assert.deepEqual(cold, still);
+});
