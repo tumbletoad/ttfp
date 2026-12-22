@@ -16,9 +16,10 @@ const dir = join(root, 'test');
 const out = mkdtempSync(join(tmpdir(), 'ttfp-web-test-'));
 try {
   const files = readdirSync(dir).filter((f) => f.endsWith('.test.ts'));
-  for (const f of files) {
-    await build({ entryPoints: [join(dir, f)], bundle: true, platform: 'node', format: 'esm', outfile: join(out, f.replace(/\.ts$/, '.mjs')), logLevel: 'warning', plugins: [wgsl] });
-  }
+  await build({
+    entryPoints: files.map((f) => join(dir, f)), outdir: out, outExtension: { '.js': '.mjs' },
+    bundle: true, platform: 'node', format: 'esm', logLevel: 'warning', plugins: [wgsl],
+  });
   const run = spawnSync(process.execPath, ['--test', ...files.map((f) => join(out, f.replace(/\.ts$/, '.mjs')))], { stdio: 'inherit' });
   process.exitCode = run.status ?? 1;
 } finally {
