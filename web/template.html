@@ -196,16 +196,20 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 .row input::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: #fff5e3; }
 .row input:checked { background: var(--gold); }
 .row input:checked::before { transform: translateX(100%); background: #361c0d; }
-/* Fit the switches beside the fire without shrinking targets below 44 screen pixels. */
+/* Fit the settings beside the fire without shrinking targets below 44 screen pixels. */
 @container (min-width: 336px) {
-  #panel form > #display {
+  #panel form > :is(#fire, #display) {
     display: grid; grid-template-columns: min-content minmax(0, 1fr); align-items: center; gap: 6px 10px; padding-block: 12px;
   }
-  #display .row, #untimed { grid-column: 1 / -1; }
-  #display :is(.row, .name) { margin-block: 0; line-height: 1.2; }
-  #display :is(.row, .choices label) { min-height: max(32px, 44px / var(--panel-scale, 1)); }
-  #display .choices { flex-wrap: wrap; }
-  #display .choices label { flex: auto; min-width: calc(44px / var(--panel-scale, 1)); text-align: center; }
+  :is(#fire, #display) > :is(.row, .actions, details, p) { grid-column: 1 / -1; }
+  :is(#fire, #display) > :is(.row, .name, .actions, details) { margin-block: 0; line-height: 1.2; }
+  :is(#fire, #display) :is(.row, summary, .choices label, button) { min-height: max(32px, 44px / var(--panel-scale, 1)); }
+  :is(#fire, #display) .choices { flex-wrap: wrap; }
+  :is(#fire, #display) .choices label { flex: auto; min-width: calc(44px / var(--panel-scale, 1)); text-align: center; }
+  #air + .choices label { flex-direction: row; }
+  #fire .choices svg { width: 25px; height: 15px; stroke-width: 2.4; }
+  #fire .actions { display: flex; flex-wrap: wrap; padding: 0; border: 0; }
+  #fire .actions button { flex: auto; gap: 7px; padding-inline: 9px; }
 }
 .actions { display: grid; gap: 6px; padding-top: 15px; margin-top: 14px; border-top: 1px solid var(--line); }
 .actions button { justify-content: start; padding-inline: 11px; font-weight: 550; border-radius: 8px; }
@@ -414,7 +418,7 @@ Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" a
 <button type="button" id="lay" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg><span>Add log</span><kbd aria-hidden="true">A</kbd></button>
 <button id="relight" type="button" aria-keyshortcuts="R">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
-Light a fresh fire<kbd aria-hidden="true">R</kbd>
+Fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
 </div>
 </section>
