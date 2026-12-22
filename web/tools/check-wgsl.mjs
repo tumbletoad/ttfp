@@ -20,6 +20,7 @@ const modules = {
   composite: ['camera', 'view', 'light', 'material', 'composite'],
   surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
   tone: ['tone'],
+  roast: ['camera', 'view', 'light', 'roast'],
 };
 const sources = Object.fromEntries(
   Object.entries(modules).map(([name, parts]) => {

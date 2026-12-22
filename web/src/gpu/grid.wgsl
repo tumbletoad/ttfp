@@ -21,6 +21,8 @@ struct Step {
   breath: vec2f,
   // The way hot gas rises in the picture, a unit vector.
   up: vec2f,
+  // A burning marshmallow in the picture, meters. Zero for none.
+  flare: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;

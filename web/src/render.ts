@@ -14,12 +14,14 @@ import { SURFACE_TAU } from './material';
 import compositeWgsl from './gpu/composite.wgsl';
 import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
+import roastWgsl from './gpu/roast.wgsl';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP, TOOL } from './grid';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth } from './scene';
 import { compile } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
 import type { Poses } from './poses';
+import { type Marshmallow, Roaster } from './roast';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
 import type { Passes } from './timing';
@@ -96,6 +98,9 @@ interface Blur {
 const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, usage: number): GPUTexture =>
   device.createTexture({ size: [Math.max(w, 1), Math.max(h, 1)], format, usage });
 
+// Only ash, drops, vapour and what a hand holds up attenuate the light behind them.
+const streak: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
+
 async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const lightTarget = lightFormat(device);
   const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
@@ -106,8 +111,6 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const tone = module(toneWgsl);
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
-  // Only ash, drops and vapour attenuate the light behind them.
-  const streak: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
   const over: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' };
   return compile(device, {
     emit: compute(light, 'emit'),
@@ -198,6 +201,8 @@ export class Renderer {
   private dropsUntil = 0;
   private alpha = 1;
   private streakGroup!: GPUBindGroup;
+  private hearth: GPUBindGroupEntry[] = [];
+  roaster?: Roaster;
   private toneGroup!: GPUBindGroup;
   /** Timestamp writes for a motion or layout pass. */
   timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
@@ -236,6 +241,17 @@ export class Renderer {
   }
 
   private gripExposure = 1;
+
+  get marshmallow(): Marshmallow | undefined {
+    return this.roaster?.held;
+  }
+
+  /** The first one compiles its shader, so a fire without it pays nothing. */
+  set marshmallow(held: Marshmallow | undefined) {
+    if (held) this.roaster ??= new Roaster(this.device, lightFormat(this.device), { color: streak, alpha: streak }, cameraWgsl + viewWgsl + lightWgsl + roastWgsl);
+    if (this.roaster) this.roaster.held = held;
+  }
+
   setBrightness(value: Brightness): void {
     // Let the cue follow the room halfway, so a held split neither disappears nor looks alight.
     this.gripExposure = Math.sqrt(EXPOSURE.normal / EXPOSURE[value]);
@@ -668,7 +684,7 @@ export class Renderer {
         { binding: 18, resource: { buffer: this.bedLight } },
       ],
     });
-    const hearth: GPUBindGroupEntry[] = [
+    const hearth: GPUBindGroupEntry[] = this.hearth = [
       { binding: 0, resource: { buffer: this.viewBuf } },
       { binding: 1, resource: { buffer: this.soot } },
       { binding: 2, resource: { buffer: this.therm } },
@@ -688,6 +704,7 @@ export class Renderer {
       { binding: 20, resource: { buffer: this.poses.wood } },
       { binding: 21, resource: { buffer: this.timber.heat.table } },
     ];
+    this.roaster?.forget();
     this.compositeGroup = d.createBindGroup({ layout: this.pipes.composite.getBindGroupLayout(0), entries: hearth });
     // A remnant brings its own material and wood.
     this.remnantGroup = d.createBindGroup({
@@ -920,6 +937,7 @@ export class Renderer {
     rp.setPipeline(this.pipes.streak);
     rp.setBindGroup(0, this.streakGroup);
     rp.draw(4, SPARKS + (this.ticks < this.dropsUntil ? DROPS : 0));
+    this.roaster?.draw(rp, () => this.hearth.filter(e => [0, 1, 3, 4, 5, 6, 8, 19].includes(e.binding)));
     rp.end();
     pass = passes.compute(encoder, 'bloom');
     pass = passes.stage(pass, 'bloom/halve');

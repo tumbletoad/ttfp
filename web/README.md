@@ -54,6 +54,8 @@ Middle-click a piece to take it out at once. Keep the middle button down and dra
 
 Choose **Chop** or press **K** to cut a long log into shorter pieces. Aim along the wood. The gold line shows the cut and stops short of either end. Release your finger or mouse button to chop, or use the arrows and press Enter. Press Escape before letting go to cancel. The two pieces keep the heat and fuel from their part of the log. You can move them separately or chop a long piece again.
 
+Choose **Roast** or press **Y** to hold a marshmallow over the fire. It follows the mouse, stays just above your finger or moves with the arrows. The stick turns by itself. Low over the coals, clear of the flames, it turns golden in about half a minute. In the flames it browns before the middle melts and soon catches fire. A quick swing puts it out, and so does a tap. Tap it or press Enter to eat it. The label says how it turned out, and a fresh one follows. Press Escape or choose × to put it away.
+
 To undo the last change you made to the wood, press **Z**, **Ctrl+Z** or **⌘Z**, or choose **Settings → Fire → Undo wood change**. A whole sweep counts as one change. This restores the wood, fuel and coals from before the change, including any pieces that fell. It also undoes any burning or feeding since then. The flames and moving air continue. Your settings and timer stay in effect.
 
 To put the pile back as it was just before undoing, choose **Redo wood change** or press **Shift+Z**, **Ctrl+Y**, **Ctrl+Shift+Z** or **⌘⇧Z**. You can go back and forth until you add, nudge, move, cut or remove wood again. Spraying and blowing do not start a new undo. A new fire or a reload clears it.
@@ -102,6 +104,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | X | Sweep wood away |
 | K | Chop a log in two |
 | G | Move a piece without dragging |
+| Y | Roast a marshmallow |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | P | Pause for a photo or resume |

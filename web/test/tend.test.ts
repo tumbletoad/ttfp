@@ -7,6 +7,7 @@ import { axes } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Hit, inFrame, Scene, type Log } from '../src/scene';
 import { BENT } from '../src/solid';
+import type { Marshmallow } from '../src/roast';
 import { lift, tending } from '../src/tend';
 
 function pile(seed = 17) {
@@ -232,12 +233,14 @@ function hearth(open = false) {
     gusts: [] as number[][],
     stir(x: number, y: number, from: { x: number; y: number }) { this.gusts.push([from.x, from.y, x, y]); },
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
+    marshmallow: undefined as Marshmallow | undefined,
     departed: [] as number[],
     depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
   };
   let full = 0;
+  const tastes: string[] = [];
   const hands = tending(canvas as unknown as HTMLCanvasElement, add as unknown as HTMLButtonElement,
-    () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; });
+    () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, taste => tastes.push(taste));
   const at = (x: number, y: number) => ({
     clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
@@ -265,6 +268,7 @@ function hearth(open = false) {
   const step = () => {
     clock += 1000 / 60;
     hands.sample();
+    fire.marshmallow?.step(1, 1 / 60);
     fire.scene.advance(1 / 60);
   };
   const over = (el: Element | null) => { under = el; };
@@ -272,7 +276,7 @@ function hearth(open = false) {
     send(window, 'wheel', 0, 0, { deltaMode: 0, deltaX, deltaY, ...more });
   const key = (key: string, more = {}) => hands.key({ key, target: canvas, ...more } as unknown as KeyboardEvent);
   const up = (key: string) => send(window, 'keyup', 0, 0, { key });
-  return { canvas, add, mark, cut, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
+  return { canvas, add, mark, cut, key, up, over, fire, tastes, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
 
 test('a hold or a drag on bare coals blows there until it lifts and leaves no scuff', () => {
@@ -3284,4 +3288,89 @@ test('a tap or a hand names the wood it moves from the fire, so it keeps its hea
   fresh.step();
   assert.ok(fresh.grains().includes(log.grain));
   assert.ok(fresh.tended.every(t => t.picked === undefined));
+});
+
+function roasting(pointerType = 'mouse') {
+  const h = hearth();
+  h.hands.select('roast');
+  const wait = (n: number) => { while (n--) h.step(); };
+  const held = () => h.fire.marshmallow!;
+  const down = (x: number, y: number) => h.send(h.canvas, 'pointerdown', x, y, { pointerType, button: 0, buttons: 1 });
+  // The window hears what bubbles up from the canvas.
+  const bubble = (type: string, x: number, y: number, buttons: number) => {
+    const e = Object.assign(new Event(type), { pointerId: 1, isPrimary: true, pointerType, buttons, ...h.at(x, y) });
+    Object.defineProperty(e, 'target', { value: h.canvas });
+    h.window.dispatchEvent(e);
+  };
+  const move = (x: number, y: number, buttons = 1) => bubble('pointermove', x, y, buttons);
+  const up = (x: number, y: number) => bubble('pointerup', x, y, 0);
+  const near = (x: number, y: number) => assert.ok(Math.hypot(held().x - x, held().y - y) < 0.01, `${held().x}, ${held().y}`);
+  return { ...h, wait, held, down, move, up, near };
+}
+
+test('a marshmallow follows a mouse, and a finger holds it from below and leaves it there', () => {
+  const m = roasting(), logs = m.fire.scene.logs;
+  m.move(0.2, 0.4, 0);
+  m.wait(90);
+  m.near(0.2, 0.4);
+  const t = roasting('touch');
+  t.down(-0.2, 0.3);
+  t.move(-0.1, 0.3);
+  t.wait(90);
+  assert.ok(Math.abs(t.held().x + 0.1) < 0.01 && t.held().y > 0.35);
+  t.up(-0.1, 0.3);
+  const { x, y } = t.held();
+  t.wait(60);
+  t.near(x, y);
+  // It passes in front of the wood without touching it.
+  assert.equal(m.fire.scene.logs, logs);
+  assert.deepEqual([...m.tastes, ...t.tastes], []);
+});
+
+test('a tap on the marshmallow or Enter eats it and brings a fresh one, but a drag does not', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = roasting(pointerType);
+    h.wait(90);
+    const { x, y } = h.held(), first = h.held();
+    first.toast.fill(1);
+    first.middle = 330;
+    h.down(x, y);
+    h.move(x + 0.2, y);
+    h.up(x + 0.2, y);
+    assert.equal(h.held(), first);
+    h.wait(90);
+    h.down(first.x, first.y);
+    h.up(first.x, first.y);
+    assert.deepEqual(h.tastes, ['Golden brown. Perfect.']);
+    assert.ok(h.held() !== first && Math.max(...h.held().toast) === 0);
+    h.key('Enter');
+    assert.equal(h.tastes.length, 2);
+  }
+});
+
+test('a tap blows out a burning marshmallow before the next one eats it', () => {
+  const h = roasting();
+  h.wait(90);
+  const first = h.held();
+  first.burning = true;
+  h.key('Enter');
+  assert.ok(!first.burning && h.held() === first && !h.tastes.length);
+  h.key('Enter');
+  assert.equal(h.tastes.length, 1);
+});
+
+test('looking away keeps the marshmallow over the fire and cancelling puts it away', () => {
+  const h = roasting();
+  h.wait(30);
+  const first = h.held();
+  h.window.dispatchEvent(new Event('blur'));
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(h.held(), first);
+  h.key('ArrowRight');
+  h.wait(60);
+  assert.ok(h.held().goal.x > 0);
+  h.hands.cancel();
+  assert.equal(h.held(), undefined);
+  assert.equal(h.hands.armed, undefined);
+  h.wait(5);
 });
