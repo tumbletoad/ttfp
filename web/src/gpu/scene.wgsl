@@ -49,6 +49,7 @@ const BROKEN_A: u32 = 4u;
 const BROKEN_B: u32 = 8u;
 const WEDGE: u32 = 16u;
 const BENT: u32 = 32u;
+const CONE: u32 = 128u;
 const BOW: f32 = 0.45;
 
 fn log_at(n: u32) -> Log {
@@ -145,6 +146,7 @@ fn edge_wear(delta: f32) -> f32 {
 // Signed distances to the bark, split planes and end, in meters. The same chipped
 // section sets the visible outline, contact and the layer of fuel around the wood.
 fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
+  if ((l.kind & CONE) != 0u) { return cone_section(l, f, q); }
   let r = radius_at(l, q.x / f.len);
   let yz = q.yz - bend(f, q.x);
   let c = yz / r;
@@ -177,6 +179,45 @@ fn section(l: Log, f: Timber, q: vec3f) -> vec3f {
     cut += min(r, 0.35 * f.len) * (0.16 + 0.55 * (max(lip, 0.0) + edge_wear(lip)) + relief);
   }
   return vec3f(r * (bark + wear), r * (plane + wear), cut);
+}
+
+// The scales of a pine cone sit where five spirals one way cross eight the other. Each step
+// along a spiral turns by the first number, in turns, and climbs by the second, in SCALE_STEP.
+const FIVE: vec2f = vec2f(-0.0901699, 5.0 / 13.0);
+const EIGHT: vec2f = vec2f(0.0557281, 8.0 / 13.0);
+const SCALE_STEP: f32 = 0.013;
+
+// The scale on top at a point: its height as a share of the radius, its own number, how far
+// its tip still lies ahead and how far the boss on its back lies, in meters.
+struct Scale { height: f32, id: f32, tip: f32, boss: f32 }
+
+fn cone_scale(seed: u32, q: vec3f) -> Scale {
+  let at = vec2f(atan2(q.z, q.y + 1e-9) / TAU, q.x / SCALE_STEP);
+  // Whole numbers here are scales, and once around the cone leads back to the same one.
+  let grid = 13.0 * vec2f(EIGHT.x * at.y - EIGHT.y * at.x, FIVE.y * at.x - FIVE.x * at.y);
+  let cell = floor(grid);
+  var top = Scale(-9.0, 0.0, 0.0, 0.0);
+  for (var k = 0u; k < 4u; k++) {
+    let n = cell + vec2f(f32(k & 1u), f32(k >> 1u));
+    let off = (grid.x - n.x) * FIVE + (grid.y - n.y) * EIGHT;
+    let across = 22.6 * abs(off.x);
+    let ahead = SCALE_STEP * off.y;
+    let id = fhash(seed + 30u, i32(5.0 * n.x + 8.0 * n.y), 0);
+    // It rises toward a rounded tip and drops to the next scale there.
+    let tip = 0.0068 - 0.005 * across * across + 0.0013 * (id - 0.5) - ahead;
+    let height = 0.785 + 0.2 * saturate((ahead + 0.011) / 0.0178) - 0.1 * across * across
+      - 0.42 * smoothstep(-0.0006, 0.001, -tip) + 0.03 * id;
+    if (height > top.height) { top = Scale(height, id, tip, length(vec2f(ahead - 0.0024, 0.0105 * across))); }
+  }
+  return top;
+}
+
+fn cone_section(l: Log, f: Timber, q: vec3f) -> vec3f {
+  let u = q.x / f.len;
+  let r = radius_at(l, u);
+  // Both ends close in a dome.
+  let e = 1.0 - clamp(min(u / 0.1, (1.0 - u) / 0.16), 0.0, 1.0);
+  return vec3f(length(q.yz) - r * sqrt(1.0 - e * e) * cone_scale(f.seed, q).height, -r, -min(q.x, f.len - q.x));
 }
 
 fn outside(l: Log, f: Timber, q: vec3f) -> f32 {
@@ -608,9 +649,10 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   let yz = q.yz - bend(f, q.x);
   let face = f.basis * normalize(slope);
   let hot = exposure(world, n);
-  let end = d.z >= max(d.x, d.y);
+  let cone = (l.kind & CONE) != 0u;
+  let end = !cone && d.z >= max(d.x, d.y);
   let intact = (l.kind & BARK_ON) != 0u;
-  let rim = smoothstep(-0.012, 0.0, min(d.z, max(d.x, d.y)));
+  var rim = smoothstep(-0.012, 0.0, min(d.z, max(d.x, d.y)));
   // Keep the seam under the log whichever way the grain runs.
   let up = normalize(vec2f(f.basis[1].y, f.basis[2].y));
   let angle = atan2(up.x * yz.y - up.y * yz.x, dot(up, yz));
@@ -655,6 +697,17 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let early = (1.0 - late) * smoothstep(-0.52, 0.18, wobble);
     tone = 0.68 + 0.25 * wobble + (1.0 - shell) * early * (0.40 + 0.65 * sap);
     raw = (0.508 + 0.14 * sap - 0.23 * late + 0.073 * dust + 0.068 * wobble) * (1.0 - 0.72 * shell) * (1.0 - 0.85 * depth);
+  } else if (cone) {
+    let s = cone_scale(seed, q);
+    // The gaps between the scales look into the hot core, and thin tips burn first.
+    depth = 1.0 - smoothstep(0.8, 0.88, s.height);
+    vent = depth;
+    let lip = 1.0 - smoothstep(0.0, 0.0024, s.tip);
+    rim = 0.7 * lip;
+    weathering = 1.5 * s.id - 0.75;
+    tone = 0.5 + 0.45 * s.id + 0.5 * lip;
+    raw = mix(0.34, 0.07, depth) * (0.85 + 0.3 * s.id) * (1.0 + 0.35 * lip)
+      * (1.0 - 0.45 * (1.0 - smoothstep(0.0013, 0.0027, s.boss))) * (1.0 + 0.2 * dust);
   } else {
     let warp = coal_fbm(seed + 4u, uv / vec2f(0.052, 0.021), 3);
     let curl = coal_fbm(seed + 9u, uv / vec2f(0.018, 0.008), 2);

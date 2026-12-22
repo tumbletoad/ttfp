@@ -5,7 +5,7 @@ import { choose, gap, goal } from '../src/feed';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { grip, inFrame, type Log, Scene } from '../src/scene';
+import { grip, inFrame, type Log, Scene, type WoodKind } from '../src/scene';
 import { Wood } from '../src/wood';
 
 // TTFP_SOAK=1 npm test runs the same checks through full cycles of burning and replacement.
@@ -52,6 +52,30 @@ function fire(seed: number, width: number, height: number, setup: Partial<Wood> 
   }, 0);
   return Object.assign(it, { run, hand, litres, goal: () => goal(wood.target, it.scene.reach(0.9), wood.autoKind) });
 }
+
+test('a pine cone catches with a twig, flames higher and is gone well before a split', () => {
+  const lay = (kind: WoodKind) => {
+    const it = fire(9, 1920, 1080, { autoFeed: false });
+    it.run(20);
+    const log = it.scene.fresh('hand', kind)!;
+    it.hand(it.scene.add(log, true));
+    let caught = Infinity, peak = 0, half = Infinity;
+    for (let s = 0.5; s <= 240; s += 0.5) {
+      it.run(0.5);
+      const now = it.wood.remnant(log.grain)?.state;
+      if (!now) break;
+      const gas = now[1] + now[5] + now[9];
+      if (gas > 2e-5) caught = Math.min(caught, s);
+      if (now[3] + now[7] + now[11] > 1.5) half = Math.min(half, s);
+      peak = Math.max(peak, gas);
+    }
+    return { caught, peak, half };
+  };
+  const twig = lay('twig'), cone = lay('cone'), split = lay('split');
+  assert.ok(cone.caught < twig.caught + 5, `cone ${cone.caught} s, twig ${twig.caught} s`);
+  assert.ok(cone.peak > 2 * twig.peak, `cone ${cone.peak}, twig ${twig.peak}`);
+  assert.ok(cone.half < 0.6 * split.half, `cone ${cone.half} s, split ${split.half} s`);
+});
 
 test('the goal grows with the bed and the size, and a narrow fire never gets a piece of more than 60% of it', () => {
   const [narrow, wide] = [0.2, 0.7].map(r => goal('medium', r));

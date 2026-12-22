@@ -5,6 +5,7 @@ import type { SavedFire } from './fire';
 import type { Params } from './life';
 import type { Key } from './rng';
 import { MAX_LOGS } from './scene';
+import { CONE, WEDGE } from './solid';
 
 /** A fire as plain data, to burn on in another page. */
 export interface Held {
@@ -96,12 +97,16 @@ const all = (fields: Record<string, Check>): Check => v => !!v && typeof v === '
   Object.keys(v).every(k => Object.hasOwn(fields, k)) &&
   Object.entries(fields).every(([k, check]) => check((v as Record<string, unknown>)[k]));
 
+// A cone is round. Shaped as a wedge it has no volume.
+const BOTH = CONE | WEDGE;
 const amount = within(0, 1e9), grain = within(-1e9, 1e9), end = list(within(-50, 50), 3);
 const wood = {
-  a: end, b: end, ra: within(1e-4, 0.5), rb: within(1e-4, 0.5), girth: list(within(0, 4), 4), core: flag, cuts: within(0, 255),
-  grain, source: maybe(grain), grainOffset: maybe(within(0, 50)), roll: maybe(grain), kind: maybe(one('log', 'split', 'twig')),
+  a: end, b: end, ra: within(1e-4, 0.5), rb: within(1e-4, 0.5), girth: list(within(0, 4), 4), core: flag, cuts: (v: unknown) => within(0, 255)(v) && ((v as number) & BOTH) !== BOTH,
+  grain, source: maybe(grain), grainOffset: maybe(within(0, 50)), roll: maybe(grain), kind: maybe(one('log', 'split', 'twig', 'cone')),
 };
-const part = all({ capacity: amount, initial: amount, left: amount, kelvin: within(1, 5000), moisture: amount, damp: amount, coat: amount });
+// An empty section or more than all of its face wet would divide by nothing or run the fire backward.
+const share = within(0, 1), stock = within(1e-6, 1e3);
+const part = all({ capacity: stock, initial: stock, left: within(0, 1e3), kelvin: within(1, 5000), moisture: amount, damp: share, coat: share });
 const held = all({
   format: v => v === FORMAT,
   seed: list(within(0, 2 ** 32 - 1), 2),

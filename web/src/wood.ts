@@ -13,6 +13,8 @@ const AREA = 0.5;
 const STOCK = 0.001 * gasPerMeter(STEADY) * 480 / (AREA * 0.045 / 2);
 // Drying a fresh face takes as much heat as raising the wood by this many kelvin.
 const DRYING = 260;
+// The open scales of a pine cone give it this many times the surface of its outline.
+const SCALES = 2.2;
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
 // Gas flux at half response (m³/s per m²). A small flame can expose a hot face
@@ -124,7 +126,7 @@ class Section {
     const a = radius(log, i), b = radius(log, i + 1);
     const length = Math.hypot(log.b[0] - log.a[0], log.b[1] - log.a[1], log.b[2] - log.a[2]) / 3;
     this.radius = 0.5 * (a + b);
-    this.area = Math.PI * (a + b) * Math.hypot(length, a - b);
+    this.area = Math.PI * (a + b) * Math.hypot(length, a - b) * (log.kind === 'cone' ? SCALES : 1);
     this.capacity = STOCK * Math.PI * length * (a * a + a * b + b * b) / 3;
     this.left = this.initial = stock * this.capacity;
     this.kelvin = kelvin;
