@@ -747,6 +747,7 @@ async function start(): Promise<void> {
   });
   const rack = document.querySelector<HTMLButtonElement>('#rack')!;
   const thermoClose = document.querySelector<HTMLButtonElement>('#thermo [data-close]')!;
+  const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#thermo button'));
   const bar: HTMLElement[] = [rack, add, gear];
   for (const button of [add, gear]) button.addEventListener('focus', () => tray.hidePopover());
   const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
@@ -799,8 +800,11 @@ async function start(): Promise<void> {
       e.preventDefault();
       return;
     }
-    if (remote && (dx || dy) && (e.target === intent || e.target === thermoClose)) {
-      if (!e.repeat && dy !== -1) canvas.focus();
+    if (remote && (dx || dy) && (e.target === intent || probeButtons.includes(e.target as HTMLButtonElement))) {
+      if (dx && e.target !== intent) {
+        const i = probeButtons.indexOf(e.target as HTMLButtonElement);
+        probeButtons[(i + dx + probeButtons.length) % probeButtons.length].focus();
+      } else if (!e.repeat && dy !== -1) canvas.focus();
       e.preventDefault();
       return;
     }
@@ -850,6 +854,7 @@ async function start(): Promise<void> {
     else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
+      else if (key === 'i') thermo.map();
       else if ((key === 'enter' || key === ' ') && (e.target === document.body || e.target === canvas)) thermo.pin();
       else return;
       e.preventDefault();
@@ -1173,7 +1178,7 @@ async function start(): Promise<void> {
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
-    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
+    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped);
     if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
@@ -1519,7 +1524,7 @@ async function start(): Promise<void> {
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       renderer.update(alpha, fire.reach());
       const encoder = device.createCommandEncoder();
-      renderer.frame(encoder, texture.createView(), passes);
+      renderer.frame(encoder, texture.createView(), passes, thermo.mapped);
       encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
       device.queue.submit([encoder.finish()]);
       await buf.mapAsync(GPUMapMode.READ);
