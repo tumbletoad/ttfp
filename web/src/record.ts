@@ -5,6 +5,7 @@
 import type { Tending } from './fire';
 import type { Params } from './life';
 import { type CpuSpans, type CpuStage, spread } from './profile';
+import type { Opening } from './scene';
 import type { Volume } from './volume';
 import type { Method, Timing, Unavailable } from './timing';
 
@@ -48,7 +49,7 @@ export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
   | ({ kind: 'state' } & RecordState)
   | ({ kind: 'tending' } & Tending)
-  | { kind: 'relight'; key: [number, number] }
+  | { kind: 'relight'; key: [number, number]; opening: Opening }
   | { kind: 'error'; message: string };
 /**
  * A change, when it happened, ms after the record's first frame, and the index of the
@@ -72,9 +73,10 @@ export interface Recording {
   duration: number;
   /** `performance.now()` at the first frame. */
   startedAt: number;
-  /** Initial seed (null if drawn), key, fire parameters, tending choices and age in seconds. */
+  /** Initial seed (null if drawn), opening, key, fire parameters, tending choices and age in seconds. */
   fire: {
     seed: number | null;
+    opening: Opening;
     key: [number, number];
     params: Params & Tending;
     substeps: number;
