@@ -1040,15 +1040,7 @@ async function start(): Promise<void> {
     /** The projected field buffer and where each field lies, for measuring the fire. */
     async readFront(): Promise<{ f: Float32Array; at: Record<string, number>; nx: number; ny: number; h: number }> {
       const g = fire.volume.grid;
-      const buf = device.createBuffer({ size: g.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(g.buffer, 0, buf, 0, g.bytes);
-      device.queue.submit([encoder.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      const f = new Float32Array(buf.getMappedRange().slice(0));
-      buf.unmap();
-      buf.destroy();
-      return { f, at: g.at, nx: g.nx, ny: g.ny, h: g.h };
+      return { f: await g.read(device), at: g.at, nx: g.nx, ny: g.ny, h: g.h };
     },
     /**
      * The flame's height above the bed over `seconds`, as the terminal's dump measures it:
@@ -1059,15 +1051,15 @@ async function start(): Promise<void> {
       const rows: number[][] = [];
       for (let s = 0; s < seconds; s += every) {
         await hooks.run(every);
-        const { f, at, nx, ny, h: cell } = await hooks.readFront();
+        const grid = fire.volume.grid;
+        const { nx, ny, h: cell } = grid;
         const half = fire.scene.halfWidth / cell;
+        const light = await grid.read(device, grid.at.light, nx * ny);
         const tops: number[] = [];
         for (let i = Math.ceil(0.5 * nx - half); i < Math.floor(0.5 * nx + half); i++) {
           let top = 0;
           for (let j = ny - 1; j >= 0; j--) {
-            const k = j * nx + i;
-            const light = 4 * f[at.light + k];
-            if (light >= 0.05) {
+            if (4 * light[j * nx + i] >= 0.05) {
               top = Math.max((j + 0.5) * cell - BED_TOP, 0);
               break;
             }
@@ -1076,9 +1068,8 @@ async function start(): Promise<void> {
         }
         rows.push(tops);
       }
-      const cols = rows[0].length;
-      const meanTop = (i: number): number => rows.reduce((a, r) => a + r[i], 0);
-      const axes = Array.from({ length: cols }, (_, i) => i).sort((a, b) => meanTop(b) - meanTop(a)).slice(0, Math.ceil(cols / 4));
+      const sums = rows[0].map((_, i) => rows.reduce((a, r) => a + r[i], 0));
+      const axes = sums.map((_, i) => i).sort((a, b) => sums[b] - sums[a]).slice(0, Math.ceil(sums.length / 4));
       const tops = rows.flatMap((r) => axes.map((i) => r[i])).sort((a, b) => a - b);
       const reached = (share: number): number => tops[Math.floor((1 - share) * (tops.length - 1))];
       return { mean: tops.reduce((a, b) => a + b, 0) / tops.length, half: reached(0.5), tenth: reached(0.1) };
@@ -1086,16 +1077,8 @@ async function start(): Promise<void> {
     /** The flames' light, as the dump measures it, in rows `j0` to `j1` of the columns in sight. */
     async lightRows(j0: number, j1: number): Promise<{ light: Float32Array; cols: number; rows: number; cell: number; bedSurface: number }> {
       const g = fire.volume.grid;
-      const n = (j1 - j0) * g.nx;
-      const buf = device.createBuffer({ size: 4 * n, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(g.buffer, 4 * (g.at.light + j0 * g.nx), buf, 0, 4 * n);
-      device.queue.submit([encoder.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      const f = new Float32Array(buf.getMappedRange().slice(0));
-      buf.unmap();
-      buf.destroy();
       const half = Math.floor(fire.scene.halfWidth / g.h);
+      const f = await g.read(device, g.at.light + j0 * g.nx, (j1 - j0) * g.nx);
       const i0 = Math.ceil(0.5 * g.nx - half);
       const cols = 2 * half;
       const rows = j1 - j0;

@@ -70,6 +70,20 @@ export class Grid {
     device.queue.writeBuffer(this.buffer, 4 * this.at.bank, this.bank);
   }
 
+  /** Read just the projection fields a measurement needs. Offsets and lengths are in floats. */
+  async read(device: GPUDevice, start = 0, count = this.bytes / 4 - start): Promise<Float32Array> {
+    const buf = device.createBuffer({ size: 4 * count, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const encoder = device.createCommandEncoder();
+      encoder.copyBufferToBuffer(this.buffer, 4 * start, buf, 0, 4 * count);
+      device.queue.submit([encoder.finish()]);
+      await buf.mapAsync(GPUMapMode.READ);
+      return new Float32Array(buf.getMappedRange().slice(0));
+    } finally {
+      buf.destroy();
+    }
+  }
+
   destroy(): void {
     this.buffer.destroy();
     this.gridUniform.destroy();
