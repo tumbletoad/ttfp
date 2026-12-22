@@ -1141,24 +1141,16 @@ async function start(): Promise<void> {
     async bench(seconds: number): Promise<unknown> {
       hands.stopSpraying();
       running = false;
+      // Let the page's already queued draw finish outside the measurement.
+      await new Promise((r) => requestAnimationFrame(r));
       timing?.flush();
       await device.queue.onSubmittedWorkDone();
-      timing?.report();
-      const frameGpu: number[] = [];
-      const passesSum: Record<string, number> = {};
-      let windows = 0;
+      timing?.forget();
       const cpu: number[] = [];
       const intervals: number[] = [];
       const t0 = performance.now();
       let prev = t0;
       let steps = 0;
-      const collect = (): void => {
-        const r = timing?.report();
-        if (!r) return;
-        windows++;
-        frameGpu.push(...r.all);
-        for (const [k, v] of Object.entries(r.passes)) passesSum[k] = (passesSum[k] ?? 0) + v;
-      };
       await new Promise<void>((done) => {
         const tick = (now: number): void => {
           intervals.push(now - prev);
@@ -1168,10 +1160,6 @@ async function start(): Promise<void> {
           last = now;
           draw();
           cpu.push(performance.now() - c0);
-          if (now > reportAt) {
-            reportAt = now + 1000;
-            collect();
-          }
           if (now - t0 < seconds * 1000) requestAnimationFrame(tick);
           else done();
         };
@@ -1181,16 +1169,15 @@ async function start(): Promise<void> {
       timing?.flush();
       await device.queue.onSubmittedWorkDone();
       await new Promise((r) => setTimeout(r, 200));
-      collect();
+      // One report gives every timed frame equal weight, even in a short last second.
+      const gpu = timing?.report();
       const stats = (xs: number[]): { mean: number; p50: number; p99: number; max: number } | undefined => {
         if (!xs.length) return undefined;
         const s2 = xs.slice().sort((a, b) => a - b);
         return { mean: s2.reduce((a, b) => a + b, 0) / s2.length, p50: s2[Math.floor(0.5 * s2.length)], p99: s2[Math.floor(0.99 * (s2.length - 1))], max: s2[s2.length - 1] };
       };
       intervals.shift();
-      const passMeans: Record<string, number> = {};
-      for (const [k, v] of Object.entries(passesSum)) passMeans[k] = v / Math.max(windows, 1);
-      return { seconds, frames: cpu.length, steps, gpuFramesTimed: frameGpu.length, cpuMs: stats(cpu), intervalMs: stats(intervals), gpuMs: stats(frameGpu), passes: passMeans };
+      return { seconds, frames: cpu.length, steps, gpuFramesTimed: gpu?.frames ?? 0, cpuMs: stats(cpu), intervalMs: stats(intervals), gpuMs: stats(gpu?.all ?? []), passes: gpu?.passes ?? {} };
     },
   };
   (window as unknown as { ttfp: typeof hooks }).ttfp = hooks;
