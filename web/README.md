@@ -106,6 +106,12 @@ The keys also act while Settings is open. With the thermometer open and the fire
 
 To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
 
+### Save a fire for another evening
+
+Open **Settings → Fire → Saved fire** and choose **Save this fire**. You can light other fires or close the tab. **Return to saved fire** brings back the wood, its remaining fuel, the hot coals and this fire’s airflow, width, chimney and sparks. The flames build up again. Moving wood settles into place. The current tending choices and stop time stay in effect.
+
+The browser keeps one saved fire here until you replace it, forget it or clear site data. A private window may refuse storage or discard it when you leave. The saved fire never opens by itself. A recording marks a return with a `restore` event.
+
 ### After a reload
 
 The tab remembers its pile. After a reload, a tab the browser put away or a graphics failure, the wood lies where you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. A new tab, a new version of the page or an address with a `seed` starts its own fire. Press R when you want a fresh one.

@@ -4,6 +4,7 @@
 
 import { Awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
+import { favorite } from './favorite';
 import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT } from './grid';
@@ -426,7 +427,9 @@ async function start(): Promise<void> {
     fire?.destroy();
     fire = start instanceof Fire ? start : new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
-    rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
+    if (typeof start === 'object') {
+      rec?.change({ kind: 'restore', key: [...seed], opening: start.opening, steps: start.steps, params: { ...params } });
+    } else rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -629,6 +632,13 @@ async function start(): Promise<void> {
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
+  favorite(panel, () => ({ at: Date.now(), seed, params, fire: fire.save() }), saved => {
+    panel.close();
+    seed = saved.seed;
+    seedNumber = null;
+    Object.assign(params, saved.params);
+    light(saved.fire);
+  });
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
   panel.addEventListener('click', e => {
