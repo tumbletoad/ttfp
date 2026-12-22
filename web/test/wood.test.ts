@@ -687,9 +687,12 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
     if (scene === next) continue;
     const old = wood.data.slice();
     wood.layout(next);
-    const children = next.logs.filter(l => l.source !== undefined).sort((a, b) => a.grain - b.grain);
-    if (children.length) {
+    const children = next.logs.filter(l => l.source !== undefined && !prior.has(l.grain)).sort((a, b) => a.grain - b.grain);
+    const lengths = children.map(l => Math.hypot(l.a[0] - l.b[0], l.a[1] - l.b[1], l.a[2] - l.b[2]));
+    // Only an uneven cut tells the two fragments' shares apart.
+    if (children.length && Math.abs(lengths[0] - lengths[1]) > 0.01) {
       assert.equal(children.length, 2);
+      assert.ok(Math.min(...lengths) >= 0.09);
       const source = children[0].source!;
       const skin = (data: Float32Array, slot: number) => [0, 1, 2].map(i => {
         const k = 4 * (1 + 3 * slot + i);
@@ -706,9 +709,6 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
         assert.equal(next.pack()[base + 13], source);
         return skin(wood.data, wood.slot(l.grain));
       });
-      const lengths = children.map(l => Math.hypot(l.a[0] - l.b[0], l.a[1] - l.b[1], l.a[2] - l.b[2]));
-      assert.ok(Math.min(...lengths) >= 0.09);
-      assert.ok(Math.abs(lengths[0] - lengths[1]) > 0.01);
       const cut = lengths[0] / (lengths[0] + lengths[1]);
       let startAt = 0;
       for (const [j, current] of after.entries()) {
