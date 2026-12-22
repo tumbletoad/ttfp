@@ -214,7 +214,7 @@ export class Fire {
   }
 
   probe() {
-    return { ...this.renderer.probe, grid: this.volume.grid, wood: this.wood.data };
+    return { ...this.renderer.probe, grid: this.volume.grid, wood: this.wood.data, conditions: this.wood.conditions() };
   }
 
   /** The full bed smoulders before the flames have caught across it. */

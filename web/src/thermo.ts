@@ -11,7 +11,7 @@ export interface Reading { label: string; kelvin?: number; note: string }
 // One map covers the surface, gas peak, two short rows of ember heat and any spent wood.
 export interface Taken {
   aim: number; gen: number; size: number; gx: number; nx: number;
-  cell: number; wood: Float32Array;
+  cell: number; wood: Float32Array; conditions: string[];
   spent?: { slot: number; state: Float32Array }[];
   rows?: { from: number; count: number; j: number; fy: number };
 }
@@ -27,11 +27,17 @@ function owner(bits: number): number {
   return y >= 0 ? -1 : y > -1 ? (bits - 0x8400) >> 5 : Math.floor(-y - 1);
 }
 
-function log(wood: Float32Array, start: number, front: number, label = 'Log'): Reading {
+function log(wood: Float32Array, start: number, front: number, conditions?: string[]): Reading {
+  const label = conditions ? 'Log' : 'Spent log';
   const u = Math.min(Math.max(3 * (front / 255) - 0.5, 0), 2), i = Math.min(Math.floor(u), 1), k = start + 4 * i;
   const a = wood[k], b = wood[k + 4];
-  if (!(a > 0 && b > 0)) return { label, note: 'edge' };
-  return { label, kelvin: a + (b - a) * (u - i), note: 'wood model' };
+  if (!(a > 0 && b > 0)) return { label, note: 'Log edge' };
+  const kelvin = a + (b - a) * (u - i);
+  if (!conditions) return { label, kelvin, note: 'Last wood temperature' };
+  // Temperature varies smoothly. Fuel and moisture belong to the third under the tip.
+  const section = start / 4 + Math.round(u);
+  const left = Math.round(100 * (1 - wood[4 * section + 3]));
+  return { label, kelvin, note: `Fuel ${left || '<1'}% · ${conditions[section]}` };
 }
 
 export function material(bytes: ArrayBuffer, t: Taken): Reading {
@@ -41,20 +47,20 @@ export function material(bytes: ArrayBuffer, t: Taken): Reading {
     at -= 16;
     const f = t.spent[i];
     if (pixel[t.size - 1] > pixel[at + 3] + 1 || owner(bits[at / 2 + 5]) !== f.slot) continue;
-    return log(f.state, 0, pixel[at + 6], 'Spent log');
+    return log(f.state, 0, pixel[at + 6]);
   }
   const slot = owner(bits[1]);
-  if (slot >= 0) return log(t.wood, 4 * (1 + 3 * slot), pixel[10]);
+  if (slot >= 0) return log(t.wood, 4 * (1 + 3 * slot), pixel[10], t.conditions);
   const c = Array.from(bits.subarray(0, 4), half);
   const r = t.rows;
-  if (!r || !(c[0] >= -2 && c[0] <= -1)) return { label: 'Surface', note: 'no temperature here' };
+  if (!r || !(c[0] >= -2 && c[0] <= -1)) return { label: 'Surface', note: 'No surface reading' };
   const ax = Math.min(Math.max(t.gx + (-c[0] - 1.5) * COAL_SPREAD / t.cell - 0.5, 0), t.nx - 1.001), i = Math.floor(ax);
   const f = new Float32Array(bytes, 16, 2 * r.count), at = (row: number, n: number) => f[row * r.count + n - r.from];
   const row = (k: number) => at(k, i) + (at(k, i + 1) - at(k, i)) * (ax - i);
   const offset = c[3] - Math.floor((c[3] + 640) / 1024) * 1024;
   const temp = row(0) + (row(1) - row(0)) * r.fy;
   const kelvin = temp + offset * Math.min(1, Math.max(0, (temp - AMBIENT) / 800));
-  return { label: 'Embers', kelvin, note: 'estimated' };
+  return { label: 'Embers', kelvin, note: 'Estimated coal heat' };
 }
 
 export function gas(rise: number, previous?: number): Reading {
@@ -195,7 +201,7 @@ export class Thermometer {
       textures.forEach((texture, j) => encoder.copyTextureToBuffer({ texture, origin }, { buffer, offset: base + 16 * i + 4 * j }, [1, 1]));
     });
     if (spent.length) encoder.copyTextureToBuffer({ texture: p.a, origin: [px, py] }, { buffer, offset: size - 4 }, [1, 1]);
-    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, wood: p.wood.slice(), rows, spent };
+    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, wood: p.wood.slice(), conditions: p.conditions, rows, spent };
   }
 
   submitted(): void {
@@ -210,7 +216,7 @@ export class Thermometer {
       const last = this.sample === t.aim ? this.shown?.[1].kelvin : undefined;
       this.sample = t.aim;
       const peak = t.gx < 0 || t.gx >= t.nx
-        ? { label: 'Peak gas', note: 'outside the fire' }
+        ? { label: 'Peak gas', note: 'Peak gas outside the fire' }
         : gas(new Float32Array(bytes, 12, 1)[0], last);
       this.shown = [material(bytes, t), peak];
       this.paint();
@@ -225,7 +231,10 @@ export class Thermometer {
   }
 
   private words(): string {
-    return this.shown ? this.shown.map(r => `${r.label} ${r.kelvin === undefined ? r.note : format(r, this.unit)}`).join(', ') + '.' : '';
+    if (!this.shown) return '';
+    const [m] = this.shown;
+    const readings = this.shown.map(r => r.kelvin === undefined ? r.note : `${r.label} ${format(r, this.unit)}`).join(', ');
+    return readings + '.' + (m.kelvin === undefined ? '' : ` ${m.note}.`);
   }
 
   private tell(text: string): void {
@@ -234,7 +243,7 @@ export class Thermometer {
 
   private paint(): void {
     const [m, g] = this.shown ?? [{ label: 'Surface', note: '' }, { label: 'Peak gas', note: '' }];
-    [m.label, format(m, this.unit), g.label, format(g, this.unit)]
+    [m.label, format(m, this.unit), g.label, format(g, this.unit), m.note]
       .forEach((text, k) => { this.cells[k].textContent = text; });
     const other = this.unit === 'C' ? 'F' : 'C', unit = this.root.querySelector('[data-unit]')!;
     unit.textContent = `°${other}`;
