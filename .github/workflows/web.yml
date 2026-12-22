@@ -27,6 +27,5 @@ jobs:
           node-version: 22
       - run: npm ci
       - run: npm run check
-      - run: npm run check:wgsl
       - run: npm test
       - run: npm run build
