@@ -1,5 +1,5 @@
 import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
-import type { Fire, Tool } from './fire';
+import type { Fire, SavedFire, Tool } from './fire';
 import { axes } from './poses';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
 import { chopAt } from './wood';
@@ -189,6 +189,7 @@ interface Hand {
   pendingMove?: boolean;
   basis: Float64Array<ArrayBuffer>;
   before: Scene;
+  prior: SavedFire;
   preview?: Scene;
   hit: HandHit;
   fresh: boolean;
@@ -242,7 +243,22 @@ function sprayPoint(path: Point[], remaining: number): Point {
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean,
   changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void) {
   let hand: Hand | undefined;
-  let tongs: { before: Scene; grip: Hit; placing?: boolean; dropping?: number } | undefined;
+  let tongs: { before: Scene; prior: SavedFire; grip: Hit; placing?: boolean; dropping?: number } | undefined;
+  // A saved scene shares its logs with the solver until it is copied.
+  const snapshot = () => structuredClone(fire().save());
+  let previous: SavedFire | undefined;
+  let redo = false;
+  function rememberPile(saved?: SavedFire, forward = false) {
+    previous = saved;
+    redo = forward;
+  }
+  function reverse(restore: (saved: SavedFire) => void) {
+    if (!previous || busy()) return;
+    const other = snapshot(), forward = !redo;
+    restore(previous);
+    rememberPile(other, forward);
+  }
+  let swept = false;
   let sweep: PointerEvent | undefined;
   let spentStart = false;
   let stroke: { pointerId: number; path: Point[]; fired: boolean } | undefined;
@@ -347,7 +363,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const { scene, shown } = fire();
     const hit = scene.pick(at.x, at.y, shown);
     if (!hit) return;
+    const prior = snapshot();
     const problem = fire().chop(hit);
+    if (!problem) rememberPile(prior);
     select();
     if (problem) changed?.(undefined, kind, problem);
   }
@@ -359,6 +377,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   // Sample the stroke even when the browser sends only its endpoints. Pick
   // against one pile so a single crossing doesn't drill through every layer.
   function erase(at: Point, from?: Point, path?: PointerEvent[]) {
+    if (!from) swept = false;
     if (!from && fire().sweepSpent(at.x, at.y)) return 'spent';
     const { scene, shown } = fire();
     const grains = new Set<number>();
@@ -382,7 +401,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     along(at);
     let next = scene;
     for (const grain of grains) next = next.remove(grain, 'hand');
-    if (next !== scene) fire().tend(next);
+    if (next !== scene) {
+      if (!swept) rememberPile(snapshot());
+      swept = true;
+      fire().tend(next);
+    }
     return next !== scene ? 'wood' : undefined;
   }
   function releaseKey() {
@@ -406,8 +429,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const next = log && (at ? scene.place(lift(middle(log), at, true)) : quickAdd(log));
     if (log && !next) return;
     select();
-    if (next) fire().tend(next);
-    else changed?.(undefined, kind, 'full');
+    if (!next) return changed?.(undefined, kind, 'full');
+    rememberPile(snapshot());
+    fire().tend(next);
   }
   // A released grip only needs to wait for the last notch's held step.
   function finishGrip() {
@@ -418,13 +442,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const { grip } = tongs;
     fire().tend(fire().scene.hold(lift(grip, aim, false), grip.u), true, grip.log.grain);
   }
-  function move(hit?: Hit, before = fire().scene) {
+  function move(hit?: Hit) {
     if (tongs?.dropping !== undefined) return;
     if (!tongs) {
       hit ??= pickWood(fire(), aim, 0);
       if (!hit) return;
       // Take the middle so a tap on a projecting end cannot swing the log out of the picture.
-      tongs = { before, grip: middle(hit.log) };
+      tongs = { before: hand?.before ?? fire().scene, prior: hand?.prior ?? snapshot(), grip: middle(hit.log) };
       canvas.classList.remove('pick');
       aim = project(tongs.grip.point);
       aim.y += 0.075;
@@ -447,6 +471,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (Math.hypot(at.x - aim.x, at.y - aim.y) > 0.012 && ++tongs.dropping < 45) return;
     const next = scene.place(log, { slide: false, depth: true });
     if (!next) return cancel();
+    rememberPile(tongs.prior);
     fire().tend(next, false, grain);
     tongs = undefined;
     document.body.classList.remove('lifting');
@@ -607,7 +632,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // Show one sawn end only when choosing a log well clear of the stack.
     if (placing && kind === 'log' && at.y > 0.5 &&
         before.logs.every(l => at.y > Math.max(l.a[1], l.b[1]) + 0.2)) hit.offer = 1;
-    hand = { down: e, last: e, basis: new Float64Array(9), before, hit, fresh, fromAdd, caught, dragged: placing,
+    hand = { down: e, last: e, basis: new Float64Array(9), before, prior: snapshot(), hit, fresh, fromAdd, caught, dragged: placing,
       trail: [sampled(e)], shown, visible: shown };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
     if (placing) {
@@ -819,7 +844,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!dragged) {
       if (armed === 'move') {
         if (target !== canvas) return cancel();
-        move(hit, hand.before);
+        move(hit);
         return end();
       }
       if (fresh) next = quickAdd(hit.log);
@@ -852,7 +877,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     release(hand);
   }
 
-  function release({ shortcut: queued, next: press }: Hand) {
+  function release({ shortcut: queued, next: press, prior }: Hand) {
+    rememberPile(prior);
     end();
     queued?.();
     if (press && 'down' in press) {
@@ -1163,6 +1189,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   document.addEventListener('visibilitychange', cancel);
   return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, leaveRemote, shortcut, addWood,
     get lifting() { return !!tongs; },
+    get previous() { return previous; }, get redo() { return redo; }, clearUndo() { rememberPile(); }, reverse,
     get busy() { return busy(); },
     get armed() { return armed; }, get touchedWood() { return touchedWood; } };
 }
