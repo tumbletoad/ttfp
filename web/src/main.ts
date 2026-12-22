@@ -2,6 +2,7 @@
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
+import { Awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
@@ -40,6 +41,8 @@ const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const panel = document.querySelector<HTMLDialogElement>('#panel')!;
+// Some web views have no wake lock.
+const awake = new Awake(navigator.wakeLock as WakeLock | undefined);
 
 const FPS = ['60', 'uncapped'] as const;
 type Fps = (typeof FPS)[number];
@@ -59,6 +62,7 @@ interface Stored {
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
+  awake?: boolean;
   ui?: UiSize;
   tending?: Tending;
   /** Devices lost in a row, each followed by a reload a level lower. */
@@ -66,7 +70,7 @@ interface Stored {
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'tending', 'losses', 'lossId'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -112,6 +116,7 @@ function fail(why: string, next?: string): void {
   if (detail) detail.textContent = why;
   if (next) m.querySelector('.next')!.textContent = next;
   canvas.hidden = true;
+  awake.want(false);
   if (panel.open) panel.close();
 }
 
@@ -401,6 +406,9 @@ async function start(): Promise<void> {
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
   const showThermo = panel.querySelector<HTMLInputElement>('[name=thermo]')!;
+  const keepOn = panel.querySelector<HTMLInputElement>('[name=awake]')!;
+  keepOn.checked = stored.awake !== false;
+  keepOn.parentElement!.hidden = !navigator.wakeLock;
 
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   const sizeUi = () => {
@@ -556,6 +564,9 @@ async function start(): Promise<void> {
     } else if (t === showStats) {
       showMeter(showStats.checked);
       save({ meter: showStats.checked });
+    } else if (t === keepOn) {
+      awake.want(t.checked);
+      save({ awake: t.checked });
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
     }
@@ -799,6 +810,10 @@ async function start(): Promise<void> {
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
+  if (running) awake.want(keepOn.checked);
+  const askAwake = (): void => void awake.ask();
+  document.addEventListener('visibilitychange', askAwake);
+  for (const press of ['pointerup', 'keydown']) window.addEventListener(press, askAwake, true);
   // The cap that holds the frames to 60 on a faster display.
   const cap = new Cap(1000 / 60);
   // What the meter shows: frames a second, and this side's milliseconds per frame.
