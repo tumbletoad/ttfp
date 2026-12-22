@@ -64,7 +64,7 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 
 Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
-While the fire is in sight the display does not dim or lock, as with a video. Hide the tab or turn off **Keep the screen on** and it sleeps as usual. Safari waits for your first tap or key.
+While the fire is in sight the page asks the browser to keep the display on, as a video does. The browser may decline, for example to save the battery, and the page asks again at your next click or key. Hide the tab or turn off **Keep the screen on** and the display sleeps as usual. Safari waits for your first tap or key. The switch is missing where the browser has no such request.
 
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 

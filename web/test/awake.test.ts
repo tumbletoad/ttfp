@@ -35,6 +35,8 @@ test('one lock keeps the display on, comes back with the tab and goes with the s
   // Switched off before the browser has answered.
   page.hide();
   update();
+  await Promise.resolve();
+  assert.equal(page.asked, 3);
   on = false;
   update();
   await settle();
