@@ -44,7 +44,7 @@ While aiming with the remote, hold Up to reach the top of the fire. Release and 
 
 With **Sweep**, tap OK to remove one piece. Focus moves to ×. Press Down to aim again at the same spot or OK to finish and focus **Add**. Holding OK and moving with the arrows still ends the sweep on release.
 
-Tap the pale ash on the coals to brush a little aside. The powder settles back over time.
+Tap the pale ash on the coals to brush a little aside. The powder settles back over time. Hold the pointer or a finger there to blow. The coals glow up, shed their ash and throw a few sparks. Drag along the bed to take the breath with you. On a dying fire this can bring back coals that still glow, enough to light a fresh twig. Coals that have gone out stay cold.
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add** becomes **Remove**. Drop it there to take it out. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
