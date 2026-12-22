@@ -223,9 +223,9 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #lay:hover { background: #864823; }
 #lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
-#relight, #embers, #pause { box-shadow: inset 0 0 0 1px var(--line); }
+#relight, #manual-note button, #pause { box-shadow: inset 0 0 0 1px var(--line); }
 #pause svg { color: var(--gold); }
-#embers { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
+#manual-note button { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
 kbd {
   display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
   border-radius: 5px; background: #f5c69c09; color: #f0d6b6; font: 500 11px/1 system-ui, sans-serif;
@@ -404,6 +404,10 @@ Chop <kbd aria-hidden="true">K</kbd></button>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 2-4 5-1 3 4-2 3H4Zm9-4 4-3 5 1 2 5-3 3h-6M6 9l-1-2m6 2 1-5m6 3 1-2"/></svg>
 Start with embers</button>
 <p id="kindling">This clears the pile. Lay twigs over the glowing center, then add splits and logs as the fire grows. If the glow fades, hold on the coals to blow on them.</p>
+<button id="cabin" type="button" aria-describedby="courses">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="4" rx="1.5"/><rect x="3" y="13" width="18" height="4" rx="1.5"/><circle cx="7" cy="11" r="2"/><circle cx="17" cy="11" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="19" r="2"/></svg>
+Start a log cabin fire</button>
+<p id="courses">Replace the pile with crossed pairs of splits. Watch the flames rise through the open center.</p>
 </div>
 <details id="supply">
 <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="16" r="4"/><circle cx="15" cy="16" r="4"/><path d="m3.5 13 6-5M8 13a4 4 0 0 1 8 0m2 0 3-3m-6-5h7m-3.5-3.5v7"/></svg>Wood supply<span id="recipe"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
