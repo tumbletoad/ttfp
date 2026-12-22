@@ -5,7 +5,7 @@
 import { advance } from './advance';
 import { Awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
-import { favorite, thumbnail } from './favorite';
+import { favorite, firstFire, thumbnail } from './favorite';
 import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT } from './grid';
@@ -204,9 +204,11 @@ async function start(): Promise<void> {
   // An address with a seed asks for that fire from the start.
   const keeps = seedNumber === null && !query.has('still');
   const kept = keeps ? takeKept() : undefined;
-  let seed: Key = seedNumber !== null ? seedOf(seedNumber) : kept?.seed ?? randomSeed();
-  const { params, keep: preferences } = controls(seed, query, stored.knobs, kept?.params);
-  /** A fresh fire goes back to the usual width and cross draft after a saved fire. */
+  const initial = kept ?? (keeps ? firstFire() : undefined);
+  let seed: Key = seedNumber !== null ? seedOf(seedNumber) : initial?.seed ?? randomSeed();
+  const { params, keep: preferences } = controls(seed, query, stored.knobs,
+    initial && { ...defaults(), ...initial.params });
+  /** A fresh fire goes back to the usual settings after a saved fire. */
   let usual = controls(seed, query).params;
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
@@ -472,7 +474,7 @@ async function start(): Promise<void> {
   // Anything the device turns down while the fire is laid out stops the page with the
   // message, rather than leaving it to run without a picture.
   device.pushErrorScope('validation');
-  light(kept?.fire);
+  light(initial?.fire);
   const refused = await device.popErrorScope();
   if (lost) return;
   if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
@@ -683,7 +685,7 @@ async function start(): Promise<void> {
     panel.close();
     seed = randomSeed();
     seedNumber = null;
-    Object.assign(params, { spread: usual.spread, breeze: usual.breeze }, drawn(seed), preferences);
+    Object.assign(params, usual, drawn(seed), preferences);
     light(opening);
     if (resumes) applySupply();
   };

@@ -135,11 +135,13 @@ To build a tower, lay each log across two supports and let it settle before addi
 
 Open **Settings → Fire → Saved fires**, choose an empty place and select **Save this fire**. You can light other fires or close the tab. Pick a picture to see the piece count and the time you saved it. **Return to saved fire** brings back the wood, its remaining fuel, the hot coals and the flame and airflow settings. The flames build up again. Moving wood settles into place. The current tending choices and stop time stay in effect.
 
-This browser keeps up to three fires for this site. It asks before you replace or forget one. Clearing site data removes them all. A private window may refuse storage or discard it when you leave. A saved fire never opens by itself. A recording marks a return with a `restore` event.
+This browser keeps up to three fires for this site. It asks before you replace or forget one. Clearing site data removes them all. A private window may refuse storage or discard it when you leave. A recording marks a return with a `restore` event.
+
+To come back to a favorite each evening, pick its picture and turn on **Start new visits with this fire**. The picture now says **Start**. Turning it on for another fire moves the choice. Turn it off, replace the picture or forget that fire to go back to a fresh stack. The saved fire stays as you left it, even as the copy burns.
 
 ### After a reload
 
-The tab remembers its pile. After a reload, a tab the browser put away or a graphics failure, the wood lies where you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. A new tab, a new version of the page or an address with a `seed` starts its own fire. Press R when you want a fresh one.
+The tab remembers its pile. After a reload, a tab the browser put away or a graphics failure, the wood lies where you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. A returning tab takes priority over your chosen starting fire. A new tab or a new version uses your choice if it is still available. An address with `seed` or `still` skips both. Press **R** for a fresh stack without changing your choice.
 
 ### Keeping the fire going
 
@@ -148,7 +150,7 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 - **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim, lie in front of the coals or crowd the pile. For a fire that ends by itself, choose a time under **Stop adding wood**. Nothing new goes on after that, the last logs burn down over about 10 to 20 minutes at normal speed and the coals go dark. Allow longer on Smoulder or in slow motion. The time goes with this fire, also through a reload. Choose **Never** or light a fresh fire to start feeding again.
 - **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the center. Leave room around them for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going.
 
-To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual. A new visit starts with a stack unless the tab resumes its last fire.
+To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual. A new visit starts with a stack unless you chose a saved fire or the tab resumes its last one.
 
 To finish the pile before it starts burning, choose **Manual → Build before lighting**. This clears the hearth. The coals stay bright and the wood stays cool while you arrange it. The pieces still fall, roll and split. Put a twig near the center, stack wood over it and choose **Light the fire** or press **L**. The wood warms gradually. A thick log takes longer than a twig. Switching to Automatic or spraying Fuel or Blowtorch also starts heating the pile.
 
