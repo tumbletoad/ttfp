@@ -113,7 +113,7 @@ export interface Recording {
     passes: Record<string, number>;
     /** The same for their own times, which add up to `frame.unionMs`. See `GpuStage.own`. */
     own: Record<string, number>;
-    /** The timed frames by their solver steps, 0 to 3: how many, the spans' and own ms of each pass or stage summed over them, and the frames' sum and union. */
+    /** The timed frames by their solver steps, the spans' and own ms of each pass or stage summed over them, and the frames' sum and union. */
     bySteps: { steps: number; frames: number; ms: Record<string, number>; own: Record<string, number>; sumMs: number; unionMs: number }[];
     /** Each pass, or with `profile` each stage, as timed over the record. */
     stages: GpuStage[];
