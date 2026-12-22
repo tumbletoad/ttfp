@@ -8,6 +8,7 @@ import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT } from './grid';
 import { Kernels } from './volume';
+import { controls, drawn, KNOBS } from './controls';
 import { type Params, defaults } from './life';
 import { Meter } from './meter';
 import { Cap, Refresh } from './pace';
@@ -16,7 +17,7 @@ import { cpu } from './profile';
 import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { PACKED_HDR, Renderer } from './render';
-import { type Key, Rng, seedOf } from './rng';
+import { type Key, seedOf } from './rng';
 import type { Opening } from './scene';
 import { Thermometer } from './thermo';
 import { Timber } from './timber';
@@ -38,7 +39,6 @@ const STORE = 'ttfp-web';
 const KEPT = 'ttfp-web-fire';
 const MOUSE_REST = 1200;
 const TAP_REST = 4000;
-const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -67,12 +67,13 @@ interface Stored {
   awake?: boolean;
   ui?: UiSize;
   tending?: Tending;
+  knobs?: Partial<Params>;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'losses', 'lossId'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'knobs', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -142,13 +143,6 @@ function fail(why: string, next?: string): void {
   if (panel.open) panel.close();
 }
 
-/** Air and sparks come from the seed so a saved address lights the same fire. */
-function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks'> {
-  const rng = new Rng([(seed[0] ^ 0x5bd1e995) >>> 0, (seed[1] ^ 0x27d4eb2f) >>> 0]);
-  const between = (): number => (2 + Math.floor(rng.uniform(0, 7))) / 10;
-  return { draft: between(), chimney: between(), sparks: between() };
-}
-
 function randomSeed(): Key {
   const a = new Uint32Array(2);
   crypto.getRandomValues(a);
@@ -195,13 +189,7 @@ async function start(): Promise<void> {
   const keeps = seedNumber === null && !query.has('still');
   const kept = keeps ? takeKept() : undefined;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : kept?.seed ?? randomSeed();
-  const params: Params = { ...defaults(), ...(kept?.params ?? drawn(seed)) };
-  for (const k of KNOBS) {
-    const q = query.get(k);
-    if (!q) continue;
-    const value = Number(q.replace(/%$/, ''));
-    if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
-  }
+  const { params, keep: preferences } = controls(seed, query, stored.knobs, kept?.params);
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
@@ -517,6 +505,26 @@ async function start(): Promise<void> {
       e.preventDefault();
     });
   });
+  const shape = panel.querySelector<HTMLDetailsElement>('#shape')!;
+  shape.addEventListener('toggle', () => {
+    if (shape.open) shape.scrollIntoView({ block: 'nearest' });
+  });
+  // Show each range without rounding the fire's exact settings. Only zero turns sparks off.
+  const showKnobs = (): void => {
+    for (const name of KNOBS) {
+      const x = params[name];
+      const low = name === 'sparks' ? x === 0 : x < 0.3;
+      const radios = panel.querySelectorAll<HTMLInputElement>(`[name=${name}]`);
+      radios[low ? 0 : x < 0.7 ? 1 : 2].checked = true;
+    }
+  };
+  panel.querySelector('#reset-flames')!.addEventListener('click', () => {
+    for (const name of KNOBS) delete preferences[name];
+    Object.assign(params, defaults(), drawn(seed));
+    save({ knobs: undefined });
+    rec?.change({ kind: 'params', ...params });
+    showKnobs();
+  });
   const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
     hands.cancel();
@@ -525,13 +533,7 @@ async function start(): Promise<void> {
       fire.stopStirring();
       showThermo.checked = thermo.on;
       hideControls();
-      // Show each range without rounding the fire's exact settings. Only zero turns sparks off.
-      for (const name of KNOBS) {
-        const x = params[name];
-        const low = name === 'sparks' ? x === 0 : x < 0.3;
-        const radios = panel.querySelectorAll<HTMLInputElement>(`[name=${name}]`);
-        radios[low ? 0 : x < 0.7 ? 1 : 2].checked = true;
-      }
+      showKnobs();
       qualityChoice.value = quality;
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
@@ -562,7 +564,7 @@ async function start(): Promise<void> {
     panel.close();
     seed = randomSeed();
     seedNumber = null;
-    Object.assign(params, drawn(seed));
+    Object.assign(params, drawn(seed), preferences);
     light(opening);
     if (resumes) applySupply();
   };
@@ -597,7 +599,9 @@ async function start(): Promise<void> {
     if (!(t instanceof HTMLInputElement)) return;
     const knob = KNOBS.find(name => name === t.name);
     if (knob) {
-      params[knob] = Number(t.value);
+      params[knob] = preferences[knob] = Number(t.value);
+      const current = load();
+      save({ knobs: { ...current.knobs, [knob]: params[knob] } }, current);
       rec?.change({ kind: 'params', ...params });
     } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
       if (t.name === 'hours') stopAt = Number(t.value) ? Date.now() + Number(t.value) * 3_600_000 : Infinity;

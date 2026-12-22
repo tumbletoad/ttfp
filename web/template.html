@@ -175,6 +175,7 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 #fire details[open] .name:first-of-type { margin-top: 4px; }
 #shape summary svg:last-child { margin-left: auto; }
 #shape[open] { padding-bottom: 12px; }
+#reset-flames { margin-top: 8px; width: 100%; box-shadow: inset 0 0 0 1px var(--line); }
 #supply .row { justify-content: space-between; margin-block: 8px; }
 #recipe { margin-left: auto; text-align: right; white-space: pre-line; font-size: 12px; color: var(--dim); }
 #fire:has([value="manual"]:checked) #supply,
@@ -413,7 +414,7 @@ Start with embers</button>
 <label><input type="radio" name="spread" value="0.5">Medium</label>
 <label><input type="radio" name="spread" value="0.9">Wide</label>
 </div>
-<p>Narrowing the heat leaves the wood in place. Hot ends can keep burning.</p>
+<p>Widening can add wood at the edges. Narrowing leaves the wood in place, and hot ends can keep burning.</p>
 <div class="name" id="flue">Chimney opening</div>
 <div class="choices" role="radiogroup" aria-labelledby="flue">
 <label><input type="radio" name="chimney" value="0">Narrow</label>
@@ -427,6 +428,8 @@ Start with embers</button>
 <label><input type="radio" name="sparks" value="0.4">Few</label>
 <label><input type="radio" name="sparks" value="1">Many</label>
 </div>
+<p>New fires keep the choices you change here and under Airflow.</p>
+<button type="button" id="reset-flames">Reset flames and airflow</button>
 </details>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>
 Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>

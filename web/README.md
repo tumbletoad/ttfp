@@ -114,7 +114,11 @@ In **Fire**, open **Flames and sparks** to change the fire as it burns.
 - **Chimney opening** changes how the air draws the flames up. A narrow opening pulls them in toward the middle. A wide one lets them rise more freely across the hearth.
 - **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
 
-Each visit starts at spread 0.9 unless the address sets it. The seed determines draft, chimney and sparks. Opening the panel shows the current range for each setting and leaves its exact value alone. A fresh fire draws new values for the same heated area. The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
+A fresh fire keeps the heated area. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears all four choices and restores the usual width and this fire's own draw.
+
+An address with a seed starts from that seed and the usual spread of 0.9, ignoring remembered fire controls. An explicit setting in the address always wins at startup. The address itself never changes your saved choices.
+
+The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A reload resumes the pile with its own fire settings unless the address overrides them. Auto starts at the best level unless the browser is recovering from a graphics failure.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 
