@@ -66,7 +66,7 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 
 **Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose how high the flames burn and Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
 While the fire is in sight the page asks the browser to keep the display on, as a video does. The browser may decline, for example to save the battery, and the page asks again at your next click or key. Hide the tab or turn off **Keep the screen on** and the display sleeps as usual. Safari waits for your first tap or key. The switch is missing where the browser has no such request.
 
@@ -102,6 +102,8 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
+**Flames** sets how hard the wood burns. **Smoulder** leaves glowing wood and coals with a rare flame. **Low** is a quiet fire of small flames that uses its wood slowly. **High** doubles the gas from the wood, and Automatic lays more to keep up. The change shows within seconds. The browser remembers your choice for the next fire and the next visit.
+
 Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
@@ -115,7 +117,7 @@ URL parameters, all optional:
 | Parameter | Does |
 |---|---|
 | `seed=N` | starts with the same logs and drawn settings at the same window size |
-| `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1 |
+| `burn`, `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1. Normal flames are a `burn` of 0.6 |
 | `grid=ROWS` | rows of the light projection, rounded to a multiple of 64 with a minimum of 128. The page reduces this to fit device limits |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
 | `fps=30`, `fps=60`, `fps=uncapped` | choose 30 fps, 60 fps or Match display for this visit only |
@@ -125,7 +127,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. Match the seed, the four fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices. It omits gestures and changes to airflow during the run. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
+`grid` or `scale` turns off the automatic quality steps. Match the seed, the five fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices. It omits gestures and changes to flames and airflow during the run. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
 
 ## Grids and captures
 

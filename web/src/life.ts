@@ -6,6 +6,8 @@ import { FUEL_DEPTH } from './camera';
 import { type Key, Rng, fbm } from './rng';
 
 export interface Params {
+  /** How hard the wood burns, from 0 for smouldering to 1 for a roar. */
+  burn: number;
   spread: number;
   draft: number;
   chimney: number;
@@ -13,7 +15,7 @@ export interface Params {
 }
 
 /** The fire a visit starts from. In a browser window the bed looks best a little short of the full width. */
-export const defaults = (): Params => ({ spread: 0.9, draft: 0.3, chimney: 0.8, sparks: 0.4 });
+export const defaults = (): Params => ({ burn: STEADY, spread: 0.9, draft: 0.3, chimney: 0.8, sparks: 0.4 });
 
 // The opening fire ramps up to this reference burn as the vents catch.
 // Each piece releases only the gas its heat and remaining fuel allow.
@@ -76,11 +78,11 @@ export class Life {
     this.eddies = rng.next();
   }
 
-  weather(t: number, kindled: number, draft: number, out: Weather): void {
+  weather(t: number, kindled: number, burn: number, draft: number, out: Weather): void {
     draft = Math.min(Math.max(draft, 0), 1);
     const supply = Math.exp(SUPPLY_SPREAD * fbm(this.supply, t / SUPPLY_LIFE, 3));
     const perVent = 1e-3 / (VENTS * FUEL_DEPTH);
-    const wood = gasPerMeter(STEADY * kindled) * perVent;
+    const wood = gasPerMeter(burn * kindled) * perVent;
     const unrest = STILL_AIR + draft * (1 + 0.5 * fbm(this.unrestKey, t / UNREST_LIFE, 2));
     const gust = fbm(this.gust, t / GUST_LIFE, 3);
     const shear = fbm(this.shear, t / (1.7 * GUST_LIFE), 2);

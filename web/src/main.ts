@@ -34,7 +34,7 @@ const LEVELS: { scale: number; rows: number }[] = [
 const STORE = 'ttfp-web';
 const MOUSE_REST = 1200;
 const TAP_REST = 4000;
-const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
+const KNOBS = ['burn', 'spread', 'draft', 'chimney', 'sparks'] as const;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -61,12 +61,13 @@ interface Stored {
   awake?: boolean;
   ui?: UiSize;
   tending?: Tending;
+  burn?: number;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'losses', 'lossId'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'burn', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -82,6 +83,7 @@ function load(): Stored {
     if (!QUALITIES.some(q => q === stored.quality)) delete stored.quality;
     if (!FPS.some(f => f === stored.fps)) delete stored.fps;
     if (typeof stored.meter !== 'boolean') delete stored.meter;
+    if (!(stored.burn! >= 0 && stored.burn! <= 1)) delete stored.burn;
     if (!Number.isInteger(stored.level)) delete stored.level;
     if (!Number.isSafeInteger(stored.losses) || (stored.losses ?? 0) < 0) delete stored.losses;
     if (typeof stored.lossId !== 'string') delete stored.lossId;
@@ -167,6 +169,7 @@ async function start(): Promise<void> {
   let seedNumber = query.has('seed') ? Number(query.get('seed')) : null;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : randomSeed();
   const params: Params = { ...defaults(), ...drawn(seed) };
+  params.burn = stored.burn ?? params.burn;
   for (const k of KNOBS) {
     const q = query.get(k);
     if (!q) continue;
@@ -399,6 +402,7 @@ async function start(): Promise<void> {
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
+  const burns = panel.querySelectorAll<HTMLInputElement>('[name=burn]');
   const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
@@ -493,6 +497,7 @@ async function start(): Promise<void> {
       showThermo.checked = thermo.on;
       hideControls();
       choice.checked = true;
+      burns[[0.3, 0.5, 0.675].filter(step => params.burn >= step).length].checked = true;
       qualityChoice.value = quality;
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
@@ -542,6 +547,9 @@ async function start(): Promise<void> {
     if (!(t instanceof HTMLInputElement)) return;
     if (t.name === 'draft') {
       params.draft = Number(t.value);
+    } else if (t.name === 'burn') {
+      params.burn = Number(t.value);
+      save({ burn: params.burn });
     } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t === clear) {
       const tending = supply();
       fire.tending = tending;

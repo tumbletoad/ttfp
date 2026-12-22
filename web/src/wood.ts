@@ -185,6 +185,8 @@ export class Wood {
   target: Size = 'medium';
   autoKind: AutoKind = 'mixed';
   clearSpent = true;
+  /** Gas the wood gives off against the usual fire. A fiercer one gets its next piece sooner. */
+  pace = 1;
   /** How hot the coals are under a point of the bed, from 0 to 1. */
   bedHeat?: (x: number, z: number) => number;
   beforeSplit?: (grain: number) => void;
@@ -549,7 +551,7 @@ export class Wood {
     const fading = allowed < want.volume && this.active.every(s =>
       Math.abs(s.x) > scene.halfWidth || (s.left < SPENT * s.capacity && s.flame > 0));
     if (early && !fading) return;
-    return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want), overstocked, long, early);
+    return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want) / Math.max(1, this.pace), overstocked, long, early);
   }
 
   private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
