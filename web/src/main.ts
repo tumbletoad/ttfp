@@ -401,7 +401,7 @@ async function start(): Promise<void> {
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
-    rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening });
+    rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();

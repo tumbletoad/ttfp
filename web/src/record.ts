@@ -50,7 +50,7 @@ export type RecordChange =
   | ({ kind: 'state' } & RecordState)
   | ({ kind: 'params' } & Params)
   | ({ kind: 'tending' } & Tending)
-  | { kind: 'relight'; key: [number, number]; opening: Opening }
+  | { kind: 'relight'; key: [number, number]; opening: Opening; params: Params }
   | { kind: 'error'; message: string };
 /**
  * A change, when it happened, ms after the record's first frame, and the index of the

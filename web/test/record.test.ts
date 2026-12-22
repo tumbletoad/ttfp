@@ -139,15 +139,18 @@ test('each change names the first frame that runs with it', async () => {
     if (k === 5) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
     if (k === 8) rec.change({ kind: 'tending', autoFeed: false, target: 'small', autoKind: 'twig', clearSpent: false });
     if (k === 9) rec.change({ kind: 'params', spread: 0, draft: 0.1, chimney: 1, sparks: 0 });
+    if (k === 10) rec.change({ kind: 'relight', key: [17, 0], opening: 'embers',
+      params: { spread: 0, draft: 0.8, chimney: 1, sparks: 0 } });
   }
   rec.change({ kind: 'error', message: 'too late' });
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
-  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6], ['tending', 9], ['params', 10]]);
+  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6], ['tending', 9], ['params', 10], ['relight', 11]]);
   assert.equal(r.fire.params.autoFeed, true);
   assert.ok(r.events[2].kind === 'tending' && !r.events[2].autoFeed && r.events[2].autoKind === 'twig');
   assert.equal(r.fire.params.spread, 0.9);
   assert.ok(r.events[3].kind === 'params' && r.events[3].spread === 0 && r.events[3].sparks === 0);
+  assert.ok(r.events[4].kind === 'relight' && r.events[4].params.draft === 0.8 && r.events[4].params.sparks === 0);
   assert.deepEqual(r.errors, []);
 });
 
