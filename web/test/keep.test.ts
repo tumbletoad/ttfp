@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EmberBed } from '../src/bed';
+import { type Favorite, unpack } from '../src/favorite';
 import { DT } from '../src/grid';
-import { Life } from '../src/life';
+import { defaults, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { grip, type Log, Scene } from '../src/scene';
+import { grip, type Log, type Opening, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 /** The wood and coals of a fire, stepped as Fire.stepOnce steps them. */
-function hearth(seed: number, width = 1440, height = 900) {
+function hearth(seed: number, width = 1440, height = 900, opening: Opening = 'stack') {
   const rng = new Rng(seedOf(seed));
   const patches = new Life(rng).patches, key = rng.next();
   const make = (scene: Scene, steps: number) => {
@@ -48,7 +49,7 @@ function hearth(seed: number, width = 1440, height = 900) {
       } };
     return it;
   };
-  const it = make(new Scene(key, width, height, 0.9), 0);
+  const it = make(new Scene(key, width, height, 0.9, opening), 0);
   it.open();
   return it;
 }
@@ -56,6 +57,44 @@ function hearth(seed: number, width = 1440, height = 900) {
 const moved = (a: Log, b: Log) => Math.max(...[0, 1, 2].flatMap(i => [Math.abs(a.a[i] - b.a[i]), Math.abs(a.b[i] - b.b[i])]));
 type Hearth = ReturnType<typeof hearth>;
 const stock = ({ wood, scene }: Hearth) => scene.logs.flatMap(l => wood.material(l.grain).parts.map(p => [p.left, p.kelvin, p.moisture]));
+
+test('a favorite can burn again without changing the saved fuel, wood or airflow', () => {
+  const fire = hearth(17, 1440, 900, 'cabin');
+  fire.run(8);
+  const capture = (): Favorite => {
+    const scene = fire.scene.save();
+    return { at: Date.now(), seed: seedOf(17), params: { ...defaults(), draft: 0.1 },
+      fire: { opening: 'cabin', steps: fire.steps, scene, wood: fire.wood.save(scene.logs), bed: fire.bed.save() } };
+  };
+  const raw = JSON.stringify(capture());
+  const first = unpack(raw)!;
+  assert.equal(first.fire.opening, 'cabin');
+  assert.ok(first.fire.wood.fuel[0].parts[0].left > 0);
+  first.fire.wood.fuel[0].parts[0].left = 0;
+  first.fire.scene.logs.pop();
+  first.params.draft = 0.9;
+  fire.run(4);
+  assert.equal(JSON.stringify(unpack(raw)), raw);
+  assert.equal(unpack(JSON.stringify(first)), undefined);
+  assert.equal(unpack(raw.slice(0, -2)), undefined);
+  assert.equal(unpack('{}'), undefined);
+  assert.equal(unpack(JSON.stringify({ ...capture(), at: 9e15 })), undefined);
+  const saved = capture();
+  for (const preview of ['https://example.invalid/fire.jpg', 'data:image/svg+xml,bad', 5]) {
+    assert.deepEqual(unpack(JSON.stringify({ ...saved, preview })), JSON.parse(JSON.stringify(saved)));
+  }
+  const old = JSON.parse(raw);
+  delete old.params.burn;
+  assert.equal(unpack(JSON.stringify(old))?.params.draft, 0.1);
+  old.fire.scene.logs[0].ra = -1;
+  assert.equal(unpack(JSON.stringify(old)), undefined);
+  for (const field of ['a', 'girth', 'kelvin', 'parts', 'bedHalf', 'heat', 'rests', 'nextGrain']) {
+    const incomplete = JSON.stringify(capture(), (k, v) => k === field ? undefined : v);
+    assert.equal(unpack(incomplete), undefined, field);
+  }
+  for (const log of fire.scene.logs.slice()) fire.use(fire.scene.remove(log.grain, 'hand'));
+  assert.deepEqual(unpack(JSON.stringify(capture()))?.fire.scene.logs, []);
+});
 
 test('a tower built by hand stands and burns on in a reopened page', () => {
   const fire = hearth(17);

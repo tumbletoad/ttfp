@@ -110,6 +110,12 @@ The keys also act while Settings is open. With the thermometer open and the fire
 
 To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
 
+### Save a fire for another evening
+
+Open **Settings → Fire → Saved fires**, choose an empty place and select **Save this fire**. You can light other fires or close the tab. Pick a picture to see the piece count and the time you saved it. **Return to saved fire** brings back the wood, its remaining fuel, the hot coals and the flame and airflow settings. The flames build up again. Moving wood settles into place. The current tending choices and stop time stay in effect.
+
+This browser keeps up to three fires for this site. It asks before you replace or forget one. Clearing site data removes them all. A private window may refuse storage or discard it when you leave. A saved fire never opens by itself. A recording marks a return with a `restore` event.
+
 ### After a reload
 
 The tab remembers its pile. After a reload, a tab the browser put away or a graphics failure, the wood lies where you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. A new tab, a new version of the page or an address with a `seed` starts its own fire. Press R when you want a fresh one.
@@ -137,7 +143,7 @@ Open **Flames and sparks** to change the rest of the fire as it burns.
 - **Chimney opening** changes how the air draws the flames up. A narrow opening pulls them in toward the middle. A wide one lets them rise more freely across the hearth.
 - **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
 
-A fresh fire keeps the flames and the heated area. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears all five choices and restores the usual width and this fire's own draw.
+A fresh fire keeps your flame setting and uses your chosen heated area, or the usual width if you have no preference. A restored fire uses its own settings until you change them or light a fresh fire. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears all five choices and restores the usual width and this fire's own draw.
 
 An address with a seed starts from that seed and the usual spread of 0.9, ignoring remembered fire controls. An explicit setting in the address always wins at startup. The address itself never changes your saved choices.
 

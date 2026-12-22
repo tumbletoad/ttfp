@@ -4,6 +4,7 @@
 
 import { Awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
+import { favorite, thumbnail } from './favorite';
 import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT } from './grid';
@@ -203,7 +204,7 @@ async function start(): Promise<void> {
   const kept = keeps ? takeKept() : undefined;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : kept?.seed ?? randomSeed();
   const { params, keep: preferences } = controls(seed, query, stored.knobs, kept?.params);
-  /** The heated area a fresh fire goes back to after one from a photo, unless you chose another. */
+  /** The heated area a fresh fire goes back to after a saved fire, unless you chose another. */
   let usual = controls(seed, query).params.spread;
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
@@ -1186,22 +1187,14 @@ async function start(): Promise<void> {
   play.addEventListener('click', resume);
   paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
 
-  /** Lights the fire a photo holds, as it lay and burned when the photo was taken. */
-  const openPhoto = async (file: Blob): Promise<void> => {
-    const held: unknown = await untuck(file).then(text => text && JSON.parse(text)).catch(() => undefined);
-    if (lost || !running) return;
-    resume();
-    panel.close();
-    if (!held) return tell('This picture holds no fire.');
-    if ((held as { format?: number }).format !== FORMAT) return tell('This photo is from another version of the fireplace.');
-    if (!sound(held)) return tell('The fire in this photo is damaged.');
+  const restore = (held: Held, problem: string): void => {
     hands.cancel();
     const knobs = { ...defaults(), ...held.params };
     let next: Fire;
     try {
       next = new Fire(kernels, renderer, passes, held.seed, rowsNow(), knobs, held.fire);
     } catch {
-      return tell('The fire in this photo is damaged.');
+      return tell(problem);
     }
     hush();
     tray.hidePopover();
@@ -1210,6 +1203,25 @@ async function start(): Promise<void> {
     Object.assign(params, knobs);
     light(next);
     showKnobs();
+  };
+  favorite(panel, () => {
+    draw();
+    return { at: Date.now(), seed, params, fire: fire.save(), preview: thumbnail(canvas) };
+  }, saved => {
+    panel.close();
+    restore(saved, 'This saved fire is damaged.');
+  });
+  /** Lights the fire a photo holds, as it lay and burned when the photo was taken. */
+  const openPhoto = async (file: Blob): Promise<void> => {
+    const held: unknown = await untuck(file).then(text => text && JSON.parse(text)).catch(() => undefined);
+    if (lost || !running) return;
+    resume();
+    panel.close();
+    if (!held) return tell('This picture holds no fire.');
+    if ((held as { format?: number }).format !== FORMAT) return tell('This photo is from another version of the fireplace.');
+    const problem = 'The fire in this photo is damaged.';
+    if (!sound(held)) return tell(problem);
+    restore(held, problem);
   };
   // Its own Cancel would end the pause from inside that dialog.
   const picker = document.querySelector<HTMLInputElement>('#picker')!;
