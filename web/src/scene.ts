@@ -256,7 +256,8 @@ export class Scene {
   /** Only the strongest slip on coals can brush ash in a step. */
   scrape?: { x: number; z: number; power: number };
 
-  constructor(readonly key: Key, width: number, height: number, spread: number, start: Opening | Scene = 'stack', layout?: Scene) {
+  constructor(readonly key: Key, width: number, height: number, spread: number, start: Opening | Scene = 'stack',
+    layout?: Partial<Pick<Scene, 'bedHalf' | 'bedRadius' | 'bed'>>) {
     const previous = start instanceof Scene ? start : undefined;
     layout ??= previous;
     const rng = new Rng(key);
@@ -270,8 +271,8 @@ export class Scene {
     this.bedSlope = Math.min(BED_SLOPE, 0.5 * this.bedHalf);
     // lumps, pieces, blocks, bricks
     this.keys = [rng.next(), rng.next(), rng.next(), rng.next()];
-    const r = Math.ceil((this.halfWidth + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
-    if (layout && r <= layout.bedRadius) {
+    const r = Math.ceil((Math.max(this.halfWidth, this.bedHalf) + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
+    if (layout?.bed && layout.bedRadius && r <= layout.bedRadius) {
       this.bed = layout.bed;
       this.bedRadius = layout.bedRadius;
     } else {
@@ -303,6 +304,31 @@ export class Scene {
 
   fit(width: number, height: number, spread = this.spread): Scene {
     return new Scene(this.key, width, height, spread, this);
+  }
+
+  /** The pile as plain data. A piece on its way in counts as laid where it was going. */
+  save() {
+    const { width, height, spread, bedHalf, nextGrain, cleared, emptied, reveal } = this;
+    return { width, height, spread, bedHalf, nextGrain, cleared, emptied, reveal,
+      logs: this.pile.map(p => p.bringing?.target ?? p.log),
+      rests: this.pile.map(p => p.awake ? null : p.contacts) };
+  }
+
+  /** Lays a saved pile again on a bed as wide as it had. What was moving has to find its own rest. */
+  static restore(key: Key, saved: ReturnType<Scene['save']>): Scene {
+    const scene = new Scene(key, saved.width, saved.height, saved.spread, 'stack', { bedHalf: saved.bedHalf });
+    scene.nextGrain = saved.nextGrain;
+    scene.cleared = saved.cleared;
+    scene.emptied = saved.emptied;
+    scene.reveal = saved.reveal;
+    scene.logs.splice(0, Infinity, ...saved.logs);
+    scene.pile.splice(0, Infinity, ...saved.logs.map(l => scene.make(shape(l, scene.keys[2][0]))));
+    scene.pile.forEach((p, i) => {
+      const rest = saved.rests[i];
+      if (rest) p.contacts = rest;
+      else wake(p);
+    });
+    return scene;
   }
 
   landing(grain: number): Log | undefined {

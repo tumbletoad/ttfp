@@ -74,9 +74,11 @@ function split(x: number, out: Float32Array, int: Int32Array, i: number, f: numb
   out[f] = x - n;
 }
 
+export type SavedFire = ReturnType<Fire['save']>;
 export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent'>;
 
 export class Fire {
+  readonly opening: Opening;
   private readonly life: Life;
   private readonly hearth: Key;
   /** Keys of the gusts and of the wandering of the wood's gas, from the life's own keys. */
@@ -105,7 +107,7 @@ export class Fire {
 
   constructor(
     private readonly k: Kernels, private readonly renderer: Renderer, private readonly passes: Passes,
-    seed: Key, private rows: number, params: Params, readonly opening: Opening = 'stack',
+    seed: Key, private rows: number, params: Params, start: Opening | SavedFire = 'stack',
   ) {
     const { w, h } = renderer;
     const rng = new Rng(seed);
@@ -128,11 +130,26 @@ export class Fire {
     };
     this.poses = new Poses(device, this.wood);
     this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
-    this.scene = new Scene(this.hearth, w, h, this.spread, opening);
+    if (typeof start === 'string') {
+      this.opening = start;
+      this.scene = new Scene(this.hearth, w, h, this.spread, start);
+    } else {
+      this.opening = start.opening;
+      this.steps = start.steps;
+      this.wood.restore(start.wood);
+      this.bed.restore(start.bed);
+      this.scene = Scene.restore(this.hearth, start.scene).fit(w, h, this.spread);
+    }
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
     renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.bed);
     renderer.setScene(this.scene, this.poses);
+  }
+
+  /** The wood and coals as plain data, to burn on in another page. The gas starts over. */
+  save() {
+    const scene = this.scene.save();
+    return { opening: this.opening, steps: this.steps, scene, wood: this.wood.save(scene.logs), bed: this.bed.save() };
   }
 
   destroy(): void {
@@ -197,7 +214,8 @@ export class Fire {
   }
 
   glide(encoder: GPUCommandEncoder, period: number): void {
-    if (!this.steps) return;
+    // A fire from an earlier page has steps behind it before this one projects its first.
+    if (!this.age) return;
     // The tick has already drawn the wood. Space the intervening frames evenly up to the next tick.
     const stride = period / (1000 * DT);
     const before = Math.max(1, Math.floor((this.alpha + 0.001) / stride));
@@ -267,7 +285,7 @@ export class Fire {
   resize(w: number, h: number, rows: number): void {
     this.stopStirring();
     this.tip = undefined;
-    if (this.fit(w, h, rows) && this.steps) {
+    if (this.fit(w, h, rows) && this.age) {
       const encoder = this.k.device.createCommandEncoder();
       this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
       this.k.device.queue.submit([encoder.finish()]);
