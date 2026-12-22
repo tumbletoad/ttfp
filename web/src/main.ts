@@ -206,8 +206,8 @@ async function start(): Promise<void> {
   const kept = keeps ? takeKept() : undefined;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : kept?.seed ?? randomSeed();
   const { params, keep: preferences } = controls(seed, query, stored.knobs, kept?.params);
-  /** The heated area a fresh fire goes back to after a saved fire, unless you chose another. */
-  let usual = controls(seed, query).params.spread;
+  /** A fresh fire goes back to the usual width and cross draft after a saved fire. */
+  let usual = controls(seed, query).params;
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
@@ -605,15 +605,20 @@ async function start(): Promise<void> {
   const showKnobs = (): void => {
     for (const name of KNOBS) {
       const x = params[name];
-      const steps = name === 'burn' ? [0.3, 0.5, 0.675] : [name === 'sparks' ? Number.MIN_VALUE : 0.3, 0.7];
       const radios = panel.querySelectorAll<HTMLInputElement>(`[name=${name}]`);
-      radios[steps.filter(step => x >= step).length].checked = true;
+      if (name === 'breeze') {
+        const strength = Math.abs(x - 0.5) >= 0.375 ? 2 : 1;
+        radios[2 + Math.sign(x - 0.5) * strength].checked = true;
+      } else {
+        const steps = name === 'burn' ? [0.3, 0.5, 0.675] : [name === 'sparks' ? Number.MIN_VALUE : 0.3, 0.7];
+        radios[steps.filter(step => x >= step).length].checked = true;
+      }
     }
   };
   panel.querySelector('#reset-flames')!.addEventListener('click', () => {
     for (const name of KNOBS) delete preferences[name];
     Object.assign(params, defaults(), drawn(seed));
-    usual = params.spread;
+    usual = defaults();
     save({ knobs: undefined });
     rec?.change({ kind: 'params', ...params });
     showKnobs();
@@ -669,7 +674,7 @@ async function start(): Promise<void> {
     panel.close();
     seed = randomSeed();
     seedNumber = null;
-    Object.assign(params, { spread: usual }, drawn(seed), preferences);
+    Object.assign(params, { spread: usual.spread, breeze: usual.breeze }, drawn(seed), preferences);
     light(opening);
     if (resumes) applySupply();
   };

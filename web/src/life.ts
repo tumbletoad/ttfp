@@ -10,12 +10,14 @@ export interface Params {
   burn: number;
   spread: number;
   draft: number;
+  /** Cross draft toward the left (0) or right (1). The middle leaves the gusts alone. */
+  breeze: number;
   chimney: number;
   sparks: number;
 }
 
 /** The fire a visit starts from. In a browser window the bed looks best a little short of the full width. */
-export const defaults = (): Params => ({ burn: STEADY, spread: 0.9, draft: 0.3, chimney: 0.8, sparks: 0.4 });
+export const defaults = (): Params => ({ burn: STEADY, spread: 0.9, draft: 0.3, breeze: 0.5, chimney: 0.8, sparks: 0.4 });
 
 // The opening fire ramps up to this reference burn as the vents catch.
 // Each piece releases only the gas its heat and remaining fuel allow.
@@ -78,7 +80,7 @@ export class Life {
     this.eddies = rng.next();
   }
 
-  weather(t: number, kindled: number, burn: number, draft: number, out: Weather): void {
+  weather(t: number, kindled: number, { burn, draft, breeze }: Params, out: Weather): void {
     draft = Math.min(Math.max(draft, 0), 1);
     const supply = Math.exp(SUPPLY_SPREAD * fbm(this.supply, t / SUPPLY_LIFE, 3));
     const perVent = 1e-3 / (VENTS * FUEL_DEPTH);
@@ -87,8 +89,10 @@ export class Life {
     const gust = fbm(this.gust, t / GUST_LIFE, 3);
     const shear = fbm(this.shear, t / (1.7 * GUST_LIFE), 2);
     out.release = wood * supply;
-    out.wind0 = unrest * WIND * (gust - 0.3 * shear);
-    out.wind1 = unrest * WIND * (gust + shear);
+    // The pile shelters the foot of the fire more than the rising tips.
+    const across = 2 * Math.min(Math.max(breeze, 0), 1) - 1;
+    out.wind0 = unrest * WIND * (gust - 0.3 * shear) + 1.6 * across;
+    out.wind1 = unrest * WIND * (gust + shear) + 4.8 * across;
     out.unrest = unrest;
     out.drift = 1.5 * fbm(this.driftKey, t / (4 * VENT_LIFE), 2);
   }

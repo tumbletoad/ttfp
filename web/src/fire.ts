@@ -569,7 +569,7 @@ export class Fire {
     this.age += DT;
     const t = this.steps * DT;
     this.spread += Math.min(Math.max(aim - this.spread, -SPREAD_RATE * DT), SPREAD_RATE * DT);
-    this.life.weather(t, kindled(this.age), params.burn, params.draft, this.weather);
+    this.life.weather(t, kindled(this.age), params, this.weather);
     this.writeStep(params);
     cpu?.close();
 

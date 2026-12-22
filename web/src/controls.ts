@@ -1,7 +1,7 @@
 import { defaults, type Params } from './life';
 import { type Key, Rng } from './rng';
 
-export const KNOBS = ['burn', 'spread', 'draft', 'chimney', 'sparks'] as const;
+export const KNOBS = ['burn', 'spread', 'draft', 'breeze', 'chimney', 'sparks'] as const;
 
 /** Air and sparks come from the seed so a saved address lights the same fire. */
 export function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks'> {
@@ -20,7 +20,7 @@ export function controls(seed: Key, query: URLSearchParams, saved?: Partial<Para
     else if (!query.has('seed')) {
       if (typeof prior === 'number' && prior >= 0 && prior <= 1) params[k] = keep[k] = prior;
       // The tab resumes its own fire. Its random values do not become preferences for future fires.
-      if (restored) params[k] = restored[k];
+      if (restored?.[k] !== undefined) params[k] = restored[k];
     }
   }
   return { params, keep };
