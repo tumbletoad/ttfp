@@ -253,17 +253,21 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   } | undefined;
   // A saved scene shares its logs with the solver until it is copied.
   const snapshot = () => structuredClone(fire().save());
-  let previous: SavedFire | undefined;
-  let redo = false;
-  function rememberPile(saved?: SavedFire, forward = false) {
-    previous = saved;
-    redo = forward;
+  const past: SavedFire[] = [], future: SavedFire[] = [];
+  function rememberPile(saved: SavedFire) {
+    future.length = 0;
+    if (past.length === 12) past.shift();
+    past.push(saved);
   }
-  function reverse(restore: (saved: SavedFire) => void) {
-    if (!previous || busy()) return;
-    const other = snapshot(), forward = !redo;
-    restore(previous);
-    rememberPile(other, forward);
+  function reverse(restore: (saved: SavedFire) => void, redo = false) {
+    const from = redo ? future : past, to = redo ? past : future;
+    const saved = from.at(-1);
+    if (!saved || busy()) return;
+    // Capture the fire as it is now, including whatever has burned since the last change.
+    const other = snapshot();
+    restore(saved);
+    from.pop();
+    to.push(other);
   }
   let swept = false;
   let sweep: PointerEvent | undefined;
@@ -1268,7 +1272,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   document.addEventListener('visibilitychange', rest);
   return { sample, between: () => sampleHand(true), stopSpraying, cancel, rest, picture, select, key, nudge, leaveRemote, shortcut, addWood,
     get lifting() { return !!tongs; },
-    get previous() { return previous; }, get redo() { return redo; }, clearUndo() { rememberPile(); }, reverse,
+    get previous() { return past.at(-1); }, get undos() { return past.length; }, get redos() { return future.length; },
+    clearUndo() { past.length = future.length = 0; }, reverse,
     get busy() { return busy(); },
     get armed() { return armed; }, get touchedWood() { return touchedWood; } };
 }

@@ -433,7 +433,7 @@ async function start(): Promise<void> {
   const tilt = new Tilt(up => { fire.up = up; });
   const light = (start?: Opening | SavedFire | Fire, keepFlames = false): void => {
     hands.cancel();
-    hands.clearUndo();
+    if (!keepFlames) hands.clearUndo();
     cpu?.open('light');
     governor.reset();
     const old = fire;
@@ -581,6 +581,7 @@ async function start(): Promise<void> {
   });
   const shape = panel.querySelector<HTMLDetailsElement>('#shape')!;
   const undoWood = panel.querySelector<HTMLButtonElement>('#undo')!;
+  const redoWood = panel.querySelector<HTMLButtonElement>('#redo')!;
   shape.addEventListener('toggle', () => {
     if (shape.open) shape.scrollIntoView({ block: 'nearest' });
   });
@@ -608,11 +609,11 @@ async function start(): Promise<void> {
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
-      undoWood.hidden = !hands.previous;
-      undoWood.classList.toggle('redo', hands.redo);
-      undoWood.querySelector('span')!.textContent = hands.redo ? 'Redo wood change' : 'Undo wood change';
-      undoWood.querySelector('kbd')!.textContent = hands.redo ? '⇧Z' : 'Z';
-      undoWood.setAttribute('aria-keyshortcuts', hands.redo ? 'Shift+Z Control+Shift+Z Meta+Shift+Z Control+Y' : 'Z Control+Z Meta+Z');
+      undoWood.parentElement!.hidden = !hands.undos && !hands.redos;
+      undoWood.disabled = !hands.undos;
+      redoWood.disabled = !hands.redos;
+      undoWood.querySelector('span')!.textContent = String(hands.undos);
+      redoWood.querySelector('span')!.textContent = String(hands.redos);
       hideControls();
       showKnobs();
       qualityChoice.value = quality;
@@ -680,13 +681,14 @@ async function start(): Promise<void> {
   home.addEventListener('click', () => void float());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   const undo = (redo: boolean): boolean => {
-    if (!hands.previous || hands.redo !== redo || hands.busy || paused.open || view !== window) return false;
+    if (!(redo ? hands.redos : hands.undos) || hands.busy || paused.open || view !== window) return false;
     panel.close();
     tray.hidePopover();
-    hands.reverse(saved => light(saved, true));
+    hands.reverse(saved => light(saved, true), redo);
     return true;
   };
-  undoWood.addEventListener('click', () => undo(hands.redo));
+  undoWood.addEventListener('click', () => undo(false));
+  redoWood.addEventListener('click', () => undo(true));
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
@@ -877,7 +879,7 @@ async function start(): Promise<void> {
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy;
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          '#full, #pop, .close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
+          '#full, #pop, .close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button:enabled, section[tabindex]'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
