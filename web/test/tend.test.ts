@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
 import { Life } from '../src/life';
+import { Look } from '../src/look';
+import { Clock } from '../src/pace';
 import { axes } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Hit, inFrame, Scene, type Log } from '../src/scene';
@@ -10,6 +12,7 @@ import { BENT } from '../src/solid';
 import { Letter } from '../src/letter';
 import type { Marshmallow } from '../src/roast';
 import { lift, tending } from '../src/tend';
+import { chopAt } from '../src/wood';
 
 function pile(seed = 17) {
   const rng = new Rng(seedOf(seed));
@@ -204,7 +207,8 @@ class Element extends EventTarget {
 function hearth(open = false) {
   const canvas = new Element(), add = new Element();
   const mark = { hidden: true, classList: new Classes(), style: { setProperty() {} } };
-  const cut = { hidden: true, style: {} };
+  const drawn: Record<string, string> = {};
+  const cut = { hidden: true, style: { setProperty(name: string, value: string) { drawn[name] = value; } } };
   let under: Element | null = canvas;
   Object.assign(globalThis, {
     window: Object.assign(new EventTarget(), { setTimeout }),
@@ -241,9 +245,10 @@ function hearth(open = false) {
     depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
   };
   let full = 0;
+  const look = new Look();
   const tastes: string[] = [];
   const hands = tending(canvas as unknown as HTMLCanvasElement, add as unknown as HTMLButtonElement,
-    () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, taste => tastes.push(taste));
+    () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, taste => tastes.push(taste), look);
   const at = (x: number, y: number) => ({
     clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
@@ -279,7 +284,7 @@ function hearth(open = false) {
     send(window, 'wheel', 0, 0, { deltaMode: 0, deltaX, deltaY, ...more });
   const key = (key: string, more = {}) => hands.key({ key, target: canvas, ...more } as unknown as KeyboardEvent);
   const up = (key: string) => send(window, 'keyup', 0, 0, { key });
-  return { canvas, add, mark, cut, key, up, over, fire, tastes, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
+  return { canvas, add, mark, cut, drawn, look, key, up, over, fire, tastes, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
 
 test('a hold or a drag on bare coals blows there until it lifts and leaves no scuff', () => {
@@ -3579,4 +3584,158 @@ test('Escape takes a fresh letter back and lets go of one that burns', () => {
   c.fire.letter!.drop();
   c.wait(1);
   assert.equal(c.hands.armed, undefined);
+});
+
+test('two fingers together bring the picture closer, also over wood, and a tap then lands where it shows', () => {
+  for (const over of ['air', 'wood', 'wood, late']) {
+    const h = hearth(), { scene } = h.fire, log = scene.logs[0], late = over === 'wood, late';
+    const x = (log.a[0] + log.b[0]) / 2, y = (log.a[1] + log.b[1]) / 2 - SLANT * (log.a[2] + log.b[2]) / 2;
+    const middle = h.at(over === 'air' ? 0 : x, over === 'air' ? 0.7 : y);
+    const { clientWidth: w, clientHeight: tall } = h.canvas;
+    const touch = (type: string, pointerId: number, dx: number, timeStamp = 0) => {
+      const e = Object.assign(new Event(type, { cancelable: true }), {
+        pointerId, isPrimary: pointerId === 1, pointerType: 'touch', button: 0, buttons: 1, clientX: middle.clientX + dx, clientY: middle.clientY,
+      });
+      Object.defineProperty(e, 'timeStamp', { value: timeStamp });
+      (type === 'pointerdown' ? h.canvas : window).dispatchEvent(e);
+    };
+    touch('pointerdown', 1, 0);
+    touch('pointerdown', 2, 60, late ? 400 : 40);
+    const at = [(middle.clientX + 30) / w, middle.clientY / tall] as const, under = h.look.at(...at);
+    touch('pointermove', 1, -30, 500);
+    touch('pointermove', 2, 90, 500);
+    while (h.look.step(1 / 60));
+    assert.equal(h.hands.busy, late, over);
+    assert.ok(Math.abs(h.look.zoom - (late ? 1 : 2)) < 1e-6, over);
+    if (late) continue;
+    h.look.at(...at).forEach((p, k) => close(p, under[k]));
+    touch('pointerup', 2, 90, 600);
+    touch('pointermove', 1, 0, 600);
+    touch('pointerup', 1, 0, 600);
+    h.step();
+    assert.ok(!h.fire.gusts.length && !h.hands.busy);
+    assert.equal(h.fire.scene.logs.length, scene.logs.length);
+    const { left, top, span } = h.look;
+    const e = { clientX: ((x / scene.halfWidth + 1) / 2 - left) / span * w, clientY: (1 - y / VIEW_HEIGHT - top) / span * tall };
+    const point = h.hands.picture(e as MouseEvent);
+    close(point.x, x);
+    close(point.y, y);
+  }
+});
+
+test('a chop held still at the edge of a close look cuts at its guide, also while the picture glides', () => {
+  for (const px of [12, 948]) for (const leaving of [false, true]) {
+    const h = hearth(), { look, canvas, fire } = h, { clientWidth: w, clientHeight: tall } = canvas;
+    const edge = px / 960, v = 1 - 0.28 / VIEW_HEIGHT;
+    const settle = (by: number, ...rest: number[]) => { look.lean(by, ...rest); while (look.step(1 / 60)); };
+    settle(3, 0.5, v);
+    settle(1, 0.5, v, edge - 0.5);
+    const spot = { clientX: edge * w, clientY: v * tall, button: 0 }, { left, top } = look;
+    h.hands.select('chop');
+    h.send(canvas, 'pointerdown', 0, 0, { ...spot, buttons: 1 });
+    if (leaving) look.lean(1 / 1.1, 0.5, v);
+    for (let i = 0; i < 12; i++) {
+      look.step(1 / 60);
+      h.hands.sample();
+    }
+    assert.equal(look.left !== left || look.top !== top, leaving);
+    assert.ok(!h.cut.hidden);
+    const guide = Number(h.drawn['--u']);
+    h.send(h.window, 'pointerup', 0, 0, { ...spot, buttons: 0 });
+    const hit = fire.chops[0], { a, b } = hit.log;
+    close(0.5 + (a[0] + chopAt(hit)! * (b[0] - a[0])) / (2 * fire.scene.halfWidth), guide);
+  }
+});
+
+test('the guide of a chop keeps up on every draw of a display faster than the fire', () => {
+  for (let released = 1; released <= 12; released++) {
+    const h = hearth(), { look, canvas, fire } = h, { clientWidth: w, clientHeight: tall } = canvas;
+    const edge = 948 / 960, v = 1 - 0.28 / VIEW_HEIGHT;
+    const settle = (by: number, ...rest: number[]) => { look.lean(by, ...rest); while (look.step(1 / 60)); };
+    settle(3, 0.5, v);
+    settle(1, 0.5, v, edge - 0.5);
+    look.lean(1, 0.5, v, 0.1);
+    const spot = { clientX: edge * w, clientY: v * tall, button: 0 }, clock = new Clock();
+    h.hands.select('chop');
+    h.send(canvas, 'pointerdown', 0, 0, { ...spot, buttons: 1 });
+    h.hands.sample();
+    for (let draw = 0; draw < released; draw++) {
+      if (look.step(1 / 90)) h.hands.guide();
+      for (let steps = clock.take(1 / 90, 3); steps; steps--) h.hands.sample();
+    }
+    const guide = Number(h.drawn['--u']);
+    h.send(h.window, 'pointerup', 0, 0, { ...spot, buttons: 0 });
+    const hit = fire.chops[0], { a, b } = hit.log;
+    close(0.5 + (a[0] + chopAt(hit)! * (b[0] - a[0])) / (2 * fire.scene.halfWidth), guide);
+  }
+});
+
+test('picking up wood with a key takes the end that shows, not a middle beside the close view', () => {
+  const h = hearth(), { look, fire } = h, half = fire.scene.halfWidth;
+  const [log, ...rest] = fire.scene.logs.slice().sort((p, q) => Math.abs(q.b[0] - q.a[0]) - Math.abs(p.b[0] - p.a[0]));
+  for (const l of rest) fire.scene = fire.scene.remove(l.grain, 'hand');
+  const [near, far] = log.a[0] < log.b[0] ? [log.a, log.b] : [log.b, log.a];
+  const x = near[0] - 0.12, middle = (near[0] + far[0]) / 2;
+  look.lean(3, 0.5 + x / (2 * half), 1 - (near[1] - SLANT * near[2]) / VIEW_HEIGHT);
+  while (look.step(1 / 60));
+  // Put the view's middle just past the end of the only log.
+  look.lean(1, 0.5, 0.5, 0.5 + x / (2 * half) - look.left - look.span / 2);
+  while (look.step(1 / 60));
+  const { left, top, span } = look;
+  assert.ok(0.5 + middle / (2 * half) > left + span, 'the middle lies beside the view');
+  h.hands.select('move', true);
+  while (look.step(1 / 60));
+  assert.deepEqual([look.left, look.top], [left, top]);
+  h.key('Enter');
+  assert.equal(h.hands.lifting, true);
+});
+
+test('aiming a chop with the arrows brings its guide into a close view, also at a log end beside the window', () => {
+  const h = hearth(), { look, fire, canvas } = h, half = fire.scene.halfWidth;
+  const [log, ...rest] = fire.scene.logs.slice().sort((p, q) => Math.abs(q.b[0] - q.a[0]) - Math.abs(p.b[0] - p.a[0]));
+  for (const l of rest) fire.scene = fire.scene.remove(l.grain, 'hand');
+  const [end, other] = log.a[0] < log.b[0] ? [log.a, log.b] : [log.b, log.a];
+  const at = (t: number): [number, number] => {
+    const [x, y, z] = end.map((e, i) => e + t * (other[i] - e));
+    return [0.5 + x / (2 * half), 1 - (y - SLANT * z) / VIEW_HEIGHT];
+  };
+  const settle = () => { while (look.step(1 / 60)); }, [u, v] = at(0.05);
+  look.lean(3, 0.5, v);
+  settle();
+  // Only the last centimeters of the log show at the right edge of the window.
+  look.lean(1, 0.5, v, (look.left - at(0.12)[0]) / look.span + 1);
+  settle();
+  const spot = { clientX: (u - look.left) / look.span * canvas.clientWidth, clientY: (v - look.top) / look.span * canvas.clientHeight };
+  h.hands.select('chop');
+  const hover = Object.assign(new Event('pointermove'), { pointerId: 1, isPrimary: true, pointerType: 'mouse', buttons: 0, ...spot });
+  Object.defineProperty(hover, 'target', { value: canvas });
+  h.window.dispatchEvent(hover);
+  h.hands.sample();
+  h.hands.guide();
+  const guide = () => Number(h.drawn['--u']) - look.left;
+  assert.ok(!h.cut.hidden && guide() > look.span, 'the guide lies beside the window');
+  h.key('ArrowRight');
+  settle();
+  h.hands.guide();
+  assert.ok(!h.cut.hidden && guide() > 0 && guide() < look.span);
+});
+
+test('a tool picked with a key starts in the part of the hearth you look at, and the arrows move the picture', () => {
+  for (const at of [0.03, 0.5, 0.97]) {
+    const h = hearth(), { look } = h, v = 1 - 0.28 / VIEW_HEIGHT;
+    const settle = () => { while (look.step(1 / 60)); };
+    look.lean(3, at, v);
+    settle();
+    const { left, top } = look;
+    for (const tool of ['chop', 'move', 'spray', 'chop'] as const) {
+      h.hands.select(tool, true);
+      settle();
+      assert.deepEqual([look.left, look.top], [left, top], `${tool} at ${at}`);
+      h.hands.select();
+    }
+    h.hands.select('chop', true);
+    for (let i = 0; i < 40; i++) h.key(at < 0.5 ? 'ArrowRight' : 'ArrowLeft');
+    settle();
+    assert.ok(at < 0.5 ? look.left > left : look.left < left);
+  }
 });

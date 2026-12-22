@@ -20,6 +20,7 @@ import heldWgsl from './gpu/held.wgsl';
 import letterWgsl from './gpu/letter.wgsl';
 import roastWgsl from './gpu/roast.wgsl';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP, TOOL } from './grid';
+import type { Look } from './look';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth, type V3 } from './scene';
 import { compile } from './pipelines';
@@ -238,6 +239,9 @@ export class Renderer {
   private mapGroup?: GPUBindGroup;
   private airPipe?: GPURenderPipeline;
   private arrows?: GPUBindGroup;
+  private arrowCount = 0;
+  /** The pixels of the picture in sight, with room for the glow of what lies just outside. */
+  private sight: [number, number, number, number] = [0, 0, 0, 0];
   /** Timestamp writes for a motion or layout pass. */
   timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
   private aux!: GPUTexture;
@@ -264,7 +268,7 @@ export class Renderer {
 
   private constructor(private readonly device: GPUDevice) {
     this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.toneBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.toneBuf = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.setBrightness('normal');
     const table = sootTable();
     this.soot = device.createBuffer({ size: table.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -293,6 +297,23 @@ export class Renderer {
       this.sheet.write(text, VIEW_HEIGHT / this.h);
       this.sheet.letter = letter;
     } else this.sheet?.clear();
+  }
+
+  /** Shows the part of the picture from `left`, `top` that spans `span` of it, in a target of `w` by `h` pixels. */
+  show({ left, top, span }: Pick<Look, 'left' | 'top' | 'span'>, w: number, h: number): void {
+    let x = left * this.w, y = top * this.h, across = span * this.w, down = span * this.h;
+    // With a texel for every pixel, put them on top of each other.
+    if (Math.abs(across - w) <= 1 && Math.abs(down - h) <= 1) {
+      [across, down] = [w, h];
+      x = Math.min(Math.round(x), this.w - w);
+      y = Math.min(Math.round(y), this.h - h);
+    }
+    const arrow = Math.max(20, Math.floor(h / 13));
+    this.arrowCount = Math.max(1, Math.floor(w / arrow)) * Math.max(1, Math.floor(h / arrow));
+    this.device.queue.writeBuffer(this.toneBuf, 16, new Float32Array([x / this.w, y / this.h, across / this.w / w, down / this.h / h, w, h, arrow]));
+    const pad = 3 * GLOW_WIDE * this.h / VIEW_HEIGHT;
+    const x0 = Math.floor(Math.max(0, x - pad)), y0 = Math.floor(Math.max(0, y - pad));
+    this.sight = [x0, y0, Math.ceil(Math.min(this.w, x + across + pad)) - x0, Math.ceil(Math.min(this.h, y + down + pad)) - y0];
   }
 
   setBrightness(value: Brightness): void {
@@ -517,7 +538,6 @@ export class Renderer {
     this.perSize = owned;
     this.w = w;
     this.h = h;
-    this.viewU[39] = Math.max(20, Math.floor(h / 13));
     this.hdr = tex(d, w, h, lightFormat(d), GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
     this.bedLight = d.createBuffer({ size: w * 32, usage: GPUBufferUsage.STORAGE });
     this.surfaces = SURFACE_FORMATS.map(f => tex(d, w, h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC));
@@ -961,12 +981,12 @@ export class Renderer {
       entries: [
         { binding: 0, resource: { buffer: this.viewBuf } },
         { binding: 23, resource: { buffer: this.grid.buffer } },
+        { binding: 24, resource: { buffer: this.toneBuf } },
       ],
     });
-    const stride = this.viewU[39];
     pass.setPipeline(this.airPipe);
     pass.setBindGroup(0, this.arrows);
-    pass.draw(4, Math.max(1, Math.floor(this.w / stride)) * Math.max(1, Math.floor(this.h / stride)));
+    pass.draw(4, this.arrowCount);
   }
 
   /** One displayed frame into `target`. */
@@ -989,6 +1009,7 @@ export class Renderer {
         entries: [
           ...this.hearth.filter(e => [0, 2, 9, 10, 11, 20].includes(e.binding)),
           { binding: 23, resource: { buffer: g.buffer } },
+          { binding: 24, resource: { buffer: this.toneBuf } },
         ],
       });
       const map = passes.render(encoder, 'tone', target, 'clear');
@@ -1015,6 +1036,7 @@ export class Renderer {
     pass.end();
     let rp = passes.render(encoder, 'composite', this.hdrView, 'clear');
     rp = passes.stage(rp, 'composite/hearth');
+    rp.setScissorRect(...this.sight);
     rp.setPipeline(this.pipes.composite);
     rp.setBindGroup(0, this.compositeGroup);
     rp.draw(3);

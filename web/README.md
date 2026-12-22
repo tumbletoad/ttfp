@@ -78,7 +78,7 @@ Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or 
 
 Choose **Map** or press **I** with the thermometer on to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows solid wood and coals through the flames, even when the light hides them. Elsewhere it shows the hottest gas along the line of sight. The colors follow the heat immediately, so the gas can change faster than the number at the crosshair. Pieces that have already burned out and are fading away leave the map right away.
 
-Choose **Air** or press **D** to follow the air over the fire or the map. Longer arrows show faster air, up to 2 m/s. Pin a spot to see its direction and speed in meters per second. Like the sparks, the arrows follow a blend of the currents along the line of sight, with more weight on hotter gas. The reading at the crosshair can differ from an arrow nearby.
+Choose **Air** or press **D** to follow the air over the fire or the map. Longer arrows show faster air, up to 2 m/s. Pin a spot to see its direction and speed in meters per second. Like the sparks, the arrows follow a blend of the currents along the line of sight, with more weight on hotter gas. They keep their size when you look closer, so you see finer currents. The reading at the crosshair can differ from an arrow nearby.
 
 On a remote, go to the top, press Up again, move left from × to **Air** or **Map** and press OK. Press Down to aim again. Photos and clips show the view you choose. Turning off the thermometer returns to the ordinary fire.
 
@@ -93,6 +93,8 @@ Open **Settings** with H, the sliders button or a double-click in open air. In *
 Choose **Display → Fire brightness → Dim** for a dark room or **Bright** to see more detail in the shadows. **Normal** restores the original light. The browser remembers your choice. It changes the exposure of the picture without changing the controls, the heat or the pace of the fire.
 
 To see a spark take flight or a falling log bounce, press **,** for half speed, again for quarter speed and once more to return to normal. You can also choose **Display → Fire speed**. You can tend the fire and save a clip in slow motion. The wood lasts longer and tools act more slowly. A clip still lasts ten seconds and the timer for adding wood keeps real time. The speed lasts for this visit.
+
+Scroll over the fire, pinch on a trackpad or press **+** to look closer, up to three times. The spot under the pointer stays where it is. The page draws the bark, the cracks and the veins in the coals anew at that size, so they stay sharp. On a touch screen put two fingers down together and spread them. Move both to slide along. Scroll sideways or hold Shift and scroll to do that with a mouse. You can tend the fire as usual from there. When you aim with the arrows, the picture follows. Scroll back, press **−** or press Escape to see the whole hearth again. **Settings → Display → View** has the same choice. While paused you can scroll or press **+** and **−** to frame your photo. A photo, a clip and the small window show what you see. The picture is drawn with at most the pixels of a 4K screen, so in a very large window a close look is softer.
 
 Press **P** or choose **Pause for a photo** in Settings → Fire. The fire stops moving and burning wood. The timer for adding wood keeps counting. Tap **Next frame** or press **.** to advance by one sixtieth of a second. Hold either for slow motion. Let go to prepare a new photo of the moment you stopped on. You can only go forward.
 
@@ -114,7 +116,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 |---|---|
 | ? | Show the shortcuts |
 | H | Open Settings |
-| Escape | Close a menu, cancel placement or stop sweeping |
+| Escape | Close a menu, cancel placement, stop sweeping or see the whole hearth |
 | 1, 2, 3, 4 | Choose a log, split, twig or pine cone to place |
 | W, F, B, C | Choose water, fuel, the blowtorch or copper |
 | X | Sweep wood away |
@@ -131,6 +133,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | , | Cycle through half, quarter and normal speed while burning |
 | V | Save a clip |
 | M | Toggle the meter |
+| +, − | Look closer or back away |
 | S | Fill the screen or return to the window |
 | T | Toggle the thermometer |
 | Tab | Reach **Tend the fire**, **Add** and **Settings** |

@@ -1,5 +1,6 @@
 import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Fire, SavedFire, Tool } from './fire';
+import { Look } from './look';
 import { axes } from './poses';
 import { Marshmallow } from './roast';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
@@ -73,6 +74,8 @@ const STROKE = 0.05;
 /** Fixed steps until a press on the coals becomes a breath. A tap ends sooner. */
 const HOLD = 15;
 const STILL = 0.1;
+/** Milliseconds between two fingers that come down as one gesture. */
+const TOGETHER = 150;
 const SLOWEST_THROW = 0.5;
 const FASTEST_THROW = 3;
 
@@ -252,7 +255,8 @@ function sprayPoint(path: Point[], remaining: number): Point {
 }
 
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean,
-  changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void, tasted?: (taste: string) => void) {
+  changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void, tasted?: (taste: string) => void,
+  look = new Look()) {
   let hand: Hand | undefined;
   let tongs: {
     before: Scene; prior: SavedFire; grip: Hit; target: Log; trim?: Trim; placing?: boolean; dropping?: number;
@@ -296,6 +300,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let expiry = 0;
   const busy = () => !!hand || !!tongs || !!sweep || !!stroke || !!heldKey;
   let latest: PointerEvent | undefined;
+  /** The pointer that rests on the aim. */
+  let pointing: PointerEvent | undefined;
   /** A press with a marshmallow or a letter in the hand, and whether it landed on it. */
   let bite: { down: PointerEvent; on: boolean } | undefined;
   /** A press on bare coals. A tap scuffs their ash. A hold or a drag blows on them. */
@@ -303,22 +309,25 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   const onCoals = (at: Point) => Math.abs(at.x) < fire().scene.bedHalf &&
     at.y >= FLOOR - SLANT * 0.08 && at.y <= BED_TOP + SLANT * 0.10;
   let breeze: { from: PointerEvent; last?: PointerEvent } | undefined;
+  /** Two fingers that move the picture. */
+  let spread: [PointerEvent, PointerEvent] | undefined;
   let touchedWood = false;
   const sampled = (e: PointerEvent): Sample => ({ ...picture(e), t: e.timeStamp / 1000 });
-  const picture = (e: MouseEvent): Point => ({
-    x: (2 * e.clientX / canvas.clientWidth - 1) * fire().scene.halfWidth,
-    y: (1 - e.clientY / canvas.clientHeight) * VIEW_HEIGHT,
-  });
-  const clearance = (e: PointerEvent) => {
-    const { x, y } = picture(e);
-    return Math.min(fire().scene.halfWidth - Math.abs(x), y, VIEW_HEIGHT - y);
+  const picture = (e: MouseEvent): Point => {
+    const [u, v] = look.at(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight);
+    return { x: (2 * u - 1) * fire().scene.halfWidth, y: (1 - v) * VIEW_HEIGHT };
   };
+  /** Meters in the picture for each pixel of the window. */
+  const pixel = () => look.span * VIEW_HEIGHT / canvas.clientHeight;
+  /** How far the pointer is from the nearest edge of the window. */
+  const clearance = (e: PointerEvent) =>
+    Math.min(e.clientX, canvas.clientWidth - e.clientX, e.clientY, canvas.clientHeight - e.clientY) * pixel();
   // A mouse can shift a few pixels as the wheel clicks.
   const moving = (trail: Sample[], now: number) => {
     const end = trail.at(-1)!;
     for (let i = trail.length - 1; i > 0 && now - trail[i].t < STILL; i--) {
       const p = trail[i - 1];
-      if (Math.round(Math.hypot(end.x - p.x, end.y - p.y) * canvas.clientHeight / VIEW_HEIGHT) > MOUSE_DRAG) return true;
+      if (Math.round(Math.hypot(end.x - p.x, end.y - p.y) / pixel()) > MOUSE_DRAG) return true;
     }
     return false;
   };
@@ -326,28 +335,42 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   function nearWood() {
     const f = fire();
     if (pickWood(f, aim, 0)) return;
-    // On a sparse bed the last aim can be far from any wood. Start a remote on a visible piece.
+    // On a sparse bed the aim can be far from any wood. Start a remote on a visible piece.
     let nearest = Infinity, at = aim;
     for (const log of f.scene.logs) {
-      const p = project(middle(f.shown?.get(log.grain) ?? log).point);
-      const d = Math.hypot(p.x - aim.x, p.y - aim.y);
-      if (d >= nearest || Math.abs(p.x) > f.scene.halfWidth || p.y < 0 || p.y > VIEW_HEIGHT || !pickWood(f, p, 0)) continue;
-      nearest = d;
-      at = p;
+      const { a, b } = f.shown?.get(log.grain) ?? log;
+      // In a close view the end of a piece may show while its middle does not.
+      for (const u of [0.5, 0.1, 0.9]) {
+        const p = project(a.map((x, i) => x + u * (b[i] - x)) as Log['a']);
+        const d = Math.hypot(p.x - aim.x, p.y - aim.y);
+        if (d >= nearest || Math.abs(p.x) > f.scene.halfWidth || p.y < 0 || p.y > VIEW_HEIGHT || !pickWood(f, p, 0)) continue;
+        nearest = d;
+        at = p;
+      }
     }
     aim = at;
+  }
+  function point(e: PointerEvent) {
+    aim = picture(e);
+    // A lifted finger leaves its aim on the wood.
+    showAim(armed, e);
+    if (e.type === 'pointerup' && e.pointerType !== 'mouse') pointing = undefined;
   }
   function showGrip(action = armed) {
     mark.classList.toggle('ready', action === 'move' && !tongs && !!pickWood(fire(), aim, 0));
   }
-  function showAim(action = armed) {
+  /** `held` is the pointer that holds the aim. Without one the keys do, and the picture slides along. */
+  function showAim(action = armed, held?: PointerEvent) {
+    pointing = held;
     // At a corner a sloping piece can touch the picture at just one point.
     const inset = isPiece(action) ? AIM_STEP : 0;
     const half = fire().scene.halfWidth, side = Math.max(0, half - inset);
     aim.x = Math.max(-side, Math.min(side, aim.x));
     aim.y = Math.max(inset, Math.min(VIEW_HEIGHT - inset, aim.y));
-    mark.style.setProperty('--u', String(0.5 + aim.x / (2 * half)));
-    mark.style.setProperty('--v', String(1 - aim.y / VIEW_HEIGHT));
+    const u = 0.5 + aim.x / (2 * half), v = 1 - aim.y / VIEW_HEIGHT;
+    mark.style.setProperty('--u', String(u));
+    mark.style.setProperty('--v', String(v));
+    if (!held) look.follow(u, v);
     showGrip(action);
     mark.hidden = isHeld(action);
   }
@@ -357,6 +380,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (hand || tongs || stroke || heldKey) return;
     sweepExit = undefined;
     cut.hidden = true;
+    if (action && keyboard) {
+      // The aim comes to where you look. From there on the keys move the picture.
+      const half = fire().scene.halfWidth, seen = look.instead(0.5 + aim.x / (2 * half), 1 - aim.y / VIEW_HEIGHT);
+      if (seen) aim = { x: (2 * seen[0] - 1) * half, y: (1 - seen[1]) * VIEW_HEIGHT };
+    }
     if (action === 'move' && keyboard) nearWood();
     canvas.classList.remove('pick');
     if (action && keyboard) showAim(action);
@@ -380,7 +408,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     changed?.(action, kind);
   }
 
-  function showCut() {
+  /** Shows where a chop cuts and returns that place, as shares of the picture. */
+  function showCut(): [number, number] | undefined {
     const { scene, shown } = fire();
     const hit = scene.canSplit && scene.pick(aim.x, aim.y, shown);
     const u = hit && chopAt(hit);
@@ -388,10 +417,12 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hit || !u) return;
     const { a, b, ra, rb } = hit.log;
     const dx = b[0] - a[0], dy = b[1] - a[1] - SLANT * (b[2] - a[2]);
-    cut.style.left = `${50 + 50 * (a[0] + u * dx) / scene.halfWidth}%`;
-    cut.style.top = `${100 * (1 - (a[1] - SLANT * a[2] + u * dy) / VIEW_HEIGHT)}%`;
+    const at: [number, number] = [0.5 + (a[0] + u * dx) / (2 * scene.halfWidth), 1 - (a[1] - SLANT * a[2] + u * dy) / VIEW_HEIGHT];
+    cut.style.setProperty('--u', String(at[0]));
+    cut.style.setProperty('--v', String(at[1]));
     cut.style.rotate = `${Math.atan2(-dy, dx)}rad`;
-    cut.style.height = `calc(12px + ${200 * (ra + u * (rb - ra)) / VIEW_HEIGHT}%)`;
+    cut.style.setProperty('--long', String(2 * (ra + u * (rb - ra)) / VIEW_HEIGHT));
+    return at;
   }
 
   function chop(at: Point) {
@@ -594,6 +625,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const from = aim;
       aim = { x: aim.x + dx * step, y: aim.y + dy * step };
       showAim();
+      // The guide keeps away from the end of a log, so it can lie outside a close view that shows the crosshair.
+      const cuts = armed === 'chop' && showCut();
+      if (cuts) look.follow(...cuts);
       carry();
       if (remoteExit && !heldKey && aim.y === from.y) remoteExit.focus();
       if (heldKey && armed === 'sweep' && (aim.x !== from.x || aim.y !== from.y)) erase(aim, from);
@@ -650,6 +684,16 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     return { x: Math.max(-half, Math.min(half, x)), y: Math.max(0.05, Math.min(VIEW_HEIGHT - 0.03, y + (e.pointerType === 'touch' ? 0.08 : 0))) };
   };
   const begin = (e: PointerEvent) => {
+    // Fingers that come down together mean the picture. A later one turns the wood in the hand.
+    const together = hand && !hand.fresh && !hand.dragged && e.timeStamp - hand.down.timeStamp < TOGETHER;
+    const first = together ? hand!.last : busy() ? undefined : breeze?.last ?? breeze?.from ?? ash?.down;
+    if (!e.isPrimary && e.pointerType === 'touch' && e.currentTarget === canvas && first?.pointerType === 'touch' && first.type !== 'pointerup') {
+      cancel();
+      spread = [first, e];
+      capture(canvas, e.pointerId);
+      return;
+    }
+    if (spread) return;
     breeze = undefined;
     ash = undefined;
     finishGrip();
@@ -690,7 +734,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!wheel && !fromAdd && (isTool(armed) || armed === 'chop')) {
       touchedWood = true;
       stroke = { pointerId: e.pointerId, path: [picture(e)], fired: false };
-      if (armed === 'chop') { aim = picture(e); showAim(); }
+      if (armed === 'chop') point(e);
       latest = undefined;
       capture(canvas, e.pointerId);
       return;
@@ -715,13 +759,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const at = picture(e);
     const log = fresh ? before.fresh('hand', kind) : undefined;
     if (fresh && !log) return changed?.(undefined, kind, 'full');
-    const reach = e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0;
+    const reach = e.pointerType === 'touch' ? 7 * pixel() : 0;
     const hit: HandHit | undefined = fresh ? log && middle(log) : pickWood(fire(), at, reach);
     if (!hit) {
       if (pickup) {
         touchedWood = true;
         aim = at;
-        return showAim();
+        return showAim(armed, e);
       }
       if (onCoals(at)) ash = { down: e, at, held: 0, released: false };
       else if (e.pointerType === 'touch' || e.pointerType === 'pen') breeze = { from: e };
@@ -850,7 +894,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       keyFired = true;
     }
     sampleHand();
-    if (armed === 'chop' && !mark.hidden) showCut();
+    guide();
+  }
+
+  /** Shows where a chop cuts, also when the picture or the wood moved under a pointer that rests. */
+  function guide() {
+    if (armed !== 'chop' || mark.hidden) return;
+    if (pointing) point(pointing);
+    showCut();
   }
 
   function sampleHand(between = false) {
@@ -864,7 +915,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hand) {
       if (!e) return;
       const { x, y } = picture(e);
-      if (armed === 'chop') { aim = { x, y }; showAim(); }
+      if (armed === 'chop') point(e);
       const pick = !armed || (armed === 'move' && !tongs);
       canvas.classList.toggle('pick', pick && enabled() && !!fire().scene.pick(x, y, fire().shown));
       return;
@@ -1054,7 +1105,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     // Accumulate small corrections on each axis without locking the other one.
     const tilt = Math.abs(turn) * radius >= 3 ? turn / NOTCH : 0;
-    const depth = Math.abs(span - pinch.span) >= 3 ? (span - pinch.span) * VIEW_HEIGHT / canvas.clientHeight / DEPTH_NOTCH : 0;
+    const depth = Math.abs(span - pinch.span) >= 3 ? (span - pinch.span) * pixel() / DEPTH_NOTCH : 0;
     if (tilt) pinch.angle = angle;
     if (depth) pinch.span = span;
     if (tilt || depth) adjust(hand, Math.max(hand.last.timeStamp, pinch.other.timeStamp) / 1000, tilt, depth);
@@ -1183,7 +1234,20 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (e.key === 'Enter' && e.repeat) e.preventDefault();
   });
   add.addEventListener('click', e => { if (!e.detail) shortcut(addWood); });
+  function stretch(e: PointerEvent, other: PointerEvent, from: PointerEvent) {
+    const { clientWidth: w, clientHeight: h } = canvas;
+    const before = Math.max(24, fingers(from, other).span), after = Math.max(24, fingers(e, other).span);
+    look.lean(after / before, (from.clientX + other.clientX) / 2 / w, (from.clientY + other.clientY) / 2 / h,
+      (e.clientX - from.clientX) / 2 / w, (e.clientY - from.clientY) / 2 / h);
+  }
   function track(e: PointerEvent) {
+    const finger = spread ? spread.findIndex(p => p.pointerId === e.pointerId) : -1;
+    if (spread && finger >= 0) {
+      stretch(e, spread[1 - finger], spread[finger]);
+      spread[finger] = e;
+      if (e.type === 'pointerup') spread = undefined;
+      return;
+    }
     if (breeze?.from.pointerId === e.pointerId && breeze.last?.type !== 'pointerup') {
       if ((e.type === 'pointermove' && e.buttons !== 1) || clearance(e) < 0) breeze = undefined;
       else if (breeze.last || moved(breeze.from, e)) breeze.last = e;
@@ -1218,8 +1282,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (e.pointerId !== stroke.pointerId) return;
       if (e.type === 'pointermove' && !(e.buttons & 1)) return cancel();
       if (armed === 'chop') {
-        aim = picture(e);
-        showAim();
+        point(e);
         if (e.type === 'pointerup') {
           stopStroke();
           if (clearance(e) < 0) cancel();
@@ -1297,6 +1360,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       // Touch releases its implicit capture after pointerup, before click.
       if (ash?.down.pointerId === e.pointerId && (!ash.released || event === 'pointercancel')) ash = undefined;
       if (breeze?.from.pointerId === e.pointerId && breeze.last?.type !== 'pointerup') breeze = undefined;
+      if (event === 'pointercancel' && spread?.some(p => p.pointerId === e.pointerId)) spread = undefined;
       if (waitingPointer(e.pointerId)) forgetPress();
       if (hand?.pinch?.other.pointerId === e.pointerId) hand.pinch = undefined;
       if (sweep?.pointerId === e.pointerId ||
@@ -1309,7 +1373,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   window.addEventListener('blur', rest);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', rest);
-  return { sample, between: () => sampleHand(true), stopSpraying, cancel, rest, picture, select, hold, key, nudge, leaveRemote, shortcut, addWood,
+  return { sample, between: () => sampleHand(true), guide, stopSpraying, cancel, rest, picture, select, hold, key, nudge, leaveRemote, shortcut, addWood,
     get lifting() { return !!tongs; },
     get previous() { return past.at(-1); }, get undos() { return past.length; }, get redos() { return future.length; },
     clearUndo() { past.length = future.length = 0; }, reverse,
