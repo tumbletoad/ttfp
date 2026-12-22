@@ -83,18 +83,32 @@ export function fade(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
+// The weather and wood move through a cell over many steps. Only the weights
+// change within it. Keep a fixed number of cells, shared across fires.
+const cells = Array.from({ length: 256 }, () => ({
+  x: NaN, y: NaN, lo: 0, hi: 0, a: 0, b: 0, c: 0, d: 0,
+}));
+
 /** Smooth value noise in [-1, 1] with features about one unit apart. */
 export function noise(key: Key, x: number, y: number): number {
   const fx = Math.floor(x);
   const fy = Math.floor(y);
   const sx = fade(x - fx);
   const sy = fade(y - fy);
-  const a = lattice(key, fx, fy);
-  const b = lattice(key, fx + 1, fy);
-  const c = lattice(key, fx, fy + 1);
-  const d = lattice(key, fx + 1, fy + 1);
-  const low = a + (b - a) * sx;
-  const high = c + (d - c) * sx;
+  // Offset adjacent rows so neighbouring sections rarely compete for a slot.
+  const cell = cells[(key[0] + fx + 17 * fy) & (cells.length - 1)];
+  if (cell.x !== fx || cell.y !== fy || cell.lo !== key[0] || cell.hi !== key[1]) {
+    cell.x = fx;
+    cell.y = fy;
+    cell.lo = key[0];
+    cell.hi = key[1];
+    cell.a = lattice(key, fx, fy);
+    cell.b = lattice(key, fx + 1, fy);
+    cell.c = lattice(key, fx, fy + 1);
+    cell.d = lattice(key, fx + 1, fy + 1);
+  }
+  const low = cell.a + (cell.b - cell.a) * sx;
+  const high = cell.c + (cell.d - cell.c) * sx;
   return low + (high - low) * sy;
 }
 
