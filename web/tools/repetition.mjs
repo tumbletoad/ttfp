@@ -37,14 +37,16 @@ await new Promise((r) => server.on('listening', r));
 const browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu'] });
 
 const rows = async (tab, j0, j1) => {
-  const r = await tab.evaluate(async ([a, b]) => {
+  const { b64, ...grid } = await tab.evaluate(async ([a, b]) => {
     const { light, cols, rows, cell } = await window.ttfp.lightRows(a, b);
-    const bytes = new Uint8Array(light.buffer);
+    const bytes = new Uint8Array(light.buffer, light.byteOffset, light.byteLength);
     let s = '';
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return { b64: btoa(s), cols, rows, cell };
   }, [j0, j1]);
-  return { ...r, light: new Float32Array(Buffer.from(r.b64, 'base64').buffer.slice(0)) };
+  // Copy just this sample out of the pool, at an aligned offset for floats.
+  const { buffer, byteOffset, byteLength } = Buffer.from(b64, 'base64');
+  return { ...grid, light: new Float32Array(buffer.slice(byteOffset, byteOffset + byteLength)) };
 };
 
 
