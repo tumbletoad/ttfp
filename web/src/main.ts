@@ -17,6 +17,7 @@ import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { PACKED_HDR, Renderer } from './render';
 import { type Key, Rng, seedOf } from './rng';
+import type { Opening } from './scene';
 import { Thermometer } from './thermo';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
@@ -401,14 +402,14 @@ async function start(): Promise<void> {
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
-  const light = (saved?: SavedFire): void => {
+  const light = (start: SavedFire | Opening = 'stack'): void => {
     hands.cancel();
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
-    fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, saved);
+    fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
-    rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
+    if (typeof start === 'string') rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: start });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -534,13 +535,13 @@ async function start(): Promise<void> {
     selectTab(shortcuts ? 2 : 0);
     pages[shortcuts ? 2 : 0].scrollTop = 0;
   };
-  const relight = (): void => {
+  const relight = (opening?: Opening): void => {
     tray.hidePopover();
     panel.close();
     seed = randomSeed();
     seedNumber = null;
     Object.assign(params, drawn(seed));
-    light();
+    light(opening);
   };
   const addWood = (): void => {
     tray.hidePopover();
@@ -561,7 +562,8 @@ async function start(): Promise<void> {
     (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(showFull);
   };
   panel.querySelector('#lay')!.addEventListener('click', addWood);
-  panel.querySelector('#relight')!.addEventListener('click', relight);
+  panel.querySelector('#relight')!.addEventListener('click', () => relight());
+  panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
   panel.addEventListener('click', e => {
@@ -1006,6 +1008,7 @@ async function start(): Promise<void> {
     state,
     fire: (): Recording['fire'] => ({
       seed: seedNumber,
+      opening: fire.opening,
       key: [seed[0], seed[1]] as [number, number],
       params: { ...params, ...fire.tending },
       substeps: 1,

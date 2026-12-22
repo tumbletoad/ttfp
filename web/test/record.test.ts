@@ -24,7 +24,7 @@ function page(
     page: {
       state: () => ({ ...now }),
       fire: () => ({
-        seed: 1, key: [1, 0], substeps: 1, age: 0,
+        seed: 1, key: [1, 0], opening: 'stack', substeps: 1, age: 0,
         params: { burn: 0.6, spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5, autoFeed: true, target: 'medium', autoKind: 'mixed', clearSpent: true },
       }),
       timing: timing as unknown as Timing,

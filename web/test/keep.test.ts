@@ -87,6 +87,20 @@ test('a piece on its way in lands where it was going', () => {
   assert.ok(moved(at(again), at(fire)) < 0.06, `${moved(at(again), at(fire))} m apart`);
 });
 
+test('a start on embers leaves the whole bed to the visitor, even on a wider reload', () => {
+  const fire = hearth(17, 390, 844, 'embers');
+  manual(fire);
+  run(fire, 4);
+  assert.equal(fire.scene.logs.length, 0);
+  const again = reopen(fire, 17, 1440, 900);
+  assert.equal(again.scene.logs.length, 0);
+  const twig = again.scene.fresh('hand', 'twig')!;
+  again.tend(again.scene.add(twig)!);
+  run(again, 4);
+  assert.deepEqual(again.scene.fit(2560, 900).logs.map(l => l.grain), [twig.grain]);
+  assert.ok(again['wood'].material(twig.grain).parts.some(s => s.left < s.initial));
+});
+
 test('a hearth cleared by hand stays clear and lets its coals cool', () => {
   const fire = hearth(9);
   run(fire, 5);
