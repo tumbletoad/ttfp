@@ -70,7 +70,7 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 
 **Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, fire brightness, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose how high the flames burn and Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, fire brightness, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
 Choose **Display → Fire brightness → Dim** for a dark room or **Bright** to see more detail in the shadows. **Normal** restores the original light. The browser remembers your choice. It changes the exposure of the picture without changing the controls, the heat or the pace of the fire.
 
@@ -114,24 +114,26 @@ The tab remembers its pile. After a reload, a tab the browser put away or a grap
 
 Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembers the mode and the wood supply settings.
 
-- **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim, lie in front of the coals or crowd the pile. For a fire that ends by itself, choose a time under **Stop adding wood**. Nothing new goes on after that, the last logs burn down over about 10 to 20 minutes and the coals go dark. The time goes with this fire, also through a reload. Choose **Never** or light a fresh fire to start feeding again.
+- **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim, lie in front of the coals or crowd the pile. For a fire that ends by itself, choose a time under **Stop adding wood**. Nothing new goes on after that, the last logs burn down over about 10 to 20 minutes and the coals go dark. On Smoulder that takes much longer. The time goes with this fire, also through a reload. Choose **Never** or light a fresh fire to start feeding again.
 - **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the center. Leave room around them for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going.
 
 To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual. A new visit starts with a stack unless the tab resumes its last fire.
 
 For a square stack, choose **Manual → Start a log cabin fire**. Each pair of splits rests across the two below, leaving the middle open for the rising flames. The stack stays in the center if you widen the window. Remove a support to see the pieces above tip and settle.
 
-A recording identifies the opening as `stack`, `embers` or `cabin` in `fire.opening` and in each `relight` event. The event also gives the four fire parameters in `params`, including any choices kept from the previous fire.
+A recording identifies the opening as `stack`, `embers` or `cabin` in `fire.opening` and in each `relight` event. The event also gives the five fire parameters in `params`, including any choices kept from the previous fire.
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
-In **Fire**, open **Flames and sparks** to change the fire as it burns.
+**Flames** in **Fire** sets how hard the wood burns. **Smoulder** leaves glowing wood and coals with a rare flame, and a fire you build from embers does not grow into flames there. **Low** is a quiet fire of small flames that uses its wood slowly. **High** doubles the gas from the wood, and Automatic lays more to keep up.
+
+Open **Flames and sparks** to change the rest of the fire as it burns.
 
 - **Heated area** sets how far the bed heats the wood. Choose Center and light a fresh fire to start with a smaller pile. Narrowing the heat on a live fire leaves the logs in place. Hot wood can keep burning beyond the new edges.
 - **Chimney opening** changes how the air draws the flames up. A narrow opening pulls them in toward the middle. A wide one lets them rise more freely across the hearth.
 - **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
 
-A fresh fire keeps the heated area. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears all four choices and restores the usual width and this fire's own draw.
+A fresh fire keeps the flames and the heated area. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears all five choices and restores the usual width and this fire's own draw.
 
 An address with a seed starts from that seed and the usual spread of 0.9, ignoring remembered fire controls. An explicit setting in the address always wins at startup. The address itself never changes your saved choices.
 
@@ -148,7 +150,7 @@ URL parameters, all optional:
 | Parameter | Does |
 |---|---|
 | `seed=N` | starts with the same logs and drawn settings at the same window size |
-| `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1 |
+| `burn`, `spread`, `draft`, `chimney`, `sparks` | start values, 0 to 1. Normal flames are a `burn` of 0.6 |
 | `grid=ROWS` | rows of the light projection, rounded to a multiple of 64 with a minimum of 128. The page reduces this to fit device limits |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
 | `fps=60`, `fps=uncapped` | frame rate for this visit, as the panel's 60 and "Match display"; not stored |
@@ -159,7 +161,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. Match the seed, the four fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices and fire parameters in Settings. It omits gestures. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
+`grid` or `scale` turns off the automatic quality steps. Match the seed, the five fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices and fire parameters in Settings. It omits gestures. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
 
 ## Grids and captures
 

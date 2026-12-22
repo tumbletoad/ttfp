@@ -439,10 +439,18 @@ Start a log cabin fire</button>
 <label><input type="radio" name="hours" value="1">1 hour</label>
 <label><input type="radio" name="hours" value="2">2 hours</label>
 </div>
-<p>The fire then burns down in about 10 to 20 minutes and the screen may sleep.</p>
+<p>The fire then burns down in about 10 to 20 minutes, much later on Smoulder, and the screen may sleep.</p>
 <label class="row">Clear spent wood<input type="checkbox" name="clear" checked></label>
 <p>Clearing the hearth by hand pauses Automatic. Add wood to resume.</p>
 </details>
+<div class="name" id="burning">Flames</div>
+<div class="choices" role="radiogroup" aria-labelledby="burning">
+<label><input type="radio" name="burn" value="0.2">Smoulder</label>
+<label><input type="radio" name="burn" value="0.4">Low</label>
+<label><input type="radio" name="burn" value="0.6">Normal</label>
+<label><input type="radio" name="burn" value="0.75">High</label>
+</div>
+<p>On Smoulder, a fire you build from embers glows without growing into flames.</p>
 <div class="name" id="air">Airflow</div>
 <div class="choices" role="radiogroup" aria-labelledby="air">
 <label><input type="radio" name="draft" value="0.1"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M9 18c6 0 10-3 15-3 4 0 6 2 10 2M17 11l4-1M27 21l3 .5"/></svg>Calm</label>
@@ -471,7 +479,7 @@ Start a log cabin fire</button>
 <label><input type="radio" name="sparks" value="0.4">Few</label>
 <label><input type="radio" name="sparks" value="1">Many</label>
 </div>
-<p>New fires keep the choices you change here and under Airflow.</p>
+<p>New fires keep the choices you change here and under Flames and Airflow.</p>
 <button type="button" id="reset-flames">Reset flames and airflow</button>
 </details>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>

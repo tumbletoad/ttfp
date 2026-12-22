@@ -540,9 +540,9 @@ async function start(): Promise<void> {
   const showKnobs = (): void => {
     for (const name of KNOBS) {
       const x = params[name];
-      const low = name === 'sparks' ? x === 0 : x < 0.3;
+      const steps = name === 'burn' ? [0.3, 0.5, 0.675] : [name === 'sparks' ? Number.MIN_VALUE : 0.3, 0.7];
       const radios = panel.querySelectorAll<HTMLInputElement>(`[name=${name}]`);
-      radios[low ? 0 : x < 0.7 ? 1 : 2].checked = true;
+      radios[steps.filter(step => x >= step).length].checked = true;
     }
   };
   panel.querySelector('#reset-flames')!.addEventListener('click', () => {

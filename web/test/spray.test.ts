@@ -210,6 +210,28 @@ test('after a late sweep the first replacement gives off gas within a minute', (
   assert.ok(wood.material(next)?.parts.some(p => wood.data[4 * p.owner + 1] > 0));
 });
 
+test('turning the flames down saves wood, and turned up they stay high because more is laid', () => {
+  const [smoulder, low, normal, high] = [0.2, 0.4, 0.6, 0.75].map(burn => {
+    const fire = hearth(), params = { ...defaults(), burn };
+    const first = fire.scene.fresh('tender')!.grain;
+    let gas = 0;
+    const run = (minutes: number) => {
+      gas = 0;
+      for (let i = 0; i < minutes * 3600; i++) {
+        fire.advance(DT, params, 1);
+        gas += fire['volume'].grid.step[STEP.flow] / (minutes * 3600);
+      }
+      return gas;
+    };
+    run(4);
+    return { gas: run(8), laid: fire.scene.fresh('tender')!.grain - first, pieces: fire.scene.logs.length };
+  });
+  assert.ok(smoulder.gas > 0 && smoulder.gas < 0.5 * low.gas);
+  assert.ok(low.gas < 0.6 * normal.gas && high.gas > 1.5 * normal.gas);
+  assert.ok(smoulder.laid <= low.laid && low.laid < normal.laid && normal.laid < high.laid);
+  assert.ok(high.pieces > 0.6 * normal.pieces);
+});
+
 test('copper salt falls onto the wood below and burns no differently', () => {
   const [salted, plain] = [hearth(), hearth()], params = defaults();
   const step = salted['volume'].grid.step, tool = salted['volume'].grid.stepUint;
