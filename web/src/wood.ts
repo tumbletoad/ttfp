@@ -43,6 +43,9 @@ const CHUNK_RADII = 2.5;
 const SAMPLES = 24;
 // A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
 const SETTLE = 15;
+/** How much faster freshly broken wood gives off its gas, and how that dies down in a step. */
+const FLARE = 10;
+const CALM = Math.exp(-DT / 3);
 export type Fuel = { dry: Log; parts: Section[]; settled: number };
 export type Tool = 'water' | 'fuel' | 'torch';
 
@@ -91,6 +94,8 @@ class Section {
   moisture: number;
   damp = 0;
   coat = 0;
+  /** How fresh the break this wood came from still is, from 1 to 0. */
+  fresh = 0;
   x = 0;
   y = 0;
   z = 0;
@@ -434,6 +439,8 @@ export class Wood {
       p.kelvin /= sectionMass(p);
       p.damp /= p.capacity;
       p.coat /= p.capacity;
+      // The break lets out the gas that was held behind the char. The wood pays for it.
+      p.fresh = 1;
     }
     left.thirds = a.parts.map(sectionMass);
     right.thirds = b.parts.map(sectionMass);
@@ -650,6 +657,10 @@ export class Wood {
         flow = (1 - s.damp) * (1 + 1.6 * flash);
         s.damp = Math.max(0, s.damp - DT * (0.075 + 0.26 * warm));
         s.coat = Math.max(0, s.coat - DT * (0.05 + 0.55 * warm));
+      }
+      if (s.fresh) {
+        flow *= 1 + FLARE * s.fresh;
+        s.fresh = s.fresh < 0.01 ? 0 : s.fresh * CALM;
       }
       const lit = smooth((reach - Math.abs(s.x)) / 0.08);
       const patch = noise(this.patches, (s.x + 0.55 * s.y + wander) / 0.16, t / PATCH_LIFE + s.z / 0.14);
