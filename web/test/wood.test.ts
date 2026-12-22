@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { EmberBed } from '../src/bed';
 import { SLANT } from '../src/camera';
 import { kilograms } from '../src/solid';
 import { DT } from '../src/grid';
@@ -1004,6 +1005,33 @@ test('switching off automatic wood lets the pile burn out and cancels a pending 
   assert.equal(tended(wood, empty, 602), empty);
   wood.autoFeed = true;
   assert.equal(tended(wood, empty, 603).logs.length, 1);
+});
+
+test('a fire that is no longer fed dies down over minutes and then gives no gas at all', () => {
+  const rng = new Rng(seedOf(4)), wood = new Wood(new Life(rng).patches), bed = new EmberBed();
+  let scene = new Scene(rng.next(), 1440, 900, 0.9), steps = 0, gas = 0;
+  bed.fit(scene.bedHalf);
+  wood.bedHeat = (x, z) => bed.at(x, z);
+  wood.layout(scene);
+  const burn = (minutes: number) => {
+    for (const end = steps + Math.round(60 * minutes / DT); steps < end; steps++) {
+      const t = steps * DT, moving = scene.advance(DT);
+      let next = wood.proceed(scene, moving, t);
+      if (next === scene && !moving && steps % 60 === 0) next = wood.tend(scene, t);
+      if (moving || next !== scene) wood.layout(next, false, t);
+      scene = next;
+      gas = wood.step(t, scene.reach(0.9), 0.08, 0);
+      bed.step(scene, wood);
+    }
+    return gas;
+  };
+  const fed = burn(5);
+  assert.ok(fed > 0);
+  wood.autoFeed = false;
+  const later = burn(5);
+  assert.ok(later > 0 && later < fed, `${later} of ${fed}`);
+  assert.equal(burn(25), 0);
+  assert.ok(bed.at(0.5, 0) < 0.05, 'the coals have gone dark');
 });
 
 test('a hold or a resize interrupts the tender before it commits a log or its fuel', () => {

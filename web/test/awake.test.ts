@@ -49,6 +49,16 @@ test('a refused lock is asked for again at the next press', async () => {
   assert.equal(held.size, 1);
 });
 
+test('wanting the lock every second does not ask a browser that refused every second', async () => {
+  const { screen, awake } = browser();
+  screen.allow = false;
+  for (let i = 0; i < 5; i++) {
+    awake.want(true);
+    await settle();
+  }
+  assert.equal(screen.asked, 1);
+});
+
 test('switching off while the browser decides leaves no lock behind', async () => {
   const { held, awake } = browser();
   awake.want(true);

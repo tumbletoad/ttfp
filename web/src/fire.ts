@@ -165,6 +165,11 @@ export class Fire {
     return fits;
   }
 
+  /** Whether any wood still gives off gas. */
+  get burning(): boolean {
+    return this.volume.grid.step[STEP.flow] > 0;
+  }
+
   get tending(): Tending {
     const { autoFeed, target, autoKind, clearSpent } = this.wood;
     return { autoFeed, target, autoKind, clearSpent };

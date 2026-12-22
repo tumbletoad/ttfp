@@ -174,7 +174,7 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 #supply[open] summary svg:last-child { transform: rotate(180deg); }
 #supply[open] .name:first-of-type { margin-top: 4px; }
 #supply .row { justify-content: space-between; margin-block: 8px; }
-#recipe { margin-left: auto; font-size: 12px; color: var(--dim); }
+#recipe { margin-left: auto; text-align: right; white-space: pre-line; font-size: 12px; color: var(--dim); }
 #fire:has([value="manual"]:checked) #supply,
 #fire:has([value="auto"]:checked) #manual-note { display: none; }
 #air + .choices label { flex-direction: column; min-height: 70px; }
@@ -386,6 +386,14 @@ Start with embers</button>
 <label><input type="radio" name="stock" value="split">Splits</label>
 <label><input type="radio" name="stock" value="twig">Twigs</label>
 </div>
+<div class="name" id="until">Stop adding wood</div>
+<div class="choices" role="radiogroup" aria-labelledby="until">
+<label><input type="radio" name="hours" value="0" checked>Never</label>
+<label><input type="radio" name="hours" value="0.5">30 min</label>
+<label><input type="radio" name="hours" value="1">1 hour</label>
+<label><input type="radio" name="hours" value="2">2 hours</label>
+</div>
+<p>The fire then burns down in about 10 to 20 minutes and the screen may sleep.</p>
 <label class="row">Clear spent wood<input type="checkbox" name="clear" checked></label>
 <p>Clearing the hearth by hand pauses Automatic. Add wood to resume.</p>
 </details>

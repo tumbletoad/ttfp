@@ -117,6 +117,9 @@ interface Kept {
   seed: Key;
   params: Params;
   fire: SavedFire;
+  /** The choice under Stop adding wood and when it ends. JSON turns no end into null. */
+  hours: string;
+  stopAt: number | null;
 }
 
 function takeKept(): Kept | undefined {
@@ -355,6 +358,10 @@ async function start(): Promise<void> {
   const mode = choices.namedItem('feed') as RadioNodeList;
   const amount = choices.namedItem('load') as RadioNodeList;
   const stock = choices.namedItem('stock') as RadioNodeList;
+  const hours = choices.namedItem('hours') as RadioNodeList;
+  // When Automatic stops for the night. It goes with the fire, not with the settings.
+  let stopAt = kept?.stopAt ?? Infinity;
+  hours.value = kept?.hours ?? '0';
   const clear = panel.querySelector<HTMLInputElement>('[name=clear]')!;
   const recipe = panel.querySelector('#recipe')!;
   if (stored.tending) {
@@ -365,9 +372,10 @@ async function start(): Promise<void> {
   }
   const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
   const supply = (): Tending => {
-    recipe.textContent = option('load') + ' · ' + option('stock');
+    recipe.textContent = option('load') + ' · ' + option('stock') +
+      (stopAt < Infinity ? (Date.now() < stopAt ? '\nuntil ' : '\nended ') + new Date(stopAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
     tray.querySelector('small')!.textContent = option('feed');
-    return { autoFeed: mode.value === 'auto', target: amount.value as Tending['target'],
+    return { autoFeed: mode.value === 'auto' && Date.now() < stopAt, target: amount.value as Tending['target'],
       autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked };
   };
   const tray = document.querySelector<HTMLElement>('#tray')!;
@@ -532,13 +540,28 @@ async function start(): Promise<void> {
     selectTab(shortcuts ? 2 : 0);
     pages[shortcuts ? 2 : 0].scrollTop = 0;
   };
+  const feedOn = (): void => {
+    hours.value = '0';
+    stopAt = Infinity;
+  };
+  // A fire that has burned out lets the display sleep.
+  const hold = (): void => awake.want(running && keepOn.checked && fire.burning);
+  const applySupply = (): Tending => {
+    const tending = supply();
+    fire.tending = tending;
+    rec?.change({ kind: 'tending', ...tending });
+    return tending;
+  };
   const relight = (opening?: Opening): void => {
+    const resumes = Date.now() >= stopAt;
+    feedOn();
     tray.hidePopover();
     panel.close();
     seed = randomSeed();
     seedNumber = null;
     Object.assign(params, drawn(seed));
     light(opening);
+    if (resumes) applySupply();
   };
   const addWood = (): void => {
     tray.hidePopover();
@@ -571,11 +594,10 @@ async function start(): Promise<void> {
     if (!(t instanceof HTMLInputElement)) return;
     if (t.name === 'draft') {
       params.draft = Number(t.value);
-    } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t === clear) {
-      const tending = supply();
-      fire.tending = tending;
-      save({ tending });
-      rec?.change({ kind: 'tending', ...tending });
+    } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
+      if (t.name === 'hours') stopAt = Number(t.value) ? Date.now() + Number(t.value) * 3_600_000 : Infinity;
+      else if (t.name === 'feed' && Date.now() >= stopAt) feedOn();
+      save({ tending: { ...applySupply(), autoFeed: mode.value === 'auto' } });
     } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
@@ -600,7 +622,7 @@ async function start(): Promise<void> {
       showMeter(showStats.checked);
       save({ meter: showStats.checked });
     } else if (t === keepOn) {
-      awake.want(t.checked);
+      hold();
       save({ awake: t.checked });
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
@@ -940,6 +962,8 @@ async function start(): Promise<void> {
     }
     if (now > reportAt) {
       reportAt = now + 1000;
+      if (fire.tending.autoFeed && Date.now() >= stopAt) applySupply();
+      hold();
       cpu?.open('govern');
       govern(timing?.report()?.mean);
       cpu?.close();
@@ -976,7 +1000,7 @@ async function start(): Promise<void> {
     if (!keeps || (e.type === 'visibilitychange' && !document.hidden)) return;
     hands.cancel();
     try {
-      sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save() } satisfies Kept));
+      sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save(), hours: hours.value, stopAt } satisfies Kept));
     } catch { /* Without storage a reload lights a fresh fire. */ }
   };
   document.addEventListener('visibilitychange', keep);

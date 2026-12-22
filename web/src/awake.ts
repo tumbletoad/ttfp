@@ -7,6 +7,7 @@ export class Awake {
   constructor(private readonly screen?: WakeLock) {}
 
   want(on: boolean): void {
+    if (on === this.wanted) return;
     this.wanted = on;
     if (on) void this.ask();
     else void this.lock?.release();
