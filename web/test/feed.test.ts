@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { SLANT } from '../src/camera';
+import { BED_TOP, SLANT } from '../src/camera';
 import { choose, gap, goal } from '../src/feed';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
@@ -433,6 +433,39 @@ test('tidying takes a spent, cool piece early only when another piece glows', ()
   assert.ok(removed(0.11, true));
   assert.ok(!removed(0.13, true));
   assert.ok(!removed(0.11, true, false));
+});
+
+test('tidying takes a spent piece in front of the coals while it still glows, and leaves one at the back', () => {
+  const removed = (front: boolean, fill: number) => {
+    const f = fire(53, 1440, 900);
+    const deep = [...f.scene.logs].sort((a, b) => a.a[2] + a.b[2] - b.a[2] - b.b[2]);
+    const piece = deep.at(front ? -1 : 0)!;
+    for (const p of f.wood.material(piece.grain).parts) {
+      p.left = fill * p.capacity;
+      p.kelvin = 900;
+    }
+    return !f.wood.tend(f.scene, 1).logs.some(l => l.grain === piece.grain);
+  };
+  assert.ok(removed(true, 0.11));
+  assert.ok(!removed(true, 0.13));
+  assert.ok(!removed(false, 0.11));
+});
+
+if (soak) test('an automatic fire keeps the coals in sight', () => {
+  const shares = [1, 2].map(seed => {
+    const f = fire(seed, 1920, 1080);
+    f.run(600);
+    let open = 0, all = 0;
+    for (let minute = 0; minute < 20; minute++) {
+      f.run(60);
+      for (let x = -0.6; x <= 0.6; x += 0.02) for (const z of [0, 0.03, 0.06, 0.09]) {
+        all++;
+        if (!f.scene.pick(x, BED_TOP - SLANT * z)) open++;
+      }
+    }
+    return open / all;
+  });
+  assert.ok(Math.min(...shares) > 0.27, `${shares}`);
 });
 
 if (soak) test('tidying takes nearly burned wood to the coals early, never sooner and never without it', () => {

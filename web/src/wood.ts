@@ -21,8 +21,10 @@ const FLAME_FLUX = 0.07;
 const COVER_FLUX = 0.002;
 // After the visitor takes wood out, the tender fills back up to its goal over this many seconds.
 const RECOVER = 900;
-// With automatic tidying, a piece this far burned goes to the coals once it stops glowing or crowds the bed.
+// With automatic tidying, a piece this far burned goes to the coals once it stops glowing, crowds the bed
+// or lies more than FRONT metres forward of the middle, where it hides the coals.
 const SPENT = 0.12;
+const FRONT = 0.05;
 // Beyond this much wood, only a dying fire can take a piece directly on the coals.
 const OVERSTOCK = 1.5;
 // Spread the trial drops over several steps to keep a collapsing pile from stalling a frame.
@@ -485,7 +487,8 @@ export class Wood {
       const fuel = this.logs.get(log.grain)!;
       const { left, capacity } = reserves(fuel);
       // Tidying never takes the last glowing piece.
-      const done = tidy && left < SPENT * capacity && (crowded || !glowing(fuel)) &&
+      const done = tidy && left < SPENT * capacity &&
+        (crowded || !glowing(fuel) || log.a[2] + log.b[2] > 2 * FRONT) &&
         scene.logs.some(l => l !== log && glowing(this.logs.get(l.grain)!));
       if (left < 0.04 * capacity || done) {
         const next = scene.remove(log.grain);
@@ -648,7 +651,8 @@ export class Wood {
     let lowest = Infinity, best: Scene | undefined;
     for (let i = 0; i < trials; i++) {
       const x = wide ? side * ((2 / trials) * (i + rng.uniform(0, 1)) - 1) : rng.uniform(-side, side);
-      const z = rng.uniform(-0.055, 0.055);
+      // Wood tends to roll forward, so lay it toward the back to keep the coals in sight.
+      const z = rng.uniform(-0.085, 0.025);
       const held = grip(log, 0.5, [x, 0.18, z], rng.uniform(-0.4, 0.4));
       yield;
       const pile = scene.place(held, 'tender');
