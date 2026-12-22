@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BED_TOP, SLANT, SPAN_Z, WALL } from '../src/camera';
-import { Fire } from '../src/fire';
+import { Fire, type SavedFire } from '../src/fire';
 import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
 import { Renderer } from '../src/render';
@@ -143,7 +143,7 @@ test('cutting a treated piece preserves both coatings on their own side of the c
 });
 
 // Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
-function hearth(seed = 17, w = 1440, h = 900, opening?: Opening) {
+function hearth(seed = 17, w = 1440, h = 900, start?: Opening | SavedFire) {
   Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
   const noop = () => {};
   const pass = { end: noop };
@@ -164,8 +164,22 @@ function hearth(seed = 17, w = 1440, h = 900, opening?: Opening) {
     sweepSpent: Renderer.prototype.sweepSpent, drop: Renderer.prototype['drop'], alpha: 0,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
-  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), opening);
+  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), start);
 }
+
+test('returning to an earlier pile keeps the full flame reach instead of starting the opening again', () => {
+  const fire = hearth(), params = defaults();
+  for (let i = 0; i < 30; i++) fire.advance(DT, params, 1);
+  const early = structuredClone(fire.save());
+  fire.tend(fire.scene.add(fire.scene.fresh()!)!);
+  for (let i = 0; i < 240; i++) fire.advance(DT, params, 1);
+  const back = hearth(17, 1440, 900, early);
+  back.keepFlames(fire);
+  fire.destroy();
+  back.advance(DT, params, 1);
+  assert.equal(back.steps, early.steps + 1);
+  assert.equal(back.volume.grid.step[STEP.reach], Math.fround(back.reach()));
+});
 
 test('a fast swipe reaches the gas solver once and leaves no trail to the next mouse position', () => {
   const fire = hearth();

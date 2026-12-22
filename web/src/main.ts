@@ -419,13 +419,18 @@ async function start(): Promise<void> {
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
-  const light = (start?: Opening | SavedFire | Fire): void => {
+  const light = (start?: Opening | SavedFire | Fire, keepFlames = false): void => {
     hands.cancel();
     hands.clearUndo();
     cpu?.open('light');
     governor.reset();
-    fire?.destroy();
+    const old = fire;
+    if (!keepFlames) old?.destroy();
     fire = start instanceof Fire ? start : new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
+    if (keepFlames) {
+      fire.keepFlames(old);
+      old.destroy();
+    }
     fire.tending = supply();
     if (typeof start === 'object') {
       rec?.change({ kind: 'restore', key: [...seed], opening: start.opening, steps: start.steps, params: { ...params } });
@@ -568,6 +573,10 @@ async function start(): Promise<void> {
       fire.stopStirring();
       showThermo.checked = thermo.on;
       undoWood.hidden = !hands.previous;
+      undoWood.classList.toggle('redo', hands.redo);
+      undoWood.querySelector('span')!.textContent = hands.redo ? 'Redo wood change' : 'Undo wood change';
+      undoWood.querySelector('kbd')!.textContent = hands.redo ? '⇧Z' : 'Z';
+      undoWood.setAttribute('aria-keyshortcuts', hands.redo ? 'Shift+Z Control+Shift+Z Meta+Shift+Z Control+Y' : 'Z Control+Z Meta+Z');
       hideControls();
       showKnobs();
       qualityChoice.value = quality;
@@ -631,13 +640,14 @@ async function start(): Promise<void> {
   const home = document.querySelector<HTMLButtonElement>('#home')!;
   home.addEventListener('click', () => void float());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
-  const undo = (): void => {
-    if (!hands.previous || hands.busy || paused.open) return;
+  const undo = (redo: boolean): boolean => {
+    if (!hands.previous || hands.redo !== redo || hands.busy || paused.open || view !== window) return false;
     panel.close();
     tray.hidePopover();
-    light(hands.previous);
+    hands.reverse(saved => light(saved, true));
+    return true;
   };
-  undoWood.addEventListener('click', undo);
+  undoWood.addEventListener('click', () => undo(hands.redo));
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
@@ -710,10 +720,8 @@ async function start(): Promise<void> {
     if (lost || e.isComposing || e.defaultPrevented || e.altKey) return;
     const key = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) {
-      if (key === 'z' && !e.shiftKey && !e.repeat && hands.previous) {
-        e.preventDefault();
-        undo();
-      }
+      if (!e.repeat && (key === 'z' || (key === 'y' && e.ctrlKey && !e.shiftKey)) &&
+          undo(e.shiftKey || key === 'y')) e.preventDefault();
       return;
     }
     if (paused.open) {
@@ -768,7 +776,7 @@ async function start(): Promise<void> {
       });
     } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
-    else if (key === 'z') undo();
+    else if (key === 'z') undo(e.shiftKey);
     else if (key === 'p') pause();
     else if (key === 't') {
       hands.cancel();

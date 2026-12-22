@@ -305,11 +305,21 @@ export class Fire {
   resize(w: number, h: number, rows: number): void {
     this.stopStirring();
     this.tip = undefined;
-    if (this.fit(w, h, rows) && this.age) {
-      const encoder = this.k.device.createCommandEncoder();
-      this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
-      this.k.device.queue.submit([encoder.finish()]);
-    }
+    if (this.fit(w, h, rows) && this.age) this.project();
+  }
+
+  /** Undo changes the pile under a live fire. Keep the flames and the moving air above it. */
+  keepFlames(from: Fire): void {
+    if (!from.age) return;
+    this.age = from.age;
+    this.submit('resample', pass => this.volume.adopt(pass, from.volume));
+    this.project();
+  }
+
+  private project(): void {
+    const encoder = this.k.device.createCommandEncoder();
+    this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
+    this.k.device.queue.submit([encoder.finish()]);
   }
 
   stopStirring(): void {
