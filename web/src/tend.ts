@@ -242,7 +242,7 @@ function sprayPoint(path: Point[], remaining: number): Point {
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean,
   changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void) {
   let hand: Hand | undefined;
-  let tongs: { before: Scene; grip: Hit; dropping?: number } | undefined;
+  let tongs: { before: Scene; grip: Hit; placing?: boolean; dropping?: number } | undefined;
   let sweep: PointerEvent | undefined;
   let spentStart = false;
   let stroke: { pointerId: number; path: Point[]; fired: boolean } | undefined;
@@ -418,13 +418,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const { grip } = tongs;
     fire().tend(fire().scene.hold(lift(grip, aim, false), grip.u), true, grip.log.grain);
   }
-  function move(reach = 0) {
+  function move(hit?: Hit, before = fire().scene) {
     if (tongs?.dropping !== undefined) return;
     if (!tongs) {
-      const hit = pickWood(fire(), aim, reach);
+      hit ??= pickWood(fire(), aim, 0);
       if (!hit) return;
       // Take the middle so a tap on a projecting end cannot swing the log out of the picture.
-      tongs = { before: fire().scene, grip: middle(hit.log) };
+      tongs = { before, grip: middle(hit.log) };
       canvas.classList.remove('pick');
       aim = project(tongs.grip.point);
       aim.y += 0.075;
@@ -546,7 +546,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     leaveRemote();
-    if (armed === 'move' && e.currentTarget === canvas && e.isPrimary && e.button === 0) {
+    if (tongs && e.currentTarget === canvas && e.isPrimary && e.button === 0) {
+      // The click following the pickup belongs to the first tap.
+      tongs.placing = true;
       touchedWood = true;
       return;
     }
@@ -578,8 +580,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       capture(canvas, e.pointerId);
       return;
     }
-    const fresh = fromAdd || !!armed;
-    select();
+    const pickup = !fromAdd && armed === 'move';
+    const fresh = fromAdd || isPiece(armed);
+    if (!pickup) select();
     const before = fire().scene;
     const at = picture(e);
     const log = fresh ? before.fresh('hand', kind) : undefined;
@@ -587,6 +590,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const reach = e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0;
     const hit: HandHit | undefined = fresh ? log && middle(log) : pickWood(fire(), at, reach);
     if (!hit) {
+      if (pickup) {
+        touchedWood = true;
+        aim = at;
+        return showAim();
+      }
       if (onCoals(at)) ash = { down: e, at, held: 0, released: false };
       else if (e.pointerType === 'touch' || e.pointerType === 'pen') breeze = { from: e };
       return;
@@ -636,6 +644,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (fromAdd) add.blur();
     document.body.classList.remove('carrying');
     add.classList.remove('target');
+    if (armed === 'move' && !tongs) select();
     label.textContent = 'Add ' + kind;
   };
   function stopStroke() {
@@ -808,6 +817,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const grain = hit.log.grain;
     let next: Scene | undefined;
     if (!dragged) {
+      if (armed === 'move') {
+        if (target !== canvas) return cancel();
+        move(hit, hand.before);
+        return end();
+      }
       if (fresh) next = quickAdd(hit.log);
       else {
         const { x, y } = project(hit.point);
@@ -856,10 +870,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   canvas.addEventListener('pointerdown', begin);
   canvas.addEventListener('click', e => {
-    if (armed === 'move' && e.detail && enabled() && tongs?.dropping === undefined) {
+    if (tongs?.placing && e.detail && enabled() && tongs.dropping === undefined) {
       aim = picture(e);
       showAim();
-      move(e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0);
+      move();
       return;
     }
     const down = ash?.released && ash.down;

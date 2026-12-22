@@ -638,6 +638,30 @@ test('Move lifts the same log, follows the arrow keys and puts it down on a seco
   assert.equal(h.taps(), 0);
 });
 
+test('a drag with Move selected still carries the original log and never lifts the one at release', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    function drag(armed: boolean) {
+      const h = hearth();
+      const source = h.fire.scene.pick(0, 0.24)!.log;
+      assert.notEqual(h.fire.scene.pick(0.32, 0.24)!.log.grain, source.grain);
+      if (armed) h.hands.select('move');
+      const down = { pointerType, button: 0, buttons: 1 };
+      h.send(h.canvas, 'pointerdown', 0, 0.24, down);
+      for (let i = 1; i <= 25; i++) {
+        h.send(h.window, 'pointermove', 0.32 * i / 25, 0.24 + 0.27 * Math.sin(Math.PI * i / 25), down);
+        h.step();
+      }
+      for (let i = 0; i < 10; i++) h.step();
+      h.send(h.window, 'pointerup', 0.32, 0.24, { ...down, buttons: 0 });
+      h.send(h.canvas, 'click', 0.32, 0.24, { pointerType, detail: 1 });
+      assert.ok(!h.hands.busy && !h.hands.armed);
+      assert.equal(h.tended.at(-1)?.picked, source.grain);
+      return h.fire.scene.pack();
+    }
+    assert.deepEqual(drag(true), drag(false));
+  }
+});
+
 test('Move takes two separate taps, and cancellation can still restore a piece in transit', () => {
   for (const cancel of [true, false]) {
     const h = hearth(), { log } = h.fire.scene.pick(0, 0.24)!;

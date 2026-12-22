@@ -25,7 +25,7 @@ canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-acti
 #meter { position: fixed; left: env(safe-area-inset-left); top: env(safe-area-inset-top); pointer-events: none; }
 body:not(.controls, .carrying, .aiming, .sweeping) canvas { cursor: none; }
 body:is(.aiming, .sweeping) canvas { cursor: crosshair; }
-canvas.pick, body.aiming canvas.pick { cursor: grab; }
+canvas.pick, body.aiming:not(.carrying) canvas.pick { cursor: grab; }
 body.carrying canvas, .carrying #add { cursor: grabbing; }
 button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; width: 20px; height: 20px; flex: none; }
@@ -261,7 +261,7 @@ body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #t
 #home { position: fixed; inset: 0; margin: auto; width: max-content; height: 44px; padding-inline: 16px; color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); }
 #home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
-.carrying #thermo-read { visibility: hidden; }
+.carrying :is(#thermo-read, #intent) { visibility: hidden; }
 #thermo i, #aim {
   position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
