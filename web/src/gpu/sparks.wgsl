@@ -226,7 +226,7 @@ fn fly(s: u32) -> bool {
         + EMISSIVITY * STEFAN * AMBIENT * AMBIENT * AMBIENT * AMBIENT) / (capacity + ex.x + 4.0 * glow);
       remaining = max(remaining - dt * oxygen / lifetime, 0.0);
     }
-    let goal = vec2f(gas.x, gas.y - GRAVITY * relax);
+    let goal = gas - GRAVITY * relax * S.up;
     let k2 = exp(-dt / relax);
     let carried = relax * (1.0 - k2);
     at += goal * dt + (vel - goal) * carried;
@@ -329,7 +329,8 @@ fn incoming(k: u32, s: u32, kind: f32) {
 fn spray(s: u32) {
   let k = DROP_AT + 8u * s;
   let slot = X[k + 7u];
-  if (S.tool == 0u && slot == 0.0) { return; }
+  let drying = S.tool == 0u && S.steam > 0.0 && s < SPLASHES && s % 3u == 0u;
+  if (S.tool == 0u && !drying && slot == 0.0) { return; }
   if (s >= SPLASHES) {
     incoming(k, s - SPLASHES, slot);
     return;
@@ -338,14 +339,14 @@ fn spray(s: u32) {
   var p: vec2f;
   var v: vec2f;
   var left: f32;
-  if (S.tool != 0u && s / 3u == batch) {
+  if ((drying || S.tool != 0u) && s / 3u == batch) {
     var r = base ^ ((s + 1u) * 0x85ebca6bu);
     kind = S.tool;
     p = S.aim + 0.002 * vec2f(normal01(&r), normal01(&r));
     v = vec2f(uniform_in(&r, -0.38, 0.60), uniform_in(&r, 0.14, 0.77));
     var size = uniform_in(&r, 0.00045, 0.0010);
     var life = uniform_in(&r, 0.10, 0.28);
-    if (kind == WATER && s % 3u == 0u) {
+    if (drying || (kind == WATER && s % 3u == 0u)) {
       // The bank cools faster than its glow. Require both at the pick.
       var steam = S.steam;
       if (steam < 0.0) {
@@ -390,7 +391,7 @@ fn spray(s: u32) {
     v = mix(v, vec2f(0.0, 0.34) + 0.35 * gas.yz, 6.0 * DT);
   } else {
     let gravity = select(5.8, GRAVITY, kind == WATER);
-    v += DT * (0.8 * (gas.yz - v) - vec2f(0.0, gravity));
+    v += DT * (0.8 * (gas.yz - v) - gravity * S.up);
   }
   p += DT * v;
   X[k] = p.x;
@@ -454,7 +455,7 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     }
     base = pcg(&r);
     X[0] = bitcast<f32>(r);
-    if (S.tool != 0u) {
+    if (S.tool != 0u || S.steam > 0.0) {
       // The spark trail ends at word 43. Keep the drop cursor in its padding.
       batch = u32(X[sx(0u, 44u)]);
       X[sx(0u, 44u)] = f32((batch + 1u) % (SPLASHES / 3u));

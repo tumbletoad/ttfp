@@ -17,6 +17,14 @@ struct Step {
   keys: array<vec4u, 3>,
   stroke: vec4f,
   steam: f32,
+  // Where a breath lands along the bed, meters, and how hard it blows.
+  breath: vec2f,
+  // The way hot gas rises in the picture, a unit vector.
+  up: vec2f,
+  // Something small that burns in front, where it is in the picture, meters. Zero for none.
+  flare: vec2f,
+  // How far its flame reaches, meters, and how hard it burns.
+  blaze: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;
@@ -28,6 +36,7 @@ const AMBIENT: f32 = 300.0;
 const WATER: u32 = 1u;
 const FEED: u32 = 2u;
 const TORCH: u32 = 3u;
+const COPPER: u32 = 5u;
 
 // The same seed pairs drive the vents, eddies and gusts at both resolutions.
 fn key(n: u32) -> vec2u {

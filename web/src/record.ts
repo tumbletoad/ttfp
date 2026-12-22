@@ -4,7 +4,10 @@
 
 import type { Tending } from './fire';
 import type { Params } from './life';
+import type { Fps } from './pace';
 import { type CpuSpans, type CpuStage, spread } from './profile';
+import type { Brightness } from './render';
+import type { Opening } from './scene';
 import type { Volume } from './volume';
 import type { Method, Timing, Unavailable } from './timing';
 
@@ -12,7 +15,7 @@ import type { Method, Timing, Unavailable } from './timing';
 export interface RecordFrame {
   /** The callback's timestamp, ms after the first frame of the record. */
   t: number;
-  /** Whether the frame was drawn, or skipped to hold the frame rate at 60. */
+  /** Whether the frame was drawn, or skipped to hold the chosen frame rate. */
   drawn: boolean;
   /** Solver steps the frame ran. */
   steps: number;
@@ -29,8 +32,11 @@ export interface RecordFrame {
 
 /** How the page runs and what it draws at a moment. */
 export type RecordState = Volume['size'] & {
-  fps: '60' | 'uncapped';
+  fps: Fps;
+  /** Seconds of fire per second on the display. */
+  speed: number;
   quality: 'auto' | 'high' | 'medium' | 'low';
+  brightness: Brightness;
   /** The quality level, 0 the best, and its render scale. */
   level: number;
   scale: number;
@@ -46,15 +52,19 @@ export type RecordState = Volume['size'] & {
 
 export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
+  | { kind: 'pause' }
+  | { kind: 'kindle' }
   | ({ kind: 'state' } & RecordState)
+  | ({ kind: 'params' } & Params)
   | ({ kind: 'tending' } & Tending)
-  | { kind: 'relight'; key: [number, number] }
+  | { kind: 'relight'; key: [number, number]; opening: Opening; params: Params }
+  | { kind: 'restore'; key: [number, number]; opening: Opening; steps: number; params: Params }
   | { kind: 'error'; message: string };
 /**
  * A change, when it happened, ms after the record's first frame, and the index of the
  * first frame that runs with it: the frame being drawn for a change made before its
  * draw (a resize), else the next one (a level the governor chose after drawing). Errors
- * before the first frame are kept at `t` 0 and `frame` 0.
+ * and pauses before the first frame are kept at `t` 0 and `frame` 0.
  */
 export type RecordEvent = { t: number; frame: number } & RecordChange;
 
@@ -72,9 +82,10 @@ export interface Recording {
   duration: number;
   /** `performance.now()` at the first frame. */
   startedAt: number;
-  /** Initial seed (null if drawn), key, fire parameters, tending choices and age in seconds. */
+  /** Initial seed (null if drawn), opening, key, fire parameters, tending choices and age in seconds. */
   fire: {
     seed: number | null;
+    opening: Opening;
     key: [number, number];
     params: Params & Tending;
     substeps: number;
@@ -83,7 +94,7 @@ export interface Recording {
   start: RecordState;
   end: RecordState;
   frames: RecordFrame[];
-  /** Level, state and tending changes, fresh fires and errors in order. A state event follows each level event. */
+  /** Level, state, parameter and tending changes, fresh fires and errors in order. A state event follows each level event. */
   events: RecordEvent[];
   gpu: {
     /** Whether the device has timestamp queries at all. */
@@ -105,7 +116,7 @@ export interface Recording {
     passes: Record<string, number>;
     /** The same for their own times, which add up to `frame.unionMs`. See `GpuStage.own`. */
     own: Record<string, number>;
-    /** The timed frames by their solver steps, 0 to 3: how many, the spans' and own ms of each pass or stage summed over them, and the frames' sum and union. */
+    /** The timed frames by their solver steps, the spans' and own ms of each pass or stage summed over them, and the frames' sum and union. */
     bySteps: { steps: number; frames: number; ms: Record<string, number>; own: Record<string, number>; sumMs: number; unionMs: number }[];
     /** Each pass, or with `profile` each stage, as timed over the record. */
     stages: GpuStage[];
@@ -291,9 +302,9 @@ export class Recorder {
 
   change(e: RecordChange): void {
     if (!this.open) return;
-    // Before the first frame only an error matters: the rest is in `start`.
+    // Keep an early stop. Other changes are in `start`.
     if (Number.isNaN(this.t0)) {
-      if (e.kind !== 'error') return;
+      if (e.kind !== 'error' && e.kind !== 'pause') return;
       this.events.push({ t: 0, frame: 0, ...e });
     } else {
       this.events.push({ t: performance.now() - this.t0, frame: this.drawing >= 0 ? this.drawing : this.frames.length, ...e });

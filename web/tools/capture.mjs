@@ -32,7 +32,7 @@ const every = Number(opt('every', '2'));
 const bench = opt('bench');
 const loop = opt('loop');
 const query = new URLSearchParams({ seed: opt('seed', '1'), timing: '1' });
-for (const k of ['spread', 'draft', 'chimney', 'sparks', 'grid', 'scale']) {
+for (const k of ['burn', 'spread', 'draft', 'breeze', 'chimney', 'sparks', 'grid', 'scale']) {
   const v = opt(k);
   if (v !== undefined) query.set(k, v);
 }

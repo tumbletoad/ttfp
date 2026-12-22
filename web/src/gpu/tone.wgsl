@@ -3,7 +3,8 @@
 // luminance so the brightest flame runs to white as on film, a filmic curve, sRGB, and
 // a fixed dither that hides banding and leaves black black.
 
-struct Tone { glow_near: f32, glow_wide: f32, exposure: f32, inset: f32 }
+// The picture can be larger than the window. `corner` is the part of it at the window's top left, `step` a pixel.
+struct Tone { glow_near: f32, glow_wide: f32, exposure: f32, inset: f32, corner: vec2f, step: vec2f }
 
 @group(0) @binding(0) var<uniform> T: Tone;
 @group(0) @binding(1) var hdr: texture_2d<f32>;
@@ -30,9 +31,8 @@ fn srgb(c: f32) -> f32 {
 
 @fragment
 fn tone(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let size = vec2f(textureDimensions(hdr));
-  let uv = pos.xy / size;
-  var c = textureLoad(hdr, vec2i(pos.xy), 0).rgb
+  let uv = T.corner + pos.xy * T.step;
+  var c = textureSampleLevel(hdr, lin, uv, 0.0).rgb
     + T.glow_near * textureSampleLevel(glow_near, lin, uv, 0.0).rgb
     + T.glow_wide * textureSampleLevel(glow_wide, lin, uv, 0.0).rgb;
   c = max(c, vec3f(0.0)) * T.exposure;

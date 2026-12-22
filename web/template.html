@@ -24,8 +24,9 @@ body { font: 14px/1.4 system-ui, sans-serif; color: var(--cream); -webkit-tap-hi
 canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
 #meter { position: fixed; left: env(safe-area-inset-left); top: env(safe-area-inset-top); pointer-events: none; }
 body:not(.controls, .carrying, .aiming, .sweeping) canvas { cursor: none; }
-canvas.pick { cursor: grab; }
 body:is(.aiming, .sweeping) canvas { cursor: crosshair; }
+body.roasting canvas { cursor: none; }
+canvas.pick, body.aiming:not(.carrying) canvas.pick { cursor: grab; }
 body.carrying canvas, .carrying #add { cursor: grabbing; }
 button { margin: 0; padding: 0; border: 0; background: none; font: inherit; color: inherit; }
 svg { fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; width: 20px; height: 20px; flex: none; }
@@ -42,14 +43,14 @@ button, .row, .choices label { display: flex; justify-content: center; align-ite
 #rack { right: calc(var(--right) + 164px * var(--button-scale, 1)); width: 44px; }
 #rack svg { width: 26px; height: 24px; }
 body > button:focus-visible { outline-width: 1px; }
-#add:is([data-kind=split], [data-kind=twig]) .log,
-#add:not([data-kind=split]) .split, #add:not([data-kind=twig]) .twig { display: none; }
+#add:is([data-kind=split], [data-kind=twig], [data-kind=cone]) .log, #add:not([data-kind=split]) .split,
+#add:not([data-kind=twig]) .twig, #add:not([data-kind=cone]) .cone { display: none; }
 #add { right: calc(var(--right) + 48px * var(--button-scale, 1)); width: 112px; font-size: 13px; font-weight: 500; touch-action: none; }
 #add svg { width: 25px; }
 body:is(.controls, .aiming, :has(> button:focus-visible, #tray:popover-open)) > :is(#gear, #add, #rack),
 .carrying #add { opacity: 1; pointer-events: auto; transition-duration: .15s; }
 #add:hover, #gear:hover, #rack:hover, .carrying #add, body:has(#tray:popover-open) #rack { background: #291a11ed; color: #ffe4c0; }
-body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.sweeping, :has(dialog[open])) #add { visibility: hidden; }
+body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) > :is(#gear, #rack), body:is(.sweeping, .lifting, :has(dialog[open])) #add { visibility: hidden; }
 .carrying #add .plus { display: none; }
 #add.target { background: #78351b; box-shadow: inset 0 0 0 1px var(--gold); color: #fff3d6; }
 @media (max-width: 235px) {
@@ -63,17 +64,40 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
   #add span { position: absolute; clip-path: inset(50%); }
   #rack { right: calc(var(--right) + 96px); }
 }
-#tray, #intent, #tend-said:not(.said) {
+#tray, #action, #turn, #kindle, #tend-said:not(.said) {
   position: fixed; inset: var(--tray-top) var(--right) auto auto; margin: 0;
   border: 1px solid #a36940; border-radius: 12px; box-shadow: 0 8px 24px #0009;
   background: linear-gradient(160deg, #2d2119, #191613 65%); color: var(--cream);
   transform: scale(var(--panel-scale, 1)); transform-origin: 100% 0;
   font-size: 13px; z-index: 2;
 }
-#intent { padding-inline: 14px; color: var(--gold); }
+#intent, #kindle { padding-inline: 14px; color: var(--gold); }
+#action { display: flex; max-width: calc((100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); }
+#action:has(#intent[hidden]) { display: none; }
+#repeat, #swap { padding-inline: 10px; border-right: 1px solid var(--line); border-radius: 11px 0 0 11px; }
+#repeat svg { width: 16px; }
+#repeat[aria-pressed=false] path { display: none; }
+#repeat[aria-pressed=true] { color: #ffdfb6; background: #61371e; }
+#action button:focus-visible { outline-offset: -3px; }
+#kindle { background: #61371e; color: #fff3db; }
+#kindle:hover { background: #78411f; }
+body:is(.aiming, .carrying, :has(dialog[open], #tray:popover-open, #thermo:not([hidden]), #tend-said:not(.said))) #kindle { visibility: hidden; }
 #tend-said:not(.said) { padding: 12px; pointer-events: none; }
-#meter:not([hidden]) ~ :is(#intent, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
+#meter:not([hidden]) ~ :is(#action, #kindle, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
 #intent svg { width: 15px; }
+#turn {
+  display: grid; grid-template-columns: repeat(2, 44px) repeat(2, 59px);
+  top: var(--top); transform: scale(var(--button-scale, 1)); overflow: hidden;
+}
+body:not(.lifting) #turn { display: none; }
+#turn button:hover { color: var(--gold); background: #61371e; }
+#turn button:focus-visible { outline-offset: -3px; }
+#turn line { transform-origin: 12px 12px; transform: rotate(var(--tilt)); stroke: var(--gold); stroke-width: 2.5; }
+#depth { grid-column: 3 / 5; position: relative; margin: -9px 13px 0; height: 2px; background: #916d51; pointer-events: none; }
+#depth::after { content: ""; position: absolute; left: var(--at); top: 50%; translate: -50% -50%; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); }
+@media (max-width: 235px) {
+  #turn { grid-template-columns: repeat(4, min(44px, 23vw)); font-size: 12px; }
+}
 #tray {
   box-sizing: border-box; padding: 10px; scrollbar-width: thin; overscroll-behavior: contain;
   transform: scale(var(--tray-scale, 1));
@@ -81,7 +105,7 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
   max-height: calc((100dvh - var(--tray-top) - var(--bottom)) / var(--tray-scale, 1));
 }
 #tray.across:popover-open { --width: 504px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 14px; }
-#tray.across :is(h3, #sweep) { grid-column: 1 / -1; }
+#tray.across :is(h3, #cuts) { grid-column: 1 / -1; }
 #tray.across #tools { grid-area: 2 / 2; margin-top: 0; }
 #tray.compact p { display: none; }
 #tray.compact:not(.across) #tools { margin-top: 6px; }
@@ -91,7 +115,7 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
   #tray.compact .choices { padding: 1px; }
   #tray.compact .choices button { min-height: 44px; }
   #tray.compact .choices svg { height: 19px; }
-  #tray.compact:not(.across) :is(#sweep, #tools) { margin-top: 2px; }
+  #tray.compact:not(.across) :is(#cuts, #tools) { margin-top: 2px; }
 }
 #tray h3 { margin: 1px 0 10px 4px; font: 500 18px/1.1 Georgia, serif; color: var(--cream); }
 #tray h3 small { float: right; color: var(--dim); font: 400 12px/20px system-ui; }
@@ -99,15 +123,19 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
 #tray .choices button { position: relative; flex: 1 1 52px; flex-direction: column; min-height: 66px; gap: 3px; }
 #tray .choices button:focus-visible { outline-offset: 0; }
 #tray .choices svg { width: 34px; height: 25px; color: var(--gold); }
-#tray kbd { padding: 2px; min-width: 11px; font-size: 10px; }
-#tray .choices kbd { position: absolute; top: 3px; right: 3px; }
-#sweep kbd { margin-left: 2px; }
-@media (max-width: 270px), (max-height: 315px) { #tray .choices kbd { display: none; } }
+#tray kbd { position: absolute; top: 3px; right: 3px; padding: 2px; min-width: 11px; font-size: 10px; }
 #tray .choices [aria-pressed=true] { color: #ffdfb6; background: radial-gradient(ellipse at 50% 120%, #763c17, #321f14 85%); box-shadow: inset 0 0 0 1px #df924999; }
 #tools { margin-top: 14px; }
 #tools [data-tool=water] svg { color: #a4d5e0; }
 #tools [data-tool=torch] svg { color: #ffa072; }
-#sweep { gap: 7px; width: 100%; margin-top: 8px; box-shadow: inset 0 0 0 1px var(--line); }
+#tools [data-tool=copper] svg { color: #74dcb9; }
+#cuts { display: flex; gap: 6px; margin-top: 8px; }
+#cuts button { position: relative; flex-direction: column; gap: 0; flex: 1; box-shadow: inset 0 0 0 1px var(--line); }
+#cuts svg { margin-right: 14px; }
+@media (max-width: 270px), (max-height: 315px) {
+  #tray kbd { display: none; }
+  #cuts svg { margin: 0; }
+}
 #tray p { margin: 8px 3px 1px; color: var(--dim); font-size: 12px; }
 
 #panel {
@@ -119,7 +147,34 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
 }
 #panel[open] { opacity: 1; }
 @starting-style { #panel[open] { opacity: 0; } }
-#panel::backdrop { background: transparent; }
+#panel::backdrop, #paused::backdrop, #desk::backdrop { background: transparent; }
+body:has(#paused[open]) :is(#meter, #thermo, #action, #tend-said) { visibility: hidden; }
+body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
+#paused {
+  inset: var(--top) var(--right) auto var(--left); margin: auto; padding: 5px; box-sizing: border-box;
+  max-width: calc((100vw - var(--left) - var(--right)) / var(--panel-scale, 1));
+  color: var(--cream); background: #19130eef; border: 1px solid var(--line); border-radius: 12px;
+  transform: scale(var(--panel-scale, 1)); transform-origin: 50% 0;
+}
+#desk {
+  box-sizing: border-box; width: min(340px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); padding: 20px 22px;
+  color: #33241a; background: #e6d3b1; border: 0; border-radius: 3px; box-shadow: 0 14px 44px #000c; transform: scale(var(--panel-scale, 1));
+}
+#desk label { font: 500 20px/1.1 Georgia, serif; }
+#desk textarea {
+  box-sizing: border-box; display: block; width: 100%; margin: 12px 0 0; padding: 0; border: 0; resize: none; outline: none; color: inherit;
+  background: repeating-linear-gradient(#0000 0 27px, #33241a30 27px 28px) local; font: 17px/28px "Segoe Print", "Bradley Hand", "Marker Felt", cursive;
+}
+#desk p { margin: 10px 0; font-size: 12px; }
+#desk button { width: 100%; justify-content: center; min-height: 44px; color: #fff3db; background: #864823; border-radius: 6px; font-weight: 500; }
+#paused[open] { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+#paused > * { padding-inline: 12px; font-weight: 500; }
+#paused > #resume { background: #61371e; }
+#next { flex-direction: column; gap: 1px; touch-action: none; }
+#next small { color: var(--dim); }
+#photo { display: flex; align-items: center; justify-content: center; min-height: 44px; width: 78px; color: var(--dim); text-decoration: none; border-radius: 6px; }
+#photo[href] { color: var(--gold); }
+#paused :is(button, [href]):hover { background: #78411f; color: #fff3db; }
 #panel form {
   display: flex; flex-direction: column; border-radius: inherit; padding: 1px;
   max-height: calc((100dvh - var(--top) - var(--bottom)) / var(--panel-scale, 1) - 2px);
@@ -131,8 +186,12 @@ header {
   background: radial-gradient(ellipse 195px 96px at 14% 0, #71381666, transparent), linear-gradient(#251e19, #191613);
 }
 header > svg { width: 25px; height: 28px; color: var(--gold); stroke-width: 1.6; }
-h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.025em; }
-.close { width: 44px; margin-right: -10px; color: var(--dim); }
+h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.025em; }
+.close, #full, #pop { width: 44px; margin-right: -12px; color: var(--dim); }
+#panel:has(#full[hidden]) :is(#full-key, #full-key + dd),
+#panel:has(#pop[hidden]) :is(#pop-key, #pop-key + dd),
+#panel:has(#film[hidden]) :is(#film-key, #film-key + dd) { display: none; }
+#full[aria-pressed=false] .leave, #full[aria-pressed=true] .enter { display: none; }
 [role=tablist] { display: flex; flex: none; gap: 10px; background: #191613; box-shadow: inset 0 -1px var(--line); }
 [role=tab] { position: relative; flex: 1; color: var(--dim); font-size: 13px; font-weight: 500; }
 [role=tab][aria-selected=true] { color: var(--gold); }
@@ -161,21 +220,32 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 .name:first-child { margin-top: 0; }
 .choices { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #0e0d0b; box-shadow: 0 0 0 1px var(--line); }
 .choices label { position: relative; flex: 1; color: #d6c6b6; font-size: 13px; gap: 3px; }
-#supply { margin-top: 6px; border-bottom: 1px solid var(--line); }
-#supply summary {
+#fire details { margin-top: 6px; border-bottom: 1px solid var(--line); }
+#fire summary {
   display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer;
   font-weight: 500; border-radius: 6px; padding: 2px 0;
 }
-#supply summary::-webkit-details-marker { display: none; }
-#supply summary svg { color: var(--gold); }
-#supply summary svg:last-child { width: 14px; }
-#supply[open] summary svg:last-child { transform: rotate(180deg); }
-#supply[open] .name:first-of-type { margin-top: 4px; }
-#supply .row { justify-content: space-between; margin-block: 8px; }
-#recipe { margin-left: auto; font-size: 12px; color: var(--dim); }
+#fire summary::-webkit-details-marker { display: none; }
+#fire summary svg { color: var(--gold); }
+#fire summary svg:last-child { width: 14px; }
+#fire details[open] summary svg:last-child { transform: rotate(180deg); }
+#fire details[open] .name:first-of-type { margin-top: 4px; }
+#shape summary svg:last-child, #favorite summary svg:last-child { margin-left: auto; }
+#shape[open] { padding-bottom: 12px; }
+#reset-flames { margin-top: 8px; width: 100%; box-shadow: inset 0 0 0 1px var(--line); }
+#favorite [role=status] { color: var(--cream); }
+#favorite .choices label { min-width: 0; min-height: 72px; flex-direction: column; padding: 5px; }
+#favorite img { display: block; width: 100%; max-width: 108px; border-radius: 4px; }
+#favorite button { width: 100%; margin-block: 4px; box-shadow: inset 0 0 0 1px var(--line); }
+#favorite .manage { display: flex; gap: 6px; }
+#favorite #recall { background: #61371e; }
+#favorite #forget { box-shadow: none; color: var(--dim); }
+#supply .row, #favorite .row { justify-content: space-between; margin-block: 8px; }
+#recipe { margin-left: auto; text-align: right; white-space: pre-line; font-size: 12px; color: var(--dim); }
 #fire:has([value="manual"]:checked) #supply,
 #fire:has([value="auto"]:checked) #manual-note { display: none; }
 #air + .choices label { flex-direction: column; min-height: 70px; }
+#cross-draft + .choices label { text-align: center; flex-basis: 44px; }
 #fire .choices svg { width: 46px; height: 28px; stroke-width: 1.5; color: var(--gold); }
 .choices input { position: absolute; inset: 0; margin: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .choices label:hover, button:not([role=tab]):hover, .row:hover { background: #ffce9211; color: #fff3db; }
@@ -202,7 +272,14 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #lay:hover { background: #864823; }
 #lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
-#relight { box-shadow: inset 0 0 0 1px var(--line); }
+#relight, #manual-note button, #pause, #unpack, #history button, #film, #previous { box-shadow: inset 0 0 0 1px var(--line); }
+:is(#pause, #unpack, #history, #film, #previous) svg { color: var(--gold); }
+#history { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#history button { padding: 0 9px; gap: 6px; flex: 1 1 124px; }
+#history button:disabled { opacity: .5; cursor: default; }
+#history span { color: var(--dim); background: #100e0b; min-width: 20px; border-radius: 10px; font-size: 12px; line-height: 20px; }
+#redo svg { transform: scaleX(-1); }
+#manual-note button { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
 kbd {
   display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
   border-radius: 5px; background: #f5c69c09; color: #f0d6b6; font: 500 11px/1 system-ui, sans-serif;
@@ -215,6 +292,7 @@ dl + h3 { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line)
 dt, dd { margin: 0; padding: 3px 0; }
 dd { color: #d2bdab; text-align: right; text-wrap: balance; }
 #panel p { margin: 7px 0 0; color: var(--dim); font-size: 12px; }
+#panel #still:empty { margin: 0; }
 @media (max-width: 360px) {
   #panel form > * { padding-inline: 12px; }
   [role=tablist] { gap: 0; }
@@ -222,6 +300,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .choices label { flex-basis: 50px; }
   h2 { font-size: 18px; }
 }
+@media (max-width: 300px) { header > svg { display: none; } }
 @media (prefers-reduced-motion: reduce) { #panel, #add, #gear, #rack { transition: none; } }
 @media (forced-colors: active) {
   #panel form, #panel form > section { background: Canvas; }
@@ -233,21 +312,34 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .row input { appearance: auto; width: 20px; height: 20px; }
   .row input::before { display: none; }
 }
-canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #tray, #aim) { display: none; }
+body.afloat > :not(#home), body:not(.afloat) > #home, #aim[hidden] + #cut,
+body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #action, #meter, #thermo, #tray, #aim, #cut) { display: none; }
+#home { position: fixed; inset: 0; margin: auto; width: max-content; height: 44px; padding-inline: 16px; color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); }
+#home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
-.carrying #thermo-read { visibility: hidden; }
+.carrying :is(#thermo-read, #action) { visibility: hidden; }
+/* A place in the picture, wherever that is in the window. */
+#thermo i, #aim, #cut {
+  position: fixed; translate: -50% -50%;
+  left: calc((var(--u, .5) - var(--left-out, 0)) * var(--zoom, 1) * 100%); top: calc((var(--v, .5) - var(--top-out, 0)) * var(--zoom, 1) * 100%);
+}
 #thermo i, #aim {
-  position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
+  z-index: 1; width: 25px; height: 25px;
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
   mask: radial-gradient(circle, transparent 4px, #000 4.5px); filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
 }
 #thermo.pinned i { --c: var(--gold); }
+#cut {
+  width: 2px; height: calc(12px + var(--long, 0) * var(--zoom, 1) * 100%); pointer-events: none;
+  background: var(--gold); box-shadow: 0 0 0 1px #1a0906b0; border-radius: 2px;
+}
+#aim.ready { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--gold); }
 body:has(#aim:not([hidden])) canvas { cursor: none; }
 body:not(.carrying):has(#thermo:not([hidden], .pinned)) canvas { cursor: none; }
 body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 #thermo-read {
   position: fixed; left: var(--left); bottom: var(--bottom); display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 10px;
-  width: min(212px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); box-sizing: border-box;
+  width: min(246px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); box-sizing: border-box;
   padding: 8px 6px 4px 12px; border-radius: 5px; background: #0a0705eb; box-shadow: 0 0 0 1px #ffc38630; white-space: nowrap;
   transform: scale(var(--panel-scale, 1)); transform-origin: 0 100%;
 }
@@ -259,7 +351,13 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
   }
 }
 #thermo-read strong { font: 600 18px/1.2 ui-monospace, Menlo, Consolas, monospace; color: #fff4e2; text-align: right; padding-right: 6px; }
-#thermo-read div { grid-column: 1 / -1; display: flex; justify-content: end; margin-top: 4px; }
+#thermo-read small { grid-column: 1 / -1; min-height: 1.4em; font-size: 13px; color: var(--gold); font-variant-numeric: tabular-nums; }
+#thermo-read [data-scale] {
+  grid-column: 1 / -1; display: flex; justify-content: space-between;
+  margin: 6px 6px 0 0; padding-top: 9px; font-size: 11px; color: var(--cream);
+  background: linear-gradient(90deg, #17316f, #802caa, #e23c4e, #ff9c23, #fffbc6) top / 100% 6px no-repeat;
+}
+#thermo-read div { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: end; margin-top: 4px; }
 #thermo-read button { pointer-events: auto; min-width: 44px; padding-inline: 8px; color: var(--dim); font-size: 13px; }
 #thermo-read button:hover, #thermo-read [aria-pressed=true] { color: var(--gold); }
 #thermo-read [aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--gold); }
@@ -268,9 +366,13 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
     content: "At top\A↑ to exit"; white-space: pre; text-align: center;
     align-self: center; margin-right: auto; color: var(--dim); font-size: 12px;
   }
-  .remote #intent:focus-visible::before, .remote #thermo-read div:has([data-close]:focus-visible)::before {
+  .remote #intent:focus-visible::before {
     content: "OK to exit\A↓ to aim";
   }
+  .remote #turn:focus-within + #action #intent::before { content: "OK to adjust\A↓ to aim"; }
+  .remote #action :is(#repeat, #swap):focus-visible ~ #intent::before { content: "OK to switch\A↓ to aim"; }
+  .remote #thermo-read div::before { content: "At top, ↑ for buttons"; flex-basis: 100%; }
+  .remote #thermo-read div:focus-within::before { content: "← → to choose, ↓ to aim"; }
 }
 .said { position: fixed; top: 0; left: 0; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
@@ -281,6 +383,7 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 <body>
 <canvas tabindex="-1" aria-label="Fireplace"></canvas>
 <canvas id="meter" hidden></canvas>
+<button id="home" type="button">Bring the fire back</button>
 <button id="rack" type="button" aria-label="Tend the fire" title="Tend the fire" popovertarget="tray">
 <svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="6" cy="16" r="4"/><circle cx="14" cy="16" r="4"/><circle cx="10" cy="9" r="4"/><path d="m3 13 4-6m1-1 6-3q4-1 6 3M17 19l3-2m0-7 3 3 3-3"/></svg>
 </button>
@@ -296,8 +399,11 @@ Split<kbd aria-hidden="true">2</kbd></button>
 <button type="button" data-piece="twig" aria-pressed="false" aria-keyshortcuts="3">
 <svg viewBox="0 0 36 26" aria-hidden="true"><path d="m4 20 12-6 6-5 9-4m-26 18 13-7 6-5 7-4M15 14l-2-7m4 6 1-4m3 5h7"/></svg>
 Twig<kbd aria-hidden="true">3</kbd></button>
+<button type="button" data-piece="cone" aria-label="Pine cone" aria-pressed="false" aria-keyshortcuts="4">
+<svg viewBox="0 0 36 26" aria-hidden="true"><path d="M5 13C5 6 10 3 16 4q10 2 16 9-6 7-16 9C10 23 5 20 5 13ZM11 5q5 3 4 8-1-4-7-5m7 5q1 5-4 8m-4-3q6-1 8-5m2-8q5 4 4 8-1-3-6-4m6 4q1 4-4 8m-2-4q5-1 6-4m1-5q4 2 5 5-1 3-5 5"/></svg>
+Cone<kbd aria-hidden="true">4</kbd></button>
 </div>
-<p>Hold on the hearth to place wood.</p>
+<p>Hold to place. Twist or pinch to adjust.</p>
 <div id="tools" class="choices" role="group" aria-label="Tools">
 <button type="button" data-tool="water" aria-keyshortcuts="W">
 <svg viewBox="0 0 36 26" aria-hidden="true"><path d="M17 2c-2 5-8 9-8 14a8 8 0 0 0 16 0c0-5-6-9-8-14Zm-4 14q0 3 3 4m11-8c-3 0-3-3-2-4l2-4 2 4c1 1 1 4-2 4Z"/></svg>
@@ -308,40 +414,99 @@ Fuel<kbd aria-hidden="true">F</kbd></button>
 <button type="button" data-tool="torch" aria-keyshortcuts="B">
 <svg viewBox="0 0 36 26" aria-hidden="true"><path d="M14 23c-7-3-5-9-2-13q0 4 3 5c-1-5 5-8 3-13 9 6 13 17 4 21M17 23q-3-3 3-9 4 6 0 9M9 4v5M6.5 6.5h5M27 3v3m-1.5-1.5h3"/></svg>
 Blowtorch<kbd aria-hidden="true">B</kbd></button>
+<button type="button" data-tool="copper" aria-keyshortcuts="C">
+<svg viewBox="0 0 36 26" aria-hidden="true"><path d="m18 2 5 5-5 6-5-6zM13 7h10M9 14l3 3-3 4-3-4zm18-1 3 3-3 4-3-4zm-9 4 3 3-3 4-3-4z"/></svg>
+Copper<kbd aria-hidden="true">C</kbd></button>
 </div>
-<p>Hold to spray. Fuel feeds flames. The blowtorch lights cold wood.</p>
-<button id="sweep" type="button" aria-keyshortcuts="X" aria-description="Drag to remove wood. Release to stop.">
+<p>Hold to use. Copper colors flames. The blowtorch lights cold wood.</p>
+<div id="cuts">
+<button id="sweep" type="button" data-tool="sweep" aria-label="Sweep wood away" aria-keyshortcuts="X" aria-description="Drag to remove wood. Release to stop.">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 9 6-7M3 18q5-1 7-8l3-2 4 4-1 3-3 6q-6 1-10-3Zm7-8 6 5m-8 5 3-3"/></svg>
-Sweep wood away <kbd aria-hidden="true">X</kbd></button>
+Sweep <kbd aria-hidden="true">X</kbd></button>
+<button type="button" data-tool="chop" aria-keyshortcuts="K" aria-description="Aim at a long log. Release to chop it in two.">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 9-12 2 2-9 12-2-2ZM9 6l3-4 4 3-1 1q2 2 7 3-1 5-6 7l-3-7Z"/></svg>
+Chop <kbd aria-hidden="true">K</kbd></button>
+<button data-tool="move" type="button" aria-keyshortcuts="G" aria-description="Pick up a piece, then choose where to put it.">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20m-6-6-4-4-4 4m0 12 4 4 4-4M6 8l-4 4 4 4m12 0 4-4-4-4"/></svg>
+Move <kbd aria-hidden="true">G</kbd></button>
+<button data-tool="roast" type="button" aria-keyshortcuts="Y" aria-description="Hold a marshmallow or a pan of chestnuts over the coals. Tap to eat.">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 12 21 21M5 9l5-5q2-1 3.5 .5l2 2q1.5 1.5.5 3.5l-5 5q-2 1-3.5-.5l-2-2Q4 11 5 9Zm0 0q3 0 5 5"/></svg>
+Roast <kbd aria-hidden="true">Y</kbd></button>
+<button data-tool="letter" type="button" aria-label="Burn a letter" aria-keyshortcuts="N" aria-haspopup="dialog" aria-description="Write a letter and hold it in the flames.">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 11h7M9 14h7M9 17h4"/></svg>
+Letter <kbd aria-hidden="true">N</kbd></button>
+</div>
 </div>
 <button id="add" type="button" aria-keyshortcuts="A" aria-description="Add the selected piece or drag it into place">
 <svg viewBox="0 0 28 22" aria-hidden="true">
 <g class="log"><ellipse cx="6.5" cy="14" rx="4.7" ry="5.6"/><path d="M4.6 9 15 4.7M8.5 19.1 20 14.5Q22 13.6 22 11M6 12q2 0 1.4 3.6M11 10l5-2"/></g>
 <path class="split" d="m2 12 5-4 9-4m-9 4 5 10 10-5M2 12l1 7 9-1M7 11l9-4m-7 7 9-4"/>
 <path class="twig" d="m2 18 10-6 7-2 3 2-9 3-10 6zM10 13l-2-7m1 4L5 9m11 5 2 4"/>
+<path class="cone" d="M2 13q1-7 8-6 7 1 12 6-5 5-12 6-7 1-8-6ZM6 8q4 2 3 5-1 3-3 5m6-11q3 3 2 6 1 3-2 6M4 10l5 3-5 3m6-5 4 2-4 2"/>
 <path d="M19 5h8"/><path class="plus" d="M23 1v8"/>
 </svg><span>Add log</span>
 </button>
 <button id="gear" type="button" aria-label="Settings" aria-keyshortcuts="H" aria-haspopup="dialog">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
 </button>
+<div id="turn" role="group" aria-label="Position the wood">
+<button type="button" value="[" aria-label="Turn counterclockwise" aria-keyshortcuts="[" title="Turn counterclockwise ([)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/><line x1="9" y1="12" x2="16" y2="12"/></svg></button>
+<button type="button" value="]" aria-label="Turn clockwise" aria-keyshortcuts="]" title="Turn clockwise (])"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7m1-13v6h-6"/><line x1="8" y1="12" x2="15" y2="12"/></svg></button>
+<button type="button" value="-" aria-keyshortcuts="-" title="Push the wood away (−)">Farther</button>
+<button type="button" value="+" aria-keyshortcuts="= Plus" title="Bring the wood closer (+)">Nearer</button>
+<i id="depth" role="meter" aria-label="Target depth from back to front" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></i>
+</div>
+<div id="action">
+<button id="repeat" type="button" aria-pressed="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1" y="1" width="18" height="18" rx="4"/><path d="m5 10 3 3 7-7"/></svg>Keep placing</button>
+<button id="swap" type="button" aria-keyshortcuts="Y" hidden><span></span><kbd aria-hidden="true">Y</kbd></button>
 <button id="intent" type="button" hidden><span></span><span class="said"> — cancel</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
+</div>
+<button id="kindle" type="button" aria-keyshortcuts="L" hidden>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c-4 0-7-3-7-7 0-2 1-4 3-6 0 2 1 3 2 3 2-2 3-5 2-9 4 3 7 8 7 12 0 4-3 7-7 7Z"/></svg>
+Light the fire<kbd aria-hidden="true">L</kbd></button>
 <p id="tend-said" class="said" role="status"></p>
 <i id="aim" hidden aria-hidden="true"></i>
+<i id="cut" hidden aria-hidden="true"></i>
 <div id="thermo" hidden>
 <i></i>
 <section id="thermo-read" aria-label="Thermometer">
 <span data-cell></span><strong data-cell></strong>
 <span data-cell></span><strong data-cell></strong>
-<div><button type="button" data-pin aria-pressed="false">Pin</button><button type="button" data-unit></button><button type="button" data-close aria-label="Turn off the thermometer">✕</button></div>
+<small data-cell></small>
+<small data-wind hidden></small>
+<span data-scale hidden><span></span><span></span><span></span></span>
+<div>
+<button type="button" data-pin aria-pressed="false">Pin</button>
+<button type="button" data-unit></button>
+<button type="button" data-map aria-pressed="false" aria-keyshortcuts="I" aria-label="Heat map" title="Heat map (I)">Map</button>
+<button type="button" data-flow aria-pressed="false" aria-keyshortcuts="D" aria-label="Airflow" title="Airflow (D)">Air</button>
+<button type="button" data-close aria-label="Turn off the thermometer">✕</button>
+</div>
 </section>
 </div>
 <p id="thermo-said" class="said" aria-live="polite"></p>
+<dialog id="paused" aria-label="Fire paused">
+<button id="resume" type="button" aria-keyshortcuts="P Escape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>Resume</button>
+<button id="next" type="button" aria-keyshortcuts=".">Next frame<small>Hold for slow motion</small></button>
+<a id="photo" download="hearth.png" aria-live="polite">Save photo</a>
+<button id="pick" type="button">Open photo</button>
+</dialog>
+<input id="picker" type="file" accept="image/png" hidden>
+<dialog id="desk" aria-labelledby="desk-title">
+<form method="dialog">
+<label id="desk-title" for="note">A letter for the fire</label>
+<textarea id="note" maxlength="300" rows="8" required autocomplete="off" spellcheck="false" placeholder="Dear Santa,"></textarea>
+<p>The page keeps no copy and sends nothing. A photo, a clip or a small preview shows the letter while it is in the picture.</p>
+<button value="burn">Hold it to the fire</button>
+</form>
+</dialog>
 <dialog id="panel" aria-labelledby="heading">
 <form method="dialog">
 <header>
 <svg viewBox="0 0 28 30" aria-hidden="true"><path d="M5 22C1 15 11 12 10 5c2 1 4 3 4 5 2-2 3-5 2-8 9 7 11 14 6 20M10 21c-3-4 3-6 4-9 0 3 7 5 4 9"/><path d="m3 24 22 4M3 28l22-4"/></svg>
 <h2 id="heading">Hearth settings</h2>
+<button type="button" id="full" aria-label="Full screen" title="Full screen (S)" aria-keyshortcuts="S" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="enter" d="M5 9V5h4m6 0h4v4m0 6v4h-4m-6 0H5v-4"/><path class="leave" d="M9 5v4H5m14 0h-4V5m0 14v-4h4M5 15h4v4"/></svg></button>
+<button type="button" id="pop" aria-label="Float in a small window" title="Float in a small window (O)" aria-keyshortcuts="O"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V5H4v14h7M14 14h7v5h-7z"/></svg></button>
 <button class="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </header>
 <div role="tablist" aria-label="Settings">
@@ -355,7 +520,28 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 <label><input type="radio" name="feed" value="auto" checked>Automatic</label>
 <label><input type="radio" name="feed" value="manual">Manual</label>
 </div>
-<p id="manual-note">Start with twigs over the glowing center. Add splits, then a log or two as the fire grows.</p>
+<div id="history" role="group" aria-label="Wood changes" hidden>
+<button id="undo" type="button" aria-description="Restore the wood, fuel and coals. Keep the flames." aria-keyshortcuts="Z Control+Z Meta+Z">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 0 12h-2"/></svg>Undo <span></span><kbd aria-hidden="true">Z</kbd>
+</button>
+<button id="redo" type="button" aria-description="Bring back the last wood change you undid." aria-keyshortcuts="Shift+Z Control+Shift+Z Meta+Shift+Z Control+Y">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 0 12h-2"/></svg>Redo <span></span><kbd aria-hidden="true">⇧Z</kbd>
+</button>
+</div>
+<div id="manual-note">
+<button id="embers" type="button" aria-describedby="kindling">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 2-4 5-1 3 4-2 3H4Zm9-4 4-3 5 1 2 5-3 3h-6M6 9l-1-2m6 2 1-5m6 3 1-2"/></svg>
+Start with embers</button>
+<p id="kindling">This clears the pile. Lay twigs over the glowing center, then add splits and logs as the fire grows. If the glow fades, hold on the coals to blow on them.</p>
+<button id="arrange" type="button" aria-describedby="unlit">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16M4 9l8-5 8 5m-8-5v12M8 12l4 4 4-4"/></svg>
+Build before lighting</button>
+<p id="unlit">Start with an empty bed. Stack the wood at your own pace, then choose Light the fire or press L. Using Fuel, Blowtorch or Automatic also starts the fire.</p>
+<button id="cabin" type="button" aria-describedby="courses">
+<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="4" rx="1.5"/><rect x="3" y="13" width="18" height="4" rx="1.5"/><circle cx="7" cy="11" r="2"/><circle cx="17" cy="11" r="2"/><circle cx="7" cy="19" r="2"/><circle cx="17" cy="19" r="2"/></svg>
+Start a log cabin fire</button>
+<p id="courses">Replace the pile with crossed pairs of splits. Watch the flames rise through the open center.</p>
+</div>
 <details id="supply">
 <summary><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="16" r="4"/><circle cx="15" cy="16" r="4"/><path d="m3.5 13 6-5M8 13a4 4 0 0 1 8 0m2 0 3-3m-6-5h7m-3.5-3.5v7"/></svg>Wood supply<span id="recipe"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
 <div class="name" id="load">Wood on the fire</div>
@@ -371,23 +557,98 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 <label><input type="radio" name="stock" value="split">Splits</label>
 <label><input type="radio" name="stock" value="twig">Twigs</label>
 </div>
+<div class="name" id="until">Stop adding wood</div>
+<div class="choices" role="radiogroup" aria-labelledby="until">
+<label><input type="radio" name="hours" value="0" checked>Never</label>
+<label><input type="radio" name="hours" value="0.5">30 min</label>
+<label><input type="radio" name="hours" value="1">1 hour</label>
+<label><input type="radio" name="hours" value="2">2 hours</label>
+</div>
+<p>At normal speed the fire then burns down in about 10 to 20 minutes and the screen may sleep. Allow longer on Smoulder or in slow motion.</p>
 <label class="row">Clear spent wood<input type="checkbox" name="clear" checked></label>
 <p>Clearing the hearth by hand pauses Automatic. Add wood to resume.</p>
 </details>
+<div class="name" id="burning">Flames</div>
+<div class="choices" role="radiogroup" aria-labelledby="burning">
+<label><input type="radio" name="burn" value="0.2">Smoulder</label>
+<label><input type="radio" name="burn" value="0.4">Low</label>
+<label><input type="radio" name="burn" value="0.6">Normal</label>
+<label><input type="radio" name="burn" value="0.75">High</label>
+</div>
+<p>On Smoulder, a fire you build from embers glows without growing into flames.</p>
 <div class="name" id="air">Airflow</div>
 <div class="choices" role="radiogroup" aria-labelledby="air">
 <label><input type="radio" name="draft" value="0.1"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M9 18c6 0 10-3 15-3 4 0 6 2 10 2M17 11l4-1M27 21l3 .5"/></svg>Calm</label>
 <label><input type="radio" name="draft" value="0.5"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M4 16c10 0 14-7 23-7 4 0 6 1 11 .5M10 21c8 0 13-7 20-7h4M16 7l4-1m11 13 4-1"/></svg>Gentle</label>
 <label><input type="radio" name="draft" value="0.9"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M5 11c11 0 16-8 26-7M3 17c15 0 18-9 30-8 5 .4 9-1 9-4M7 23c11-1 16-9 27-9h3M27 21l6-2m6-10 3-1"/></svg>Brisk</label>
 </div>
+<details id="shape">
+<summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 22a7 7 0 0 1-7-7c0-3 2-5 4-6-1 2 0 3 1 4 3-3 3-6 2-10 4 3 7 8 7 12a7 7 0 0 1-7 7ZM19 2v5m-2.5-2.5h5M21 11v1"/></svg>Flames and sparks<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
+<div class="name" id="bed-area">Heated area</div>
+<div class="choices" role="radiogroup" aria-labelledby="bed-area">
+<label><input type="radio" name="spread" value="0">Center</label>
+<label><input type="radio" name="spread" value="0.5">Medium</label>
+<label><input type="radio" name="spread" value="0.9">Wide</label>
+</div>
+<p>Widening can add wood at the edges. Narrowing leaves the wood in place, and hot ends can keep burning.</p>
+<div class="name" id="flue">Chimney opening</div>
+<div class="choices" role="radiogroup" aria-labelledby="flue">
+<label><input type="radio" name="chimney" value="0">Narrow</label>
+<label><input type="radio" name="chimney" value="0.5">Medium</label>
+<label><input type="radio" name="chimney" value="1">Wide</label>
+</div>
+<p>A narrow chimney draws the flames up and in.</p>
+<div class="name" id="cross-draft">Cross draft</div>
+<div class="choices" role="radiogroup" aria-labelledby="cross-draft">
+<label><input type="radio" name="breeze" value="0"><span>Strong<br>left</span></label>
+<label><input type="radio" name="breeze" value="0.25"><span>Soft<br>left</span></label>
+<label><input type="radio" name="breeze" value="0.5">Off</label>
+<label><input type="radio" name="breeze" value="0.75"><span>Soft<br>right</span></label>
+<label><input type="radio" name="breeze" value="1"><span>Strong<br>right</span></label>
+</div>
+<p>Let air through one side of the hearth to carry flames and sparks across it.</p>
+<div class="name" id="spark-count">Sparks</div>
+<div class="choices" role="radiogroup" aria-labelledby="spark-count">
+<label><input type="radio" name="sparks" value="0">Off</label>
+<label><input type="radio" name="sparks" value="0.4">Few</label>
+<label><input type="radio" name="sparks" value="1">Many</label>
+</div>
+<p>New fires keep the choices you change here and under Flames and Airflow.</p>
+<button type="button" id="reset-flames">Reset flames and airflow</button>
+</details>
+<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 8 9-4.5 6 12.5-9 4.5ZM12 14.5c2-1 2.5-3 1-6-2 1.5-4.5 3-3.5 5q.8 1.7 2.5 1Z"/></svg>
+Flames follow the tilt<input type="checkbox" name="tilt"></label>
+<p id="still" role="status"></p>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>
 Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
+<details id="favorite">
+<summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved fires<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
+<p>Keep up to three fires in this browser. Your tending and timer stay in effect.</p>
+<div class="choices" role="radiogroup" aria-label="Saved fires">
+<label><input type="radio" name="favorite" value="1" checked><img alt="" hidden><span>1 · Empty</span></label>
+<label><input type="radio" name="favorite" value="2"><img alt="" hidden><span>2 · Empty</span></label>
+<label><input type="radio" name="favorite" value="3"><img alt="" hidden><span>3 · Empty</span></label>
+</div>
+<p role="status"></p>
+<button type="button" id="recall" hidden>Return to saved fire</button>
+<label class="row" hidden>Start new visits with this fire<input type="checkbox" name="first-fire"></label>
+<div class="manage">
+<button type="button" id="remember">Save this fire</button>
+<button type="button" id="forget" hidden>Forget</button>
+</div>
+</details>
 <div class="actions">
 <button type="button" id="lay" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg><span>Add log</span><kbd aria-hidden="true">A</kbd></button>
 <button id="relight" type="button" aria-keyshortcuts="R">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
+<button id="previous" type="button" aria-keyshortcuts="Shift+R" hidden>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v6h6M4 11a8 8 0 1 1 2 6M12 8v5l3 2"/></svg>
+Previous fire<kbd aria-hidden="true">Shift + R</kbd></button>
+<button id="unpack" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM12 17c3 0 4-1.7 4-3.6 0-2-1.6-2.8-1.6-4.4-2 .5-2.400 2-2.400 3-.8-.4-1.200-1-1.200-1.800C9 11.200 8 12 8 13.6 8 15.300 9 17 12 17Z"/></svg>Light the fire in a photo</button>
+<button id="pause" type="button" aria-keyshortcuts="P"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h3v16H6zM15 4h3v16h-3z"/></svg>Pause for a photo<kbd aria-hidden="true">P</kbd></button>
+<button id="film" type="button" hidden aria-keyshortcuts="V"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3"/></svg>Save a clip<kbd aria-hidden="true">V</kbd></button>
 </div>
 </section>
 <section id="display" role="tabpanel" aria-labelledby="screen" hidden>
@@ -401,8 +662,29 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 <p id="untimed" hidden>Auto keeps the starting quality on this device. Try Medium or Low if motion stutters.</p>
 <div class="name" id="rate">Frame rate</div>
 <div class="choices" role="radiogroup" aria-labelledby="rate">
+<label><input type="radio" name="fps" value="30">30 fps</label>
 <label><input type="radio" name="fps" value="60">60 fps</label>
 <label><input type="radio" name="fps" value="uncapped">Match display</label>
+</div>
+<p>30 fps draws fewer frames. The wood burns at the same pace.</p>
+<div class="name" id="speed">Fire speed</div>
+<div class="choices" role="radiogroup" aria-labelledby="speed" aria-keyshortcuts=",">
+<label><input type="radio" name="speed" value="0.25">Quarter</label>
+<label><input type="radio" name="speed" value="0.5">Half</label>
+<label><input type="radio" name="speed" value="1">Normal</label>
+</div>
+<p>Slow the fire for this visit, even in a clip. The timer keeps real time.</p>
+<div class="name" id="look">View</div>
+<div class="choices" role="radiogroup" aria-labelledby="look">
+<label><input type="radio" name="look" value="1" checked>Whole hearth</label>
+<label><input type="radio" name="look" value="1.7">Closer</label>
+<label><input type="radio" name="look" value="3">Close up</label>
+</div>
+<div class="name" id="brightness">Fire brightness</div>
+<div class="choices" role="radiogroup" aria-labelledby="brightness">
+<label><input type="radio" name="brightness" value="dim">Dim</label>
+<label><input type="radio" name="brightness" value="normal">Normal</label>
+<label><input type="radio" name="brightness" value="bright">Bright</label>
 </div>
 <div class="name" id="ui">Interface size</div>
 <div class="choices" role="radiogroup" aria-labelledby="ui">
@@ -413,32 +695,49 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </div>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M5 14h1m1-5 1 1m4-4v1m6 7h1"/><circle cx="12" cy="14" r="2"/></svg>
 Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
+<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/><path d="M12 14c2 0 3-1 3-3s-2-2-2-4c-2 1-4 2-4 4s1 3 3 3Z"/></svg>
+Keep the screen on<input type="checkbox" name="awake"></label>
 </section>
 <section id="shortcuts" role="tabpanel" aria-labelledby="keys" tabindex="0" hidden>
 <h3>Tend the fire</h3>
 <dl>
-<dt>Log, split, twig</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or Tend the fire</dd>
+<dt>Log, split, twig, cone</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> or Tend the fire</dd>
+<dt>Keep placing</dt><dd>Press the same number again. Esc to stop.</dd>
 <dt>Aim wood or tools</dt><dd>Arrows, hold Shift for larger steps</dd>
 <dt>Place or use</dt><dd><kbd>Enter</kbd> or <kbd>Space</kbd>. Hold to spray or sweep</dd>
 <dt>Place a piece</dt><dd>Choose, then press and hold on the hearth</dd>
 <dt>Add selected wood</dt><dd><kbd>A</kbd> or tap Add</dd>
 <dt>Place another</dt><dd>Drag from Add</dd>
+<dt>Light a pile you built</dt><dd><kbd>L</kbd> after Build before lighting</dd>
 <dt>Nudge or move</dt><dd>Tap or drag a log</dd>
+<dt>Roast a marshmallow</dt><dd><kbd>Y</kbd>, again for chestnuts</dd>
+<dt>Burn a letter</dt><dd><kbd>N</kbd></dd>
+<dt>Move without dragging</dt><dd><kbd>G</kbd> then tap twice, or aim and press Enter to pick up and put down</dd>
+<dt>While carrying with Move</dt><dd><kbd>[</kbd> <kbd>]</kbd> turn, <kbd>−</kbd> <kbd>+</kbd> move farther or nearer</dd>
 <dt>Throw a log</dt><dd>Let go while moving</dd>
-<dt>Turn a held log</dt><dd>Scroll up or down</dd>
+<dt>Turn a held log</dt><dd>Scroll or twist with two fingers</dd>
 <dt>Angle front to back</dt><dd>Keep scrolling</dd>
-<dt>Closer or farther</dt><dd>Scroll sideways</dd>
+<dt>Closer or farther</dt><dd>Scroll sideways or spread and pinch</dd>
 <dt>Fine depth control</dt><dd><kbd>Shift</kbd> + scroll</dd>
 <dt>Remove a log</dt><dd>Middle-click or drag out</dd>
 <dt>Clear an area</dt><dd>Middle-drag or choose Sweep (<kbd>X</kbd>) and drag</dd>
-<dt>Stir the air</dt><dd>Move the pointer through the flames</dd>
+<dt>Chop a log</dt><dd><kbd>K</kbd> then aim and release, or press Enter</dd>
+<dt>Undo or redo wood change</dt><dd><kbd>Z</kbd> or <kbd>Shift</kbd> + <kbd>Z</kbd></dd>
+<dt>Blow on the coals</dt><dd>Hold or drag on bare coals</dd>
+<dt>Stir the air</dt><dd>Move the mouse or swipe from open air</dd>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
+<dt>Previous fire</dt><dd><kbd>Shift</kbd> + <kbd>R</kbd></dd>
+<dt>Pause for a photo or resume</dt><dd><kbd>P</kbd></dd>
+<dt>Next frame while paused</dt><dd><kbd>.</kbd></dd>
+<dt>Half speed, quarter speed, normal</dt><dd><kbd>,</kbd></dd>
+<dt id="film-key">Save a clip</dt><dd><kbd>V</kbd></dd>
 </dl>
 <h3>Tools</h3>
 <dl>
 <dt>Water spray</dt><dd><kbd>W</kbd></dd>
 <dt>Fuel spray</dt><dd><kbd>F</kbd></dd>
 <dt>Blowtorch</dt><dd><kbd>B</kbd></dd>
+<dt>Copper salt</dt><dd><kbd>C</kbd></dd>
 <dt>Apply</dt><dd>Hold or drag across the fire</dd>
 <dt>Put away</dt><dd>Same key or <kbd>Esc</kbd></dd>
 </dl>
@@ -448,12 +747,18 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <dt>Aim</dt><dd>Pointer or arrow keys</dd>
 <dt>Pin or release</dt><dd>Tap or press <kbd>Enter</kbd></dd>
 <dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
+<dt>Toggle heat map</dt><dd><kbd>I</kbd></dd>
+<dt>Show or hide airflow</dt><dd><kbd>D</kbd></dd>
 </dl>
 <h3>Display</h3>
 <dl>
 <dt>Settings</dt><dd><kbd>H</kbd></dd>
 <dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
 <dt>Performance meter</dt><dd><kbd>M</kbd></dd>
+<dt>Look closer or back away</dt><dd><kbd>+</kbd> <kbd>−</kbd>, scroll or pinch</dd>
+<dt>Slide a close view</dt><dd><kbd>Shift</kbd> and scroll, or move two fingers</dd>
+<dt id="full-key">Full screen</dt><dd><kbd>S</kbd></dd>
+<dt id="pop-key">Small window</dt><dd><kbd>O</kbd></dd>
 <dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
 </dl>
 </section>

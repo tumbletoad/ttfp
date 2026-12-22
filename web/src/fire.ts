@@ -1,11 +1,14 @@
 import { EmberBed } from './bed';
 import { BED_DEPTH, BED_TOP, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
-import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP } from './grid';
-import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
+import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP, TOOL } from './grid';
+import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
-import { type Key, Rng, fbm } from './rng';
-import { type Hit, type Knock, type Log, MARGIN, Scene, smooth } from './scene';
+import { Letter } from './letter';
+import type { Treat } from './roast';
+import { type Key, Rng, fbm, placeSeed } from './rng';
+import { crumble, lasts } from './crumble';
+import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
 import { type Tool, Wood } from './wood';
 import { Poses } from './poses';
 import { cpu } from './profile';
@@ -19,11 +22,9 @@ const KNEE_SHARE = 0.7;
 const KNEE = 1.5;
 const CAUGHT = 4;
 const KINDLED = 8;
-const SPENT_FADE = 10;
 const LEAVE_FADE = 1.2;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
-const TOOL = { water: 1, fuel: 2, torch: 3 };
 /** How far the patterns of the wood's gas slide along the bed, meters, and over how long. */
 const WANDER = 0.3;
 const WANDER_LIFE = 60;
@@ -33,6 +34,9 @@ const GUST_STRENGTH_LIFE = 10;
 /** The spark header's slots for bursts: x, y and a count each, from float 4. */
 const KNOCK_SLOTS = 4;
 const TAP_SPARKS = 6;
+/** Seconds a breath takes to build and to die away, and how fast it wakes the coals, per second. */
+const BREATH_BUILDS = 0.25;
+const WAKE = 2;
 
 /** How far the flames have caught across the bed `age` seconds into the opening. */
 function caught(age: number): number {
@@ -74,9 +78,12 @@ function split(x: number, out: Float32Array, int: Int32Array, i: number, f: numb
   out[f] = x - n;
 }
 
+export type SavedFire = ReturnType<Fire['save']>;
 export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent'>;
 
 export class Fire {
+  opening: Opening;
+  onKindle?: () => void;
   private readonly life: Life;
   private readonly hearth: Key;
   /** Keys of the gusts and of the wandering of the wood's gas, from the life's own keys. */
@@ -91,21 +98,27 @@ export class Fire {
   private handMotion = false;
   private readonly exits: number[] = [];
   beforeStep?: (remaining: number) => void;
+  /** Which way hot gas rises in the picture, radians clockwise from its top. It eases there over a quarter second. */
+  up = 0;
+  private leaning = 0;
   volume: Volume;
   private readonly sparkBuffer: GPUBuffer;
   private spread: number;
   age = 0;
   steps = 0;
   private readonly clock = new Clock();
-  private stroke?: { x: number; y: number; toX: number; toY: number };
+  private stroke?: { x: number; y: number; toX: number; toY: number; once?: boolean };
   private tip?: { tool: Tool; x: number; y: number; hit?: Hit; steam?: number };
+  /** Where a breath lands along the bed, and how hard it blows, from 0 to 1. */
+  private readonly breath = { x: 0, force: 0 };
+  private blowing = false;
   /** Bursts the wood threw since the last step. */
   private knocks: Knock[] = [];
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
 
   constructor(
     private readonly k: Kernels, private readonly renderer: Renderer, private readonly passes: Passes,
-    seed: Key, private rows: number, params: Params,
+    seed: Key, private rows: number, params: Params, start: Opening | SavedFire = 'stack',
   ) {
     const { w, h } = renderer;
     const rng = new Rng(seed);
@@ -116,9 +129,6 @@ export class Fire {
     this.wanderKey = [(this.life.patches[0] ^ 0x27d4eb2f) >>> 0, (this.life.patches[1] ^ 0x165667b1) >>> 0];
     this.spread = Math.min(Math.max(params.spread, 0), 1);
     const [nx, ny] = this.gridFits(w, h, rows);
-    const device = k.device;
-    this.sparkBuffer = device.createBuffer({ size: 4 * PARTICLE_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
     this.wood = new Wood(this.life.patches);
     this.wood.bedHeat = (x, z) => this.bed.at(x, z);
     // A hit belongs to the face the hand saw. Divide its dose with the wood.
@@ -126,13 +136,34 @@ export class Fire {
       const tip = this.tip;
       if (tip?.hit?.log.grain === grain) tip.steam = this.wood.spray(tip.tool, tip.hit);
     };
+    if (typeof start === 'string') {
+      this.opening = start;
+      this.scene = new Scene(this.hearth, w, h, this.spread, start);
+    } else {
+      this.opening = start.opening;
+      this.steps = start.steps;
+      this.wood.restore(start.wood);
+      this.bed.restore(start.bed);
+      this.scene = Scene.restore(this.hearth, start.scene).fit(w, h, this.spread);
+    }
+    if (this.opening === 'unlit') this.wood.autoFeed = false;
+    // A saved fire that fails to come back stops above, before it holds any graphics memory.
+    const device = k.device;
+    this.sparkBuffer = device.createBuffer({ size: 4 * PARTICLE_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
     this.poses = new Poses(device, this.wood);
+    if (this.opening === 'unlit') this.poses.kindledAt = Infinity;
     this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
-    this.scene = new Scene(this.hearth, w, h, this.spread);
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
     renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.bed);
     renderer.setScene(this.scene, this.poses);
+  }
+
+  /** The wood and coals as plain data, to burn on in another page. The gas starts over. */
+  save() {
+    const scene = this.scene.save();
+    return { opening: this.opening, steps: this.steps, scene, wood: this.wood.save(scene.logs), bed: this.bed.save() };
   }
 
   destroy(): void {
@@ -149,13 +180,28 @@ export class Fire {
     return fits;
   }
 
+  /** Whether any wood still gives off gas. */
+  get burning(): boolean {
+    return this.volume.grid.step[STEP.flow] > 0;
+  }
+
   get tending(): Tending {
     const { autoFeed, target, autoKind, clearSpent } = this.wood;
     return { autoFeed, target, autoKind, clearSpent };
   }
 
   set tending(options: Tending) {
+    if (options.autoFeed) this.kindle();
     Object.assign(this.wood, options);
+  }
+
+  /** Begin heating the pile in place, even if a piece is still settling. */
+  kindle(): void {
+    if (this.opening !== 'unlit') return;
+    this.opening = 'embers';
+    this.poses.kindledAt = this.steps;
+    this.tap(0, BED_TOP);
+    this.onKindle?.();
   }
 
   /** Accept the last proposal before the next fixed step. */
@@ -181,15 +227,26 @@ export class Fire {
     this.exits.push(grain);
   }
 
-  /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
-  private fade(grain: number, seconds: number, supports?: Log[], onBed = false): void {
+  /** Take a piece from the picture in the pose last drawn, before it leaves the scene. A spent one falls apart into the coals. */
+  private fade(grain: number, spent?: { supports: Log[]; onBed: boolean; holds: number[]; pressed: boolean }): void {
     const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
     const left = this.wood.remnant(grain);
-    if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds, supports, onBed);
+    if (!log || !left) return;
+    const crumbs = spent && crumble(log, (x, z) => this.scene.bedBase(x, z), spent.holds, spent.pressed);
+    this.renderer.fade(this.scene, log, left.slot, left.state, crumbs ? lasts(crumbs) : LEAVE_FADE, spent?.supports, spent?.onBed, crumbs);
   }
 
   sweepSpent(x: number, y: number): boolean {
     return this.renderer.sweepSpent(this.scene, x, y);
+  }
+
+  chop(hit: Hit): 'short' | 'full' | undefined {
+    const seconds = this.steps * DT;
+    // Add and chop can arrive between two ticks. The new piece needs its own fuel before division.
+    if (this.changed) this.wood.layout(this.scene, false, seconds);
+    const next = this.wood.chop(this.scene, hit, seconds);
+    if (typeof next === 'string') return next;
+    this.tend(next);
   }
 
   get shown(): ReadonlyMap<number, Log> | undefined {
@@ -197,7 +254,8 @@ export class Fire {
   }
 
   glide(encoder: GPUCommandEncoder, period: number): void {
-    if (!this.steps) return;
+    // A fire from an earlier page has steps behind it before this one projects its first.
+    if (!this.age) return;
     // The tick has already drawn the wood. Space the intervening frames evenly up to the next tick.
     const stride = period / (1000 * DT);
     const before = Math.max(1, Math.floor((this.alpha + 0.001) / stride));
@@ -214,7 +272,7 @@ export class Fire {
   }
 
   probe() {
-    return { ...this.renderer.probe, grid: this.volume.grid, wood: this.wood.data };
+    return { ...this.renderer.probe, grid: this.volume.grid, wood: this.wood.data, conditions: this.wood.conditions() };
   }
 
   /** The full bed smoulders before the flames have caught across it. */
@@ -267,11 +325,23 @@ export class Fire {
   resize(w: number, h: number, rows: number): void {
     this.stopStirring();
     this.tip = undefined;
-    if (this.fit(w, h, rows) && this.steps) {
-      const encoder = this.k.device.createCommandEncoder();
-      this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
-      this.k.device.queue.submit([encoder.finish()]);
-    }
+    if (this.fit(w, h, rows) && this.age) this.project();
+  }
+
+  /** Undo changes the pile under a live fire. Keep the flames and the moving air above it. */
+  keepFlames(from: Fire): void {
+    if (!from.age) return;
+    this.age = from.age;
+    this.poses.kindledAt = from.poses.kindledAt;
+    this.leaning = from.leaning;
+    this.submit('resample', pass => this.volume.adopt(pass, from.volume));
+    this.project();
+  }
+
+  private project(): void {
+    const encoder = this.k.device.createCommandEncoder();
+    this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
+    this.k.device.queue.submit([encoder.finish()]);
   }
 
   stopStirring(): void {
@@ -281,8 +351,29 @@ export class Fire {
   /** One dab in picture metres for the next fixed step. Sample again while held. */
   spray(tool: Tool, x: number, y: number): void {
     // Pick before the next physics step can uncover a different piece.
-    this.tip = Math.abs(x) <= this.scene.halfWidth && y >= 0 && y <= VIEW_HEIGHT
-      ? { tool, x, y, hit: this.scene.pick(x, y, this.shown) } : undefined;
+    let hit = this.scene.pick(x, y, this.shown);
+    // Grains fall through the flames onto what lies below.
+    if (tool === 'copper') while (!hit && y > BED_TOP) hit = this.scene.pick(x, y -= 0.01, this.shown);
+    this.tip = Math.abs(x) <= this.scene.halfWidth && y >= 0 && y <= VIEW_HEIGHT ? { tool, x, y, hit } : undefined;
+    if (this.tip && (tool === 'torch' || tool === 'fuel')) this.kindle();
+  }
+
+  /** What the hand holds up to the heat, if anything. */
+  get treat(): Treat | undefined {
+    return this.renderer.treat;
+  }
+
+  set treat(held: Treat | undefined) {
+    this.renderer.treat = held;
+  }
+
+  get letter(): Letter | undefined {
+    return this.renderer.sheet?.letter;
+  }
+
+  /** Puts a letter in the hand, or takes it back. */
+  post(text?: string, at = { x: 0, y: 0 }): void {
+    this.renderer.post(text === undefined ? undefined : new Letter(at, [this.steps, text.length]), text);
   }
 
   tap(x: number, y: number, surface: 'wood' | 'ash' = 'wood'): void {
@@ -290,9 +381,36 @@ export class Fire {
     this.knocks.push({ x, y, sparks: surface === 'ash' ? -18 : TAP_SPARKS });
   }
 
+  /** Blows on the coals at `x` for the next fixed step. Call again while the breath lasts. */
+  blow(x: number): void {
+    this.breath.x = x;
+    this.blowing = true;
+  }
+
+  private breathe(step: Float32Array): void {
+    const { breath } = this;
+    breath.force += (Number(this.blowing) - breath.force) * DT / BREATH_BUILDS;
+    this.blowing = false;
+    if (breath.force < 0.01) breath.force = 0;
+    const { x, force } = breath;
+    step[STEP.breath] = x;
+    step[STEP.breath + 1] = force;
+    if (!force) return;
+    this.bed.blow(x, WAKE * DT * force);
+    if (this.steps % 8) return;
+    const rng = new Rng(placeSeed(this.hearth, this.steps, 11));
+    const at = x + rng.uniform(-0.1, 0.1);
+    const sparks = Math.round(3 * force * this.bed.at(at, 0) * rng.uniform(0, 1));
+    if (sparks) this.knocks.push({ x: at, y: BED_TOP, sparks });
+  }
+
   /** The step's largest knocks scuff the ash before the sparks clear their slots. */
   private throwKnocks(): void {
     this.knocks.push(...this.scene.knocks.splice(0));
+    // A block of char that drops any way kicks a spark or two out of the coals.
+    for (const { at: [x, , z], height } of this.renderer.landed()) {
+      if (height > 0.02) this.knocks.push({ x, y: this.scene.bedBase(x, z) - SLANT * z, sparks: height > 0.05 ? 2 : 1 });
+    }
     const rub = this.scene.scrape;
     if (rub && !this.knocks.length) {
       // Show the scrape at the surface, above the sunken contact.
@@ -307,8 +425,12 @@ export class Fire {
     this.k.device.queue.writeBuffer(this.sparkBuffer, 16, slots);
   }
 
-  /** One swept segment in picture meters per solver step, regardless of mouse polling rate. */
-  stir(x: number, y: number): void {
+  /** A contact supplies both ends. A hovering mouse continues from the last step. */
+  stir(x: number, y: number, from?: { x: number; y: number }): void {
+    if (from) {
+      this.stroke = { ...from, toX: x, toY: y, once: true };
+      return;
+    }
     const p = this.stroke;
     if (!p || Math.hypot(x - p.x, y - p.y) > 0.18) {
       this.stroke = { x, y, toX: x, toY: y };
@@ -343,6 +465,9 @@ export class Fire {
     split(t / VENT_LIFE, s, si, STEP.ventTi, STEP.ventTf);
     split(t / PUFF_LIFE, s, si, STEP.puffTi, STEP.puffTf);
     s[STEP.sparks] = params.sparks;
+    this.leaning += (this.up - this.leaning) * -Math.expm1(-4 * DT);
+    s[STEP.up] = Math.sin(this.leaning);
+    s[STEP.up + 1] = Math.cos(this.leaning);
     split(t / 0.3, s, si, STEP.gust0i, STEP.gust0f);
     split(t / 1.0, s, si, STEP.gust1i, STEP.gust1f);
     split(t / 3.0, s, si, STEP.gust2i, STEP.gust2f);
@@ -357,7 +482,7 @@ export class Fire {
       const { hit } = tip;
       if (hit) {
         if (this.scene.logs.some(l => l.grain === hit.log.grain)) s[STEP.steam] = this.wood.spray(tip.tool, hit);
-      } else if (tip.tool !== 'fuel' && Math.abs(tip.x) < this.scene.bedHalf) {
+      } else if (tip.tool !== 'fuel' && tip.tool !== 'copper' && Math.abs(tip.x) < this.scene.bedHalf) {
         const offset = BED_TOP - tip.y;
         const z = Math.max(-0.1, Math.min(0.1, offset / SLANT));
         const contact = 1 - smooth(Math.abs(offset - SLANT * z) / BED_DEPTH);
@@ -366,8 +491,41 @@ export class Fire {
         if (contact) this.bed.disturb(tip.x, z, (tip.tool === 'water' ? -1.6 : 2) * DT * contact);
       }
     }
-    s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
-    if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
+    this.breathe(s);
+    const held = this.treat;
+    held?.step(this.bed.at(held.x, 0), DT);
+    s.set(held?.burning ? [held.x, held.y, 0.036, 1] : [0, 0, 0, 0], STEP.flare);
+    const { letter } = this;
+    if (letter) {
+      letter.step({
+        coals: (x, z) => this.bed.at(x, z),
+        ground: (x, z) => {
+          const { y, log, u } = this.scene.top(x, z);
+          return { y, kelvin: log && this.wood.material(log.grain).parts[Math.min(2, Math.floor(3 * u))].kelvin };
+        },
+      }, DT);
+      const { blaze: { x, y, reach, power }, dust } = letter;
+      if (power > 0) s.set([x, y, reach, power], STEP.flare);
+      if (dust) this.knocks.push({ ...dust, sparks: 1 });
+      if (letter.gone) this.post();
+    }
+    // While laying the fire, keep gravity and contact but put off heat from the bed.
+    const waiting = this.opening === 'unlit';
+    const supply = waiting ? 0 : w.release * VENTS * FUEL_DEPTH;
+    s[STEP.flow] = this.wood.step(t, waiting ? 0 : reach, supply, s[STEP.wander]) / FUEL_DEPTH;
+    // Let boiling wood borrow one mist slot when the spray is idle.
+    const { drying, evaporated } = this.wood;
+    if (drying && !tip) {
+      const { x, y, z, radius } = drying;
+      const at = y - SLANT * z;
+      const face = this.scene.pick(x, at);
+      if (face && this.wood.material(face.log.grain).parts.includes(drying)) {
+        s[STEP.aim] = x;
+        s[STEP.aim + 1] = at + 0.5 * radius;
+        s[STEP.steam] = 0.75 * evaporated / (evaporated + 0.4);
+      }
+    }
+    if (this.bed.step(this.scene, this.wood, waiting)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));
     const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies, this.gustKey, this.wanderKey];
@@ -383,13 +541,14 @@ export class Fire {
     } else {
       s[STEP.stroke + 2] = s[STEP.stroke + 3] = 0;
     }
+    if (p?.once) this.stroke = undefined;
   }
 
   /** Advances the fire by `dt` seconds of the viewer's clock, at most `most` steps. */
-  advance(dt: number, params: Params, most: number): number {
+  advance(dt: number, params: Params, most: number, regular = 1): number {
     const aim = Math.min(Math.max(params.spread, 0), 1);
     if (this.steps === 0) this.spread = aim;
-    const steps = this.clock.take(dt, most);
+    const steps = this.clock.take(dt, most, regular);
     for (let remaining = steps; remaining > 0; remaining--) {
       this.beforeStep?.(remaining);
       // Keep the widest layout for cancellation while the flame reach still follows aim.
@@ -420,12 +579,18 @@ export class Fire {
     let moving = this.scene.advance(DT, this.exits) || this.changed;
     // Once the pile rests, a later collapse belongs to the fire.
     if (!moving) this.handMotion = false;
+    this.wood.pace = gasPerMeter(params.burn) / gasPerMeter(STEADY);
     let next = this.wood.proceed(this.scene, moving, this.steps * DT, this.holding, this.exits);
     if (next === this.scene && !moving && !this.holding && this.steps && this.steps % 60 === 0) {
       next = this.wood.tend(this.scene, this.steps * DT, grain => {
-        const load = this.scene.loads().find(l => l.log.grain === grain)!;
-        const supports = this.scene.logs.filter(l => load.contacts.some(c => c.force > 0 && c.other === l.grain));
-        this.fade(grain, SPENT_FADE, supports, load.contacts.some(c => c.force > 0 && c.other === undefined));
+        const { contacts } = this.scene.loads().find(l => l.log.grain === grain)!;
+        const holds = contacts.filter(c => c.force > 0);
+        this.fade(grain, {
+          supports: this.scene.logs.filter(l => holds.some(c => c.other === l.grain)),
+          onBed: holds.some(c => c.other === undefined),
+          holds: holds.map(c => c.u),
+          pressed: contacts.some(c => c.force < 0),
+        });
       });
     }
     moving ||= next !== this.scene;
@@ -438,7 +603,7 @@ export class Fire {
     this.age += DT;
     const t = this.steps * DT;
     this.spread += Math.min(Math.max(aim - this.spread, -SPREAD_RATE * DT), SPREAD_RATE * DT);
-    this.life.weather(t, kindled(this.age), params.draft, this.weather);
+    this.life.weather(t, kindled(this.age), params, this.weather);
     this.writeStep(params);
     cpu?.close();
 
@@ -455,7 +620,11 @@ export class Fire {
     this.volume.step(encoder, this.passes);
     this.renderer.project(encoder, this.passes, this.reach(), this.volume, true);
     this.volume.sparks(encoder, this.passes);
+    this.renderer.roaster?.feel(encoder, this.volume.grid);
+    this.renderer.sheet?.feel(encoder, this.volume.grid);
     this.k.device.queue.submit([encoder.finish()]);
+    this.renderer.roaster?.felt();
+    this.renderer.sheet?.felt();
     cpu?.close();
     if (this.exits.length) this.leave();
 
@@ -467,7 +636,7 @@ export class Fire {
     for (const grain of this.exits) {
       const log = this.scene.logs.find(l => l.grain === grain);
       if (!log) continue;
-      this.fade(grain, LEAVE_FADE);
+      this.fade(grain);
       this.scene = this.scene.remove(grain, 'hand');
     }
     this.exits.length = 0;

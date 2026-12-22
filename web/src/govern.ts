@@ -66,7 +66,7 @@ export class Governor {
   /**
    * The level for the next window, from the window just closed at `level`: the GPU's
    * mean milliseconds per frame if timed, and the budget asked for, if any.
-   * Pass the measured period when matching the display. Omit it for the 60 fps cap.
+   * Pass the cap's period, or the measured one when matching the display.
    */
   judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60): number {
     this.sinceUp++;

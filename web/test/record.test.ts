@@ -8,7 +8,7 @@ import type { Timing } from '../src/timing';
 Object.assign(globalThis, { location: { href: 'http://localhost/?seed=1' }, crossOriginIsolated: false });
 
 const state: RecordState = {
-  fps: '60', quality: 'auto', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
+  fps: '60', speed: 1, quality: 'auto', brightness: 'normal', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
   solver: '3d', grid: [832, 384], slices: 12, volume: [416, 192, 12], flow: [208, 96, 12], visibility: 'visible', meter: false, timed: true,
 };
 
@@ -24,8 +24,8 @@ function page(
     page: {
       state: () => ({ ...now }),
       fire: () => ({
-        seed: 1, key: [1, 0], substeps: 1, age: 0,
-        params: { spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5, autoFeed: true, target: 'medium', autoKind: 'mixed', clearSpent: true },
+        seed: 1, key: [1, 0], opening: 'stack', substeps: 1, age: 0,
+        params: { burn: 0.6, spread: 0.9, draft: 0.5, chimney: 0.5, sparks: 0.5, autoFeed: true, target: 'medium', autoKind: 'mixed', clearSpent: true },
       }),
       timing: timing as unknown as Timing,
       cpu,
@@ -138,13 +138,19 @@ test('each change names the first frame that runs with it', async () => {
     rec.drew(i, 1, 0.2);
     if (k === 5) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
     if (k === 8) rec.change({ kind: 'tending', autoFeed: false, target: 'small', autoKind: 'twig', clearSpent: false });
+    if (k === 9) rec.change({ kind: 'params', spread: 0, draft: 0.1, chimney: 1, sparks: 0 });
+    if (k === 10) rec.change({ kind: 'relight', key: [17, 0], opening: 'embers',
+      params: { spread: 0, draft: 0.8, chimney: 1, sparks: 0 } });
   }
   rec.change({ kind: 'error', message: 'too late' });
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
-  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6], ['tending', 9]]);
+  assert.deepEqual(r.events.map((e) => [e.kind, e.frame]), [['state', 3], ['level', 6], ['tending', 9], ['params', 10], ['relight', 11]]);
   assert.equal(r.fire.params.autoFeed, true);
   assert.ok(r.events[2].kind === 'tending' && !r.events[2].autoFeed && r.events[2].autoKind === 'twig');
+  assert.equal(r.fire.params.spread, 0.9);
+  assert.ok(r.events[3].kind === 'params' && r.events[3].spread === 0 && r.events[3].sparks === 0);
+  assert.ok(r.events[4].kind === 'relight' && r.events[4].params.draft === 0.8 && r.events[4].params.sparks === 0);
   assert.deepEqual(r.errors, []);
 });
 
@@ -153,12 +159,36 @@ test('the end is the state at the last frame, not after the readbacks drain', as
   const { page: p, timing } = page(now);
   timing.drain = async () => {
     now.level = 3;
+    now.brightness = 'bright';
+    now.speed = 1;
   };
   let result: Recording | undefined;
   const rec = new Recorder(p, 1, (r) => (result = r));
-  for (let k = 0; rec.open; k++) if (rec.frame(1000 + k * 20, false) < 0) break;
+  for (let k = 0; rec.open; k++) {
+    if (rec.frame(1000 + k * 20, false) < 0) break;
+    if (k === 3) now.brightness = 'dim';
+    if (k === 5) now.speed = 0.25;
+  }
   await new Promise((r) => setTimeout(r, 0));
   assert.equal((result as Recording).end.level, 0);
+  assert.equal((result as Recording).start.brightness, 'normal');
+  assert.equal((result as Recording).end.brightness, 'dim');
+  assert.equal((result as Recording).start.speed, 1);
+  assert.equal((result as Recording).end.speed, 0.25);
+});
+
+test('a pause ends the record even before its first draw and is not a failure', async () => {
+  for (const frames of [0, 3]) {
+    let result: Recording | undefined;
+    const rec = new Recorder(page().page, 10, r => { result = r; });
+    for (let i = 0; i < frames; i++) rec.drew(rec.frame(i * 16, true), 1, 0.2);
+    rec.change({ kind: 'pause' });
+    await rec.close();
+    const r = result as Recording;
+    assert.equal(r.frames.length, frames);
+    assert.deepEqual(r.events.map(e => [e.kind, e.frame]), [['pause', frames]]);
+    assert.deepEqual(r.errors, []);
+  }
 });
 
 test('a device lost before the first frame is in the record', async () => {

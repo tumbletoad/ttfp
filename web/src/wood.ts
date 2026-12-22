@@ -3,7 +3,7 @@ import { type AutoKind, choose, gap, type Goal, goal, MIN_FEED_GAP, type Size, w
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE, STEADY } from './life';
 import { STRIKE_SPEED } from './motion';
-import { type Key, noise, placeSeed, Rng } from './rng';
+import { type Key, lattice, noise, placeSeed, Rng } from './rng';
 import { FIRST_FRESH, grip, half, type Hit, type Load, type Log, type Scene, smooth, type Stock, type Strike } from './scene';
 import { kilograms } from './solid';
 
@@ -13,6 +13,8 @@ const AREA = 0.5;
 const STOCK = 0.001 * gasPerMeter(STEADY) * 480 / (AREA * 0.045 / 2);
 // Drying a fresh face takes as much heat as raising the wood by this many kelvin.
 const DRYING = 260;
+// The open scales of a pine cone give it this many times the surface of its outline.
+const SCALES = 2.2;
 const WARM = -Math.expm1(-DT / 3);
 const COOL = -Math.expm1(-DT / 16);
 // Gas flux at half response (m³/s per m²). A small flame can expose a hot face
@@ -21,8 +23,10 @@ const FLAME_FLUX = 0.07;
 const COVER_FLUX = 0.002;
 // After the visitor takes wood out, the tender fills back up to its goal over this many seconds.
 const RECOVER = 900;
-// With automatic tidying, a piece this far burned goes to the coals once it stops glowing or crowds the bed.
+// With automatic tidying, a piece this far burned goes to the coals once it stops glowing, crowds the bed
+// or lies more than FRONT metres forward of the middle, where it hides the coals.
 const SPENT = 0.12;
+const FRONT = 0.05;
 // Beyond this much wood, only a dying fire can take a piece directly on the coals.
 const OVERSTOCK = 1.5;
 // Spread the trial drops over several steps to keep a collapsing pile from stalling a frame.
@@ -40,11 +44,16 @@ const BED = 0.35;
 // Neither fragment may be shorter than this, nor than this many of its radii.
 const CHUNK = 0.07;
 const CHUNK_RADII = 2.5;
+// Relative speed of the two faces as the axe comes through, m/s.
+const CHOP_SPEED = 0.65;
 const SAMPLES = 24;
 // A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
 const SETTLE = 15;
+/** How much faster freshly broken wood gives off its gas, and how that dies down in a step. */
+const FLARE = 10;
+const CALM = Math.exp(-DT / 3);
 export type Fuel = { dry: Log; parts: Section[]; settled: number };
-export type Tool = 'water' | 'fuel' | 'torch';
+export type Tool = 'water' | 'fuel' | 'torch' | 'copper';
 
 function reserves(fuel: Fuel) {
   const [a, b, c] = fuel.parts;
@@ -91,6 +100,8 @@ class Section {
   moisture: number;
   damp = 0;
   coat = 0;
+  /** How fresh the break this wood came from still is, from 1 to 0. */
+  fresh = 0;
   x = 0;
   y = 0;
   z = 0;
@@ -115,7 +126,7 @@ class Section {
     const a = radius(log, i), b = radius(log, i + 1);
     const length = Math.hypot(log.b[0] - log.a[0], log.b[1] - log.a[1], log.b[2] - log.a[2]) / 3;
     this.radius = 0.5 * (a + b);
-    this.area = Math.PI * (a + b) * Math.hypot(length, a - b);
+    this.area = Math.PI * (a + b) * Math.hypot(length, a - b) * (log.kind === 'cone' ? SCALES : 1);
     this.capacity = STOCK * Math.PI * length * (a * a + a * b + b * b) / 3;
     this.left = this.initial = stock * this.capacity;
     this.kelvin = kelvin;
@@ -133,12 +144,22 @@ function overhang(u: number, a: number, b: number, c: number): number {
   return 1.5 * (a * u * u + (b - a) * Math.max(0, u - 1 / 3) ** 2 + (c - b) * Math.max(0, u - 2 / 3) ** 2);
 }
 
+function shortest(log: Log): number {
+  return Math.max(CHUNK, CHUNK_RADII * Math.max(...log.girth.map((_, j) => radius(log, j))));
+}
+
+/** A blow near the end cuts as close as the shortest sound fragment allows. */
+export function chopAt({ log, u }: Hit): number | undefined {
+  const { a, b } = log;
+  const edge = shortest(log) / Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  if (edge <= 0.5) return Math.max(edge, Math.min(1 - edge, u));
+}
+
 function fracture({ dry, parts }: Fuel, load: Load | Strike) {
   const log = 'log' in load ? load.log : dry;
   const span = Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]);
   const length = Math.hypot(span, log.b[1] - log.a[1]);
-  const min = Math.max(CHUNK, CHUNK_RADII * Math.max(...log.girth.map((_, j) => radius(log, j))));
-  const edge = Math.ceil(SAMPLES * min / length);
+  const edge = Math.ceil(SAMPLES * shortest(log) / length);
   let ratio = 1, cut = 0;
   if (edge > SAMPLES / 2) return { ratio, cut };
   const fill = parts.map(s => s.left / (0.6 * s.initial + 0.4 * s.capacity));
@@ -185,6 +206,8 @@ export class Wood {
   target: Size = 'medium';
   autoKind: AutoKind = 'mixed';
   clearSpent = true;
+  /** Gas the wood gives off against the usual fire. A fiercer one gets its next piece sooner. */
+  pace = 1;
   /** How hot the coals are under a point of the bed, from 0 to 1. */
   bedHeat?: (x: number, z: number) => number;
   beforeSplit?: (grain: number) => void;
@@ -202,6 +225,9 @@ export class Wood {
   private pending?: { scene: Scene; work: Generator<void, Scene> };
   /** Gas-equivalent stock locked in the coals, no longer volatile. */
   coals = 0;
+  /** Heat spent drying fresh wood this step, kg·K, and one source in proportion to its share. */
+  evaporated = 0;
+  drying?: Section;
   // Kelvin, m³/s, a fresh zero for the GPU's vent weights, and fraction consumed.
   data = new Float32Array(4);
 
@@ -242,6 +268,24 @@ export class Wood {
     return fuel;
   }
 
+  /** The fuel of these pieces and the tender's plans, as plain data. JSON has no Infinity. */
+  save(logs: readonly Log[]) {
+    const { nextFeed, cleared, last, coals, ceiling } = this;
+    const fuel = logs.flatMap(l => this.logs.get(l.grain) ?? []).map(({ dry, settled, parts }) => ({ dry, settled,
+      parts: parts.map(({ capacity, initial, left, kelvin, moisture, damp, coat }) => ({ capacity, initial, left, kelvin, moisture, damp, coat })) }));
+    return { nextFeed, cleared, last, coals, ceiling: ceiling < Infinity ? ceiling : undefined, fuel };
+  }
+
+  /** Takes up a saved ledger. The next layout finds the wood it belongs to. */
+  restore({ fuel, ceiling = Infinity, ...plans }: ReturnType<Wood['save']>): void {
+    Object.assign(this, plans, { ceiling });
+    for (const { dry, settled, parts } of fuel) {
+      const piece = this.add(dry);
+      piece.settled = settled;
+      piece.parts.forEach((s, i) => Object.assign(s, parts[i]));
+    }
+  }
+
   // Burn-back replaces the dry span. The fuel survives until a split or removal.
   material(grain: number): Fuel {
     return this.logs.get(grain)!;
@@ -263,7 +307,7 @@ export class Wood {
         s.coat *= 1 - 0.45 * touch;
       } else if (tool === 'fuel') {
         s.coat += 0.11 * touch * (1 - s.coat);
-      } else {
+      } else if (tool === 'torch') {
         s.damp *= 1 - 0.9 * touch;
         s.kelvin += 0.95 * touch * Math.max(0, 1150 - s.kelvin);
       }
@@ -273,6 +317,16 @@ export class Wood {
 
   slot(grain: number): number {
     return (this.logs.get(grain)!.parts[0].owner - 1) / 3;
+  }
+
+  /** Snapshot these alongside data. By the time the probe returns, a slot may have a new owner. */
+  conditions(): string[] {
+    const states: string[] = [];
+    for (const s of this.active) {
+      states[s.owner] = s.damp > 0 ? 'wet' : s.moisture > 0 ? (s.kelvin >= 373 ? 'drying' : 'moist')
+        : s.flame > 0 ? 'burning' : 'dry';
+    }
+    return states;
   }
 
   /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. */
@@ -421,6 +475,8 @@ export class Wood {
       p.kelvin /= sectionMass(p);
       p.damp /= p.capacity;
       p.coat /= p.capacity;
+      // The break lets out the gas that was held behind the char. The wood pays for it.
+      p.fresh = 1;
     }
     left.thirds = a.parts.map(sectionMass);
     right.thirds = b.parts.map(sectionMass);
@@ -445,7 +501,8 @@ export class Wood {
       const fuel = this.logs.get(log.grain)!;
       const { left, capacity } = reserves(fuel);
       // Tidying never takes the last glowing piece.
-      const done = tidy && left < SPENT * capacity && (crowded || !glowing(fuel)) &&
+      const done = tidy && left < SPENT * capacity &&
+        (crowded || !glowing(fuel) || log.a[2] + log.b[2] > 2 * FRONT) &&
         scene.logs.some(l => l !== log && glowing(this.logs.get(l.grain)!));
       if (left < 0.04 * capacity || done) {
         const next = scene.remove(log.grain);
@@ -538,14 +595,22 @@ export class Wood {
     const fading = allowed < want.volume && this.active.every(s =>
       Math.abs(s.x) > scene.halfWidth || (s.left < SPENT * s.capacity && s.flame > 0));
     if (early && !fading) return;
-    return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want), overstocked, long, early);
+    return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want) / Math.max(1, this.pace), overstocked, long, early);
   }
 
-  private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
+  chop(scene: Scene, hit: Hit, seconds: number): Scene | 'short' | 'full' {
+    if (!scene.canSplit) return 'full';
+    const cut = chopAt(hit);
+    if (cut === undefined) return 'short';
+    const i = scene.logs.findIndex(l => l.grain === hit.log.grain);
+    return this.erode(scene, i, cut, seconds, CHOP_SPEED);
+  }
+
+  private erode(scene: Scene, i: number, cut: number, seconds: number, separation = 0): Scene {
     const log = scene.logs[i], fuel = this.logs.get(log.grain)!;
     return scene.erode({ ...log, mass: remainingMass(scene, fuel), girth: this.girth(log, fuel),
       thirds: fuel.parts.map(sectionMass) }, cut,
-      (l, r) => remainingMass(scene, this.split(fuel, l, r, cut, seconds)));
+      (l, r) => remainingMass(scene, this.split(fuel, l, r, cut, seconds)), separation);
   }
 
   /** Drags are provisional. A cancelled gesture takes its strikes with it. */
@@ -600,7 +665,8 @@ export class Wood {
     let lowest = Infinity, best: Scene | undefined;
     for (let i = 0; i < trials; i++) {
       const x = wide ? side * ((2 / trials) * (i + rng.uniform(0, 1)) - 1) : rng.uniform(-side, side);
-      const z = rng.uniform(-0.055, 0.055);
+      // Wood tends to roll forward, so lay it toward the back to keep the coals in sight.
+      const z = rng.uniform(-0.085, 0.025);
       const held = grip(log, 0.5, [x, 0.18, z], rng.uniform(-0.4, 0.4));
       yield;
       const pile = scene.place(held, 'tender');
@@ -638,6 +704,10 @@ export class Wood {
         s.damp = Math.max(0, s.damp - DT * (0.075 + 0.26 * warm));
         s.coat = Math.max(0, s.coat - DT * (0.05 + 0.55 * warm));
       }
+      if (s.fresh) {
+        flow *= 1 + FLARE * s.fresh;
+        s.fresh = s.fresh < 0.01 ? 0 : s.fresh * CALM;
+      }
       const lit = smooth((reach - Math.abs(s.x)) / 0.08);
       const patch = noise(this.patches, (s.x + 0.55 * s.y + wander) / 0.16, t / PATCH_LIFE + s.z / 0.14);
       // Ease out of full flux into a charcoal tail proportional to the last volatile stock.
@@ -669,6 +739,8 @@ export class Wood {
       a.base = Math.max(a.base, toA * b.radiant);
       b.base = Math.max(b.base, toB * a.radiant);
     }
+    this.evaporated = 0;
+    this.drying = undefined;
     for (const s of this.active) {
       const target = 300 + heating(s.base, s.flame);
       const warm = Math.max(s.warm, WARM * s.flame);
@@ -680,6 +752,9 @@ export class Wood {
         const used = Math.min(s.moisture, (next - 373) * mass);
         s.moisture -= used;
         next -= used / mass;
+        this.evaporated += used;
+        const draw = 0.5 * (1 + lattice(this.patches, s.owner, Math.round(t / DT)));
+        if (draw * this.evaporated < used) this.drying = s;
       }
       this.data[4 * s.owner] = next;
       s.kelvin = this.data[4 * s.owner];

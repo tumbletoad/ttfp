@@ -1,18 +1,30 @@
 import { DT } from './grid';
 
+export const FPS = ['30', '60', 'uncapped'] as const;
+export type Fps = (typeof FPS)[number];
+
+export function rateCap(fps: Fps): Cap | undefined {
+  if (fps !== 'uncapped') return new Cap(1000 / Number(fps));
+}
+
+/** Allow two catch-up steps beyond a regular draw. */
+const single = { regular: 1, most: 3 };
+export const batch = { '30': { regular: 2, most: 4 }, '60': single, uncapped: single } as const;
+
 const TIE = 1e-9;
 const ROUNDING = 0.0002 + TIE;
 
 export class Clock {
   private pending = 0;
 
-  take(seconds: number, most: number): number {
+  take(seconds: number, most: number, regular = 1): number {
     if (seconds <= 0) return 0;
     this.pending = Math.min(this.pending + seconds, most * DT);
     // Two timestamps can round in opposite directions by up to 0.1 ms each.
-    // Only the first tick may borrow that difference. Keep the debt for the next frame.
+    // Let a regular draw borrow that difference. Catch-up steps have to wait for the full tick.
+    // Otherwise a rounded 33.3 ms can give one step followed by three at 30 fps.
     let steps = 0;
-    while (this.pending >= DT - (steps ? TIE : ROUNDING)) {
+    while (this.pending >= DT - (steps < regular ? ROUNDING : TIE)) {
       this.pending -= DT;
       steps++;
     }
@@ -69,7 +81,7 @@ export class Refresh {
 export class Cap {
   private due = -Infinity;
 
-  constructor(private readonly period: number, private readonly slack = 2) {}
+  constructor(readonly period: number, private readonly slack = 2) {}
 
   /** Whether the display's frame at `now`, ms, is drawn. */
   take(now: number, automatic = false): boolean {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { EmberBed } from '../src/bed';
 import { SLANT } from '../src/camera';
 import { kilograms } from '../src/solid';
 import { DT } from '../src/grid';
 import { gasPerMeter, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
 import { FIRST_FRESH, grip, inFrame, Scene, type Stock } from '../src/scene';
-import { Wood } from '../src/wood';
+import { chopAt, Wood } from '../src/wood';
 
 /** Let the tender finish within the second, as a quiet fire does. */
 function tended(wood: Wood, scene: Scene, seconds: number): Scene {
@@ -45,6 +46,23 @@ function freshWood(radius = 0.045, split = false) {
   const log = pile.logs[0];
   return { wood, pile, log, parts: wood.material(log.grain).parts };
 }
+
+test('the probe distinguishes drying, burning and a splash without rewriting an earlier reading', () => {
+  const { wood, parts, log } = freshWood();
+  const { owner } = parts[0];
+  const fresh = wood.conditions();
+  let drying = false;
+  for (let i = 0; i < 16 / DT; i++) {
+    wood.step(10 + i * DT, 0.6, reference, 0);
+    if (wood.conditions()[owner] === 'drying') drying = true;
+  }
+  assert.ok(drying);
+  const lit = wood.conditions();
+  wood.spray('water', { log, u: 0, point: log.a });
+  assert.equal(wood.conditions()[owner], 'wet');
+  assert.equal(lit[owner], 'burning');
+  assert.equal(fresh[owner], 'moist');
+});
 
 test('a fresh face dries before giving gas, faster on hotter coals and with less wood behind it', () => {
   function firstGas(radius: number, heat: number, split = false, reach = 0.6) {
@@ -140,6 +158,53 @@ test('regripping during drying or burning cannot change ignition or give extra g
     return { gas, data: wood.data };
   }
   assert.deepEqual(burn(true), burn(false));
+});
+
+test('a chop divides fresh wood at the guide, preserving fuel and the two different faces', () => {
+  const { wood, pile, log, parts } = freshWood(0.025);
+  const hit = { log, u: 0.36, point: log.a };
+  wood.spray('torch', { ...hit, u: 0 });
+  wood.spray('water', { ...hit, u: 1 });
+  const left = parts.reduce((sum, s) => sum + s.left, 0);
+  const cut = chopAt(hit)!;
+  assert.equal(cut, hit.u);
+  assert.ok(chopAt({ ...hit, u: 0 })! >= 0.07 / 0.27);
+  const next = wood.chop(pile, hit, 3);
+  assert.ok(next instanceof Scene);
+  assert.equal(next.logs.length, 2);
+  const [a, b] = next.logs;
+  assert.ok(Math.abs((a.b[0] - a.a[0]) / (log.b[0] - log.a[0]) - cut) < 1e-6);
+  assert.ok(a.source === log.grain && b.source === log.grain);
+  wood.layout(next);
+  const pieces = next.logs.flatMap(l => wood.material(l.grain).parts);
+  assert.ok(Math.abs(left - pieces.reduce((sum, s) => sum + s.left, 0)) < 1e-10);
+  assert.ok(pieces[0].kelvin > 900 && pieces[0].damp === 0);
+  assert.ok(pieces[5].kelvin === 300 && pieces[5].damp > 0);
+  assert.equal(wood.chop(next, { log: a, u: 0.5, point: a.b }, 4), 'short');
+  next.advance(DT);
+  assert.ok(next.logs[1].a[0] > next.logs[0].b[0], 'the two cut faces move apart');
+});
+
+test('burning wood flares up where it breaks, pays for it and calms down', () => {
+  const burn = (breaks: boolean, kelvin?: number) => {
+    const { wood, pile, log } = freshWood();
+    let scene = pile, t = 10;
+    const run = (seconds: number) => {
+      let gas = 0;
+      for (let i = 0; i < seconds / DT; i++, t += DT) gas += DT * wood.step(t, 0.6, reference, 0);
+      return gas;
+    };
+    const left = () => scene.logs.flatMap(l => wood.material(l.grain).parts).reduce((sum, s) => sum + s.left, 0);
+    if (!kelvin) run(120);
+    if (breaks) wood.layout(scene = wood.chop(scene, { log, u: 0.5, point: log.a }, t) as Scene);
+    const before = left(), first = run(2), next = run(18), later = run(5);
+    assert.ok(Math.abs(before - left() - first - next - later) < 1e-9);
+    return { first, later };
+  };
+  const whole = burn(false), broken = burn(true);
+  assert.ok(broken.first > 3 * whole.first, `${broken.first} against ${whole.first}`);
+  assert.ok(Math.abs(broken.later / whole.later - 1) < 0.3, `${broken.later} against ${whole.later}`);
+  assert.equal(burn(true, 300).first, 0, 'cold wood has no gas to let out');
 });
 
 test('a cut conserves residual moisture and keeps a burning end dry', () => {
@@ -504,17 +569,19 @@ test('after a crop the tender replaces the last burning log close enough to catc
   scene = scene.fit(320, 1200);
   wood.layout(scene);
   const reach = scene.reach(scene.spread);
+  let caught = false;
   // Spend stock faster, keeping the real cooling and settling steps.
   for (let t = 0; t < 60; t++) {
+    const replaced = scene.logs.every(log => (log.source ?? log.grain) !== last);
     for (let i = 0; i < 60; i++) {
       if (scene.advance(DT)) wood.layout(scene);
-      wood.step(t + i * DT, reach, 4, 0);
+      const gas = wood.step(t + i * DT, reach, 4, 0);
+      caught ||= replaced && gas > 0;
     }
     scene = tended(wood, scene, t + 1);
     wood.layout(scene);
   }
-  assert.ok(scene.logs.every(log => log.grain !== last));
-  assert.ok(wood.step(60, reach, 0.08, 0) > 0);
+  assert.ok(caught);
 });
 
 test('a cold stack catches from below and stays hottest near the bed', () => {
@@ -644,9 +711,12 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
     if (scene === next) continue;
     const old = wood.data.slice();
     wood.layout(next);
-    const children = next.logs.filter(l => l.source !== undefined).sort((a, b) => a.grain - b.grain);
-    if (children.length) {
+    const children = next.logs.filter(l => l.source !== undefined && !prior.has(l.grain)).sort((a, b) => a.grain - b.grain);
+    const lengths = children.map(l => Math.hypot(l.a[0] - l.b[0], l.a[1] - l.b[1], l.a[2] - l.b[2]));
+    // Only an uneven cut tells the two fragments' shares apart.
+    if (children.length && Math.abs(lengths[0] - lengths[1]) > 0.01) {
       assert.equal(children.length, 2);
+      assert.ok(Math.min(...lengths) >= 0.09);
       const source = children[0].source!;
       const skin = (data: Float32Array, slot: number) => [0, 1, 2].map(i => {
         const k = 4 * (1 + 3 * slot + i);
@@ -663,9 +733,6 @@ test('a fracture transfers only heat and scorch from the part each fragment occu
         assert.equal(next.pack()[base + 13], source);
         return skin(wood.data, wood.slot(l.grain));
       });
-      const lengths = children.map(l => Math.hypot(l.a[0] - l.b[0], l.a[1] - l.b[1], l.a[2] - l.b[2]));
-      assert.ok(Math.min(...lengths) >= 0.09);
-      assert.ok(Math.abs(lengths[0] - lengths[1]) > 0.01);
       const cut = lengths[0] / (lengths[0] + lengths[1]);
       let startAt = 0;
       for (const [j, current] of after.entries()) {
@@ -987,6 +1054,33 @@ test('switching off automatic wood lets the pile burn out and cancels a pending 
   assert.equal(tended(wood, empty, 602), empty);
   wood.autoFeed = true;
   assert.equal(tended(wood, empty, 603).logs.length, 1);
+});
+
+test('a fire that is no longer fed dies down over minutes and then gives no gas at all', () => {
+  const rng = new Rng(seedOf(4)), wood = new Wood(new Life(rng).patches), bed = new EmberBed();
+  let scene = new Scene(rng.next(), 1440, 900, 0.9), steps = 0, gas = 0;
+  bed.fit(scene.bedHalf);
+  wood.bedHeat = (x, z) => bed.at(x, z);
+  wood.layout(scene);
+  const burn = (minutes: number) => {
+    for (const end = steps + Math.round(60 * minutes / DT); steps < end; steps++) {
+      const t = steps * DT, moving = scene.advance(DT);
+      let next = wood.proceed(scene, moving, t);
+      if (next === scene && !moving && steps % 60 === 0) next = wood.tend(scene, t);
+      if (moving || next !== scene) wood.layout(next, false, t);
+      scene = next;
+      gas = wood.step(t, scene.reach(0.9), 0.08, 0);
+      bed.step(scene, wood);
+    }
+    return gas;
+  };
+  const fed = burn(5);
+  assert.ok(fed > 0);
+  wood.autoFeed = false;
+  const later = burn(5);
+  assert.ok(later > 0 && later < fed, `${later} of ${fed}`);
+  assert.equal(burn(25), 0);
+  assert.ok(bed.at(0.5, 0) < 0.05, 'the coals have gone dark');
 });
 
 test('a hold or a resize interrupts the tender before it commits a log or its fuel', () => {

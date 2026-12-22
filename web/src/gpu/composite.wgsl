@@ -24,6 +24,7 @@ struct BedLight { floor: vec3f, pool: f32, room: vec3f, shadow: f32 }
 @group(0) @binding(18) var<storage, read_write> bed_out: array<BedLight>;
 @group(0) @binding(19) var<storage, read> bed: array<BedLight>;
 @group(0) @binding(20) var<storage, read> wood: array<vec4f>;
+@group(0) @binding(22) var spill: texture_2d<f32>;
 
 const HAZE: f32 = 0.12;
 const NEAR_LIGHT: f32 = 1.5;
@@ -175,9 +176,11 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
   let c = textureLoad(surf_c, p, 0);
   var state = vec3f(0.0);
   var decay = 0.0;
+  var light = 0.0;
   if (c.y < 0.0) {
     let t = along(b.z);
     let owner = owner_of(c.y);
+    light = select(V.pile_light, max(V.pile_light, V.grip_light), owner + 1u == V.held);
     let k = 1u + 3u * owner + u32(t.x);
     state = mix(section_state(wood[k]), section_state(wood[k + 1u]), t.y);
     // Only a carried pixel holds a correction, so its piece's visit decides how much is left.
@@ -186,7 +189,15 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
       if (elapsed < visits.span) { decay = pow(1.0 - V.therm_rate, f32(elapsed)); }
     }
   }
-  return unpack(a, b, c, g, state, decay);
+  var s = unpack(a, b, c, g, state, decay);
+  if (light > 0.0) {
+    // Above the coals a cold log can vanish into the wall. Keep just enough
+    // reflected light to see its grain and which way the cut face turns.
+    let facing = max(dot(s.normal, vec3f(-0.2, -0.75, 0.60)), 0.0);
+    let fill = (0.0013 + 0.028 * s.albedo.r) * (0.5 + facing);
+    s.glow = max(s.glow, mix(V.tint.rgb, vec3f(1.0), 0.40) * (fill * light));
+  }
+  return s;
 }
 
 // A carried wood pixel packs its owner and marker as half-float bits into c.y, between -1 and 0.
@@ -345,17 +356,77 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 }
 
 // A piece leaving the scene, as the surface cache held it: only its own pixels, and
-// none where something now stands in front of it. The blend constant fades it.
+// none where something now stands in front of it.
 // Its carried heat stays as it was at departure, so nothing it reads can be handed to another piece.
-struct Remnant { origin: vec2i, slot: u32, decay: f32, state: array<vec4f, 3> }
+// Its axis runs from a to b in canvas pixels, left to right. Each block has its drop in pixels, its turn,
+// the glow of its cracks and how much has not burned away. A piece that leaves whole is a single block.
+// There is room for MAX_CRUMBS of crumble.ts.
+struct Remnant {
+  origin: vec2i, slot: u32, decay: f32, state: array<vec4f, 3>,
+  a: vec2f, b: vec2f, radius: f32, cols: f32, rows: f32, shown: f32,
+  crumbs: array<vec4f, 36>,
+}
 @group(1) @binding(0) var<uniform> R: Remnant;
 @group(1) @binding(1) var remnant_a: texture_2d<f32>;
 @group(1) @binding(2) var remnant_b: texture_2d<f32>;
 @group(1) @binding(3) var remnant_c: texture_2d<f32>;
 
+struct Block { @builtin(position) pos: vec4f, @location(0) source: vec2f, @location(1) @interpolate(flat) index: u32 }
+
+// The axis' direction and its length in pixels.
+fn grain_axis() -> vec3f {
+  let d = R.b - R.a;
+  let size = max(length(d), 1.0);
+  return vec3f(select(vec2f(1.0, 0.0), d / size, size > 1.0), size);
+}
+
+// Char cracks into rough blocks, staggered from row to row, and no crack runs straight.
+// Which block a pixel of the piece belongs to, how near the closest crack and the closest side are, in blocks,
+// and a slow pattern from 0 to 1 that keeps its edges uneven.
+fn block_at(p: vec2f) -> vec4f {
+  let axis = grain_axis();
+  let d = p - R.a;
+  let u = dot(d, axis.xy) / axis.z * R.cols;
+  let v = (dot(d, vec2f(-axis.y, axis.x)) / R.radius * 0.5 + 0.5) * R.rows;
+  let salt = f32(R.slot);
+  let across = v + 0.15 * sin(5.1 * u + 1.7 * salt) + 0.07 * sin(11.3 * u);
+  let row = clamp(floor(across), 0.0, R.rows - 1.0);
+  let along = u + 0.5 * fract(0.618 * (row + salt)) - 0.25 + 0.13 * sin(6.1 * v + salt) + 0.06 * sin(17.0 * v);
+  let col = clamp(floor(along), 0.0, R.cols - 1.0);
+  let left = along - col;
+  let above = across - row;
+  let crack = min(min(select(left, 9.0, col == 0.0), select(1.0 - left, 9.0, col == R.cols - 1.0)),
+                  min(select(above, 9.0, row == 0.0), select(1.0 - above, 9.0, row == R.rows - 1.0)));
+  return vec4f(row * R.cols + col, crack, min(min(left, 1.0 - left), min(above, 1.0 - above)),
+    0.5 + 0.5 * sin(8.0 * u + 3.0 * sin(6.0 * v + salt)));
+}
+
+@vertex
+fn remnant_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> Block {
+  let axis = grain_axis();
+  let side = vec2f(-axis.y, axis.x);
+  let cell = vec2f(axis.z / R.cols, 2.0 * R.radius / R.rows);
+  let at = vec2f(f32(i % u32(R.cols)), f32(i / u32(R.cols)));
+  // Reach over the wandering cracks. The outermost blocks also take the ends and the bark beyond the mean radius.
+  let past = vec2f(2.0 * R.radius);
+  let low = at * cell - select(0.5 * cell, past, at == vec2f(0.0));
+  let high = (at + 1.0) * cell + select(0.5 * cell, past, at == vec2f(R.cols, R.rows) - 1.0);
+  let q = select(low, high, vec2<bool>((vi & 1u) == 1u, vi > 1u)) - vec2f(0.0, R.radius);
+  let mid = (at + 0.5) * cell - vec2f(0.0, R.radius);
+  let now = R.crumbs[i];
+  let r = q - mid;
+  let turned = mid + vec2f(cos(now.y) * r.x - sin(now.y) * r.y, sin(now.y) * r.x + cos(now.y) * r.y);
+  let p = R.a + axis.xy * turned.x + side * turned.y + vec2f(0.0, now.x);
+  return Block(vec4f(vec2f(2.0, -2.0) * p / vec2f(f32(V.w), f32(V.h)) + vec2f(-1.0, 1.0), 0.0, 1.0), R.a + axis.xy * q.x + side * q.y, i);
+}
+
 @fragment
-fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let at = vec2i(pos.xy) - R.origin;
+fn remnant(in: Block) -> @location(0) vec4f {
+  let pos = in.pos;
+  let texel = floor(in.source);
+  let at = vec2i(texel) - R.origin;
+  let block = block_at(texel + 0.5);
+  if (any(at < vec2i(0)) || any(at >= vec2i(textureDimensions(remnant_a))) || u32(block.x) != in.index) { discard; }
   let a = textureLoad(remnant_a, at, 0);
   let c = textureLoad(remnant_c, at, 0);
   if (c.y >= 0.0 || owner_of(c.y) != R.slot || textureLoad(surf_a, vec2i(pos.xy), 0).a > a.a + 1.5 / 255.0) { discard; }
@@ -363,7 +434,16 @@ fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let t = along(b.z);
   let i = u32(t.x);
   let state = mix(section_state(R.state[i]), section_state(R.state[i + 1u]), t.y);
-  return vec4f(hearth(pos, unpack(a, b, c, grid_at(pos), state, R.decay)), 1.0);
+  var s = unpack(a, b, c, grid_at(pos), state, R.decay);
+  // Air reaches the fresh faces, so the cracks light up before a block goes. Then the glow eats it from its sides.
+  let now = R.crumbs[in.index];
+  let eaten = (1.0 - now.w) * (0.4 + 0.3 * block.w);
+  let side = select(block.y, block.z, now.w < 1.0) - eaten;
+  if (side < 0.0 && now.w < 1.0) { discard; }
+  // Past 1150 K a whole edge would shine like a flame. The heart of the coals is no brighter.
+  let edge = smoothstep(0.3, 0.0, side);
+  s.glow = (1.0 + 0.8 * now.z) * s.glow + now.z * soot_color(min(state.x, 1150.0)) * 0.7 * block.w * edge * edge;
+  return R.shown * vec4f(hearth(pos, s), 1.0);
 }
 
 fn flame_core(fl: vec4f) -> vec4f {
@@ -397,7 +477,11 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     fl = flame_core(textureSampleLevel(air, lin, (g - 0.25) / vec2f(f32(V.nx), f32(V.ny)), 0.0));
   } else { fl = flame_core(flame_at(g)); }
   var cover = clamp(fl.a, 0.0, 1.0);
-  var rgb = fl.rgb + HAZE * V.tint.rgb * fl.a * i_far;
+  // Keep the brightness and depth of the light pyramid. Where no flame
+  // reaches this patch, the hearth still catches warm light from afar.
+  let source = textureSampleLevel(spill, lin, uv, 0.0).rgb;
+  let tint = (source + 0.004 * V.tint.rgb) / (dot(source, LUMA) + 0.004);
+  var rgb = fl.rgb + HAZE * tint * fl.a * i_far;
 
   let n = s.normal;
   let front = s.front * max(0.0, n.z);
@@ -430,12 +514,12 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
       cover += vapour;
       let lamp = max(i_far, cool * seen * dot(b.room, LUMA));
       let scatter = 0.88 * vapour * cover / max(cover + 90.0 * dot(fl.rgb, LUMA), 1e-6);
-      rgb += scatter * lamp * mix(vec3f(1.0), V.tint.rgb, 0.45);
+      rgb += scatter * lamp * mix(vec3f(1.0), tint, 0.45);
     }
   }
   let coal = b.floor * s.floor_light;
   let strip = BED_EMISSIVITY * 2.5 * b.room * seen * facing;
-  var light = V.tint.rgb * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * (coal + strip);
+  var light = tint * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * (coal + strip);
   if (s.timber > 0.0) {
     let z = WALL + SPAN_Z * s.depth;
     // Only the local excess over the wider flame field picks out a ridge.
@@ -458,7 +542,7 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let reflected = b.pool * lift / d2 + max(room.r, 0.0);
     let floor_view = mix(0.052, 1.0, 1.0 / d2);
     let indirect = (0.36 + 1.18 * facing) * reflected / (floor_view + 12.0 * reflected);
-    let scattered = mix(V.tint.rgb, vec3f(1.0), 0.15) * indirect;
+    let scattered = mix(tint, vec3f(1.0), 0.15) * indirect;
     // At flame exposure the last coals barely register on bark. Let their
     // reflection fill the shadows near the bed until the flames take over.
     let nearby = 1.0 - smoothstep(0.09, 0.16, max(abs(z), 0.5 * height));
@@ -468,17 +552,18 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let limit = max(0.12, 0.44 * inverseSqrt(1.0 + 256.0 * response * response));
     let dim = max(limit - b.room.r, 0.0) / (0.004 + b.room.r);
     let embers = 0.56 * strip;
-    let bounce = max(V.tint.rgb * fill + scattered, embers * (nearby * dim)) + embers + local;
+    let bounce = max(tint * fill + scattered, embers * (nearby * dim)) + embers + local;
     // Keep detail in the split when several bright tongues overlap.
     let reflection = direct * inverseSqrt(1.0 + 36.0 * direct * direct);
-    light = mix(light, bounce + vec3f(11.4, 4.6, 0.65) * reflection, s.timber);
+    let ridge = 5.76 * mix(tint, vec3f(1.0), 0.24);
+    light = mix(light, bounce + ridge * reflection, s.timber);
   }
   if (s.stone > 0.0) {
     let z = (FLOOR - y) / SLANT;
     let direct = b.pool * s.far * (0.18 + s.floor_light * 5.0);
     let bounce = (0.54 * b.room + 0.21 * b.floor) * s.floor_light + 0.058 * b.room * s.far;
     let shade = 1.0 - 0.8 * b.shadow * smoothstep(0.0, 0.085, z) * (1.0 - smoothstep(0.16, 0.30, z));
-    light = mix(light, (V.tint.rgb * (0.58 * indirect + direct) + bounce) * shade, s.stone);
+    light = mix(light, (tint * (0.58 * indirect + direct) + bounce) * shade, s.stone);
   }
   if (s.ash > 0.0) {
     // Pale in weak light, still warm under a strong flame.
@@ -500,6 +585,7 @@ const HEAD: u32 = 16u;
 const SPARK_COUNT: u32 = 256u;
 const SPLASHES: u32 = 96u;
 const WATER_GLINT = vec4f(0.086, 0.143, 0.183, 0.90);
+const COPPER_GLINT = vec4f(0.05, 0.21, 0.16, 0.90);
 const AMBER_GLINT = vec4f(0.23, 0.055, 0.005, 0.98);
 
 struct Streak {
@@ -557,6 +643,13 @@ fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
     span *= 1.0 - 0.52 * t;
     width = select(0.002, 0.004, loose);
     light = mix(vec4f(0.008, 0.061, 0.18, 0.28), vec4f(1.5, 0.87, 0.26, 0.0), smoothstep(0.54, 1.0, t));
+  } else if (kind == 5.0) {
+    // A pinch of dry grains from above.
+    source = vec2f(-0.052, 0.168);
+    bow = 0.004;
+    spread = 0.011;
+    span = 0.0012;
+    light = COPPER_GLINT;
   }
   // Bend each strand back to the exact pick. Stretch along its tangent.
   let bend = vec2f(spread * scatter, bow + 0.6 * spread * scatter);
@@ -598,6 +691,7 @@ fn drop(vi: u32, s: u32) -> Streak {
   var blur = select(0.0016, 0.0036, kind == 2.0) * speed / V.pitch;
   var light = WATER_GLINT;
   if (kind == 2.0) { light = AMBER_GLINT; }
+  if (kind == 5.0) { light = COPPER_GLINT; }
   if (kind == 3.0) { light = vec4f(1.50, 0.31, 0.014, 0.0) * left; }
   if (kind == 4.0) {
     // The mist carries the hot share of the splash in place of a drop radius.

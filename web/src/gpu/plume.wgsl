@@ -117,7 +117,7 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   th += 25.0 * material.z * DT * max(hot - th, 0.0);
   // Follow the same slanted ray as the picked face. Water clears the
   // plume through its depth. The two warm tools work near the open front.
-  if (S.tool != 0u && abs(x - S.aim.x) < 0.11) {
+  if (S.tool != 0u && S.tool != COPPER && abs(x - S.aim.x) < 0.11) {
     let z = WALL + uv.z * SPAN_Z;
     let offset = vec2f(x, uv.y * VIEW_HEIGHT - SLANT * z) - S.aim;
     let radius = select(select(0.078, 0.045, S.tool == TORCH), 0.11, S.tool == WATER);
@@ -138,6 +138,14 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
         release += add;
       }
     }
+  }
+  if (S.flare.y > 0.0) {
+    // A burning marshmallow or letter keeps a flame of its own at the open front.
+    let z = WALL + uv.z * SPAN_Z;
+    let offset = vec2f(x, uv.y * VIEW_HEIGHT - SLANT * z) - S.flare;
+    let dose = max(0.0, 1.0 - dot(offset, offset) / (S.blaze.x * S.blaze.x)) * smoothstep(-0.02, 0.10, z);
+    th += dose * max(1000.0 - th, 0.0);
+    fu += 16.0 * S.blaze.y * dose * DT * (1.0 - fu);
   }
   let rate = 5.9 * (1.0 - 0.58 * fu) * DT * smoothstep(530.0, 820.0, AMBIENT + th);
   let burned = fu * rate / (1.0 + rate);
@@ -197,7 +205,9 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
   let draw = 1.0 - S.chimney;
   let to_center = clamp((0.5 - uv.x) * span().x, -0.5, 0.5);
   v.x += DT * (1.65 * wind + 3.0 * draw * uv.y * to_center);
-  v.y += DT * (9.81 * s.x / (570.0 + 0.49 * s.x) + 0.23 + 0.8 * draw);
+  let buoyancy = 9.81 * s.x / (570.0 + 0.49 * s.x);
+  v.x += DT * buoyancy * S.up.x;
+  v.y += DT * (buoyancy * S.up.y + 0.23 + 0.8 * draw);
   v.z -= DT * gust * (0.115 + draw * 0.11) * (1.0 - uv.y);
   v += 3.65 * DT / h.x * vec3f(psi(xy.x + 2u, xy.y + 4u) - psi(xy.x + 2u, xy.y),
     psi(xy.x, xy.y + 2u) - psi(xy.x + 4u, xy.y + 2u), 0.0);

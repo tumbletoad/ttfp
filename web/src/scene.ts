@@ -6,7 +6,7 @@
 
 import { BED_DEPTH, BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, still, wake } from './motion';
-import { BENT, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
+import { BENT, CONE, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
 export { timber } from './solid';
 export type { Load, Strike } from './motion';
 import { type Key, Rng, fade, lattice, placeSeed } from './rng';
@@ -46,9 +46,10 @@ const SPLIT = 2;
 const BROKEN_A = 4;
 const BROKEN_B = 8;
 
-type V3 = [number, number, number];
+export type V3 = [number, number, number];
 
-export type WoodKind = 'log' | 'split' | 'twig';
+export type Opening = 'stack' | 'embers' | 'cabin' | 'unlit';
+export type WoodKind = 'log' | 'split' | 'twig' | 'cone';
 // For a fire of twigs alone, pick longer, thicker ones. They still taper and keep their bark.
 export type Stock = WoodKind | 'branch' | 'long';
 
@@ -58,6 +59,7 @@ const STOCK: Record<Stock, { span: [number, number]; depth: number; radius: [num
   twig:  { span: [0.14, 0.23], depth: 0.09, radius: [0.01, 0.015] },
   branch: { span: [0.25, 0.34], depth: 0.09, radius: [0.022, 0.026] },
   long: { span: [0.34, 0.46], depth: 0.14, radius: [0.042, 0.054] },
+  cone: { span: [0.084, 0.106], depth: 0.045, radius: [0.029, 0.035] },
 };
 
 // The hand gets a fine, bent twig. The tender needs the extra fuel, and its branches snap along a straight axis.
@@ -245,7 +247,7 @@ export class Scene {
   private nextGrain: number;
   private emptied?: { halfWidth: number; pitch: number };
   private reveal = 0;
-  /** The visitor took the last piece. Wider views reveal no more wood until a fresh fire. */
+  /** After clearing the pile or starting with embers, widening must not add wood. */
   private cleared: boolean;
   readonly strikes: Strike[];
   crack?: { grain: number; ratio: number; cut: number };
@@ -255,7 +257,10 @@ export class Scene {
   /** Only the strongest slip on coals can brush ash in a step. */
   scrape?: { x: number; z: number; power: number };
 
-  constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene, layout = previous) {
+  constructor(readonly key: Key, width: number, height: number, spread: number, start: Opening | Scene = 'stack',
+    layout?: Partial<Pick<Scene, 'bedHalf' | 'bedRadius' | 'bed'>>) {
+    const previous = start instanceof Scene ? start : undefined;
+    layout ??= previous;
     const rng = new Rng(key);
     this.width = width;
     this.height = height;
@@ -267,8 +272,8 @@ export class Scene {
     this.bedSlope = Math.min(BED_SLOPE, 0.5 * this.bedHalf);
     // lumps, pieces, blocks, bricks
     this.keys = [rng.next(), rng.next(), rng.next(), rng.next()];
-    const r = Math.ceil((this.halfWidth + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
-    if (layout && r <= layout.bedRadius) {
+    const r = Math.ceil((Math.max(this.halfWidth, this.bedHalf) + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
+    if (layout?.bed && layout.bedRadius && r <= layout.bedRadius) {
       this.bed = layout.bed;
       this.bedRadius = layout.bedRadius;
     } else {
@@ -291,15 +296,41 @@ export class Scene {
       if (this.woodInView()) this.reveal = previous?.reveal || 1;
       else this.emptied = { halfWidth: this.halfWidth, pitch: this.pitch };
     }
-    this.cleared = previous?.cleared ?? false;
+    this.cleared = previous?.cleared ?? (start !== 'stack');
+    if (start === 'cabin') this.cabin();
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
-    if (!previous || ((!this.emptied || this.reveal) && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
+    if (!this.cleared && (!this.emptied || this.reveal) && this.bedHalf > old) this.stack(this.pile.length ? old : 0);
     this.weigh(first);
     this.logs = this.pile.map(p => p.log);
   }
 
   fit(width: number, height: number, spread = this.spread): Scene {
     return new Scene(this.key, width, height, spread, this);
+  }
+
+  /** The pile as plain data. A piece on its way in counts as laid where it was going. */
+  save() {
+    const { width, height, spread, bedHalf, nextGrain, cleared, emptied, reveal } = this;
+    return { width, height, spread, bedHalf, nextGrain, cleared, emptied, reveal,
+      logs: this.pile.map(p => p.bringing?.target ?? p.log),
+      rests: this.pile.map(p => p.awake ? null : p.contacts) };
+  }
+
+  /** Lays a saved pile again on a bed as wide as it had. What was moving has to find its own rest. */
+  static restore(key: Key, saved: ReturnType<Scene['save']>): Scene {
+    const scene = new Scene(key, saved.width, saved.height, saved.spread, 'stack', { bedHalf: saved.bedHalf });
+    scene.nextGrain = saved.nextGrain;
+    scene.cleared = saved.cleared;
+    scene.emptied = saved.emptied;
+    scene.reveal = saved.reveal;
+    scene.logs.splice(0, Infinity, ...saved.logs);
+    scene.pile.splice(0, Infinity, ...saved.logs.map(l => scene.make(shape(l, scene.keys[2][0]))));
+    scene.pile.forEach((p, i) => {
+      const rest = saved.rests[i];
+      if (rest) p.contacts = rest;
+      else wake(p);
+    });
+    return scene;
   }
 
   landing(grain: number): Log | undefined {
@@ -393,6 +424,13 @@ export class Scene {
     const l = wood(rng, this.nextGrain, false, rng.uniform(-side, side), rng.uniform(-0.075, 0.075),
       rng.uniform(...span), rng.uniform(-depth, depth), rng.uniform(...radius), kind);
     if (fine) l.cuts |= BENT;
+    if (kind === 'cone') {
+      l.cuts |= CONE;
+      // The scales point from a to b. The base is broad, and the widest ring lies a third of the way up.
+      l.ra = l.rb = Math.max(l.ra, l.rb);
+      l.girth = [0.62, 1, 0.86, 0.42];
+      if (rng.uniform(-1, 1) < 0) [l.a, l.b] = [l.b, l.a];
+    }
     if (kind === 'split') {
       // Show both cleft faces in the hand. The tender offers the broad face of a fuller split.
       if (hand) l.cuts |= WEDGE;
@@ -459,6 +497,10 @@ export class Scene {
     this.logs[index] = p.log;
     this.pile[index] = p;
     return p;
+  }
+
+  get held(): number | undefined {
+    return this.hand?.target.grain;
   }
 
   /** Hold a material point. Only the fixed-step solver moves the piece. */
@@ -603,8 +645,12 @@ export class Scene {
     }
   }
 
+  get canSplit(): boolean {
+    return this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24;
+  }
+
   /** Lose material in place. For an accepted cut the fuel ledger supplies the left mass. */
-  erode(log: Log, cut: number, divide?: (left: Log, right: Log) => number): Scene {
+  erode(log: Log, cut: number, divide?: (left: Log, right: Log) => number, separation = 0): Scene {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
     if (!p || (p.awake && !cut)) return this;
@@ -614,7 +660,7 @@ export class Scene {
       b: trim(log.b, -0.16 * (p.radii[3] - log.rb * log.girth[3])) };
     next.disturb(log.grain);
     let pieces = [log];
-    if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24) {
+    if (cut && this.canSplit) {
       pieces = [half(log, false, next.nextGrain++, cut), half(log, true, next.nextGrain++, cut)];
       const [left, right] = pieces;
       if (p.bow) {
@@ -642,11 +688,14 @@ export class Scene {
     }
     next.logs.splice(index, 1, ...pieces);
     const bodies = pieces.map(l => this.make(shape(l, this.keys[2][0])));
+    // The wedge pushes equally in opposite directions along the grain. The lighter end goes faster.
+    const impulse = bodies.length < 2 ? 0 : separation / (1 / bodies[0].mass + 1 / bodies[1].mass);
     for (const b of bodies) {
       const x = b.cx - p.cx, y = b.cy - p.cy, z = b.cz - p.cz;
-      b.vx = p.vx - p.pitchRate * p.dx * y - p.yawRate * z;
-      b.vy = p.vy + p.pitchRate * (p.dx * x + p.dz * z);
-      b.vz = p.vz - p.pitchRate * p.dz * y + p.yawRate * x;
+      const kick = (b === bodies[0] ? -impulse : impulse) / b.mass;
+      b.vx = p.vx - p.pitchRate * p.dx * y - p.yawRate * z + kick * p.dx * p.cos;
+      b.vy = p.vy + p.pitchRate * (p.dx * x + p.dz * z) + kick * p.sin;
+      b.vz = p.vz - p.pitchRate * p.dz * y + p.yawRate * x + kick * p.dz * p.cos;
       b.pitchRate = p.pitchRate; b.yawRate = p.yawRate; b.rollRate = p.rollRate;
       wake(b);
     }
@@ -743,6 +792,20 @@ export class Scene {
     return FLOOR + depth;
   }
 
+  /** The top of the wood or the bed at `x`, `z`, for something light that settles there. `u` is how far along the log. */
+  top(x: number, z: number): { y: number; log?: Log; u: number } {
+    let y = this.bedBase(x, z), on: Log | undefined, at = 0;
+    for (const log of this.logs) {
+      const { a, b, ra, rb } = log;
+      const dx = b[0] - a[0], dz = b[2] - a[2], u = ((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz);
+      if (!(u >= 0 && u <= 1)) continue;
+      const r = ra + u * (rb - ra), aside = Math.hypot(x - a[0] - u * dx, z - a[2] - u * dz);
+      const h = aside < r ? a[1] + u * (b[1] - a[1]) + Math.sqrt(r * r - aside * aside) : y;
+      if (h > y) [y, on, at] = [h, log, u];
+    }
+    return { y, log: on, u: at };
+  }
+
   private drop(p: Piece, laid: Piece[]): Piece | undefined {
     p.cy = 0;
     const { dx, dz, cx, cz, start, end, width, length, radii } = p;
@@ -815,6 +878,32 @@ export class Scene {
       if (Math.abs(next - p.sin) < 0.001) return;
       p.sin = next;
       p.cos = Math.sqrt(1 - p.sin * p.sin);
+    }
+  }
+
+  /** Cross two splits over the pair below, leaving an open flue through the middle. */
+  private cabin(): void {
+    for (let course = 0; course < 4; course++) {
+      const across = course % 2 === 1;
+      const pair = [];
+      for (const side of [-1, 1]) {
+        const grain = 2 * course + Number(side > 0);
+        const rng = new Rng(placeSeed(this.key, grain, 5));
+        for (let trial = 0; trial < 24; trial++) {
+          const skew = rng.uniform(-0.023, 0.023);
+          const split = wood(rng, grain, course === 0,
+            across ? rng.uniform(-0.01, 0.01) : side * rng.uniform(0.096, 0.108),
+            -0.014 + (across ? side * rng.uniform(0.069, 0.078) : rng.uniform(-0.008, 0.008)),
+            across ? rng.uniform(0.34, 0.39) : skew, across ? skew : rng.uniform(0.26, 0.29),
+            rng.uniform(0.031, 0.038), 'split');
+          // A split on its rounded back can bear on both rails.
+          split.roll = rng.uniform(-0.45, 0.45) - timber(split, this.keys[2][0]).turn;
+          const log = this.drop(shape(split, this.keys[2][0]), this.pile);
+          if (log) { pair.push(this.make(log)); break; }
+        }
+      }
+      if (pair.length < 2) break;
+      this.pile.push(...pair);
     }
   }
 

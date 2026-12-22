@@ -17,9 +17,12 @@ const modules = {
   emit: ['camera', 'noise', 'view', 'light', 'emit'],
   pyramid: ['pyramid'],
   frame: ['view', 'frame'],
-  composite: ['camera', 'view', 'light', 'material', 'composite'],
+  composite: ['camera', 'view', 'light', 'material', 'composite', 'heat-map'],
   surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
   tone: ['tone'],
+  roast: ['camera', 'view', 'light', 'held', 'roast'],
+  chestnuts: ['camera', 'view', 'light', 'held', 'chestnuts'],
+  letter: ['camera', 'view', 'light', 'held', 'letter'],
 };
 const sources = Object.fromEntries(
   Object.entries(modules).map(([name, parts]) => {

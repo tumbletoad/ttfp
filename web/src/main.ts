@@ -2,26 +2,33 @@
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
+import { advance } from './advance';
+import { Awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
-import { Fire, type Tending } from './fire';
+import { favorite, firstFire, thumbnail } from './favorite';
+import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT } from './grid';
 import { Kernels } from './volume';
+import { controls, drawn, KNOBS } from './controls';
+import { Clip } from './clip';
 import { type Params, defaults } from './life';
+import { Look } from './look';
 import { Meter } from './meter';
-import { Cap, Refresh } from './pace';
+import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
+import { FORMAT, type Held, sound, tuck, untuck } from './photo';
 import { cpu } from './profile';
-import { type Action, tending } from './tend';
+import { type Action, isTreat, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
-import { PACKED_HDR, Renderer } from './render';
-import { type Key, Rng, seedOf } from './rng';
+import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
+import { type Key, seedOf } from './rng';
+import type { Opening } from './scene';
 import { Thermometer } from './thermo';
+import { Tilt } from './tilt';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
-/** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
-const MOST_STEPS = 3;
 /** Render scales and grid rows the governor steps through, best first. */
 const LEVELS: { scale: number; rows: number }[] = [
   { scale: 1, rows: 384 },
@@ -33,16 +40,17 @@ const LEVELS: { scale: number; rows: number }[] = [
   { scale: 0.5, rows: 128 },
 ];
 const STORE = 'ttfp-web';
+const KEPT = 'ttfp-web-fire';
 const MOUSE_REST = 1200;
 const TAP_REST = 4000;
-const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const panel = document.querySelector<HTMLDialogElement>('#panel')!;
+const paused = document.querySelector<HTMLDialogElement>('#paused')!;
+// Some web views have no wake lock.
+const awake = new Awake(navigator.wakeLock as WakeLock | undefined);
 
-const FPS = ['60', 'uncapped'] as const;
-type Fps = (typeof FPS)[number];
 const QUALITIES = ['auto', 'high', 'medium', 'low'] as const;
 type Quality = (typeof QUALITIES)[number];
 const METER = ['on', 'off'] as const;
@@ -58,15 +66,19 @@ interface Stored {
   level?: number;
   fps?: Fps;
   quality?: Quality;
+  brightness?: Brightness;
   meter?: boolean;
+  awake?: boolean;
+  tilt?: boolean;
   ui?: UiSize;
   tending?: Tending;
+  knobs?: Partial<Params>;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'tending', 'losses', 'lossId'] as const;
+const STORED = ['level', 'fps', 'quality', 'brightness', 'meter', 'awake', 'tilt', 'ui', 'tending', 'knobs', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -80,6 +92,7 @@ function load(): Stored {
     const all = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Record<string, unknown>;
     const stored = Object.fromEntries(STORED.filter((k) => k in all).map((k) => [k, all[k]])) as Stored;
     if (!QUALITIES.some(q => q === stored.quality)) delete stored.quality;
+    if (!BRIGHTNESS.some(b => b === stored.brightness)) delete stored.brightness;
     if (!FPS.some(f => f === stored.fps)) delete stored.fps;
     if (typeof stored.meter !== 'boolean') delete stored.meter;
     if (!Number.isInteger(stored.level)) delete stored.level;
@@ -105,21 +118,46 @@ function save(change: Stored, current = load()): boolean {
   }
 }
 
+/** The fire this tab last burned, for a reload or a tab the browser put away. */
+interface Kept extends Held {
+  version: string;
+  /** A pile opened unlit stays in Manual even after it catches. */
+  manual?: boolean;
+  /** The choice under Stop adding wood and when it ends. JSON turns no end into null. */
+  hours: string;
+  stopAt: number | null;
+}
+
+function takeKept(): Kept | undefined {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null') as Kept | null;
+    // Take it once. If it cannot burn, the next reload lights a fresh fire.
+    sessionStorage.removeItem(KEPT);
+    if (kept?.version === __VERSION__) return kept;
+  } catch { /* A private window may refuse storage. */ }
+}
+
 function fail(why: string, next?: string): void {
+  window.documentPictureInPicture?.window?.close();
   const m = document.getElementById('message') as HTMLDivElement;
   m.hidden = false;
   const detail = m.querySelector('.why');
   if (detail) detail.textContent = why;
   if (next) m.querySelector('.next')!.textContent = next;
   canvas.hidden = true;
+  awake.want(false);
   if (panel.open) panel.close();
+  if (paused.open) paused.close();
 }
 
-/** Air and sparks come from the seed so a saved address lights the same fire. */
-function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks'> {
-  const rng = new Rng([(seed[0] ^ 0x5bd1e995) >>> 0, (seed[1] ^ 0x27d4eb2f) >>> 0]);
-  const between = (): number => (2 + Math.floor(rng.uniform(0, 7))) / 10;
-  return { draft: between(), chimney: between(), sparks: between() };
+// TypeScript's DOM types leave this one out, and so do some browsers.
+declare global {
+  interface Window {
+    documentPictureInPicture?: {
+      readonly window: Window | null;
+      requestWindow(size: { width: number; height: number }): Promise<Window & typeof globalThis>;
+    };
+  }
 }
 
 function randomSeed(): Key {
@@ -164,14 +202,15 @@ async function start(): Promise<void> {
     }
   };
   let seedNumber = query.has('seed') ? Number(query.get('seed')) : null;
-  let seed: Key = seedNumber !== null ? seedOf(seedNumber) : randomSeed();
-  const params: Params = { ...defaults(), ...drawn(seed) };
-  for (const k of KNOBS) {
-    const q = query.get(k);
-    if (!q) continue;
-    const value = Number(q.replace(/%$/, ''));
-    if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
-  }
+  // An address with a seed asks for that fire from the start.
+  const keeps = seedNumber === null && !query.has('still');
+  const kept = keeps ? takeKept() : undefined;
+  const initial = kept ?? (keeps ? firstFire() : undefined);
+  let seed: Key = seedNumber !== null ? seedOf(seedNumber) : initial?.seed ?? randomSeed();
+  const { params, keep: preferences } = controls(seed, query, stored.knobs,
+    initial && { ...defaults(), ...initial.params });
+  /** A fresh fire goes back to the usual settings after a saved fire. */
+  let usual = controls(seed, query).params;
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
@@ -179,7 +218,10 @@ async function start(): Promise<void> {
   let refresh = new Refresh();
   let override = chosen('fps', FPS) ?? stored.fps;
   let fps: Fps = override ?? 'uncapped';
+  let cap = rateCap(fps);
+  let speed = Number(chosen('speed', ['1', '0.5', '0.25']) ?? 1);
   let quality: Quality = chosen('quality', QUALITIES) ?? stored.quality ?? 'auto';
+  let brightness = chosen('brightness', BRIGHTNESS) ?? stored.brightness ?? 'normal';
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
@@ -262,12 +304,25 @@ async function start(): Promise<void> {
     stage: staged ? (pass, name) => staged.stage(pass, name) : (pass) => pass,
   };
 
-  const size = (): [number, number] => {
-    const dpr = window.devicePixelRatio || 1;
+  /** Where the fire is on show: the page, or a small window that floats above the others. */
+  let view = window;
+  const look = new Look();
+  /** The pixels of the window's own picture. */
+  const shown = (): [number, number] => {
+    const dpr = view.devicePixelRatio || 1;
     const s = scaleNow();
     const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
     const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
     return [Math.min(w, 7680), Math.min(h, 4320)];
+  };
+  /** The pixels of the whole picture, which is larger than the window when you look closer. */
+  const size = (): [number, number] => look.whole(...shown());
+  const fitted = (): boolean => {
+    const [w, h] = shown();
+    return canvas.width === w && canvas.height === h;
+  };
+  const fitCanvas = (): void => {
+    if (!fitted()) [canvas.width, canvas.height] = shown();
   };
 
   let lost = false;
@@ -316,18 +371,23 @@ async function start(): Promise<void> {
   if (lost) return;
 
   let [w, h] = size();
-  canvas.width = w;
-  canvas.height = h;
+  fitCanvas();
   // Moving wood can cost more than the solver. Include it in the governor's frame.
   kernels.timeEvent = timing?.event;
   renderer.timeEvent = timing?.event;
+  if (brightness !== 'normal') renderer.setBrightness(brightness);
   renderer.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
+  const woodChanges = panel.querySelector<HTMLElement>('#history')!;
   const choices = panel.querySelector('form')!.elements;
   const mode = choices.namedItem('feed') as RadioNodeList;
   const amount = choices.namedItem('load') as RadioNodeList;
   const stock = choices.namedItem('stock') as RadioNodeList;
+  const hours = choices.namedItem('hours') as RadioNodeList;
+  // When Automatic stops for the night. It goes with the fire, not with the settings.
+  let stopAt = kept?.stopAt ?? Infinity;
+  hours.value = kept?.hours ?? '0';
   const clear = panel.querySelector<HTMLInputElement>('[name=clear]')!;
   const recipe = panel.querySelector('#recipe')!;
   if (stored.tending) {
@@ -336,49 +396,112 @@ async function start(): Promise<void> {
     if (typeof stored.tending.autoKind === 'string') stock.value = stored.tending.autoKind;
     clear.checked = stored.tending.clearSpent !== false;
   }
+  // Opening a cold pile changes the feed for this fire alone.
+  let preferredFeed = mode.value;
+  if (kept?.manual) mode.value = 'manual';
   const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
   const supply = (): Tending => {
-    recipe.textContent = option('load') + ' · ' + option('stock');
+    recipe.textContent = option('load') + ' · ' + option('stock') +
+      (stopAt < Infinity ? (Date.now() < stopAt ? '\nuntil ' : '\nended ') + new Date(stopAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
     tray.querySelector('small')!.textContent = option('feed');
-    return { autoFeed: mode.value === 'auto', target: amount.value as Tending['target'],
+    return { autoFeed: mode.value === 'auto' && Date.now() < stopAt, target: amount.value as Tending['target'],
       autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked };
   };
   const tray = document.querySelector<HTMLElement>('#tray')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
+  const repeat = document.querySelector<HTMLButtonElement>('#repeat')!;
+  const turns = Array.from(document.querySelectorAll<HTMLButtonElement>('#turn button'));
+  const kindle = document.querySelector<HTMLButtonElement>('#kindle')!;
   const said = document.querySelector('#tend-said')!;
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
   let notice = 0;
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on, (action, kind, full) => {
+  const desk = document.querySelector<HTMLDialogElement>('#desk')!;
+  const note = desk.querySelector('textarea')!;
+  const swap = document.querySelector<HTMLButtonElement>('#swap')!;
+  const roasting = () => hands.armed === 'chestnuts' ? 'Roast chestnuts' : 'Roast a marshmallow';
+  const hush = (): void => {
     clearTimeout(notice);
-    said.classList.toggle('said', !full);
-    if (full) {
-      said.textContent = 'Hearth full. Remove a piece first.';
-      notice = window.setTimeout(() => {
-        said.textContent = '';
-        said.classList.add('said');
-      }, 2400);
-      return;
-    }
+    said.textContent = '';
+    said.classList.add('said');
+  };
+  const tell = (text: string): void => {
+    hush();
+    said.classList.remove('said');
+    said.textContent = text;
+    notice = window.setTimeout(hush, 2400);
+  };
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !desk.open && !thermo.on && view === window, (action, kind, problem) => {
+    if (problem) return tell(problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.');
+    hush();
     add.dataset.kind = kind;
     pieces.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.piece === kind)));
     panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
     intent.hidden = !action;
+    repeat.hidden = action !== kind;
+    repeat.setAttribute('aria-pressed', String(hands.repeating));
+    swap.hidden = !isTreat(action);
+    swap.querySelector('span')!.textContent = action === 'chestnuts' ? 'Marshmallow' : 'Chestnuts';
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
-      action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
-    intent.querySelector('span')!.textContent = cue;
-    said.textContent = action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
+      action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
+      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : isTreat(action) ? roasting() : action === 'letter' ? 'Burn your letter' :
+      action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
+    intent.querySelector('span')!.textContent = hands.lifting ? 'Moving wood' : cue;
+    said.textContent = action === 'roast' ? cue + '. Hold it over the coals. Tap it or press Enter to eat it. Y brings chestnuts. Escape puts it away.' :
+      action === 'chestnuts' ? cue + '. Hold the pan over the coals and shake it, with Shift and the arrows too. Click or press Enter to eat the best one, or tap the one you want. Y brings a marshmallow. Escape puts the pan away.' :
+      action === 'letter' ? cue + '. Hold it in the flames. Tap it or press Enter to let go. Escape puts a fresh one away.' :
+      action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' +
+      (hands.lifting ? ' Brackets turn the wood. Minus moves it away and plus brings it closer.' : '') :
+      action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
+      hands.repeating ? cue + ' as often as you like. Aim with arrows and press Enter. Escape stops placing.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
-  });
-  const light = (): void => {
+  }, taste => {
+    const label = intent.querySelector('span')!;
+    hush();
+    label.textContent = said.textContent = taste;
+    notice = window.setTimeout(() => { if (isTreat(hands.armed)) label.textContent = roasting(); }, 2400);
+  }, look);
+  const glide = (dt: number): boolean => {
+    if (!look.step(dt)) return false;
+    const { style } = document.body;
+    style.setProperty('--left-out', String(look.left));
+    style.setProperty('--top-out', String(look.top));
+    style.setProperty('--zoom', String(1 / look.span));
+    hands.guide();
+    return true;
+  };
+  const tilt = new Tilt(up => { fire.up = up; });
+  const light = (start?: Opening | SavedFire | Fire, keepFlames = false): void => {
     hands.cancel();
+    if (!keepFlames) {
+      hands.clearUndo();
+      // The renderer outlives the fire. A letter burns with the pile it fell on.
+      fire?.post();
+    }
     cpu?.open('light');
     governor.reset();
-    fire?.destroy();
-    fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params);
+    const old = fire;
+    if (!keepFlames) old?.destroy();
+    fire = start instanceof Fire ? start : new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
+    if (keepFlames) {
+      fire.keepFlames(old);
+      old.destroy();
+    }
+    kindle.hidden = fire.opening !== 'unlit';
+    if (!kindle.hidden) mode.value = 'manual';
+    fire.onKindle = () => {
+      kindle.hidden = true;
+      // Undoing a placement after lighting must not turn the fire off.
+      hands.clearUndo();
+      woodChanges.hidden = true;
+      rec?.change({ kind: 'kindle' });
+    };
     fire.tending = supply();
-    rec?.change({ kind: 'relight', key: [seed[0], seed[1]] });
+    fire.up = tilt.up;
+    if (typeof start === 'object') {
+      rec?.change({ kind: 'restore', key: [...seed], opening: start.opening, steps: start.steps, params: { ...params } });
+    } else rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -386,7 +509,7 @@ async function start(): Promise<void> {
   // Anything the device turns down while the fire is laid out stops the page with the
   // message, rather than leaving it to run without a picture.
   device.pushErrorScope('validation');
-  light();
+  light(initial?.fire);
   const refused = await device.popErrorScope();
   if (lost) return;
   if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
@@ -394,13 +517,44 @@ async function start(): Promise<void> {
   // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
   const fpsChoice = choices.namedItem('fps') as RadioNodeList;
+  const speedChoice = choices.namedItem('speed') as RadioNodeList;
+  speedChoice.value = String(speed);
+  const setSpeed = (rate: number): void => {
+    speed = rate;
+    speedChoice.value = String(rate);
+    governor.reset();
+    rec?.change({ kind: 'state', ...state() });
+  };
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
+  const brightnessChoice = choices.namedItem('brightness') as RadioNodeList;
+  const lookChoice = choices.namedItem('look') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
-  const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
   const showThermo = panel.querySelector<HTMLInputElement>('[name=thermo]')!;
+  const keepOn = panel.querySelector<HTMLInputElement>('[name=awake]')!;
+  keepOn.checked = stored.awake !== false;
+  keepOn.parentElement!.hidden = !navigator.wakeLock;
+  const tilted = panel.querySelector<HTMLInputElement>('[name=tilt]')!;
+  tilted.checked = stored.tilt === true;
+  // Only a device you hold turns the picture against gravity.
+  tilted.parentElement!.hidden = !('DeviceOrientationEvent' in window && isSecureContext && matchMedia('(any-pointer: coarse)').matches);
+  const followTilt = async (e?: Event): Promise<void> => {
+    const still = panel.querySelector('#still')!;
+    still.textContent = '';
+    // Only a visitor who just asked for it waits for an answer. A page in the background gets no angles.
+    const problem = await tilt.follow(tilted.checked, e?.type === 'change');
+    if (problem) {
+      tilted.checked = false;
+      still.textContent = problem === 'refused' ? 'The browser did not allow the motion sensor.' : 'No motion sensor answered on this device.';
+    }
+    save({ tilt: tilted.checked });
+  };
+  if (tilted.checked && !tilted.parentElement!.hidden) {
+    if (Tilt.asks) window.addEventListener('pointerup', followTilt, { once: true, capture: true });
+    else void followTilt();
+  }
 
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   const sizeUi = () => {
@@ -425,25 +579,40 @@ async function start(): Promise<void> {
     document.body.classList.remove('controls');
   };
   const wake = (ms: number): void => {
-    if (panel.open) return;
+    if (panel.open || paused.open) return;
     document.body.classList.add('controls');
     clearTimeout(idleTimer);
     // Motion after a press must not cut its longer rest short.
     restsAt = Math.max(restsAt, performance.now() + ms);
     idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
   };
-  const choose = (action: Action, keyboard: boolean) => {
+  const choose = (action: Action, keyboard: boolean, again = false) => {
     if (hands.busy) return;
     panel.close();
     tray.hidePopover();
     if (thermo.on) thermo.toggle(false);
-    hands.select(action, keyboard);
+    if (action === 'letter') {
+      hands.cancel();
+      desk.returnValue = '';
+      return desk.showModal();
+    }
+    hands.select(action, keyboard, again);
     canvas.focus();
     wake(TAP_REST);
   };
+  desk.addEventListener('close', () => {
+    canvas.focus();
+    const text = note.value.trim();
+    note.value = '';
+    if (desk.returnValue) hands.hold(text, false);
+  });
   pieces.forEach(b => b.addEventListener('click', e => choose(b.dataset.piece as Action, !e.detail)));
-  tools.forEach(b => b.addEventListener('click', e => choose(b.dataset.tool as Action, !e.detail)));
-  tray.querySelector<HTMLButtonElement>('#sweep')!.addEventListener('click', e => choose('sweep', !e.detail));
+  const toolKeys = new Map<string, Action>();
+  tools.forEach(b => {
+    const tool = b.dataset.tool as Action;
+    toolKeys.set(b.getAttribute('aria-keyshortcuts')!.toLowerCase(), tool);
+    b.addEventListener('click', e => choose(tool, !e.detail));
+  });
   tray.addEventListener('beforetoggle', e => {
     if (e.newState !== 'open') return;
     if (hands.busy) return e.preventDefault();
@@ -460,6 +629,14 @@ async function start(): Promise<void> {
   intent.addEventListener('click', () => {
     hands.cancel();
     canvas.focus();
+  });
+  repeat.addEventListener('click', e => {
+    if (hands.armed) choose(hands.armed, !e.detail, !hands.repeating);
+  });
+  swap.addEventListener('click', e => choose(hands.armed === 'roast' ? 'chestnuts' : 'roast', !e.detail));
+  for (const button of turns) button.addEventListener('click', e => {
+    hands.nudge(button.value);
+    if (e.detail) canvas.focus();
   });
   const selectTab = (index: number): void => {
     tabs.forEach((tab, i) => {
@@ -480,18 +657,51 @@ async function start(): Promise<void> {
       e.preventDefault();
     });
   });
+  const shape = panel.querySelector<HTMLDetailsElement>('#shape')!;
+  const undoWood = panel.querySelector<HTMLButtonElement>('#undo')!;
+  const redoWood = panel.querySelector<HTMLButtonElement>('#redo')!;
+  shape.addEventListener('toggle', () => {
+    if (shape.open) shape.scrollIntoView({ block: 'nearest' });
+  });
+  // Show each range without rounding the fire's exact settings. Only zero turns sparks off.
+  const showKnobs = (): void => {
+    for (const name of KNOBS) {
+      const x = params[name];
+      const radios = panel.querySelectorAll<HTMLInputElement>(`[name=${name}]`);
+      if (name === 'breeze') {
+        const strength = Math.abs(x - 0.5) >= 0.375 ? 2 : 1;
+        radios[2 + Math.sign(x - 0.5) * strength].checked = true;
+      } else {
+        const steps = name === 'burn' ? [0.3, 0.5, 0.675] : [name === 'sparks' ? Number.MIN_VALUE : 0.3, 0.7];
+        radios[steps.filter(step => x >= step).length].checked = true;
+      }
+    }
+  };
+  panel.querySelector('#reset-flames')!.addEventListener('click', () => {
+    for (const name of KNOBS) delete preferences[name];
+    Object.assign(params, defaults(), drawn(seed));
+    usual = defaults();
+    save({ knobs: undefined });
+    rec?.change({ kind: 'params', ...params });
+    showKnobs();
+  });
   const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
     hands.cancel();
     tray.hidePopover();
-    // Opening the panel must leave a seeded or URL draft exactly as it was.
-    const choice = drafts[params.draft < 0.3 ? 0 : params.draft < 0.7 ? 1 : 2];
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
+      woodChanges.hidden = !hands.undos && !hands.redos;
+      undoWood.disabled = !hands.undos;
+      redoWood.disabled = !hands.redos;
+      undoWood.querySelector('span')!.textContent = String(hands.undos);
+      redoWood.querySelector('span')!.textContent = String(hands.redos);
       hideControls();
-      choice.checked = true;
+      showKnobs();
       qualityChoice.value = quality;
+      brightnessChoice.value = brightness;
+      lookChoice.value = look.zoom === 1 ? '1' : look.zoom < 2.3 ? '1.7' : '3';
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
@@ -502,13 +712,55 @@ async function start(): Promise<void> {
     selectTab(shortcuts ? 2 : 0);
     pages[shortcuts ? 2 : 0].scrollTop = 0;
   };
-  const relight = (): void => {
+  const feedOn = (): void => {
+    hours.value = '0';
+    stopAt = Infinity;
+  };
+  const applySupply = (): Tending => {
+    const tending = supply();
+    fire.tending = tending;
+    rec?.change({ kind: 'tending', ...tending });
+    return tending;
+  };
+  const checkTimer = (): void => {
+    if (fire.tending.autoFeed && Date.now() >= stopAt) applySupply();
+  };
+  const checkFire = (): void => {
+    checkTimer();
+    awake.want(running && keepOn.checked && fire.burning);
+  };
+  const currentFire = (): Kept => ({
+    version: __VERSION__, seed, params, fire: fire.save(), hours: hours.value, stopAt,
+    manual: mode.value === 'manual' && preferredFeed === 'auto',
+  });
+  const back = panel.querySelector<HTMLButtonElement>('#previous')!;
+  type Previous = Kept & { seedNumber: number | null };
+  let previous: Previous | undefined;
+  const rememberFire = (): void => {
+    hush();
+    // Keep one pile in this page. The next fire uses the same mutable controls.
+    previous = structuredClone({ ...currentFire(), seedNumber });
+    back.hidden = false;
+  };
+  const returnToFire = (): void => {
+    if (!previous) return tell('No previous fire yet.');
+    panel.close();
+    restore(previous, 'The previous fire could not be opened.');
+  };
+  back.addEventListener('click', returnToFire);
+  const relight = (opening?: Opening): void => {
+    hands.cancel();
+    rememberFire();
+    const resumes = Date.now() >= stopAt;
+    feedOn();
+    if (!opening) mode.value = preferredFeed;
     tray.hidePopover();
     panel.close();
     seed = randomSeed();
     seedNumber = null;
-    Object.assign(params, drawn(seed));
-    light();
+    Object.assign(params, usual, drawn(seed), preferences);
+    light(opening);
+    if (resumes) applySupply();
   };
   const addWood = (): void => {
     tray.hidePopover();
@@ -516,8 +768,48 @@ async function start(): Promise<void> {
     hands.addWood();
   };
   gear.addEventListener('click', () => openPanel());
+  const full = panel.querySelector<HTMLButtonElement>('#full')!;
+  // An iPhone gives full screen to videos only.
+  full.hidden = !document.fullscreenEnabled;
+  const toggleFull = (): void => {
+    if (full.hidden) return;
+    // The page fills the screen, so take the dialog off it first.
+    panel.close();
+    const change = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    change.catch(() => {});
+  };
+  full.addEventListener('click', toggleFull);
+  document.addEventListener('fullscreenchange', () => full.setAttribute('aria-pressed', String(!!document.fullscreenElement)));
+  const pop = panel.querySelector<HTMLButtonElement>('#pop')!;
+  pop.hidden = !window.documentPictureInPicture || query.has('still');
+  pop.addEventListener('click', () => void float());
+  const home = document.querySelector<HTMLButtonElement>('#home')!;
+  home.addEventListener('click', () => void float());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
-  panel.querySelector('#relight')!.addEventListener('click', relight);
+  const undo = (redo: boolean): boolean => {
+    if (!(redo ? hands.redos : hands.undos) || hands.busy || paused.open || view !== window) return false;
+    panel.close();
+    tray.hidePopover();
+    hands.reverse(saved => light(saved, true), redo);
+    return true;
+  };
+  undoWood.addEventListener('click', () => undo(false));
+  redoWood.addEventListener('click', () => undo(true));
+  panel.querySelector('#relight')!.addEventListener('click', () => relight());
+  panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
+  panel.querySelector('#arrange')!.addEventListener('click', () => relight('unlit'));
+  const lightPile = () => {
+    if (kindle.hidden || hands.busy) return;
+    panel.close();
+    tray.hidePopover();
+    hands.cancel();
+    canvas.focus();
+    if (!fire.scene.logs.length) return tell('Add some wood to light first.');
+    fire.kindle();
+    tell('The coals are heating the wood.');
+  };
+  kindle.addEventListener('click', lightPile);
+  panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
   panel.addEventListener('click', e => {
@@ -526,20 +818,27 @@ async function start(): Promise<void> {
   panel.addEventListener('change', (e) => {
     const t = e.target;
     if (!(t instanceof HTMLInputElement)) return;
-    if (t.name === 'draft') {
-      params.draft = Number(t.value);
-    } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t === clear) {
-      const tending = supply();
-      fire.tending = tending;
-      save({ tending });
-      rec?.change({ kind: 'tending', ...tending });
+    const knob = KNOBS.find(name => name === t.name);
+    if (knob) {
+      params[knob] = preferences[knob] = Number(t.value);
+      const current = load();
+      save({ knobs: { ...current.knobs, [knob]: params[knob] } }, current);
+      rec?.change({ kind: 'params', ...params });
+    } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
+      if (t.name === 'hours') stopAt = Number(t.value) ? Date.now() + Number(t.value) * 3_600_000 : Infinity;
+      else if (t.name === 'feed' && Date.now() >= stopAt) feedOn();
+      if (t.name === 'feed') preferredFeed = mode.value;
+      save({ tending: { ...applySupply(), autoFeed: preferredFeed === 'auto' } });
     } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
       save({ fps: override });
-      cap.reset();
+      cap = rateCap(fps);
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
+    } else if (t.name === 'speed') {
+      hush();
+      setSpeed(Number(t.value));
     } else if (t.name === 'quality') {
       quality = t.value as Quality;
       if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
@@ -549,6 +848,13 @@ async function start(): Promise<void> {
       timeWhenWanted();
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
+    } else if (t.name === 'look') {
+      look.lean(Number(t.value) / look.zoom);
+    } else if (t.name === 'brightness') {
+      brightness = t.value as Brightness;
+      renderer.setBrightness(brightness);
+      save({ brightness });
+      rec?.change({ kind: 'state', ...state() });
     } else if (t.name === 'ui') {
       uiSize = Number(t.value) as UiSize;
       sizeUi();
@@ -556,13 +862,19 @@ async function start(): Promise<void> {
     } else if (t === showStats) {
       showMeter(showStats.checked);
       save({ meter: showStats.checked });
+    } else if (t === keepOn) {
+      checkFire();
+      save({ awake: t.checked });
+    } else if (t === tilted) {
+      void followTilt(e);
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
     }
   });
   const rack = document.querySelector<HTMLButtonElement>('#rack')!;
   const thermoClose = document.querySelector<HTMLButtonElement>('#thermo [data-close]')!;
-  const bar: HTMLElement[] = [rack, add, gear];
+  const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#thermo button'));
+  const toolbar: HTMLElement[] = [rack, add, gear];
   for (const button of [add, gear]) button.addEventListener('focus', () => tray.hidePopover());
   const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
   let remote = false;
@@ -571,10 +883,39 @@ async function start(): Promise<void> {
     remote = on;
     document.body.classList.toggle('remote', on);
   };
+  const nearer: Record<string, number> = { '+': 1.4, '=': 1.4, '-': 1 / 1.4 };
   let heldArrow = '';
   window.addEventListener('keydown', (e) => {
-    if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (lost || desk.open || e.isComposing || e.defaultPrevented) return;
+    if (e.altKey) {
+      // Some layouts type brackets with Option or AltGr.
+      if (hands.lifting && (e.key === '[' || e.key === ']') && !e.metaKey &&
+          (!e.ctrlKey || e.getModifierState('AltGraph')) && hands.key(e)) e.preventDefault();
+      return;
+    }
     const key = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (!e.repeat && (key === 'z' || (key === 'y' && e.ctrlKey && !e.shiftKey)) &&
+          undo(e.shiftKey || key === 'y')) e.preventDefault();
+      return;
+    }
+    if (paused.open) {
+      if (forward.key(e)) return;
+      if (key === 'p' && !e.repeat) resume();
+      else if (nearer[key]) {
+        look.lean(nearer[key]);
+        reframe();
+      }
+      else if (key.startsWith('arrow')) {
+        const row = photo.hasAttribute('href') ? [play, next, photo, pick] : [play, next, pick];
+        const step = key === 'arrowright' || key === 'arrowdown' ? 1 : -1;
+        row[Math.min(Math.max(row.indexOf(document.activeElement as typeof play) + step, 0), row.length - 1)].focus();
+      }
+      else if (e.repeat && key === 'enter') e.preventDefault();
+      return;
+    }
+    if (key === 'o' && !e.repeat) void float();
+    if (view !== window) return;
     // Holding Up must still reach and use the very top of the fire.
     const pastTop = remote && key === 'arrowup' && !e.repeat && !e.shiftKey;
     if (hands.key(e, pastTop || (remote && key === 'enter') ? intent : undefined)) {
@@ -583,40 +924,66 @@ async function start(): Promise<void> {
     }
     const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
     const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
-    if (remote && (dx || dy) && (e.target === intent || e.target === thermoClose)) {
-      if (!e.repeat && dy !== -1) canvas.focus();
+    const row = [...(hands.lifting ? turns : [repeat, swap].filter(b => !b.hidden)), intent];
+    if ((dx || dy) && row.length > 1 && row.includes(e.target as HTMLButtonElement)) {
+      if (dx) row[(row.indexOf(e.target as HTMLButtonElement) + dx + row.length) % row.length].focus();
+      else if (!e.repeat && dy > 0) canvas.focus();
       e.preventDefault();
       return;
     }
+    if (remote && (dx || dy) && (e.target === intent || probeButtons.includes(e.target as HTMLButtonElement))) {
+      if (dx && e.target !== intent) {
+        const i = probeButtons.indexOf(e.target as HTMLButtonElement);
+        probeButtons[(i + dx + probeButtons.length) % probeButtons.length].focus();
+      } else if (!e.repeat && dy !== -1) canvas.focus();
+      e.preventDefault();
+      return;
+    }
+    const bar = kindle.hidden || !said.classList.contains('said') || thermo.on ? toolbar : [...toolbar, kindle];
     const navigating = (dx || dy) && (bar.includes(e.target as HTMLElement) || tray.matches(':popover-open'));
     if (thermo.on && !panel.open && !hands.busy && (dx || dy) && !navigating) {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
       if (pastTop && thermo.v === 0 && e.target === canvas) thermoClose.focus();
-      else thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
+      else {
+        thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
+        look.follow(thermo.u, thermo.v);
+      }
       e.preventDefault();
       return;
     }
     const armed = hands.armed; // Leaving remote mode can put Sweep away before X toggles it.
-    if (key === 'tab' || key === 'h' || key === '?' || /^[123wfbx]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
+    const tool = toolKeys.get(key);
+    if (key === 'tab' || key === 'h' || key === '?' || /^[1-4]$/.test(key) || tool || (key === 't' && !panel.open)) setRemote(false);
     if (e.repeat) {
       if (key === 'enter' || (remote && dy && panel.open && e.target !== pages[2])) e.preventDefault();
       return;
     }
     if (key === 'escape' && tray.matches(':popover-open')) return;
-    if (key === 'escape' && (hands.busy || hands.armed)) hands.cancel();
+    if ((key === 'escape' && (hands.busy || hands.armed)) || (hands.lifting && tool === armed)) hands.cancel();
+    else if (key === 'r' && e.shiftKey) returnToFire();
     else if (key === 'r') relight();
-    else if (key === '1' || key === '2' || key === '3') {
-      hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
-    } else if (key === 'w' || key === 'f' || key === 'b' || key === 'x') {
-      const tool = key === 'w' ? 'water' : key === 'f' ? 'fuel' : key === 'b' ? 'torch' : 'sweep';
+    else if (/^[1-4]$/.test(key)) {
+      const piece = (['log', 'split', 'twig', 'cone'] as const)[+key - 1];
+      hands.shortcut(() => choose(piece, true, hands.armed === piece && !hands.repeating));
+    } else if (tool) {
+      // The key that opens the letter must not write in it.
+      if (tool === 'letter') e.preventDefault();
       hands.shortcut(() => {
-        if (armed === tool) hands.cancel();
+        if (tool === 'roast' && isTreat(armed)) swap.click();
+        else if (armed === tool) hands.cancel();
         else choose(tool, true);
       });
     } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
-    else if (key === 't') {
+    else if (key === 'l') lightPile();
+    else if (key === 'z') undo(e.shiftKey);
+    else if (key === 'p') pause();
+    else if (key === 'v') record();
+    else if (key === ',') {
+      setSpeed(speed === 0.25 ? 1 : speed / 2);
+      tell(speed === 1 ? 'Normal speed' : speed === 0.5 ? 'Half speed' : 'Quarter speed');
+    } else if (key === 't') {
       hands.cancel();
       tray.hidePopover();
       thermo.toggle();
@@ -627,9 +994,13 @@ async function start(): Promise<void> {
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
+    else if (key === 's') toggleFull();
+    else if (nearer[key]) look.lean(nearer[key]);
     else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
+      else if (key === 'i') thermo.map();
+      else if (key === 'd') thermo.air();
       else if ((key === 'enter' || key === ' ') && (e.target === document.body || e.target === canvas)) thermo.pin();
       else return;
       e.preventDefault();
@@ -637,6 +1008,7 @@ async function start(): Promise<void> {
       const target = e.target as HTMLElement;
       if ((dx || dy) && target instanceof HTMLButtonElement) setRemote(true);
       if (!panel.open && !tray.matches(':popover-open') && (target === canvas || target === document.body)) {
+        if (key === 'escape') look.lean(0);
         if (!dx && !dy && key !== 'enter') return;
         setRemote(true);
         add.focus();
@@ -652,7 +1024,7 @@ async function start(): Promise<void> {
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy;
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          '.close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
+          '#full, #pop, .close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button:enabled, section[tabindex]'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
@@ -663,9 +1035,17 @@ async function start(): Promise<void> {
           tray.hidePopover();
           hideControls();
           canvas.focus();
-        } else if (dy < 0 && i >= 0 && i < 3) rack.focus();
-        else if ((dx || dy) && (target === rack || i >= 0)) {
-          items[i < 0 ? 0 : Math.max(0, Math.min(items.length - 1, i + dx + 3 * dy))].focus();
+        } else if (target === rack && (dx || dy)) items[0].focus();
+        else if (i >= 0 && dx) items[Math.max(0, Math.min(items.length - 1, i + dx))].focus();
+        else if (i >= 0 && dy) {
+          // The rows differ in length and stand side by side in a low window.
+          const from = target.getBoundingClientRect();
+          const away = (b: HTMLElement): number => {
+            const r = b.getBoundingClientRect(), rows = dy * (r.top - from.top);
+            return rows > 1 ? 1000 * rows + Math.abs(r.left + r.right - from.left - from.right) : Infinity;
+          };
+          const next = items.reduce((a, b) => away(b) < away(a) ? b : a);
+          (away(next) < Infinity ? next : dy < 0 ? rack : target).focus();
         } else return;
       } else {
         const i = bar.indexOf(target);
@@ -691,10 +1071,10 @@ async function start(): Promise<void> {
     if (e.pointerType !== 'mouse') wake(TAP_REST);
     air = (e.detail === 1 || air) && !hands.touchedWood;
   });
-  canvas.addEventListener('dblclick', () => { if (air && !thermo.on) openPanel(); });
+  canvas.addEventListener('dblclick', () => { if (air && !thermo.on && view === window) openPanel(); });
   const aim = (e: PointerEvent, force: boolean): void => {
     if (force || !thermo.pinned) heldArrow = '';
-    thermo.aim(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, force);
+    thermo.aim(...look.at(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight), force);
   };
   canvas.addEventListener('pointerdown', e => {
     if (!thermo.on || e.button !== 0 || hands.busy) return;
@@ -718,7 +1098,7 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', stopStirring);
   window.addEventListener('pointerdown', (e) => {
     // Keep the cancel button under the pointer until the click lands.
-    if (!intent.contains(e.target as Node)) setRemote(false);
+    if (!intent.parentElement!.contains(e.target as Node)) setRemote(false);
     stopStirring();
     if (e.pointerType === 'mouse') wake(MOUSE_REST);
   });
@@ -749,26 +1129,26 @@ async function start(): Promise<void> {
     resizeAt = performance.now() + 100;
   });
   observer.observe(canvas);
-  document.addEventListener('visibilitychange', () => {
+  const resetClock = (): void => {
     last = performance.now();
-    cap.reset();
+    cap?.reset();
     refresh = new Refresh();
     // The GPU's times start afresh, without the frames before the tab was hidden.
     reportAt = last + 1000;
     timing?.forget();
     governor.reset();
     rec?.change({ kind: 'state', ...state() });
-  });
+  };
+  document.addEventListener('visibilitychange', resetClock);
 
   const apply = (nw: number, nh: number, rows: number): void => {
     cpu?.open('rebuild');
     if (nw !== w || nh !== h) {
       w = nw;
       h = nh;
-      canvas.width = w;
-      canvas.height = h;
       renderer.resize(w, h);
     }
+    fitCanvas();
     try {
       fire.resize(w, h, rows);
       thermo.reset();
@@ -789,7 +1169,8 @@ async function start(): Promise<void> {
   // The governor, once a second, as the GPU's times for that second come in.
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
-    const next = governor.judge(level, gpu, budget, fps === 'uncapped' ? refresh.period : undefined);
+    // At 30 fps a draw normally includes two steps. Give it the whole draw period.
+    const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period);
     if (next === level) return;
     rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;
@@ -799,8 +1180,10 @@ async function start(): Promise<void> {
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
-  // The cap that holds the frames to 60 on a faster display.
-  const cap = new Cap(1000 / 60);
+  if (running) awake.want(keepOn.checked);
+  const askAwake = (): void => void awake.ask();
+  document.addEventListener('visibilitychange', askAwake);
+  for (const press of ['pointerup', 'keydown']) window.addEventListener(press, askAwake, true);
   // What the meter shows: frames a second, and this side's milliseconds per frame.
   let meterAt = performance.now() + 250;
   let meterFrames = 0;
@@ -808,19 +1191,55 @@ async function start(): Promise<void> {
   let jsMs = 0;
   let drawnOnce = false;
 
+  let nextFrame = 0;
+  let clip: Clip | undefined;
+  // A hidden tab gets no frames, so the window that shows the fire paces it. Its clock has its own zero.
+  const schedule = (): void => {
+    const ahead = view.performance.timeOrigin - performance.timeOrigin;
+    nextFrame = view.requestAnimationFrame(now => frame(now + ahead));
+  };
+  const show = (where: typeof view): void => {
+    view.cancelAnimationFrame(nextFrame);
+    view = where;
+    view.document.body.prepend(canvas);
+    document.body.classList.toggle('afloat', view !== window);
+    refresh = new Refresh();
+    resizeAt = 0;
+    schedule();
+  };
+  const float = async (): Promise<void> => {
+    if (view !== window) return view.close();
+    if (pop.hidden || lost) return;
+    const small = await window.documentPictureInPicture!.requestWindow({ width: 480, height: 300 }).catch(() => {});
+    if (!small) return;
+    if (lost || paused.open) return small.close();
+    if (document.fullscreenElement) void document.exitFullscreen();
+    hands.cancel();
+    thermo.toggle(showThermo.checked = false);
+    tray.hidePopover();
+    panel.close();
+    small.document.title = document.title;
+    small.document.head.append(document.querySelector('style')!.cloneNode(true));
+    small.addEventListener('resize', () => { resizeAt = performance.now() + 100; });
+    small.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) small.close(); });
+    small.addEventListener('pagehide', () => show(window));
+    show(small);
+    home.focus();
+  };
+
   const frame = (now: number): void => {
     if (lost) return;
     refresh.tick(now);
     if (!override && refresh.fps && fps !== refresh.fps) {
       fps = refresh.fps;
-      cap.reset();
+      cap = rateCap(fps);
       governor.reset();
       fpsChoice.value = fps;
       rec?.change({ kind: 'state', ...state() });
     }
-    if (fps === '60' && running && !cap.take(now, !override)) {
+    if (cap && running && !cap.take(now, !override)) {
       rec?.frame(now, false);
-      requestAnimationFrame(frame);
+      schedule();
       return;
     }
     const i = rec ? rec.frame(now, true) : -1;
@@ -832,21 +1251,25 @@ async function start(): Promise<void> {
     cpu?.close();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
+    // Draw the picture larger once it comes to rest. Until then it stretches.
+    if (glide(dt)) resizeAt = now + 150;
     if (now >= resizeAt) {
       // Quality may have changed while the window was settling.
       const [nw, nh] = size();
       resizeAt = Infinity;
-      if (nw !== w || nh !== h) {
+      if (nw !== w || nh !== h || !fitted()) {
         apply(nw, nh, rowsNow());
         refresh = new Refresh();
         governor.reset();
       }
     }
     cpu?.open('advance');
-    const steps = running ? fire.advance(dt, params, MOST_STEPS) : 0;
+    const { most, regular } = batch[fps];
+    const steps = running ? fire.advance(dt * speed, params, most, regular) : 0;
     cpu?.close();
     cpu?.open('draw');
-    draw(undefined, i, running && !steps && fps === 'uncapped');
+    draw(undefined, i, running && !steps && (speed < 1 || fps === 'uncapped'));
+    clip?.add(now);
     cpu?.close();
     if (recoverySteps > 0) {
       recoverySteps -= steps;
@@ -881,12 +1304,13 @@ async function start(): Promise<void> {
     }
     if (now > reportAt) {
       reportAt = now + 1000;
+      checkFire();
       cpu?.open('govern');
       govern(timing?.report()?.mean);
       cpu?.close();
     }
     cpu?.close();
-    if (running) requestAnimationFrame(frame);
+    if (running) schedule();
     // The loop's last frame has no next one to read its times.
     else timing?.flush();
   };
@@ -897,12 +1321,14 @@ async function start(): Promise<void> {
     const encoder = device.createCommandEncoder();
     if (between) {
       if (hands.busy) hands.between();
-      fire.glide(encoder, refresh.period);
+      // In slow motion even capped displays can draw between physics ticks.
+      fire.glide(encoder, (cap?.period ?? refresh.period) * speed);
     }
     renderer.update(fire.alpha, fire.reach());
+    renderer.show(look, canvas.width, canvas.height);
     cpu?.close();
     cpu?.open('draw/encode');
-    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
+    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped, thermo.flow);
     if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
@@ -912,21 +1338,234 @@ async function start(): Promise<void> {
     cpu?.close();
   };
 
+  // A phone can discard a hidden tab without another event. A lost device reloads the page.
+  const keep = (e: Event): void => {
+    if (!keeps || (e.type === 'visibilitychange' && !document.hidden)) return;
+    hands.rest();
+    try {
+      sessionStorage.setItem(KEPT, JSON.stringify(currentFire()));
+    } catch { /* Without storage a reload lights a fresh fire. */ }
+  };
+  document.addEventListener('visibilitychange', keep);
+  window.addEventListener('pagehide', keep);
+
   // What the CPU did before this is the page's start.
   cpu?.started();
-  requestAnimationFrame(frame);
+  schedule();
+
+  const play = paused.querySelector<HTMLButtonElement>('#resume')!;
+  const next = paused.querySelector<HTMLButtonElement>('#next')!;
+  const photo = paused.querySelector<HTMLAnchorElement>('#photo')!;
+  const pick = paused.querySelector<HTMLButtonElement>('#pick')!;
+  let snapshot = 0;
+  let settle: number;
+  const pause = (): void => {
+    if (!running || lost || hands.busy) return;
+    panel.close();
+    tray.hidePopover();
+    hands.rest();
+    hideControls();
+    fire.stopStirring();
+    canvas.focus();
+    paused.showModal();
+    cancelAnimationFrame(nextFrame);
+    clip?.interrupt();
+    awake.want(false);
+    rec?.change({ kind: 'pause' });
+    void rec?.close();
+    prepare();
+  };
+  const discard = (): void => {
+    snapshot++;
+    clearTimeout(settle);
+    if (photo.hasAttribute('href')) URL.revokeObjectURL(photo.href);
+    photo.removeAttribute('href');
+  };
+  const prepare = (): void => {
+    if (!paused.open || lost) return;
+    // Read the bare canvas in the same turn as a draw. A presented WebGPU texture is discarded.
+    const id = ++snapshot;
+    photo.textContent = 'Preparing…';
+    draw();
+    const held = JSON.stringify({ format: FORMAT, seed, params, fire: fire.save() } satisfies Held & { format: number });
+    // Chrome can leave an idle PNG encoder waiting until the next input
+    // when the page stops asking for frames. Leave the fire itself still.
+    let pending = true;
+    const wait = () => { if (pending && paused.open && id === snapshot) requestAnimationFrame(wait); };
+    wait();
+    canvas.toBlob(async plain => {
+      pending = false;
+      if (id !== snapshot) return;
+      const blob = plain && await tuck(plain, held).catch(() => plain);
+      if (!paused.open || id !== snapshot) return;
+      if (blob) photo.href = URL.createObjectURL(blob);
+      photo.textContent = blob ? 'Save photo' : 'Photo unavailable';
+    });
+  };
+  let framing = 0;
+  /** Moves the picture while the fire stands still and nothing else draws it. */
+  const reframe = (): void => {
+    if (!paused.open || lost || framing) return;
+    discard();
+    photo.textContent = 'Preparing…';
+    const move = (): void => {
+      framing = 0;
+      if (!paused.open || lost) return;
+      if (glide(DT)) {
+        draw();
+        framing = requestAnimationFrame(move);
+        return;
+      }
+      // A window that changed meanwhile waits for the fire to go on.
+      if (fitted()) apply(...size(), rowsNow());
+      prepare();
+    };
+    framing = requestAnimationFrame(move);
+  };
+  let turning = 0;
+  const roam = (e: WheelEvent): void => {
+    if (e.altKey || e.metaKey) return;
+    // The wheel turns wood in the hand. Let it run out after you let go.
+    if (hands.busy || e.timeStamp - turning < 300) {
+      if (!e.ctrlKey) turning = e.timeStamp;
+      return;
+    }
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 0.01;
+    // A pinch on a trackpad arrives as a wheel with Ctrl and in small parts.
+    const by = Math.exp(Math.max(-0.25, Math.min(0.25, -(e.ctrlKey ? e.deltaY * 0.01 : e.shiftKey ? 0 : e.deltaY * unit * 0.2))));
+    const aside = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
+    look.lean(by, e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, e.ctrlKey ? 0 : -aside * unit * 0.1);
+    reframe();
+  };
+  canvas.addEventListener('wheel', roam, { passive: false });
+  paused.addEventListener('wheel', roam, { passive: false });
+  const forward = advance(next, first => {
+    if (!paused.open || lost) return forward.stop();
+    if (first) {
+      discard();
+      photo.textContent = 'Preparing…';
+    }
+    checkTimer();
+    timing?.flush();
+    // Leave room for the fractional step from before the pause.
+    fire.advance(DT, params, 2);
+    draw();
+  }, () => {
+    // A run of quick taps needs only the last picture.
+    if (paused.open) settle = window.setTimeout(prepare, 100);
+  });
+  const resume = (): void => {
+    if (!paused.open) return;
+    paused.close();
+    forward.stop();
+    discard();
+    if (!running || lost) return;
+    resetClock();
+    meterStart = last;
+    meterAt = last + 250;
+    meterFrames = 0;
+    // The timer counts wall time, including the pause. Check it before adding any more wood.
+    checkFire();
+    schedule();
+  };
+  panel.querySelector('#pause')!.addEventListener('click', pause);
+
+  const film = panel.querySelector<HTMLButtonElement>('#film')!;
+  void Clip.possible().then(yes => { film.hidden = !yes; });
+  const record = (): void => {
+    if (film.hidden || clip) return;
+    panel.close();
+    clip = new Clip(canvas, video => {
+      clip = undefined;
+      if (!video) return tell('The clip stopped. Keep the fire in sight while it records.');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(video);
+      link.download = 'hearth.mp4';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      tell('Saved hearth.mp4.');
+    });
+    tell('Recording ten seconds.');
+  };
+  film.addEventListener('click', record);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clip?.interrupt(); });
+  play.addEventListener('click', resume);
+  paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
+
+  const restore = (held: Held | Previous, problem: string): void => {
+    hands.cancel();
+    const knobs = { ...defaults(), ...held.params };
+    let next: Fire;
+    try {
+      next = new Fire(kernels, renderer, passes, held.seed, rowsNow(), knobs, held.fire);
+    } catch {
+      return tell(problem);
+    }
+    tray.hidePopover();
+    rememberFire();
+    const feeding = fire.tending.autoFeed;
+    seed = held.seed;
+    seedNumber = null;
+    Object.assign(params, knobs);
+    mode.value = preferredFeed;
+    if ('seedNumber' in held) {
+      seedNumber = held.seedNumber;
+      if (held.manual) mode.value = 'manual';
+      hours.value = held.hours;
+      stopAt = held.stopAt ?? Infinity;
+    }
+    light(next);
+    if (feeding !== fire.tending.autoFeed) rec?.change({ kind: 'tending', ...fire.tending });
+    showKnobs();
+  };
+  favorite(panel, () => {
+    draw();
+    return { at: Date.now(), seed, params, fire: fire.save(), preview: thumbnail(canvas) };
+  }, saved => {
+    panel.close();
+    restore(saved, 'This saved fire is damaged.');
+  });
+  /** Lights the fire a photo holds, as it lay and burned when the photo was taken. */
+  const openPhoto = async (file: Blob): Promise<void> => {
+    const held: unknown = await untuck(file).then(text => text && JSON.parse(text)).catch(() => undefined);
+    if (lost || !running) return;
+    resume();
+    panel.close();
+    if (!held) return tell('This picture holds no fire.');
+    if ((held as { format?: number }).format !== FORMAT) return tell('This photo is from another version of the fireplace.');
+    const problem = 'The fire in this photo is damaged.';
+    if (!sound(held)) return tell(problem);
+    restore(held, problem);
+  };
+  // Its own Cancel would end the pause from inside that dialog.
+  const picker = document.querySelector<HTMLInputElement>('#picker')!;
+  for (const button of [pick, panel.querySelector('#unpack')!]) button.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => {
+    if (picker.files?.length) void openPhoto(picker.files[0]);
+    // The same photo can be chosen again.
+    picker.value = '';
+  });
+  // A file dropped anywhere else would replace the page.
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => {
+    e.preventDefault();
+    const file = e.dataTransfer?.files[0];
+    if (file) void openPhoto(file);
+  });
 
   const state = (): RecordState => {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = view.devicePixelRatio || 1;
     return {
-      fps, quality, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)], dpr,
-      ...fire.volume.size, visibility: document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
+      fps, speed, quality, brightness, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(view.innerWidth * dpr), Math.round(view.innerHeight * dpr)], dpr,
+      ...fire.volume.size, visibility: view.document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
     };
   };
   const recorded = {
     state,
     fire: (): Recording['fire'] => ({
       seed: seedNumber,
+      opening: fire.opening,
       key: [seed[0], seed[1]] as [number, number],
       params: { ...params, ...fire.tending },
       substeps: 1,
@@ -972,7 +1611,7 @@ async function start(): Promise<void> {
      */
     record(seconds: number): Promise<Recording> {
       if (rec) return Promise.reject(new Error('a record is already running'));
-      if (lost || !running) return Promise.reject(new Error('the loop is not running'));
+      if (lost || !running || paused.open) return Promise.reject(new Error('the loop is not running'));
       return new Promise((resolve) => {
         rec = new Recorder(recorded, seconds, (r) => {
           rec = undefined;
@@ -1082,7 +1721,7 @@ async function start(): Promise<void> {
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       renderer.update(alpha, fire.reach());
       const encoder = device.createCommandEncoder();
-      renderer.frame(encoder, texture.createView(), passes);
+      renderer.frame(encoder, texture.createView(), passes, thermo.mapped, thermo.flow);
       encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
       device.queue.submit([encoder.finish()]);
       await buf.mapAsync(GPUMapMode.READ);
@@ -1131,7 +1770,7 @@ async function start(): Promise<void> {
           intervals.push(now - prev);
           prev = now;
           const c0 = performance.now();
-          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, MOST_STEPS);
+          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, batch.uncapped.most);
           last = now;
           draw();
           cpu.push(performance.now() - c0);
