@@ -1,7 +1,7 @@
 import { EmberBed } from './bed';
 import { BED_DEPTH, BED_TOP, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
 import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP } from './grid';
-import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
+import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm } from './rng';
@@ -420,6 +420,7 @@ export class Fire {
     let moving = this.scene.advance(DT, this.exits) || this.changed;
     // Once the pile rests, a later collapse belongs to the fire.
     if (!moving) this.handMotion = false;
+    this.wood.pace = gasPerMeter(params.burn) / gasPerMeter(STEADY);
     let next = this.wood.proceed(this.scene, moving, this.steps * DT, this.holding, this.exits);
     if (next === this.scene && !moving && !this.holding && this.steps && this.steps % 60 === 0) {
       next = this.wood.tend(this.scene, this.steps * DT, grain => {
@@ -438,7 +439,7 @@ export class Fire {
     this.age += DT;
     const t = this.steps * DT;
     this.spread += Math.min(Math.max(aim - this.spread, -SPREAD_RATE * DT), SPREAD_RATE * DT);
-    this.life.weather(t, kindled(this.age), params.draft, this.weather);
+    this.life.weather(t, kindled(this.age), params.burn, params.draft, this.weather);
     this.writeStep(params);
     cpu?.close();
 
