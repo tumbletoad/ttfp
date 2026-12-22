@@ -47,6 +47,7 @@ export type RecordState = Volume['size'] & {
 
 export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
+  | { kind: 'pause' }
   | ({ kind: 'state' } & RecordState)
   | ({ kind: 'params' } & Params)
   | ({ kind: 'tending' } & Tending)
@@ -56,7 +57,7 @@ export type RecordChange =
  * A change, when it happened, ms after the record's first frame, and the index of the
  * first frame that runs with it: the frame being drawn for a change made before its
  * draw (a resize), else the next one (a level the governor chose after drawing). Errors
- * before the first frame are kept at `t` 0 and `frame` 0.
+ * and pauses before the first frame are kept at `t` 0 and `frame` 0.
  */
 export type RecordEvent = { t: number; frame: number } & RecordChange;
 
@@ -294,9 +295,9 @@ export class Recorder {
 
   change(e: RecordChange): void {
     if (!this.open) return;
-    // Before the first frame only an error matters: the rest is in `start`.
+    // Keep an early stop. Other changes are in `start`.
     if (Number.isNaN(this.t0)) {
-      if (e.kind !== 'error') return;
+      if (e.kind !== 'error' && e.kind !== 'pause') return;
       this.events.push({ t: 0, frame: 0, ...e });
     } else {
       this.events.push({ t: performance.now() - this.t0, frame: this.drawing >= 0 ? this.drawing : this.frames.length, ...e });

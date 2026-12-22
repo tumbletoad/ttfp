@@ -70,7 +70,9 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 
 Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
-While the fire burns in sight, the page asks the browser to keep the display from dimming or locking, as a video does. The lock ends when you hide the tab, minimize the window or let the fire burn out. Turn off **Keep the screen on** to let the display sleep as usual. Safari waits for your first tap or key.
+Press **P** or choose **Pause for a photo** in Settings → Fire. The fire stops moving and burning wood. The timer for adding wood keeps counting. **Save photo** downloads the picture as `hearth.png` at the current rendering resolution, without the controls, meter or thermometer. Choose **Resume**, press **P** again or press Escape to continue from that moment. A pause ends a running `ttfp.record` with a `pause` event.
+
+While the fire burns in sight, the page asks the browser to keep the display from dimming or locking, as a video does. The lock ends when you pause, hide the tab, minimize the window or let the fire burn out. Turn off **Keep the screen on** to let the display sleep as usual. Safari waits for your first tap or key.
 
 Press **S** or tap the corners beside the × in Settings to fill the whole screen. Do it again or press Escape to return. An iPhone does not offer this to web pages, so the button is hidden there.
 
@@ -87,6 +89,7 @@ Press **S** or tap the corners beside the × in Settings to fill the whole scree
 | K | Chop a log in two |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
+| P | Pause for a photo or resume |
 | M | Toggle the meter |
 | S | Fill the screen or return to the window |
 | T | Toggle the thermometer |
