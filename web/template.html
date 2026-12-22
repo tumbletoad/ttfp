@@ -120,7 +120,21 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
 }
 #panel[open] { opacity: 1; }
 @starting-style { #panel[open] { opacity: 0; } }
-#panel::backdrop { background: transparent; }
+#panel::backdrop, #paused::backdrop { background: transparent; }
+body:has(#paused[open]) :is(#meter, #thermo, #tend-said) { visibility: hidden; }
+body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
+#paused {
+  inset: var(--top) var(--right) auto var(--left); margin: auto; padding: 5px; box-sizing: border-box;
+  max-width: calc((100vw - var(--left) - var(--right)) / var(--panel-scale, 1));
+  color: var(--cream); background: #19130eef; border: 1px solid var(--line); border-radius: 12px;
+  transform: scale(var(--panel-scale, 1)); transform-origin: 50% 0;
+}
+#paused[open] { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
+#paused > * { padding-inline: 12px; font-weight: 500; }
+#paused > button { background: #61371e; }
+#photo { display: flex; align-items: center; justify-content: center; min-height: 44px; width: 78px; color: var(--dim); text-decoration: none; border-radius: 6px; }
+#photo[href] { color: var(--gold); }
+#paused :is(button, [href]):hover { background: #78411f; color: #fff3db; }
 #panel form {
   display: flex; flex-direction: column; border-radius: inherit; padding: 1px;
   max-height: calc((100dvh - var(--top) - var(--bottom)) / var(--panel-scale, 1) - 2px);
@@ -204,7 +218,8 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #lay:hover { background: #864823; }
 #lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
-#relight, #embers { box-shadow: inset 0 0 0 1px var(--line); }
+#relight, #embers, #pause { box-shadow: inset 0 0 0 1px var(--line); }
+#pause svg { color: var(--gold); }
 #embers { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
 kbd {
   display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
@@ -346,6 +361,10 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 </section>
 </div>
 <p id="thermo-said" class="said" aria-live="polite"></p>
+<dialog id="paused" aria-label="Fire paused">
+<button id="resume" type="button" aria-keyshortcuts="P Escape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>Resume</button>
+<a id="photo" download="hearth.png" aria-live="polite">Save photo</a>
+</dialog>
 <dialog id="panel" aria-labelledby="heading">
 <form method="dialog">
 <header>
@@ -411,6 +430,7 @@ Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" a
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
+<button id="pause" type="button" aria-keyshortcuts="P"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h3v16H6zM15 4h3v16h-3z"/></svg>Pause for a photo<kbd aria-hidden="true">P</kbd></button>
 </div>
 </section>
 <section id="display" role="tabpanel" aria-labelledby="screen" hidden>
@@ -458,6 +478,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Clear an area</dt><dd>Middle-drag or choose Sweep (<kbd>X</kbd>) and drag</dd>
 <dt>Stir the air</dt><dd>Move the pointer through the flames</dd>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
+<dt>Pause for a photo or resume</dt><dd><kbd>P</kbd></dd>
 </dl>
 <h3>Tools</h3>
 <dl>

@@ -43,6 +43,7 @@ const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const panel = document.querySelector<HTMLDialogElement>('#panel')!;
+const paused = document.querySelector<HTMLDialogElement>('#paused')!;
 // Some web views have no wake lock.
 const awake = new Awake(navigator.wakeLock as WakeLock | undefined);
 
@@ -140,6 +141,7 @@ function fail(why: string, next?: string): void {
   canvas.hidden = true;
   awake.want(false);
   if (panel.open) panel.close();
+  if (paused.open) paused.close();
 }
 
 /** Air and sparks come from the seed so a saved address lights the same fire. */
@@ -463,7 +465,7 @@ async function start(): Promise<void> {
     document.body.classList.remove('controls');
   };
   const wake = (ms: number): void => {
-    if (panel.open) return;
+    if (panel.open || paused.open) return;
     document.body.classList.add('controls');
     clearTimeout(idleTimer);
     // Motion after a press must not cut its longer rest short.
@@ -544,13 +546,15 @@ async function start(): Promise<void> {
     hours.value = '0';
     stopAt = Infinity;
   };
-  // A fire that has burned out lets the display sleep.
-  const hold = (): void => awake.want(running && keepOn.checked && fire.burning);
   const applySupply = (): Tending => {
     const tending = supply();
     fire.tending = tending;
     rec?.change({ kind: 'tending', ...tending });
     return tending;
+  };
+  const checkFire = (): void => {
+    if (fire.tending.autoFeed && Date.now() >= stopAt) applySupply();
+    awake.want(running && keepOn.checked && fire.burning);
   };
   const relight = (opening?: Opening): void => {
     const resumes = Date.now() >= stopAt;
@@ -622,7 +626,7 @@ async function start(): Promise<void> {
       showMeter(showStats.checked);
       save({ meter: showStats.checked });
     } else if (t === keepOn) {
-      hold();
+      checkFire();
       save({ awake: t.checked });
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
@@ -643,6 +647,13 @@ async function start(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toLowerCase();
+    if (paused.open) {
+      if (key === 'p' && !e.repeat) resume();
+      else if (key === 'arrowright' || key === 'arrowdown') photo.focus();
+      else if (key === 'arrowleft' || key === 'arrowup') play.focus();
+      else if (e.repeat && key === 'enter') e.preventDefault();
+      return;
+    }
     // Holding Up must still reach and use the very top of the fire.
     const pastTop = remote && key === 'arrowup' && !e.repeat && !e.shiftKey;
     if (hands.key(e, pastTop || (remote && key === 'enter') ? intent : undefined)) {
@@ -684,6 +695,7 @@ async function start(): Promise<void> {
       });
     } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
+    else if (key === 'p') pause();
     else if (key === 't') {
       hands.cancel();
       tray.hidePopover();
@@ -826,7 +838,7 @@ async function start(): Promise<void> {
     resizeAt = performance.now() + 100;
   });
   observer.observe(canvas);
-  document.addEventListener('visibilitychange', () => {
+  const resetClock = (): void => {
     last = performance.now();
     cap.reset();
     refresh = new Refresh();
@@ -835,7 +847,8 @@ async function start(): Promise<void> {
     timing?.forget();
     governor.reset();
     rec?.change({ kind: 'state', ...state() });
-  });
+  };
+  document.addEventListener('visibilitychange', resetClock);
 
   const apply = (nw: number, nh: number, rows: number): void => {
     cpu?.open('rebuild');
@@ -901,7 +914,7 @@ async function start(): Promise<void> {
     }
     if (fps === '60' && running && !cap.take(now, !override)) {
       rec?.frame(now, false);
-      requestAnimationFrame(frame);
+      nextFrame = requestAnimationFrame(frame);
       return;
     }
     const i = rec ? rec.frame(now, true) : -1;
@@ -962,14 +975,13 @@ async function start(): Promise<void> {
     }
     if (now > reportAt) {
       reportAt = now + 1000;
-      if (fire.tending.autoFeed && Date.now() >= stopAt) applySupply();
-      hold();
+      checkFire();
       cpu?.open('govern');
       govern(timing?.report()?.mean);
       cpu?.close();
     }
     cpu?.close();
-    if (running) requestAnimationFrame(frame);
+    if (running) nextFrame = requestAnimationFrame(frame);
     // The loop's last frame has no next one to read its times.
     else timing?.flush();
   };
@@ -1008,7 +1020,51 @@ async function start(): Promise<void> {
 
   // What the CPU did before this is the page's start.
   cpu?.started();
-  requestAnimationFrame(frame);
+  let nextFrame = requestAnimationFrame(frame);
+
+  const play = paused.querySelector<HTMLButtonElement>('#resume')!;
+  const photo = paused.querySelector<HTMLAnchorElement>('#photo')!;
+  let snapshot = 0;
+  const pause = (): void => {
+    if (!running || lost || hands.busy) return;
+    panel.close();
+    tray.hidePopover();
+    hands.cancel();
+    hideControls();
+    fire.stopStirring();
+    canvas.focus();
+    paused.showModal();
+    cancelAnimationFrame(nextFrame);
+    awake.want(false);
+    rec?.change({ kind: 'pause' });
+    void rec?.close();
+    // Read the bare canvas in the same turn as a draw. A presented WebGPU texture is discarded.
+    const id = ++snapshot;
+    photo.textContent = 'Preparing…';
+    draw();
+    canvas.toBlob(blob => {
+      if (!paused.open || id !== snapshot) return;
+      if (blob) photo.href = URL.createObjectURL(blob);
+      photo.textContent = blob ? 'Save photo' : 'Photo unavailable';
+    });
+  };
+  const resume = (): void => {
+    if (!paused.open) return;
+    if (photo.hasAttribute('href')) URL.revokeObjectURL(photo.href);
+    photo.removeAttribute('href');
+    paused.close();
+    if (!running || lost) return;
+    resetClock();
+    meterStart = last;
+    meterAt = last + 250;
+    meterFrames = 0;
+    // The timer counts wall time, including the pause. Check it before adding any more wood.
+    checkFire();
+    nextFrame = requestAnimationFrame(frame);
+  };
+  panel.querySelector('#pause')!.addEventListener('click', pause);
+  play.addEventListener('click', resume);
+  paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
 
   const state = (): RecordState => {
     const dpr = window.devicePixelRatio || 1;
@@ -1067,7 +1123,7 @@ async function start(): Promise<void> {
      */
     record(seconds: number): Promise<Recording> {
       if (rec) return Promise.reject(new Error('a record is already running'));
-      if (lost || !running) return Promise.reject(new Error('the loop is not running'));
+      if (lost || !running || paused.open) return Promise.reject(new Error('the loop is not running'));
       return new Promise((resolve) => {
         rec = new Recorder(recorded, seconds, (r) => {
           rec = undefined;
