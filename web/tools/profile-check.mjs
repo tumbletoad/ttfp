@@ -15,50 +15,15 @@
 //     [--profile split] [--extra "&grid=256"] [--args "--use-webgpu-adapter=swiftshader"]
 //     [--out check.json] [--chrome PATH]
 
-import { chromium } from 'playwright-core';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { chrome } from './chrome.mjs';
+import { writeFileSync } from 'node:fs';
+import { opt, withChrome } from './chrome.mjs';
 
-const argv = process.argv.slice(2);
-const opt = (name, fallback) => {
-  const i = argv.indexOf(`--${name}`);
-  return i >= 0 ? argv[i + 1] : fallback;
-};
 const runs = Number(opt('runs', '5'));
 const seconds = Number(opt('seconds', '20'));
 const warmup = Number(opt('warmup', '10'));
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const profile = opt('profile', '');
 const fire = `seed=1&spread=0.9&draft=0.5&chimney=0.5&sparks=0.5&quality=high&fps=60${opt('extra', '')}`;
-const { executablePath, args } = chrome(opt('chrome'));
-
-const page = readFileSync(new URL('../dist/index.html', import.meta.url));
-// Cross-origin isolated, so the page's clock steps 5 µs, not 100.
-const server = createServer((_, res) => {
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' });
-  res.end(page);
-}).listen(0, '127.0.0.1');
-await new Promise((r) => server.on('listening', r));
-const base = `http://127.0.0.1:${server.address().port}/?${fire}`;
-
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: [...args, '--enable-unsafe-webgpu', '--enable-webgpu-developer-features', ...opt('args', '').split(' ').filter(Boolean)],
-});
-
-async function record(query) {
-  const tab = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
-  try {
-    await tab.goto(base + query);
-    await tab.waitForFunction(() => window.ttfp?.ready || !document.getElementById('message').hidden, null, { timeout: 120000 });
-    await tab.waitForTimeout(warmup * 1000);
-    return await tab.evaluate((s) => window.ttfp.record(s), seconds);
-  } finally {
-    await tab.close();
-  }
-}
 
 /**
  * For each number of steps a drawn frame had: the frames drawn, the fully timed ones, each
@@ -96,7 +61,22 @@ const r4 = (x) => Math.round(x * 1e4) / 1e4;
 const plain = [];
 const profiled = [];
 let method;
-try {
+// Cross-origin isolation gives the profiler a 5 µs clock.
+const headers = { 'cross-origin-opener-policy': 'same-origin', 'cross-origin-embedder-policy': 'require-corp' };
+const flags = ['--enable-webgpu-developer-features', ...opt('args', '').split(' ').filter(Boolean)];
+await withChrome({ flags, headers }, async (browser, origin) => {
+  const base = `${origin}/?${fire}`;
+  async function record(query) {
+    const tab = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
+    try {
+      await tab.goto(base + query);
+      await tab.waitForFunction(() => window.ttfp?.ready || !document.getElementById('message').hidden, null, { timeout: 120000 });
+      await tab.waitForTimeout(warmup * 1000);
+      return await tab.evaluate((s) => window.ttfp.record(s), seconds);
+    } finally {
+      await tab.close();
+    }
+  }
   for (let i = 0; i < runs; i++) {
     plain.push(await record('&timing'));
     const p = await record(profile ? `&profile=${profile}` : '&profile');
@@ -104,10 +84,7 @@ try {
     profiled.push(p);
     console.error(`round ${i + 1} of ${runs}`);
   }
-} finally {
-  await browser.close();
-  server.close();
-}
+});
 
 // Fewer timed frames than this in a run, and a number of steps does not count for it.
 const FEWEST = 20;

@@ -16,25 +16,12 @@
 //
 //   node tools/repetition.mjs --seed 1 --size 1280x720 [--seconds 60] [--extra "&grid=256"]
 
-import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { chrome } from './chrome.mjs';
+import { opt, withChrome } from './chrome.mjs';
 
-const argv = process.argv.slice(2);
-const opt = (name, fallback) => {
-  const i = argv.indexOf(`--${name}`);
-  return i >= 0 ? argv[i + 1] : fallback;
-};
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const seconds = Number(opt('seconds', '60'));
 const query = `seed=${opt('seed', '1')}&still=1${opt('extra', '')}`;
-const { executablePath, args } = chrome(opt('chrome'));
-
-const page = readFileSync(opt('page', new URL('../dist/index.html', import.meta.url)));
-const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end(page)).listen(0, '127.0.0.1');
-await new Promise((r) => server.on('listening', r));
-const browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu'] });
 
 const rows = async (tab, j0, j1) => {
   const { b64, ...grid } = await tab.evaluate(async ([a, b]) => {
@@ -65,9 +52,10 @@ function acf(x, maxLag) {
   return out;
 }
 
-try {
+const page = readFileSync(opt('page', new URL('../dist/index.html', import.meta.url)));
+await withChrome({ page, headers: { 'content-type': 'text/html' } }, async (browser, origin) => {
   const tab = await (await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 })).newPage();
-  await tab.goto(`http://127.0.0.1:${server.address().port}/?${query}`);
+  await tab.goto(`${origin}/?${query}`);
   await tab.waitForFunction(() => window.ttfp?.ready);
   await tab.evaluate(() => window.ttfp.run(12));
   // Older --page builds used a fixed surface 10 cm up.
@@ -206,7 +194,4 @@ try {
       seconds,
     }),
   );
-} finally {
-  await browser.close();
-  server.close();
-}
+});

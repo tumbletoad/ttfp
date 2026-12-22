@@ -1,6 +1,9 @@
 // The Chrome the tools launch, and the flags this system needs for WebGPU on its real GPU.
 
-import { existsSync } from 'node:fs';
+import { once } from 'node:events';
+import { existsSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { chromium } from 'playwright-core';
 
 const PLACES = {
   win32: ['C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'],
@@ -21,4 +24,28 @@ const FLAGS = {
 export function chrome(chosen) {
   const executablePath = [chosen, process.env.CHROME, ...(PLACES[process.platform] ?? [])].find((p) => p && existsSync(p));
   return { executablePath, args: FLAGS[process.platform] ?? [] };
+}
+
+export function opt(name, fallback) {
+  const i = process.argv.indexOf(`--${name}`, 2);
+  return i >= 0 ? process.argv[i + 1] : fallback;
+}
+
+/** Give each tool its own loopback origin for WebGPU, including tools that open several pages. */
+export async function withChrome(options, run) {
+  const { page = readFileSync(new URL('../dist/index.html', import.meta.url)), flags = [], headers } = options;
+  const { executablePath, args } = chrome(opt('chrome'));
+  const server = createServer((_, res) => {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...headers });
+    res.end(page);
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  let browser;
+  try {
+    browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu', ...flags] });
+    return await run(browser, `http://127.0.0.1:${server.address().port}`);
+  } finally {
+    server.close();
+    await browser?.close();
+  }
 }

@@ -3,10 +3,8 @@
 //
 //   node tools/check-wgsl.mjs
 
-import { chromium } from 'playwright-core';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { chrome } from './chrome.mjs';
+import { withChrome } from './chrome.mjs';
 import { cameraWgsl } from '../src/camera.ts';
 
 const modules = {
@@ -34,14 +32,9 @@ const sources = Object.fromEntries(
   }),
 );
 
-const server = createServer((_, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<p>check</p>')).listen(0, '127.0.0.1');
-await new Promise((r) => server.on('listening', r));
-const asked = process.argv.indexOf('--chrome');
-const { executablePath, args } = chrome(asked > 0 ? process.argv[asked + 1] : undefined);
-const browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu'] });
-try {
+await withChrome({ page: '<p>check</p>', headers: { 'content-type': 'text/html' } }, async (browser, origin) => {
   const page = await browser.newPage();
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.goto(`${origin}/`);
   const result = await page.evaluate(async (src) => {
     const adapter = await navigator.gpu.requestAdapter();
     const device = await adapter.requestDevice();
@@ -63,7 +56,4 @@ try {
   // The adapter shows whether the driver compiled them, or a CPU fallback such as SwiftShader.
   console.log(`${bad ? `${bad} errors` : 'all modules compile'} on ${result.adapter}`);
   process.exitCode = bad ? 1 : 0;
-} finally {
-  await browser.close();
-  server.close();
-}
+});
