@@ -120,6 +120,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | L | Light the pile after **Build before lighting** |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
+| Shift + R | Switch back to the previous fire |
 | P | Pause for a photo or resume |
 | . | While paused, advance one frame or hold for slow motion |
 | , | Cycle through half, quarter and normal speed while burning |
@@ -132,6 +133,12 @@ Press **O** or tap the small window beside it to float the fire above your other
 The keys also act while Settings is open. With the thermometer open and the fire in focus, Enter or Space pins the crosshair.
 
 To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
+
+### Bring back the previous fire
+
+If you light a fresh fire by mistake, press **Shift + R** or choose **Settings → Fire → Previous fire**. This also works after starting with embers, a cabin or an unlit pile, or opening a saved fire or photo. Switch again to return to the fire you just left.
+
+The wood, coals and fire settings come back as you left them. The flames build up again. Each fire keeps its own time to stop adding wood. The timer keeps counting while the pile waits. Your tending preferences still apply. Switching clears Undo and Redo. Only the last fire you left is kept, until you reload or close the tab.
 
 ### Save a fire for another evening
 

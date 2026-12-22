@@ -677,7 +677,28 @@ async function start(): Promise<void> {
     checkTimer();
     awake.want(running && keepOn.checked && fire.burning);
   };
+  const currentFire = (): Kept => ({
+    version: __VERSION__, seed, params, fire: fire.save(), hours: hours.value, stopAt,
+    manual: mode.value === 'manual' && preferredFeed === 'auto',
+  });
+  const back = panel.querySelector<HTMLButtonElement>('#previous')!;
+  type Previous = Kept & { seedNumber: number | null };
+  let previous: Previous | undefined;
+  const rememberFire = (): void => {
+    hush();
+    // Keep one pile in this page. The next fire uses the same mutable controls.
+    previous = structuredClone({ ...currentFire(), seedNumber });
+    back.hidden = false;
+  };
+  const returnToFire = (): void => {
+    if (!previous) return tell('No previous fire yet.');
+    panel.close();
+    restore(previous, 'The previous fire could not be opened.');
+  };
+  back.addEventListener('click', returnToFire);
   const relight = (opening?: Opening): void => {
+    hands.cancel();
+    rememberFire();
     const resumes = Date.now() >= stopAt;
     feedOn();
     if (!opening) mode.value = preferredFeed;
@@ -878,6 +899,7 @@ async function start(): Promise<void> {
     }
     if (key === 'escape' && tray.matches(':popover-open')) return;
     if ((key === 'escape' && (hands.busy || hands.armed)) || (hands.lifting && tool === armed)) hands.cancel();
+    else if (key === 'r' && e.shiftKey) returnToFire();
     else if (key === 'r') relight();
     else if (/^[1-4]$/.test(key)) {
       hands.shortcut(() => choose((['log', 'split', 'twig', 'cone'] as const)[+key - 1], true));
@@ -1251,8 +1273,7 @@ async function start(): Promise<void> {
     if (!keeps || (e.type === 'visibilitychange' && !document.hidden)) return;
     hands.rest();
     try {
-      const manual = mode.value === 'manual' && preferredFeed === 'auto';
-      sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save(), manual, hours: hours.value, stopAt } satisfies Kept));
+      sessionStorage.setItem(KEPT, JSON.stringify(currentFire()));
     } catch { /* Without storage a reload lights a fresh fire. */ }
   };
   document.addEventListener('visibilitychange', keep);
@@ -1364,7 +1385,7 @@ async function start(): Promise<void> {
   play.addEventListener('click', resume);
   paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
 
-  const restore = (held: Held, problem: string): void => {
+  const restore = (held: Held | Previous, problem: string): void => {
     hands.cancel();
     const knobs = { ...defaults(), ...held.params };
     let next: Fire;
@@ -1373,13 +1394,21 @@ async function start(): Promise<void> {
     } catch {
       return tell(problem);
     }
-    hush();
     tray.hidePopover();
+    rememberFire();
+    const feeding = fire.tending.autoFeed;
     seed = held.seed;
     seedNumber = null;
     Object.assign(params, knobs);
     mode.value = preferredFeed;
+    if ('seedNumber' in held) {
+      seedNumber = held.seedNumber;
+      if (held.manual) mode.value = 'manual';
+      hours.value = held.hours;
+      stopAt = held.stopAt ?? Infinity;
+    }
     light(next);
+    if (feeding !== fire.tending.autoFeed) rec?.change({ kind: 'tending', ...fire.tending });
     showKnobs();
   };
   favorite(panel, () => {
