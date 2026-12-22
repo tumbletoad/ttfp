@@ -524,6 +524,18 @@ async function start(): Promise<void> {
     hands.addWood();
   };
   gear.addEventListener('click', () => openPanel());
+  const full = panel.querySelector<HTMLButtonElement>('#full')!;
+  // An iPhone gives full screen to videos only.
+  full.hidden = !document.fullscreenEnabled;
+  const toggleFull = (): void => {
+    if (full.hidden) return;
+    // The page fills the screen, so take the dialog off it first.
+    panel.close();
+    const change = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    change.catch(() => {});
+  };
+  full.addEventListener('click', toggleFull);
+  document.addEventListener('fullscreenchange', () => full.setAttribute('aria-pressed', String(!!document.fullscreenElement)));
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
@@ -638,6 +650,7 @@ async function start(): Promise<void> {
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
+    else if (key === 's') toggleFull();
     else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
@@ -663,7 +676,7 @@ async function start(): Promise<void> {
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy;
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          '.close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
+          '#full, .close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;

@@ -66,6 +66,8 @@ Open **Settings** with H, the sliders button or a double-click in open air. In *
 
 While the fire is in sight it keeps the display from dimming or locking, as a video does. The lock ends when you hide the tab or minimize the window. Turn off **Keep the screen on** to let the display sleep as usual. Safari waits for your first tap or key.
 
+Press **S** or tap the corners beside the × in Settings to fill the whole screen. Do it again or press Escape to return. An iPhone does not offer this to web pages, so the button is hidden there.
+
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
 | Key | Action |
@@ -79,6 +81,7 @@ While the fire is in sight it keeps the display from dimming or locking, as a vi
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | M | Toggle the meter |
+| S | Fill the screen or return to the window |
 | T | Toggle the thermometer |
 | Tab | Reach **Tend the fire**, **Add** and **Settings** |
 
