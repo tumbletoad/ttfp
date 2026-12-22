@@ -87,6 +87,7 @@ export class Timber {
       fit: { layout: 'auto', compute: { module, entryPoint: 'fit', constants: { angles, cap, body } } },
       project: {
         layout: 'auto',
+        primitive: { topology: 'triangle-strip', stripIndexFormat: 'uint16' },
         vertex: {
           module, entryPoint: 'project', constants: { tile_w, tile_h },
           buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
@@ -100,11 +101,18 @@ export class Timber {
   }
 
   private static indices(d: GPUDevice): GPUBuffer {
-    const buffer = d.createBuffer({ size: (count - angles) * 12, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
+    // One strip along the grain per pair of neighbours, with a restart between strips.
+    const size = (2 * count + angles) * Uint16Array.BYTES_PER_ELEMENT;
+    const buffer = d.createBuffer({ size, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
     const indices = new Uint16Array(buffer.getMappedRange());
-    for (let i = 0; i < count - angles; i++) {
-      const j = (i + 1) % angles === 0 ? i + 1 - angles : i + 1;
-      indices.set([i, j, i + angles, j, j + angles, i + angles], i * 6);
+    let k = 0;
+    for (let i = 0; i < angles; i++) {
+      const j = (i + 1) % angles;
+      for (let ring = 0; ring < count; ring += angles) {
+        indices[k++] = ring + i;
+        indices[k++] = ring + j;
+      }
+      indices[k++] = 0xffff;
     }
     buffer.unmap();
     return buffer;
