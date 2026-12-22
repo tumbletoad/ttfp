@@ -61,7 +61,7 @@ fn trace(uv: vec3f, dt: f32) -> vec3f {
   return uv - t * vm;
 }
 
-@compute @workgroup_size(8, 8, 2)
+@compute @workgroup_size(4, 4, 4)
 fn predict(@builtin(global_invocation_id) id: vec3u) {
   let uv = center(id, textureDimensions(gas));
   let prev = trace(uv, DT);
@@ -70,7 +70,7 @@ fn predict(@builtin(global_invocation_id) id: vec3u) {
   textureStore(out_a, id, air * s);
 }
 
-@compute @workgroup_size(8, 8, 2)
+@compute @workgroup_size(4, 4, 4)
 fn burn(@builtin(global_invocation_id) id: vec3u) {
   let d = textureDimensions(gas);
   let uv = center(id, d);
@@ -169,7 +169,7 @@ fn psi(i: u32, j: u32) -> f32 {
 
 // The wider flow grid carries momentum, buoyancy and expansion. Its z
 // spacing is shared with the gas, and enters the pressure stencil separately.
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(4, 4, 4)
 fn transport(@builtin(global_invocation_id) id: vec3u) {
   let d = textureDimensions(vel);
   let uv = center(id, d);
@@ -252,7 +252,7 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
   p_out[k] = mix(p_in[k], p, 0.87);
 }
 
-@compute @workgroup_size(8, 8)
+@compute @workgroup_size(4, 4, 4)
 fn project(@builtin(global_invocation_id) id: vec3u) {
   let d = textureDimensions(vel);
   let h = span() / vec3f(d);

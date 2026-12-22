@@ -114,17 +114,20 @@ export class Volume {
     const gusts = k.bind(pipes.gusts, { 0: g, 1: f, 2: s }, width / 64);
     const feed = k.bind(pipes.feed, { 0: g, 2: s, 5: this.geometry, 10: source, 11: wood }, nx / 16, ny / 8, nz);
     const flow = (pipe: GPUComputePipeline, fields: Record<number, Resource>) => k.bind(pipe, fields, nx / 16, ny / 16, nz);
+    // A pass that samples a volume takes less GPU time in cubes of cells than in flat groups.
+    const cubes = (pipe: GPUComputePipeline, fields: Record<number, Resource>, t: GPUTexture) =>
+      k.bind(pipe, { ...fields, 7: t }, t.width / 4, t.height / 4, t.depthOrArrayLayers / 4);
     const divergence = flow(pipes.divergence, { 0: g, 3: advected, 7: curl, 14: rhs });
     const relax = (a: GPUBuffer, b: GPUBuffer) => flow(pipes.relax, { 0: g, 2: s, 12: a, 13: b, 14: rhs });
     const ping = relax(p, q), pong = relax(q, p);
-    const project = flow(pipes.project, { 0: g, 3: advected, 5: this.geometry, 7: this.velocity, 9: linear, 12: p });
+    const project = cubes(pipes.project, { 0: g, 3: advected, 5: this.geometry, 9: linear, 12: p }, this.velocity);
 
     this.advance = this.gas.map((a, i) => {
       const b = this.gas[1 - i];
       const input = { 0: g, 2: s, 3: this.velocity, 4: a, 9: linear };
-      const predict = k.bind(pipes.predict, { ...input, 7: predicted }, nx / 8, ny / 8, nz / 2);
-      const burn = k.bind(pipes.burn, { ...input, 1: f, 5: this.geometry, 6: predicted, 7: b, 10: source, 15: wood }, nx / 8, ny / 8, nz / 2);
-      const transport = flow(pipes.transport, { ...input, 1: f, 4: b, 5: this.geometry, 6: curl, 7: advected });
+      const predict = cubes(pipes.predict, input, predicted);
+      const burn = cubes(pipes.burn, { ...input, 1: f, 5: this.geometry, 6: predicted, 10: source, 15: wood }, b);
+      const transport = cubes(pipes.transport, { ...input, 1: f, 4: b, 5: this.geometry, 6: curl }, advected);
       return (encoder, passes) => {
         let pass = passes.compute(encoder, 'sources');
         pass = passes.stage(pass, 'sources/eddies');
