@@ -435,6 +435,18 @@ export class Fire {
     }
     this.breathe(s);
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
+    // Let boiling wood borrow one mist slot when the spray is idle.
+    const { drying, evaporated } = this.wood;
+    if (drying && !tip) {
+      const { x, y, z, radius } = drying;
+      const at = y - SLANT * z;
+      const face = this.scene.pick(x, at);
+      if (face && this.wood.material(face.log.grain).parts.includes(drying)) {
+        s[STEP.aim] = x;
+        s[STEP.aim + 1] = at + 0.5 * radius;
+        s[STEP.steam] = 0.75 * evaporated / (evaporated + 0.4);
+      }
+    }
     if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));

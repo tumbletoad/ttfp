@@ -183,6 +183,41 @@ test('a fast swipe reaches the gas solver once and leaves no trail to the next m
   assert.deepEqual(gust(), [0, 0]);
 });
 
+test('a fresh log steams where moisture leaves it, without spraying or taking aim from a tool', () => {
+  const fire = hearth(17, 960, 600), params = defaults();
+  fire.tending = { ...fire.tending, autoFeed: false };
+  for (const l of fire.scene.logs) fire.tend(fire.scene.remove(l.grain, 'hand'));
+  const log = fire.scene.fresh('hand', 'log')!;
+  fire.tend(fire.scene.place(grip(log, 0.5, [0, 0.28, 0]))!);
+  fire.advance(DT, params, 1);
+  const parts = fire['wood'].material(log.grain).parts;
+  const { step, stepUint } = fire.volume.grid;
+  let wisps = 0, dry = 0, sprayed = false;
+  for (let i = 0; i < 360; i++) {
+    const before = parts.map(s => s.moisture);
+    const aiming = wisps >= 3 && !sprayed;
+    if (aiming) fire.spray('fuel', 0.28, 0.6);
+    fire.advance(DT, params, 1);
+    const lost = parts.filter((s, j) => s.moisture < before[j]);
+    if (aiming) {
+      sprayed = true;
+      assert.ok(lost.length && stepUint[STEP.tool]);
+      assert.equal(step[STEP.steam], 0);
+      assert.equal(step[STEP.aim], Math.fround(0.28));
+      continue;
+    }
+    assert.equal(stepUint[STEP.tool], 0);
+    assert.equal(step[STEP.steam] > 0, lost.length > 0);
+    if (!lost.length) {
+      if (before.every(n => !n)) dry++;
+      continue;
+    }
+    assert.ok(lost.some(s => Math.abs(step[STEP.aim] - s.x) < 1e-6));
+    wisps++;
+  }
+  assert.ok(sprayed && dry > 0);
+});
+
 test('a chop between adding wood and the next tick divides the new piece only once', () => {
   const fire = hearth();
   const before = fire.scene.logs.map(l => l.grain);
