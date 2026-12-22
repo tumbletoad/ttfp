@@ -12,7 +12,7 @@ import { Kernels } from './volume';
 import { controls, drawn, KNOBS } from './controls';
 import { type Params, defaults } from './life';
 import { Meter } from './meter';
-import { Cap, Refresh } from './pace';
+import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
 import { FORMAT, type Held, sound, tuck, untuck } from './photo';
 import { cpu } from './profile';
@@ -25,8 +25,6 @@ import { Thermometer } from './thermo';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
-/** Steps the solver may catch up on in one frame. A slower GPU shows the fire slower. */
-const MOST_STEPS = 3;
 /** Render scales and grid rows the governor steps through, best first. */
 const LEVELS: { scale: number; rows: number }[] = [
   { scale: 1, rows: 384 },
@@ -49,8 +47,6 @@ const paused = document.querySelector<HTMLDialogElement>('#paused')!;
 // Some web views have no wake lock.
 const awake = new Awake(navigator.wakeLock as WakeLock | undefined);
 
-const FPS = ['60', 'uncapped'] as const;
-type Fps = (typeof FPS)[number];
 const QUALITIES = ['auto', 'high', 'medium', 'low'] as const;
 type Quality = (typeof QUALITIES)[number];
 const METER = ['on', 'off'] as const;
@@ -213,6 +209,7 @@ async function start(): Promise<void> {
   let refresh = new Refresh();
   let override = chosen('fps', FPS) ?? stored.fps;
   let fps: Fps = override ?? 'uncapped';
+  let cap = rateCap(fps);
   let quality: Quality = chosen('quality', QUALITIES) ?? stored.quality ?? 'auto';
   let brightness = chosen('brightness', BRIGHTNESS) ?? stored.brightness ?? 'normal';
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
@@ -674,7 +671,7 @@ async function start(): Promise<void> {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
       save({ fps: override });
-      cap.reset();
+      cap = rateCap(fps);
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
     } else if (t.name === 'quality') {
@@ -923,7 +920,7 @@ async function start(): Promise<void> {
   observer.observe(canvas);
   const resetClock = (): void => {
     last = performance.now();
-    cap.reset();
+    cap?.reset();
     refresh = new Refresh();
     // The GPU's times start afresh, without the frames before the tab was hidden.
     reportAt = last + 1000;
@@ -962,7 +959,8 @@ async function start(): Promise<void> {
   // The governor, once a second, as the GPU's times for that second come in.
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
-    const next = governor.judge(level, gpu, budget, fps === 'uncapped' ? refresh.period : undefined);
+    // At 30 fps a draw normally includes two steps. Give it the whole draw period.
+    const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period);
     if (next === level) return;
     rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;
@@ -976,8 +974,6 @@ async function start(): Promise<void> {
   const askAwake = (): void => void awake.ask();
   document.addEventListener('visibilitychange', askAwake);
   for (const press of ['pointerup', 'keydown']) window.addEventListener(press, askAwake, true);
-  // The cap that holds the frames to 60 on a faster display.
-  const cap = new Cap(1000 / 60);
   // What the meter shows: frames a second, and this side's milliseconds per frame.
   let meterAt = performance.now() + 250;
   let meterFrames = 0;
@@ -1025,12 +1021,12 @@ async function start(): Promise<void> {
     refresh.tick(now);
     if (!override && refresh.fps && fps !== refresh.fps) {
       fps = refresh.fps;
-      cap.reset();
+      cap = rateCap(fps);
       governor.reset();
       fpsChoice.value = fps;
       rec?.change({ kind: 'state', ...state() });
     }
-    if (fps === '60' && running && !cap.take(now, !override)) {
+    if (cap && running && !cap.take(now, !override)) {
       rec?.frame(now, false);
       schedule();
       return;
@@ -1055,7 +1051,8 @@ async function start(): Promise<void> {
       }
     }
     cpu?.open('advance');
-    const steps = running ? fire.advance(dt, params, MOST_STEPS) : 0;
+    const { most, regular } = batch[fps];
+    const steps = running ? fire.advance(dt, params, most, regular) : 0;
     cpu?.close();
     cpu?.open('draw');
     draw(undefined, i, running && !steps && fps === 'uncapped');
@@ -1455,7 +1452,7 @@ async function start(): Promise<void> {
           intervals.push(now - prev);
           prev = now;
           const c0 = performance.now();
-          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, MOST_STEPS);
+          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, batch.uncapped.most);
           last = now;
           draw();
           cpu.push(performance.now() - c0);

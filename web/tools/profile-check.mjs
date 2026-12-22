@@ -1,7 +1,7 @@
 // Checks the profiler against the page without it. Runs the built page in headless
 // Chrome, alternating a plain run, whose passes are timed whole, with a run under
 // `profile`, the same fire and the same size each time, and records each with
-// `ttfp.record`. A frame's GPU work depends on its solver steps (0 to 3), so it compares
+// `ttfp.record`. A frame's GPU work depends on its solver steps, so it compares
 // like with like: for each number of steps, each plain pass's time per frame with the
 // sum of its stages' under `profile`, over the frames whose every stage was timed, both
 // as spans and as own times; and the frame's union of spans, its GPU time, on both

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Cap, Clock, Refresh } from '../src/pace';
+import { batch, Cap, Clock, rateCap, Refresh } from '../src/pace';
 
 test('the default draws at even intervals, including on displays that cannot divide down to 60', () => {
   const frames = 1200;
@@ -87,6 +87,26 @@ test('a capped display draws 60 frames a second at every rate from 60 Hz up', ()
   for (const hz of [60, 75, 120, 144, 165]) {
     const n = drawn(hz, 10);
     assert.ok(Math.abs(n - 600) <= 2, `${hz} Hz drew ${n} frames in 10 s`);
+  }
+});
+
+test('30 fps draws half as often while the fire still takes sixty steps per second', () => {
+  assert.equal(rateCap('uncapped'), undefined);
+  const { most, regular } = batch['30'];
+  for (const hz of [30, 48, 50, 59.94, 60, 75, 90, 120, 144, 165, 240]) {
+    const cap = rateCap('30')!, clock = new Clock();
+    let last = 0, frames = 0, steps = 0;
+    for (let k = 0; k < hz * 10; k++) {
+      const now = Math.round(k * 10000 / hz) / 10;
+      if (!cap.take(now)) continue;
+      frames++;
+      const taken = clock.take((now - last) / 1000, most, regular);
+      if (k && hz % 30 === 0) assert.equal(taken, 2, `${hz} Hz jumped at ${now} ms`);
+      steps += taken;
+      last = now;
+    }
+    assert.ok(Math.abs(frames - 300) <= 1, `${hz} Hz drew ${frames} frames`);
+    assert.ok(Math.abs(steps - last * 60 / 1000) <= 1, `${hz} Hz took ${steps} steps`);
   }
 });
 
