@@ -185,6 +185,28 @@ test('a chop divides fresh wood at the guide, preserving fuel and the two differ
   assert.ok(next.logs[1].a[0] > next.logs[0].b[0], 'the two cut faces move apart');
 });
 
+test('burning wood flares up where it breaks, pays for it and calms down', () => {
+  const burn = (breaks: boolean, kelvin?: number) => {
+    const { wood, pile, log } = freshWood();
+    let scene = pile, t = 10;
+    const run = (seconds: number) => {
+      let gas = 0;
+      for (let i = 0; i < seconds / DT; i++, t += DT) gas += DT * wood.step(t, 0.6, reference, 0);
+      return gas;
+    };
+    const left = () => scene.logs.flatMap(l => wood.material(l.grain).parts).reduce((sum, s) => sum + s.left, 0);
+    if (!kelvin) run(120);
+    if (breaks) wood.layout(scene = wood.chop(scene, { log, u: 0.5, point: log.a }, t) as Scene);
+    const before = left(), first = run(2), next = run(18), later = run(5);
+    assert.ok(Math.abs(before - left() - first - next - later) < 1e-9);
+    return { first, later };
+  };
+  const whole = burn(false), broken = burn(true);
+  assert.ok(broken.first > 3 * whole.first, `${broken.first} against ${whole.first}`);
+  assert.ok(Math.abs(broken.later / whole.later - 1) < 0.3, `${broken.later} against ${whole.later}`);
+  assert.equal(burn(true, 300).first, 0, 'cold wood has no gas to let out');
+});
+
 test('a cut conserves residual moisture and keeps a burning end dry', () => {
   const { wood, pile, log, parts } = freshWood();
   wood.bedHeat = x => x < -0.01 ? 1 : 0;
@@ -547,17 +569,19 @@ test('after a crop the tender replaces the last burning log close enough to catc
   scene = scene.fit(320, 1200);
   wood.layout(scene);
   const reach = scene.reach(scene.spread);
+  let caught = false;
   // Spend stock faster, keeping the real cooling and settling steps.
   for (let t = 0; t < 60; t++) {
+    const replaced = scene.logs.every(log => (log.source ?? log.grain) !== last);
     for (let i = 0; i < 60; i++) {
       if (scene.advance(DT)) wood.layout(scene);
-      wood.step(t + i * DT, reach, 4, 0);
+      const gas = wood.step(t + i * DT, reach, 4, 0);
+      caught ||= replaced && gas > 0;
     }
     scene = tended(wood, scene, t + 1);
     wood.layout(scene);
   }
-  assert.ok(scene.logs.every(log => log.grain !== last));
-  assert.ok(wood.step(60, reach, 0.08, 0) > 0);
+  assert.ok(caught);
 });
 
 test('a cold stack catches from below and stays hottest near the bed', () => {

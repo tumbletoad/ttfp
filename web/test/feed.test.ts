@@ -515,7 +515,7 @@ test('after a late sweep the replacement catches while the last wood still burns
 });
 
 test('after narrowing the hearth, wood outside the picture does not delay a late replacement', () => {
-  const f = fire(5, 1920, 1080, { target: 'small', autoKind: 'log' });
+  const f = fire(26, 1920, 1080, { target: 'small', autoKind: 'log' });
   f.run(860);
   const crop = f.scene.fit(390, 844);
   const top = crop.logs.find(l => inFrame(l, crop.halfWidth) === 1)!;
