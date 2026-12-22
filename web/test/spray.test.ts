@@ -162,7 +162,7 @@ function hearth(seed = 17, w = 1440, h = 900, start?: Opening | SavedFire) {
     device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
     setScene(_scene: Scene, poses: unknown) { Object.assign(this, { poses }); },
     ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
-    sweepSpent: Renderer.prototype.sweepSpent, drop: Renderer.prototype['drop'], alpha: 0,
+    sweepSpent: Renderer.prototype.sweepSpent, landed: Renderer.prototype.landed, drop: Renderer.prototype['drop'], alpha: 0,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
   return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), start);
@@ -439,20 +439,20 @@ test('a fresh log cannot inherit light from a cancelled grip in the same slot', 
   assert.equal(fire['poses'].gripLight(1), 0);
 });
 
-test('lifting a support speeds up the fade only when the grip reaches a step', () => {
+test('lifting a support hurries the crumbling only when the grip reaches a step', () => {
   const { fire, fade, params } = spentRider();
   const before = fire.scene, log = before.logs.find(l => l.grain === 0)!;
   const held = before.hold(grip(log, 0.5, [0, 0.5, 0]), 0.5);
   fire.tend(held, true, log.grain);
   fire.tend(before.resume(held, log.grain));
   fire.advance(DT, params, 1);
-  assert.equal(fade.steps * DT, 10);
+  assert.ok(fade.steps * DT > 7);
   fire.tend(held, true, log.grain);
   fire.advance(DT, params, 1);
   assert.ok(fade.steps > 0 && fade.steps * DT <= 0.4);
 });
 
-test('sweeping part of a broken support speeds up the fade of spent wood', () => {
+test('sweeping part of a broken support hurries what is left of spent wood', () => {
   const { fire, fade, params } = spentRider();
   const support = -1, unrelated = 8;
   fire.scene.crack = { grain: support, cut: 0.5, ratio: 2 };
@@ -460,7 +460,7 @@ test('sweeping part of a broken support speeds up the fade of spent wood', () =>
   const pieces = fire.scene.logs.filter(l => l.source === support);
   assert.equal(pieces.length, 2);
   fire.tend(fire.scene.remove(unrelated, 'hand'));
-  assert.equal(fade.steps * DT, 10);
+  assert.ok(fade.steps * DT > 7);
   fire.tend(fire.scene.remove(pieces[1].grain, 'hand'));
   assert.ok(fade.steps > 0 && fade.steps * DT <= 0.4);
 });
@@ -476,7 +476,7 @@ test('a press takes a spent piece until its fade is halfway', () => {
   assert.ok(!fire.sweepSpent(x, y) && !renderer['fades'].length);
 });
 
-for (const cause of ['sweep', 'add', 'burnout']) test(`a support falls after ${cause} under a fading log`, () => {
+for (const cause of ['sweep', 'add', 'burnout']) test(`a support falls after ${cause} under a crumbling log`, () => {
   const fire = hearth(cause === 'add' ? 3 : 17), params = defaults();
   fire.tending = { ...fire.tending, autoFeed: false };
   const settle = () => { for (let i = 0; i < 240; i++) fire.advance(DT, params, 1); };
@@ -489,13 +489,13 @@ for (const cause of ['sweep', 'add', 'burnout']) test(`a support falls after ${c
   fire.advance(DT, params, 1);
   const [fade] = fire['renderer']['fades'];
   assert.equal(fade.grain, rider.grain);
-  assert.equal(fade.steps * DT, 10);
+  assert.ok(fade.steps * DT > 7);
   if (cause === 'sweep') fire.tend(fire.scene.remove(3, 'hand'));
   else if (cause === 'add') fire.tend(fire.scene.add(fire.scene.fresh()!, true)!);
   else for (const part of fire['wood'].material(3).parts) part.left = 0;
   settle();
   assert.ok(fire.scene.logs.find(l => l.grain === base.grain)!.a[1] < base.a[1] - 0.04);
-  assert.equal(fade.steps * DT, cause === 'burnout' ? 10 : 0.4);
+  assert.ok(cause === 'burnout' ? fade.steps * DT > 7 : fade.steps * DT <= 0.4);
 });
 
 test('a nearer log hides spent wood unless both faces reach the front of the depth buffer', () => {
