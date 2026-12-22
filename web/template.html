@@ -187,6 +187,7 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 .row { justify-content: start; padding-inline: 6px; margin: 14px -6px -4px; font-weight: 500; }
 .row svg, #relight svg { color: var(--gold); }
 .row + .row { margin-top: 6px; }
+.row:first-child { margin-top: -8px; }
 .row svg + input { margin-left: auto; }
 .row input {
   flex: none; appearance: none; margin: 0; padding: 3px; width: 34px; border-radius: 20px; cursor: pointer;
@@ -401,6 +402,12 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </div>
 </section>
 <section id="display" role="tabpanel" aria-labelledby="screen" hidden>
+<label class="row full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
+Full screen<kbd aria-hidden="true">S</kbd><input type="checkbox" name="full" aria-keyshortcuts="S"></label>
+<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/><path d="M12 14c2 0 3-1 3-3s-2-2-2-4c-2 1-4 2-4 4s1 3 3 3Z"/></svg>
+Keep the screen on<input type="checkbox" name="awake"></label>
+<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M5 14h1m1-5 1 1m4-4v1m6 7h1"/><circle cx="12" cy="14" r="2"/></svg>
+Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
 <div class="name" id="qual">Quality</div>
 <div class="choices" role="radiogroup" aria-labelledby="qual">
 <label><input type="radio" name="quality" value="auto">Auto</label>
@@ -422,12 +429,6 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 <label><input type="radio" name="ui" value="125">125%</label>
 <label><input type="radio" name="ui" value="150">150%</label>
 </div>
-<label class="row full"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></svg>
-Full screen<kbd aria-hidden="true">S</kbd><input type="checkbox" name="full" aria-keyshortcuts="S"></label>
-<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M5 14h1m1-5 1 1m4-4v1m6 7h1"/><circle cx="12" cy="14" r="2"/></svg>
-Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
-<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/><path d="M12 14c2 0 3-1 3-3s-2-2-2-4c-2 1-4 2-4 4s1 3 3 3Z"/></svg>
-Keep the screen on<input type="checkbox" name="awake"></label>
 </section>
 <section id="shortcuts" role="tabpanel" aria-labelledby="keys" tabindex="0" hidden>
 <h3>Tend the fire</h3>
