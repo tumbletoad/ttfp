@@ -404,9 +404,11 @@ async function start(): Promise<void> {
     intent.hidden = !action;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
-      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : 'Place ' + kind;
+      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' :
+      action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
-    said.textContent = action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
+    said.textContent = action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
+      action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
@@ -719,7 +721,7 @@ async function start(): Promise<void> {
       return;
     }
     if (key === 'escape' && tray.matches(':popover-open')) return;
-    if (key === 'escape' && (hands.busy || hands.armed)) hands.cancel();
+    if ((key === 'escape' && (hands.busy || hands.armed)) || (hands.lifting && tool === armed)) hands.cancel();
     else if (key === 'r') relight();
     else if (key === '1' || key === '2' || key === '3') {
       hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
