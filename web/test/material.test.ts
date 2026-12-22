@@ -13,9 +13,10 @@ const HEADER = 4 + BANKS, WORDS = 8, TAU = SURFACE_TAU / DT;
 // Just enough of the device and the poses for the ledger. Each piece's fuel is its own object.
 function hearth(pieces: number) {
   const jobs: number[] = [];
+  let bytes = 0;
   let table: Uint32Array;
   const d = {
-    createBuffer: () => ({}),
+    createBuffer: ({ size }: { size: number }) => { bytes += size; return { size }; },
     createBindGroup: () => ({}),
     queue: { writeBuffer(b: unknown, offset: number, data: Uint32Array, start = 0, size = data.length) {
       if (b === heat.table) (table ??= new Uint32Array(data.length)).set(data.subarray(start, start + size), offset / 4);
@@ -23,10 +24,15 @@ function hearth(pieces: number) {
   };
   const pipe = { getBindGroupLayout: () => ({}) }, vertices = {} as GPUBuffer;
   const encoder = {
-    beginComputePass: () => ({ setPipeline() {}, setBindGroup() {}, dispatchWorkgroups: (_: number, n: number) => jobs.push(n), end() {} }),
+    beginComputePass: () => ({
+      setPipeline() {},
+      setBindGroup(_: number, group: unknown) { assert.ok(group); },
+      dispatchWorkgroups: (_: number, n: number) => jobs.push(n),
+      end() {},
+    }),
   };
   const heat = new Material(d as unknown as GPUDevice, pipe as unknown as GPUComputePipeline, 64);
-  heat.grid(d.createBuffer() as unknown as GPUBuffer, 8, 8, true);
+  heat.grid({} as GPUBuffer, 8, 8, true);
   type Piece = { id: object; owner: number; before: Log; now: Log };
   const slots = new Map<number, Piece>();
   const pose = (grain: number) => ({ grain }) as unknown as Log;
@@ -40,7 +46,11 @@ function hearth(pieces: number) {
     slots.set(g, { id: { dry: l }, owner: g, before: l, now: l });
     poses.logs.push(l);
   }
-  heat.bind(poses as unknown as Poses, vertices);
+  const prepare = () => {
+    jobs.length = 0;
+    heat.bind(poses as unknown as Poses, vertices);
+    heat.prepare(encoder as unknown as GPUCommandEncoder, poses as unknown as Poses);
+  };
   // One fixed step in which `moved` changed pose, as Poses.update leaves them for timber.draw.
   const step = (moved: number[] = [], picked?: number) => {
     poses.tick++;
@@ -49,15 +59,13 @@ function hearth(pieces: number) {
       s.before = s.now;
       if (moved.includes(g)) s.now = poses.logs[g] = pose(g);
     }
-    jobs.length = 0;
-    heat.prepare(encoder as unknown as GPUCommandEncoder, poses as unknown as Poses);
+    prepare();
     return [...jobs];
   };
   const preview = (...grains: number[]) => {
     poses.shown = new Map(grains.map(g => [g, pose(g)]));
     for (const s of slots.values()) s.before = s.now;
-    jobs.length = 0;
-    heat.prepare(encoder as unknown as GPUCommandEncoder, poses as unknown as Poses);
+    prepare();
     poses.shown = undefined;
     return [...jobs];
   };
@@ -66,13 +74,15 @@ function hearth(pieces: number) {
     return { tick: table[j], mode: table[j + 1], fade: new Float32Array(table.buffer)[j + 2], bank: table[j + 3] };
   };
   const wait = (ticks: number) => { poses.tick += ticks; };
-  return { heat, poses, slots, step, preview, row, wait, dims: () => Array.from(table.subarray(0, 2)), tick: () => poses.tick };
+  return { heat, poses, slots, step, preview, row, wait, dims: () => Array.from(table.subarray(0, 2)), tick: () => poses.tick, bytes: () => bytes };
 }
 
 test('a hand or a tap starts a moved piece\'s memory; wood that only arrives (Add) or settles has none', () => {
   const h = hearth(3);
   assert.deepEqual(h.step([1]), []);
+  assert.equal(h.bytes(), h.heat.table.size, 'settling alone needs no bank for remembered wood');
   assert.deepEqual(h.step([0], 0), [1]);
+  assert.ok(h.bytes() > h.heat.table.size, 'the first pickup has storage for the heat it carries');
   assert.deepEqual(h.row(0), { tick: h.tick(), mode: 3, fade: 0, bank: 0 });
   assert.equal(h.row(1).mode, 0);
   // Once remembered, the piece keeps its memory while it falls or flies without the hand.

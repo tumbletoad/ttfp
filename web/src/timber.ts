@@ -72,7 +72,6 @@ export class Timber {
   private mesh!: GPUBindGroup;
   readonly heat: Material;
   private material?: GPUBindGroup;
-  private key: GPUBuffer[] = [];
   private readonly boxes: Box[] = [];
   private readonly box = new Box();
 
@@ -180,13 +179,11 @@ export class Timber {
       fit.end();
     }
 
-    // A larger bed, a new grid or more pieces can replace these buffers independently.
-    const key = [poses.scene, this.heat.field, this.vertices];
-    if (key.some((b, k) => b !== this.key[k])) {
-      this.key = key;
+    const bindings = this.heat.bind(poses, this.vertices);
+    if (bindings) {
       this.material = this.d.createBindGroup({
         layout: this.shade.getBindGroupLayout(0),
-        entries: [...this.heat.bind(poses, this.vertices), { binding: 2, resource: this.idView }, { binding: 3, resource: this.depthView },
+        entries: [...bindings, { binding: 2, resource: this.idView }, { binding: 3, resource: this.depthView },
           { binding: 10, resource: { buffer: this.feet } }, { binding: 7, resource: { buffer: poses.sweep } }],
       });
     }

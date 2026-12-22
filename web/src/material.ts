@@ -19,15 +19,15 @@ export class Material {
   private readonly data = new Uint32Array(HEADER + WORDS * (MAX_LOGS + 1));
   private readonly values = new Float32Array(this.data.buffer);
   readonly table: GPUBuffer;
-  private readonly points: GPUBuffer;
-  field!: GPUBuffer;
+  private points?: GPUBuffer;
+  private field!: GPUBuffer;
+  private key: GPUBuffer[] = [];
   private readonly visits = new Map<Fuel, Visit>();
   private painted = false;
   private group!: GPUBindGroup;
 
   constructor(private readonly d: GPUDevice, private readonly pipe: GPUComputePipeline, private readonly count: number) {
     this.table = d.createBuffer({ size: this.data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.points = d.createBuffer({ size: BANKS * POINT * count, usage: GPUBufferUsage.STORAGE });
   }
 
   grid(field: GPUBuffer, nx: number, ny: number, fresh: boolean): void {
@@ -43,13 +43,25 @@ export class Material {
     return elapsed < SPAN ? Math.exp(-elapsed / TAU) : 0;
   }
 
-  bind(poses: Poses, vertices: GPUBuffer): GPUBindGroupEntry[] {
+  /** New bindings for both passes when the grid, mesh or heat storage changes. */
+  bind(poses: Poses, vertices: GPUBuffer): GPUBindGroupEntry[] | undefined {
+    // Until the first pickup all visits have mode zero. The surface pass
+    // needs a read-only binding for points, but never reads it.
+    if (poses.picked !== undefined) {
+      this.points ??= this.d.createBuffer({ size: BANKS * POINT * this.count, usage: GPUBufferUsage.STORAGE });
+    }
+    const points = this.points ?? this.table;
+    const key = [poses.scene, this.field, vertices, points];
+    if (key.every((b, k) => b === this.key[k])) return;
+    this.key = key;
     const bind = (binding: number, buffer: GPUBuffer) => ({ binding, resource: { buffer } });
     const common = [bind(0, poses.scene), bind(6, this.field), bind(9, poses.transforms), bind(12, vertices), bind(21, this.table)];
-    this.group = this.d.createBindGroup({
-      layout: this.pipe.getBindGroupLayout(0), entries: [...common, bind(11, this.points)],
-    });
-    return [...common, bind(5, this.points)];
+    if (this.points) {
+      this.group = this.d.createBindGroup({
+        layout: this.pipe.getBindGroupLayout(0), entries: [...common, bind(11, this.points)],
+      });
+    }
+    return [...common, bind(5, points)];
   }
 
   prepare(encoder: GPUCommandEncoder, poses: Poses, time?: (name: string) => GPUComputePassTimestampWrites | undefined): void {
