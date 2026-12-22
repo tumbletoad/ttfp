@@ -19,7 +19,7 @@ import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
 import { FORMAT, type Held, sound, tuck, untuck } from './photo';
 import { cpu } from './profile';
-import { type Action, tending } from './tend';
+import { type Action, isTreat, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
@@ -418,7 +418,8 @@ async function start(): Promise<void> {
   let notice = 0;
   const desk = document.querySelector<HTMLDialogElement>('#desk')!;
   const note = desk.querySelector('textarea')!;
-  const ROAST = 'Roast a marshmallow';
+  const swap = document.querySelector<HTMLButtonElement>('#swap')!;
+  const roasting = () => hands.armed === 'chestnuts' ? 'Roast chestnuts' : 'Roast a marshmallow';
   const hush = (): void => {
     clearTimeout(notice);
     said.textContent = '';
@@ -439,12 +440,15 @@ async function start(): Promise<void> {
     intent.hidden = !action;
     repeat.hidden = action !== kind;
     repeat.setAttribute('aria-pressed', String(hands.repeating));
+    swap.hidden = !isTreat(action);
+    swap.querySelector('span')!.textContent = action === 'chestnuts' ? 'Marshmallow' : 'Chestnuts';
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
-      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : action === 'roast' ? ROAST : action === 'letter' ? 'Burn your letter' :
+      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : isTreat(action) ? roasting() : action === 'letter' ? 'Burn your letter' :
       action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
     intent.querySelector('span')!.textContent = hands.lifting ? 'Moving wood' : cue;
-    said.textContent = action === 'roast' ? cue + '. Hold it over the coals. Tap it or press Enter to eat it. Escape puts it away.' :
+    said.textContent = action === 'roast' ? cue + '. Hold it over the coals. Tap it or press Enter to eat it. Y brings chestnuts. Escape puts it away.' :
+      action === 'chestnuts' ? cue + '. Hold the pan over the coals and shake it. Tap one or press Enter to eat it. Y brings a marshmallow. Escape puts the pan away.' :
       action === 'letter' ? cue + '. Hold it in the flames. Tap it or press Enter to let go. Escape puts a fresh one away.' :
       action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' +
       (hands.lifting ? ' Brackets turn the wood. Minus moves it away and plus brings it closer.' : '') :
@@ -456,7 +460,7 @@ async function start(): Promise<void> {
     const label = intent.querySelector('span')!;
     hush();
     label.textContent = said.textContent = taste;
-    notice = window.setTimeout(() => { if (hands.armed === 'roast') label.textContent = ROAST; }, 2400);
+    notice = window.setTimeout(() => { if (isTreat(hands.armed)) label.textContent = roasting(); }, 2400);
   }, look);
   const glide = (dt: number): boolean => {
     if (!look.step(dt)) return false;
@@ -629,6 +633,7 @@ async function start(): Promise<void> {
   repeat.addEventListener('click', e => {
     if (hands.armed) choose(hands.armed, !e.detail, !hands.repeating);
   });
+  swap.addEventListener('click', e => choose(hands.armed === 'roast' ? 'chestnuts' : 'roast', !e.detail));
   for (const button of turns) button.addEventListener('click', e => {
     hands.nudge(button.value);
     if (e.detail) canvas.focus();
@@ -919,9 +924,8 @@ async function start(): Promise<void> {
     }
     const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
     const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
-    if ((hands.lifting || !repeat.hidden) && (dx || dy) &&
-        (e.target === intent || e.target === repeat || turns.includes(e.target as HTMLButtonElement))) {
-      const row = hands.lifting ? [...turns, intent] : [repeat, intent];
+    const row = [...(hands.lifting ? turns : [repeat, swap].filter(b => !b.hidden)), intent];
+    if ((dx || dy) && row.length > 1 && row.includes(e.target as HTMLButtonElement)) {
       if (dx) row[(row.indexOf(e.target as HTMLButtonElement) + dx + row.length) % row.length].focus();
       else if (!e.repeat && dy > 0) canvas.focus();
       e.preventDefault();
@@ -966,7 +970,8 @@ async function start(): Promise<void> {
       // The key that opens the letter must not write in it.
       if (tool === 'letter') e.preventDefault();
       hands.shortcut(() => {
-        if (armed === tool) hands.cancel();
+        if (tool === 'roast' && isTreat(armed)) swap.click();
+        else if (armed === tool) hands.cancel();
         else choose(tool, true);
       });
     } else if (key === 'a') hands.shortcut(addWood);
@@ -1093,7 +1098,7 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', stopStirring);
   window.addEventListener('pointerdown', (e) => {
     // Keep the cancel button under the pointer until the click lands.
-    if (!intent.contains(e.target as Node) && !repeat.contains(e.target as Node)) setRemote(false);
+    if (!intent.parentElement!.contains(e.target as Node)) setRemote(false);
     stopStirring();
     if (e.pointerType === 'mouse') wake(MOUSE_REST);
   });

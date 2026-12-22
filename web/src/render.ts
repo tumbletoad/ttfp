@@ -18,6 +18,7 @@ import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
 import heldWgsl from './gpu/held.wgsl';
 import letterWgsl from './gpu/letter.wgsl';
+import chestnutsWgsl from './gpu/chestnuts.wgsl';
 import roastWgsl from './gpu/roast.wgsl';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP, TOOL } from './grid';
 import type { Look } from './look';
@@ -27,7 +28,8 @@ import { compile } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
 import type { Poses } from './poses';
 import { type Letter, Sheet } from './letter';
-import { type Marshmallow, Roaster } from './roast';
+import { Chestnuts } from './chestnuts';
+import { Roaster, type Treat } from './roast';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
 import type { Passes } from './timing';
@@ -233,6 +235,7 @@ export class Renderer {
   private streakGroup!: GPUBindGroup;
   private hearth: GPUBindGroupEntry[] = [];
   roaster?: Roaster;
+  private readonly roasters: { nuts?: Roaster; sweet?: Roaster } = {};
   sheet?: Sheet;
   private toneGroup!: GPUBindGroup;
   private mapPipe?: GPURenderPipeline;
@@ -280,14 +283,18 @@ export class Renderer {
 
   private gripExposure = 1;
 
-  get marshmallow(): Marshmallow | undefined {
+  get treat(): Treat | undefined {
     return this.roaster?.held;
   }
 
-  /** The first one compiles its shader, so a fire without it pays nothing. */
-  set marshmallow(held: Marshmallow | undefined) {
-    if (held) this.roaster ??= new Roaster(this.device, lightFormat(this.device), { color: streak, alpha: streak }, cameraWgsl + viewWgsl + lightWgsl + heldWgsl + roastWgsl);
-    if (this.roaster) this.roaster.held = held;
+  /** The first of a kind compiles its shader, so a fire without it pays nothing. */
+  set treat(held: Treat | undefined) {
+    if (this.roaster) this.roaster.held = undefined;
+    if (!held) return;
+    const nuts = held instanceof Chestnuts;
+    this.roaster = this.roasters[nuts ? 'nuts' : 'sweet'] ??= new Roaster(this.device, lightFormat(this.device), { color: streak, alpha: streak },
+      cameraWgsl + viewWgsl + lightWgsl + heldWgsl + (nuts ? chestnutsWgsl : roastWgsl));
+    this.roaster.held = held;
   }
 
   /** Puts a letter in the picture with what it says, or takes it away. */
@@ -783,7 +790,7 @@ export class Renderer {
       { binding: 21, resource: { buffer: this.timber.heat.table } },
       { binding: 22, resource: this.spillBlur.out.createView() },
     ];
-    this.roaster?.forget();
+    for (const roaster of Object.values(this.roasters)) roaster.forget();
     this.mapGroup = undefined;
     this.arrows = undefined;
     this.sheet?.forget();

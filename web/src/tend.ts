@@ -2,15 +2,21 @@ import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Fire, SavedFire, Tool } from './fire';
 import { Look } from './look';
 import { axes } from './poses';
+import { Chestnuts } from './chestnuts';
 import { Marshmallow } from './roast';
+import { seedOf } from './rng';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
 import { chopAt } from './wood';
 
-export type Action = WoodKind | 'sweep' | 'chop' | 'move' | 'roast' | 'letter' | Tool;
+export type Action = WoodKind | 'sweep' | 'chop' | 'move' | 'roast' | 'chestnuts' | 'letter' | Tool;
 
 /** What the hand holds up in front of the fire. */
 function isHeld(action?: Action): boolean {
-  return action === 'roast' || action === 'letter';
+  return isTreat(action) || action === 'letter';
+}
+
+export function isTreat(action?: Action): action is 'roast' | 'chestnuts' {
+  return action === 'roast' || action === 'chestnuts';
 }
 
 function isPiece(action?: Action): action is WoodKind {
@@ -302,7 +308,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let latest: PointerEvent | undefined;
   /** The pointer that rests on the aim. */
   let pointing: PointerEvent | undefined;
-  /** A press with a marshmallow or a letter in the hand, and whether it landed on it. */
+  /** A press with a treat or a letter in the hand, and whether it landed on it. */
   let bite: { down: PointerEvent; on: boolean } | undefined;
   /** A press on bare coals. A tap scuffs their ash. A hold or a drag blows on them. */
   let ash: { down: PointerEvent; at: Point; held: number; released: boolean } | undefined;
@@ -399,7 +405,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     armed = action;
     repeating = again;
     bite = undefined;
-    fire().marshmallow = action === 'roast' ? new Marshmallow({ ...aim }) : undefined;
+    fire().treat = isTreat(action) ? fresh(action, aim) : undefined;
     document.body.classList.toggle('roasting', isHeld(action));
     canvas.tabIndex = action ? 0 : -1;
     if (isPiece(action)) kind = action;
@@ -573,13 +579,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     document.body.classList.remove('lifting');
     select();
   }
-  /** Eats it, and the hand brings a fresh one. One on fire is blown out first. */
-  function eat() {
-    const { marshmallow } = fire();
-    if (!marshmallow) return;
-    if (marshmallow.burning) return marshmallow.blow();
-    tasted?.(marshmallow.taste);
-    fire().marshmallow = new Marshmallow({ ...marshmallow.goal });
+  let pans = 0;
+  const fresh = (treat: 'roast' | 'chestnuts', { x, y }: Point) => treat === 'roast' ? new Marshmallow({ x, y }) : new Chestnuts({ x, y }, seedOf(++pans));
+  /** Eats it, and the hand brings more once nothing is left. */
+  function eat(at?: Point) {
+    const { treat } = fire(), taste = treat?.eat(at);
+    if (!treat || !taste || !isTreat(armed)) return;
+    tasted?.(taste);
+    if (treat.eaten) fire().treat = fresh(armed, treat.goal);
   }
   /** Lets go of the letter over the fire. */
   function letGo() {
@@ -637,7 +644,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         if (isPiece(armed)) addWood(aim);
         else if (armed === 'chop') chop(aim);
         else if (armed === 'move') move();
-        else if (armed === 'roast') eat();
+        else if (isTreat(armed)) eat();
         else if (armed === 'letter') letGo();
         else {
           heldKey = e.key;
@@ -678,7 +685,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     mark.hidden = true;
   });
-  /** Where to hold a marshmallow or a letter for this pointer. A finger would cover it. */
+  /** Where to hold a treat or a letter for this pointer. A finger would cover it. */
   const above = (e: PointerEvent): Point => {
     const { x, y } = picture(e), half = fire().scene.halfWidth;
     return { x: Math.max(-half, Math.min(half, x)), y: Math.max(0.05, Math.min(VIEW_HEIGHT - 0.03, y + (e.pointerType === 'touch' ? 0.08 : 0))) };
@@ -725,8 +732,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = true;
     if (isHeld(armed) && !fromAdd) {
       touchedWood = true;
-      const { x, y } = picture(e), m = fire().marshmallow;
-      bite = { down: e, on: armed === 'letter' ? Math.abs(x - aim.x) < 0.09 && y < aim.y + 0.03 && y > aim.y - 0.24 : !!m && Math.hypot(x - m.x, y - m.y) < 0.05 };
+      const { x, y } = picture(e);
+      bite = { down: e, on: armed === 'letter' ? Math.abs(x - aim.x) < 0.09 && y < aim.y + 0.03 && y > aim.y - 0.24 : !!fire().treat?.under(x, y) };
       if (!bite.on) aim = above(e);
       capture(canvas, e.pointerId);
       return;
@@ -858,7 +865,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   function sample(remaining = 1) {
-    if (armed === 'roast') Object.assign(fire().marshmallow!.goal, aim);
+    if (isTreat(armed)) Object.assign(fire().treat!.goal, aim);
     if (armed === 'letter') {
       const { letter } = fire();
       if (letter?.held) Object.assign(letter.goal, aim);
@@ -1272,7 +1279,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         if (drag) bite.on = false;
         if (drag || e.pointerType === 'mouse') aim = above(e);
         if (e.type !== 'pointerup') return;
-        if (bite.on) (armed === 'letter' ? letGo : eat)();
+        if (bite.on) armed === 'letter' ? letGo() : eat(picture(e));
         bite = undefined;
       } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') aim = above(e);
       return;
@@ -1368,7 +1375,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
           (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup')) cancel();
     });
   }
-  /** Lets go when the person looks away. Roasting takes a while, so a marshmallow stays over the fire. */
+  /** Lets go when the person looks away. Roasting takes a while, so a treat stays over the fire. */
   const rest = () => { if (!isHeld(armed)) cancel(); };
   window.addEventListener('blur', rest);
   window.addEventListener('resize', cancel);

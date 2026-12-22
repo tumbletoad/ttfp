@@ -5,7 +5,7 @@ import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Pa
 import { Clock } from './pace';
 import type { Renderer } from './render';
 import { Letter } from './letter';
-import type { Marshmallow } from './roast';
+import type { Treat } from './roast';
 import { type Key, Rng, fbm, placeSeed } from './rng';
 import { crumble, lasts } from './crumble';
 import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
@@ -359,12 +359,12 @@ export class Fire {
   }
 
   /** What the hand holds up to the heat, if anything. */
-  get marshmallow(): Marshmallow | undefined {
-    return this.renderer.marshmallow;
+  get treat(): Treat | undefined {
+    return this.renderer.treat;
   }
 
-  set marshmallow(held: Marshmallow | undefined) {
-    this.renderer.marshmallow = held;
+  set treat(held: Treat | undefined) {
+    this.renderer.treat = held;
   }
 
   get letter(): Letter | undefined {
@@ -492,7 +492,7 @@ export class Fire {
       }
     }
     this.breathe(s);
-    const held = this.marshmallow;
+    const held = this.treat;
     held?.step(this.bed.at(held.x, 0), DT);
     s.set(held?.burning ? [held.x, held.y, 0.036, 1] : [0, 0, 0, 0], STEP.flare);
     const { letter } = this;

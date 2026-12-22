@@ -21,6 +21,7 @@ const modules = {
   surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
   tone: ['tone'],
   roast: ['camera', 'view', 'light', 'held', 'roast'],
+  chestnuts: ['camera', 'view', 'light', 'held', 'chestnuts'],
   letter: ['camera', 'view', 'light', 'held', 'letter'],
 };
 const sources = Object.fromEntries(

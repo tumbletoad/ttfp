@@ -74,7 +74,7 @@ body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) > :is(#gear, #rack),
 #intent, #kindle { padding-inline: 14px; color: var(--gold); }
 #action { display: flex; max-width: calc((100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); }
 #action:has(#intent[hidden]) { display: none; }
-#repeat { padding-inline: 10px; border-right: 1px solid var(--line); border-radius: 11px 0 0 11px; }
+#repeat, #swap { padding-inline: 10px; border-right: 1px solid var(--line); border-radius: 11px 0 0 11px; }
 #repeat svg { width: 16px; }
 #repeat[aria-pressed=false] path { display: none; }
 #repeat[aria-pressed=true] { color: #ffdfb6; background: #61371e; }
@@ -370,7 +370,7 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
     content: "OK to exit\A↓ to aim";
   }
   .remote #turn:focus-within + #action #intent::before { content: "OK to adjust\A↓ to aim"; }
-  .remote #repeat:focus-visible + #intent::before { content: "OK to switch\A↓ to aim"; }
+  .remote #action :is(#repeat, #swap):focus-visible ~ #intent::before { content: "OK to switch\A↓ to aim"; }
   .remote #thermo-read div::before { content: "At top, ↑ for buttons"; flex-basis: 100%; }
   .remote #thermo-read div:focus-within::before { content: "← → to choose, ↓ to aim"; }
 }
@@ -429,7 +429,7 @@ Chop <kbd aria-hidden="true">K</kbd></button>
 <button data-tool="move" type="button" aria-keyshortcuts="G" aria-description="Pick up a piece, then choose where to put it.">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M2 12h20m-6-6-4-4-4 4m0 12 4 4 4-4M6 8l-4 4 4 4m12 0 4-4-4-4"/></svg>
 Move <kbd aria-hidden="true">G</kbd></button>
-<button data-tool="roast" type="button" aria-keyshortcuts="Y" aria-description="Hold a marshmallow over the coals. Tap it to eat it.">
+<button data-tool="roast" type="button" aria-keyshortcuts="Y" aria-description="Hold a marshmallow or a pan of chestnuts over the coals. Tap to eat.">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.5 12 21 21M5 9l5-5q2-1 3.5 .5l2 2q1.5 1.5.5 3.5l-5 5q-2 1-3.5-.5l-2-2Q4 11 5 9Zm0 0q3 0 5 5"/></svg>
 Roast <kbd aria-hidden="true">Y</kbd></button>
 <button data-tool="letter" type="button" aria-label="Burn a letter" aria-keyshortcuts="N" aria-haspopup="dialog" aria-description="Write a letter and hold it in the flames.">
@@ -458,6 +458,7 @@ Letter <kbd aria-hidden="true">N</kbd></button>
 </div>
 <div id="action">
 <button id="repeat" type="button" aria-pressed="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1" y="1" width="18" height="18" rx="4"/><path d="m5 10 3 3 7-7"/></svg>Keep placing</button>
+<button id="swap" type="button" aria-keyshortcuts="Y" hidden><span></span><kbd aria-hidden="true">Y</kbd></button>
 <button id="intent" type="button" hidden><span></span><span class="said"> — cancel</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
 </div>
 <button id="kindle" type="button" aria-keyshortcuts="L" hidden>
@@ -709,7 +710,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Place another</dt><dd>Drag from Add</dd>
 <dt>Light a pile you built</dt><dd><kbd>L</kbd> after Build before lighting</dd>
 <dt>Nudge or move</dt><dd>Tap or drag a log</dd>
-<dt>Roast a marshmallow</dt><dd><kbd>Y</kbd></dd>
+<dt>Roast a marshmallow</dt><dd><kbd>Y</kbd>, again for chestnuts</dd>
 <dt>Burn a letter</dt><dd><kbd>N</kbd></dd>
 <dt>Move without dragging</dt><dd><kbd>G</kbd> then tap twice, or aim and press Enter to pick up and put down</dd>
 <dt>While carrying with Move</dt><dd><kbd>[</kbd> <kbd>]</kbd> turn, <kbd>−</kbd> <kbd>+</kbd> move farther or nearer</dd>

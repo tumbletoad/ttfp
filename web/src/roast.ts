@@ -41,7 +41,27 @@ const rate = ({ kelvin, seconds, rise }: typeof BROWN, t: number): number => t <
 /** How hot the gas in a line of sight feels, kelvin above the room. Only what glows is a flame. */
 export const touch = (heat: number): number => FLAME * smooth((heat - GLOWS[0]) / (GLOWS[1] - GLOWS[0]));
 
-export class Marshmallow {
+/** Something held over the coals to eat. */
+export interface Treat {
+  /** Where the hand wants its middle, and where that shows, in meters of the picture. */
+  readonly goal: { x: number; y: number };
+  readonly x: number;
+  readonly y: number;
+  /** The width that feels the gas below it, meters, and how much hotter than the room that gas is, kelvin. */
+  readonly wide: number;
+  gas: number;
+  readonly burning: boolean;
+  readonly eaten: boolean;
+  /** One solver step over coals of this heat, from 0 to 1. */
+  step(coals: number, dt: number): void;
+  /** Whether a press here lands on it. */
+  under(x: number, y: number): boolean;
+  /** What it is like to eat, or nothing if that press only blew it out. */
+  eat(at?: { x: number; y: number }): string | undefined;
+  pack(data: Float32Array): void;
+}
+
+export class Marshmallow implements Treat {
   /** Where its middle shows and how fast it moves, in meters of the picture. */
   x: number;
   y = -0.1;
@@ -56,8 +76,9 @@ export class Marshmallow {
   burning = false;
   private sugar = SUGAR;
   private fanned = 0;
-  /** How much hotter than the room the gas around it is, kelvin. */
+  readonly wide = 0.045;
   gas = 0;
+  eaten = false;
 
   constructor(readonly goal: { x: number; y: number }) {
     this.x = goal.x;
@@ -112,6 +133,22 @@ export class Marshmallow {
     for (let i = 0; i < SIDES; i++) this.kelvin[i] = Math.min(this.kelvin[i], 480);
   }
 
+  under(x: number, y: number): boolean {
+    return Math.hypot(x - this.x, y - this.y) < 0.05;
+  }
+
+  /** One on fire is blown out first. */
+  eat(): string | undefined {
+    if (this.burning) return void this.blow();
+    this.eaten = true;
+    return this.taste;
+  }
+
+  pack(data: Float32Array): void {
+    const { hand, axis, across, other } = this.frame(), soft = Math.min(Math.max((this.middle - 302) / 30, 0), 1);
+    data.set([this.x, this.y, ...hand, ...axis, Number(this.burning), ...across, this.turn, ...other, soft, ...this.toast]);
+  }
+
   /** What it is like to eat now. */
   get taste(): string {
     const mean = this.toast.reduce((a, b) => a + b) / SIDES, most = Math.max(...this.toast), least = Math.min(...this.toast);
@@ -124,10 +161,10 @@ export class Marshmallow {
   }
 }
 
-/** Draws the marshmallow and feels the gas around it. */
+/** Draws a treat and feels the gas around it. */
 export class Roaster {
-  held?: Marshmallow;
-  private readonly data = new Float32Array(32);
+  held?: Treat;
+  private readonly data = new Float32Array(64);
   private readonly uniform: GPUBuffer;
   private readonly read: GPUBuffer;
   private pipe?: GPURenderPipeline;
@@ -157,8 +194,7 @@ export class Roaster {
   draw(pass: GPURenderPassEncoder, entries: () => GPUBindGroupEntry[]): void {
     const m = this.held;
     if (!m || !this.pipe) return;
-    const { hand, axis, across, other } = m.frame(), soft = Math.min(Math.max((m.middle - 302) / 30, 0), 1);
-    this.data.set([m.x, m.y, ...hand, ...axis, Number(m.burning), ...across, m.turn, ...other, soft, ...m.toast]);
+    m.pack(this.data);
     this.device.queue.writeBuffer(this.uniform, 0, this.data);
     this.group ??= this.device.createBindGroup({
       layout: this.pipe.getBindGroupLayout(0),
@@ -173,7 +209,7 @@ export class Roaster {
   feel(encoder: GPUCommandEncoder, grid: Grid): void {
     const m = this.held;
     if (!m || this.reading) return;
-    const count = Math.min(64, Math.max(1, Math.round(0.045 / grid.h)));
+    const count = Math.min(64, Math.max(1, Math.round(m.wide / grid.h)));
     const i = Math.round(m.x / grid.h + (grid.nx - count) / 2), j = Math.floor((m.y - 0.02) / grid.h);
     if (i < 0 || i + count > grid.nx || j < 0 || j >= grid.ny) {
       m.gas = 0;
@@ -190,7 +226,7 @@ export class Roaster {
     this.cells = 0;
     this.reading = true;
     this.read.mapAsync(GPUMapMode.READ, 0, 4 * cells).then(() => {
-      // The grid keeps the hottest gas on each line of sight. What glows is a flame around the marshmallow.
+      // The grid keeps the hottest gas on each line of sight. What glows is a flame around it.
       // The rest is warm air somewhere behind it.
       held.gas = new Float32Array(this.read.getMappedRange(0, 4 * cells)).reduce((sum, t) => sum + touch(t), 0) / cells;
       this.read.unmap();
