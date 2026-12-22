@@ -68,7 +68,9 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 
 **Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, fire brightness, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+
+Choose **Display → Fire brightness → Dim** for a dark room or **Bright** to see more detail in the shadows. **Normal** restores the original light. The browser remembers your choice. It changes the exposure of the picture without changing the controls, the heat or the pace of the fire.
 
 Press **P** or choose **Pause for a photo** in Settings → Fire. The fire stops moving and burning wood. The timer for adding wood keeps counting. **Save photo** downloads the picture as `hearth.png` at the current rendering resolution, without the controls, meter or thermometer. Choose **Resume**, press **P** again or press Escape to continue from that moment. A pause ends a running `ttfp.record` with a `pause` event.
 
@@ -147,6 +149,7 @@ URL parameters, all optional:
 | `grid=ROWS` | rows of the light projection, rounded to a multiple of 64 with a minimum of 128. The page reduces this to fit device limits |
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
 | `fps=60`, `fps=uncapped` | frame rate for this visit, as the panel's 60 and "Match display"; not stored |
+| `brightness=dim`, `brightness=normal`, `brightness=bright` | exposure for this visit only |
 | `quality=Q` | `auto`, `high`, `medium` or `low` for this visit; not stored |
 | `meter=on`, `meter=off` | the meter for this visit; not stored. With the meter on, a fixed quality times its passes too |
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |

@@ -5,6 +5,7 @@
 import type { Tending } from './fire';
 import type { Params } from './life';
 import { type CpuSpans, type CpuStage, spread } from './profile';
+import type { Brightness } from './render';
 import type { Opening } from './scene';
 import type { Volume } from './volume';
 import type { Method, Timing, Unavailable } from './timing';
@@ -32,6 +33,7 @@ export interface RecordFrame {
 export type RecordState = Volume['size'] & {
   fps: '60' | 'uncapped';
   quality: 'auto' | 'high' | 'medium' | 'low';
+  brightness: Brightness;
   /** The quality level, 0 the best, and its render scale. */
   level: number;
   scale: number;

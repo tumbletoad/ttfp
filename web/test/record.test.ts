@@ -8,7 +8,7 @@ import type { Timing } from '../src/timing';
 Object.assign(globalThis, { location: { href: 'http://localhost/?seed=1' }, crossOriginIsolated: false });
 
 const state: RecordState = {
-  fps: '60', quality: 'auto', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
+  fps: '60', quality: 'auto', brightness: 'normal', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
   solver: '3d', grid: [832, 384], slices: 12, volume: [416, 192, 12], flow: [208, 96, 12], visibility: 'visible', meter: false, timed: true,
 };
 
@@ -159,12 +159,18 @@ test('the end is the state at the last frame, not after the readbacks drain', as
   const { page: p, timing } = page(now);
   timing.drain = async () => {
     now.level = 3;
+    now.brightness = 'bright';
   };
   let result: Recording | undefined;
   const rec = new Recorder(p, 1, (r) => (result = r));
-  for (let k = 0; rec.open; k++) if (rec.frame(1000 + k * 20, false) < 0) break;
+  for (let k = 0; rec.open; k++) {
+    if (rec.frame(1000 + k * 20, false) < 0) break;
+    if (k === 3) now.brightness = 'dim';
+  }
   await new Promise((r) => setTimeout(r, 0));
   assert.equal((result as Recording).end.level, 0);
+  assert.equal((result as Recording).start.brightness, 'normal');
+  assert.equal((result as Recording).end.brightness, 'dim');
 });
 
 test('a pause ends the record even before its first draw and is not a failure', async () => {
