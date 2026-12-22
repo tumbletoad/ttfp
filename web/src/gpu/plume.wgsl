@@ -197,7 +197,9 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
   let draw = 1.0 - S.chimney;
   let to_center = clamp((0.5 - uv.x) * span().x, -0.5, 0.5);
   v.x += DT * (1.65 * wind + 3.0 * draw * uv.y * to_center);
-  v.y += DT * (9.81 * s.x / (570.0 + 0.49 * s.x) + 0.23 + 0.8 * draw);
+  let buoyancy = 9.81 * s.x / (570.0 + 0.49 * s.x);
+  v.x += DT * buoyancy * S.up.x;
+  v.y += DT * (buoyancy * S.up.y + 0.23 + 0.8 * draw);
   v.z -= DT * gust * (0.115 + draw * 0.11) * (1.0 - uv.y);
   v += 3.65 * DT / h.x * vec3f(psi(xy.x + 2u, xy.y + 4u) - psi(xy.x + 2u, xy.y),
     psi(xy.x, xy.y + 2u) - psi(xy.x + 4u, xy.y + 2u), 0.0);

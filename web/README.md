@@ -82,6 +82,8 @@ Press **P** or choose **Pause for a photo** in Settings → Fire. The fire stops
 
 While the fire burns in sight, the page asks the browser to keep the display from dimming or locking, as a video does. The lock ends when you pause, hide the tab, minimize the window or let the fire burn out. Turn off **Keep the screen on** to let the display sleep as usual. Safari waits for your first tap or key.
 
+On a phone or tablet, switch on **Flames follow the tilt** in Settings → Fire. Turn the device a little and the flames and sparks keep rising to the real ceiling, up to about 34 degrees from the top of the picture. The wood stays put. Lay the device flat and the flames stand straight again. The page reads the motion sensor only while the switch is on, uses it for nothing else and sends it nowhere. An iPhone asks for your permission. If no angles arrive, the switch goes off again and a line below it says why. The switch needs a secure address, `https` or `localhost`.
+
 Press **S** or tap the corners beside the × in Settings to fill the whole screen. Do it again or press Escape to return. An iPhone does not offer this to web pages, so the button is hidden there.
 
 Press **O** or tap the small window beside it to float the fire above your other windows. Put it in a corner, drag it to the size you like and work on. The fire keeps burning there while you use another tab or program. Close the small window or press **O** again to bring the fire back. The small window only shows the fire. You tend it in the tab. Chrome and Edge offer this on a computer. Where a browser does not, the button is hidden.

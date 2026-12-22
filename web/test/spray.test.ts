@@ -565,6 +565,21 @@ test('two sliding landings keep both bursts without an extra ash mark', () => {
   assert.ok(slots[2] > 0 && slots[5] > 0 && slots[8] === 0 && slots[11] === 0);
 });
 
+test('hot gas rises to the top of the picture until the page says another way is up', () => {
+  const fire = hearth(), params = defaults(), { step } = fire['volume'].grid;
+  const up = () => [step[STEP.up], step[STEP.up + 1]];
+  fire.advance(DT, params, 1);
+  assert.deepEqual(up(), [0, 1]);
+  fire.up = 0.4;
+  fire.advance(DT, params, 1);
+  assert.ok(up()[0] > 0 && up()[0] < 0.1, 'it leans there and does not jump');
+  for (let i = 0; i < 120; i++) fire.advance(DT, params, 1);
+  assert.ok(Math.abs(up()[0] - Math.sin(0.4)) < 1e-3 && Math.abs(up()[1] - Math.cos(0.4)) < 1e-3);
+  fire.up = 0;
+  for (let i = 0; i < 240; i++) fire.advance(DT, params, 1);
+  assert.ok(Math.abs(up()[0]) < 1e-3);
+});
+
 test('a tap can light a piece placed since the last step', () => {
   const fire = hearth();
   const log = fire.scene.fresh()!;

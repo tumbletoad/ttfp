@@ -238,6 +238,7 @@ dl + h3 { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line)
 dt, dd { margin: 0; padding: 3px 0; }
 dd { color: #d2bdab; text-align: right; text-wrap: balance; }
 #panel p { margin: 7px 0 0; color: var(--dim); font-size: 12px; }
+#panel #still:empty { margin: 0; }
 @media (max-width: 360px) {
   #panel form > * { padding-inline: 12px; }
   [role=tablist] { gap: 0; }
@@ -485,6 +486,9 @@ Start a log cabin fire</button>
 <p>New fires keep the choices you change here and under Flames and Airflow.</p>
 <button type="button" id="reset-flames">Reset flames and airflow</button>
 </details>
+<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4.5 8 9-4.5 6 12.5-9 4.5ZM12 14.5c2-1 2.5-3 1-6-2 1.5-4.5 3-3.5 5q.8 1.7 2.5 1Z"/></svg>
+Flames follow the tilt<input type="checkbox" name="tilt"></label>
+<p id="still" role="status"></p>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>
 Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
 <div class="actions">

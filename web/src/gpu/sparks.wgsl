@@ -226,7 +226,7 @@ fn fly(s: u32) -> bool {
         + EMISSIVITY * STEFAN * AMBIENT * AMBIENT * AMBIENT * AMBIENT) / (capacity + ex.x + 4.0 * glow);
       remaining = max(remaining - dt * oxygen / lifetime, 0.0);
     }
-    let goal = vec2f(gas.x, gas.y - GRAVITY * relax);
+    let goal = gas - GRAVITY * relax * S.up;
     let k2 = exp(-dt / relax);
     let carried = relax * (1.0 - k2);
     at += goal * dt + (vel - goal) * carried;
@@ -391,7 +391,7 @@ fn spray(s: u32) {
     v = mix(v, vec2f(0.0, 0.34) + 0.35 * gas.yz, 6.0 * DT);
   } else {
     let gravity = select(5.8, GRAVITY, kind == WATER);
-    v += DT * (0.8 * (gas.yz - v) - vec2f(0.0, gravity));
+    v += DT * (0.8 * (gas.yz - v) - gravity * S.up);
   }
   p += DT * v;
   X[k] = p.x;

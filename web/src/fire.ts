@@ -95,6 +95,9 @@ export class Fire {
   private handMotion = false;
   private readonly exits: number[] = [];
   beforeStep?: (remaining: number) => void;
+  /** Which way hot gas rises in the picture, radians clockwise from its top. It eases there over a quarter second. */
+  up = 0;
+  private leaning = 0;
   volume: Volume;
   private readonly sparkBuffer: GPUBuffer;
   private spread: number;
@@ -312,6 +315,7 @@ export class Fire {
   keepFlames(from: Fire): void {
     if (!from.age) return;
     this.age = from.age;
+    this.leaning = from.leaning;
     this.submit('resample', pass => this.volume.adopt(pass, from.volume));
     this.project();
   }
@@ -420,6 +424,9 @@ export class Fire {
     split(t / VENT_LIFE, s, si, STEP.ventTi, STEP.ventTf);
     split(t / PUFF_LIFE, s, si, STEP.puffTi, STEP.puffTf);
     s[STEP.sparks] = params.sparks;
+    this.leaning += (this.up - this.leaning) * -Math.expm1(-4 * DT);
+    s[STEP.up] = Math.sin(this.leaning);
+    s[STEP.up + 1] = Math.cos(this.leaning);
     split(t / 0.3, s, si, STEP.gust0i, STEP.gust0f);
     split(t / 1.0, s, si, STEP.gust1i, STEP.gust1f);
     split(t / 3.0, s, si, STEP.gust2i, STEP.gust2f);
