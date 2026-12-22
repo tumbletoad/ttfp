@@ -351,6 +351,23 @@ test('pen hover after a flick cannot erase or extend the stroke waiting for its 
   h.fire.gusts[0].forEach((value, i) => close(value, [-0.08, 0.6, 0.08, 0.65][i]));
 });
 
+test('a swipe that crosses the coals keeps the gesture it started with', () => {
+  for (const pointerType of ['touch', 'pen']) {
+    for (const coals of [true, false]) {
+      const h = hearth(), down = { pointerType, button: 0, buttons: 1 };
+      for (const log of h.fire.scene.logs) h.fire.scene = h.fire.scene.remove(log.grain, 'hand');
+      h.send(h.canvas, 'pointerdown', 0, coals ? 0.151 : 0.6, down);
+      h.send(h.window, 'pointermove', 0.11, 0.151, down);
+      h.step();
+      assert.equal(h.fire.breaths.length, Number(coals));
+      h.send(h.window, 'pointermove', 0.12, 0.6, down);
+      h.step();
+      assert.equal(h.fire.breaths.length, Number(coals));
+      assert.equal(h.fire.gusts.length, coals ? 0 : 2);
+    }
+  }
+});
+
 test('only the start of a swipe chooses between grabbing wood and stirring the air', () => {
   for (const grab of [true, false]) {
     const h = hearth(), down = { pointerType: 'touch', button: 0, buttons: 1 };
