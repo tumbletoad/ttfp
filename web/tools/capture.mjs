@@ -98,6 +98,7 @@ try {
       // The page's backing size comes with its pixels: under Auto it may not be --size.
       const shot = await tab.evaluate(async () => {
         const { width, height, rgba } = await window.ttfp.capture();
+        if (rgba.toBase64) return { width, height, b64: rgba.toBase64() };
         let s = '';
         for (let i = 0; i < rgba.length; i += 0x8000) s += String.fromCharCode(...rgba.subarray(i, i + 0x8000));
         return { width, height, b64: btoa(s) };
