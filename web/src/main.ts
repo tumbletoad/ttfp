@@ -10,6 +10,7 @@ import { Governor, recoveryLevel } from './govern';
 import { DT } from './grid';
 import { Kernels } from './volume';
 import { controls, drawn, KNOBS } from './controls';
+import { Clip } from './clip';
 import { type Params, defaults } from './life';
 import { Meter } from './meter';
 import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
@@ -801,6 +802,7 @@ async function start(): Promise<void> {
     else if (hands.busy) return;
     else if (key === 'z') undo(e.shiftKey);
     else if (key === 'p') pause();
+    else if (key === 'v') record();
     else if (key === 't') {
       hands.cancel();
       tray.hidePopover();
@@ -1007,6 +1009,7 @@ async function start(): Promise<void> {
   let drawnOnce = false;
 
   let nextFrame = 0;
+  let clip: Clip | undefined;
   // A hidden tab gets no frames, so the window that shows the fire paces it. Its clock has its own zero.
   const schedule = (): void => {
     const ahead = view.performance.timeOrigin - performance.timeOrigin;
@@ -1081,6 +1084,7 @@ async function start(): Promise<void> {
     cpu?.close();
     cpu?.open('draw');
     draw(undefined, i, running && !steps && fps === 'uncapped');
+    clip?.add(now);
     cpu?.close();
     if (recoverySteps > 0) {
       recoverySteps -= steps;
@@ -1176,6 +1180,7 @@ async function start(): Promise<void> {
     canvas.focus();
     paused.showModal();
     cancelAnimationFrame(nextFrame);
+    clip?.interrupt();
     awake.want(false);
     rec?.change({ kind: 'pause' });
     void rec?.close();
@@ -1206,6 +1211,26 @@ async function start(): Promise<void> {
     schedule();
   };
   panel.querySelector('#pause')!.addEventListener('click', pause);
+
+  const film = panel.querySelector<HTMLButtonElement>('#film')!;
+  void Clip.possible().then(yes => { film.hidden = !yes; });
+  const record = (): void => {
+    if (film.hidden || clip) return;
+    panel.close();
+    clip = new Clip(canvas, video => {
+      clip = undefined;
+      if (!video) return tell('The clip stopped. Keep the fire in sight while it records.');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(video);
+      link.download = 'hearth.mp4';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 60_000);
+      tell('Saved hearth.mp4.');
+    });
+    tell('Recording ten seconds.');
+  };
+  film.addEventListener('click', record);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clip?.interrupt(); });
   play.addEventListener('click', resume);
   paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
 

@@ -148,7 +148,8 @@ header > svg { width: 25px; height: 28px; color: var(--gold); stroke-width: 1.6;
 h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.025em; }
 .close, #full, #pop { width: 44px; margin-right: -12px; color: var(--dim); }
 #panel:has(#full[hidden]) :is(#full-key, #full-key + dd),
-#panel:has(#pop[hidden]) :is(#pop-key, #pop-key + dd) { display: none; }
+#panel:has(#pop[hidden]) :is(#pop-key, #pop-key + dd),
+#panel:has(#film[hidden]) :is(#film-key, #film-key + dd) { display: none; }
 #full[aria-pressed=false] .leave, #full[aria-pressed=true] .enter { display: none; }
 [role=tablist] { display: flex; flex: none; gap: 10px; background: #191613; box-shadow: inset 0 -1px var(--line); }
 [role=tab] { position: relative; flex: 1; color: var(--dim); font-size: 13px; font-weight: 500; }
@@ -229,8 +230,8 @@ h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #lay:hover { background: #864823; }
 #lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
-#relight, #manual-note button, #pause, #unpack, #undo { box-shadow: inset 0 0 0 1px var(--line); }
-:is(#pause, #unpack, #undo) svg { color: var(--gold); }
+#relight, #manual-note button, #pause, #unpack, #undo, #film { box-shadow: inset 0 0 0 1px var(--line); }
+:is(#pause, #unpack, #undo, #film) svg { color: var(--gold); }
 #undo.redo svg { transform: scaleX(-1); }
 #manual-note button { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
 kbd {
@@ -524,6 +525,7 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
 <button id="unpack" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM12 17c3 0 4-1.7 4-3.6 0-2-1.6-2.8-1.6-4.4-2 .5-2.400 2-2.400 3-.8-.4-1.200-1-1.200-1.800C9 11.200 8 12 8 13.6 8 15.300 9 17 12 17Z"/></svg>Light the fire in a photo</button>
 <button id="pause" type="button" aria-keyshortcuts="P"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h3v16H6zM15 4h3v16h-3z"/></svg>Pause for a photo<kbd aria-hidden="true">P</kbd></button>
+<button id="film" type="button" hidden aria-keyshortcuts="V"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h12v10H3zM15 11l6-3v8l-6-3"/></svg>Save a clip<kbd aria-hidden="true">V</kbd></button>
 </div>
 </section>
 <section id="display" role="tabpanel" aria-labelledby="screen" hidden>
@@ -584,6 +586,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Stir the air</dt><dd>Move the mouse or swipe from open air</dd>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
 <dt>Pause for a photo or resume</dt><dd><kbd>P</kbd></dd>
+<dt id="film-key">Save a clip</dt><dd><kbd>V</kbd></dd>
 </dl>
 <h3>Tools</h3>
 <dl>

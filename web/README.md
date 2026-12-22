@@ -80,6 +80,8 @@ Choose **Display → Fire brightness → Dim** for a dark room or **Bright** to 
 
 Press **P** or choose **Pause for a photo** in Settings → Fire. The fire stops moving and burning wood. The timer for adding wood keeps counting. **Save photo** downloads the picture as `hearth.png` at the current rendering resolution, without the controls, meter or thermometer. Choose **Resume**, press **P** again or press Escape to continue from that moment. The photo also holds its fire, the wood, the coals and the seed, in a part of the PNG that image viewers skip. Drop it on the page, choose **Light the fire in a photo** in Settings → Fire or **Open photo** while paused, and the same pile burns on. If the picture holds no fire or a damaged one, a message says so and your own fire stays. Programs that shrink or convert pictures remove that part. A photo keeps working in later versions of the page until the way a fire is saved changes. A pause ends a running `ttfp.record` with a `pause` event.
 
+Press **V** or choose **Save a clip** in Settings → Fire for ten seconds of your fire as a video. The fire burns on meanwhile. The end melts into the moment before the start, so a player that repeats the clip shows no jump. Film a steady fire. If yours is still growing or dying down, each round starts back where the clip began. It holds the bare fire without the controls or sound, at thirty frames a second and up to 1920 by 1080 pixels. The file is `hearth.mp4`, about 10 MB. The button is missing in a browser that cannot encode H.264. Pausing, hiding the page or changing the shape of the window stops the clip.
+
 While the fire burns in sight, the page asks the browser to keep the display from dimming or locking, as a video does. The lock ends when you pause, hide the tab, minimize the window or let the fire burn out. Turn off **Keep the screen on** to let the display sleep as usual. Safari waits for your first tap or key.
 
 On a phone or tablet, switch on **Flames follow the tilt** in Settings → Fire. Turn the device a little and the flames and sparks keep rising to the real ceiling, up to about 34 degrees from the top of the picture. The wood stays put. Lay the device flat and the flames stand straight again. The page reads the motion sensor only while the switch is on, uses it for nothing else and sends it nowhere. An iPhone asks for your permission. If no angles arrive, the switch goes off again and a line below it says why. The switch needs a secure address, `https` or `localhost`.
@@ -103,6 +105,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | P | Pause for a photo or resume |
+| V | Save a clip |
 | M | Toggle the meter |
 | S | Fill the screen or return to the window |
 | T | Toggle the thermometer |
