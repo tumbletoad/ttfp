@@ -578,6 +578,7 @@ async function start(): Promise<void> {
     } else if (t.name === 'ui') {
       uiSize = Number(t.value) as UiSize;
       sizeUi();
+      t.scrollIntoView({ block: 'nearest' });
       save({ ui: uiSize === 100 ? undefined : uiSize });
     } else if (t === showStats) {
       showMeter(showStats.checked);
