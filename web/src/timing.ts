@@ -87,63 +87,55 @@ export type FrameTimes = (tag: number, sum: number, union: number, stretches: re
  * ones. A GPU may run passes side by side, so their spans overlap and their sum is more
  * than the time they took together. With `own`, also each interval's own time: every
  * instant is shared evenly among the intervals running at it, so the own times add up to
- * the union. NaN for an interval left out. `points` is scratch of at least 2n.
+ * the union. NaN for an interval left out. `order` is scratch for n pass indices.
  */
-export function sweep(begin: ArrayLike<number>, end: ArrayLike<number>, n: number, points: Float64Array, own?: number[]): number {
-  if (!own) return merged(begin, end, n, points);
-  let k = 0;
+export function sweep(begin: ArrayLike<number>, end: ArrayLike<number>, n: number, order: Uint32Array, own?: number[]): number {
+  // Put the valid passes in start order. They are usually already in that order.
+  let count = 0;
   for (let i = 0; i < n; i++) {
-    own[i] = Number.isNaN(begin[i]) || Number.isNaN(end[i]) ? NaN : 0;
-    if (!(end[i] > begin[i])) continue;
-    points[k++] = begin[i];
-    points[k++] = end[i];
+    const a = begin[i], b = end[i];
+    if (own) own[i] = Number.isNaN(a) || Number.isNaN(b) ? NaN : 0;
+    if (!(b > a)) continue;
+    let j = count++;
+    for (; j > 0 && begin[order[j - 1]] > a; j--) order[j] = order[j - 1];
+    order[j] = i;
   }
-  for (let i = 1; i < k; i++) {
-    const x = points[i];
-    let j = i - 1;
-    for (; j >= 0 && points[j] > x; j--) points[j + 1] = points[j];
-    points[j + 1] = x;
+
+  if (!own) {
+    // The meter only needs the part of each pass beyond all those before it.
+    let right = -Infinity, union = 0;
+    for (let j = 0; j < count; j++) {
+      const i = order[j];
+      const a = begin[i], b = end[i];
+      if (b > right) {
+        union += b - (a > right ? a : right);
+        right = b;
+      }
+    }
+    return union;
   }
-  let union = 0;
-  for (let p = 0; p + 1 < k; p++) {
-    const a = points[p];
-    const b = points[p + 1];
-    if (b <= a) continue;
-    let running = 0;
-    for (let i = 0; i < n; i++) if (begin[i] <= a && end[i] >= b) running++;
-    if (running === 0) continue;
-    union += b - a;
-    const share = (b - a) / running;
-    for (let i = 0; i < n; i++) if (begin[i] <= a && end[i] >= b) own[i] += share;
+
+  // The passes already started but still running occupy [first, at), in finish order.
+  let at = 0, first = 0, now = 0, union = 0;
+  while (at < count || first < at) {
+    const start = at < count ? begin[order[at]] : Infinity;
+    const finish = first < at ? end[order[first]] : Infinity;
+    const next = Math.min(start, finish);
+    if (first < at && next > now) {
+      union += next - now;
+      const share = (next - now) / (at - first);
+      for (let j = first; j < at; j++) own[order[j]] += share;
+    }
+    now = next;
+    if (finish <= start) first++;
+    else {
+      const i = order[at];
+      let j = at++;
+      for (; j > first && end[order[j - 1]] > end[i]; j--) order[j] = order[j - 1];
+      order[j] = i;
+    }
   }
   return union;
-}
-
-/** The union alone, for a frame nobody records: the intervals in order of their begins, merged. */
-function merged(begin: ArrayLike<number>, end: ArrayLike<number>, n: number, points: Float64Array): number {
-  let k = 0;
-  for (let i = 0; i < n; i++) {
-    if (!(end[i] > begin[i])) continue;
-    let j = k++;
-    for (; j > 0 && points[2 * j - 2] > begin[i]; j--) {
-      points[2 * j] = points[2 * j - 2];
-      points[2 * j + 1] = points[2 * j - 1];
-    }
-    points[2 * j] = begin[i];
-    points[2 * j + 1] = end[i];
-  }
-  if (k === 0) return 0;
-  let union = 0;
-  let from = points[0];
-  let to = points[1];
-  for (let j = 1; j < k; j++) {
-    if (points[2 * j] > to) {
-      union += to - from;
-      from = points[2 * j];
-    }
-    to = Math.max(to, points[2 * j + 1]);
-  }
-  return union + to - from;
 }
 
 export class Timing {
@@ -181,7 +173,7 @@ export class Timing {
   /** A frame's begins and ends, ns, and the sweep's scratch, made once so a frame allocates none. */
   private begin: Float64Array;
   private end: Float64Array;
-  private points: Float64Array;
+  private order: Uint32Array;
   /** With `method`: the stages it could not time, by name. */
   readonly unavailable = new Map<string, Unavailable>();
   /** Called with the times of each frame a record asked for, and with NaN for one not read. */
@@ -205,7 +197,7 @@ export class Timing {
     }
     this.begin = new Float64Array(this.count);
     this.end = new Float64Array(this.count);
-    this.points = new Float64Array(2 * this.count);
+    this.order = new Uint32Array(this.count);
   }
 
   /** Whether passes are timed now: for the meter, or when asked for. */
@@ -364,7 +356,7 @@ export class Timing {
       if (count > this.begin.length) {
         this.begin = new Float64Array(count);
         this.end = new Float64Array(count);
-        this.points = new Float64Array(2 * count);
+        this.order = new Uint32Array(count);
       }
       for (let i = 0; i < count; i++) {
         const s = staged ? spans[i] : undefined;
@@ -387,7 +379,7 @@ export class Timing {
         }
       }
       const own: number[] | undefined = tagged ? [] : undefined;
-      const union = sweep(this.begin, this.end, count, this.points, own) / 1e6;
+      const union = sweep(this.begin, this.end, count, this.order, own) / 1e6;
       if (own) for (let i = 0; i < count; i++) own[i] /= 1e6;
       if (tagged && this.gcd !== 1n) {
         for (let i = 0; i < n; i++) this.gcd = gcd(this.gcd, t[i] < 0n ? -t[i] : t[i]);
