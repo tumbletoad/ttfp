@@ -11,6 +11,23 @@ export const SPARKS = 256;
 export const DROPS = 128;
 export const PARTICLE_FLOATS = 16 + SPARKS * 48 + DROPS * 8;
 
+/** Round the time of each flame reading, so fractional steps don't accumulate. */
+export function* sampleSteps(seconds: number, every: number): Generator<number> {
+  const end = Math.round(seconds / DT);
+  if (!(seconds > 0 && Number.isSafeInteger(end) && every > 0 && Number.isFinite(every))) {
+    throw new RangeError('Expected positive sample times');
+  }
+  const stride = Math.max(1, every / DT);
+  let step = 0;
+  let reading = 1;
+  do {
+    const next = Math.min(end, Math.round(reading * stride));
+    yield next - step;
+    reading++;
+    step = next;
+  } while (step < end);
+}
+
 /** The Step uniform in grid.wgsl. */
 const STEP_FLOATS = 52;
 export const STEP = {

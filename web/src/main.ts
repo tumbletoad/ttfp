@@ -6,7 +6,7 @@ import { awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
-import { DT } from './grid';
+import { DT, sampleSteps } from './grid';
 import { Kernels } from './volume';
 import { type Params, defaults } from './life';
 import { Meter } from './meter';
@@ -1048,28 +1048,17 @@ async function start(): Promise<void> {
      * the quarter of the columns in sight where it stands tallest on average.
      */
     async flameTop(seconds: number, every = 0.1): Promise<{ mean: number; half: number; tenth: number }> {
-      const end = Math.round(seconds / DT);
-      if (!(seconds > 0 && Number.isSafeInteger(end) && every > 0 && Number.isFinite(every))) {
-        throw new RangeError('Expected positive sample times');
-      }
       const grid = fire.volume.grid;
       const { nx, ny, h: cell } = grid;
-      const half = fire.scene.halfWidth / cell;
-      if (half < 1) throw new RangeError('No full column of the flame is in view');
+      const half = Math.floor(fire.scene.halfWidth / cell);
       const rows: number[][] = [];
-      // Round the time of each reading to a solver step so fractional steps don't accumulate.
-      const stride = Math.max(1, every / DT);
-      let step = 0;
-      do {
-        const next = Math.min(end, Math.round((rows.length + 1) * stride));
-        await hooks.run((next - step) * DT);
-        step = next;
-        if (grid !== fire.volume.grid || half !== fire.scene.halfWidth / cell) {
-          throw new Error('The view changed while measuring the flame');
-        }
+      for (const steps of sampleSteps(seconds, every)) {
+        await hooks.run(steps * DT);
+        // Resizing can destroy the original grid while the GPU is busy.
+        if (!half || grid !== fire.volume.grid) throw new Error('No stable flame view');
         const light = await grid.read(device, grid.at.light, nx * ny);
         const tops: number[] = [];
-        for (let i = Math.ceil(0.5 * nx - half); i < Math.floor(0.5 * nx + half); i++) {
+        for (let i = nx / 2 - half; i < nx / 2 + half; i++) {
           let top = 0;
           for (let j = ny - 1; j >= 0; j--) {
             if (4 * light[j * nx + i] >= 0.05) {
@@ -1080,7 +1069,7 @@ async function start(): Promise<void> {
           tops.push(top);
         }
         rows.push(tops);
-      } while (step < end);
+      }
       const sums = rows[0].map((_, i) => rows.reduce((a, r) => a + r[i], 0));
       const axes = sums.map((_, i) => i).sort((a, b) => sums[b] - sums[a]).slice(0, Math.ceil(sums.length / 4));
       const tops = rows.flatMap((r) => axes.map((i) => r[i])).sort((a, b) => a - b);
@@ -1095,7 +1084,7 @@ async function start(): Promise<void> {
       }
       const half = Math.floor(fire.scene.halfWidth / g.h);
       const f = await g.read(device, g.at.light + j0 * g.nx, (j1 - j0) * g.nx);
-      const i0 = Math.ceil(0.5 * g.nx - half);
+      const i0 = g.nx / 2 - half;
       const cols = 2 * half;
       const rows = j1 - j0;
       const light = new Float32Array(cols * rows);
