@@ -180,7 +180,9 @@ test('after a late sweep the first replacement gives off gas within a minute', (
   assert.ok(wood.material(next)?.parts.some(p => wood.data[4 * p.owner + 1] > 0));
 });
 
+// TTFP_SOAK=1 npm test follows the same fires for twelve minutes.
 test('turning the flames down saves wood, and turned up they stay high because more is laid', () => {
+  const [settle, burning] = process.env.TTFP_SOAK === '1' ? [4, 8] : [1, 1.5];
   const [smoulder, low, normal, high] = [0.2, 0.4, 0.6, 0.75].map(burn => {
     const fire = hearth(), params = { ...defaults(), burn };
     // A piece that breaks off another names its source.
@@ -195,8 +197,8 @@ test('turning the flames down saves wood, and turned up they stay high because m
       }
       return gas;
     };
-    run(4);
-    return { gas: run(8), laid: laid.size, pieces: fire.scene.logs.length };
+    run(settle);
+    return { gas: run(burning), laid: laid.size, pieces: fire.scene.logs.length };
   });
   assert.ok(smoulder.gas > 0 && smoulder.gas < 0.5 * low.gas);
   assert.ok(low.gas < 0.6 * normal.gas && high.gas > 1.5 * normal.gas);
