@@ -393,6 +393,7 @@ async function start(): Promise<void> {
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
   let notice = 0;
+  const ROAST = 'Roast a marshmallow';
   const hush = (): void => {
     clearTimeout(notice);
     said.textContent = '';
@@ -413,13 +414,19 @@ async function start(): Promise<void> {
     intent.hidden = !action;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
-      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' :
+      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : action === 'roast' ? ROAST :
       action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
-    said.textContent = action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
+    said.textContent = action === 'roast' ? cue + '. Hold it over the coals. Tap it or press Enter to eat it. Escape puts it away.' :
+      action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
+  }, taste => {
+    const label = intent.querySelector('span')!;
+    hush();
+    label.textContent = said.textContent = taste;
+    notice = window.setTimeout(() => { if (hands.armed === 'roast') label.textContent = ROAST; }, 2400);
   });
   const tilt = new Tilt(up => { fire.up = up; });
   const light = (start?: Opening | SavedFire | Fire, keepFlames = false): void => {
@@ -1160,7 +1167,7 @@ async function start(): Promise<void> {
   // A phone can discard a hidden tab without another event. A lost device reloads the page.
   const keep = (e: Event): void => {
     if (!keeps || (e.type === 'visibilitychange' && !document.hidden)) return;
-    hands.cancel();
+    hands.rest();
     try {
       sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save(), hours: hours.value, stopAt } satisfies Kept));
     } catch { /* Without storage a reload lights a fresh fire. */ }
@@ -1182,7 +1189,7 @@ async function start(): Promise<void> {
     if (!running || lost || hands.busy) return;
     panel.close();
     tray.hidePopover();
-    hands.cancel();
+    hands.rest();
     hideControls();
     fire.stopStirring();
     canvas.focus();

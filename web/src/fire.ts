@@ -4,6 +4,7 @@ import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP, TOOL } from './grid';
 import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
+import type { Marshmallow } from './roast';
 import { type Key, Rng, fbm, placeSeed } from './rng';
 import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
 import { type Tool, Wood } from './wood';
@@ -339,6 +340,15 @@ export class Fire {
     this.tip = Math.abs(x) <= this.scene.halfWidth && y >= 0 && y <= VIEW_HEIGHT ? { tool, x, y, hit } : undefined;
   }
 
+  /** What the hand holds up to the heat, if anything. */
+  get marshmallow(): Marshmallow | undefined {
+    return this.renderer.marshmallow;
+  }
+
+  set marshmallow(held: Marshmallow | undefined) {
+    this.renderer.marshmallow = held;
+  }
+
   tap(x: number, y: number, surface: 'wood' | 'ash' = 'wood'): void {
     // A negative count scuffs the powder without throwing sparks, even in hot gas.
     this.knocks.push({ x, y, sparks: surface === 'ash' ? -18 : TAP_SPARKS });
@@ -451,6 +461,10 @@ export class Fire {
       }
     }
     this.breathe(s);
+    const held = this.marshmallow;
+    held?.step(this.bed.at(held.x, 0), DT);
+    s[STEP.flare] = held?.burning ? held.x : 0;
+    s[STEP.flare + 1] = held?.burning ? held.y : 0;
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
     // Let boiling wood borrow one mist slot when the spray is idle.
     const { drying, evaporated } = this.wood;
@@ -554,7 +568,9 @@ export class Fire {
     this.volume.step(encoder, this.passes);
     this.renderer.project(encoder, this.passes, this.reach(), this.volume, true);
     this.volume.sparks(encoder, this.passes);
+    this.renderer.roaster?.feel(encoder, this.volume.grid);
     this.k.device.queue.submit([encoder.finish()]);
+    this.renderer.roaster?.felt();
     cpu?.close();
     if (this.exits.length) this.leave();
 

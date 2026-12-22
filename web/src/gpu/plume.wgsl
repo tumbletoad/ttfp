@@ -139,6 +139,14 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
       }
     }
   }
+  if (S.flare.y > 0.0) {
+    // A burning marshmallow keeps a small flame of its own at the open front.
+    let z = WALL + uv.z * SPAN_Z;
+    let offset = vec2f(x, uv.y * VIEW_HEIGHT - SLANT * z) - S.flare;
+    let dose = max(0.0, 1.0 - dot(offset, offset) / (0.036 * 0.036)) * smoothstep(-0.02, 0.10, z);
+    th += dose * max(1000.0 - th, 0.0);
+    fu += 16.0 * dose * DT * (1.0 - fu);
+  }
   let rate = 5.9 * (1.0 - 0.58 * fu) * DT * smoothstep(530.0, 820.0, AMBIENT + th);
   let burned = fu * rate / (1.0 + rate);
   fu -= burned;
