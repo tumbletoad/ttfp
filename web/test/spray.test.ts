@@ -180,6 +180,19 @@ test('after a late sweep the first replacement gives off gas within a minute', (
   assert.ok(wood.material(next)?.parts.some(p => wood.data[4 * p.owner + 1] > 0));
 });
 
+test('copper salt falls onto the wood below and burns no differently', () => {
+  const [salted, plain] = [hearth(), hearth()], params = defaults();
+  const step = salted['volume'].grid.step, tool = salted['volume'].grid.stepUint;
+  for (let i = 0; i < 120; i++) {
+    salted.spray('copper', 0, 0.6);
+    for (const fire of [salted, plain]) fire.advance(DT, params, 1);
+    assert.ok(tool[STEP.tool] && !step[STEP.steam]);
+    assert.ok(step[STEP.aim + 1] < 0.6 && salted.scene.pick(0, step[STEP.aim + 1]));
+  }
+  assert.deepEqual(salted['wood'].data, plain['wood'].data);
+  assert.deepEqual(salted['bed'], plain['bed']);
+});
+
 function spentRider() {
   const fire = hearth();
   for (const part of fire['wood'].material(3).parts) part.left = 0;

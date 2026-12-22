@@ -6,7 +6,7 @@ import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw
 export type Action = WoodKind | 'sweep' | Tool;
 
 function isTool(action?: Action): action is Tool {
-  return action === 'water' || action === 'fuel' || action === 'torch';
+  return action === 'water' || action === 'fuel' || action === 'torch' || action === 'copper';
 }
 type Point = { x: number; y: number };
 type HandHit = Hit & { offer?: number };

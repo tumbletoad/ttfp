@@ -16,6 +16,51 @@
 @group(0) @binding(16) var old_stop: texture_2d<f32>;
 @group(0) @binding(19) var<storage, read> sparks: array<f32>;
 
+// Copper salt: its vapour in the flames, then the grains still lying where they fell.
+// Two copies take turns. The cells keep their own size and place, centered on the hearth,
+// so the salt outlasts a change of quality or window.
+@group(0) @binding(20) var<storage, read_write> SALT: array<vec2f>;
+// Copper chloride glows blue in the rich heart of a flame. Where air reaches it the
+// hydroxide takes over with its green.
+const COPPER_BLUE = vec3f(0.04, 0.30, 1.35);
+const COPPER_GREEN = vec3f(0.02, 1.0, 0.30);
+const SALT_CELLS = vec2u(1024u, 192u);
+const SALT_CELL: f32 = VIEW_HEIGHT / 192.0;
+
+fn vapour_at(at: vec2f, copy: u32) -> f32 {
+  let n = SALT_CELLS;
+  let p = clamp(at / SALT_CELL + vec2f(0.5 * f32(n.x), 0.0) - 0.5, vec2f(0.0), vec2f(n) - 1.001);
+  let i = vec2u(p);
+  let f = p - vec2f(i);
+  let k = (copy * n.y + i.y) * n.x + i.x;
+  return mix(mix(SALT[k].x, SALT[k + 1u].x, f.x), mix(SALT[k + n.x].x, SALT[k + n.x + 1u].x, f.x), f.y);
+}
+
+@compute @workgroup_size(8, 8)
+fn season(@builtin(global_invocation_id) id: vec3u) {
+  let cells = SALT_CELLS.x * SALT_CELLS.y;
+  let now = u32(V.salt.w) - 1u;
+  let i = id.y * SALT_CELLS.x + id.x;
+  let at = (vec2f(id.xy) + 0.5 - vec2f(0.5 * f32(SALT_CELLS.x), 0.0)) * SALT_CELL;
+  let light = vec2i(floor(at / V.cell + vec2f(0.5 * f32(V.nx), 0.0)));
+  // The light has already projected how the hot gas moves across the picture. Beyond it,
+  // where a narrow window crops the fire, the grains burn away all the same.
+  var hot = 1.0;
+  var flow = vec2f(0.0);
+  if (light.x >= 0 && light.x < i32(V.nx)) {
+    let k = u32(light.y) * V.nx + u32(light.x);
+    hot = smoothstep(200.0, 700.0, F[V.heat + k]);
+    flow = vec2f(F[V.mu + k], F[V.mv + k]);
+  }
+  var vapour = vapour_at(at - V.dt * flow, 1u - now) * (1.0 - 0.5 * V.dt);
+  var grains = SALT[(1u - now) * cells + i].y;
+  let d = at - V.salt.xy;
+  grains = min(1.0, grains + V.salt.z * exp(-dot(d, d) / (0.035 * 0.035)));
+  vapour = max(vapour, hot * min(1.0, 3.0 * grains));
+  grains *= 1.0 - V.dt * (0.008 + 0.03 * hot);
+  SALT[now * cells + i] = vec2f(vapour, grains);
+}
+
 // Each light cell overlaps several surface pixels. Keep the two depths at
 // silhouettes so the composite can select by the pixel's own surface.
 fn stops_at(uv: vec2f) -> vec4f {
@@ -83,6 +128,10 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
   var burned = 0.0;
   var flow = vec2f(0.0);
   var weight = 0.0;
+  var copper = 0.0;
+  if (V.salt.w > 0.0) {
+    copper = vapour_at((uv - vec2f(0.5, 0.0)) * vec2f(f32(V.nx), f32(V.ny)) * V.cell, u32(V.salt.w) - 1u);
+  }
   for (var layer = layers - 1; layer >= 0; layer--) {
     let fraction = (f32(layer) + 0.5) / f32(layers);
     let z = WALL + fraction * SPAN_Z;
@@ -121,7 +170,13 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
       let clean = saturate((s.x - 660.0) / 150.0) * saturate(1.0 - 120.0 * s.z);
       let jet = clean * smoothstep(0.5, 1.5, s.w) * smoothstep(BED_SURFACE, BED_SURFACE + 0.04, q.y * VIEW_HEIGHT);
       let front = (FRONT_LIGHT + 0.034 * jet) * s.w * thickness * path / FUEL_DEPTH;
-      let light = a * color + front * V.front.rgb;
+      var light = a * color + front * V.front.rgb;
+      if (copper > 0.0) {
+        // The salt's own light needs the hottest gas and shows best where there is little soot.
+        let salted = copper * smoothstep(620.0, 1150.0, s.x);
+        light = light * (1.0 - 0.72 * salted)
+          + 4.0 * salted * path * thickness * mix(COPPER_GREEN, COPPER_BLUE, smoothstep(0.01, 0.12, s.y));
+      }
       let part = (1.0 - rad.a) * vec4f(light, a);
       moment += z * dot(part.rgb, LUMA);
       let visible = clamp(0.5 + (fraction - stop.x) * f32(layers), 0.0, 1.0);

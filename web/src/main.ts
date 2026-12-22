@@ -392,7 +392,7 @@ async function start(): Promise<void> {
     panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
     intent.hidden = !action;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
-      action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
+      action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' : action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
     said.textContent = action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
@@ -644,7 +644,7 @@ async function start(): Promise<void> {
       return;
     }
     const armed = hands.armed; // Leaving remote mode can put Sweep away before X toggles it.
-    if (key === 'tab' || key === 'h' || key === '?' || /^[123wfbx]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
+    if (key === 'tab' || key === 'h' || key === '?' || /^[123wfbcx]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
     if (e.repeat) {
       if (key === 'enter' || (remote && dy && panel.open && e.target !== pages[2])) e.preventDefault();
       return;
@@ -654,8 +654,8 @@ async function start(): Promise<void> {
     else if (key === 'r') relight();
     else if (key === '1' || key === '2' || key === '3') {
       hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
-    } else if (key === 'w' || key === 'f' || key === 'b' || key === 'x') {
-      const tool = key === 'w' ? 'water' : key === 'f' ? 'fuel' : key === 'b' ? 'torch' : 'sweep';
+    } else if (key === 'w' || key === 'f' || key === 'b' || key === 'c' || key === 'x') {
+      const tool = key === 'w' ? 'water' : key === 'f' ? 'fuel' : key === 'b' ? 'torch' : key === 'c' ? 'copper' : 'sweep';
       hands.shortcut(() => {
         if (armed === tool) hands.cancel();
         else choose(tool, true);
@@ -710,9 +710,17 @@ async function start(): Promise<void> {
           tray.hidePopover();
           hideControls();
           canvas.focus();
-        } else if (dy < 0 && i >= 0 && i < 3) rack.focus();
-        else if ((dx || dy) && (target === rack || i >= 0)) {
-          items[i < 0 ? 0 : Math.max(0, Math.min(items.length - 1, i + dx + 3 * dy))].focus();
+        } else if (target === rack && (dx || dy)) items[0].focus();
+        else if (i >= 0 && dx) items[Math.max(0, Math.min(items.length - 1, i + dx))].focus();
+        else if (i >= 0 && dy) {
+          // The rows differ in length and stand side by side in a low window.
+          const from = target.getBoundingClientRect();
+          const away = (b: HTMLElement): number => {
+            const r = b.getBoundingClientRect(), rows = dy * (r.top - from.top);
+            return rows > 1 ? 1000 * rows + Math.abs(r.left + r.right - from.left - from.right) : Infinity;
+          };
+          const next = items.reduce((a, b) => away(b) < away(a) ? b : a);
+          (away(next) < Infinity ? next : dy < 0 ? rack : target).focus();
         } else return;
       } else {
         const i = bar.indexOf(target);

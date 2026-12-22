@@ -28,6 +28,7 @@ const AMBIENT: f32 = 300.0;
 const WATER: u32 = 1u;
 const FEED: u32 = 2u;
 const TORCH: u32 = 3u;
+const COPPER: u32 = 5u;
 
 // The same seed pairs drive the vents, eddies and gusts at both resolutions.
 fn key(n: u32) -> vec2u {

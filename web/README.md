@@ -34,9 +34,9 @@ Open **Tend the fire** and choose **Log**, **Split** or **Twig**, or press **1**
 
 **Add** remembers your choice, starting with a log. Press **A**, tap **Add** or focus it and press Enter to lay that kind of wood on the pile. Drag from **Add** to place another piece yourself.
 
-Choose **Water** (W), **Fuel** (F) or **Blowtorch** (B) from **Tend the fire**. Hold on the hearth and move the pointer or your finger to aim. Water cools the flames and leaves wood damp. Fuel gives a hot patch a short flare. The blowtorch can light cold wood. A piece in front shields the wood behind it.
+Choose **Water** (W), **Fuel** (F), **Blowtorch** (B) or **Copper** (C) from **Tend the fire**. Hold on the hearth and move the pointer or your finger to aim. Water cools the flames and leaves wood damp. Fuel gives a hot patch a short flare. The blowtorch can light cold wood. Copper salt colors the flames that rise through it, blue at the base and green at the tips. A pinch lasts about a minute and changes nothing else about the fire. A piece in front shields the wood behind it.
 
-With the keyboard, choose wood, a tool or **Sweep** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place one piece or use the tool. Keep the key down and move with the arrows to spray or sweep a path. Release to stop. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. Water, fuel and the blowtorch stay selected until you choose another action, press the same shortcut again or press Escape.
+With the keyboard, choose wood, a tool or **Sweep** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place one piece or use the tool. Keep the key down and move with the arrows to spray or sweep a path. Release to stop. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. Water, fuel, the blowtorch and copper stay selected until you choose another action, press the same shortcut again or press Escape.
 
 With a remote, press an arrow or Enter to focus **Add**. Go left for **Tend the fire** or right for **Settings**. Press Enter to open a menu. In Settings, use Up and Down to move between rows, Left and Right to change a choice and Enter to toggle a switch. Press Up from the tabs or the first row of wood, then Enter to close the menu.
 
@@ -80,7 +80,7 @@ Press **S** or tap the corners beside the × in Settings to fill the whole scree
 | H | Open Settings |
 | Escape | Close a menu, cancel placement or stop sweeping |
 | 1, 2, 3 | Choose a log, split or twig to place |
-| W, F, B | Choose water, fuel or the blowtorch |
+| W, F, B, C | Choose water, fuel, the blowtorch or copper |
 | X | Sweep wood away |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
