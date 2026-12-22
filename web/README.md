@@ -112,7 +112,17 @@ Clearing the hearth by hand pauses new deliveries and lets the coals cool from t
 
 **Flames** sets how hard the wood burns. **Smoulder** leaves glowing wood and coals with a rare flame. **Low** is a quiet fire of small flames that uses its wood slowly. **High** doubles the gas from the wood, and Automatic lays more to keep up. The change shows within seconds. The browser remembers your choice for the next fire and the next visit.
 
-Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A fresh fire resets the airflow and the pile. Auto starts one level above the last level it saved. It saves a step down at once, and a better level only after that level has held for a while. So a slower computer does not stutter its way down on every visit, and detail lost to a passing load comes back over the next visits. After a graphics failure it stays at the lower level that recovery set.
+In **Fire**, open **Shape and sparks** to change the fire as it burns.
+
+- **Heated area** sets how far the bed heats the wood. Choose Center and light a fresh fire to start with a smaller pile. Narrowing a live fire leaves the wood in place. Hot ends can keep burning beyond the new edges.
+- **Chimney opening** changes the pull of the air. A narrow opening draws flames up and in. A wide one lets them rise across the hearth.
+- **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
+
+The seed sets airflow, chimney and sparks. Opening the panel shows each range without changing the exact values. Choose a range to keep it for fresh fires and later visits. You can also click the one already shown or focus it and press Space. **Reset flames, air and sparks** restores Normal flames, a spread of 0.9 and this seed's airflow, chimney and sparks.
+
+An address with a seed uses that seed's airflow, chimney and sparks and the usual spread. It keeps your Flames setting. An explicit setting in the address wins at startup. The address itself never changes your saved choices.
+
+The browser also remembers frame rate, quality, interface size, the meter and whether to keep the screen on. Auto starts one level above the last level it saved. It saves a step down at once, and a better level only after that level has held for a while. So a slower computer does not stutter its way down on every visit, and detail lost to a passing load comes back over the next visits. After a graphics failure it stays at the lower level that recovery set.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 
@@ -135,7 +145,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. Match the seed, the five fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices. It omits gestures and changes to flames and airflow during the run. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
+`grid` or `scale` turns off the automatic quality steps. Match the seed, the five fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices and fire parameters in Settings. Each relight event includes the fire parameters as well as the key. It omits gestures. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
 
 ## Grids and captures
 

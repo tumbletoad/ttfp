@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { controls } from '../src/controls';
+import { seedOf } from '../src/rng';
+
+const seed = seedOf(17);
+const saved = { spread: 0, chimney: 1, sparks: 0 };
+
+test('a shared seed gives the same draw and width despite saved choices', () => {
+  const link = new URLSearchParams('seed=17&draft=0.27');
+  const fire = controls(seed, link, saved);
+  assert.deepEqual(fire, controls(seed, link));
+  assert.equal(fire.params.draft, 0.27);
+  assert.equal(fire.params.spread, 0.9);
+  assert.deepEqual(fire.keep, {});
+});
+
+test('a shared seed keeps the saved flame setting unless the address chooses another', () => {
+  const high = { ...saved, burn: 0.75 };
+  const link = new URLSearchParams('seed=17');
+  const fire = controls(seed, link, high);
+  assert.equal(fire.params.burn, 0.75);
+  assert.deepEqual(fire.keep, { burn: 0.75 });
+  link.set('burn', '0.2');
+  assert.equal(controls(seed, link, high).params.burn, 0.2);
+});
+
+test('an address overrides one choice without forgetting a narrow bed or sparks off', () => {
+  const fire = controls(seed, new URLSearchParams('chimney=0.23'), saved);
+  assert.deepEqual(fire.keep, { spread: 0, sparks: 0 });
+  assert.equal(fire.params.chimney, 0.23);
+  assert.equal(fire.params.sparks, 0);
+  assert.equal(fire.params.spread, 0);
+  assert.equal(saved.chimney, 1);
+});
+
+test('bad preferences leave the other controls alone', () => {
+  const chosen = controls(seed, new URLSearchParams(), { spread: -1, draft: 1.1, sparks: 0 });
+  assert.deepEqual(chosen, controls(seed, new URLSearchParams(), { sparks: 0 }));
+});
+
+test('a reload keeps the pile’s exact airflow without saving it as a new preference', () => {
+  const pile = { burn: 0.6, draft: 0.27, chimney: 0.42, sparks: 0.4, spread: 0.8 };
+  const fire = controls(seed, new URLSearchParams('chimney=0.28'), { sparks: 0 }, pile);
+  assert.deepEqual(fire.params, { ...pile, chimney: 0.28, sparks: 0 });
+  assert.deepEqual(fire.keep, { sparks: 0 });
+});
