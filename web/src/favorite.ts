@@ -29,7 +29,7 @@ export function unpack(raw: string): Favorite | undefined {
     const unit = (v: number) => Number.isFinite(v) && v >= 0 && v <= 1;
     if (!Number.isSafeInteger(saved.at) || seed.length !== 2 || !seed.every(Number.isInteger) ||
         ![params.draft, params.spread, params.chimney, params.sparks].every(unit) ||
-        (fire.opening !== 'stack' && fire.opening !== 'embers') || !Number.isSafeInteger(fire.steps) || fire.steps < 0 ||
+        !['stack', 'embers', 'cabin'].includes(fire.opening) || !Number.isSafeInteger(fire.steps) || fire.steps < 0 ||
         ![scene.width, scene.height].every(n => Number.isInteger(n) && n > 0 && n <= 32768) ||
         !(scene.bedHalf > 0 && halfTrack(scene.bedHalf) <= bed.half && unit(scene.spread)) || !Number.isSafeInteger(scene.nextGrain) ||
         scene.logs.length > MAX_LOGS || !scene.logs.every(piece) ||
@@ -80,6 +80,7 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
   });
   save.addEventListener('click', () => {
     try {
+      if (localStorage.getItem(STORE) !== null && !window.confirm('Replace your saved fire with this one?')) return;
       const raw = JSON.stringify(capture());
       if (!unpack(raw)) {
         status.textContent = 'Let the wood settle, then try saving again.';
@@ -100,6 +101,7 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
   });
   forget.addEventListener('click', () => {
     try {
+      if (!window.confirm('Forget your saved fire? The current fire will keep burning.')) return;
       localStorage.removeItem(STORE);
       read();
       save.focus();

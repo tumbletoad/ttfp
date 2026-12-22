@@ -110,7 +110,7 @@ To build a tower, lay each log across two supports and let it settle before addi
 
 Open **Settings → Fire → Saved fire** and choose **Save this fire**. You can light other fires or close the tab. **Return to saved fire** brings back the wood, its remaining fuel, the hot coals and this fire’s airflow, width, chimney and sparks. The flames build up again. Moving wood settles into place. The current tending choices and stop time stay in effect.
 
-The browser keeps one saved fire here until you replace it, forget it or clear site data. A private window may refuse storage or discard it when you leave. The saved fire never opens by itself. A recording marks a return with a `restore` event.
+The browser keeps one saved fire here until you replace it, forget it or clear site data. It asks before replacing or forgetting the fire. A private window may refuse storage or discard it when you leave. The saved fire never opens by itself. A recording marks a return with a `restore` event.
 
 ### After a reload
 

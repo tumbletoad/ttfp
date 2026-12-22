@@ -5,11 +5,11 @@ import { type Favorite, unpack } from '../src/favorite';
 import { DT } from '../src/grid';
 import { defaults, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { grip, type Log, Scene } from '../src/scene';
+import { grip, type Log, type Opening, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 /** The wood and coals of a fire, stepped as Fire.stepOnce steps them. */
-function hearth(seed: number, width = 1440, height = 900) {
+function hearth(seed: number, width = 1440, height = 900, opening: Opening = 'stack') {
   const rng = new Rng(seedOf(seed));
   const patches = new Life(rng).patches, key = rng.next();
   const make = (scene: Scene, steps: number) => {
@@ -49,7 +49,7 @@ function hearth(seed: number, width = 1440, height = 900) {
       } };
     return it;
   };
-  const it = make(new Scene(key, width, height, 0.9), 0);
+  const it = make(new Scene(key, width, height, 0.9, opening), 0);
   it.open();
   return it;
 }
@@ -59,15 +59,16 @@ type Hearth = ReturnType<typeof hearth>;
 const stock = ({ wood, scene }: Hearth) => scene.logs.flatMap(l => wood.material(l.grain).parts.map(p => [p.left, p.kelvin, p.moisture]));
 
 test('a favorite can burn again without changing the saved fuel, wood or airflow', () => {
-  const fire = hearth(17);
+  const fire = hearth(17, 1440, 900, 'cabin');
   fire.run(8);
   const capture = (): Favorite => {
     const scene = fire.scene.save();
     return { at: Date.now(), seed: seedOf(17), params: { ...defaults(), draft: 0.1 },
-      fire: { opening: 'stack', steps: fire.steps, scene, wood: fire.wood.save(scene.logs), bed: fire.bed.save() } };
+      fire: { opening: 'cabin', steps: fire.steps, scene, wood: fire.wood.save(scene.logs), bed: fire.bed.save() } };
   };
   const raw = JSON.stringify(capture());
   const first = unpack(raw)!;
+  assert.equal(first.fire.opening, 'cabin');
   assert.ok(first.fire.wood.fuel[0].parts[0].left > 0);
   first.fire.wood.fuel[0].parts[0].left = 0;
   first.fire.scene.logs.pop();
