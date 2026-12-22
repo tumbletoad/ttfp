@@ -616,6 +616,7 @@ async function start(): Promise<void> {
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
+  panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
   panel.addEventListener('click', e => {

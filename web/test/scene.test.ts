@@ -361,6 +361,32 @@ test('a blocked gesture keeps the original wood and a tight placement can use de
   assert.deepEqual(scene.pack(), old);
 });
 
+test('a log cabin carries its weight across the flue and keeps its shape when the view widens', () => {
+  for (const seed of [1, 7, 17, 81, 113]) {
+    const key = seedOf(seed);
+    const cabin = new Scene(key, 390, 844, 0.9, 'cabin');
+    assert.equal(cabin.logs.length, 8);
+    for (const [i, { log, mass, contacts }] of cabin.loads().entries()) {
+      const axis = i % 4 < 2 ? 0 : 2;
+      assert.ok(log.a[axis] * log.b[axis] > 0, 'leaves the middle open');
+      assert.ok(overlap(cabin, log.grain) < 0.0005);
+      const weight = contacts.reduce((sum, c) => sum + c.force, 0);
+      assert.ok(Math.abs(weight - 9.81 * mass) < 1e-6);
+      if (i < 2) continue;
+      const supports = contacts.filter(c => c.force > 0).map(c => c.other);
+      const below = i - i % 2 - 2;
+      assert.deepEqual(new Set(supports), new Set(cabin.logs.slice(below, below + 2).map(l => l.grain)));
+    }
+    assert.ok(!cabin.advance(DT));
+    const again = Scene.restore(key, JSON.parse(JSON.stringify(cabin.save())));
+    assert.deepEqual(again.fit(2560, 900).logs, cabin.logs);
+    const loose = cabin.remove(cabin.logs[0].grain, 'hand');
+    for (let i = 0; i < 180; i++) loose.advance(DT);
+    assert.equal(loose.logs.length, 7);
+    assert.ok(middle(loose.logs.at(-1)!)[1] < middle(cabin.logs.at(-1)!)[1] - 0.005);
+  }
+});
+
 test('a start on embers leaves the whole bed to the visitor, even when the window widens', () => {
   const key = seedOf(17);
   const bare = new Scene(key, 390, 844, 0.9, 'embers').fit(1440, 900);
