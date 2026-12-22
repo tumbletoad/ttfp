@@ -49,6 +49,8 @@ export class Poses {
   readonly logs: Log[] = [];
   shown?: ReadonlyMap<number, Log>;
   picked?: number;
+  private lit?: Slot;
+  private released?: number;
   tick = 0;
   private readonly prior = new Float32Array(16 * MAX_LOGS);
   refit = 0;
@@ -98,6 +100,17 @@ export class Poses {
     return true;
   }
 
+  /** Keep the log in sight on its way down to the coals. */
+  gripLight(alpha: number): number {
+    if (!this.lit) return 0;
+    if (this.released === undefined || this.tick <= this.released) return 1;
+    return Math.max(0, 1 - (this.tick - 1 + alpha - this.released) / 24);
+  }
+
+  get gripSlot(): number {
+    return this.lit ? this.lit.owner + 1 : 0;
+  }
+
   update(scene: Scene, layout = false): boolean {
     const logs = scene.logs;
     let restored: Log[] | undefined;
@@ -140,6 +153,14 @@ export class Poses {
       }
       slot.now = this.logs[slot.index] = l;
       this.transform(slot);
+    }
+    if (scene.held !== undefined) {
+      this.lit = this.slots.get(scene.held);
+      this.released = undefined;
+    } else if (this.lit) {
+      // Another piece can take the same fuel slot, even the same grain after a cancelled addition.
+      if (this.slots.get(this.lit.now.grain)?.id !== this.lit.id) this.lit = undefined;
+      this.released ??= this.tick;
     }
     if (layout || inventory || this.refit) {
       // The seeded table follows the last possible slot and survives every refit.

@@ -36,7 +36,7 @@ const EXPOSURE: Record<Brightness, number> = { dim: 1.05, normal: 3.5, bright: 7
 const INSET = 0.08;
 /** The width the surface's heat takes the air and gas around it over, meters. */
 const SURFACE_REACH = 0.01;
-const VIEW_FLOATS = 36;
+const VIEW_FLOATS = 40;
 const SALT_AT = 32;
 /** Seconds until the last trace of copper has left the fire. */
 const SALT_LASTS = 600;
@@ -235,7 +235,10 @@ export class Renderer {
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   }
 
+  private gripExposure = 1;
   setBrightness(value: Brightness): void {
+    // Let the cue follow the room halfway, so a held split neither disappears nor looks alight.
+    this.gripExposure = Math.sqrt(EXPOSURE.normal / EXPOSURE[value]);
     this.device.queue.writeBuffer(this.toneBuf, 0, new Float32Array([...GLOW_SHARE, EXPOSURE[value], INSET]));
   }
 
@@ -745,6 +748,8 @@ export class Renderer {
     v[19] = g.h * 2 ** near.level;
     v[20] = 1 / near.size[0];
     v[21] = 1 / near.size[1];
+    v[37] = this.poses.gripLight(alpha) * this.gripExposure;
+    u[36] = v[37] ? this.poses.gripSlot : 0;
     this.alpha = alpha;
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);

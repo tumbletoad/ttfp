@@ -175,9 +175,11 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
   let c = textureLoad(surf_c, p, 0);
   var state = vec3f(0.0);
   var decay = 0.0;
+  var held = false;
   if (c.y < 0.0) {
     let t = along(b.z);
     let owner = owner_of(c.y);
+    held = owner + 1u == V.held;
     let k = 1u + 3u * owner + u32(t.x);
     state = mix(section_state(wood[k]), section_state(wood[k + 1u]), t.y);
     // Only a carried pixel holds a correction, so its piece's visit decides how much is left.
@@ -186,7 +188,15 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
       if (elapsed < visits.span) { decay = pow(1.0 - V.therm_rate, f32(elapsed)); }
     }
   }
-  return unpack(a, b, c, g, state, decay);
+  var s = unpack(a, b, c, g, state, decay);
+  if (held) {
+    // Above the coals a cold log can vanish into the wall. Keep just enough
+    // reflected light to see its grain and which way the cut face turns.
+    let facing = max(dot(s.normal, vec3f(-0.2, -0.75, 0.60)), 0.0);
+    let fill = (0.0013 + 0.028 * s.albedo.r) * (0.5 + facing);
+    s.glow = max(s.glow, mix(V.tint.rgb, vec3f(1.0), 0.40) * (fill * V.grip_light));
+  }
+  return s;
 }
 
 // A carried wood pixel packs its owner and marker as half-float bits into c.y, between -1 and 0.
