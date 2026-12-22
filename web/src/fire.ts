@@ -81,7 +81,8 @@ export type SavedFire = ReturnType<Fire['save']>;
 export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent'>;
 
 export class Fire {
-  readonly opening: Opening;
+  opening: Opening;
+  onKindle?: () => void;
   private readonly life: Life;
   private readonly hearth: Key;
   /** Keys of the gusts and of the wandering of the wood's gas, from the life's own keys. */
@@ -144,11 +145,13 @@ export class Fire {
       this.bed.restore(start.bed);
       this.scene = Scene.restore(this.hearth, start.scene).fit(w, h, this.spread);
     }
+    if (this.opening === 'unlit') this.wood.autoFeed = false;
     // A saved fire that fails to come back stops above, before it holds any graphics memory.
     const device = k.device;
     this.sparkBuffer = device.createBuffer({ size: 4 * PARTICLE_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
     this.poses = new Poses(device, this.wood);
+    if (this.opening === 'unlit') this.poses.kindledAt = Infinity;
     this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
@@ -187,7 +190,17 @@ export class Fire {
   }
 
   set tending(options: Tending) {
+    if (options.autoFeed) this.kindle();
     Object.assign(this.wood, options);
+  }
+
+  /** Begin heating the pile in place, even if a piece is still settling. */
+  kindle(): void {
+    if (this.opening !== 'unlit') return;
+    this.opening = 'embers';
+    this.poses.kindledAt = this.steps;
+    this.tap(0, BED_TOP);
+    this.onKindle?.();
   }
 
   /** Accept the last proposal before the next fixed step. */
@@ -316,6 +329,7 @@ export class Fire {
   keepFlames(from: Fire): void {
     if (!from.age) return;
     this.age = from.age;
+    this.poses.kindledAt = from.poses.kindledAt;
     this.leaning = from.leaning;
     this.submit('resample', pass => this.volume.adopt(pass, from.volume));
     this.project();
@@ -338,6 +352,7 @@ export class Fire {
     // Grains fall through the flames onto what lies below.
     if (tool === 'copper') while (!hit && y > BED_TOP) hit = this.scene.pick(x, y -= 0.01, this.shown);
     this.tip = Math.abs(x) <= this.scene.halfWidth && y >= 0 && y <= VIEW_HEIGHT ? { tool, x, y, hit } : undefined;
+    if (this.tip && (tool === 'torch' || tool === 'fuel')) this.kindle();
   }
 
   /** What the hand holds up to the heat, if anything. */
@@ -465,7 +480,10 @@ export class Fire {
     held?.step(this.bed.at(held.x, 0), DT);
     s[STEP.flare] = held?.burning ? held.x : 0;
     s[STEP.flare + 1] = held?.burning ? held.y : 0;
-    s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
+    // While laying the fire, keep gravity and contact but put off heat from the bed.
+    const waiting = this.opening === 'unlit';
+    const supply = waiting ? 0 : w.release * VENTS * FUEL_DEPTH;
+    s[STEP.flow] = this.wood.step(t, waiting ? 0 : reach, supply, s[STEP.wander]) / FUEL_DEPTH;
     // Let boiling wood borrow one mist slot when the spray is idle.
     const { drying, evaporated } = this.wood;
     if (drying && !tip) {
@@ -478,7 +496,7 @@ export class Fire {
         s[STEP.steam] = 0.75 * evaporated / (evaporated + 0.4);
       }
     }
-    if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
+    if (this.bed.step(this.scene, this.wood, waiting)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));
     const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies, this.gustKey, this.wanderKey];

@@ -113,6 +113,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | K | Chop a log in two |
 | G | Move a piece without dragging |
 | Y | Roast a marshmallow |
+| L | Light the pile after **Build before lighting** |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | P | Pause for a photo or resume |
@@ -146,9 +147,13 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 
 To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual. A new visit starts with a stack unless the tab resumes its last fire.
 
+To finish the pile before it starts burning, choose **Manual → Build before lighting**. This clears the hearth. The coals stay bright and the wood stays cool while you arrange it. The pieces still fall, roll and split. Put a twig near the center, stack wood over it and choose **Light the fire** or press **L**. The wood warms gradually. A thick log takes longer than a twig. Switching to Automatic or spraying Fuel or Blowtorch also starts heating the pile.
+
+Save a photo or a favorite before lighting to try the same arrangement again. An unlit pile reopens in Manual. Reloading the tab keeps the pile unlit, or keeps it in Manual if you have since lit it by hand. Press **R** to return to a fresh stack with your usual feeding choice. Lighting clears both Undo and Redo.
+
 For a square stack, choose **Manual → Start a log cabin fire**. Each pair of splits rests across the two below, leaving the middle open for the rising flames. The stack stays in the center if you widen the window. Remove a support to see the pieces above tip and settle.
 
-A recording identifies the opening as `stack`, `embers` or `cabin` in `fire.opening` and in each `relight` event. The event also gives the five fire parameters in `params`, including any choices kept from the previous fire.
+A recording identifies the opening as `stack`, `embers`, `cabin` or `unlit` in `fire.opening` and in each `relight` event. The event also gives the five fire parameters in `params`, including any choices kept from the previous fire. Lighting an `unlit` pile records `kindle` and the pile then burns on as `embers`.
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 

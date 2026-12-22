@@ -94,7 +94,9 @@ export class EmberBed {
   }
 
   /** An undisturbed automatic fire keeps its opening heat without another upload. */
-  step(scene: Scene, wood: Wood): boolean {
+  step(scene: Scene, wood: Wood, waiting = false): boolean {
+    // Keep the prepared bed ready. Water and a breath can still change its heat.
+    if (waiting) return !this.undisturbed;
     const tending = wood.tending;
     if (tending && this.undisturbed) return false;
     this.undisturbed = false;

@@ -51,6 +51,7 @@ export type RecordState = Volume['size'] & {
 export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
   | { kind: 'pause' }
+  | { kind: 'kindle' }
   | ({ kind: 'state' } & RecordState)
   | ({ kind: 'params' } & Params)
   | ({ kind: 'tending' } & Tending)

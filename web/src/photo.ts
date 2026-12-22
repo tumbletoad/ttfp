@@ -112,7 +112,7 @@ const held = all({
   seed: list(within(0, 2 ** 32 - 1), 2),
   params: all(Object.fromEntries(KNOBS.map(k => [k, maybe(within(0, 1))]))),
   fire: all({
-    opening: one('stack', 'embers', 'cabin'),
+    opening: one('stack', 'embers', 'cabin', 'unlit'),
     steps: amount,
     scene: all({
       width: within(1, 1e5), height: within(1, 1e5), spread: within(0, 1), bedHalf: within(0, 50), nextGrain: amount,
