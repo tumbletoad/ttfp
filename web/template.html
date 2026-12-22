@@ -122,7 +122,7 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
 @starting-style { #panel[open] { opacity: 0; } }
 #panel::backdrop { background: transparent; }
 #panel form {
-  display: flex; flex-direction: column; border-radius: inherit; padding: 1px;
+  display: flex; flex-direction: column; border-radius: inherit; padding: 1px; container-type: inline-size;
   max-height: calc((100dvh - var(--top) - var(--bottom)) / var(--panel-scale, 1) - 2px);
   background: linear-gradient(#191613, #191613) content-box, linear-gradient(160deg, #ad7a50, #47352a 38%, #50321e 79%, #c77b42);
 }
@@ -196,6 +196,17 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 .row input::before { content: ""; display: block; width: 14px; height: 14px; border-radius: 50%; background: #fff5e3; }
 .row input:checked { background: var(--gold); }
 .row input:checked::before { transform: translateX(100%); background: #361c0d; }
+/* Fit the switches beside the fire without shrinking targets below 44 screen pixels. */
+@container (min-width: 336px) {
+  #panel form > #display {
+    display: grid; grid-template-columns: min-content minmax(0, 1fr); align-items: center; gap: 6px 10px; padding-block: 12px;
+  }
+  #display .row, #untimed { grid-column: 1 / -1; }
+  #display :is(.row, .name) { margin-block: 0; line-height: 1.2; }
+  #display :is(.row, .choices label) { min-height: max(32px, 44px / var(--panel-scale, 1)); }
+  #display .choices { flex-wrap: wrap; }
+  #display .choices label { flex: auto; min-width: calc(44px / var(--panel-scale, 1)); text-align: center; }
+}
 .actions { display: grid; gap: 6px; padding-top: 15px; margin-top: 14px; border-top: 1px solid var(--line); }
 .actions button { justify-content: start; padding-inline: 11px; font-weight: 550; border-radius: 8px; }
 #lay {
