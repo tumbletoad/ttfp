@@ -229,10 +229,13 @@ export class Renderer {
     const d = this.device;
     const { width: w, height: h } = src;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
-    const tmp = tex(d, w, h, 'rgba16float', usage);
+    // Grid blurs use integer taps and finish before the frame fills flameMix.
+    // The canvas glow samples by UV, so its scratch image must fit the level exactly.
+    const glow = pipe === this.pipes.glow;
+    const tmp = glow ? tex(d, w, h, 'rgba16float', usage) : this.flameMix;
     // The horizontal pass reads the level for the last time unless another blur still needs it.
     const out = keep ? tex(d, w, h, 'rgba16float', usage) : src;
-    owned.push(tmp);
+    if (glow) owned.push(tmp);
     if (keep) owned.push(out);
     const uniform = (horizontal: number): GPUBuffer => {
       const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -250,7 +253,7 @@ export class Renderer {
           { binding: 0, resource: { buffer: u } },
           { binding: 1, resource: a.createView() },
           { binding: 2, resource: b.createView() },
-          ...(pipe === this.pipes.glow ? [{ binding: 5, resource: this.linear }] : []),
+          ...(glow ? [{ binding: 5, resource: this.linear }] : []),
         ],
       });
     return { level, sigma, out, groups: [group(uniform(1), src, tmp), group(uniform(0), tmp, out)], size: [w, h] };
