@@ -9,12 +9,12 @@ test('the default draws at even intervals, including on displays that cannot div
     [144, 1], [165, 1], [180, 3], [239.76, 4], [240, 4],
   ]) {
     const refresh = new Refresh();
-    const cap = new Cap(1000 / 60);
+    const cap = rateCap('60', true)!;
     const draws: number[] = [];
     for (let k = 0; k < 2 * frames; k++) {
       const now = Math.round((k * 10000) / hz) / 10;
       refresh.tick(now);
-      if (refresh.fps !== '60' || cap.take(now, true)) draws.push(k);
+      if (refresh.fps !== '60' || cap.take(now)) draws.push(k);
     }
     const settled = draws.filter((k) => k >= frames);
     assert.equal(settled.length, frames / stride, `${hz} Hz`);
@@ -56,13 +56,13 @@ test('coarse timestamps preserve the rate when every third callback is missing',
 
 test('missing callbacks cannot change a known 120 Hz cadence into 60 Hz', () => {
   const refresh = new Refresh();
-  const cap = new Cap(1000 / 60);
+  const cap = rateCap('60', true)!;
   let draws = 0;
   for (let k = 0; k < 240; k++) {
     if (k >= 120 && k % 2) continue;
     const now = (k * 1000) / 120;
     refresh.tick(now);
-    if (refresh.fps === '60' && cap.take(now, true) && k >= 120) draws++;
+    if (refresh.fps === '60' && cap.take(now) && k >= 120) draws++;
   }
   assert.equal(refresh.fps, '60');
   assert.equal(draws, 60);
@@ -107,6 +107,16 @@ test('30 fps keeps the fire at sixty steps per second, even with uneven draw int
     }
     assert.ok(Math.abs(frames - 300) <= 1, `${hz} Hz drew ${frames} frames`);
     assert.ok(Math.abs(steps - last * 60 / 1000) <= 1, `${hz} Hz took ${steps} steps`);
+  }
+});
+
+test('30 fps keeps an even stride on fractional refresh rates', () => {
+  for (const [hz, stride] of [[59.94, 2], [60.004, 2], [119.88, 4]]) {
+    const cap = rateCap('30')!;
+    for (let k = 0; k < hz * 60; k++) {
+      const now = Math.round(k * 10000 / hz) / 10;
+      assert.equal(cap.take(now), k % stride === 0, `${hz} Hz at callback ${k}`);
+    }
   }
 });
 

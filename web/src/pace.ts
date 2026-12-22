@@ -3,8 +3,8 @@ import { DT } from './grid';
 export const FPS = ['30', '60', 'uncapped'] as const;
 export type Fps = (typeof FPS)[number];
 
-export function rateCap(fps: Fps): Cap | undefined {
-  if (fps !== 'uncapped') return new Cap(1000 / Number(fps));
+export function rateCap(fps: Fps, automatic = false): Cap | undefined {
+  if (fps !== 'uncapped') return new Cap(1000 / Number(fps), automatic || fps === '30');
 }
 
 /** Allow two catch-up steps beyond a regular draw. */
@@ -83,16 +83,16 @@ export class Refresh {
 export class Cap {
   private due = -Infinity;
 
-  constructor(readonly period: number, private readonly slack = 2) {}
+  constructor(readonly period: number, private readonly follow = false, private readonly slack = 2) {}
 
   /** Whether the display's frame at `now`, ms, is drawn. */
-  take(now: number, automatic = false): boolean {
+  take(now: number): boolean {
     if (now < this.due - this.slack) return false;
     const late = now - this.due;
-    // An even stride at 119.88 Hz drifts slowly relative to 60 fps.
-    // Let only the default follow that drift, up to 0.1 ms per draw.
+    // At 59.94 or 119.88 Hz an even stride drifts slowly. Follow it up to
+    // 0.1 ms per draw at 30 fps and on Auto. Keep an explicit 60 fps strict.
     if (late > this.period) this.due = now;
-    else if (automatic && late <= this.slack) this.due += 0.05 * late;
+    else if (this.follow && late <= this.slack) this.due += 0.05 * late;
     this.due += this.period;
     return true;
   }

@@ -539,7 +539,7 @@ async function start(): Promise<void> {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
       save({ fps: override });
-      cap = rateCap(fps);
+      cap = rateCap(fps, !override);
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
     } else if (t.name === 'quality') {
@@ -816,12 +816,12 @@ async function start(): Promise<void> {
     refresh.tick(now);
     if (!override && refresh.fps && fps !== refresh.fps) {
       fps = refresh.fps;
-      cap = rateCap(fps);
+      cap = rateCap(fps, true);
       governor.reset();
       fpsChoice.value = fps;
       rec?.change({ kind: 'state', ...state() });
     }
-    if (cap && running && !cap.take(now, !override)) {
+    if (cap && running && !cap.take(now)) {
       rec?.frame(now, false);
       requestAnimationFrame(frame);
       return;
