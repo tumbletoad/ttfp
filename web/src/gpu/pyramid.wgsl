@@ -17,7 +17,7 @@ const LUMA: vec3f = vec3f(0.2126, 0.7152, 0.0722);
 // two cells to a texel.
 @compute @workgroup_size(8, 8)
 fn luminance(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= B.w || id.y >= B.h) { return; }
+  if (any(id.xy >= textureDimensions(dst))) { return; }
   let p = 2u * id.xy;
   var l = 0.0;
   var gas = 0.0;
@@ -42,10 +42,11 @@ fn luminance(@builtin(global_invocation_id) id: vec3u) {
 // box in source pixels, so an odd last row or column stays outside the box.
 @compute @workgroup_size(8, 8)
 fn halve(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= B.w || id.y >= B.h) { return; }
+  let out_size = textureDimensions(dst);
+  if (any(id.xy >= out_size)) { return; }
   let size = textureDimensions(src);
   let inv = 1.0 / vec2f(size);
-  if (all(size >= 4u * vec2u(B.w, B.h))) {
+  if (all(size >= 4u * out_size)) {
     let p = vec2f(4u * id.xy);
     let sum = textureSampleLevel(src, lin, (p + vec2f(1, 1)) * inv, 0.0)
       + textureSampleLevel(src, lin, (p + vec2f(3, 1)) * inv, 0.0)

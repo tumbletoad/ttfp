@@ -259,25 +259,20 @@ export class Renderer {
     levels: number,
     owned: (GPUTexture | GPUBuffer)[],
     start = 1,
-  ): [GPUTexture[], GPUBindGroup[], GPUBuffer[]] {
+  ): [GPUTexture[], GPUBindGroup[]] {
     const d = this.device;
     const textures: GPUTexture[] = [];
     const groups: GPUBindGroup[] = [];
-    const uniforms: GPUBuffer[] = [];
     let src = base;
     for (let l = start; l <= levels; l++) {
       const lw = Math.max(Math.floor(base.width / 2 ** l), 1);
       const lh = Math.max(Math.floor(base.height / 2 ** l), 1);
       const t = tex(d, lw, lh, 'rgba16float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
-      const u = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-      d.queue.writeBuffer(u, 0, new Uint32Array([0, 0, lw, lh]));
-      uniforms.push(u);
-      owned.push(t, u);
+      owned.push(t);
       groups.push(
         d.createBindGroup({
           layout: this.pipes.halve.getBindGroupLayout(0),
           entries: [
-            { binding: 0, resource: { buffer: u } },
             { binding: 1, resource: src.createView() },
             { binding: 2, resource: t.createView() },
             { binding: 5, resource: this.linear },
@@ -287,7 +282,7 @@ export class Renderer {
       textures.push(t);
       src = t;
     }
-    return [textures, groups, uniforms];
+    return [textures, groups];
   }
 
   /** Seed the ash on opening. On resize only the newly visible bed needs embers. */
@@ -377,14 +372,13 @@ export class Renderer {
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / (h * 2.5))), 1), levels);
     const wanted = [NEAR, ...FAR].map(levelFor);
     // The first level's groups come from `pyramidFirst`, one for each of the last two steps.
-    const [pyramid, groups, uniforms] = this.halvings(this.flames[0], Math.max(...wanted), owned);
+    const [pyramid, groups] = this.halvings(this.flames[0], Math.max(...wanted), owned);
     this.pyramid = pyramid;
     this.pyramidGroups = groups;
     this.pyramidFirst = this.flames.map((f) =>
       d.createBindGroup({
         layout: this.pipes.luminance.getBindGroupLayout(0),
         entries: [
-          { binding: 0, resource: { buffer: uniforms[0] } },
           { binding: 1, resource: f.createView() },
           { binding: 2, resource: pyramid[0].createView() },
           { binding: 3, resource: this.aux.createView() },
