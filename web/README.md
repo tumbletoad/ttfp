@@ -64,6 +64,8 @@ The thermometer samples the simulation up to four times a second. **Log** shows 
 
 Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
 
+Press **S** or tap the corners beside the × in Settings to fill the whole screen. Do it again or press Escape to return. An iPhone does not offer this to web pages, so the button is hidden there.
+
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
 | Key | Action |
@@ -77,6 +79,7 @@ Open **Settings** with H, the sliders button or a double-click in open air. In *
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | M | Toggle the meter |
+| S | Fill the screen or return to the window |
 | T | Toggle the thermometer |
 | Tab | Reach **Tend the fire**, **Add** and **Settings** |
 

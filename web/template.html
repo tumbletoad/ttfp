@@ -132,7 +132,8 @@ header {
 }
 header > svg { width: 25px; height: 28px; color: var(--gold); stroke-width: 1.6; }
 h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.025em; }
-.close { width: 44px; margin-right: -10px; color: var(--dim); }
+.close, #full { width: 44px; margin-right: -10px; color: var(--dim); }
+#full[aria-pressed=false] .leave, #full[aria-pressed=true] .enter { display: none; }
 [role=tablist] { display: flex; flex: none; gap: 10px; background: #191613; box-shadow: inset 0 -1px var(--line); }
 [role=tab] { position: relative; flex: 1; color: var(--dim); font-size: 13px; font-weight: 500; }
 [role=tab][aria-selected=true] { color: var(--gold); }
@@ -222,6 +223,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .choices label { flex-basis: 50px; }
   h2 { font-size: 18px; }
 }
+@media (max-width: 300px) { header > svg { display: none; } }
 @media (prefers-reduced-motion: reduce) { #panel, #add, #gear, #rack { transition: none; } }
 @media (forced-colors: active) {
   #panel form, #panel form > section { background: Canvas; }
@@ -342,6 +344,7 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 <header>
 <svg viewBox="0 0 28 30" aria-hidden="true"><path d="M5 22C1 15 11 12 10 5c2 1 4 3 4 5 2-2 3-5 2-8 9 7 11 14 6 20M10 21c-3-4 3-6 4-9 0 3 7 5 4 9"/><path d="m3 24 22 4M3 28l22-4"/></svg>
 <h2 id="heading">Hearth settings</h2>
+<button type="button" id="full" aria-label="Full screen" title="Full screen (S)" aria-keyshortcuts="S" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="enter" d="M5 9V5h4m6 0h4v4m0 6v4h-4m-6 0H5v-4"/><path class="leave" d="M9 5v4H5m14 0h-4V5m0 14v-4h4M5 15h4v4"/></svg></button>
 <button class="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </header>
 <div role="tablist" aria-label="Settings">
@@ -454,6 +457,7 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <dt>Settings</dt><dd><kbd>H</kbd></dd>
 <dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
 <dt>Performance meter</dt><dd><kbd>M</kbd></dd>
+<dt>Full screen</dt><dd><kbd>S</kbd></dd>
 <dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
 </dl>
 </section>
