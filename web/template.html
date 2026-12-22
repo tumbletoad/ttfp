@@ -164,16 +164,19 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 .name:first-child { margin-top: 0; }
 .choices { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #0e0d0b; box-shadow: 0 0 0 1px var(--line); }
 .choices label { position: relative; flex: 1; color: #d6c6b6; font-size: 13px; gap: 3px; }
-#supply { margin-top: 6px; border-bottom: 1px solid var(--line); }
-#supply summary {
+#fire details { margin-top: 6px; border-bottom: 1px solid var(--line); }
+#fire summary {
   display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer;
   font-weight: 500; border-radius: 6px; padding: 2px 0;
 }
-#supply summary::-webkit-details-marker { display: none; }
-#supply summary svg { color: var(--gold); }
-#supply summary svg:last-child { width: 14px; }
-#supply[open] summary svg:last-child { transform: rotate(180deg); }
-#supply[open] .name:first-of-type { margin-top: 4px; }
+#fire summary::-webkit-details-marker { display: none; }
+#fire summary svg { color: var(--gold); }
+#fire summary svg:last-child { width: 14px; }
+#fire details[open] summary svg:last-child { transform: rotate(180deg); }
+#fire details[open] .name:first-of-type { margin-top: 4px; }
+#shape summary svg:last-child { margin-left: auto; }
+#shape[open] { padding-bottom: 12px; }
+#reset-flames { margin-top: 8px; width: 100%; box-shadow: inset 0 0 0 1px var(--line); }
 #supply .row { justify-content: space-between; margin-block: 8px; }
 #recipe { margin-left: auto; text-align: right; white-space: pre-line; font-size: 12px; color: var(--dim); }
 #fire:has([value="manual"]:checked) #supply,
@@ -414,6 +417,31 @@ Start with embers</button>
 <label><input type="radio" name="draft" value="0.5"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M4 16c10 0 14-7 23-7 4 0 6 1 11 .5M10 21c8 0 13-7 20-7h4M16 7l4-1m11 13 4-1"/></svg>Gentle</label>
 <label><input type="radio" name="draft" value="0.9"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M5 11c11 0 16-8 26-7M3 17c15 0 18-9 30-8 5 .4 9-1 9-4M7 23c11-1 16-9 27-9h3M27 21l6-2m6-10 3-1"/></svg>Brisk</label>
 </div>
+<details id="shape">
+<summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 22a7 7 0 0 1-7-7c0-3 2-5 4-6-1 2 0 3 1 4 3-3 3-6 2-10 4 3 7 8 7 12a7 7 0 0 1-7 7ZM19 2v5m-2.5-2.5h5M21 11v1"/></svg>Flames and sparks<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
+<div class="name" id="bed-area">Heated area</div>
+<div class="choices" role="radiogroup" aria-labelledby="bed-area">
+<label><input type="radio" name="spread" value="0">Center</label>
+<label><input type="radio" name="spread" value="0.5">Medium</label>
+<label><input type="radio" name="spread" value="0.9">Wide</label>
+</div>
+<p>Widening can add wood at the edges. Narrowing leaves the wood in place, and hot ends can keep burning.</p>
+<div class="name" id="flue">Chimney opening</div>
+<div class="choices" role="radiogroup" aria-labelledby="flue">
+<label><input type="radio" name="chimney" value="0">Narrow</label>
+<label><input type="radio" name="chimney" value="0.5">Medium</label>
+<label><input type="radio" name="chimney" value="1">Wide</label>
+</div>
+<p>A narrow chimney draws the flames up and in.</p>
+<div class="name" id="spark-count">Sparks</div>
+<div class="choices" role="radiogroup" aria-labelledby="spark-count">
+<label><input type="radio" name="sparks" value="0">Off</label>
+<label><input type="radio" name="sparks" value="0.4">Few</label>
+<label><input type="radio" name="sparks" value="1">Many</label>
+</div>
+<p>New fires keep the choices you change here and under Airflow.</p>
+<button type="button" id="reset-flames">Reset flames and airflow</button>
+</details>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>
 Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
 <div class="actions">

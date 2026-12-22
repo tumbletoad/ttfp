@@ -107,11 +107,21 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 - **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim or the pile gets crowded. For a fire that ends by itself, choose a time under **Stop adding wood**. Nothing new goes on after that, the last logs burn down over about 10 to 20 minutes and the coals go dark. The time goes with this fire, also through a reload. Choose **Never** or light a fresh fire to start feeding again.
 - **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the center. Leave room around them for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going.
 
-To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual, but each new visit starts with a stack. A recording identifies the opening as `stack` or `embers` in `fire.opening` and in each `relight` event.
+To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual, but each new visit starts with a stack. A recording identifies the opening as `stack` or `embers` in `fire.opening` and in each `relight` event. The event also gives the four fire parameters in `params`, including any choices kept from the previous fire.
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
-Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A fresh fire resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
+In **Fire**, open **Flames and sparks** to change the fire as it burns.
+
+- **Heated area** sets how far the bed heats the wood. Choose Center and light a fresh fire to start with a smaller pile. Narrowing the heat on a live fire leaves the logs in place. Hot wood can keep burning beyond the new edges.
+- **Chimney opening** changes how the air draws the flames up. A narrow opening pulls them in toward the middle. A wide one lets them rise more freely across the hearth.
+- **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
+
+A fresh fire keeps the heated area. The seed sets airflow, chimney and sparks unless you change them. Opening the panel shows each range and leaves exact values alone. The choices you change stay for the next fire and the next visit. **Reset flames and airflow** clears all four choices and restores the usual width and this fire's own draw.
+
+An address with a seed starts from that seed and the usual spread of 0.9, ignoring remembered fire controls. An explicit setting in the address always wins at startup. The address itself never changes your saved choices.
+
+The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A reload resumes the pile with its own fire settings unless the address overrides them. Auto starts at the best level unless the browser is recovering from a graphics failure.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 
@@ -134,7 +144,7 @@ URL parameters, all optional:
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
 
-`grid` or `scale` turns off the automatic quality steps. Match the seed, the four fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices. It omits gestures and changes to airflow during the run. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
+`grid` or `scale` turns off the automatic quality steps. Match the seed, the four fire parameters, the quality, the window size and the saved tending choices when comparing fires. To compare runs, set `quality`, `fps` and `meter` in the address. Use a fixed quality because Auto can change levels during a run. Keep the pointer off the page. The record tracks changes to tending choices and fire parameters in Settings. It omits gestures. If the graphics device stops, the page can reload up to twice at lower quality. The limit stays in place for the whole visit, even if you choose a higher setting. After a minute of live fire, the next visit can use your preferred quality again. A `record` lists any restriction on the requested quality among its errors.
 
 ## Grids and captures
 
