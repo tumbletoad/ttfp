@@ -153,7 +153,6 @@ export class Renderer {
   private grid!: Grid;
   private near: GPUTexture[] = [];
   private stops!: GPUTexture;
-  private previousStops!: GPUTexture;
   private flames: GPUTexture[] = [];
   private flameMix!: GPUTexture;
   private air?: GPUTexture;
@@ -309,9 +308,9 @@ export class Renderer {
     this.flames = [tex(d, nx, ny, 'rgba16float', usage), tex(d, nx, ny, 'rgba16float', usage)];
     this.near = [tex(d, nx, ny, HDR, usage), tex(d, nx, ny, HDR, usage)];
     this.stops = tex(d, nx, ny, HDR, usage | GPUTextureUsage.COPY_SRC);
-    this.previousStops = tex(d, nx, ny, HDR, GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST);
-    owned.push(...this.near, this.stops, this.previousStops);
-    this.flameMix = tex(d, nx, ny, 'rgba16float', usage);
+    owned.push(...this.near, this.stops);
+    // Both full steps and previews finish reading the old stops before the frame blends the flames.
+    this.flameMix = tex(d, nx, ny, HDR, usage | GPUTextureUsage.COPY_DST);
     // The heat and light passes finish with this scratch image before the near-light blend.
     this.aux = tex(d, nx, ny, HDR, usage);
     const fresh = spread === undefined;
@@ -556,7 +555,7 @@ export class Renderer {
   }
 
   private saveStops(encoder: GPUCommandEncoder): void {
-    encoder.copyTextureToTexture({ texture: this.stops }, { texture: this.previousStops }, [this.grid.nx, this.grid.ny]);
+    encoder.copyTextureToTexture({ texture: this.stops }, { texture: this.flameMix }, [this.grid.nx, this.grid.ny]);
   }
 
   /** Refresh only the rays crossing the old and new silhouettes. */
@@ -573,7 +572,7 @@ export class Renderer {
     const w = Math.min(nx / 8, Math.ceil((box.right * scale + margin + pad) / 8)) - x;
     const h = Math.min(ny / 8, Math.ceil((ny - box.top * scale + pad) / 8)) - y;
     const origin = { x: 8 * x, y: 8 * y };
-    encoder.copyTextureToTexture({ texture: this.stops, origin }, { texture: this.previousStops, origin }, [8 * w, 8 * h]);
+    encoder.copyTextureToTexture({ texture: this.stops, origin }, { texture: this.flameMix, origin }, [8 * w, 8 * h]);
     this.viewU[22] = x + 1;
     this.viewU[23] = y + 1;
     const pass = encoder.beginComputePass({ timestampWrites: this.timeEvent?.('preview') });
@@ -612,7 +611,7 @@ export class Renderer {
         { binding: 11, resource: a },
         { binding: 13, resource: this.stops.createView() },
         { binding: 15, resource: c },
-        { binding: 16, resource: this.previousStops.createView() },
+        { binding: 16, resource: flame },
       ],
     });
     this.blendGroups = [0, 1].map((cur) =>
@@ -754,7 +753,7 @@ export class Renderer {
         { binding: 12, resource: this.near[cur].createView() },
         { binding: 14, resource: this.stops.createView() },
         ...(previous ? [
-          { binding: 16, resource: this.previousStops.createView() },
+          { binding: 16, resource: this.flameMix.createView() },
         ] : [
           { binding: 1, resource: { buffer: this.grid.buffer } },
           { binding: 4, resource: this.aux.createView() },
