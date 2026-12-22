@@ -59,6 +59,8 @@ interface Stored {
   level?: number;
   /** The level Auto last settled at. */
   settled?: number;
+  /** The same while the machine ran on its battery. */
+  unplugged?: number;
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
@@ -71,7 +73,7 @@ interface Stored {
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'settled', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'burn', 'losses', 'lossId'] as const;
+const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'burn', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -89,7 +91,7 @@ function load(): Stored {
     if (typeof stored.meter !== 'boolean') delete stored.meter;
     if (!(stored.burn! >= 0 && stored.burn! <= 1)) delete stored.burn;
     if (!Number.isInteger(stored.level)) delete stored.level;
-    if (!LEVELS.some((_, i) => i === stored.settled)) delete stored.settled;
+    for (const key of ['settled', 'unplugged'] as const) if (!LEVELS.some((_, i) => i === stored[key])) delete stored[key];
     if (!Number.isSafeInteger(stored.losses) || (stored.losses ?? 0) < 0) delete stored.losses;
     if (typeof stored.lossId !== 'string') delete stored.lossId;
     return stored;
@@ -217,7 +219,10 @@ async function start(): Promise<void> {
   // A cap on the GPU's milliseconds per frame, below what the display's rate allows,
   // to keep a laptop cool: the quality steps down until the fire fits it.
   const budget = query.has('budget') ? Number(query.get('budget')) : undefined;
-  const governor = new Governor(LEVELS, floor, stored.settled);
+  const governor = new Governor(LEVELS, floor, stored.settled, stored.unplugged);
+  // Only Chromium tells, and it keeps `charging` current. TypeScript's DOM types leave it out.
+  let battery: { charging: boolean } | undefined;
+  (navigator as { getBattery?(): Promise<{ charging: boolean }> }).getBattery?.().then(b => { battery = b; }, () => {});
   if (timed && governed() && budget === undefined) level = governor.start;
   const rowsNow = (): number => pinnedRows ?? LEVELS[level].rows;
   const scaleNow = (): number => pinnedScale ?? LEVELS[level].scale;
@@ -848,9 +853,11 @@ async function start(): Promise<void> {
   // The governor, once a second, as the GPU's times for that second come in.
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
-    const { settled } = governor;
-    const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period);
-    if (budget === undefined && governor.settled !== settled) save({ settled: governor.settled });
+    const { settled, unplugged } = governor;
+    const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period, battery?.charging === false);
+    if (budget === undefined && (governor.settled !== settled || governor.unplugged !== unplugged)) {
+      save({ settled: governor.settled, unplugged: governor.unplugged });
+    }
     if (next === level) return;
     rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;

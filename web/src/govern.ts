@@ -2,6 +2,8 @@
 
 /** The share of a frame's period the GPU may take. */
 const SHARE = 0.7;
+/** The same on battery, so the machine stays cool and lasts. */
+const ON_BATTERY = 0.25;
 /** A step up must be foreseen to take no more than this share of the target. */
 const MARGIN = 0.85;
 /** Windows in a row over the target before a step down. */
@@ -57,13 +59,14 @@ export class Governor {
   private upFrom = 0;
   private upTo = -1;
   private settling = 0;
+  private battery = false;
 
   /**
    * `best` is the highest level it may climb to: the first, or where a lost device left it.
    * `settled` is the level the last visit left, and then the one this visit leaves. A step
-   * down counts at once, a better level only after it held.
+   * down counts at once, a better level only after it held. `unplugged` is the same on battery.
    */
-  constructor(levels: Level[], private readonly best: number, public settled = 0) {
+  constructor(levels: Level[], private readonly best: number, public settled = 0, public unplugged = 0) {
     this.costs = costRatios(levels).map(nominal => ({ nominal, ratio: nominal, missed: 0 }));
   }
 
@@ -80,8 +83,13 @@ export class Governor {
    * mean milliseconds per frame if timed, and the budget asked for, if any.
    * Pass the cap's period, or the measured one when matching the display.
    */
-  judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60): number {
+  judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60, battery = false): number {
     this.sinceUp++;
+    if (battery !== this.battery) {
+      this.battery = battery;
+      // What fitted this power source last time still does.
+      return this.move(battery ? Math.max(level, this.unplugged) : Math.min(level, Math.max(this.best, this.settled)));
+    }
     if (gpu === undefined || !Number.isFinite(gpu) || gpu <= 0) {
       this.windowsInBudget = 0;
       this.over = 0;
@@ -93,7 +101,7 @@ export class Governor {
       this.settling--;
       return level;
     }
-    const target = budget ?? SHARE * period;
+    const target = budget ?? (battery ? ON_BATTERY : SHARE) * period;
     if (gpu > target) {
       this.windowsInBudget = 0;
       this.room = 0;
@@ -109,13 +117,15 @@ export class Governor {
         }
         this.wait = Math.min(2 * this.wait, LONGEST_WAIT);
       }
-      this.settled = level + 1;
+      if (battery) this.unplugged = level + 1;
+      else this.settled = level + 1;
       return this.move(level + 1);
     }
     this.over = 0;
     if (++this.windowsInBudget >= WAIT && this.sinceUp > FAILED) {
       this.stableLevel = Math.min(this.stableLevel, level);
-      this.settled = Math.min(this.settled, level);
+      if (battery) this.unplugged = Math.min(this.unplugged, level);
+      else this.settled = Math.min(this.settled, level);
     }
     // A longer draw period may already cover every target this climb missed.
     const above = this.costs[level - 1];
