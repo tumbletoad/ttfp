@@ -10,7 +10,8 @@ import { Rng, seedOf } from '../src/rng';
 import { grip, type Hit, inFrame, Scene, type Log } from '../src/scene';
 import { BENT } from '../src/solid';
 import { Letter } from '../src/letter';
-import type { Marshmallow } from '../src/roast';
+import type { Chestnuts } from '../src/chestnuts';
+import type { Marshmallow, Treat } from '../src/roast';
 import { lift, tending } from '../src/tend';
 import { chopAt } from '../src/wood';
 
@@ -238,7 +239,7 @@ function hearth(open = false) {
     gusts: [] as number[][],
     stir(x: number, y: number, from: { x: number; y: number }) { this.gusts.push([from.x, from.y, x, y]); },
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
-    marshmallow: undefined as Marshmallow | undefined,
+    treat: undefined as Treat | undefined,
     letter: undefined as Letter | undefined,
     post(text?: string, at = { x: 0, y: 0 }) { this.letter = text === undefined ? undefined : new Letter(at, [1, 1]); },
     departed: [] as number[],
@@ -276,7 +277,7 @@ function hearth(open = false) {
   const step = () => {
     clock += 1000 / 60;
     hands.sample();
-    fire.marshmallow?.step(1, 1 / 60);
+    fire.treat?.step(1, 1 / 60);
     fire.scene.advance(1 / 60);
   };
   const over = (el: Element | null) => { under = el; };
@@ -3461,7 +3462,7 @@ function roasting(pointerType = 'mouse', text?: string) {
   if (text === undefined) h.hands.select('roast');
   else h.hands.hold(text, false);
   const wait = (n: number) => { while (n--) h.step(); };
-  const held = () => h.fire.marshmallow!;
+  const held = () => h.fire.treat as Marshmallow;
   const down = (x: number, y: number) => h.send(h.canvas, 'pointerdown', x, y, { pointerType, button: 0, buttons: 1 });
   // The window hears what bubbles up from the canvas.
   const bubble = (type: string, x: number, y: number, buttons: number) => {
@@ -3512,6 +3513,42 @@ test('a tap on the marshmallow or Enter eats it and brings a fresh one, but a dr
     assert.ok(h.held() !== first && Math.max(...h.held().toast) === 0);
     h.key('Enter');
     assert.equal(h.tastes.length, 2);
+  }
+});
+
+test('a pan of chestnuts is eaten one by one, and an empty pan brings a new one to the same place', () => {
+  const h = roasting();
+  h.move(0.2, 0.4, 0);
+  h.hands.select('chestnuts');
+  h.wait(120);
+  h.near(0.2, 0.4);
+  const pan = h.held();
+  h.down(0.2, 0.4);
+  h.up(0.2, 0.4);
+  assert.deepEqual(h.tastes, ['Raw and hard.']);
+  for (let i = 0; i < 5; i++) h.key('Enter');
+  assert.equal(h.held(), pan);
+  h.key('Enter');
+  assert.equal(h.tastes.length, 7);
+  assert.ok(h.held() !== pan);
+  h.wait(120);
+  h.near(0.2, 0.4);
+  h.hands.cancel();
+  assert.equal(h.held(), undefined);
+});
+
+test('a finger takes the chestnut it taps, and a click takes the best one, since the pan follows the mouse', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = roasting(pointerType);
+    h.hands.select('chestnuts');
+    h.wait(120);
+    const pan = h.fire.treat as unknown as Chestnuts, best = pan.nuts[0], side = pan.nuts.reduce((a, b) => b.x > a.x ? b : a);
+    best.done = 1.2;
+    const [x, y] = [pan.x + side.x, pan.y + 0.01 - 0.43 * side.z];
+    h.down(x, y);
+    h.up(x, y);
+    assert.deepEqual(h.tastes, [pointerType === 'mouse' ? 'Sweet and soft. Perfect.' : 'Raw and hard.']);
+    assert.ok(!pan.nuts.includes(pointerType === 'mouse' ? best : side));
   }
 });
 
