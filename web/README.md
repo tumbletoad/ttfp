@@ -54,6 +54,8 @@ While you hold a log with the mouse, scroll up or down to turn it end over end a
 
 Use the side wheel to move it in depth, or hold Shift and scroll for finer adjustments. Right or down brings it closer. Left or up pushes it back. Setting the depth also stops sideways drags from turning the log. Other logs can block the move. This also works when dragging a new piece from **Add**.
 
+On a touch screen, hold the wood with one finger. Put a second finger on the hearth and twist to turn the piece around the first finger. Spread your fingers to pull it closer or pinch to push it back. Lift the second finger to keep dragging. Lift the first to let go.
+
 An end can swing out of view while you turn a log in place. You can turn it back or pull it in. If you drag or release it more than halfway out of the picture, the part still in view fades away. The same happens when a log flies or falls past halfway. A log sliding on the hearth can go a little farther, until less than a third remains in view.
 
 Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or the arrow keys. Click to pin or release the crosshair. On a touch screen, tap or drag to set its position. You can also use **Pin**, switch °C and °F with U, and close with Escape. While you aim you can inspect a log without moving it or stirring the air.
