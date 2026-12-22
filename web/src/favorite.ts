@@ -86,7 +86,11 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
         return;
       }
       localStorage.setItem(STORE, raw);
-      read();
+      if (read()) {
+        status.textContent = 'Saved · ' + status.textContent;
+        open.scrollIntoView({ block: 'nearest' });
+        save.scrollIntoView({ block: 'nearest' });
+      }
     } catch { status.textContent = 'Could not save this fire. Check browser storage.'; }
   });
   open.addEventListener('click', () => {
