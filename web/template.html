@@ -259,6 +259,7 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
   }
 }
 #thermo-read strong { font: 600 18px/1.2 ui-monospace, Menlo, Consolas, monospace; color: #fff4e2; text-align: right; padding-right: 6px; }
+#thermo-read small { grid-column: 1 / -1; min-height: 1.4em; font-size: 13px; color: var(--gold); font-variant-numeric: tabular-nums; }
 #thermo-read div { grid-column: 1 / -1; display: flex; justify-content: end; margin-top: 4px; }
 #thermo-read button { pointer-events: auto; min-width: 44px; padding-inline: 8px; color: var(--dim); font-size: 13px; }
 #thermo-read button:hover, #thermo-read [aria-pressed=true] { color: var(--gold); }
@@ -333,6 +334,7 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 <section id="thermo-read" aria-label="Thermometer">
 <span data-cell></span><strong data-cell></strong>
 <span data-cell></span><strong data-cell></strong>
+<small data-cell></small>
 <div><button type="button" data-pin aria-pressed="false">Pin</button><button type="button" data-unit></button><button type="button" data-close aria-label="Turn off the thermometer">✕</button></div>
 </section>
 </div>

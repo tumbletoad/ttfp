@@ -275,6 +275,17 @@ export class Wood {
     return (this.logs.get(grain)!.parts[0].owner - 1) / 3;
   }
 
+  /** Snapshot these alongside data. By the time the probe returns, a slot may have a new owner. */
+  conditions(): string[] {
+    const states: string[] = [];
+    for (const s of this.active) {
+      if (s.damp > 0) states[s.owner] = 'wet';
+      else if (s.moisture > 0) states[s.owner] = s.kelvin >= 373 ? 'drying' : 'moist';
+      else states[s.owner] = s.flame > 0 ? 'burning' : 'dry';
+    }
+    return states;
+  }
+
   /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. */
   remnant(grain: number): { slot: number; state: Float32Array } | undefined {
     const fuel = this.logs.get(grain);
