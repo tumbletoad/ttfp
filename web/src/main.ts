@@ -134,6 +134,7 @@ function takeKept(): Kept | undefined {
 }
 
 function fail(why: string, next?: string): void {
+  window.documentPictureInPicture?.window?.close();
   const m = document.getElementById('message') as HTMLDivElement;
   m.hidden = false;
   const detail = m.querySelector('.why');
@@ -143,6 +144,16 @@ function fail(why: string, next?: string): void {
   awake.want(false);
   if (panel.open) panel.close();
   if (paused.open) paused.close();
+}
+
+// TypeScript's DOM types leave this one out, and so do some browsers.
+declare global {
+  interface Window {
+    documentPictureInPicture?: {
+      readonly window: Window | null;
+      requestWindow(size: { width: number; height: number }): Promise<Window & typeof globalThis>;
+    };
+  }
 }
 
 function randomSeed(): Key {
@@ -282,8 +293,10 @@ async function start(): Promise<void> {
     stage: staged ? (pass, name) => staged.stage(pass, name) : (pass) => pass,
   };
 
+  /** Where the fire is on show: the page, or a small window that floats above the others. */
+  let view = window;
   const size = (): [number, number] => {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = view.devicePixelRatio || 1;
     const s = scaleNow();
     const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
     const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
@@ -374,7 +387,7 @@ async function start(): Promise<void> {
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
   let notice = 0;
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on, (action, kind, problem) => {
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
     clearTimeout(notice);
     said.classList.toggle('said', !problem);
     if (problem) {
@@ -595,6 +608,11 @@ async function start(): Promise<void> {
   };
   full.addEventListener('click', toggleFull);
   document.addEventListener('fullscreenchange', () => full.setAttribute('aria-pressed', String(!!document.fullscreenElement)));
+  const pop = panel.querySelector<HTMLButtonElement>('#pop')!;
+  pop.hidden = !window.documentPictureInPicture || query.has('still');
+  pop.addEventListener('click', () => void float());
+  const home = document.querySelector<HTMLButtonElement>('#home')!;
+  home.addEventListener('click', () => void float());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
@@ -668,6 +686,8 @@ async function start(): Promise<void> {
       else if (e.repeat && key === 'enter') e.preventDefault();
       return;
     }
+    if (key === 'o' && !e.repeat) void float();
+    if (view !== window) return;
     // Holding Up must still reach and use the very top of the fire.
     const pastTop = remote && key === 'arrowup' && !e.repeat && !e.shiftKey;
     if (hands.key(e, pastTop || (remote && key === 'enter') ? intent : undefined)) {
@@ -747,7 +767,7 @@ async function start(): Promise<void> {
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy;
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          '#full, .close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
+          '#full, #pop, .close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
@@ -794,7 +814,7 @@ async function start(): Promise<void> {
     if (e.pointerType !== 'mouse') wake(TAP_REST);
     air = (e.detail === 1 || air) && !hands.touchedWood;
   });
-  canvas.addEventListener('dblclick', () => { if (air && !thermo.on) openPanel(); });
+  canvas.addEventListener('dblclick', () => { if (air && !thermo.on && view === window) openPanel(); });
   const aim = (e: PointerEvent, force: boolean): void => {
     if (force || !thermo.pinned) heldArrow = '';
     thermo.aim(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, force);
@@ -916,6 +936,41 @@ async function start(): Promise<void> {
   let jsMs = 0;
   let drawnOnce = false;
 
+  let nextFrame = 0;
+  // A hidden tab gets no frames, so the window that shows the fire paces it. Its clock has its own zero.
+  const schedule = (): void => {
+    const ahead = view.performance.timeOrigin - performance.timeOrigin;
+    nextFrame = view.requestAnimationFrame(now => frame(now + ahead));
+  };
+  const show = (where: typeof view): void => {
+    view.cancelAnimationFrame(nextFrame);
+    view = where;
+    view.document.body.prepend(canvas);
+    document.body.classList.toggle('afloat', view !== window);
+    refresh = new Refresh();
+    resizeAt = 0;
+    schedule();
+  };
+  const float = async (): Promise<void> => {
+    if (view !== window) return view.close();
+    if (pop.hidden || lost) return;
+    const small = await window.documentPictureInPicture!.requestWindow({ width: 480, height: 300 }).catch(() => {});
+    if (!small) return;
+    if (lost || paused.open) return small.close();
+    if (document.fullscreenElement) void document.exitFullscreen();
+    hands.cancel();
+    thermo.toggle(showThermo.checked = false);
+    tray.hidePopover();
+    panel.close();
+    small.document.title = document.title;
+    small.document.head.append(document.querySelector('style')!.cloneNode(true));
+    small.addEventListener('resize', () => { resizeAt = performance.now() + 100; });
+    small.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) small.close(); });
+    small.addEventListener('pagehide', () => show(window));
+    show(small);
+    home.focus();
+  };
+
   const frame = (now: number): void => {
     if (lost) return;
     refresh.tick(now);
@@ -928,7 +983,7 @@ async function start(): Promise<void> {
     }
     if (fps === '60' && running && !cap.take(now, !override)) {
       rec?.frame(now, false);
-      nextFrame = requestAnimationFrame(frame);
+      schedule();
       return;
     }
     const i = rec ? rec.frame(now, true) : -1;
@@ -995,7 +1050,7 @@ async function start(): Promise<void> {
       cpu?.close();
     }
     cpu?.close();
-    if (running) nextFrame = requestAnimationFrame(frame);
+    if (running) schedule();
     // The loop's last frame has no next one to read its times.
     else timing?.flush();
   };
@@ -1034,7 +1089,7 @@ async function start(): Promise<void> {
 
   // What the CPU did before this is the page's start.
   cpu?.started();
-  let nextFrame = requestAnimationFrame(frame);
+  schedule();
 
   const play = paused.querySelector<HTMLButtonElement>('#resume')!;
   const photo = paused.querySelector<HTMLAnchorElement>('#photo')!;
@@ -1074,17 +1129,17 @@ async function start(): Promise<void> {
     meterFrames = 0;
     // The timer counts wall time, including the pause. Check it before adding any more wood.
     checkFire();
-    nextFrame = requestAnimationFrame(frame);
+    schedule();
   };
   panel.querySelector('#pause')!.addEventListener('click', pause);
   play.addEventListener('click', resume);
   paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
 
   const state = (): RecordState => {
-    const dpr = window.devicePixelRatio || 1;
+    const dpr = view.devicePixelRatio || 1;
     return {
-      fps, quality, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(innerWidth * dpr), Math.round(innerHeight * dpr)], dpr,
-      ...fire.volume.size, visibility: document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
+      fps, quality, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(view.innerWidth * dpr), Math.round(view.innerHeight * dpr)], dpr,
+      ...fire.volume.size, visibility: view.document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
     };
   };
   const recorded = {
