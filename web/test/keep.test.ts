@@ -78,6 +78,16 @@ test('a favorite can burn again without changing the saved fuel, wood or airflow
   assert.equal(unpack(JSON.stringify(first)), undefined);
   assert.equal(unpack(raw.slice(0, -2)), undefined);
   assert.equal(unpack('{}'), undefined);
+  assert.equal(unpack(JSON.stringify({ ...capture(), at: 9e15 })), undefined);
+  const saved = capture();
+  for (const preview of ['https://example.invalid/fire.jpg', 'data:image/svg+xml,bad', 5]) {
+    assert.deepEqual(unpack(JSON.stringify({ ...saved, preview })), JSON.parse(JSON.stringify(saved)));
+  }
+  const old = JSON.parse(raw);
+  delete old.params.burn;
+  assert.equal(unpack(JSON.stringify(old))?.params.draft, 0.1);
+  old.fire.scene.logs[0].ra = -1;
+  assert.equal(unpack(JSON.stringify(old)), undefined);
   for (const field of ['a', 'girth', 'kelvin', 'parts', 'bedHalf', 'heat', 'rests', 'nextGrain']) {
     const incomplete = JSON.stringify(capture(), (k, v) => k === field ? undefined : v);
     assert.equal(unpack(incomplete), undefined, field);

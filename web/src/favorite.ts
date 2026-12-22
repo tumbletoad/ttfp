@@ -1,95 +1,102 @@
-import { halfTrack } from './bed';
-import type { SavedFire } from './fire';
-import type { Params } from './life';
-import type { Key } from './rng';
-import { type Log, MAX_LOGS } from './scene';
+import { FORMAT, type Held, sound } from './photo';
 
-export interface Favorite {
+export interface Favorite extends Held {
   at: number;
-  seed: Key;
-  params: Params;
-  fire: SavedFire;
+  preview?: string;
 }
 
-// Tie a favorite to the pile format, so a change to the page need not cost someone their fire.
-const STORE = 'ttfp-web-favorite-1';
+const STORE = 'ttfp-web-favorite-' + FORMAT;
 
-function piece(l: Log) {
-  const tuple = (v: readonly number[], n: number) => v.length === n && v.every(Number.isFinite);
-  return Number.isSafeInteger(l.grain) && tuple(l.a, 3) && tuple(l.b, 3) && tuple(l.girth, 4) &&
-    [l.ra, l.rb, l.cuts].every(Number.isFinite) && (!l.thirds || tuple(l.thirds, 3));
-}
-
-/** Check the pile and its ledger together before replacing the running fire. */
 export function unpack(raw: string): Favorite | undefined {
   try {
     const saved: Favorite = JSON.parse(raw);
-    const { fire, params, seed } = saved;
-    const { scene, wood, bed } = fire;
-    const unit = (v: number) => Number.isFinite(v) && v >= 0 && v <= 1;
-    if (!Number.isSafeInteger(saved.at) || seed.length !== 2 || !seed.every(Number.isInteger) ||
-        ![params.draft, params.spread, params.chimney, params.sparks].every(unit) ||
-        !['stack', 'embers', 'cabin'].includes(fire.opening) || !Number.isSafeInteger(fire.steps) || fire.steps < 0 ||
-        ![scene.width, scene.height].every(n => Number.isInteger(n) && n > 0 && n <= 32768) ||
-        !(scene.bedHalf > 0 && halfTrack(scene.bedHalf) <= bed.half && unit(scene.spread)) || !Number.isSafeInteger(scene.nextGrain) ||
-        scene.logs.length > MAX_LOGS || !scene.logs.every(piece) ||
-        scene.rests.length !== scene.logs.length || wood.fuel.length !== scene.logs.length ||
-        !scene.rests.every(r => r === null || r.every(c => Number.isFinite(c.u) && Number.isFinite(c.force))) ||
-        ![wood.nextFeed, wood.last, wood.coals, bed.outside].every(Number.isFinite) ||
-        !Number.isInteger(bed.half) || bed.heat.length !== 3 * (2 * bed.half + 1) || !bed.heat.every(Number.isFinite)) return;
-    const logs = new Set(scene.logs.map(l => l.grain));
-    for (const { dry, parts } of wood.fuel) {
-      if (!piece(dry) || !logs.delete(dry.grain) || parts.length !== 3 || !parts.every(s =>
-        [s.capacity, s.initial, s.left, s.kelvin, s.moisture, s.damp, s.coat].every(Number.isFinite))) return;
-    }
+    const { at, preview, ...data } = saved;
+    if (!Number.isSafeInteger(at) || !Number.isFinite(new Date(at).getTime()) || !sound({ format: FORMAT, ...data })) return;
+    if (typeof preview !== 'string' || preview.length > 65536 || !/^data:image\/jpeg;base64,[a-zA-Z0-9+/]+={0,2}$/.test(preview)) delete saved.preview;
     return saved;
   } catch { return; }
 }
 
-export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (saved: Favorite) => void) {
+/** A small reminder of the pile. A missing picture must not cost you a fire. */
+export function thumbnail(canvas: HTMLCanvasElement): string | undefined {
+  try {
+    const shot = document.createElement('canvas');
+    shot.width = 180;
+    shot.height = 108;
+    const ctx = shot.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingQuality = 'high';
+    const scale = Math.min(shot.width / canvas.width, shot.height / canvas.height);
+    const w = canvas.width * scale, h = canvas.height * scale;
+    ctx.drawImage(canvas, (shot.width - w) / 2, (shot.height - h) / 2, w, h);
+    return shot.toDataURL('image/jpeg', 0.8);
+  } catch { return; }
+}
+
+export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (saved: Held) => void) {
   const section = panel.querySelector<HTMLDetailsElement>('#favorite')!;
   const status = section.querySelector<HTMLElement>('[role=status]')!;
   const save = section.querySelector<HTMLButtonElement>('#remember')!;
   const open = section.querySelector<HTMLButtonElement>('#recall')!;
   const forget = section.querySelector<HTMLButtonElement>('#forget')!;
+  const places = Array.from(section.querySelectorAll('label'), (label, i) => ({
+    radio: label.querySelector('input')!, image: label.querySelector('img')!, caption: label.querySelector('span')!,
+    key: i ? STORE + '-' + (i + 1) : STORE, number: i + 1,
+  }));
+  const selected = () => places.find(p => p.radio.checked)!;
+
   function read() {
     try {
-      const raw = localStorage.getItem(STORE);
-      const saved = raw ? unpack(raw) : undefined;
-      open.hidden = !saved;
-      forget.hidden = raw === null;
-      save.textContent = raw === null ? 'Save this fire' : 'Replace saved fire';
+      const current = selected();
+      let saved: Favorite | undefined;
+      for (const p of places) {
+        const raw = localStorage.getItem(p.key);
+        const fire = raw ? unpack(raw) : undefined;
+        p.image.hidden = !fire?.preview;
+        if (fire?.preview) p.image.src = fire.preview;
+        else p.image.removeAttribute('src');
+        p.caption.textContent = raw === null ? p.number + ' · Empty' : 'Fire ' + p.number;
+        if (p !== current) continue;
+        saved = fire;
+        open.hidden = !saved;
+        forget.hidden = raw === null;
+        save.textContent = raw === null ? 'Save this fire' : 'Replace';
+        if (!saved) status.textContent = raw === null ? 'No fire saved here yet.' : 'This fire could not be read.';
+      }
       if (saved) {
         const n = saved.fire.scene.logs.length;
         const when = new Date(saved.at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
         status.textContent = `${n ? n + (n === 1 ? ' piece' : ' pieces') : 'Bare coals'} · ${when}`;
-      } else status.textContent = raw === null ? 'No fire saved yet.' : 'This fire could not be read.';
+      }
+      save.disabled = false;
       return saved;
     } catch {
-      open.hidden = forget.hidden = true;
+      open.hidden = forget.hidden = save.disabled = true;
       status.textContent = 'This browser has blocked storage.';
     }
   }
+  section.addEventListener('change', read);
   section.addEventListener('toggle', () => {
     if (!section.open) return;
     read();
     section.scrollIntoView({ block: 'nearest' });
   });
   window.addEventListener('storage', e => {
-    if (section.open && (!e.key || e.key === STORE)) read();
+    if (section.open && (!e.key || places.some(p => p.key === e.key))) read();
   });
   save.addEventListener('click', () => {
     try {
-      if (localStorage.getItem(STORE) !== null && !window.confirm('Replace your saved fire with this one?')) return;
+      const { key, number } = selected();
+      if (localStorage.getItem(key) !== null && !window.confirm(`Replace fire ${number} with this one?`)) return;
       const raw = JSON.stringify(capture());
       if (!unpack(raw)) {
         status.textContent = 'Let the wood settle, then try saving again.';
         return;
       }
-      localStorage.setItem(STORE, raw);
+      localStorage.setItem(key, raw);
       if (read()) {
         status.textContent = 'Saved · ' + status.textContent;
-        open.scrollIntoView({ block: 'nearest' });
+        section.scrollIntoView({ block: 'nearest' });
         save.scrollIntoView({ block: 'nearest' });
       }
     } catch { status.textContent = 'Could not save this fire. Check browser storage.'; }
@@ -101,8 +108,9 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
   });
   forget.addEventListener('click', () => {
     try {
-      if (!window.confirm('Forget your saved fire? The current fire will keep burning.')) return;
-      localStorage.removeItem(STORE);
+      const { key, number } = selected();
+      if (!window.confirm(`Forget fire ${number}? The current fire will keep burning.`)) return;
+      localStorage.removeItem(key);
       read();
       save.focus();
     } catch { status.textContent = 'Could not remove the saved fire.'; }

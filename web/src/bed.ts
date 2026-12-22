@@ -18,8 +18,6 @@ const LAST_GLOW = 0.06;
 /** How much of a breath reaches coals this far along the bed, as in fire.wgsl. */
 const breath = (offset: number) => Math.exp(-((offset / 0.12) ** 2));
 
-export const halfTrack = (reach: number) => Math.ceil(reach / PITCH) + 1;
-
 export class EmberBed {
   private heat = new Float64Array(0);
   private half = 0;
@@ -27,7 +25,7 @@ export class EmberBed {
   private undisturbed = true;
 
   fit(reach: number): void {
-    const half = halfTrack(reach);
+    const half = Math.ceil(reach / PITCH) + 1;
     if (half <= this.half) return;
     const heat = new Float64Array(3 * (2 * half + 1)).fill(this.outside);
     heat.set(this.heat, 3 * (half - this.half));

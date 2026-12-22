@@ -192,7 +192,10 @@ h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.02
 #shape[open] { padding-bottom: 12px; }
 #reset-flames { margin-top: 8px; width: 100%; box-shadow: inset 0 0 0 1px var(--line); }
 #favorite [role=status] { color: var(--cream); }
-#favorite button { width: 100%; margin-block: 6px; box-shadow: inset 0 0 0 1px var(--line); }
+#favorite .choices label { min-width: 0; min-height: 72px; flex-direction: column; padding: 5px; }
+#favorite img { display: block; width: 100%; max-width: 108px; border-radius: 4px; }
+#favorite button { width: 100%; margin-block: 4px; box-shadow: inset 0 0 0 1px var(--line); }
+#favorite .manage { display: flex; gap: 6px; }
 #favorite #recall { background: #61371e; }
 #favorite #forget { box-shadow: none; color: var(--dim); }
 #supply .row { justify-content: space-between; margin-block: 8px; }
@@ -491,12 +494,19 @@ Start a log cabin fire</button>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0ZM12 10v7m6-11h2m-2 4h1"/><circle cx="12" cy="17.5" r="1"/></svg>
 Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
 <details id="favorite">
-<summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved fire<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
-<p>Keep one fire in this browser. Return to the same wood, coals and airflow with your current tending and timer.</p>
+<summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-6-4-6 4z"/></svg>Saved fires<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
+<p>Keep up to three fires in this browser. Your tending and timer stay in effect.</p>
+<div class="choices" role="radiogroup" aria-label="Saved fires">
+<label><input type="radio" name="favorite" value="1" checked><img alt="" hidden><span>1 · Empty</span></label>
+<label><input type="radio" name="favorite" value="2"><img alt="" hidden><span>2 · Empty</span></label>
+<label><input type="radio" name="favorite" value="3"><img alt="" hidden><span>3 · Empty</span></label>
+</div>
 <p role="status"></p>
-<button type="button" id="remember">Save this fire</button>
 <button type="button" id="recall" hidden>Return to saved fire</button>
-<button type="button" id="forget" hidden>Forget saved fire</button>
+<div class="manage">
+<button type="button" id="remember">Save this fire</button>
+<button type="button" id="forget" hidden>Forget</button>
+</div>
 </details>
 <div class="actions">
 <button type="button" id="lay" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg><span>Add log</span><kbd aria-hidden="true">A</kbd></button>
