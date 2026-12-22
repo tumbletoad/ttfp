@@ -11,7 +11,7 @@ import type { Poses } from './poses';
 import { compile } from './pipelines';
 import type { Passes } from './timing';
 
-type Resource = GPUTexture | GPUBuffer | GPUSampler;
+type Resource = GPUTexture | GPUBuffer | GPUBufferBinding | GPUSampler;
 type Dispatch = (pass: GPUComputePassEncoder) => void;
 
 function solverPipelines(device: GPUDevice) {
@@ -106,9 +106,13 @@ export class Volume {
     this.tiles = storage(n / 64);
     this.dispatch = storage(3, GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
     const source = this.source = storage(n);
-    const p = storage(n / 4), q = storage(n / 4), rhs = storage(n / 4);
-
     const { gridUniform: g, buffer: f, stepUniform: s } = this.grid;
+    // Only p survives a step. Each temporary uses 12/16 of a projection field.
+    // The full projection replaces both before sparks, drawing or readback.
+    const cells = n / 4;
+    const scratch = (at: number) => ({ buffer: f, offset: 4 * at, size: 4 * cells });
+    const p = { buffer: storage(cells) }, q = scratch(this.grid.at.heat), rhs = scratch(this.grid.at.burn);
+
     const { pipes, linear } = k;
     const eddies = k.bind(pipes.eddies, { 0: g, 1: f, 2: s }, width / 8 + 1, height / 32);
     const gusts = k.bind(pipes.gusts, { 0: g, 1: f, 2: s }, width / 64);
@@ -118,7 +122,7 @@ export class Volume {
     const cubes = (pipe: GPUComputePipeline, fields: Record<number, Resource>, t: GPUTexture) =>
       k.bind(pipe, { ...fields, 7: t }, t.width / 4, t.height / 4, t.depthOrArrayLayers / 4);
     const divergence = flow(pipes.divergence, { 0: g, 3: advected, 7: curl, 14: rhs });
-    const relax = (a: GPUBuffer, b: GPUBuffer) => flow(pipes.relax, { 0: g, 2: s, 12: a, 13: b, 14: rhs });
+    const relax = (a: GPUBufferBinding, b: GPUBufferBinding) => flow(pipes.relax, { 0: g, 2: s, 12: a, 13: b, 14: rhs });
     const ping = relax(p, q), pong = relax(q, p);
     const project = cubes(pipes.project, { 0: g, 3: advected, 5: this.geometry, 9: linear, 12: p }, this.velocity);
 
