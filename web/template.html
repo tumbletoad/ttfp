@@ -147,9 +147,10 @@ header {
   background: radial-gradient(ellipse 195px 96px at 14% 0, #71381666, transparent), linear-gradient(#251e19, #191613);
 }
 header > svg { width: 25px; height: 28px; color: var(--gold); stroke-width: 1.6; }
-h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.025em; }
-.close, #full { width: 44px; margin-right: -10px; color: var(--dim); }
-#panel:has(#full[hidden]) :is(#full-key, #full-key + dd) { display: none; }
+h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.025em; }
+.close, #full, #pop { width: 44px; margin-right: -12px; color: var(--dim); }
+#panel:has(#full[hidden]) :is(#full-key, #full-key + dd),
+#panel:has(#pop[hidden]) :is(#pop-key, #pop-key + dd) { display: none; }
 #full[aria-pressed=false] .leave, #full[aria-pressed=true] .enter { display: none; }
 [role=tablist] { display: flex; flex: none; gap: 10px; background: #191613; box-shadow: inset 0 -1px var(--line); }
 [role=tab] { position: relative; flex: 1; color: var(--dim); font-size: 13px; font-weight: 500; }
@@ -257,7 +258,10 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .row input { appearance: auto; width: 20px; height: 20px; }
   .row input::before { display: none; }
 }
-canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #tray, #aim, #cut), #aim[hidden] + #cut { display: none; }
+body.afloat > :not(#home), body:not(.afloat) > #home, #aim[hidden] + #cut,
+body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #tray, #aim, #cut) { display: none; }
+#home { position: fixed; inset: 0; margin: auto; width: max-content; height: 44px; padding-inline: 16px; color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); }
+#home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
 .carrying #thermo-read { visibility: hidden; }
 #thermo i, #aim {
@@ -310,6 +314,7 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 <body>
 <canvas tabindex="-1" aria-label="Fireplace"></canvas>
 <canvas id="meter" hidden></canvas>
+<button id="home" type="button">Bring the fire back</button>
 <button id="rack" type="button" aria-label="Tend the fire" title="Tend the fire" popovertarget="tray">
 <svg viewBox="0 0 28 24" aria-hidden="true"><circle cx="6" cy="16" r="4"/><circle cx="14" cy="16" r="4"/><circle cx="10" cy="9" r="4"/><path d="m3 13 4-6m1-1 6-3q4-1 6 3M17 19l3-2m0-7 3 3 3-3"/></svg>
 </button>
@@ -386,6 +391,7 @@ Chop <kbd aria-hidden="true">K</kbd></button>
 <svg viewBox="0 0 28 30" aria-hidden="true"><path d="M5 22C1 15 11 12 10 5c2 1 4 3 4 5 2-2 3-5 2-8 9 7 11 14 6 20M10 21c-3-4 3-6 4-9 0 3 7 5 4 9"/><path d="m3 24 22 4M3 28l22-4"/></svg>
 <h2 id="heading">Hearth settings</h2>
 <button type="button" id="full" aria-label="Full screen" title="Full screen (S)" aria-keyshortcuts="S" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="enter" d="M5 9V5h4m6 0h4v4m0 6v4h-4m-6 0H5v-4"/><path class="leave" d="M9 5v4H5m14 0h-4V5m0 14v-4h4M5 15h4v4"/></svg></button>
+<button type="button" id="pop" aria-label="Float in a small window" title="Float in a small window (O)" aria-keyshortcuts="O"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10V5H4v14h7M14 14h7v5h-7z"/></svg></button>
 <button class="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </header>
 <div role="tablist" aria-label="Settings">
@@ -544,6 +550,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
 <dt>Performance meter</dt><dd><kbd>M</kbd></dd>
 <dt id="full-key">Full screen</dt><dd><kbd>S</kbd></dd>
+<dt id="pop-key">Small window</dt><dd><kbd>O</kbd></dd>
 <dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
 </dl>
 </section>
