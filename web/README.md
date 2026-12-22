@@ -48,6 +48,8 @@ Tap the pale ash on the coals to brush a little aside. The powder settles back o
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add** becomes **Remove**. Drop it there to take it out. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
+To move wood without dragging, choose **Move** or press **G**. Tap a piece to lift it, then tap where to set it down. If you drag the piece instead, it follows your hand as usual. With a keyboard or remote, aim with the arrows. A gold ring shows when you can pick up wood. Press Enter to lift it. Move it with the arrows, then press Enter again to let go. Other logs can block the way. Press Escape or choose × to cancel.
+
 Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
 
 Choose **Chop** or press **K** to cut a long log into shorter pieces. Aim along the wood. The gold line shows the cut and stops short of either end. Release your finger or mouse button to chop, or use the arrows and press Enter. Press Escape before letting go to cancel. The two pieces keep the heat and fuel from their part of the log. You can move them separately or chop a long piece again.
@@ -89,6 +91,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | W, F, B, C | Choose water, fuel, the blowtorch or copper |
 | X | Sweep wood away |
 | K | Chop a log in two |
+| G | Move a piece without dragging |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | P | Pause for a photo or resume |

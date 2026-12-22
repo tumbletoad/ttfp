@@ -201,7 +201,7 @@ class Element extends EventTarget {
 
 function hearth(open = false) {
   const canvas = new Element(), add = new Element();
-  const mark = { hidden: true, style: { setProperty() {} } };
+  const mark = { hidden: true, classList: new Classes(), style: { setProperty() {} } };
   const cut = { hidden: true, style: {} };
   let under: Element | null = canvas;
   Object.assign(globalThis, {
@@ -600,6 +600,90 @@ test('repeating OK or sweeping with arrows ends a remote sweep on release', () =
     h.key(key, { repeat: key === 'Enter' });
     h.up('Enter');
     assert.ok(!h.hands.armed && !h.hands.busy);
+  }
+});
+
+test('Move starts on visible wood and hiding the tab returns the log to its old place', () => {
+  const h = hearth();
+  h.hands.select('water', true);
+  for (let i = 0; i < 13; i++) h.key('ArrowUp', { shiftKey: true });
+  h.hands.select('move', true);
+  assert.ok(h.mark.classList.contains('ready'));
+  const before = h.fire.scene.pack();
+  h.key('Enter');
+  assert.ok(h.hands.lifting && !h.mark.classList.contains('ready'));
+  for (let i = 0; i < 12; i++) h.step();
+  document.dispatchEvent(new Event('visibilitychange'));
+  assert.ok(!h.hands.busy && !h.hands.armed);
+  assert.deepEqual(h.fire.scene.pack(), before);
+});
+
+test('Move lifts the same log, follows the arrow keys and puts it down on a second press', () => {
+  const h = hearth();
+  const { log } = h.fire.scene.pick(0, 0.24)!;
+  const x = (log.a[0] + log.b[0]) / 2;
+  h.hands.select('move', true);
+  h.key('Enter');
+  h.key('Enter', { repeat: true });
+  h.up('Enter');
+  for (let i = 0; i < 10; i++) h.step();
+  assert.ok(h.hands.lifting && h.hands.busy);
+  for (let i = 0; i < 5; i++) h.key('ArrowRight', { shiftKey: true });
+  h.key(' ');
+  for (let i = 0; i < 50; i++) h.step();
+  assert.ok(!h.hands.lifting && !h.hands.busy && !h.hands.armed);
+  const moved = h.fire.scene.logs.find(l => l.grain === log.grain)!;
+  assert.ok((moved.a[0] + moved.b[0]) / 2 > x + 0.15);
+  assert.equal(h.tended.at(-1)?.holding, false);
+  assert.equal(h.taps(), 0);
+});
+
+test('a drag with Move selected still carries the original log and never lifts the one at release', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    function drag(armed: boolean) {
+      const h = hearth();
+      const source = h.fire.scene.pick(0, 0.24)!.log;
+      assert.notEqual(h.fire.scene.pick(0.32, 0.24)!.log.grain, source.grain);
+      if (armed) h.hands.select('move');
+      const down = { pointerType, button: 0, buttons: 1 };
+      h.send(h.canvas, 'pointerdown', 0, 0.24, down);
+      for (let i = 1; i <= 25; i++) {
+        h.send(h.window, 'pointermove', 0.32 * i / 25, 0.24 + 0.27 * Math.sin(Math.PI * i / 25), down);
+        h.step();
+      }
+      for (let i = 0; i < 10; i++) h.step();
+      h.send(h.window, 'pointerup', 0.32, 0.24, { ...down, buttons: 0 });
+      h.send(h.canvas, 'click', 0.32, 0.24, { pointerType, detail: 1 });
+      assert.ok(!h.hands.busy && !h.hands.armed);
+      assert.equal(h.tended.at(-1)?.picked, source.grain);
+      return h.fire.scene.pack();
+    }
+    assert.deepEqual(drag(true), drag(false));
+  }
+});
+
+test('Move takes two separate taps, and cancellation can still restore a piece in transit', () => {
+  for (const cancel of [true, false]) {
+    const h = hearth(), { log } = h.fire.scene.pick(0, 0.24)!;
+    const tap = (x: number, y: number) => {
+      h.send(h.canvas, 'pointerdown', x, y, { pointerType: 'touch', button: 0, buttons: 1 });
+      h.send(h.window, 'pointerup', x, y, { pointerType: 'touch', button: 0, buttons: 0 });
+      h.send(h.canvas, 'click', x, y, { pointerType: 'touch', detail: 1 });
+    };
+    h.hands.select('move');
+    tap(0, 0.74);
+    assert.ok(!h.hands.busy && h.hands.armed);
+    tap(0, 0.24);
+    assert.ok(h.hands.lifting);
+    tap(-0.4, 0.6);
+    h.step();
+    assert.ok(h.hands.busy);
+    if (cancel) h.hands.cancel();
+    else for (let i = 0; i < 50; i++) h.step();
+    assert.ok(!h.hands.armed && !h.hands.busy);
+    const moved = h.fire.scene.logs.find(l => l.grain === log.grain)!;
+    if (cancel) assert.deepEqual(moved.a, log.a);
+    else assert.ok((moved.a[0] + moved.b[0]) / 2 < -0.3);
   }
 });
 
