@@ -62,7 +62,9 @@ The coals cool where the fire dies back. With automatic feeding off, the edges g
 
 The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size and the performance meter. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
+
+While the fire is in sight the display does not dim or lock, as with a video. Hide the tab or turn off **Keep the screen on** and it sleeps as usual. Safari waits for your first tap or key.
 
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
@@ -93,7 +95,7 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
-Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size and the meter. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
+Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 

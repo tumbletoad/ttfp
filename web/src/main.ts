@@ -2,6 +2,7 @@
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
+import { awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
 import { Fire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
@@ -40,6 +41,8 @@ const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const panel = document.querySelector<HTMLDialogElement>('#panel')!;
+const keepOn = panel.querySelector<HTMLInputElement>('[name=awake]')!;
+const keepAwake = awake(() => keepOn.checked && !canvas.hidden, navigator.wakeLock);
 
 const FPS = ['60', 'uncapped'] as const;
 type Fps = (typeof FPS)[number];
@@ -59,6 +62,7 @@ interface Stored {
   fps?: Fps;
   quality?: Quality;
   meter?: boolean;
+  awake?: boolean;
   ui?: UiSize;
   tending?: Tending;
   /** Devices lost in a row, each followed by a reload a level lower. */
@@ -66,7 +70,7 @@ interface Stored {
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'meter', 'ui', 'tending', 'losses', 'lossId'] as const;
+const STORED = ['level', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -112,6 +116,7 @@ function fail(why: string, next?: string): void {
   if (detail) detail.textContent = why;
   if (next) m.querySelector('.next')!.textContent = next;
   canvas.hidden = true;
+  keepAwake();
   if (panel.open) panel.close();
 }
 
@@ -556,6 +561,9 @@ async function start(): Promise<void> {
     } else if (t === showStats) {
       showMeter(showStats.checked);
       save({ meter: showStats.checked });
+    } else if (t === keepOn) {
+      keepAwake();
+      save({ awake: t.checked });
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
     }
@@ -911,6 +919,14 @@ async function start(): Promise<void> {
     if (thermo.on) thermo.submitted();
     cpu?.close();
   };
+
+  keepOn.checked = stored.awake !== false;
+  // Some web views have no screen lock.
+  keepOn.parentElement!.hidden = !navigator.wakeLock;
+  keepAwake();
+  // A hidden tab loses the lock, and Safari grants the first one only after a press.
+  document.addEventListener('visibilitychange', keepAwake);
+  for (const press of ['pointerup', 'keydown']) window.addEventListener(press, keepAwake, true);
 
   // What the CPU did before this is the page's start.
   cpu?.started();
