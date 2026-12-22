@@ -110,6 +110,20 @@ test('30 fps draws half as often while the fire still takes sixty steps per seco
   }
 });
 
+test('slow motion keeps the fraction of a tick through a change of speed or frame rate', () => {
+  const clock = new Clock();
+  const draw = (fps: '60' | '30', speed: number, frames: number) => {
+    const { most, regular } = batch[fps];
+    const dt = speed / Number(fps);
+    return Array.from({ length: frames }, () => clock.take(dt, most, regular));
+  };
+  assert.deepEqual(draw('60', 0.25, 7), [0, 0, 0, 1, 0, 0, 0]);
+  assert.deepEqual(draw('60', 0.5, 4), [1, 0, 1, 0]);
+  assert.deepEqual(draw('30', 1, 2), [2, 2]);
+  assert.deepEqual(draw('30', 0.25, 2), [1, 0]);
+  assert.ok(Math.abs(clock.alpha - 0.75) < 1e-9);
+});
+
 test('a 60 Hz display with a millisecond of jitter draws every frame', () => {
   const n = drawn(60, 10, 1);
   assert.ok(n >= 598, `drew ${n} of 600`);
