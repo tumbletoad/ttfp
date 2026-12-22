@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Cap, Clock, Refresh } from '../src/pace';
+import { batch, Cap, Clock, rateCap, Refresh } from '../src/pace';
 
 test('the default draws at even intervals, including on displays that cannot divide down to 60', () => {
   const frames = 1200;
@@ -9,12 +9,12 @@ test('the default draws at even intervals, including on displays that cannot div
     [144, 1], [165, 1], [180, 3], [239.76, 4], [240, 4],
   ]) {
     const refresh = new Refresh();
-    const cap = new Cap(1000 / 60);
+    const cap = rateCap('60', true)!;
     const draws: number[] = [];
     for (let k = 0; k < 2 * frames; k++) {
       const now = Math.round((k * 10000) / hz) / 10;
       refresh.tick(now);
-      if (refresh.fps !== '60' || cap.take(now, true)) draws.push(k);
+      if (refresh.fps !== '60' || cap.take(now)) draws.push(k);
     }
     const settled = draws.filter((k) => k >= frames);
     assert.equal(settled.length, frames / stride, `${hz} Hz`);
@@ -56,13 +56,13 @@ test('coarse timestamps preserve the rate when every third callback is missing',
 
 test('missing callbacks cannot change a known 120 Hz cadence into 60 Hz', () => {
   const refresh = new Refresh();
-  const cap = new Cap(1000 / 60);
+  const cap = rateCap('60', true)!;
   let draws = 0;
   for (let k = 0; k < 240; k++) {
     if (k >= 120 && k % 2) continue;
     const now = (k * 1000) / 120;
     refresh.tick(now);
-    if (refresh.fps === '60' && cap.take(now, true) && k >= 120) draws++;
+    if (refresh.fps === '60' && cap.take(now) && k >= 120) draws++;
   }
   assert.equal(refresh.fps, '60');
   assert.equal(draws, 60);
@@ -87,6 +87,36 @@ test('a capped display draws 60 frames a second at every rate from 60 Hz up', ()
   for (const hz of [60, 75, 120, 144, 165]) {
     const n = drawn(hz, 10);
     assert.ok(Math.abs(n - 600) <= 2, `${hz} Hz drew ${n} frames in 10 s`);
+  }
+});
+
+test('30 fps keeps the fire at sixty steps per second, even with uneven draw intervals', () => {
+  assert.equal(rateCap('uncapped'), undefined);
+  const { most, regular } = batch['30'];
+  for (const hz of [30, 34, 50, 59.94, 60, 75, 90, 120, 144]) {
+    const cap = rateCap('30')!, clock = new Clock();
+    let last = 0, frames = 0, steps = 0;
+    for (let k = 0; k < hz * 10; k++) {
+      const now = Math.round(k * 10000 / hz) / 10;
+      if (!cap.take(now)) continue;
+      frames++;
+      const taken = clock.take((now - last) / 1000, most, regular);
+      if (k && hz % 30 === 0) assert.equal(taken, 2, `${hz} Hz jumped at ${now} ms`);
+      steps += taken;
+      last = now;
+    }
+    assert.ok(Math.abs(frames - 300) <= 1, `${hz} Hz drew ${frames} frames`);
+    assert.ok(Math.abs(steps - last * 60 / 1000) <= 1, `${hz} Hz took ${steps} steps`);
+  }
+});
+
+test('30 fps keeps an even stride on fractional refresh rates', () => {
+  for (const [hz, stride] of [[59.94, 2], [60.004, 2], [119.88, 4]]) {
+    const cap = rateCap('30')!;
+    for (let k = 0; k < hz * 60; k++) {
+      const now = Math.round(k * 10000 / hz) / 10;
+      assert.equal(cap.take(now), k % stride === 0, `${hz} Hz at callback ${k}`);
+    }
   }
 });
 

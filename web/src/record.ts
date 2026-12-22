@@ -4,6 +4,7 @@
 
 import type { Tending } from './fire';
 import type { Params } from './life';
+import type { Fps } from './pace';
 import { type CpuSpans, type CpuStage, spread } from './profile';
 import type { Volume } from './volume';
 import type { Method, Timing, Unavailable } from './timing';
@@ -12,7 +13,7 @@ import type { Method, Timing, Unavailable } from './timing';
 export interface RecordFrame {
   /** The callback's timestamp, ms after the first frame of the record. */
   t: number;
-  /** Whether the frame was drawn, or skipped to hold the frame rate at 60. */
+  /** Whether the frame was drawn or skipped to hold the chosen frame rate. */
   drawn: boolean;
   /** Solver steps the frame ran. */
   steps: number;
@@ -29,7 +30,7 @@ export interface RecordFrame {
 
 /** How the page runs and what it draws at a moment. */
 export type RecordState = Volume['size'] & {
-  fps: '60' | 'uncapped';
+  fps: Fps;
   quality: 'auto' | 'high' | 'medium' | 'low';
   /** The quality level, 0 the best, and its render scale. */
   level: number;
@@ -105,7 +106,7 @@ export interface Recording {
     passes: Record<string, number>;
     /** The same for their own times, which add up to `frame.unionMs`. See `GpuStage.own`. */
     own: Record<string, number>;
-    /** The timed frames by their solver steps, 0 to 3: how many, the spans' and own ms of each pass or stage summed over them, and the frames' sum and union. */
+    /** The timed frames by their solver steps, the spans' and own ms of each pass or stage summed over them, and the frames' sum and union. */
     bySteps: { steps: number; frames: number; ms: Record<string, number>; own: Record<string, number>; sumMs: number; unionMs: number }[];
     /** Each pass, or with `profile` each stage, as timed over the record. */
     stages: GpuStage[];
