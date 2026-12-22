@@ -26,6 +26,7 @@ import type { Passes } from './timing';
 
 const NEAR = 0.03;
 const FAR = [0.14, 0.35, 0.8];
+const SPILL = 0.075;
 const GLOW_NEAR = 0.01;
 const GLOW_WIDE = 0.045;
 /** Of the eye's glow around bright light: the shares of the near and the wide glow. */
@@ -178,6 +179,9 @@ export class Renderer {
   private pyramid: GPUTexture[] = [];
   private pyramidGroups: GPUBindGroup[] = [];
   private lights: Blur[] = [];
+  private spill: GPUTexture[] = [];
+  private spillGroups: GPUBindGroup[] = [];
+  private spillBlur!: Blur;
   private cur = 0;
   // At the canvas's resolution.
   w = 0;
@@ -419,6 +423,10 @@ export class Renderer {
       const l = wanted[i];
       return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned, l === wanted[i + 1]);
     });
+    // Keep the color of the blended flames at a coarser scale than their shadows.
+    const level = Math.max(2, levelFor(SPILL));
+    [this.spill, this.spillGroups] = this.halvings(this.flameMix, level, owned, this.pipes.downsample, 2);
+    this.spillBlur = this.blur(this.spill[level - 2], level, SPILL / (2 ** level * h), owned, false, this.pipes.glow);
     this.bindSparks(sparks);
     this.thermalGroup = d.createBindGroup({
       layout: this.pipes.thermal.getBindGroupLayout(0),
@@ -684,6 +692,7 @@ export class Renderer {
       { binding: 19, resource: { buffer: this.bedLight } },
       { binding: 20, resource: { buffer: this.poses.wood } },
       { binding: 21, resource: { buffer: this.timber.heat.table } },
+      { binding: 22, resource: this.spillBlur.out.createView() },
     ];
     this.compositeGroup = d.createBindGroup({ layout: this.pipes.composite.getBindGroupLayout(0), entries: hearth });
     // A remnant brings its own material and wood.
@@ -851,15 +860,15 @@ export class Renderer {
     passes?: Passes,
     blurStage?: string,
   ): GPUComputePassEncoder {
-    const bloom = levels === this.bloom;
-    const reduce = bloom ? this.pipes.downsample : this.pipes.halve;
+    const glow = levels === this.bloom || levels === this.spill;
+    const reduce = glow ? this.pipes.downsample : this.pipes.halve;
     groups.forEach((group, l) => {
       pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : reduce);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(levels[l].width / 8), Math.ceil(levels[l].height / 8));
     });
     if (passes && blurStage) pass = passes.stage(pass, blurStage);
-    pass.setPipeline(bloom ? this.pipes.glow : this.pipes.blur);
+    pass.setPipeline(glow ? this.pipes.glow : this.pipes.blur);
     for (const b of blurs) {
       for (const group of b.groups) {
         pass.setBindGroup(0, group);
@@ -879,6 +888,7 @@ export class Renderer {
     pass.setPipeline(this.pipes.blend);
     pass.setBindGroup(0, this.blendGroups[this.cur]);
     pass.dispatchWorkgroups(g.nx / 8, Math.ceil(g.ny / 28));
+    pass = this.runPyramid(pass, this.spillGroups, this.spill, [this.spillBlur]);
     if (this.airGroup) {
       pass.setPipeline(this.pipes.doubleFlame);
       pass.setBindGroup(0, this.airGroup);
