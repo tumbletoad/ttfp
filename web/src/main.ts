@@ -1149,32 +1149,35 @@ async function start(): Promise<void> {
       const tending = fire.tending;
       // The size as the frame is drawn: under Auto it may differ from the window's.
       const [w, h] = [canvas.width, canvas.height];
+      const row = 4 * w;
+      const bpr = Math.ceil(row / 256) * 256;
       const texture = device.createTexture({ size: [w, h], format, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC });
-      const bpr = Math.ceil((4 * w) / 256) * 256;
-      const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-      renderer.update(alpha, fire.reach());
-      const encoder = device.createCommandEncoder();
-      renderer.frame(encoder, texture.createView(), passes);
-      encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
-      device.queue.submit([encoder.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      const src = new Uint8Array(buf.getMappedRange());
-      const out = new Uint8Array(4 * w * h);
-      const bgra = format === 'bgra8unorm';
-      for (let y = 0; y < h; y++) {
-        for (let x = 0; x < w; x++) {
-          const s = y * bpr + 4 * x;
-          const d = 4 * (y * w + x);
-          out[d] = src[s + (bgra ? 2 : 0)];
-          out[d + 1] = src[s + 1];
-          out[d + 2] = src[s + (bgra ? 0 : 2)];
-          out[d + 3] = 255;
+      let buf: GPUBuffer | undefined;
+      try {
+        buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+        renderer.update(alpha, fire.reach());
+        const encoder = device.createCommandEncoder();
+        renderer.frame(encoder, texture.createView(), passes);
+        encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
+        device.queue.submit([encoder.finish()]);
+        await buf.mapAsync(GPUMapMode.READ);
+        // The tone pass writes opaque pixels. Drop any row padding before swapping channels.
+        const src = new Uint8Array(buf.getMappedRange());
+        const rgba = new Uint8Array(row * h);
+        if (bpr === row) rgba.set(src);
+        else for (let y = 0; y < h; y++) rgba.set(src.subarray(y * bpr, y * bpr + row), y * row);
+        if (format === 'bgra8unorm') {
+          for (let i = 0; i < rgba.length; i += 4) {
+            const blue = rgba[i];
+            rgba[i] = rgba[i + 2];
+            rgba[i + 2] = blue;
+          }
         }
+        return { width: w, height: h, rgba, tending };
+      } finally {
+        buf?.destroy();
+        texture.destroy();
       }
-      buf.unmap();
-      buf.destroy();
-      texture.destroy();
-      return { width: w, height: h, rgba: out, tending };
     },
     /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
     async bench(seconds: number): Promise<unknown> {
