@@ -682,7 +682,9 @@ async function start(): Promise<void> {
           target.click();
           return;
         }
-        const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy;
+        // Add and Fresh fire share a line.
+        const across = Number(target.id === 'lay' && dx > 0) - Number(target.id === 'relight' && dx < 0);
+        const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
           '.close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
