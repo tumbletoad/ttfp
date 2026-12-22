@@ -167,6 +167,20 @@ function hearth(seed = 17, w = 1440, h = 900) {
   return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults());
 }
 
+test('a chop between adding wood and the next tick divides the new piece only once', () => {
+  const fire = hearth();
+  const before = fire.scene.logs.map(l => l.grain);
+  const added = fire.scene.fresh()!;
+  const log = { ...added, a: [-0.18, 0.65, 0], b: [0.18, 0.65, 0] } as typeof added;
+  fire.tend(fire.scene.place(log)!);
+  const hit = fire.scene.pick(0, 0.65)!;
+  assert.equal(fire.chop(hit), undefined);
+  fire.advance(DT, defaults(), 1);
+  assert.deepEqual(fire.scene.logs.filter(l => l.source !== log.grain).map(l => l.grain), before);
+  assert.equal(fire.scene.logs.length, before.length + 2);
+  assert.ok(fire.probe().wood.every(Number.isFinite));
+});
+
 test('after a late sweep the first replacement gives off gas within a minute', () => {
   const fire = hearth(2, 390, 844), params = defaults();
   fire.tending = { autoFeed: true, target: 'small', autoKind: 'log', clearSpent: true };

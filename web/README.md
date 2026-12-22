@@ -48,7 +48,9 @@ Tap the pale ash on the coals to brush a little aside. The powder settles back o
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add** becomes **Remove**. Drop it there to take it out. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
-Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep wood away** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
+Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
+
+Choose **Chop** or press **K** to cut a long log into shorter pieces. Aim along the wood. The gold line shows the cut and stops short of either end. Release your finger or mouse button to chop, or use the arrows and press Enter. Press Escape before letting go to cancel. The two pieces keep the heat and fuel from their part of the log. You can move them separately or chop a long piece again.
 
 While you hold a log with the mouse, scroll up or down to turn it end over end around the spot you picked. Keep scrolling past the first half turn to swing the ends in depth as well. Scroll back to retrace the turn or stop a fast spin.
 
@@ -82,6 +84,7 @@ Press **S** or tap the corners beside the × in Settings to fill the whole scree
 | 1, 2, 3 | Choose a log, split or twig to place |
 | W, F, B, C | Choose water, fuel, the blowtorch or copper |
 | X | Sweep wood away |
+| K | Chop a log in two |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | M | Toggle the meter |

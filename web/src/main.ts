@@ -384,11 +384,11 @@ async function start(): Promise<void> {
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
   let notice = 0;
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on, (action, kind, full) => {
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on, (action, kind, problem) => {
     clearTimeout(notice);
-    said.classList.toggle('said', !full);
-    if (full) {
-      said.textContent = 'Hearth full. Remove a piece first.';
+    said.classList.toggle('said', !problem);
+    if (problem) {
+      said.textContent = problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.';
       notice = window.setTimeout(() => {
         said.textContent = '';
         said.classList.add('said');
@@ -400,7 +400,8 @@ async function start(): Promise<void> {
     panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
     intent.hidden = !action;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
-      action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' : action === 'sweep' ? 'Sweep wood' : 'Place ' + kind;
+      action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
+      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
     said.textContent = action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
@@ -480,8 +481,12 @@ async function start(): Promise<void> {
     wake(TAP_REST);
   };
   pieces.forEach(b => b.addEventListener('click', e => choose(b.dataset.piece as Action, !e.detail)));
-  tools.forEach(b => b.addEventListener('click', e => choose(b.dataset.tool as Action, !e.detail)));
-  tray.querySelector<HTMLButtonElement>('#sweep')!.addEventListener('click', e => choose('sweep', !e.detail));
+  const toolKeys = new Map<string, Action>();
+  tools.forEach(b => {
+    const tool = b.dataset.tool as Action;
+    toolKeys.set(b.getAttribute('aria-keyshortcuts')!.toLowerCase(), tool);
+    b.addEventListener('click', e => choose(tool, !e.detail));
+  });
   tray.addEventListener('beforetoggle', e => {
     if (e.newState !== 'open') return;
     if (hands.busy) return e.preventDefault();
@@ -666,7 +671,8 @@ async function start(): Promise<void> {
       return;
     }
     const armed = hands.armed; // Leaving remote mode can put Sweep away before X toggles it.
-    if (key === 'tab' || key === 'h' || key === '?' || /^[123wfbcx]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
+    const tool = toolKeys.get(key);
+    if (key === 'tab' || key === 'h' || key === '?' || /^[123]$/.test(key) || tool || (key === 't' && !panel.open)) setRemote(false);
     if (e.repeat) {
       if (key === 'enter' || (remote && dy && panel.open && e.target !== pages[2])) e.preventDefault();
       return;
@@ -676,8 +682,7 @@ async function start(): Promise<void> {
     else if (key === 'r') relight();
     else if (key === '1' || key === '2' || key === '3') {
       hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
-    } else if (key === 'w' || key === 'f' || key === 'b' || key === 'c' || key === 'x') {
-      const tool = key === 'w' ? 'water' : key === 'f' ? 'fuel' : key === 'b' ? 'torch' : key === 'c' ? 'copper' : 'sweep';
+    } else if (tool) {
       hands.shortcut(() => {
         if (armed === tool) hands.cancel();
         else choose(tool, true);
