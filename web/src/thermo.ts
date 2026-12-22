@@ -12,6 +12,7 @@ export interface Reading { label: string; kelvin?: number; note: string }
 export interface Taken {
   aim: number; gen: number; size: number; gx: number; nx: number;
   cell: number; wood: Float32Array; conditions: string[];
+  wind?: number;
   spent?: { slot: number; state: Float32Array }[];
   rows?: { from: number; count: number; j: number; fy: number };
 }
@@ -69,6 +70,15 @@ export function gas(rise: number, previous?: number): Reading {
   return { label: 'Peak gas', kelvin, note: 'along the view' };
 }
 
+export function airflow(x: number, y: number): string {
+  const speed = Math.hypot(x, y);
+  if (!Number.isFinite(speed)) return 'Air —';
+  if (speed < 0.05) return 'Air still';
+  const directions = ['right', 'up right', 'up', 'up left', 'left', 'down left', 'down', 'down right'];
+  const toward = directions[(8 + Math.round(4 * Math.atan2(y, x) / Math.PI)) % 8];
+  return `Air ${speed.toFixed(1)} m/s ${toward}`;
+}
+
 function degrees(kelvin: number, unit: 'C' | 'F'): string {
   const d = unit === 'C' ? kelvin - 273.15 : kelvin * 1.8 - 459.67;
   return `${Math.round(d / 10) * 10} °${unit}`;
@@ -81,6 +91,7 @@ export function format(r: Reading, unit: 'C' | 'F'): string {
 export class Thermometer {
   on = false;
   mapped = false;
+  flow = false;
   pinned = false;
   unit: 'C' | 'F' = 'C';
   u = 0.5;
@@ -92,6 +103,7 @@ export class Thermometer {
   private buffer?: GPUBuffer;
   private taken?: Taken;
   private shown?: [Reading, Reading];
+  private wind = '';
   private say?: string;
   private sample = -1;
   private readonly cells: NodeListOf<HTMLElement>;
@@ -101,6 +113,7 @@ export class Thermometer {
     root.querySelector('[data-pin]')!.addEventListener('click', () => this.pin());
     root.querySelector('[data-unit]')!.addEventListener('click', () => this.switchUnit());
     root.querySelector('[data-map]')!.addEventListener('click', () => this.map());
+    root.querySelector('[data-flow]')!.addEventListener('click', () => this.air());
     root.querySelector('[data-close]')!.addEventListener('click', () => this.toggle(false));
   }
 
@@ -108,6 +121,7 @@ export class Thermometer {
     if (on === this.on) return;
     this.on = on;
     this.root.hidden = !on;
+    if (!on && this.flow) this.air(false);
     if (!on && this.mapped) {
       this.mapped = false;
       this.scale();
@@ -176,6 +190,15 @@ export class Thermometer {
     this.tell(this.mapped ? 'Heat map on. Wood and coals in front of peak gas.' : 'Heat map off.');
   }
 
+  air(on = !this.flow): void {
+    if (!this.on && on) return;
+    this.flow = on;
+    this.root.querySelector('[data-flow]')!.setAttribute('aria-pressed', String(on));
+    this.root.querySelector<HTMLElement>('[data-wind]')!.hidden = !on;
+    this.reset();
+    this.tell(on ? 'Airflow on. Longer arrows show faster air.' : 'Airflow off.');
+  }
+
   reset(): void {
     this.gen++;
     this.shown = undefined;
@@ -202,7 +225,8 @@ export class Thermometer {
       rows = { from, count: x(gx - 0.5 + COAL_SPREAD / 2 / cell) + 2 - from, j: Math.floor(a), fy: a - Math.floor(a) };
     }
     // The map sees straight through the last image of a retired log.
-    const spent = this.mapped ? [] : p.spent(px, py), base = 16 + 8 * (rows?.count ?? 0);
+    const spent = this.mapped ? [] : p.spent(px, py), afterBed = 16 + 8 * (rows?.count ?? 0);
+    const wind = this.flow ? afterBed : undefined, base = afterBed + (this.flow ? 8 : 0);
     const size = base + (spent.length ? 16 * spent.length + 4 : 0);
     if (!this.buffer || this.buffer.size < size) {
       this.buffer?.destroy();
@@ -215,13 +239,17 @@ export class Thermometer {
     if (rows) for (let k = 0; k < 2; k++) {
       encoder.copyBufferToBuffer(p.therm, 4 * ((rows.j + k) * nx + rows.from), buffer, 16 + 4 * k * rows.count, 4 * rows.count);
     }
+    if (wind !== undefined) {
+      encoder.copyBufferToBuffer(p.grid.buffer, 4 * (p.grid.at.mu + j * nx + i), buffer, wind, 4);
+      encoder.copyBufferToBuffer(p.grid.buffer, 4 * (p.grid.at.mv + j * nx + i), buffer, wind + 4, 4);
+    }
     // Append each saved A/B/C pixel (4/4/8 bytes), then live A for the depth test.
     spent.forEach(({ rect, textures }, i) => {
       const origin = [px - rect[0], py - rect[1]];
       textures.forEach((texture, j) => encoder.copyTextureToBuffer({ texture, origin }, { buffer, offset: base + 16 * i + 4 * j }, [1, 1]));
     });
     if (spent.length) encoder.copyTextureToBuffer({ texture: p.a, origin: [px, py] }, { buffer, offset: size - 4 }, [1, 1]);
-    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, wood: p.wood.slice(), conditions: p.conditions, rows, spent };
+    this.taken = { aim: this.aimed, gen: this.gen, size, gx, nx, cell, wood: p.wood.slice(), conditions: p.conditions, rows, wind, spent };
   }
 
   submitted(): void {
@@ -239,6 +267,10 @@ export class Thermometer {
         ? { label: 'Peak gas', note: 'Peak gas outside the fire' }
         : gas(new Float32Array(bytes, 12, 1)[0], last);
       this.shown = [material(bytes, t), peak];
+      if (t.wind !== undefined) {
+        const [u, v] = new Float32Array(bytes, t.wind, 2);
+        this.wind = peak.kelvin === undefined ? 'Air —' : airflow(u, v);
+      }
       this.paint();
       if (t.aim === this.aimed && this.say !== undefined) {
         this.tell(this.say + this.words());
@@ -254,7 +286,7 @@ export class Thermometer {
     if (!this.shown) return '';
     const [m] = this.shown;
     const readings = this.shown.map(r => r.kelvin === undefined ? r.note : `${r.label} ${format(r, this.unit)}`).join(', ');
-    return readings + '.' + (m.kelvin === undefined ? '' : ` ${m.note}.`);
+    return readings + '.' + (m.kelvin === undefined ? '' : ` ${m.note}.`) + (this.flow ? ` ${this.wind}.` : '');
   }
 
   private tell(text: string): void {
@@ -265,6 +297,7 @@ export class Thermometer {
     const [m, g] = this.shown ?? [{ label: 'Surface', note: '' }, { label: 'Peak gas', note: '' }];
     [m.label, format(m, this.unit), g.label, format(g, this.unit), m.note]
       .forEach((text, k) => { this.cells[k].textContent = text; });
+    if (this.flow) this.root.querySelector('[data-wind]')!.textContent = this.shown ? this.wind : 'Air —';
     const other = this.unit === 'C' ? 'F' : 'C', unit = this.root.querySelector('[data-unit]')!;
     unit.textContent = `°${other}`;
     unit.setAttribute('aria-label', `Show in °${other}`);

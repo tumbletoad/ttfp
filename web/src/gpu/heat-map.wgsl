@@ -40,3 +40,47 @@ fn heat_map(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let rise = gas_grid[V.heat + ij.y * V.nx + ij.x];
   return vec4f(heat_color(AMBIENT + rise) * smoothstep(0.0, 170.0, rise), 1.0);
 }
+
+// Each arrow follows the projected flow that carries a spark at its centre.
+struct Arrow {
+  @builtin(position) pos: vec4f,
+  @location(0) local: vec2f,
+  @location(1) extent: f32,
+  @location(2) strength: f32,
+}
+
+@vertex
+fn air_at(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> Arrow {
+  let step = V.arrow_spacing;
+  let size = vec2u(V.w, V.h);
+  let count = max(vec2u(1u), size / step);
+  let tile = vec2u(index % count.x, index / count.x);
+  let origin = 0.5 * vec2f(size) + (vec2f(tile) + 0.5 - 0.5 * vec2f(count)) * f32(step);
+  let g = grid_at(vec4f(origin, 0.0, 1.0));
+  if (g.x < 0.0 || g.x >= f32(V.nx)) { return Arrow(); }
+  let k = u32(g.x) + u32(g.y) * V.nx;
+  let v = vec2f(gas_grid[V.mu + k], -gas_grid[V.mv + k]);
+  let speed = length(v);
+  if (speed < 0.05) { return Arrow(); }
+  let d = v / speed;
+  // Show the usual range linearly. A blast still needs to fit inside its tile.
+  let extent = 0.09 + 0.30 * min(speed / 2.0, 1.0);
+  let q = (vec2f(f32(corner & 1u), f32(corner >> 1u)) - 0.5) * vec2f(2.0 * extent + 0.2, 0.42);
+  let pixel = origin + f32(step) * (d * q.x + vec2f(-d.y, d.x) * q.y);
+  return Arrow(vec4f((pixel / vec2f(size) - 0.5) * vec2f(2.0, -2.0), 0.0, 1.0),
+    q, extent, smoothstep(0.05, 0.55, speed));
+}
+
+@fragment
+fn arrow(a: Arrow) -> @location(0) vec4f {
+  let shaft = vec2f(max(0.0, abs(a.local.x) - a.extent), a.local.y);
+  let tip = vec2f(a.extent - a.local.x, abs(a.local.y));
+  let wing = tip - vec2f(clamp(0.5 * (tip.x + tip.y), 0.0, 0.09));
+  let dist = min(length(shaft), length(wing));
+  let edge = 0.5 / f32(V.arrow_spacing);
+  let ink = max(0.017, edge);
+  // A dark rim against bright flames, a pale centre against the cool room.
+  let white = 1.0 - smoothstep(ink - edge, ink + edge, dist);
+  let alpha = (1.0 - smoothstep(ink + 0.017 - edge, ink + 0.017 + edge, dist)) * 0.91 * a.strength;
+  return vec4f(vec3f(white) * alpha, alpha);
+}

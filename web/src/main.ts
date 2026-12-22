@@ -909,6 +909,7 @@ async function start(): Promise<void> {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
       else if (key === 'i') thermo.map();
+      else if (key === 'd') thermo.air();
       else if ((key === 'enter' || key === ' ') && (e.target === document.body || e.target === canvas)) thermo.pin();
       else return;
       e.preventDefault();
@@ -1233,7 +1234,7 @@ async function start(): Promise<void> {
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
-    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped);
+    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped, thermo.flow);
     if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
@@ -1581,7 +1582,7 @@ async function start(): Promise<void> {
       const buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
       renderer.update(alpha, fire.reach());
       const encoder = device.createCommandEncoder();
-      renderer.frame(encoder, texture.createView(), passes, thermo.mapped);
+      renderer.frame(encoder, texture.createView(), passes, thermo.mapped, thermo.flow);
       encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
       device.queue.submit([encoder.finish()]);
       await buf.mapAsync(GPUMapMode.READ);

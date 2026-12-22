@@ -156,7 +156,13 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     vertex: { module: composite, entryPoint: 'full' },
     fragment: { module: composite, entryPoint: 'heat_map', targets: [{ format }] },
   });
-  return { ...pipes, heatMap };
+  const air = () => device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module: composite, entryPoint: 'air_at' },
+    fragment: { module: composite, entryPoint: 'arrow', targets: [{ format, blend: { color: streak, alpha: streak } }] },
+    primitive: { topology: 'triangle-strip' },
+  });
+  return { ...pipes, heatMap, air };
 }
 
 export class Renderer {
@@ -217,6 +223,8 @@ export class Renderer {
   private toneGroup!: GPUBindGroup;
   private mapPipe?: GPURenderPipeline;
   private mapGroup?: GPUBindGroup;
+  private airPipe?: GPURenderPipeline;
+  private arrows?: GPUBindGroup;
   /** Timestamp writes for a motion or layout pass. */
   timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
   private aux!: GPUTexture;
@@ -487,6 +495,7 @@ export class Renderer {
     this.perSize = owned;
     this.w = w;
     this.h = h;
+    this.viewU[39] = Math.max(20, Math.floor(h / 13));
     this.hdr = tex(d, w, h, lightFormat(d), GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING);
     this.bedLight = d.createBuffer({ size: w * 32, usage: GPUBufferUsage.STORAGE });
     this.surfaces = SURFACE_FORMATS.map(f => tex(d, w, h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC));
@@ -724,6 +733,7 @@ export class Renderer {
     ];
     this.roaster?.forget();
     this.mapGroup = undefined;
+    this.arrows = undefined;
     this.compositeGroup = d.createBindGroup({ layout: this.pipes.composite.getBindGroupLayout(0), entries: hearth });
     // A remnant brings its own material and wood.
     this.remnantGroup = d.createBindGroup({
@@ -911,8 +921,23 @@ export class Renderer {
     return pass;
   }
 
+  private showAir(pass: GPURenderPassEncoder): void {
+    this.airPipe ??= this.pipes.air();
+    this.arrows ??= this.device.createBindGroup({
+      layout: this.airPipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: this.viewBuf } },
+        { binding: 23, resource: { buffer: this.grid.buffer } },
+      ],
+    });
+    const stride = this.viewU[39];
+    pass.setPipeline(this.airPipe);
+    pass.setBindGroup(0, this.arrows);
+    pass.draw(4, Math.max(1, Math.floor(this.w / stride)) * Math.max(1, Math.floor(this.h / stride)));
+  }
+
   /** One displayed frame into `target`. */
-  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes, mapped = false): void {
+  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes, mapped = false, flow = false): void {
     const g = this.grid;
     const now = this.ticks + this.alpha;
     for (let i = this.fades.length - 1; i >= 0; i--) {
@@ -937,6 +962,7 @@ export class Renderer {
       map.setPipeline(this.mapPipe);
       map.setBindGroup(0, this.mapGroup);
       map.draw(3);
+      if (flow) this.showAir(map);
       map.end();
       return;
     }
@@ -986,6 +1012,7 @@ export class Renderer {
     tp.setPipeline(this.pipes.tone);
     tp.setBindGroup(0, this.toneGroup);
     tp.draw(3);
+    if (flow) this.showAir(tp);
     tp.end();
   }
 }

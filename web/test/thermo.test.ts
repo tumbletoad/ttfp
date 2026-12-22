@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { FLOOR } from '../src/camera';
 import type { Fire } from '../src/fire';
 import { Renderer } from '../src/render';
-import { type Taken, Thermometer, format, gas, half, material } from '../src/thermo';
+import { type Taken, Thermometer, airflow, format, gas, half, material } from '../src/thermo';
 
 const nx = 768, ny = 384, cell = 0.9 / ny;
 
@@ -127,6 +127,36 @@ test('stone has no reading, cooled coals and gas reach room temperature', () => 
   assert.equal(format(gas(1390), 'F'), '≈ 2580 °F');
 });
 
+test('air travels up the picture for positive vertical flow and has no direction at rest', () => {
+  assert.equal(airflow(0.03, -0.02), 'Air still');
+  assert.equal(airflow(-0.3, 0.4), 'Air 0.5 m/s up left');
+  assert.equal(airflow(0.7, -0.64), 'Air 0.9 m/s down right');
+  assert.equal(airflow(-2.51, -0.1), 'Air 2.5 m/s left');
+  assert.equal(airflow(NaN, 0), 'Air —');
+});
+
+test('the airflow sample uses the temperature cell and leaves the rows of coal heat intact', () => {
+  for (const v of [0.2, 0.81]) {
+    const grid = { nx, ny, h: cell, at: { heat: 0, mu: nx * ny, mv: 2 * nx * ny } };
+    const fire = {
+      probe: () => ({ c: { width: 960, height: 600 }, spent: () => [], wood: ledger(), conditions: taken().conditions, grid }),
+    } as unknown as Fire;
+    const copies: [number, number][] = [];
+    const probe: Thermometer = Object.assign(Object.create(Thermometer.prototype), {
+      on: true, flow: true, u: 0.2, v, due: 0, buffer: { size: 512 },
+    });
+    probe.encode({
+      copyTextureToBuffer() {},
+      copyBufferToBuffer(_: unknown, src: number, _dst: unknown, to: number) { copies.push([src, to]); },
+    } as unknown as GPUCommandEncoder, fire);
+    const t = probe['taken']!;
+    const start = 16 + 8 * (t.rows?.count ?? 0);
+    assert.equal(t.wind, start);
+    assert.deepEqual(copies.slice(-2), [[copies[0][0] + grid.at.mu * 4, start], [copies[0][0] + grid.at.mv * 4, start + 4]]);
+    assert.equal(t.size, start + 8);
+  }
+});
+
 test('the heat scale follows the unit at the same pin and a fresh probe starts on the ordinary fire', () => {
   const scale = { hidden: true }, labels = Array.from({ length: 3 }, () => ({ textContent: '' }));
   const status = { textContent: '' };
@@ -139,18 +169,20 @@ test('the heat scale follows the unit at the same pin and a fresh probe starts o
   probe.toggle();
   probe.aim(0.35, 0.6);
   probe.pin();
+  probe.air();
+  assert.ok(probe.flow && !probe.mapped);
   probe.map();
   assert.ok(probe.mapped && !scale.hidden);
   assert.deepEqual(labels.map(l => l.textContent), ['30 °C', '730 °C', '1430 °C']);
   probe.switchUnit();
   assert.deepEqual(labels.map(l => l.textContent), ['80 °F', '1340 °F', '2600 °F']);
   probe.map();
-  assert.ok(!probe.mapped && scale.hidden);
+  assert.ok(probe.flow && !probe.mapped && scale.hidden);
   assert.deepEqual([probe.pinned, probe.u, probe.v], [true, 0.35, 0.6]);
   probe.map();
   probe.toggle(false);
   probe.toggle();
-  assert.ok(!probe.mapped && !probe.pinned && scale.hidden);
+  assert.ok(!probe.flow && !probe.mapped && !probe.pinned && scale.hidden);
 });
 
 test('the probe never waits for a read, moves without announcing stale heat and releases its buffer', async () => {
