@@ -421,12 +421,15 @@ async function start(): Promise<void> {
   });
   const light = (start?: Opening | SavedFire | Fire): void => {
     hands.cancel();
+    hands.clearUndo();
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
     fire = start instanceof Fire ? start : new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
-    rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
+    if (typeof start === 'object') {
+      rec?.change({ kind: 'restore', key: [...seed], opening: start.opening, steps: start.steps, params: { ...params } });
+    } else rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -536,6 +539,7 @@ async function start(): Promise<void> {
     });
   });
   const shape = panel.querySelector<HTMLDetailsElement>('#shape')!;
+  const undoWood = panel.querySelector<HTMLButtonElement>('#undo')!;
   shape.addEventListener('toggle', () => {
     if (shape.open) shape.scrollIntoView({ block: 'nearest' });
   });
@@ -563,6 +567,7 @@ async function start(): Promise<void> {
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
+      undoWood.hidden = !hands.previous;
       hideControls();
       showKnobs();
       qualityChoice.value = quality;
@@ -626,6 +631,13 @@ async function start(): Promise<void> {
   const home = document.querySelector<HTMLButtonElement>('#home')!;
   home.addEventListener('click', () => void float());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
+  const undo = (): void => {
+    if (!hands.previous || hands.busy || paused.open) return;
+    panel.close();
+    tray.hidePopover();
+    light(hands.previous);
+  };
+  undoWood.addEventListener('click', undo);
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
@@ -695,8 +707,15 @@ async function start(): Promise<void> {
   };
   let heldArrow = '';
   window.addEventListener('keydown', (e) => {
-    if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (lost || e.isComposing || e.defaultPrevented || e.altKey) return;
     const key = e.key.toLowerCase();
+    if (e.ctrlKey || e.metaKey) {
+      if (key === 'z' && !e.shiftKey && !e.repeat && hands.previous) {
+        e.preventDefault();
+        undo();
+      }
+      return;
+    }
     if (paused.open) {
       if (key === 'p' && !e.repeat) resume();
       else if (key.startsWith('arrow')) {
@@ -749,6 +768,7 @@ async function start(): Promise<void> {
       });
     } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
+    else if (key === 'z') undo();
     else if (key === 'p') pause();
     else if (key === 't') {
       hands.cancel();

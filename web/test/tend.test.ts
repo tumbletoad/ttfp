@@ -214,6 +214,7 @@ function hearth(open = false) {
   let taps = 0;
   const fire = {
     scene: pile(),
+    save() { return { scene: this.scene.save(), steps: tended.length }; },
     tending: { autoFeed: false },
     bed: { at: (_x: number, _z: number) => 1 },
     tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
@@ -496,6 +497,61 @@ test('keyboard placement accepts each kind of wood at all four corners', () => {
   }
 });
 
+test('Undo returns to the start of a whole sweep, including a stroke from an empty spot', () => {
+  for (const x of [-0.62, 0]) {
+    const h = hearth();
+    assert.equal(!!h.fire.scene.pick(x, 0.24), x === 0);
+    const before = structuredClone(h.fire.scene.save());
+    const down = { pointerType: 'touch', button: 0, buttons: 1 };
+    h.hands.select('sweep');
+    h.send(h.canvas, 'pointerdown', x, 0.24, down);
+    for (const left of [0.1, 0.2, 0.35]) {
+      h.send(h.window, 'pointermove', left, 0.24, down);
+      h.step();
+    }
+    h.send(h.window, 'pointerup', 0.35, 0.24, { ...down, buttons: 0 });
+    assert.ok(h.grains().length <= before.logs.length - 2);
+    assert.deepEqual(h.hands.previous?.scene, before);
+    h.hands.clearUndo();
+    assert.equal(h.hands.previous, undefined);
+  }
+});
+
+test('only a completed wood change replaces Undo', () => {
+  const h = hearth();
+  assert.equal(h.hands.previous, undefined);
+  const first = structuredClone(h.fire.scene.save());
+  h.hands.addWood();
+  assert.deepEqual(h.hands.previous?.scene, first);
+  h.press(0, 0.24, 0, 1);
+  h.send(h.window, 'pointermove', 0.07, 0.5, { buttons: 1 });
+  h.step();
+  h.hands.cancel();
+  assert.deepEqual(h.hands.previous?.scene, first);
+  const added = structuredClone(h.fire.scene.save());
+  h.hands.select('sweep', true);
+  h.key('Enter');
+  for (let i = 0; i < 36; i++) h.key('ArrowRight');
+  h.up('Enter');
+  assert.ok(h.grains().length <= added.logs.length - 2);
+  assert.deepEqual(h.hands.previous?.scene, added);
+});
+
+test('a later chop replaces Undo for a drag, even if the wood was still moving', () => {
+  const h = hearth();
+  const before = structuredClone(h.fire.scene.save());
+  h.press(0, 0.24, 0, 1);
+  h.send(h.window, 'pointermove', 0.1, 0.4, { buttons: 1 });
+  h.step();
+  h.send(h.window, 'pointerup', 0.1, 0.4, { buttons: 0 });
+  assert.deepEqual(h.hands.previous?.scene, before);
+  h.hands.select('chop', true);
+  const moved = structuredClone(h.fire.scene.save());
+  h.key('Enter');
+  assert.equal(h.fire.chops.length, 1);
+  assert.deepEqual(h.hands.previous?.scene, moved);
+});
+
 test('holding Enter on Add lays one piece per press', () => {
   const h = hearth(), count = h.grains().length;
   h.hands.select('twig', true);
@@ -620,6 +676,7 @@ test('Move starts on visible wood and hiding the tab returns the log to its old 
 
 test('Move lifts the same log, follows the arrow keys and puts it down on a second press', () => {
   const h = hearth();
+  const before = structuredClone(h.fire.scene.save());
   const { log } = h.fire.scene.pick(0, 0.24)!;
   const x = (log.a[0] + log.b[0]) / 2;
   h.hands.select('move', true);
@@ -636,6 +693,7 @@ test('Move lifts the same log, follows the arrow keys and puts it down on a seco
   assert.ok((moved.a[0] + moved.b[0]) / 2 > x + 0.15);
   assert.equal(h.tended.at(-1)?.holding, false);
   assert.equal(h.taps(), 0);
+  assert.deepEqual(h.hands.previous?.scene, before);
 });
 
 test('a drag with Move selected still carries the original log and never lifts the one at release', () => {
@@ -665,6 +723,7 @@ test('a drag with Move selected still carries the original log and never lifts t
 test('Move takes two separate taps, and cancellation can still restore a piece in transit', () => {
   for (const cancel of [true, false]) {
     const h = hearth(), { log } = h.fire.scene.pick(0, 0.24)!;
+    const before = structuredClone(h.fire.scene.save());
     const tap = (x: number, y: number) => {
       h.send(h.canvas, 'pointerdown', x, y, { pointerType: 'touch', button: 0, buttons: 1 });
       h.send(h.window, 'pointerup', x, y, { pointerType: 'touch', button: 0, buttons: 0 });
@@ -684,6 +743,7 @@ test('Move takes two separate taps, and cancellation can still restore a piece i
     const moved = h.fire.scene.logs.find(l => l.grain === log.grain)!;
     if (cancel) assert.deepEqual(moved.a, log.a);
     else assert.ok((moved.a[0] + moved.b[0]) / 2 < -0.3);
+    assert.deepEqual(h.hands.previous?.scene, cancel ? undefined : before);
   }
 });
 

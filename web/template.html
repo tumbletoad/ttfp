@@ -222,8 +222,8 @@ h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #lay:hover { background: #864823; }
 #lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
-#relight, #manual-note button, #pause, #unpack { box-shadow: inset 0 0 0 1px var(--line); }
-:is(#pause, #unpack) svg { color: var(--gold); }
+#relight, #manual-note button, #pause, #unpack, #undo { box-shadow: inset 0 0 0 1px var(--line); }
+:is(#pause, #unpack, #undo) svg { color: var(--gold); }
 #manual-note button { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
 kbd {
   display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
@@ -488,6 +488,9 @@ Start a log cabin fire</button>
 Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" aria-keyshortcuts="T"></label>
 <div class="actions">
 <button type="button" id="lay" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg><span>Add log</span><kbd aria-hidden="true">A</kbd></button>
+<button id="undo" type="button" aria-keyshortcuts="Z Control+Z Meta+Z" aria-description="Return to the wood and coals before the last change. The flames catch again." hidden>
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 0 12h-2"/></svg>Undo wood change<kbd aria-hidden="true">Z</kbd>
+</button>
 <button id="relight" type="button" aria-keyshortcuts="R">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire<kbd aria-hidden="true">R</kbd>
@@ -547,6 +550,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Remove a log</dt><dd>Middle-click or drag out</dd>
 <dt>Clear an area</dt><dd>Middle-drag or choose Sweep (<kbd>X</kbd>) and drag</dd>
 <dt>Chop a log</dt><dd><kbd>K</kbd> then aim and release, or press Enter</dd>
+<dt>Undo last wood change</dt><dd><kbd>Z</kbd> or Ctrl / ⌘ + Z</dd>
 <dt>Blow on the coals</dt><dd>Hold or drag on bare coals</dd>
 <dt>Stir the air</dt><dd>Move the mouse or swipe from open air</dd>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
