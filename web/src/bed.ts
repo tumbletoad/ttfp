@@ -28,6 +28,15 @@ export class EmberBed {
     this.half = half;
   }
 
+  save() {
+    const { half, outside, undisturbed } = this;
+    return { half, outside, undisturbed, heat: Array.from(this.heat) };
+  }
+
+  restore({ heat, ...rest }: ReturnType<EmberBed['save']>): void {
+    Object.assign(this, rest, { heat: Float64Array.from(heat) });
+  }
+
   at(x: number, z: number): number {
     if (this.undisturbed) return 1;
     const u = x / PITCH + this.half;

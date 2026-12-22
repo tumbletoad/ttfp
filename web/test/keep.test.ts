@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { Fire } from '../src/fire';
+import { DT } from '../src/grid';
+import { defaults } from '../src/life';
+import { grip, inFrame, type Log } from '../src/scene';
+import { hearth } from './hearth';
+
+const params = defaults();
+const run = (fire: Fire, seconds: number) => { for (let i = Math.round(seconds / DT); i > 0; i--) fire.advance(DT, params, 1); };
+const manual = (fire: Fire) => { fire.tending = { ...fire.tending, autoFeed: false }; };
+const take = (fire: Fire, logs: readonly Log[]) => { for (const l of logs) fire.tend(fire.scene.remove(l.grain, 'hand')); };
+const inView = ({ scene }: Fire) => scene.logs.filter(l => inFrame(l, scene.halfWidth));
+/** Wood laid since the pile counted `grain` pieces. One that broke off another names its source. */
+const laid = ({ scene }: Fire, grain: number) => scene.logs.filter(l => l.grain >= grain && l.source === undefined).length;
+const stock = (fire: Fire) => fire.scene.logs.flatMap(l => fire['wood'].material(l.grain).parts.map(p => [p.left, p.kelvin, p.moisture]));
+const moved = (a: Log, b: Log) => Math.max(...[0, 1, 2].flatMap(i => [Math.abs(a.a[i] - b.a[i]), Math.abs(a.b[i] - b.b[i])]));
+
+/** The same fire in a page opened afterwards. */
+function reopen(fire: Fire, seed: number, w = fire.scene.width, h = fire.scene.height): Fire {
+  const again = hearth(seed, w, h, JSON.parse(JSON.stringify(fire.save())));
+  again.tending = fire.tending;
+  return again;
+}
+
+test('a tower built by hand stands and burns on in a reopened page', () => {
+  const fire = hearth(17);
+  manual(fire);
+  take(fire, fire.scene.logs.slice());
+  for (let i = 0; i < 6; i++) {
+    const log = fire.scene.fresh('hand', i % 3 ? 'split' : 'log')!;
+    const yaw = Math.atan2(log.b[2] - log.a[2], log.b[0] - log.a[0]);
+    const top = fire.scene.logs.reduce((y, l) => Math.max(y, l.a[1], l.b[1]), 0.1);
+    fire.tend(fire.scene.place(grip(log, 0.5, [0, top + 0.09, 0.015], -yaw))!);
+    run(fire, 6);
+  }
+  run(fire, 40);
+  const again = reopen(fire, 17);
+  assert.deepEqual(stock(again), stock(fire));
+  const lay = fire.scene.logs.slice();
+  run(fire, 10);
+  run(again, 10);
+  assert.deepEqual(again.scene.logs.map(l => l.grain), fire.scene.logs.map(l => l.grain));
+  again.scene.logs.forEach((l, i) => assert.ok(moved(l, lay[i]) < 0.004, `${l.grain} moved ${moved(l, lay[i])} m`));
+  const burned = stock(fire);
+  stock(again).forEach((s, i) => s.forEach((v, j) => {
+    const was = burned[i][j];
+    assert.ok(Math.abs(v - was) <= 0.02 * Math.abs(was) + 1e-9, `${v} for ${was}`);
+  }));
+});
+
+test('an automatic fire keeps its pile and its schedule, also in another window', () => {
+  const fire = hearth(4), first = fire.scene['nextGrain'];
+  run(fire, 150);
+  assert.ok(laid(fire, first) > 0);
+  const grain = fire.scene['nextGrain'];
+  for (const [w, h] of [[1440, 900], [390, 844], [2400, 900]]) {
+    const again = reopen(fire, 4, w, h);
+    const grains = again.scene.logs.map(l => l.grain);
+    assert.ok(fire.scene.logs.every(l => grains.includes(l.grain)), `${w}x${h}`);
+    run(again, 5);
+    assert.equal(laid(again, grain), 0, 'reopening does not bring wood by itself');
+    run(again, 400);
+    assert.ok(laid(again, grain) > 0, `the tender goes on at ${w}x${h}`);
+  }
+});
+
+test('a pile at rest does not stir when the page reopens', () => {
+  for (const seed of [6, 10, 17]) {
+    const fire = hearth(seed, 960, 600);
+    run(fire, 6);
+    const lay = fire.scene.logs.slice(), again = reopen(fire, seed);
+    run(again, 2);
+    again.scene.logs.forEach((l, i) => assert.ok(moved(l, lay[i]) < 1e-6, `seed ${seed}, ${l.grain} moved ${moved(l, lay[i])} m`));
+  }
+});
+
+test('a piece on its way in lands where it was going', () => {
+  const fire = hearth(4), first = fire.scene['nextGrain'];
+  while (!laid(fire, first)) run(fire, DT);
+  run(fire, 0.3);
+  const { grain } = fire.scene.logs.at(-1)!;
+  const again = reopen(fire, 4);
+  run(fire, 6);
+  run(again, 6);
+  const at = (f: Fire) => f.scene.logs.find(l => l.grain === grain)!;
+  assert.ok(moved(at(again), at(fire)) < 0.06, `${moved(at(again), at(fire))} m apart`);
+});
+
+test('a hearth cleared by hand stays clear and lets its coals cool', () => {
+  const fire = hearth(9);
+  run(fire, 5);
+  take(fire, fire.scene.logs.slice());
+  run(fire, 60);
+  const again = reopen(fire, 9);
+  assert.equal(again.bed.at(0.5, 0), fire.bed.at(0.5, 0));
+  run(again, 120);
+  assert.equal(again.scene.logs.length, 0);
+  assert.ok(again.bed.at(0.5, 0) < fire.bed.at(0.5, 0));
+  again.tend(again.scene.add(again.scene.fresh()!)!);
+  run(again, DT);
+  assert.equal(again.scene.logs.length, 1);
+  assert.equal(again.scene.fit(2400, 900).logs.length, 1, 'a wider window reveals no other wood');
+});
+
+test('wood taken in the moment the page closes counts as taken by hand', () => {
+  for (const carried of [false, true]) {
+    const fire = hearth(104, 960, 600);
+    run(fire, 4);
+    take(fire, fire.scene.logs.slice(1));
+    run(fire, 2);
+    const [last] = fire.scene.logs;
+    // Neither has reached a step of the fire yet.
+    if (carried) fire.depart(fire.scene, last.grain);
+    else take(fire, [last]);
+    const again = reopen(fire, 104);
+    run(again, 90);
+    assert.equal(again.scene.logs.length, 0, carried ? 'carried out' : 'swept');
+  }
+});
+
+test('a narrow window cleared by hand gets no wood while more lies out of view', () => {
+  const fire = hearth(4);
+  run(fire, 5);
+  fire.resize(390, 844, 128);
+  take(fire, inView(fire));
+  assert.ok(fire.scene.logs.length > 0);
+  const again = reopen(fire, 4), grain = again.scene['nextGrain'];
+  run(again, 120);
+  assert.equal(laid(again, grain), 0);
+});
+
+test('a wide fire reopened in a narrow window widens again without new or doubled wood', () => {
+  for (const seed of [4, 17, 65]) {
+    for (const clear of [false, true]) {
+      const fire = hearth(seed);
+      manual(fire);
+      run(fire, 5);
+      fire.resize(390, 844, 128);
+      run(fire, 1);
+      if (clear) take(fire, inView(fire));
+      const again = reopen(fire, seed);
+      for (let x = -fire.scene.bedHalf; x < fire.scene.bedHalf; x += 0.01) {
+        assert.equal(again.scene.bedBase(x, 0.07), fire.scene.bedBase(x, 0.07), `seed ${seed}, coals at ${x}`);
+      }
+      const wide = (f: Fire) => f.scene.fit(1440, 900).logs.map(l => l.grain);
+      const grains = wide(again);
+      assert.deepEqual(grains, wide(fire), `seed ${seed}${clear ? ', cleared' : ''}`);
+      assert.equal(new Set(grains).size, grains.length);
+    }
+  }
+});

@@ -249,6 +249,27 @@ export class Wood {
     return fuel;
   }
 
+  /**
+   * The fuel and the tender's plans, as plain data. A piece taken since the last layout stays in, so that
+   * the next one still counts it as the visitor's. JSON has no Infinity.
+   */
+  save() {
+    const { nextFeed, cleared, last, coals, ceiling } = this;
+    const fuel = [...this.logs.values()].map(({ dry, settled, parts }) => ({ dry, settled,
+      parts: parts.map(({ capacity, initial, left, kelvin, moisture, damp, coat }) => ({ capacity, initial, left, kelvin, moisture, damp, coat })) }));
+    return { nextFeed, cleared, last, coals, ceiling: ceiling < Infinity ? ceiling : undefined, fuel };
+  }
+
+  /** Takes up a saved ledger. The next layout finds the wood it belongs to. */
+  restore({ fuel, ceiling = Infinity, ...plans }: ReturnType<Wood['save']>): void {
+    Object.assign(this, plans, { ceiling });
+    for (const { dry, settled, parts } of fuel) {
+      const piece = this.add(dry);
+      piece.settled = settled;
+      piece.parts.forEach((s, i) => Object.assign(s, parts[i]));
+    }
+  }
+
   // Burn-back replaces the dry span. The fuel survives until a split or removal.
   material(grain: number): Fuel {
     return this.logs.get(grain)!;
