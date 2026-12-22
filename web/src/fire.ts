@@ -213,6 +213,15 @@ export class Fire {
     return this.renderer.sweepSpent(this.scene, x, y);
   }
 
+  chop(hit: Hit): 'short' | 'full' | undefined {
+    const seconds = this.steps * DT;
+    // Add and chop can arrive between two ticks. The new piece needs its own fuel before division.
+    if (this.changed) this.wood.layout(this.scene, false, seconds);
+    const next = this.wood.chop(this.scene, hit, seconds);
+    if (typeof next === 'string') return next;
+    this.tend(next);
+  }
+
   get shown(): ReadonlyMap<number, Log> | undefined {
     return this.poses.shown;
   }
