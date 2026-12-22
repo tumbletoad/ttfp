@@ -33,6 +33,8 @@ export interface RecordFrame {
 /** How the page runs and what it draws at a moment. */
 export type RecordState = Volume['size'] & {
   fps: Fps;
+  /** Seconds of fire per second on the display. */
+  speed: number;
   quality: 'auto' | 'high' | 'medium' | 'low';
   brightness: Brightness;
   /** The quality level, 0 the best, and its render scale. */

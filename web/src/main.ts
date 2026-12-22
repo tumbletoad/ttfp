@@ -216,6 +216,7 @@ async function start(): Promise<void> {
   let override = chosen('fps', FPS) ?? stored.fps;
   let fps: Fps = override ?? 'uncapped';
   let cap = rateCap(fps);
+  let speed = Number(chosen('speed', ['1', '0.5', '0.25']) ?? 1);
   let quality: Quality = chosen('quality', QUALITIES) ?? stored.quality ?? 'auto';
   let brightness = chosen('brightness', BRIGHTNESS) ?? stored.brightness ?? 'normal';
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
@@ -479,6 +480,14 @@ async function start(): Promise<void> {
   // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
   const fpsChoice = choices.namedItem('fps') as RadioNodeList;
+  const speedChoice = choices.namedItem('speed') as RadioNodeList;
+  speedChoice.value = String(speed);
+  const setSpeed = (rate: number): void => {
+    speed = rate;
+    speedChoice.value = String(rate);
+    governor.reset();
+    rec?.change({ kind: 'state', ...state() });
+  };
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const brightnessChoice = choices.namedItem('brightness') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
@@ -747,6 +756,9 @@ async function start(): Promise<void> {
       cap = rateCap(fps);
       governor.reset();
       rec?.change({ kind: 'state', ...state() });
+    } else if (t.name === 'speed') {
+      hush();
+      setSpeed(Number(t.value));
     } else if (t.name === 'quality') {
       quality = t.value as Quality;
       if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
@@ -873,7 +885,10 @@ async function start(): Promise<void> {
     else if (key === 'z') undo(e.shiftKey);
     else if (key === 'p') pause();
     else if (key === 'v') record();
-    else if (key === 't') {
+    else if (key === ',') {
+      setSpeed(speed === 0.25 ? 1 : speed / 2);
+      tell(speed === 1 ? 'Normal speed' : speed === 0.5 ? 'Half speed' : 'Quarter speed');
+    } else if (key === 't') {
       hands.cancel();
       tray.hidePopover();
       thermo.toggle();
@@ -1151,10 +1166,10 @@ async function start(): Promise<void> {
     }
     cpu?.open('advance');
     const { most, regular } = batch[fps];
-    const steps = running ? fire.advance(dt, params, most, regular) : 0;
+    const steps = running ? fire.advance(dt * speed, params, most, regular) : 0;
     cpu?.close();
     cpu?.open('draw');
-    draw(undefined, i, running && !steps && fps === 'uncapped');
+    draw(undefined, i, running && !steps && (speed < 1 || fps === 'uncapped'));
     clip?.add(now);
     cpu?.close();
     if (recoverySteps > 0) {
@@ -1207,7 +1222,8 @@ async function start(): Promise<void> {
     const encoder = device.createCommandEncoder();
     if (between) {
       if (hands.busy) hands.between();
-      fire.glide(encoder, refresh.period);
+      // In slow motion even capped displays can draw between physics ticks.
+      fire.glide(encoder, (cap?.period ?? refresh.period) * speed);
     }
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
@@ -1396,7 +1412,7 @@ async function start(): Promise<void> {
   const state = (): RecordState => {
     const dpr = view.devicePixelRatio || 1;
     return {
-      fps, quality, brightness, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(view.innerWidth * dpr), Math.round(view.innerHeight * dpr)], dpr,
+      fps, speed, quality, brightness, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(view.innerWidth * dpr), Math.round(view.innerHeight * dpr)], dpr,
       ...fire.volume.size, visibility: view.document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
     };
   };

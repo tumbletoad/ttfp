@@ -518,7 +518,7 @@ Start a log cabin fire</button>
 <label><input type="radio" name="hours" value="1">1 hour</label>
 <label><input type="radio" name="hours" value="2">2 hours</label>
 </div>
-<p>The fire then burns down in about 10 to 20 minutes, much later on Smoulder, and the screen may sleep.</p>
+<p>At normal speed the fire then burns down in about 10 to 20 minutes and the screen may sleep. Allow longer on Smoulder or in slow motion.</p>
 <label class="row">Clear spent wood<input type="checkbox" name="clear" checked></label>
 <p>Clearing the hearth by hand pauses Automatic. Add wood to resume.</p>
 </details>
@@ -608,6 +608,13 @@ Light a fresh fire<kbd aria-hidden="true">R</kbd>
 <label><input type="radio" name="fps" value="uncapped">Match display</label>
 </div>
 <p>30 fps draws fewer frames. The wood burns at the same pace.</p>
+<div class="name" id="speed">Fire speed</div>
+<div class="choices" role="radiogroup" aria-labelledby="speed" aria-keyshortcuts=",">
+<label><input type="radio" name="speed" value="0.25">Quarter</label>
+<label><input type="radio" name="speed" value="0.5">Half</label>
+<label><input type="radio" name="speed" value="1">Normal</label>
+</div>
+<p>Slow the fire for this visit, even in a clip. The timer keeps real time.</p>
 <div class="name" id="brightness">Fire brightness</div>
 <div class="choices" role="radiogroup" aria-labelledby="brightness">
 <label><input type="radio" name="brightness" value="dim">Dim</label>
@@ -654,6 +661,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
 <dt>Pause for a photo or resume</dt><dd><kbd>P</kbd></dd>
 <dt>Next frame while paused</dt><dd><kbd>.</kbd></dd>
+<dt>Half speed, quarter speed, normal</dt><dd><kbd>,</kbd></dd>
 <dt id="film-key">Save a clip</dt><dd><kbd>V</kbd></dd>
 </dl>
 <h3>Tools</h3>
