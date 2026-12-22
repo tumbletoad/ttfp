@@ -757,6 +757,7 @@ async function start(): Promise<void> {
     resizeAt = performance.now() + 100;
   });
   observer.observe(canvas);
+  let density = window.devicePixelRatio;
   document.addEventListener('visibilitychange', () => {
     last = performance.now();
     cap.reset();
@@ -840,6 +841,11 @@ async function start(): Promise<void> {
     cpu?.close();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
+    // A move to a display with another scale keeps the size in CSS pixels, so the observer stays silent.
+    if (window.devicePixelRatio !== density) {
+      density = window.devicePixelRatio;
+      resizeAt = now + 100;
+    }
     if (now >= resizeAt) {
       // Quality may have changed while the window was settling.
       const [nw, nh] = size();
