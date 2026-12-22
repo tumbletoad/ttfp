@@ -6,6 +6,20 @@ export interface Favorite extends Held {
 }
 
 const STORE = 'ttfp-web-favorite-' + FORMAT;
+const START = STORE + '-start';
+const place = (n: number) => n === 1 ? STORE : STORE + '-' + n;
+const mark = (n: number, saved: Favorite) => n + ':' + saved.at;
+
+/** Replacing a picture must not silently choose its replacement for every visit. */
+export function firstFire(read = (key: string) => localStorage.getItem(key)): Favorite | undefined {
+  try {
+    const choice = read(START);
+    if (!choice || !/^[123]:/.test(choice)) return;
+    const n = Number(choice[0]), raw = read(place(n));
+    const saved = raw && unpack(raw);
+    if (saved && choice === mark(n, saved)) return saved;
+  } catch { /* Storage is optional. */ }
+}
 
 export function unpack(raw: string): Favorite | undefined {
   try {
@@ -39,15 +53,17 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
   const save = section.querySelector<HTMLButtonElement>('#remember')!;
   const open = section.querySelector<HTMLButtonElement>('#recall')!;
   const forget = section.querySelector<HTMLButtonElement>('#forget')!;
-  const places = Array.from(section.querySelectorAll('label'), (label, i) => ({
+  const first = section.querySelector<HTMLInputElement>('[name=first-fire]')!;
+  const places = Array.from(section.querySelectorAll('.choices label'), (label, i) => ({
     radio: label.querySelector('input')!, image: label.querySelector('img')!, caption: label.querySelector('span')!,
-    key: i ? STORE + '-' + (i + 1) : STORE, number: i + 1,
+    key: place(i + 1), number: i + 1,
   }));
   const selected = () => places.find(p => p.radio.checked)!;
+  let shown: string | undefined;
 
   function read() {
     try {
-      const current = selected();
+      const current = selected(), choice = localStorage.getItem(START);
       let saved: Favorite | undefined;
       for (const p of places) {
         const raw = localStorage.getItem(p.key);
@@ -55,10 +71,13 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
         p.image.hidden = !fire?.preview;
         if (fire?.preview) p.image.src = fire.preview;
         else p.image.removeAttribute('src');
-        p.caption.textContent = raw === null ? p.number + ' · Empty' : 'Fire ' + p.number;
+        const id = fire && mark(p.number, fire), starts = choice === id;
+        p.caption.textContent = raw === null ? p.number + ' · Empty' : starts ? p.number + ' · Start' : 'Fire ' + p.number;
         if (p !== current) continue;
         saved = fire;
-        open.hidden = !saved;
+        shown = id;
+        first.checked = starts;
+        first.parentElement!.hidden = open.hidden = !saved;
         forget.hidden = raw === null;
         save.textContent = raw === null ? 'Save this fire' : 'Replace';
         if (!saved) status.textContent = raw === null ? 'No fire saved here yet.' : 'This fire could not be read.';
@@ -72,29 +91,47 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
       save.disabled = false;
       return saved;
     } catch {
-      open.hidden = forget.hidden = save.disabled = true;
+      shown = undefined;
+      first.parentElement!.hidden = open.hidden = forget.hidden = save.disabled = true;
       status.textContent = 'This browser has blocked storage.';
     }
   }
-  section.addEventListener('change', read);
+  function unmark() {
+    if (shown && localStorage.getItem(START) === shown) localStorage.removeItem(START);
+  }
+  section.addEventListener('change', e => {
+    if (e.target === first && shown) {
+      try {
+        if (first.checked) localStorage.setItem(START, shown);
+        else unmark();
+      } catch {
+        read();
+        status.textContent = 'Could not change the starting fire. Check browser storage.';
+        return;
+      }
+    }
+    read();
+  });
   section.addEventListener('toggle', () => {
     if (!section.open) return;
     read();
     section.scrollIntoView({ block: 'nearest' });
   });
   window.addEventListener('storage', e => {
-    if (section.open && (!e.key || places.some(p => p.key === e.key))) read();
+    if (section.open && (!e.key || e.key === START || places.some(p => p.key === e.key))) read();
   });
   save.addEventListener('click', () => {
     try {
       const { key, number } = selected();
-      if (localStorage.getItem(key) !== null && !window.confirm(`Replace fire ${number} with this one?`)) return;
+      const effect = first.checked ? ' New visits will start with a fresh stack.' : '';
+      if (localStorage.getItem(key) !== null && !window.confirm(`Replace fire ${number} with this one?` + effect)) return;
       const raw = JSON.stringify(capture());
       if (!unpack(raw)) {
         status.textContent = 'Let the wood settle, then try saving again.';
         return;
       }
       localStorage.setItem(key, raw);
+      unmark();
       if (read()) {
         status.textContent = 'Saved · ' + status.textContent;
         section.scrollIntoView({ block: 'nearest' });
@@ -112,6 +149,7 @@ export function favorite(panel: HTMLElement, capture: () => Favorite, resume: (s
       const { key, number } = selected();
       if (!window.confirm(`Forget fire ${number}? The current fire will keep burning.`)) return;
       localStorage.removeItem(key);
+      unmark();
       read();
       save.focus();
     } catch { status.textContent = 'Could not remove the saved fire.'; }

@@ -218,7 +218,7 @@ h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.02
 #favorite .manage { display: flex; gap: 6px; }
 #favorite #recall { background: #61371e; }
 #favorite #forget { box-shadow: none; color: var(--dim); }
-#supply .row { justify-content: space-between; margin-block: 8px; }
+#supply .row, #favorite .row { justify-content: space-between; margin-block: 8px; }
 #recipe { margin-left: auto; text-align: right; white-space: pre-line; font-size: 12px; color: var(--dim); }
 #fire:has([value="manual"]:checked) #supply,
 #fire:has([value="auto"]:checked) #manual-note { display: none; }
@@ -588,6 +588,7 @@ Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" a
 </div>
 <p role="status"></p>
 <button type="button" id="recall" hidden>Return to saved fire</button>
+<label class="row" hidden>Start new visits with this fire<input type="checkbox" name="first-fire"></label>
 <div class="manage">
 <button type="button" id="remember">Save this fire</button>
 <button type="button" id="forget" hidden>Forget</button>

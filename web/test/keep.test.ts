@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { EmberBed } from '../src/bed';
-import { type Favorite, unpack } from '../src/favorite';
+import { type Favorite, firstFire, unpack } from '../src/favorite';
+import { FORMAT } from '../src/photo';
 import { DT } from '../src/grid';
 import { defaults, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
@@ -94,6 +95,27 @@ test('a favorite can burn again without changing the saved fuel, wood or airflow
   }
   for (const log of fire.scene.logs.slice()) fire.use(fire.scene.remove(log.grain, 'hand'));
   assert.deepEqual(unpack(JSON.stringify(capture()))?.fire.scene.logs, []);
+});
+
+test('a visit starts with the chosen fire only while that same save is still there', () => {
+  const { scene, wood, bed } = hearth(17, 960, 600, 'cabin');
+  const fire = { opening: 'cabin', steps: 0, scene: scene.save(), wood: wood.save(scene.logs), bed: bed.save() };
+  const raw = JSON.stringify({ at: 123, seed: seedOf(17), params: defaults(), fire });
+  const store = 'ttfp-web-favorite-' + FORMAT, start = store + '-start';
+  const saved = new Map([[store, raw], [store + '-3', raw]]);
+  const visit = () => firstFire(k => saved.get(k) ?? null);
+  assert.equal(visit(), undefined);
+  for (const n of [1, 3]) {
+    saved.set(start, n + ':123');
+    assert.equal(JSON.stringify(visit()), raw);
+  }
+  saved.set(store + '-3', JSON.stringify({ ...JSON.parse(raw), at: 456 }));
+  assert.equal(visit(), undefined);
+  saved.set(store + '-3', '{');
+  assert.equal(visit(), undefined);
+  saved.delete(store + '-3');
+  assert.equal(visit(), undefined);
+  assert.equal(firstFire(() => { throw new Error('blocked'); }), undefined);
 });
 
 test('a tower built by hand stands and burns on in a reopened page', () => {
