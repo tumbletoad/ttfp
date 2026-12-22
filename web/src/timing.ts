@@ -190,8 +190,8 @@ export class Timing {
   /** `method` times the stages inside the passes too, with queries and readbacks to match. */
   constructor(private readonly device: GPUDevice, readonly method?: Method) {
     // At 7680×4320 a full timber redraw takes 8×9 tile pairs. Budget the ordinary
-    // frame for three moving steps and two rebuilds, plus the solver and draw.
-    this.count = method ? 1024 : 1536;
+    // frame for four moving steps and two rebuilds, plus the solver and draw.
+    this.count = method ? 1024 : 1856;
     const ring = method ? 8 : 4;
     this.set = device.createQuerySet({ type: 'timestamp', count: this.count });
     this.resolve = device.createBuffer({ size: 8 * this.count, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });

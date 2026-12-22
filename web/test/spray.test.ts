@@ -374,16 +374,17 @@ function play(batch: number) {
       fire.spray('torch', 0.07, 0.2);
     }
   };
-  for (let i = 0; i < 24; i += batch) fire.advance(batch * DT, params, 3);
+  for (let i = 0; i < 24; i += batch) fire.advance(batch * DT, params, 4);
   assert.equal(fire.steps, 24);
   assert.deepEqual(tools.slice(0, 12), [1, 0, 0, 0, 2, 2, 2, 2, 2, 2, 3, 0]);
   return { wood: fire.probe().wood, step, tools };
 }
 
-test('one sample per fixed step, identical with one, two or three steps per draw', () => {
+test('one sample per fixed step, identical with one to four steps per draw', () => {
   const single = play(1);
   assert.deepEqual(play(2), single);
   assert.deepEqual(play(3), single);
+  assert.deepEqual(play(4), single);
 });
 
 test('only dragging against the coals brushes ash, without a spark burst', () => {

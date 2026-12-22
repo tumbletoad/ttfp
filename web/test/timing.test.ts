@@ -240,14 +240,14 @@ test('ordinary timing includes moving wood in the union and resolves the precedi
   assert.equal(timing.recent(), 3.25);
 });
 
-test('two full rebuilds and three moving steps leave room for the entire draw', () => {
+test('two full rebuilds and four moving steps leave room for the entire draw at 30 fps', () => {
   const { timing, log } = logged();
   let queries = 0;
   const check = (writes: GPUComputePassTimestampWrites | undefined) => {
     assert.equal(writes?.beginningOfPassWriteIndex, queries++);
     assert.equal(writes?.endOfPassWriteIndex, queries++);
   };
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 6; i++) {
     const rebuild = i < 2;
     for (const name of rebuild ? ['carry-heat', 'ground', 'resample'] : ['obstacles']) check(timing.event(name));
     check(timing.event('fit'));

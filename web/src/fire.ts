@@ -386,10 +386,10 @@ export class Fire {
   }
 
   /** Advances the fire by `dt` seconds of the viewer's clock, at most `most` steps. */
-  advance(dt: number, params: Params, most: number): number {
+  advance(dt: number, params: Params, most: number, regular = 1): number {
     const aim = Math.min(Math.max(params.spread, 0), 1);
     if (this.steps === 0) this.spread = aim;
-    const steps = this.clock.take(dt, most);
+    const steps = this.clock.take(dt, most, regular);
     for (let remaining = steps; remaining > 0; remaining--) {
       this.beforeStep?.(remaining);
       // Keep the widest layout for cancellation while the flame reach still follows aim.

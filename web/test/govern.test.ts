@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Governor, type Level, recoveryLevel } from '../src/govern';
-import { Refresh } from '../src/pace';
+import { rateCap, Refresh } from '../src/pace';
 
 const LEVELS: Level[] = [
   { scale: 1, rows: 384 },
@@ -15,6 +15,17 @@ const LEVELS: Level[] = [
 const CAPPED = 1000 / 60;
 /** 70% of a 60 Hz frame. */
 const TARGET = 0.7 * CAPPED;
+
+test('a slower cap leaves room for both solver steps while still respecting a fixed GPU budget', () => {
+  const { period } = rateCap('30')!;
+  const g = new Governor(LEVELS, 0);
+  for (let i = 0; i < 3; i++) assert.equal(g.judge(0, 15, undefined, period), 0);
+  assert.equal(g.judge(0, 24, undefined, period), 0);
+  assert.equal(g.judge(0, 24, undefined, period), 1);
+  const fixed = new Governor(LEVELS, 0);
+  assert.equal(fixed.judge(0, 15, 11, period), 0);
+  assert.equal(fixed.judge(0, 15, 11, period), 1);
+});
 
 test('Auto honors the limit it started with until the next visit', () => {
   const saved = { losses: 1, level: 3 };
