@@ -38,19 +38,10 @@ fn luminance(@builtin(global_invocation_id) id: vec3u) {
   textureStore(dst, id.xy, 0.25 * vec4f(l, gas, moment, opacity));
 }
 
-@compute @workgroup_size(8, 8)
-fn halve(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= B.w || id.y >= B.h) { return; }
-  let p = 2u * id.xy;
-  let s = textureLoad(src, p, 0) + textureLoad(src, p + vec2u(1u, 0u), 0)
-    + textureLoad(src, p + vec2u(0u, 1u), 0) + textureLoad(src, p + vec2u(1u, 1u), 0);
-  textureStore(dst, id.xy, 0.25 * s);
-}
-
-// Bloom alone can skip the half-size image. Sample the center of each 2x2
+// Bloom can skip the half-size image. Sample the center of each 2x2
 // box in source pixels, so an odd last row or column stays outside the box.
 @compute @workgroup_size(8, 8)
-fn downsample(@builtin(global_invocation_id) id: vec3u) {
+fn halve(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= B.w || id.y >= B.h) { return; }
   let size = textureDimensions(src);
   let inv = 1.0 / vec2f(size);

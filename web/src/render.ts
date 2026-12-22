@@ -108,7 +108,6 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     reveal: compute(light, 'reveal'),
     luminance: compute(pyramid, 'luminance'),
     halve: compute(pyramid, 'halve'),
-    downsample: compute(pyramid, 'downsample'),
     blur: compute(pyramid, 'blur'),
     blend: compute(frame, 'blend'),
     doubleFlame: compute(composite, 'double_flame'),
@@ -259,7 +258,6 @@ export class Renderer {
     base: GPUTexture,
     levels: number,
     owned: (GPUTexture | GPUBuffer)[],
-    pipe = this.pipes.halve,
     start = 1,
   ): [GPUTexture[], GPUBindGroup[], GPUBuffer[]] {
     const d = this.device;
@@ -277,12 +275,12 @@ export class Renderer {
       owned.push(t, u);
       groups.push(
         d.createBindGroup({
-          layout: pipe.getBindGroupLayout(0),
+          layout: this.pipes.halve.getBindGroupLayout(0),
           entries: [
             { binding: 0, resource: { buffer: u } },
             { binding: 1, resource: src.createView() },
             { binding: 2, resource: t.createView() },
-            ...(pipe === this.pipes.downsample ? [{ binding: 5, resource: this.linear }] : []),
+            { binding: 5, resource: this.linear },
           ],
         }),
       );
@@ -439,7 +437,7 @@ export class Renderer {
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
     // Skip the half-size image when neither glow needs it.
     const start = Math.min(2, ...wanted);
-    const [bloom, groups] = this.halvings(this.hdr, Math.max(...wanted), owned, this.pipes.downsample, start);
+    const [bloom, groups] = this.halvings(this.hdr, Math.max(...wanted), owned, start);
     this.bloom = bloom;
     this.bloomGroups = groups;
     this.glows = [GLOW_NEAR, GLOW_WIDE].map((sigma, i) => {
@@ -811,10 +809,8 @@ export class Renderer {
     passes?: Passes,
     blurStage?: string,
   ): GPUComputePassEncoder {
-    const bloom = levels === this.bloom;
-    const reduce = bloom ? this.pipes.downsample : this.pipes.halve;
     groups.forEach((group, l) => {
-      pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : reduce);
+      pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : this.pipes.halve);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(levels[l].width / 8), Math.ceil(levels[l].height / 8));
     });
