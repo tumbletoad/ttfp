@@ -5,7 +5,7 @@ import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, V
 import { Clock } from './pace';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm } from './rng';
-import { type Hit, type Knock, type Log, MARGIN, Scene, smooth } from './scene';
+import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
 import { type Tool, Wood } from './wood';
 import { Poses } from './poses';
 import { cpu } from './profile';
@@ -105,7 +105,7 @@ export class Fire {
 
   constructor(
     private readonly k: Kernels, private readonly renderer: Renderer, private readonly passes: Passes,
-    seed: Key, private rows: number, params: Params,
+    seed: Key, private rows: number, params: Params, readonly opening: Opening = 'stack',
   ) {
     const { w, h } = renderer;
     const rng = new Rng(seed);
@@ -128,7 +128,7 @@ export class Fire {
     };
     this.poses = new Poses(device, this.wood);
     this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
-    this.scene = new Scene(this.hearth, w, h, this.spread);
+    this.scene = new Scene(this.hearth, w, h, this.spread, opening);
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
     renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.bed);

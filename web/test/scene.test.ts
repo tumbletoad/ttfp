@@ -361,6 +361,16 @@ test('a blocked gesture keeps the original wood and a tight placement can use de
   assert.deepEqual(scene.pack(), old);
 });
 
+test('a start on embers leaves the whole bed to the visitor, even when the window widens', () => {
+  const key = seedOf(17);
+  const bare = new Scene(key, 390, 844, 0.9, 'embers').fit(1440, 900);
+  assert.equal(bare.logs.length, 0);
+  const twig = bare.fresh('hand', 'twig')!;
+  const wider = finish(bare.add(twig)!).fit(2560, 900);
+  assert.deepEqual(wider.logs.map(l => l.grain), [twig.grain]);
+  assert.ok(new Scene(key, 1440, 900, 0.9).logs.length > 0);
+});
+
 test('an empty opening can grow and a cleared bed stays empty until wood is added', () => {
   const slit = hearth(8, 1, 1200);
   assert.equal(slit.logs.length, 0);
