@@ -260,6 +260,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let ash: { down: PointerEvent; at: Point; held: number; released: boolean } | undefined;
   const onCoals = (at: Point) => Math.abs(at.x) < fire().scene.bedHalf &&
     at.y >= FLOOR - SLANT * 0.08 && at.y <= BED_TOP + SLANT * 0.10;
+  let breeze: { from: PointerEvent; last?: PointerEvent } | undefined;
   let touchedWood = false;
   const sampled = (e: PointerEvent): Sample => ({ ...picture(e), t: e.timeStamp / 1000 });
   const picture = (e: MouseEvent): Point => ({
@@ -291,6 +292,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = false;
   }
   function select(action?: Action, keyboard = false) {
+    breeze = undefined;
     ash = undefined;
     if (hand || stroke || heldKey) return;
     sweepExit = undefined;
@@ -466,6 +468,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = true;
   });
   const begin = (e: PointerEvent) => {
+    breeze = undefined;
     ash = undefined;
     finishGrip();
     if (!e.isPrimary && e.pointerType === 'touch' && e.currentTarget === canvas && hand?.down.pointerType === 'touch' &&
@@ -518,6 +521,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const hit: HandHit | undefined = fresh ? log && middle(log) : pickWood(fire(), at, reach);
     if (!hit) {
       if (onCoals(at)) ash = { down: e, at, held: 0, released: false };
+      else if (e.pointerType === 'touch' || e.pointerType === 'pen') breeze = { from: e };
       return;
     }
     touchedWood = true;
@@ -590,6 +594,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   function cancel() {
+    breeze = undefined;
     ash = undefined;
     stopSpraying();
     endSweep();
@@ -606,6 +611,14 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (onCoals(ash.at)) fire().blow(ash.at.x);
     }
     if (hand?.next) finishGrip();
+    // A flick can finish between ticks. Spend its last segment even after the finger lifts.
+    if (breeze?.last && breeze.last !== breeze.from) {
+      const { from, last } = breeze;
+      const { x, y } = picture(last);
+      fire().stir(x, y, picture(from));
+      if (last.type === 'pointerup') breeze = undefined;
+      else breeze.from = last;
+    }
     // A quick tap can end before the next tick. Let go of the pointer
     // immediately and spend its dose even if another tool is selected.
     if (taps.length) {
@@ -941,6 +954,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   });
   add.addEventListener('click', e => { if (!e.detail) shortcut(addWood); });
   function track(e: PointerEvent) {
+    if (breeze?.from.pointerId === e.pointerId) {
+      if ((e.type === 'pointermove' && e.buttons !== 1) || clearance(e) < 0) breeze = undefined;
+      else if (breeze.last || moved(breeze.from, e)) breeze.last = e;
+      else if (e.type === 'pointerup') breeze = undefined;
+    }
     if (ash?.down.pointerId === e.pointerId && !ash.released) {
       const { down } = ash;
       ash.at = picture(e);
@@ -1037,6 +1055,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     window.addEventListener(event, e => {
       // Touch releases its implicit capture after pointerup, before click.
       if (ash?.down.pointerId === e.pointerId && (!ash.released || event === 'pointercancel')) ash = undefined;
+      if (breeze?.from.pointerId === e.pointerId && breeze.last?.type !== 'pointerup') breeze = undefined;
       if (waitingPointer(e.pointerId)) forgetPress();
       if (hand?.pinch?.other.pointerId === e.pointerId) hand.pinch = undefined;
       if (sweep?.pointerId === e.pointerId ||

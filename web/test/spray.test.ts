@@ -167,6 +167,22 @@ function hearth(seed = 17, w = 1440, h = 900) {
   return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults());
 }
 
+test('a fast swipe reaches the gas solver once and leaves no trail to the next mouse position', () => {
+  const fire = hearth();
+  const gust = () => {
+    fire.advance(DT, defaults(), 1);
+    const step = fire['volume'].grid.step;
+    return Array.from(step.slice(STEP.stroke + 2, STEP.stroke + 4));
+  };
+  fire.stir(0.25, 0.625, { x: -0.25, y: 0.5 });
+  assert.deepEqual(gust(), [0.5, 0.125]);
+  fire.stir(0.125, 0.625);
+  assert.deepEqual(gust(), [0, 0]);
+  fire.stir(0.125, 0.5);
+  assert.deepEqual(gust(), [0, -0.125]);
+  assert.deepEqual(gust(), [0, 0]);
+});
+
 test('a chop between adding wood and the next tick divides the new piece only once', () => {
   const fire = hearth();
   const before = fire.scene.logs.map(l => l.grain);
