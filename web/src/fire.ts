@@ -1,6 +1,6 @@
 import { EmberBed } from './bed';
 import { BED_DEPTH, BED_TOP, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
-import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP } from './grid';
+import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP, TOOL } from './grid';
 import { EDDY_RISE, EDDY_SIZE, Life, PATCH_LIFE, PUFF_LIFE, type Params, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
@@ -23,7 +23,6 @@ const SPENT_FADE = 10;
 const LEAVE_FADE = 1.2;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
-const TOOL = { water: 1, fuel: 2, torch: 3 };
 /** How far the patterns of the wood's gas slide along the bed, meters, and over how long. */
 const WANDER = 0.3;
 const WANDER_LIFE = 60;
@@ -281,8 +280,10 @@ export class Fire {
   /** One dab in picture metres for the next fixed step. Sample again while held. */
   spray(tool: Tool, x: number, y: number): void {
     // Pick before the next physics step can uncover a different piece.
-    this.tip = Math.abs(x) <= this.scene.halfWidth && y >= 0 && y <= VIEW_HEIGHT
-      ? { tool, x, y, hit: this.scene.pick(x, y, this.shown) } : undefined;
+    let hit = this.scene.pick(x, y, this.shown);
+    // Grains fall through the flames onto what lies below.
+    if (tool === 'copper') while (!hit && y > BED_TOP) hit = this.scene.pick(x, y -= 0.01, this.shown);
+    this.tip = Math.abs(x) <= this.scene.halfWidth && y >= 0 && y <= VIEW_HEIGHT ? { tool, x, y, hit } : undefined;
   }
 
   tap(x: number, y: number, surface: 'wood' | 'ash' = 'wood'): void {
@@ -357,7 +358,7 @@ export class Fire {
       const { hit } = tip;
       if (hit) {
         if (this.scene.logs.some(l => l.grain === hit.log.grain)) s[STEP.steam] = this.wood.spray(tip.tool, hit);
-      } else if (tip.tool !== 'fuel' && Math.abs(tip.x) < this.scene.bedHalf) {
+      } else if (tip.tool !== 'fuel' && tip.tool !== 'copper' && Math.abs(tip.x) < this.scene.bedHalf) {
         const offset = BED_TOP - tip.y;
         const z = Math.max(-0.1, Math.min(0.1, offset / SLANT));
         const contact = 1 - smooth(Math.abs(offset - SLANT * z) / BED_DEPTH);

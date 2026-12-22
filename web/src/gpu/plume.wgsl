@@ -117,7 +117,7 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   th += 25.0 * material.z * DT * max(hot - th, 0.0);
   // Follow the same slanted ray as the picked face. Water clears the
   // plume through its depth. The two warm tools work near the open front.
-  if (S.tool != 0u && abs(x - S.aim.x) < 0.11) {
+  if (S.tool != 0u && S.tool != COPPER && abs(x - S.aim.x) < 0.11) {
     let z = WALL + uv.z * SPAN_Z;
     let offset = vec2f(x, uv.y * VIEW_HEIGHT - SLANT * z) - S.aim;
     let radius = select(select(0.078, 0.045, S.tool == TORCH), 0.11, S.tool == WATER);

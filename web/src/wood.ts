@@ -44,7 +44,7 @@ const SAMPLES = 24;
 // A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
 const SETTLE = 15;
 export type Fuel = { dry: Log; parts: Section[]; settled: number };
-export type Tool = 'water' | 'fuel' | 'torch';
+export type Tool = 'water' | 'fuel' | 'torch' | 'copper';
 
 function reserves(fuel: Fuel) {
   const [a, b, c] = fuel.parts;
@@ -263,7 +263,7 @@ export class Wood {
         s.coat *= 1 - 0.45 * touch;
       } else if (tool === 'fuel') {
         s.coat += 0.11 * touch * (1 - s.coat);
-      } else {
+      } else if (tool === 'torch') {
         s.damp *= 1 - 0.9 * touch;
         s.kelvin += 0.95 * touch * Math.max(0, 1150 - s.kelvin);
       }

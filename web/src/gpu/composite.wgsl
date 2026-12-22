@@ -500,6 +500,7 @@ const HEAD: u32 = 16u;
 const SPARK_COUNT: u32 = 256u;
 const SPLASHES: u32 = 96u;
 const WATER_GLINT = vec4f(0.086, 0.143, 0.183, 0.90);
+const COPPER_GLINT = vec4f(0.05, 0.21, 0.16, 0.90);
 const AMBER_GLINT = vec4f(0.23, 0.055, 0.005, 0.98);
 
 struct Streak {
@@ -557,6 +558,13 @@ fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
     span *= 1.0 - 0.52 * t;
     width = select(0.002, 0.004, loose);
     light = mix(vec4f(0.008, 0.061, 0.18, 0.28), vec4f(1.5, 0.87, 0.26, 0.0), smoothstep(0.54, 1.0, t));
+  } else if (kind == 5.0) {
+    // A pinch of dry grains from above.
+    source = vec2f(-0.052, 0.168);
+    bow = 0.004;
+    spread = 0.011;
+    span = 0.0012;
+    light = COPPER_GLINT;
   }
   // Bend each strand back to the exact pick. Stretch along its tangent.
   let bend = vec2f(spread * scatter, bow + 0.6 * spread * scatter);
@@ -598,6 +606,7 @@ fn drop(vi: u32, s: u32) -> Streak {
   var blur = select(0.0016, 0.0036, kind == 2.0) * speed / V.pitch;
   var light = WATER_GLINT;
   if (kind == 2.0) { light = AMBER_GLINT; }
+  if (kind == 5.0) { light = COPPER_GLINT; }
   if (kind == 3.0) { light = vec4f(1.50, 0.31, 0.014, 0.0) * left; }
   if (kind == 4.0) {
     // The mist carries the hot share of the splash in place of a drop radius.

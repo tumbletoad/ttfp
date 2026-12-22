@@ -21,6 +21,9 @@ export const STEP = {
   stroke: 44, steam: 48,
 } as const;
 
+/** The tools in grid.wgsl. The mist of a splash takes 4. */
+export const TOOL = { water: 1, fuel: 2, torch: 3, copper: 5 };
+
 function layout(nx: number, ny: number) {
   let top = 0;
   const alloc = (n: number) => {

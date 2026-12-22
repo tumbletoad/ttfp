@@ -107,6 +107,7 @@ body:is(.carrying, .sweeping, :has(dialog[open])) > :is(#gear, #rack), body:is(.
 #tools { margin-top: 14px; }
 #tools [data-tool=water] svg { color: #a4d5e0; }
 #tools [data-tool=torch] svg { color: #ffa072; }
+#tools [data-tool=copper] svg { color: #74dcb9; }
 #sweep { gap: 7px; width: 100%; margin-top: 8px; box-shadow: inset 0 0 0 1px var(--line); }
 #tray p { margin: 8px 3px 1px; color: var(--dim); font-size: 12px; }
 
@@ -312,8 +313,11 @@ Fuel<kbd aria-hidden="true">F</kbd></button>
 <button type="button" data-tool="torch" aria-keyshortcuts="B">
 <svg viewBox="0 0 36 26" aria-hidden="true"><path d="M14 23c-7-3-5-9-2-13q0 4 3 5c-1-5 5-8 3-13 9 6 13 17 4 21M17 23q-3-3 3-9 4 6 0 9M9 4v5M6.5 6.5h5M27 3v3m-1.5-1.5h3"/></svg>
 Blowtorch<kbd aria-hidden="true">B</kbd></button>
+<button type="button" data-tool="copper" aria-keyshortcuts="C">
+<svg viewBox="0 0 36 26" aria-hidden="true"><path d="m18 2 5 5-5 6-5-6zM13 7h10M9 14l3 3-3 4-3-4zm18-1 3 3-3 4-3-4zm-9 4 3 3-3 4-3-4z"/></svg>
+Copper<kbd aria-hidden="true">C</kbd></button>
 </div>
-<p>Hold to spray. Fuel feeds flames. The blowtorch lights cold wood.</p>
+<p>Hold to use. Copper colors flames. The blowtorch lights cold wood.</p>
 <button id="sweep" type="button" aria-keyshortcuts="X" aria-description="Drag to remove wood. Release to stop.">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 9 6-7M3 18q5-1 7-8l3-2 4 4-1 3-3 6q-6 1-10-3Zm7-8 6 5m-8 5 3-3"/></svg>
 Sweep wood away <kbd aria-hidden="true">X</kbd></button>
@@ -452,6 +456,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Water spray</dt><dd><kbd>W</kbd></dd>
 <dt>Fuel spray</dt><dd><kbd>F</kbd></dd>
 <dt>Blowtorch</dt><dd><kbd>B</kbd></dd>
+<dt>Copper salt</dt><dd><kbd>C</kbd></dd>
 <dt>Apply</dt><dd>Hold or drag across the fire</dd>
 <dt>Put away</dt><dd>Same key or <kbd>Esc</kbd></dd>
 </dl>

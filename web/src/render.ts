@@ -14,7 +14,7 @@ import { SURFACE_TAU } from './material';
 import compositeWgsl from './gpu/composite.wgsl';
 import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
-import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP } from './grid';
+import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP, TOOL } from './grid';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth } from './scene';
 import { compile } from './pipelines';
@@ -34,7 +34,12 @@ const EXPOSURE = 3.5;
 const INSET = 0.08;
 /** The width the surface's heat takes the air and gas around it over, meters. */
 const SURFACE_REACH = 0.01;
-const VIEW_FLOATS = 32;
+const VIEW_FLOATS = 36;
+const SALT_AT = 32;
+/** Seconds until the last trace of copper has left the fire. */
+const SALT_LASTS = 600;
+/** SALT_CELLS in emit.wgsl. */
+const SALT_CELLS = [1024, 192];
 /**
  * At most this many pieces fade at once. The oldest also make room until all fit in a quarter of the canvas,
  * but the newest always stays, so one large piece alone can take more.
@@ -106,6 +111,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     emit: compute(light, 'emit'),
     stops: compute(light, 'lay_stops'),
     reveal: compute(light, 'reveal'),
+    season: compute(light, 'season'),
     luminance: compute(pyramid, 'luminance'),
     halve: compute(pyramid, 'halve'),
     downsample: compute(pyramid, 'downsample'),
@@ -159,6 +165,9 @@ export class Renderer {
   private air?: GPUTexture;
   private airGroup?: GPUBindGroup;
   private emitGroups: GPUBindGroup[] = [];
+  private salt?: GPUBuffer;
+  private saltGroup!: GPUBindGroup;
+  private saltUntil = 0;
   private stopsGroup!: GPUBindGroup;
   private revealGroups: GPUBindGroup[] = [];
   private moved = true;
@@ -317,7 +326,9 @@ export class Renderer {
     const fresh = spread === undefined;
     if (fresh) {
       this.forget();
-      this.dropsUntil = 0;
+      this.dropsUntil = this.saltUntil = 0;
+      this.salt?.destroy();
+      this.salt = d.createBuffer({ size: 16 * SALT_CELLS[0] * SALT_CELLS[1], usage: GPUBufferUsage.STORAGE });
     }
     const reach = fresh ? scene.bedHalf : bedHalf(this.w * VIEW_HEIGHT / this.h, spread);
     const seed = fresh || (this.w * scene.height > this.h * scene.width && reach > scene.halfWidth);
@@ -370,6 +381,10 @@ export class Renderer {
     owned.push(...this.flames, this.flameMix, this.aux, this.therm);
     [this.auxLevels, this.auxGroups] = this.halvings(this.aux, 1, owned);
     this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned);
+    this.saltGroup = d.createBindGroup({
+      layout: this.pipes.season.getBindGroupLayout(0),
+      entries: [this.viewBuf, grid.buffer, this.salt!].map((buffer, i) => ({ binding: [0, 1, 20][i], resource: { buffer } })),
+    });
     this.emitGroups = [];
     this.revealGroups = [];
     this.projections = 0;
@@ -753,6 +768,7 @@ export class Renderer {
         { binding: 10, resource: volume.velocity.createView() },
         { binding: 12, resource: this.near[cur].createView() },
         { binding: 14, resource: this.stops.createView() },
+        { binding: 20, resource: { buffer: this.salt! } },
         ...(previous ? [
           { binding: 16, resource: this.previousStops.createView() },
         ] : [
@@ -764,8 +780,20 @@ export class Renderer {
     });
   }
 
+  /** Aims this step's salt and swaps its copies, until the last of it has burned away. */
+  private season(): void {
+    const { step, stepUint } = this.grid, v = this.view;
+    const falls = stepUint[STEP.tool] === TOOL.copper;
+    if (falls) this.saltUntil = this.ticks + SALT_LASTS / DT;
+    v[SALT_AT] = step[STEP.aim];
+    v[SALT_AT + 1] = step[STEP.aim + 1];
+    v[SALT_AT + 2] = falls ? 2.5 * DT : 0;
+    v[SALT_AT + 3] = this.ticks < this.saltUntil ? 2 - this.ticks % 2 : 0;
+  }
+
   project(encoder: GPUCommandEncoder, passes: Passes, reach: number, volume: Volume, heat: boolean): void {
     const g = this.grid;
+    if (heat) this.season();
     // The wood's heat follows the fire's reach step by step, also between frames.
     this.update(1, reach);
     this.cur = volume.current;
@@ -777,6 +805,11 @@ export class Renderer {
     this.projections++;
     let pass = passes.compute(encoder, 'light');
     pass = passes.stage(pass, 'light/emit');
+    if (heat && this.view[SALT_AT + 3]) {
+      pass.setPipeline(this.pipes.season);
+      pass.setBindGroup(0, this.saltGroup);
+      pass.dispatchWorkgroups(SALT_CELLS[0] / 8, SALT_CELLS[1] / 8);
+    }
     this.revealGroups[this.cur] ??= this.rays(volume, true);
     if (this.moved) {
       this.moved = false;
