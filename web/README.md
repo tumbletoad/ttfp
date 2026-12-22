@@ -89,6 +89,10 @@ The keys also act while Settings is open. With the thermometer open and the fire
 
 To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
 
+### After a reload
+
+The tab remembers its pile. After a reload, a tab the browser put away or a graphics failure, the wood lies where you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. A new tab, a new version of the page or an address with a `seed` starts its own fire. Press R when you want a fresh one.
+
 ### Keeping the fire going
 
 Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembers the mode and the wood supply settings.
@@ -96,11 +100,11 @@ Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembe
 - **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood supply** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim or the pile gets crowded.
 - **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the center. Leave room around them for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going.
 
-To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual, but each visit starts with a stack. A recording identifies the opening as `stack` or `embers` in `fire.opening` and in each `relight` event.
+To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. Place the first twig yourself or press **3**, then **A**. Press **R** for a fresh stack of burning wood. The browser remembers Manual, but each new visit starts with a stack. A recording identifies the opening as `stack` or `embers` in `fire.opening` and in each `relight` event.
 
 Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
-Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A fresh fire or a reload resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
+Each visit starts at spread 0.9. The seed determines draft, chimney and sparks. The panel shows the nearest airflow choice without changing the exact draft until you choose another. A fresh fire draws new values for the same spread. The browser remembers frame rate, quality, interface size, the meter and whether to keep the screen on. A fresh fire resets the airflow and the pile. Auto starts at the best level unless the browser is recovering from a graphics failure.
 
 The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
 

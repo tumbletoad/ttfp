@@ -4,7 +4,7 @@
 
 import { Awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
-import { Fire, type Tending } from './fire';
+import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT } from './grid';
 import { Kernels } from './volume';
@@ -35,6 +35,7 @@ const LEVELS: { scale: number; rows: number }[] = [
   { scale: 0.5, rows: 128 },
 ];
 const STORE = 'ttfp-web';
+const KEPT = 'ttfp-web-fire';
 const MOUSE_REST = 1200;
 const TAP_REST = 4000;
 const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
@@ -110,6 +111,23 @@ function save(change: Stored, current = load()): boolean {
   }
 }
 
+/** The fire this tab last burned, for a reload or a tab the browser put away. */
+interface Kept {
+  version: string;
+  seed: Key;
+  params: Params;
+  fire: SavedFire;
+}
+
+function takeKept(): Kept | undefined {
+  try {
+    const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null') as Kept | null;
+    // Take it once. If it cannot burn, the next reload lights a fresh fire.
+    sessionStorage.removeItem(KEPT);
+    if (kept?.version === __VERSION__) return kept;
+  } catch { /* A private window may refuse storage. */ }
+}
+
 function fail(why: string, next?: string): void {
   const m = document.getElementById('message') as HTMLDivElement;
   m.hidden = false;
@@ -170,8 +188,11 @@ async function start(): Promise<void> {
     }
   };
   let seedNumber = query.has('seed') ? Number(query.get('seed')) : null;
-  let seed: Key = seedNumber !== null ? seedOf(seedNumber) : randomSeed();
-  const params: Params = { ...defaults(), ...drawn(seed) };
+  // An address with a seed asks for that fire from the start.
+  const keeps = seedNumber === null && !query.has('still');
+  const kept = keeps ? takeKept() : undefined;
+  let seed: Key = seedNumber !== null ? seedOf(seedNumber) : kept?.seed ?? randomSeed();
+  const params: Params = { ...defaults(), ...(kept?.params ?? drawn(seed)) };
   for (const k of KNOBS) {
     const q = query.get(k);
     if (!q) continue;
@@ -377,12 +398,12 @@ async function start(): Promise<void> {
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
-  const light = (opening?: Opening): void => {
+  const light = (start?: Opening | SavedFire): void => {
     hands.cancel();
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
-    fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, opening);
+    fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening });
     thermo.reset();
@@ -392,7 +413,7 @@ async function start(): Promise<void> {
   // Anything the device turns down while the fire is laid out stops the page with the
   // message, rather than leaving it to run without a picture.
   device.pushErrorScope('validation');
-  light();
+  light(kept?.fire);
   const refused = await device.popErrorScope();
   if (lost) return;
   if (refused) throw new Error(`The graphics device turned down the fire: ${refused.message}`);
@@ -941,6 +962,17 @@ async function start(): Promise<void> {
     if (thermo.on) thermo.submitted();
     cpu?.close();
   };
+
+  // A phone can discard a hidden tab without another event. A lost device reloads the page.
+  const keep = (e: Event): void => {
+    if (!keeps || (e.type === 'visibilitychange' && !document.hidden)) return;
+    hands.cancel();
+    try {
+      sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save() } satisfies Kept));
+    } catch { /* Without storage a reload lights a fresh fire. */ }
+  };
+  document.addEventListener('visibilitychange', keep);
+  window.addEventListener('pagehide', keep);
 
   // What the CPU did before this is the page's start.
   cpu?.started();
