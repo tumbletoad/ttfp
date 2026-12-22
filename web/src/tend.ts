@@ -954,7 +954,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   });
   add.addEventListener('click', e => { if (!e.detail) shortcut(addWood); });
   function track(e: PointerEvent) {
-    if (breeze?.from.pointerId === e.pointerId) {
+    if (breeze?.from.pointerId === e.pointerId && breeze.last?.type !== 'pointerup') {
       if ((e.type === 'pointermove' && e.buttons !== 1) || clearance(e) < 0) breeze = undefined;
       else if (breeze.last || moved(breeze.from, e)) breeze.last = e;
       else if (e.type === 'pointerup') breeze = undefined;

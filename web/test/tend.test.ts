@@ -340,6 +340,17 @@ test('a finger or pen sweeps the air once per step, including a flick released b
   }
 });
 
+test('pen hover after a flick cannot erase or extend the stroke waiting for its first step', () => {
+  const h = hearth(), pen = { pointerType: 'pen', button: 0, buttons: 0 };
+  h.send(h.canvas, 'pointerdown', -0.08, 0.6, { ...pen, buttons: 1 });
+  h.send(h.window, 'pointerup', 0.08, 0.65, pen);
+  h.send(h.window, 'pointermove', 0.12, 0.7, pen);
+  h.step();
+  h.step();
+  assert.equal(h.fire.gusts.length, 1);
+  h.fire.gusts[0].forEach((value, i) => close(value, [-0.08, 0.6, 0.08, 0.65][i]));
+});
+
 test('only the start of a swipe chooses between grabbing wood and stirring the air', () => {
   for (const grab of [true, false]) {
     const h = hearth(), down = { pointerType: 'touch', button: 0, buttons: 1 };
