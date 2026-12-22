@@ -198,6 +198,7 @@ interface Hand {
   preview?: Scene;
   hit: HandHit;
   fresh: boolean;
+  repeat: boolean;
   fromAdd: boolean;
   caught: boolean;
   dragged: boolean;
@@ -265,7 +266,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!saved || busy()) return;
     // Capture the fire as it is now, including whatever has burned since the last change.
     const other = snapshot();
+    // Restoring a pile puts the tools away. Keep a builder ready to correct the last drop.
+    const piece = repeating ? kind : undefined, aiming = !mark.hidden;
     restore(saved);
+    if (piece) select(piece, aiming, true);
     from.pop();
     to.push(other);
   }
@@ -276,6 +280,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   const taps: (Point & { tool: Tool })[] = [];
   let kind: WoodKind = 'log';
   let armed: Action | undefined;
+  let repeating = false;
   const mark = document.querySelector<HTMLElement>('#aim')!;
   const turns = document.querySelector<HTMLElement>('#turn')!;
   const gauge = document.querySelector<HTMLElement>('#depth')!;
@@ -341,7 +346,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     showGrip(action);
     mark.hidden = action === 'roast';
   }
-  function select(action?: Action, keyboard = false) {
+  function select(action?: Action, keyboard = false, repeat = false) {
     breeze = undefined;
     ash = undefined;
     if (hand || tongs || stroke || heldKey) return;
@@ -351,8 +356,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     canvas.classList.remove('pick');
     if (action && keyboard) showAim(action);
     else mark.hidden = true;
-    if (armed === action) return;
+    const again = repeat && isPiece(action);
+    if (armed === action && repeating === again) return;
     armed = action;
+    repeating = again;
     bite = undefined;
     fire().marshmallow = action === 'roast' ? new Marshmallow({ ...aim }) : undefined;
     document.body.classList.toggle('roasting', action === 'roast');
@@ -446,7 +453,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const scene = fire().scene, log = scene.fresh('hand', kind);
     const next = log && (at ? scene.place(lift(middle(log), at, true)) : quickAdd(log));
     if (log && !next) return;
-    select();
+    if (!at || !next || !repeating) select();
     if (!next) return changed?.(undefined, kind, 'full');
     rememberPile(snapshot());
     fire().tend(next);
@@ -678,6 +685,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     const pickup = !fromAdd && armed === 'move';
     const fresh = fromAdd || isPiece(armed);
+    const repeat = !fromAdd && repeating;
     if (!pickup) select();
     const before = fire().scene;
     const at = picture(e);
@@ -703,7 +711,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // Show one sawn end only when choosing a log well clear of the stack.
     if (placing && kind === 'log' && at.y > 0.5 &&
         before.logs.every(l => at.y > Math.max(l.a[1], l.b[1]) + 0.2)) hit.offer = 1;
-    hand = { down: e, last: e, basis: new Float64Array(9), before, prior: snapshot(), hit, fresh, fromAdd, caught, dragged: placing,
+    hand = { down: e, last: e, basis: new Float64Array(9), before, prior: snapshot(), hit, fresh, repeat, fromAdd, caught, dragged: placing,
       trail: [sampled(e)], shown, visible: shown };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
     if (placing) {
@@ -949,9 +957,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     release(hand);
   }
 
-  function release({ shortcut: queued, next: press, prior }: Hand) {
+  function release({ shortcut: queued, next: press, prior, repeat }: Hand) {
     rememberPile(prior);
     end();
+    // Re-arm only a completed drop, before the next tap can pick up existing wood.
+    if (repeat) select(kind, false, true);
     queued?.();
     if (press && 'down' in press) {
       begin(press.down);
@@ -1275,5 +1285,5 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     get previous() { return past.at(-1); }, get undos() { return past.length; }, get redos() { return future.length; },
     clearUndo() { past.length = future.length = 0; }, reverse,
     get busy() { return busy(); },
-    get armed() { return armed; }, get touchedWood() { return touchedWood; } };
+    get armed() { return armed; }, get repeating() { return repeating; }, get touchedWood() { return touchedWood; } };
 }

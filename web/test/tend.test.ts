@@ -479,6 +479,79 @@ test('keyboard placement drops one piece at the crosshair and keeps Add instant'
   }
 });
 
+test('Keep placing leaves the aim ready, one undo per press, until the last single drop', () => {
+  const h = hearth(), count = h.grains().length;
+  h.hands.select('split', true, true);
+  for (let i = 0; i < 3; i++) {
+    h.key('ArrowRight', { shiftKey: true });
+    h.key('Enter');
+    h.key('Enter', { repeat: true });
+    h.up('Enter');
+    const piece = h.fire.scene.logs.at(-1)!;
+    assert.equal(piece.kind, 'split');
+    close((piece.a[0] + piece.b[0]) / 2, VIEW_HEIGHT * 0.05 * (i + 1));
+    assert.equal(h.hands.previous?.scene.logs.length, count + i);
+    assert.ok(h.hands.repeating && !h.mark.hidden);
+  }
+  h.hands.select('split', true);
+  h.key(' ');
+  assert.equal(h.grains().length, count + 4);
+  assert.equal(h.hands.undos, 4);
+  assert.ok(!h.hands.armed && !h.hands.repeating && h.mark.hidden);
+});
+
+test('Undo and Redo keep the next piece ready for a correction with the same aim', () => {
+  for (const keyboard of [true, false]) {
+    const h = hearth(), first = h.fire.scene;
+    h.hands.select('split', keyboard, true);
+    if (keyboard) {
+      h.key('ArrowRight', { shiftKey: true });
+      h.key('Enter');
+    } else {
+      h.press(0.1, 0.6, 0, 1);
+      h.send(h.window, 'pointerup', 0.1, 0.6, { button: 0, buttons: 0 });
+      h.step();
+    }
+    const placed = h.fire.scene;
+    for (const redo of [false, true, false]) {
+      h.hands.reverse(() => {
+        h.hands.cancel();
+        h.fire.scene = redo ? placed : first;
+      }, redo);
+      assert.equal(h.hands.armed, 'split');
+      assert.ok(h.hands.repeating);
+      assert.equal(h.mark.hidden, !keyboard);
+    }
+    h.key('ArrowRight', { shiftKey: true });
+    h.key('Enter');
+    assert.equal(h.hands.redos, 0);
+    const piece = h.fire.scene.logs.at(-1)!;
+    assert.equal(piece.kind, 'split');
+    if (keyboard) close((piece.a[0] + piece.b[0]) / 2, VIEW_HEIGHT * 0.1);
+  }
+});
+
+test('quick taps place separate pieces and cancelling the next ends the series', () => {
+  for (const pointerType of ['touch', 'mouse']) {
+    const h = hearth(), count = h.grains().length;
+    h.hands.select('twig', false, true);
+    const down = (x: number) => h.send(h.canvas, 'pointerdown', x, 0.5, { button: 0, buttons: 1, pointerType });
+    for (const x of [-0.16, 0, 0.16]) {
+      down(x);
+      h.send(h.window, 'pointerup', x, 0.5, { button: 0, buttons: 0, pointerType });
+    }
+    h.step();
+    assert.equal(h.hands.armed, 'twig');
+    assert.deepEqual(h.fire.scene.logs.slice(count).map(l => l.kind), ['twig', 'twig', 'twig']);
+    const before = h.grains();
+    down(0.3);
+    h.send(h.window, 'pointercancel', 0.3, 0.5, { pointerType });
+    assert.deepEqual(h.grains(), before);
+    assert.equal(h.hands.undos, 3);
+    assert.ok(!h.hands.busy && !h.hands.armed && !h.hands.repeating);
+  }
+});
+
 test('keyboard placement accepts each kind of wood at all four corners', () => {
   for (const kind of ['log', 'split', 'twig'] as const) {
     for (const x of ['ArrowLeft', 'ArrowRight']) for (const y of ['ArrowDown', 'ArrowUp']) {
@@ -1448,6 +1521,10 @@ test('both quick add and cursor placement report when the hearth has no room', (
   h.hands.select('log', true);
   h.key(' ');
   assert.equal(h.full(), 3);
+  h.hands.select('cone', true, true);
+  h.key('Enter');
+  assert.equal(h.full(), 4);
+  assert.ok(!h.hands.repeating);
   assert.ok(h.mark.hidden && !h.hands.armed);
   assert.equal(h.tended.length, 0);
 });
