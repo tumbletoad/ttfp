@@ -46,6 +46,23 @@ function freshWood(radius = 0.045, split = false) {
   return { wood, pile, log, parts: wood.material(log.grain).parts };
 }
 
+test('the probe distinguishes drying, burning and a splash without rewriting an earlier reading', () => {
+  const { wood, parts, log } = freshWood();
+  const { owner } = parts[0];
+  const fresh = wood.conditions();
+  let drying = false;
+  for (let i = 0; i < 16 / DT; i++) {
+    wood.step(10 + i * DT, 0.6, reference, 0);
+    if (wood.conditions()[owner] === 'drying') drying = true;
+  }
+  assert.ok(drying);
+  const lit = wood.conditions();
+  wood.spray('water', { log, u: 0, point: log.a });
+  assert.equal(wood.conditions()[owner], 'wet');
+  assert.equal(lit[owner], 'burning');
+  assert.equal(fresh[owner], 'moist');
+});
+
 test('a fresh face dries before giving gas, faster on hotter coals and with less wood behind it', () => {
   function firstGas(radius: number, heat: number, split = false, reach = 0.6) {
     const { wood } = freshWood(radius, split);
