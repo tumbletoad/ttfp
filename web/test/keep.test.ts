@@ -77,6 +77,10 @@ test('a favorite can burn again without changing the saved fuel, wood or airflow
   assert.equal(unpack(JSON.stringify(first)), undefined);
   assert.equal(unpack(raw.slice(0, -2)), undefined);
   assert.equal(unpack('{}'), undefined);
+  for (const field of ['a', 'girth', 'kelvin', 'parts', 'bedHalf', 'heat', 'rests', 'nextGrain']) {
+    const incomplete = JSON.stringify(capture(), (k, v) => k === field ? undefined : v);
+    assert.equal(unpack(incomplete), undefined, field);
+  }
   for (const log of fire.scene.logs.slice()) fire.use(fire.scene.remove(log.grain, 'hand'));
   assert.deepEqual(unpack(JSON.stringify(capture()))?.fire.scene.logs, []);
 });

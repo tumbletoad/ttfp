@@ -1,7 +1,8 @@
+import { halfTrack } from './bed';
 import type { SavedFire } from './fire';
 import type { Params } from './life';
 import type { Key } from './rng';
-import { MAX_LOGS } from './scene';
+import { type Log, MAX_LOGS } from './scene';
 
 export interface Favorite {
   at: number;
@@ -13,6 +14,12 @@ export interface Favorite {
 // Tie a favorite to the pile format, so a change to the page need not cost someone their fire.
 const STORE = 'ttfp-web-favorite-1';
 
+function piece(l: Log) {
+  const tuple = (v: readonly number[], n: number) => v.length === n && v.every(Number.isFinite);
+  return Number.isSafeInteger(l.grain) && tuple(l.a, 3) && tuple(l.b, 3) && tuple(l.girth, 4) &&
+    [l.ra, l.rb, l.cuts].every(Number.isFinite) && (!l.thirds || tuple(l.thirds, 3));
+}
+
 /** Check the pile and its ledger together before replacing the running fire. */
 export function unpack(raw: string): Favorite | undefined {
   try {
@@ -20,14 +27,21 @@ export function unpack(raw: string): Favorite | undefined {
     const { fire, params, seed } = saved;
     const { scene, wood, bed } = fire;
     const unit = (v: number) => Number.isFinite(v) && v >= 0 && v <= 1;
-    if (!Number.isFinite(saved.at) || seed.length !== 2 || !seed.every(Number.isInteger) ||
+    if (!Number.isSafeInteger(saved.at) || seed.length !== 2 || !seed.every(Number.isInteger) ||
         ![params.draft, params.spread, params.chimney, params.sparks].every(unit) ||
         (fire.opening !== 'stack' && fire.opening !== 'embers') || !Number.isSafeInteger(fire.steps) || fire.steps < 0 ||
-        !(scene.width > 0 && scene.height > 0 && unit(scene.spread)) || scene.logs.length > MAX_LOGS ||
+        ![scene.width, scene.height].every(n => Number.isInteger(n) && n > 0 && n <= 32768) ||
+        !(scene.bedHalf > 0 && halfTrack(scene.bedHalf) <= bed.half && unit(scene.spread)) || !Number.isSafeInteger(scene.nextGrain) ||
+        scene.logs.length > MAX_LOGS || !scene.logs.every(piece) ||
         scene.rests.length !== scene.logs.length || wood.fuel.length !== scene.logs.length ||
-        bed.heat.length !== 3 * (2 * bed.half + 1) || !bed.heat.every(Number.isFinite)) return;
+        !scene.rests.every(r => r === null || r.every(c => Number.isFinite(c.u) && Number.isFinite(c.force))) ||
+        ![wood.nextFeed, wood.last, wood.coals, bed.outside].every(Number.isFinite) ||
+        !Number.isInteger(bed.half) || bed.heat.length !== 3 * (2 * bed.half + 1) || !bed.heat.every(Number.isFinite)) return;
     const logs = new Set(scene.logs.map(l => l.grain));
-    if (!wood.fuel.every(p => p.parts.length === 3 && logs.delete(p.dry.grain)) || logs.size) return;
+    for (const { dry, parts } of wood.fuel) {
+      if (!piece(dry) || !logs.delete(dry.grain) || parts.length !== 3 || !parts.every(s =>
+        [s.capacity, s.initial, s.left, s.kelvin, s.moisture, s.damp, s.coat].every(Number.isFinite))) return;
+    }
     return saved;
   } catch { return; }
 }
