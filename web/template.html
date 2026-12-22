@@ -132,7 +132,7 @@ body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
 }
 #paused[open] { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
 #paused > * { padding-inline: 12px; font-weight: 500; }
-#paused > button { background: #61371e; }
+#paused > #resume { background: #61371e; }
 #photo { display: flex; align-items: center; justify-content: center; min-height: 44px; width: 78px; color: var(--dim); text-decoration: none; border-radius: 6px; }
 #photo[href] { color: var(--gold); }
 #paused :is(button, [href]):hover { background: #78411f; color: #fff3db; }
@@ -384,6 +384,7 @@ Chop <kbd aria-hidden="true">K</kbd></button>
 <dialog id="paused" aria-label="Fire paused">
 <button id="resume" type="button" aria-keyshortcuts="P Escape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>Resume</button>
 <a id="photo" download="hearth.png" aria-live="polite">Save photo</a>
+<button id="pick" type="button">Open photo</button><input type="file" accept="image/png" hidden>
 </dialog>
 <dialog id="panel" aria-labelledby="heading">
 <form method="dialog">
