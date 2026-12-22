@@ -1155,6 +1155,7 @@ async function start(): Promise<void> {
     canvas.focus();
     paused.showModal();
     cancelAnimationFrame(nextFrame);
+    clip?.interrupt();
     awake.want(false);
     rec?.change({ kind: 'pause' });
     void rec?.close();
@@ -1204,6 +1205,7 @@ async function start(): Promise<void> {
     tell('Recording ten seconds.');
   };
   film.addEventListener('click', record);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) clip?.interrupt(); });
   play.addEventListener('click', resume);
   paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
 

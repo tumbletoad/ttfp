@@ -7,7 +7,9 @@ const LENGTH = 10_000;
 const MELT = 500;
 /** Thirty frames a second keep the flames smooth and the file small enough to send. */
 const EVERY = 1000 / 30;
-/** A longer gap between two frames, from a pause or a hidden tab, would show as a jump. */
+/** Frames from one that stands by itself to the next. A player seeks from there. */
+const WHOLE = 60;
+/** A longer gap between two frames would show as a jump. */
 const GAP = 1000;
 /** Frames that may wait for a slow encoder. It then misses one, and the frame before it stays a little longer. */
 const QUEUE = 8;
@@ -26,6 +28,7 @@ export class Clip {
   private start = 0;
   private first?: number;
   private due = 0;
+  private count = 0;
   private last = 0;
   /** The last frame is in, and the encoder may take a moment to finish. */
   private full = false;
@@ -67,7 +70,6 @@ export class Clip {
     this.due = Math.max(this.due + EVERY, now + EVERY / 2);
     const at = now - this.start;
     if (at >= LENGTH + MELT - 4) return this.finish();
-    this.pen.globalAlpha = 1;
     this.pen.drawImage(this.fire, 0, 0, width, height);
     if (at < MELT - 4) {
       const picture = new OffscreenCanvas(width, height);
@@ -79,14 +81,39 @@ export class Clip {
     if (over > 0) {
       const near = this.lead.reduce((a, b) => Math.abs(b.at - at + LENGTH) < Math.abs(a.at - at + LENGTH) ? b : a);
       // The last frame is the lead alone, whatever the frame rate.
-      this.pen.globalAlpha = Math.min(1, over / (MELT - EVERY));
-      this.pen.drawImage(near.picture, 0, 0);
+      this.melt(near.picture, Math.min(1, over / (MELT - EVERY)));
     }
     if (this.encoder.encodeQueueSize > QUEUE) return;
     this.first ??= at;
     const frame = new VideoFrame(this.film, { timestamp: Math.round(1000 * (at - this.first)) });
-    this.encoder.encode(frame);
+    this.encoder.encode(frame, { keyFrame: this.count++ % WHOLE === 0 });
     frame.close();
+  }
+
+  /** Fades from the fire at 0 to `lead` at 1. A plain mix turns a fading yellow flame olive, where a real one goes red. */
+  private melt(lead: OffscreenCanvas, t: number): void {
+    const { pen, film: { width, height } } = this, rest = Math.min(t, 1 - t);
+    const [dim, bright] = t < 0.5 ? [lead, this.fire] : [this.fire, lead];
+    pen.drawImage(dim, 0, 0, width, height);
+    this.cool(2 * rest);
+    pen.globalCompositeOperation = 'lighten';
+    pen.drawImage(bright, 0, 0, width, height);
+    // Halfway there are twice as many flames.
+    this.cool(1 - 0.16 * rest);
+    pen.globalCompositeOperation = 'source-over';
+  }
+
+  /** Dims the picture to this share the way a flame dims, blue first and red last. */
+  private cool(to: number): void {
+    const { pen, film } = this;
+    pen.globalCompositeOperation = 'multiply';
+    pen.fillStyle = `rgb(${255 * to}, ${255 * to ** 2}, ${255 * to ** 3})`;
+    pen.fillRect(0, 0, film.width, film.height);
+  }
+
+  /** The fire stood still or was out of sight, however briefly. The next frame ends the clip. */
+  interrupt(): void {
+    this.last = -Infinity;
   }
 
   private finish(): void {

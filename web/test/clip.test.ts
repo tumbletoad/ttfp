@@ -2,16 +2,22 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Clip } from '../src/clip';
 
-/** A canvas whose picture is one number, the moment it shows, so a blend of two pictures is a number between. */
+/** A canvas whose picture is one number, the moment it shows. Of two pictures laid together the later one is the brighter. */
 class Canvas {
   shows = 0;
-  private alpha = 1;
   constructor(public width = 300, public height = 150) {}
   getContext() {
     const canvas = this;
     return {
-      set globalAlpha(a: number) { canvas.alpha = a; },
-      drawImage(from: Canvas) { canvas.shows += canvas.alpha * (from.shows - canvas.shows); },
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      drawImage(from: Canvas) {
+        canvas.shows = this.globalCompositeOperation === 'lighten' ? Math.max(canvas.shows, from.shows) : from.shows;
+      },
+      fillRect() {
+        assert.equal(this.globalCompositeOperation, 'multiply');
+        canvas.shows *= parseFloat(this.fillStyle.slice(4)) / 255;
+      },
     };
   }
 }
@@ -37,9 +43,9 @@ class Encoder {
     encoder = this;
   }
   configure({ width, height }: { width: number; height: number }) { this.size = [width, height]; }
-  encode({ timestamp }: Frame) {
+  encode({ timestamp }: Frame, { keyFrame }: { keyFrame: boolean }) {
     assert.equal(this.state, 'configured');
-    this.to.output({ timestamp, type: timestamp ? 'delta' : 'key', byteLength: 4, copyTo: (to: Uint8Array) => to.set([0, 0, 0, frames.length & 255]) },
+    this.to.output({ timestamp, type: keyFrame ? 'key' : 'delta', byteLength: 4, copyTo: (to: Uint8Array) => to.set([0, 0, 0, frames.length & 255]) },
       { decoderConfig: { description: new Uint8Array([1, 100, 0, 40]) } });
   }
   flush() { return this.finish; }
@@ -101,6 +107,32 @@ test('a pause, a new shape or a failing encoder ends the clip without a video', 
   // Automatic quality changes the size and keeps the shape.
   const steady = new Canvas(1440, 900);
   assert.ok((await shoot(60, steady, now => { if (now > 9000) { steady.width = 1224; steady.height = 765; } return now; }))[0]);
+});
+
+test('even the shortest pause ends the clip once the fire goes on, and the next clip is whole', async () => {
+  frames = [];
+  const screen = new Canvas(1440, 900), results: (Blob | undefined)[] = [];
+  const film = () => new Clip(screen as unknown as HTMLCanvasElement, video => results.push(video));
+  const run = async (clip: Clip, from: number, to: number) => {
+    for (let now = from; now < to; now += 1000 / 60) {
+      screen.shows = now;
+      clip.add(now);
+    }
+    await new Promise(setImmediate);
+  };
+  const clip = film();
+  await run(clip, 5000, 7000);
+  clip.interrupt();
+  assert.deepEqual(results, []);
+  await run(clip, 7100, 7200);
+  assert.deepEqual(results, [undefined]);
+  frames = [];
+  const next = film();
+  // Nothing is filmed yet, so there is nothing to spoil.
+  next.interrupt();
+  await run(next, 7200, 18_000);
+  assert.equal(results.length, 2);
+  assert.ok(results[1] && frames.slice(1).every((f, i) => f.timestamp - frames[i].timestamp < 51_000));
 });
 
 test('an encoder that falls behind skips frames, and the rest keep their moments', async () => {
