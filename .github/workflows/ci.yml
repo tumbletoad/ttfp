@@ -21,7 +21,26 @@ defaults:
     shell: bash
 
 jobs:
+  scope:
+    # Keep the required matrix checks on main. Other PRs can rely on Web for web-only changes.
+    if: github.event_name == 'pull_request' && github.base_ref != 'main'
+    runs-on: ubuntu-latest
+    outputs:
+      web_only: ${{ steps.paths.outputs.web_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: paths
+        # Compare the proposed merge with its base, including both sides of renames.
+        run: |
+          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)web/**'; then
+            echo 'web_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
   check:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.web_only != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +61,8 @@ jobs:
         run: node --test "bench/test/*.test.mjs"
 
   msrv:
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.web_only != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
