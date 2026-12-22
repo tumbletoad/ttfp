@@ -389,6 +389,7 @@ async function start(): Promise<void> {
   };
   const tray = document.querySelector<HTMLElement>('#tray')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
+  const turns = Array.from(document.querySelectorAll<HTMLButtonElement>('#turn button'));
   const said = document.querySelector('#tend-said')!;
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
@@ -416,9 +417,10 @@ async function start(): Promise<void> {
       action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
       action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : action === 'roast' ? ROAST :
       action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
-    intent.querySelector('span')!.textContent = cue;
+    intent.querySelector('span')!.textContent = hands.lifting ? 'Moving wood' : cue;
     said.textContent = action === 'roast' ? cue + '. Hold it over the coals. Tap it or press Enter to eat it. Escape puts it away.' :
-      action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
+      action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' +
+      (hands.lifting ? ' Brackets turn the wood. Minus moves it away and plus brings it closer.' : '') :
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
@@ -553,6 +555,10 @@ async function start(): Promise<void> {
   intent.addEventListener('click', () => {
     hands.cancel();
     canvas.focus();
+  });
+  for (const button of turns) button.addEventListener('click', e => {
+    hands.nudge(button.value);
+    if (e.detail) canvas.focus();
   });
   const selectTab = (index: number): void => {
     tabs.forEach((tab, i) => {
@@ -752,7 +758,13 @@ async function start(): Promise<void> {
   };
   let heldArrow = '';
   window.addEventListener('keydown', (e) => {
-    if (lost || e.isComposing || e.defaultPrevented || e.altKey) return;
+    if (lost || e.isComposing || e.defaultPrevented) return;
+    if (e.altKey) {
+      // Some layouts type brackets with Option or AltGr.
+      if (hands.lifting && (e.key === '[' || e.key === ']') && !e.metaKey &&
+          (!e.ctrlKey || e.getModifierState('AltGraph')) && hands.key(e)) e.preventDefault();
+      return;
+    }
     const key = e.key.toLowerCase();
     if (e.ctrlKey || e.metaKey) {
       if (!e.repeat && (key === 'z' || (key === 'y' && e.ctrlKey && !e.shiftKey)) &&
@@ -780,6 +792,13 @@ async function start(): Promise<void> {
     }
     const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
     const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
+    if (hands.lifting && (dx || dy) && (e.target === intent || turns.includes(e.target as HTMLButtonElement))) {
+      const row = [...turns, intent];
+      if (dx) row[(row.indexOf(e.target as HTMLButtonElement) + dx + row.length) % row.length].focus();
+      else if (!e.repeat && dy > 0) canvas.focus();
+      e.preventDefault();
+      return;
+    }
     if (remote && (dx || dy) && (e.target === intent || e.target === thermoClose)) {
       if (!e.repeat && dy !== -1) canvas.focus();
       e.preventDefault();

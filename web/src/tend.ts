@@ -34,8 +34,12 @@ const NOTCH = Math.PI / 40;
 const DEPTH_NOTCH = 0.012;
 const PIXELS_PER_NOTCH = 100;
 const CARRY_DEPTH = 0.015;
+const BACK = -0.18, FRONT = 0.19;
 const yaw = (l: Log) => Math.atan2(l.b[2] - l.a[2], l.b[0] - l.a[0]);
 const flip = (tilt: Tilt) => Math.cos(tilt.at) < 0 ? Math.PI : 0;
+const tiltAt = (log: Log, at: number): Tilt => ({
+  start: at, at, goal: at, sense: Math.cos(yaw(log)) < 0 ? -1 : 1, delta: 0, room: 0,
+});
 
 // Keep a plain flip in one plane, then take four more flips to turn crosswise.
 // Beyond that, slow the swing by a sixteenth so later laps fill in the gaps.
@@ -139,7 +143,7 @@ export function lift(hit: HandHit, hand: Point, fresh: boolean, basis = new Floa
   axes(basis, moved);
   const near = Math.max(moved.a[2], moved.b[2]), far = Math.min(moved.a[2], moved.b[2]);
   const middle = (near + far) / 2;
-  const { at, back, front } = trim?.depth ?? { at: CARRY_DEPTH, back: -0.18, front: 0.19 };
+  const { at, back, front } = trim?.depth ?? { at: CARRY_DEPTH, back: BACK, front: FRONT };
   const pivot = trim?.pivot;
   let aim = trim?.tilt && !trim.depth ? pull : at;
   if (pivot) {
@@ -244,7 +248,9 @@ function sprayPoint(path: Point[], remaining: number): Point {
 export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean,
   changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void, tasted?: (taste: string) => void) {
   let hand: Hand | undefined;
-  let tongs: { before: Scene; prior: SavedFire; grip: Hit; placing?: boolean; dropping?: number } | undefined;
+  let tongs: {
+    before: Scene; prior: SavedFire; grip: Hit; target: Log; trim?: Trim; placing?: boolean; dropping?: number;
+  } | undefined;
   // A saved scene shares its logs with the solver until it is copied.
   const snapshot = () => structuredClone(fire().save());
   let previous: SavedFire | undefined;
@@ -267,6 +273,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let kind: WoodKind = 'log';
   let armed: Action | undefined;
   const mark = document.querySelector<HTMLElement>('#aim')!;
+  const turns = document.querySelector<HTMLElement>('#turn')!;
+  const gauge = document.querySelector<HTMLElement>('#depth')!;
   const cut = document.querySelector<HTMLElement>('#cut')!;
   let aim = { x: 0, y: 0.24 };
   let heldKey = '', keyFired = false;
@@ -445,8 +453,32 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
   function carry() {
     if (!tongs || tongs.dropping !== undefined) return;
-    const { grip } = tongs;
-    fire().tend(fire().scene.hold(lift(grip, aim, false), grip.u), true, grip.log.grain);
+    const { grip, trim } = tongs;
+    const target = tongs.target = lift(grip, aim, false, undefined, trim);
+    const depth = (target.a[2] + target.b[2]) / 2;
+    const at = Math.max(0, Math.min(1, (depth - BACK) / (FRONT - BACK)));
+    gauge.ariaValueNow = String(Math.round(100 * at));
+    gauge.style.setProperty('--at', gauge.ariaValueNow + '%');
+    const a = project(target.a), b = project(target.b);
+    turns.style.setProperty('--tilt', Math.atan2(a.y - b.y, b.x - a.x) + 'rad');
+    fire().tend(fire().scene.hold(target, grip.u), true, grip.log.grain);
+  }
+  function nudge(key: string) {
+    if (!tongs || tongs.dropping !== undefined) return false;
+    const turn = Number(key === '[') - Number(key === ']');
+    const depth = Number(key === '+' || key === '=') - Number(key === '-');
+    if (!turn && !depth) return false;
+    // Keep the pose across changes of aim. Start each nudge at the previous
+    // target so a run of taps adds up but cannot build up past either lip.
+    const { target, grip } = tongs;
+    const trim = tongs.trim ??= { turn: drag(grip, aim, false).steer, roll: 0, wheel: 0 };
+    if (turn) {
+      const tilt = trim.tilt ??= tiltAt(grip.log, pitch(grip.log, target, trim.turn));
+      tilt.at += 2 * NOTCH * turn * tilt.sense;
+    }
+    trim.depth = { at: (target.a[2] + target.b[2]) / 2 + depth * 2 * DEPTH_NOTCH, back: BACK, front: FRONT };
+    carry();
+    return true;
   }
   function move(hit?: Hit) {
     if (tongs?.dropping !== undefined) return;
@@ -454,7 +486,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       hit ??= pickWood(fire(), aim, 0);
       if (!hit) return;
       // Take the middle so a tap on a projecting end cannot swing the log out of the picture.
-      tongs = { before: hand?.before ?? fire().scene, prior: hand?.prior ?? snapshot(), grip: middle(hit.log) };
+      tongs = { before: hand?.before ?? fire().scene, prior: hand?.prior ?? snapshot(), grip: middle(hit.log), target: hit.log };
       canvas.classList.remove('pick');
       aim = project(tongs.grip.point);
       aim.y += 0.075;
@@ -472,9 +504,15 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const { scene } = fire(), grain = tongs.grip.log.grain;
     const log = scene.logs.find(l => l.grain === grain);
     if (!log) return cancel();
-    const at = project(middle(log).point);
     // Let the solver carry the wood there. Give up the grip if a support blocks the way.
-    if (Math.hypot(at.x - aim.x, at.y - aim.y) > 0.012 && ++tongs.dropping < 45) return;
+    const { target } = tongs;
+    const far = (end: 'a' | 'b') => {
+      const p = log[end], q = target[end];
+      return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) > 0.012;
+    };
+    const at = project(middle(log).point);
+    const waiting = tongs.trim ? far('a') || far('b') : Math.hypot(at.x - aim.x, at.y - aim.y) > 0.012;
+    if (waiting && ++tongs.dropping < 45) return;
     const next = scene.place(log, { slide: false, depth: true });
     if (!next) return cancel();
     rememberPile(tongs.prior);
@@ -512,6 +550,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return true;
     }
     if (e.target !== canvas || !armed || !enabled() || hand || sweep || stroke) return false;
+    if (nudge(e.key)) return true;
     if (heldKey) sweepExit = undefined;
     const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
     const dy = Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown');
@@ -1062,9 +1101,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     trim.pending = pressed || moving(hand.trail, now) ? batch : undefined;
     if (turn || (pressed && trim.tilt)) {
       const angle = pitch(start, pose, origin && !trim.tilt ? steer : heading, trim.tilt);
-      const tilt = trim.tilt ??= {
-        start: angle, at: angle, goal: angle, sense: Math.cos(yaw(start)) < 0 ? -1 : 1, delta: 0, room: 0,
-      };
+      const tilt = trim.tilt ??= tiltAt(start, angle);
       if (turn) tilt.room = clearance(hand.last);
       const ticks = -turn * tilt.sense;
       if (pressed) {
@@ -1088,8 +1125,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const from = trim.depth ? log : pose;
       trim.depth = {
         at: wheel('depth', (from.a[2] + from.b[2]) / 2, DEPTH_NOTCH, depth, trim.depth?.at),
-        back: Math.min(-0.18, from.a[2], from.b[2]),
-        front: Math.max(0.19, from.a[2], from.b[2]),
+        back: Math.min(BACK, from.a[2], from.b[2]),
+        front: Math.max(FRONT, from.a[2], from.b[2]),
       };
     }
     latest = hand.last;
@@ -1229,7 +1266,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   window.addEventListener('blur', rest);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', rest);
-  return { sample, between: () => sampleHand(true), stopSpraying, cancel, rest, picture, select, key, leaveRemote, shortcut, addWood,
+  return { sample, between: () => sampleHand(true), stopSpraying, cancel, rest, picture, select, key, nudge, leaveRemote, shortcut, addWood,
     get lifting() { return !!tongs; },
     get previous() { return previous; }, get redo() { return redo; }, clearUndo() { rememberPile(); }, reverse,
     get busy() { return busy(); },

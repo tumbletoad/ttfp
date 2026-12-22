@@ -727,6 +727,57 @@ test('Move lifts the same log, follows the arrow keys and puts it down on a seco
   assert.deepEqual(h.hands.previous?.scene, before);
 });
 
+test('Move keeps the turn and depth when aiming again and waits for both before letting go', () => {
+  for (const sign of [-1, 1]) {
+    const h = hearth();
+    const before = structuredClone(h.fire.scene.save());
+    const { log } = h.fire.scene.pick(0, 0.24)!;
+    const piece = () => h.fire.scene.logs.find(l => l.grain === log.grain)!;
+    const height = ({ a, b }: Log) => (a[1] + b[1] - SLANT * (a[2] + b[2])) / 2;
+    h.hands.select('move', true);
+    assert.ok(!h.key('['));
+    h.key('Enter');
+    for (let i = 0; i < 5; i++) h.key('ArrowUp', { shiftKey: true });
+    for (let i = 0; i < 20; i++) h.step();
+    const start = height(piece());
+    for (let i = 0; i < 3; i++) {
+      assert.ok(h.key(sign > 0 ? '[' : ']'));
+      assert.ok(h.key(sign > 0 ? '+' : '-'));
+    }
+    h.key('ArrowLeft');
+    h.key('Enter');
+    assert.ok(!h.hands.nudge('-'));
+    for (let i = 0; i < 45 && h.hands.lifting; i++) h.step();
+    assert.ok(!h.hands.busy);
+    const { a, b } = piece();
+    assert.ok(sign * (b[1] - a[1]) > Math.abs(b[0] - a[0]) * 0.35);
+    assert.ok(sign * ((a[2] + b[2]) / 2 - 0.015) > 0.055);
+    assert.ok(Math.abs(height(piece()) - start) < 0.012);
+    assert.deepEqual(h.hands.previous?.scene, before);
+  }
+});
+
+test('Move can reverse from the lip in one tap and cancel a turn through vertical', () => {
+  const h = hearth();
+  const before = h.fire.scene.pack();
+  const { log } = h.fire.scene.pick(0, 0.24)!;
+  const piece = () => h.fire.scene.logs.find(l => l.grain === log.grain)!;
+  h.hands.select('move', true);
+  h.key('Enter');
+  for (let i = 0; i < 5; i++) h.key('ArrowUp', { shiftKey: true });
+  for (let i = 0; i < 12; i++) h.hands.nudge(']');
+  for (let i = 0; i < 15; i++) h.hands.nudge('=');
+  for (let i = 0; i < 35; i++) h.step();
+  assert.ok(piece().a[0] > piece().b[0]);
+  const near = piece().a[2];
+  h.hands.nudge('-');
+  for (let i = 0; i < 10; i++) h.step();
+  assert.ok(piece().a[2] < near - 0.015);
+  h.hands.cancel();
+  assert.ok(!h.hands.lifting && !h.hands.previous);
+  assert.deepEqual(h.fire.scene.pack(), before);
+});
+
 test('a drag with Move selected still carries the original log and never lifts the one at release', () => {
   for (const pointerType of ['mouse', 'touch']) {
     function drag(armed: boolean) {
