@@ -64,7 +64,7 @@ body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) > :is(#gear, #rack),
   #add span { position: absolute; clip-path: inset(50%); }
   #rack { right: calc(var(--right) + 96px); }
 }
-#tray, #intent, #tend-said:not(.said) {
+#tray, #intent, #turn, #tend-said:not(.said) {
   position: fixed; inset: var(--tray-top) var(--right) auto auto; margin: 0;
   border: 1px solid #a36940; border-radius: 12px; box-shadow: 0 8px 24px #0009;
   background: linear-gradient(160deg, #2d2119, #191613 65%); color: var(--cream);
@@ -75,6 +75,19 @@ body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) > :is(#gear, #rack),
 #tend-said:not(.said) { padding: 12px; pointer-events: none; }
 #meter:not([hidden]) ~ :is(#intent, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
 #intent svg { width: 15px; }
+#turn {
+  display: grid; grid-template-columns: repeat(2, 44px) repeat(2, 59px);
+  top: var(--top); transform: scale(var(--button-scale, 1)); overflow: hidden;
+}
+body:not(.lifting) #turn { display: none; }
+#turn button:hover { color: var(--gold); background: #61371e; }
+#turn button:focus-visible { outline-offset: -3px; }
+#turn line { transform-origin: 12px 12px; transform: rotate(var(--tilt)); stroke: var(--gold); stroke-width: 2.5; }
+#depth { grid-column: 3 / 5; position: relative; margin: -9px 13px 0; height: 2px; background: #916d51; pointer-events: none; }
+#depth::after { content: ""; position: absolute; left: var(--at); top: 50%; translate: -50% -50%; width: 6px; height: 6px; border-radius: 50%; background: var(--gold); }
+@media (max-width: 235px) {
+  #turn { grid-template-columns: repeat(4, min(44px, 23vw)); font-size: 12px; }
+}
 #tray {
   box-sizing: border-box; padding: 10px; scrollbar-width: thin; overscroll-behavior: contain;
   transform: scale(var(--tray-scale, 1));
@@ -316,6 +329,7 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
   .remote #intent:focus-visible::before, .remote #thermo-read div:has([data-close]:focus-visible)::before {
     content: "OK to exit\A↓ to aim";
   }
+  .remote #turn:focus-within + #intent::before { content: "OK to adjust\A↓ to aim"; }
 }
 .said { position: fixed; top: 0; left: 0; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
@@ -385,6 +399,13 @@ Roast <kbd aria-hidden="true">Y</kbd></button>
 <button id="gear" type="button" aria-label="Settings" aria-keyshortcuts="H" aria-haspopup="dialog">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/></svg>
 </button>
+<div id="turn" role="group" aria-label="Position the wood">
+<button type="button" value="[" aria-label="Turn counterclockwise" aria-keyshortcuts="[" title="Turn counterclockwise ([)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/><line x1="9" y1="12" x2="16" y2="12"/></svg></button>
+<button type="button" value="]" aria-label="Turn clockwise" aria-keyshortcuts="]" title="Turn clockwise (])"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-1 7m1-13v6h-6"/><line x1="8" y1="12" x2="15" y2="12"/></svg></button>
+<button type="button" value="-" aria-keyshortcuts="-" title="Push the wood away (−)">Farther</button>
+<button type="button" value="+" aria-keyshortcuts="= Plus" title="Bring the wood closer (+)">Nearer</button>
+<i id="depth" role="meter" aria-label="Target depth from back to front" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></i>
+</div>
 <button id="intent" type="button" hidden><span></span><span class="said"> — cancel</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
 <p id="tend-said" class="said" role="status"></p>
 <i id="aim" hidden aria-hidden="true"></i>
@@ -581,6 +602,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Nudge or move</dt><dd>Tap or drag a log</dd>
 <dt>Roast a marshmallow</dt><dd><kbd>Y</kbd></dd>
 <dt>Move without dragging</dt><dd><kbd>G</kbd> then tap twice, or aim and press Enter to pick up and put down</dd>
+<dt>While carrying with Move</dt><dd><kbd>[</kbd> <kbd>]</kbd> turn, <kbd>−</kbd> <kbd>+</kbd> move farther or nearer</dd>
 <dt>Throw a log</dt><dd>Let go while moving</dd>
 <dt>Turn a held log</dt><dd>Scroll or twist with two fingers</dd>
 <dt>Angle front to back</dt><dd>Keep scrolling</dd>

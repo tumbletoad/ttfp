@@ -50,6 +50,8 @@ Tap a log to nudge it or drag it to move it. Let go while the log still moves to
 
 To move wood without dragging, choose **Move** or press **G**. Tap a piece to lift it, then tap where to set it down. If you drag the piece instead, it follows your hand as usual. With a keyboard or remote, aim with the arrows. A gold ring shows when you can pick up wood. Press Enter to lift it. Move it with the arrows, then press Enter again to let go. Other logs can block the way. Press Escape or choose × to cancel.
 
+While **Move** holds the wood, tap the curved arrows to turn it. The lines inside the arrows show the angle you are aiming for. **Farther** pushes it toward the back and **Nearer** brings it forward. The dot shows the depth you are aiming for. On a keyboard use **[** and **]** to turn, **−** and **+** for depth. On a remote reach × as above, go left or right to a button, then press OK. Press Down to aim again.
+
 Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
 
 Choose **Chop** or press **K** to cut a long log into shorter pieces. Aim along the wood. The gold line shows the cut and stops short of either end. Release your finger or mouse button to chop, or use the arrows and press Enter. Press Escape before letting go to cancel. The two pieces keep the heat and fuel from their part of the log. You can move them separately or chop a long piece again.
