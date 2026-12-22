@@ -28,7 +28,7 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 ## Tend the fire
 
-Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Settings**. Tab reaches all three. Sweep the mouse through a flame to bend it briefly.
+Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Settings**. Tab reaches all three. Sweep the mouse through a flame to bend it briefly. With a finger or pen, start in open air and swipe through the flames. The starting point matters. Drag from a log to move it or from bare coals to blow on them.
 
 Open **Tend the fire** and choose **Log**, **Split** or **Twig**, or press **1**, **2** or **3**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it. Tap the × or press Escape to leave placement mode. Once you place or cancel, you can move the pile as usual.
 

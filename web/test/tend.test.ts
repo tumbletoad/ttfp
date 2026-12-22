@@ -228,6 +228,8 @@ function hearth(open = false) {
     chops: [] as Hit[],
     chop(hit: Hit) { this.chops.push(hit); },
     strokes: [] as [string, number, number][],
+    gusts: [] as number[][],
+    stir(x: number, y: number, from: { x: number; y: number }) { this.gusts.push([from.x, from.y, x, y]); },
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
     departed: [] as number[],
     depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
@@ -314,6 +316,84 @@ test('a hold or a drag on bare coals blows there until it lifts and leaves no sc
     h.hands.select('chop');
     press();
     assert.equal(steps(60).length, 0);
+  }
+});
+
+test('a finger or pen sweeps the air once per step, including a flick released between steps', () => {
+  for (const pointerType of ['touch', 'pen']) {
+    const h = hearth();
+    const down = { pointerType, button: 0, buttons: 1 };
+    h.send(h.canvas, 'pointerdown', -0.08, 0.6, down);
+    h.send(h.window, 'pointermove', -0.05, 0.61, down);
+    h.send(h.window, 'pointermove', 0.02, 0.62, down);
+    h.step();
+    h.step();
+    assert.equal(h.fire.gusts.length, 1);
+    h.send(h.window, 'pointerup', 0.08, 0.65, { ...down, buttons: 0 });
+    h.send(h.window, 'lostpointercapture', 0.08, 0.65, { ...down, buttons: 0 });
+    h.step();
+    h.step();
+    assert.equal(h.fire.gusts.length, 2);
+    const expected = [-0.08, 0.6, 0.02, 0.62, 0.02, 0.62, 0.08, 0.65];
+    h.fire.gusts.flat().forEach((value, i) => close(value, expected[i]));
+    assert.equal(h.tended.length, 0);
+  }
+});
+
+test('pen hover after a flick cannot erase or extend the stroke waiting for its first step', () => {
+  const h = hearth(), pen = { pointerType: 'pen', button: 0, buttons: 0 };
+  h.send(h.canvas, 'pointerdown', -0.08, 0.6, { ...pen, buttons: 1 });
+  h.send(h.window, 'pointerup', 0.08, 0.65, pen);
+  h.send(h.window, 'pointermove', 0.12, 0.7, pen);
+  h.step();
+  h.step();
+  assert.equal(h.fire.gusts.length, 1);
+  h.fire.gusts[0].forEach((value, i) => close(value, [-0.08, 0.6, 0.08, 0.65][i]));
+});
+
+test('a swipe that crosses the coals keeps the gesture it started with', () => {
+  for (const pointerType of ['touch', 'pen']) {
+    for (const coals of [true, false]) {
+      const h = hearth(), down = { pointerType, button: 0, buttons: 1 };
+      for (const log of h.fire.scene.logs) h.fire.scene = h.fire.scene.remove(log.grain, 'hand');
+      h.send(h.canvas, 'pointerdown', 0, coals ? 0.151 : 0.6, down);
+      h.send(h.window, 'pointermove', 0.11, 0.151, down);
+      h.step();
+      assert.equal(h.fire.breaths.length, Number(coals));
+      h.send(h.window, 'pointermove', 0.12, 0.6, down);
+      h.step();
+      assert.equal(h.fire.breaths.length, Number(coals));
+      assert.equal(h.fire.gusts.length, coals ? 0 : 2);
+    }
+  }
+});
+
+test('only the start of a swipe chooses between grabbing wood and stirring the air', () => {
+  for (const grab of [true, false]) {
+    const h = hearth(), down = { pointerType: 'touch', button: 0, buttons: 1 };
+    assert.ok(h.fire.scene.pick(0, 0.24));
+    h.send(h.canvas, 'pointerdown', 0, grab ? 0.24 : 0.6, down);
+    h.send(h.window, 'pointermove', 0, grab ? 0.6 : 0.24, down);
+    h.step();
+    assert.equal(h.hands.busy, grab);
+    assert.equal(h.fire.gusts.length, Number(!grab));
+  }
+});
+
+test('a tap, cancelled swipe, second contact or tool leaves the air alone', () => {
+  for (const mode of ['tap', 'cancel', 'second', 'spray', 'resize', 'lost']) {
+    const h = hearth(), down = { pointerType: 'touch', button: 0, buttons: 1 };
+    if (mode === 'spray') h.hands.select('water');
+    h.send(h.canvas, 'pointerdown', 0, 0.6, down);
+    h.send(h.window, 'pointermove', mode === 'tap' ? 0.003 : 0.08, 0.6, down);
+    if (mode === 'tap') h.send(h.window, 'pointerup', 0.003, 0.6, { ...down, buttons: 0 });
+    if (mode === 'cancel') h.send(h.window, 'pointercancel', 0.08, 0.6, down);
+    if (mode === 'second') h.send(h.canvas, 'pointerdown', -0.08, 0.6, { ...down, isPrimary: false, pointerId: 2 });
+    if (mode === 'resize') h.window.dispatchEvent(new Event('resize'));
+    if (mode === 'lost') h.send(h.window, 'lostpointercapture', 0.08, 0.6, down);
+    h.step();
+    assert.equal(h.fire.gusts.length, 0, mode);
+    assert.equal(h.fire.strokes.length, Number(mode === 'spray'));
   }
 });
 
