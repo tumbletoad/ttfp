@@ -448,7 +448,7 @@ async function start(): Promise<void> {
       action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
     intent.querySelector('span')!.textContent = hands.lifting ? 'Moving wood' : cue;
     said.textContent = action === 'roast' ? cue + '. Hold it over the coals. Tap it or press Enter to eat it. Y brings chestnuts. Escape puts it away.' :
-      action === 'chestnuts' ? cue + '. Hold the pan over the coals and shake it. Tap one or press Enter to eat it. Y brings a marshmallow. Escape puts the pan away.' :
+      action === 'chestnuts' ? cue + '. Hold the pan over the coals and shake it, with Shift and the arrows too. Click or press Enter to eat the best one, or tap the one you want. Y brings a marshmallow. Escape puts the pan away.' :
       action === 'letter' ? cue + '. Hold it in the flames. Tap it or press Enter to let go. Escape puts a fresh one away.' :
       action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' +
       (hands.lifting ? ' Brackets turn the wood. Minus moves it away and plus brings it closer.' : '') :

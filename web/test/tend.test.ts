@@ -10,6 +10,7 @@ import { Rng, seedOf } from '../src/rng';
 import { grip, type Hit, inFrame, Scene, type Log } from '../src/scene';
 import { BENT } from '../src/solid';
 import { Letter } from '../src/letter';
+import type { Chestnuts } from '../src/chestnuts';
 import type { Marshmallow, Treat } from '../src/roast';
 import { lift, tending } from '../src/tend';
 import { chopAt } from '../src/wood';
@@ -3534,6 +3535,21 @@ test('a pan of chestnuts is eaten one by one, and an empty pan brings a new one 
   h.near(0.2, 0.4);
   h.hands.cancel();
   assert.equal(h.held(), undefined);
+});
+
+test('a finger takes the chestnut it taps, and a click takes the best one, since the pan follows the mouse', () => {
+  for (const pointerType of ['mouse', 'touch']) {
+    const h = roasting(pointerType);
+    h.hands.select('chestnuts');
+    h.wait(120);
+    const pan = h.fire.treat as unknown as Chestnuts, best = pan.nuts[0], side = pan.nuts.reduce((a, b) => b.x > a.x ? b : a);
+    best.done = 1.2;
+    const [x, y] = [pan.x + side.x, pan.y + 0.01 - 0.43 * side.z];
+    h.down(x, y);
+    h.up(x, y);
+    assert.deepEqual(h.tastes, [pointerType === 'mouse' ? 'Sweet and soft. Perfect.' : 'Raw and hard.']);
+    assert.ok(!pan.nuts.includes(pointerType === 'mouse' ? best : side));
+  }
 });
 
 test('a tap blows out a burning marshmallow before the next one eats it', () => {

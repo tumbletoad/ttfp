@@ -3,7 +3,6 @@
 import { BED_TOP, SLANT } from './camera';
 import { type Key, Rng } from './rng';
 import type { Treat } from './roast';
-import { smooth } from './scene';
 
 const COUNT = 7;
 const ROOM = 295;
@@ -16,17 +15,17 @@ const REACH = 0.17;
 const IRON = 2500;
 const BLACK = 0.8;
 const GAS = 25;
-/** The shell scorches where it lies on iron of this heat, within `seconds`, and faster when hotter. */
-const SCORCH = { kelvin: 610, seconds: 22, rise: 6000 };
-/** Seconds for the heat to reach the middle, and to cook it. Real ones take a quarter of an hour. */
-const SOAKS = 30;
-const COOKS = 40;
+/** The shell browns where it lies on iron of this heat, within `seconds`, and faster when hotter. A side that never turns burns before the middle is done, at any height. */
+const SCORCH = { kelvin: 610, seconds: 26, rise: 1500 };
+/** Seconds for the heat to reach the middle, and the degrees above 350 K times seconds that cook it. Real ones take a quarter of an hour. */
+const SOAKS = 20;
+const COOKS = 10_000;
 /** The bottom of the pan and half a chestnut along, up and across, meters. */
 const FLOOR = 0.082;
 const HALF = [0.02, 0.0128, 0.018];
 const APART = 0.0365;
 /** A jerk of the pan that makes them hop, meters per second squared. */
-const JERK = 5;
+const JERK = 3;
 const DOWN = Math.hypot(1, SLANT);
 
 interface Nut {
@@ -82,9 +81,9 @@ export class Chestnuts implements Treat {
     const burn = this.iron < 400 ? 0 : Math.min(0.5, Math.exp(rise * (1 / kelvin - 1 / this.iron)) / seconds);
     const jerk = Math.hypot(ax, ay) > JERK;
     for (const n of this.nuts) {
-      n.core += (Math.min(this.iron, 480) - n.core) * dt / SOAKS;
-      n.done += smooth((n.core - 350) / 50) * dt / COOKS;
-      if (!n.up) n.shell[(n.turns + 1) % 2] += burn * dt;
+      n.core += (this.iron - n.core) * dt / SOAKS;
+      n.done += Math.max(0, n.core - 350) * dt / COOKS;
+      if (!n.up) n.shell[n.turns % 2] += burn * dt;
       const bursts = n.done > n.bursts;
       if (!n.up && (bursts && !n.gape || jerk && this.rng.uniform(0, 1) < 12 * dt)) {
         n.vup = this.rng.uniform(0.25, jerk ? 0.65 : 0.4);

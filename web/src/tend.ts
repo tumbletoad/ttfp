@@ -1279,7 +1279,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         if (drag) bite.on = false;
         if (drag || e.pointerType === 'mouse') aim = above(e);
         if (e.type !== 'pointerup') return;
-        if (bite.on) armed === 'letter' ? letGo() : eat(picture(e));
+        // The pan follows a mouse, so a click cannot point at one chestnut.
+        if (bite.on) armed === 'letter' ? letGo() : eat(e.pointerType === 'mouse' ? undefined : picture(e));
         bite = undefined;
       } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') aim = above(e);
       return;
