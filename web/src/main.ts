@@ -500,7 +500,6 @@ async function start(): Promise<void> {
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
-      full.checked = !!document.fullscreenElement;
       // Let the dialog restore focus before the next key, even if its close event comes later.
       canvas.focus();
       panel.showModal();
@@ -525,12 +524,14 @@ async function start(): Promise<void> {
   const full = panel.querySelector<HTMLInputElement>('[name=full]')!;
   // An iPhone gives full screen to videos only.
   panel.querySelectorAll<HTMLElement>('.full').forEach(el => { el.hidden = !document.fullscreenEnabled; });
+  // The browser can leave full screen by itself, or refuse to enter it.
+  const showFull = (): void => { full.checked = !!document.fullscreenElement; };
+  document.addEventListener('fullscreenchange', showFull);
   const fillScreen = (): void => {
     if (!document.fullscreenEnabled) return;
     // The page would cover its own open dialog.
     panel.close();
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void document.documentElement.requestFullscreen({ navigationUI: 'hide' });
+    (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(showFull);
   };
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', relight);
