@@ -4,7 +4,7 @@ import { EmberBed } from '../src/bed';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
-import { grip, type Log, Scene } from '../src/scene';
+import { grip, inFrame, type Log, Scene } from '../src/scene';
 import { Wood } from '../src/wood';
 
 /** The wood and coals of a fire, stepped as Fire.stepOnce steps them. */
@@ -131,6 +131,18 @@ test('a hearth cleared by hand stays clear and lets its coals cool', () => {
   assert.ok(again.bed.at(0.5, 0) < fire.bed.at(0.5, 0));
   again.use(again.scene.add(again.scene.fresh()!)!);
   assert.equal(again.scene.logs.length, 1);
+  assert.equal(again.scene.fit(2400, 900).logs.length, 1, 'a wider window reveals no other wood');
+});
+
+test('a narrow window cleared by hand gets no wood while more lies out of view', () => {
+  const fire = hearth(4);
+  fire.run(5);
+  fire.use(fire.scene.fit(390, 844));
+  for (const l of fire.scene.logs.slice()) if (inFrame(l, fire.scene.halfWidth)) fire.use(fire.scene.remove(l.grain, 'hand'));
+  assert.ok(fire.scene.logs.length > 0);
+  const again = fire.reopen(390, 844);
+  again.run(120);
+  assert.equal(again.fed, 0);
 });
 
 test('a wide fire reopened in a narrow window widens again without new or doubled wood', () => {
