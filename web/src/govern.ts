@@ -58,9 +58,21 @@ export class Governor {
   private upTo = -1;
   private settling = 0;
 
-  /** `best` is the highest level it may climb to: the first, or where a lost device left it. */
-  constructor(levels: Level[], private readonly best: number) {
+  /**
+   * `best` is the highest level it may climb to: the first, or where a lost device left it.
+   * `settled` is the level the last visit left, and then the one this visit leaves. A step
+   * down counts at once, a better level only after it held.
+   */
+  constructor(levels: Level[], private readonly best: number, public settled = 0) {
     this.costs = costRatios(levels).map(nominal => ({ nominal, ratio: nominal, missed: 0 }));
+  }
+
+  /**
+   * The level a visit starts at. A slower GPU need not stutter its way down every time, and
+   * one level above the last lets detail lost to a passing load come back over the next visits.
+   */
+  get start(): number {
+    return Math.max(this.best, this.settled - 1);
   }
 
   /**
@@ -97,10 +109,14 @@ export class Governor {
         }
         this.wait = Math.min(2 * this.wait, LONGEST_WAIT);
       }
+      this.settled = level + 1;
       return this.move(level + 1);
     }
     this.over = 0;
-    if (++this.windowsInBudget >= WAIT && this.sinceUp > FAILED) this.stableLevel = Math.min(this.stableLevel, level);
+    if (++this.windowsInBudget >= WAIT && this.sinceUp > FAILED) {
+      this.stableLevel = Math.min(this.stableLevel, level);
+      this.settled = Math.min(this.settled, level);
+    }
     // A longer draw period may already cover every target this climb missed.
     const above = this.costs[level - 1];
     const limit = MARGIN * target;
