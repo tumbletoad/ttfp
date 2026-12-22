@@ -60,6 +60,8 @@ Choose **Chop** or press **K** to cut a long log into shorter pieces. Aim along 
 
 Choose **Roast** or press **Y** to hold a marshmallow over the fire. It follows the mouse, stays just above your finger or moves with the arrows. The stick turns by itself. Low over the coals, clear of the flames, it turns golden in about half a minute. In the flames it browns before the middle melts and soon catches fire. A quick swing puts it out, and so does a tap. Tap it or press Enter to eat it. The label says how it turned out, and a fresh one follows. Press Escape or choose × to put it away.
 
+Choose **Burn a letter** or press **N** to write a few lines and hold them to the fire. The sheet hangs from your hand and follows the mouse, your finger or the arrows. Low in the flames it scorches, catches and burns upward. When the fire comes near your hand it lets go. Tap the letter or press Enter to toss it onto the wood sooner. Press Escape or choose × to put a fresh letter away. The page never sends what you write and forgets it when you close the sheet or burn it. A photo, a clip or a small preview of the fire shows the letter as long as it is in the picture.
+
 To undo a change you made to the wood, press **Z**, **Ctrl+Z** or **⌘Z**, or choose **Settings → Fire → Undo**. You can step back through the last twelve changes. A whole sweep counts as one change. This restores the wood, fuel and coals from before the change, including any pieces that fell. It also undoes any burning or feeding since then. The flames and moving air continue. Your settings and timer stay in effect.
 
 To put the pile back as it was just before undoing, choose **Redo** or press **Shift+Z**, **Ctrl+Y**, **Ctrl+Shift+Z** or **⌘⇧Z**. The numbers next to Undo and Redo show how many changes you can step through in each direction. Adding, nudging, moving, cutting or removing wood clears Redo. Spraying and blowing leave both lists alone. A new fire or a reload clears both.
@@ -120,6 +122,7 @@ Press **O** or tap the small window beside it to float the fire above your other
 | G | Move a piece without dragging |
 | Y | Roast a marshmallow |
 | L | Light the pile after **Build before lighting** |
+| N | Burn a letter |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | Shift + R | Switch back to the previous fire |

@@ -38,7 +38,8 @@ type Vec = [number, number, number];
 // Below 350 K sugar only gets warm.
 const rate = ({ kelvin, seconds, rise }: typeof BROWN, t: number): number => t < 350 ? 0 : Math.exp(rise * (1 / kelvin - 1 / t)) / seconds;
 
-const touch = (heat: number): number => FLAME * smooth((heat - GLOWS[0]) / (GLOWS[1] - GLOWS[0]));
+/** How hot the gas in a line of sight feels, kelvin above the room. Only what glows is a flame. */
+export const touch = (heat: number): number => FLAME * smooth((heat - GLOWS[0]) / (GLOWS[1] - GLOWS[0]));
 
 export class Marshmallow {
   /** Where its middle shows and how fast it moves, in meters of the picture. */

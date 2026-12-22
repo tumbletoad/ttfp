@@ -5,7 +5,12 @@ import { Marshmallow } from './roast';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
 import { chopAt } from './wood';
 
-export type Action = WoodKind | 'sweep' | 'chop' | 'move' | 'roast' | Tool;
+export type Action = WoodKind | 'sweep' | 'chop' | 'move' | 'roast' | 'letter' | Tool;
+
+/** What the hand holds up in front of the fire. */
+function isHeld(action?: Action): boolean {
+  return action === 'roast' || action === 'letter';
+}
 
 function isPiece(action?: Action): action is WoodKind {
   return action === 'log' || action === 'split' || action === 'twig' || action === 'cone';
@@ -291,7 +296,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let expiry = 0;
   const busy = () => !!hand || !!tongs || !!sweep || !!stroke || !!heldKey;
   let latest: PointerEvent | undefined;
-  /** A press while roasting, and whether it landed on the marshmallow. */
+  /** A press with a marshmallow or a letter in the hand, and whether it landed on it. */
   let bite: { down: PointerEvent; on: boolean } | undefined;
   /** A press on bare coals. A tap scuffs their ash. A hold or a drag blows on them. */
   let ash: { down: PointerEvent; at: Point; held: number; released: boolean } | undefined;
@@ -344,7 +349,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.style.setProperty('--u', String(0.5 + aim.x / (2 * half)));
     mark.style.setProperty('--v', String(1 - aim.y / VIEW_HEIGHT));
     showGrip(action);
-    mark.hidden = action === 'roast';
+    mark.hidden = isHeld(action);
   }
   function select(action?: Action, keyboard = false, repeat = false) {
     breeze = undefined;
@@ -358,11 +363,16 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     else mark.hidden = true;
     const again = repeat && isPiece(action);
     if (armed === action && repeating === again) return;
+    const { letter } = fire();
+    if (armed === 'letter' && letter?.held) {
+      if (letter.fresh) fire().post();
+      else letter.drop();
+    }
     armed = action;
     repeating = again;
     bite = undefined;
     fire().marshmallow = action === 'roast' ? new Marshmallow({ ...aim }) : undefined;
-    document.body.classList.toggle('roasting', action === 'roast');
+    document.body.classList.toggle('roasting', isHeld(action));
     canvas.tabIndex = action ? 0 : -1;
     if (isPiece(action)) kind = action;
     label.textContent = 'Add ' + kind;
@@ -540,6 +550,19 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     tasted?.(marshmallow.taste);
     fire().marshmallow = new Marshmallow({ ...marshmallow.goal });
   }
+  /** Lets go of the letter over the fire. */
+  function letGo() {
+    fire().letter?.drop();
+    select();
+  }
+  /** Takes a written letter in the hand. */
+  function hold(text: string, keyboard: boolean) {
+    if (busy()) return;
+    select();
+    aim = { x: 0, y: 0.82 };
+    fire().post(text, aim);
+    select('letter', keyboard);
+  }
   function shortcut(run: () => void) {
     finishGrip();
     if (hand?.last.type === 'pointerup' && !hand.next) hand.shortcut = run;
@@ -581,6 +604,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         else if (armed === 'chop') chop(aim);
         else if (armed === 'move') move();
         else if (armed === 'roast') eat();
+        else if (armed === 'letter') letGo();
         else {
           heldKey = e.key;
           keyFired = false;
@@ -620,7 +644,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     mark.hidden = true;
   });
-  /** Where to hold the marshmallow for this pointer. A finger would cover it. */
+  /** Where to hold a marshmallow or a letter for this pointer. A finger would cover it. */
   const above = (e: PointerEvent): Point => {
     const { x, y } = picture(e), half = fire().scene.halfWidth;
     return { x: Math.max(-half, Math.min(half, x)), y: Math.max(0.05, Math.min(VIEW_HEIGHT - 0.03, y + (e.pointerType === 'touch' ? 0.08 : 0))) };
@@ -655,10 +679,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     touchedWood = false;
     if (!enabled() && !fromAdd) return;
     mark.hidden = true;
-    if (armed === 'roast' && !fromAdd) {
+    if (isHeld(armed) && !fromAdd) {
       touchedWood = true;
       const { x, y } = picture(e), m = fire().marshmallow;
-      bite = { down: e, on: !!m && Math.hypot(x - m.x, y - m.y) < 0.05 };
+      bite = { down: e, on: armed === 'letter' ? Math.abs(x - aim.x) < 0.09 && y < aim.y + 0.03 && y > aim.y - 0.24 : !!m && Math.hypot(x - m.x, y - m.y) < 0.05 };
       if (!bite.on) aim = above(e);
       capture(canvas, e.pointerId);
       return;
@@ -791,6 +815,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   function sample(remaining = 1) {
     if (armed === 'roast') Object.assign(fire().marshmallow!.goal, aim);
+    if (armed === 'letter') {
+      const { letter } = fire();
+      if (letter?.held) Object.assign(letter.goal, aim);
+      else select();
+    }
     if (ash && !ash.released && ++ash.held >= HOLD) {
       if (!touchedWood) capture(canvas, ash.down.pointerId);
       touchedWood = true;
@@ -1173,13 +1202,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       remember(press.path, e);
       return;
     }
-    if (armed === 'roast') {
+    if (isHeld(armed)) {
       if (bite?.down.pointerId === e.pointerId) {
         const drag = moved(bite.down, e);
         if (drag) bite.on = false;
         if (drag || e.pointerType === 'mouse') aim = above(e);
         if (e.type !== 'pointerup') return;
-        if (bite.on) eat();
+        if (bite.on) (armed === 'letter' ? letGo : eat)();
         bite = undefined;
       } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') aim = above(e);
       return;
@@ -1276,11 +1305,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     });
   }
   /** Lets go when the person looks away. Roasting takes a while, so a marshmallow stays over the fire. */
-  const rest = () => { if (armed !== 'roast') cancel(); };
+  const rest = () => { if (!isHeld(armed)) cancel(); };
   window.addEventListener('blur', rest);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', rest);
-  return { sample, between: () => sampleHand(true), stopSpraying, cancel, rest, picture, select, key, nudge, leaveRemote, shortcut, addWood,
+  return { sample, between: () => sampleHand(true), stopSpraying, cancel, rest, picture, select, hold, key, nudge, leaveRemote, shortcut, addWood,
     get lifting() { return !!tongs; },
     get previous() { return past.at(-1); }, get undos() { return past.length; }, get redos() { return future.length; },
     clearUndo() { past.length = future.length = 0; }, reverse,

@@ -7,6 +7,7 @@ import { axes } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Hit, inFrame, Scene, type Log } from '../src/scene';
 import { BENT } from '../src/solid';
+import { Letter } from '../src/letter';
 import type { Marshmallow } from '../src/roast';
 import { lift, tending } from '../src/tend';
 
@@ -234,6 +235,8 @@ function hearth(open = false) {
     stir(x: number, y: number, from: { x: number; y: number }) { this.gusts.push([from.x, from.y, x, y]); },
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
     marshmallow: undefined as Marshmallow | undefined,
+    letter: undefined as Letter | undefined,
+    post(text?: string, at = { x: 0, y: 0 }) { this.letter = text === undefined ? undefined : new Letter(at, [1, 1]); },
     departed: [] as number[],
     depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
   };
@@ -3447,9 +3450,11 @@ test('a tap or a hand names the wood it moves from the fire, so it keeps its hea
   assert.ok(fresh.tended.every(t => t.picked === undefined));
 });
 
-function roasting(pointerType = 'mouse') {
+/** Something in the hand, by default a marshmallow. */
+function roasting(pointerType = 'mouse', text?: string) {
   const h = hearth();
-  h.hands.select('roast');
+  if (text === undefined) h.hands.select('roast');
+  else h.hands.hold(text, false);
   const wait = (n: number) => { while (n--) h.step(); };
   const held = () => h.fire.marshmallow!;
   const down = (x: number, y: number) => h.send(h.canvas, 'pointerdown', x, y, { pointerType, button: 0, buttons: 1 });
@@ -3530,4 +3535,48 @@ test('looking away keeps the marshmallow over the fire and cancelling puts it aw
   assert.equal(h.held(), undefined);
   assert.equal(h.hands.armed, undefined);
   h.wait(5);
+});
+
+test('a letter follows the hand, and a tap on it or Enter lets go of it', () => {
+  for (const pointerType of ['mouse', 'touch', 'keyboard']) {
+    const h = roasting(pointerType, 'Dear Santa,'), letter = h.fire.letter!, logs = h.fire.scene.logs;
+    assert.equal(h.hands.armed, 'letter');
+    if (pointerType === 'keyboard') {
+      h.key('ArrowLeft');
+      h.wait(1);
+      assert.ok(letter.goal.x < 0 && letter.held);
+      h.key('Enter');
+    } else {
+      h.down(0.2, 0.5);
+      h.move(0.1, 0.5);
+      h.wait(1);
+      assert.ok(Math.abs(letter.goal.x - 0.1) < 0.01);
+      h.up(0.1, 0.5);
+      assert.ok(letter.held, 'a drag keeps it in the hand');
+      // Just below the fingers there is paper.
+      h.down(0.1, 0.45);
+      h.up(0.1, 0.45);
+    }
+    assert.ok(!letter.held);
+    assert.equal(h.fire.letter, letter);
+    assert.equal(h.hands.armed, undefined);
+    assert.equal(h.fire.scene.logs, logs);
+  }
+});
+
+test('Escape takes a fresh letter back and lets go of one that burns', () => {
+  const h = roasting('mouse', 'Dear Santa,');
+  h.hands.rest();
+  assert.ok(h.fire.letter, 'it waits while you look away');
+  h.hands.cancel();
+  assert.equal(h.fire.letter, undefined);
+  const b = roasting('mouse', '');
+  b.fire.letter!.paper[0] = 0.5;
+  b.hands.cancel();
+  assert.equal(b.fire.letter!.held, false);
+  // When the fire reaches the hand, the hand is free again.
+  const c = roasting('mouse', '');
+  c.fire.letter!.drop();
+  c.wait(1);
+  assert.equal(c.hands.armed, undefined);
 });

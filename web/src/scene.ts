@@ -792,6 +792,20 @@ export class Scene {
     return FLOOR + depth;
   }
 
+  /** The top of the wood or the bed at `x`, `z`, for something light that settles there. `u` is how far along the log. */
+  top(x: number, z: number): { y: number; log?: Log; u: number } {
+    let y = this.bedBase(x, z), on: Log | undefined, at = 0;
+    for (const log of this.logs) {
+      const { a, b, ra, rb } = log;
+      const dx = b[0] - a[0], dz = b[2] - a[2], u = ((x - a[0]) * dx + (z - a[2]) * dz) / (dx * dx + dz * dz);
+      if (!(u >= 0 && u <= 1)) continue;
+      const r = ra + u * (rb - ra), aside = Math.hypot(x - a[0] - u * dx, z - a[2] - u * dz);
+      const h = aside < r ? a[1] + u * (b[1] - a[1]) + Math.sqrt(r * r - aside * aside) : y;
+      if (h > y) [y, on, at] = [h, log, u];
+    }
+    return { y, log: on, u: at };
+  }
+
   private drop(p: Piece, laid: Piece[]): Piece | undefined {
     p.cy = 0;
     const { dx, dz, cx, cz, start, end, width, length, radii } = p;
