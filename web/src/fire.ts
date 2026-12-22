@@ -5,7 +5,7 @@ import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Pa
 import { Clock } from './pace';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm } from './rng';
-import { type Hit, type Knock, type Log, MARGIN, Scene, smooth } from './scene';
+import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
 import { type Tool, Wood } from './wood';
 import { Poses } from './poses';
 import { cpu } from './profile';
@@ -78,6 +78,7 @@ export type SavedFire = ReturnType<Fire['save']>;
 export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent'>;
 
 export class Fire {
+  readonly opening: Opening | 'restored';
   private readonly life: Life;
   private readonly hearth: Key;
   /** Keys of the gusts and of the wandering of the wood's gas, from the life's own keys. */
@@ -106,7 +107,7 @@ export class Fire {
 
   constructor(
     private readonly k: Kernels, private readonly renderer: Renderer, private readonly passes: Passes,
-    seed: Key, private rows: number, params: Params, saved?: SavedFire,
+    seed: Key, private rows: number, params: Params, start: SavedFire | Opening = 'stack',
   ) {
     const { w, h } = renderer;
     const rng = new Rng(seed);
@@ -129,13 +130,15 @@ export class Fire {
     };
     this.poses = new Poses(device, this.wood);
     this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
-    if (saved) {
-      this.steps = saved.steps;
-      this.wood.restore(saved.wood);
-      this.bed.restore(saved.bed);
-      this.scene = Scene.restore(this.hearth, saved.scene).fit(w, h, this.spread);
+    if (typeof start === 'string') {
+      this.opening = start;
+      this.scene = new Scene(this.hearth, w, h, this.spread, start);
     } else {
-      this.scene = new Scene(this.hearth, w, h, this.spread);
+      this.opening = 'restored';
+      this.steps = start.steps;
+      this.wood.restore(start.wood);
+      this.bed.restore(start.bed);
+      this.scene = Scene.restore(this.hearth, start.scene).fit(w, h, this.spread);
     }
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));

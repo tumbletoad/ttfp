@@ -2,12 +2,12 @@ import { Fire, type SavedFire } from '../src/fire';
 import { defaults } from '../src/life';
 import { Renderer } from '../src/render';
 import { seedOf } from '../src/rng';
-import type { Scene } from '../src/scene';
+import type { Opening, Scene } from '../src/scene';
 import type { Passes } from '../src/timing';
 import type { Kernels } from '../src/volume';
 
 // Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
-export function hearth(seed = 17, w = 1440, h = 900, saved?: SavedFire) {
+export function hearth(seed = 17, w = 1440, h = 900, start?: SavedFire | Opening) {
   Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
   const noop = () => {};
   const pass = { end: noop };
@@ -28,5 +28,5 @@ export function hearth(seed = 17, w = 1440, h = 900, saved?: SavedFire) {
     sweepSpent: Renderer.prototype.sweepSpent, drop: Renderer.prototype['drop'], alpha: 0,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
-  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), saved);
+  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), start);
 }

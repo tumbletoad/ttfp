@@ -48,6 +48,7 @@ const BROKEN_B = 8;
 
 type V3 = [number, number, number];
 
+export type Opening = 'stack' | 'embers';
 export type WoodKind = 'log' | 'split' | 'twig';
 // For a fire of twigs alone, pick longer, thicker ones. They still taper and keep their bark.
 export type Stock = WoodKind | 'branch' | 'long';
@@ -245,7 +246,7 @@ export class Scene {
   private nextGrain: number;
   private emptied?: { halfWidth: number; pitch: number };
   private reveal = 0;
-  /** The visitor took the last piece. Wider views reveal no more wood until a fresh fire. */
+  /** After clearing the pile or starting with embers, widening must not add wood. */
   private cleared: boolean;
   readonly strikes: Strike[];
   crack?: { grain: number; ratio: number; cut: number };
@@ -255,8 +256,10 @@ export class Scene {
   /** Only the strongest slip on coals can brush ash in a step. */
   scrape?: { x: number; z: number; power: number };
 
-  constructor(readonly key: Key, width: number, height: number, spread: number, previous?: Scene,
-    layout: Partial<Pick<Scene, 'bedHalf' | 'bedRadius' | 'bed'>> | undefined = previous) {
+  constructor(readonly key: Key, width: number, height: number, spread: number, start?: Opening | Scene,
+    layout?: Partial<Pick<Scene, 'bedHalf' | 'bedRadius' | 'bed'>>) {
+    const previous = start instanceof Scene ? start : undefined;
+    layout ??= previous;
     const rng = new Rng(key);
     this.width = width;
     this.height = height;
@@ -292,9 +295,9 @@ export class Scene {
       if (this.woodInView()) this.reveal = previous?.reveal || 1;
       else this.emptied = { halfWidth: this.halfWidth, pitch: this.pitch };
     }
-    this.cleared = previous?.cleared ?? false;
+    this.cleared = previous?.cleared ?? (start === 'embers');
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
-    if (!previous || ((!this.emptied || this.reveal) && !this.cleared && this.bedHalf > old)) this.stack(this.pile.length ? old : 0);
+    if (!this.cleared && (!this.emptied || this.reveal) && this.bedHalf > old) this.stack(this.pile.length ? old : 0);
     this.weigh(first);
     this.logs = this.pile.map(p => p.log);
   }
