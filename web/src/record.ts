@@ -48,6 +48,7 @@ export type RecordState = Volume['size'] & {
 export type RecordChange =
   | { kind: 'level'; from: number; to: number; gpuMs: number | null }
   | ({ kind: 'state' } & RecordState)
+  | ({ kind: 'params' } & Params)
   | ({ kind: 'tending' } & Tending)
   | { kind: 'relight'; key: [number, number]; opening: Opening }
   | { kind: 'error'; message: string };
@@ -85,7 +86,7 @@ export interface Recording {
   start: RecordState;
   end: RecordState;
   frames: RecordFrame[];
-  /** Level, state and tending changes, fresh fires and errors in order. A state event follows each level event. */
+  /** Level, state, parameter and tending changes, fresh fires and errors in order. A state event follows each level event. */
   events: RecordEvent[];
   gpu: {
     /** Whether the device has timestamp queries at all. */

@@ -432,7 +432,6 @@ async function start(): Promise<void> {
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
-  const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
   const showThermo = panel.querySelector<HTMLInputElement>('[name=thermo]')!;
@@ -522,13 +521,17 @@ async function start(): Promise<void> {
     if (hands.busy) return;
     hands.cancel();
     tray.hidePopover();
-    // Opening the panel must leave a seeded or URL draft exactly as it was.
-    const choice = drafts[params.draft < 0.3 ? 0 : params.draft < 0.7 ? 1 : 2];
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
       hideControls();
-      choice.checked = true;
+      // Show each range without rounding the fire's exact settings. Only zero turns sparks off.
+      for (const name of KNOBS) {
+        const x = params[name];
+        const low = name === 'sparks' ? x === 0 : x < 0.3;
+        const radios = panel.querySelectorAll<HTMLInputElement>(`[name=${name}]`);
+        radios[low ? 0 : x < 0.7 ? 1 : 2].checked = true;
+      }
       qualityChoice.value = quality;
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
@@ -592,8 +595,10 @@ async function start(): Promise<void> {
   panel.addEventListener('change', (e) => {
     const t = e.target;
     if (!(t instanceof HTMLInputElement)) return;
-    if (t.name === 'draft') {
-      params.draft = Number(t.value);
+    const knob = KNOBS.find(name => name === t.name);
+    if (knob) {
+      params[knob] = Number(t.value);
+      rec?.change({ kind: 'params', ...params });
     } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
       if (t.name === 'hours') stopAt = Number(t.value) ? Date.now() + Number(t.value) * 3_600_000 : Infinity;
       else if (t.name === 'feed' && Date.now() >= stopAt) feedOn();
