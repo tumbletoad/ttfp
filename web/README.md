@@ -95,7 +95,9 @@ To build a tower, lay each log across two supports and let it settle before addi
 
 ### After a reload
 
-The tab remembers its pile. After a reload, a tab the browser put away or a graphics failure, the wood lies where you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. A new tab, a new version of the page or an address with a `seed` starts its own fire. Press R when you want a fresh one.
+The tab saves its pile whenever you leave or hide it. After a reload, a tab the browser put away or a graphics failure, the wood lies as you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. Press R when you want a fresh fire.
+
+A new tab, a new version of the page or an address with a `seed` starts its own fire. So does every reload where the browser refuses to store data, for example because you block cookies. After a crash you get the pile from the last time you hid the tab, or a fresh fire.
 
 ### Keeping the fire going
 

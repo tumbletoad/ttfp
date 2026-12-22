@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BED_TOP, SLANT, SPAN_Z, WALL } from '../src/camera';
-import { Fire } from '../src/fire';
 import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
 import { Renderer } from '../src/render';
 import { seedOf } from '../src/rng';
 import { grip, inFrame, Scene, type WoodKind } from '../src/scene';
-import type { Passes } from '../src/timing';
-import type { Kernels } from '../src/volume';
 import { Wood } from '../src/wood';
+import { hearth } from './hearth';
 
 // Hold one fresh piece clear of the coals so the hand supplies the starting heat.
 function fresh(kind: WoodKind = 'log') {
@@ -141,31 +139,6 @@ test('cutting a treated piece preserves both coatings on their own side of the c
     assert.equal(total(after.filter(s => key === 'coat' ? s.x < -0.07 : s.x > 0.07)), 0);
   }
 });
-
-// Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
-function hearth(seed = 17, w = 1440, h = 900) {
-  Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
-  const noop = () => {};
-  const pass = { end: noop };
-  const device = {
-    limits: { maxStorageBufferBindingSize: 1 << 27, maxBufferSize: 1 << 27, maxTextureDimension3D: 2048 },
-    createBuffer: ({ size }: { size: number }) => ({ size, getMappedRange: () => new ArrayBuffer(size), unmap: noop, destroy: noop }),
-    createTexture: ({ size }: { size: number[] }) => ({ width: size[0], height: size[1], depthOrArrayLayers: size[2], destroy: noop }),
-    createCommandEncoder: () => ({ beginComputePass: () => pass, finish: noop }),
-    createBindGroup: noop,
-    queue: { writeBuffer: noop, submit: noop },
-  };
-  const kernels = { device, pipes: {}, bind: () => noop } as unknown as Kernels;
-  const renderer = {
-    w, h, setGrid: noop, move: noop, project: noop, bindFrame: noop,
-    device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
-    setScene(_scene: Scene, poses: unknown) { Object.assign(this, { poses }); },
-    ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
-    sweepSpent: Renderer.prototype.sweepSpent, drop: Renderer.prototype['drop'], alpha: 0,
-  } as unknown as Renderer;
-  const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
-  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults());
-}
 
 test('after a late sweep the first replacement gives off gas within a minute', () => {
   const fire = hearth(2, 390, 844), params = defaults();

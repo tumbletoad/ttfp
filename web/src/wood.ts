@@ -249,10 +249,13 @@ export class Wood {
     return fuel;
   }
 
-  /** The fuel of these pieces and the tender's plans, as plain data. JSON has no Infinity. */
-  save(logs: readonly Log[]) {
+  /**
+   * The fuel and the tender's plans, as plain data. A piece taken since the last layout stays in, so that
+   * the next one still counts it as the visitor's. JSON has no Infinity.
+   */
+  save() {
     const { nextFeed, cleared, last, coals, ceiling } = this;
-    const fuel = logs.flatMap(l => this.logs.get(l.grain) ?? []).map(({ dry, settled, parts }) => ({ dry, settled,
+    const fuel = [...this.logs.values()].map(({ dry, settled, parts }) => ({ dry, settled,
       parts: parts.map(({ capacity, initial, left, kelvin, moisture, damp, coat }) => ({ capacity, initial, left, kelvin, moisture, damp, coat })) }));
     return { nextFeed, cleared, last, coals, ceiling: ceiling < Infinity ? ceiling : undefined, fuel };
   }

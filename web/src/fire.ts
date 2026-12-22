@@ -145,8 +145,9 @@ export class Fire {
 
   /** The wood and coals as plain data, to burn on in another page. The gas starts over. */
   save() {
-    const scene = this.scene.save();
-    return { steps: this.steps, scene, wood: this.wood.save(scene.logs), bed: this.bed.save() };
+    // A piece carried out of the picture only waits to be drawn there.
+    const scene = this.exits.reduce((left, grain) => left.remove(grain, 'hand'), this.scene);
+    return { steps: this.steps, scene: scene.save(), wood: this.wood.save(), bed: this.bed.save() };
   }
 
   destroy(): void {
