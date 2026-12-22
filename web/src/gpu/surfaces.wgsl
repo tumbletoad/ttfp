@@ -28,7 +28,7 @@ override angles: u32;
 override cap: u32;
 override body: u32;
 
-@group(0) @binding(1) var<storage, read_write> vertices: array<vec4f>;
+@group(0) @binding(1) var<storage, read_write> vertices: array<Position>;
 
 // Each end closes onto the same ring as the bark. The split planes and chips
 // move both the radius and the end cut, so solve for them together.
@@ -59,7 +59,8 @@ fn fit(@builtin(global_invocation_id) id: vec3u, @builtin(num_workgroups) groups
     x = x0 + signx * max((x - x0) * signx + cut, 0.0);
   }
   let q = vec3f(x, bend(f, x) + m * 0.5 * (lo + hi) * v);
-  vertices[piece * (last + 1u) * angles + id.x] = vec4f(l.a + f.basis * q, f32(piece + 1u));
+  let p = l.a + f.basis * q;
+  vertices[piece * sites() + id.x] = Position(p.x, p.y, p.z);
 }
 
 struct Vertex {
@@ -75,13 +76,15 @@ override tile_h: f32;
 const Z_RANGE: f32 = 0.8;
 
 @vertex
-fn project(@location(0) q: vec4f, @builtin(instance_index) tile: u32) -> Vertex {
-  let pose = poses[u32(q.w) - 1u];
-  var p = q.xyz;
+fn project(@location(0) q: vec3f, @builtin(vertex_index) i: u32, @builtin(instance_index) tile: u32) -> Vertex {
+  // The draw's base vertex is the start of this log's block.
+  let piece = i / sites();
+  let pose = poses[piece];
+  var p = q;
   if (pose.moved > 0.0) { p = pose.rotation * p + pose.offset; }
   let px = vec2f(0.5 * scn(14u), scn(15u)) + in_picture(p) * vec2f(1.0, -1.0) / pitch();
   let uv = (px - vec2f(origin(tile))) / vec2f(tile_w, tile_h);
-  return Vertex(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), (p.z - WALL) / Z_RANGE, 1.0), u32(q.w));
+  return Vertex(vec4f(uv * vec2f(2.0, -2.0) + vec2f(-1.0, 1.0), (p.z - WALL) / Z_RANGE, 1.0), piece + 1u);
 }
 
 @fragment

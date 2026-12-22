@@ -13,6 +13,7 @@ const angles = 96;
 const cap = 20;
 const body = 120;
 const count = angles * (2 * cap + body + 1);
+const stride = 12;
 const tile_w = 1024;
 const tile_h = 512;
 const stripWords = 3 * 64;
@@ -89,8 +90,8 @@ export class Timber {
         layout: 'auto',
         primitive: { topology: 'triangle-strip', stripIndexFormat: 'uint16' },
         vertex: {
-          module, entryPoint: 'project', constants: { tile_w, tile_h },
-          buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+          module, entryPoint: 'project', constants: { tile_w, tile_h, angles, cap, body },
+          buffers: [{ arrayStride: stride, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] }],
         },
         fragment: { module, entryPoint: 'identify', targets: [{ format: 'r8uint' }] },
         depthStencil: { format: 'depth16unorm', depthWriteEnabled: true, depthCompare: 'greater' },
@@ -156,10 +157,10 @@ export class Timber {
 
   draw(encoder: GPUCommandEncoder, scene: Scene, poses: Poses, time?: Timer): Box | undefined {
     const logs = poses.logs;
-    const grow = !this.vertices || this.vertices.size < 16 * count * logs.length;
+    const grow = !this.vertices || this.vertices.size < stride * count * logs.length;
     if (grow) {
       // Grow by four pieces at a time so arrivals and splits share the reserve.
-      const size = 16 * count * Math.min(MAX_LOGS, logs.length + 4);
+      const size = stride * count * Math.min(MAX_LOGS, logs.length + 4);
       this.vertices?.destroy();
       this.vertices = this.d.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
     }
