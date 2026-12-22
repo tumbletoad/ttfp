@@ -249,6 +249,24 @@ export class Wood {
     return fuel;
   }
 
+  /** The fuel of these pieces and the tender's plans, as plain data. JSON has no Infinity. */
+  save(logs: readonly Log[]) {
+    const { nextFeed, cleared, last, coals, ceiling } = this;
+    const fuel = logs.flatMap(l => this.logs.get(l.grain) ?? []).map(({ dry, settled, parts }) => ({ dry, settled,
+      parts: parts.map(({ capacity, initial, left, kelvin, moisture, damp, coat }) => ({ capacity, initial, left, kelvin, moisture, damp, coat })) }));
+    return { nextFeed, cleared, last, coals, ceiling: ceiling < Infinity ? ceiling : undefined, fuel };
+  }
+
+  /** Takes up a saved ledger. The next layout finds the wood it belongs to. */
+  restore({ fuel, ceiling = Infinity, ...plans }: ReturnType<Wood['save']>): void {
+    Object.assign(this, plans, { ceiling });
+    for (const { dry, settled, parts } of fuel) {
+      const piece = this.add(dry);
+      piece.settled = settled;
+      piece.parts.forEach((s, i) => Object.assign(s, parts[i]));
+    }
+  }
+
   // Burn-back replaces the dry span. The fuel survives until a split or removal.
   material(grain: number): Fuel {
     return this.logs.get(grain)!;
