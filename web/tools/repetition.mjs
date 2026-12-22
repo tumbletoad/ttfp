@@ -44,9 +44,9 @@ const rows = async (tab, j0, j1) => {
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
     return { b64: btoa(s), cols, rows, cell };
   }, [j0, j1]);
-  // A single row can share a Node buffer pool with other samples.
-  const bytes = Buffer.from(b64, 'base64');
-  return { ...grid, light: new Float32Array(bytes.buffer, bytes.byteOffset, grid.cols * grid.rows) };
+  // Copy just this sample out of the pool, at an aligned offset for floats.
+  const { buffer, byteOffset, byteLength } = Buffer.from(b64, 'base64');
+  return { ...grid, light: new Float32Array(buffer.slice(byteOffset, byteOffset + byteLength)) };
 };
 
 
