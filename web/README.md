@@ -66,6 +66,8 @@ Open **Settings** with H, the sliders button or a double-click in open air. In *
 
 While the fire is in sight the page asks the browser to keep the display on, as a video does. The browser may decline, for example to save the battery, and the page asks again at your next click or key. Hide the tab or turn off **Keep the screen on** and the display sleeps as usual. Safari waits for your first tap or key. The switch is missing where the browser has no such request.
 
+Press **S** or turn on **Full screen** in **Display** to fill the whole screen. Press S again or Escape to return. An iPhone does not offer this to web pages, so the choice is hidden there.
+
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
 | Key | Action |
@@ -79,6 +81,7 @@ While the fire is in sight the page asks the browser to keep the display on, as 
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
 | M | Toggle the meter |
+| S | Fill the screen or return to the window |
 | T | Toggle the thermometer |
 | Tab | Reach **Tend the fire**, **Add** and **Settings** |
 

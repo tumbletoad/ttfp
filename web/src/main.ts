@@ -521,6 +521,18 @@ async function start(): Promise<void> {
     hands.addWood();
   };
   gear.addEventListener('click', () => openPanel());
+  const full = panel.querySelector<HTMLInputElement>('[name=full]')!;
+  // An iPhone gives full screen to videos only.
+  panel.querySelectorAll<HTMLElement>('.full').forEach(el => { el.hidden = !document.fullscreenEnabled; });
+  // The browser can leave full screen by itself, or refuse to enter it.
+  const showFull = (): void => { full.checked = !!document.fullscreenElement; };
+  document.addEventListener('fullscreenchange', showFull);
+  const fillScreen = (): void => {
+    if (!document.fullscreenEnabled) return;
+    // The page would cover its own open dialog.
+    panel.close();
+    (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(showFull);
+  };
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', relight);
   let outside = false;
@@ -564,6 +576,8 @@ async function start(): Promise<void> {
     } else if (t === keepOn) {
       keepAwake();
       save({ awake: t.checked });
+    } else if (t === full) {
+      fillScreen();
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
     }
@@ -635,6 +649,7 @@ async function start(): Promise<void> {
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
+    else if (key === 's') fillScreen();
     else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
