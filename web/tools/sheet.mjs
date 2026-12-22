@@ -17,16 +17,21 @@ const out = opt('out', 'sheet.png');
 const cols = Number(opt('cols', '3'));
 const shrink = Number(opt('shrink', '2'));
 
-const images = argv.map(readFrame);
-const { w, h } = images[0];
-if (images.some(im => im.w !== w || im.h !== h)) throw new Error('Use frames of the same size for a sheet');
+if (!argv.length || ![cols, shrink].every(n => Number.isInteger(n) && n > 0)) {
+  throw new Error('Provide frames and positive whole numbers for --cols and --shrink');
+}
+let im = readFrame(argv[0]);
+const { w, h } = im;
 const tw = Math.floor(w / shrink);
 const th = Math.floor(h / shrink);
-const rows = Math.ceil(images.length / cols);
+if (!tw || !th) throw new Error('--shrink would leave an empty tile');
+const rows = Math.ceil(argv.length / cols);
 const W = tw * cols;
 const H = th * rows;
 const sheet = new Uint8Array(4 * W * H);
-images.forEach((im, n) => {
+for (let n = 0; n < argv.length; n++) {
+  if (n) im = readFrame(argv[n]);
+  if (im.w !== w || im.h !== h) throw new Error('Use frames of the same size for a sheet');
   const ox = (n % cols) * tw;
   const oy = Math.floor(n / cols) * th;
   for (let y = 0; y < th; y++) {
@@ -42,7 +47,7 @@ images.forEach((im, n) => {
       sheet[4 * ((oy + y) * W + ox + x) + 3] = 255;
     }
   }
-});
+}
 
 writeFileSync(out, png(sheet, W, H));
-console.log(`${out}: ${images.length} frames, ${W}x${H}`);
+console.log(`${out}: ${argv.length} frames, ${W}x${H}`);
