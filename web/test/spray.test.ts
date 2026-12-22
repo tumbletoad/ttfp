@@ -6,7 +6,7 @@ import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
 import { Renderer } from '../src/render';
 import { seedOf } from '../src/rng';
-import { grip, inFrame, Scene, type WoodKind } from '../src/scene';
+import { grip, inFrame, type Opening, Scene, type WoodKind } from '../src/scene';
 import type { Passes } from '../src/timing';
 import type { Kernels } from '../src/volume';
 import { Wood } from '../src/wood';
@@ -143,7 +143,7 @@ test('cutting a treated piece preserves both coatings on their own side of the c
 });
 
 // Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
-function hearth(seed = 17, w = 1440, h = 900) {
+function hearth(seed = 17, w = 1440, h = 900, opening?: Opening) {
   Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
   const noop = () => {};
   const pass = { end: noop };
@@ -164,7 +164,7 @@ function hearth(seed = 17, w = 1440, h = 900) {
     sweepSpent: Renderer.prototype.sweepSpent, drop: Renderer.prototype['drop'], alpha: 0,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
-  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults());
+  return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), opening);
 }
 
 test('a fast swipe reaches the gas solver once and leaves no trail to the next mouse position', () => {
@@ -208,6 +208,44 @@ test('after a late sweep the first replacement gives off gas within a minute', (
   run(60);
   const wood = fire['wood'];
   assert.ok(wood.material(next)?.parts.some(p => wood.data[4 * p.owner + 1] > 0));
+});
+
+test('turning the flames down saves wood, and turned up they stay high because more is laid', () => {
+  const [smoulder, low, normal, high] = [0.2, 0.4, 0.6, 0.75].map(burn => {
+    const fire = hearth(), params = { ...defaults(), burn };
+    const first = fire.scene.fresh('tender')!.grain;
+    let gas = 0;
+    const run = (minutes: number) => {
+      gas = 0;
+      for (let i = 0; i < minutes * 3600; i++) {
+        fire.advance(DT, params, 1);
+        gas += fire['volume'].grid.step[STEP.flow] / (minutes * 3600);
+      }
+      return gas;
+    };
+    run(4);
+    return { gas: run(8), laid: fire.scene.fresh('tender')!.grain - first, pieces: fire.scene.logs.length };
+  });
+  assert.ok(smoulder.gas > 0 && smoulder.gas < 0.5 * low.gas);
+  assert.ok(low.gas < 0.6 * normal.gas && high.gas > 1.5 * normal.gas);
+  assert.ok(smoulder.laid <= low.laid && low.laid < normal.laid && normal.laid < high.laid);
+  assert.ok(high.pieces > 0.6 * normal.pieces);
+});
+
+test('wood laid on embers grows into a fire on Normal and hardly flames on Smoulder', () => {
+  const [glow, fire] = [0.2, 0.6].map(burn => {
+    const fire = hearth(17, 1440, 900, 'embers'), params = { ...defaults(), burn };
+    fire.tending = { ...fire.tending, autoFeed: false };
+    let gas = 0;
+    for (let i = 0; i < 4 * 3600; i++) {
+      const kind = i === 60 ? 'twig' : i === 1800 ? 'split' : i === 5400 ? 'log' : undefined;
+      if (kind) fire.tend(fire.scene.add(fire.scene.fresh('hand', kind)!, true)!);
+      fire.advance(DT, params, 1);
+      if (i >= 2 * 3600) gas += fire['volume'].grid.step[STEP.flow];
+    }
+    return gas;
+  });
+  assert.ok(glow > 0 && glow < 0.25 * fire);
 });
 
 test('copper salt falls onto the wood below and burns no differently', () => {

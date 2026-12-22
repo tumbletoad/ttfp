@@ -1,7 +1,7 @@
 import { defaults, type Params } from './life';
 import { type Key, Rng } from './rng';
 
-export const KNOBS = ['spread', 'draft', 'chimney', 'sparks'] as const;
+export const KNOBS = ['burn', 'spread', 'draft', 'chimney', 'sparks'] as const;
 
 /** Air and sparks come from the seed so a saved address lights the same fire. */
 export function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks'> {
