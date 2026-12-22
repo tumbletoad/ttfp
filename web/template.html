@@ -312,7 +312,7 @@ body:not(.carrying):has(#thermo:not([hidden], .pinned)) canvas { cursor: none; }
 body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 #thermo-read {
   position: fixed; left: var(--left); bottom: var(--bottom); display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 10px;
-  width: min(212px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); box-sizing: border-box;
+  width: min(246px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); box-sizing: border-box;
   padding: 8px 6px 4px 12px; border-radius: 5px; background: #0a0705eb; box-shadow: 0 0 0 1px #ffc38630; white-space: nowrap;
   transform: scale(var(--panel-scale, 1)); transform-origin: 0 100%;
 }
@@ -438,11 +438,13 @@ Light the fire<kbd aria-hidden="true">L</kbd></button>
 <span data-cell></span><strong data-cell></strong>
 <span data-cell></span><strong data-cell></strong>
 <small data-cell></small>
+<small data-wind hidden></small>
 <span data-scale hidden><span></span><span></span><span></span></span>
 <div>
 <button type="button" data-pin aria-pressed="false">Pin</button>
 <button type="button" data-unit></button>
 <button type="button" data-map aria-pressed="false" aria-keyshortcuts="I" aria-label="Heat map" title="Heat map (I)">Map</button>
+<button type="button" data-flow aria-pressed="false" aria-keyshortcuts="D" aria-label="Airflow" title="Airflow (D)">Air</button>
 <button type="button" data-close aria-label="Turn off the thermometer">✕</button>
 </div>
 </section>
@@ -690,6 +692,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Pin or release</dt><dd>Tap or press <kbd>Enter</kbd></dd>
 <dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
 <dt>Toggle heat map</dt><dd><kbd>I</kbd></dd>
+<dt>Show or hide airflow</dt><dd><kbd>D</kbd></dd>
 </dl>
 <h3>Display</h3>
 <dl>
