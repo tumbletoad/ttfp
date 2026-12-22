@@ -224,8 +224,8 @@ h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #lay:hover { background: #864823; }
 #lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
-#relight, #manual-note button, #pause { box-shadow: inset 0 0 0 1px var(--line); }
-#pause svg { color: var(--gold); }
+#relight, #manual-note button, #pause, #unpack { box-shadow: inset 0 0 0 1px var(--line); }
+:is(#pause, #unpack) svg { color: var(--gold); }
 #manual-note button { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
 kbd {
   display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
@@ -384,8 +384,9 @@ Chop <kbd aria-hidden="true">K</kbd></button>
 <dialog id="paused" aria-label="Fire paused">
 <button id="resume" type="button" aria-keyshortcuts="P Escape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>Resume</button>
 <a id="photo" download="hearth.png" aria-live="polite">Save photo</a>
-<button id="pick" type="button">Open photo</button><input type="file" accept="image/png" hidden>
+<button id="pick" type="button">Open photo</button>
 </dialog>
+<input id="picker" type="file" accept="image/png" hidden>
 <dialog id="panel" aria-labelledby="heading">
 <form method="dialog">
 <header>
@@ -481,6 +482,7 @@ Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" a
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
+<button id="unpack" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM12 17c3 0 4-1.7 4-3.6 0-2-1.6-2.8-1.6-4.4-2 .5-2.400 2-2.400 3-.8-.4-1.200-1-1.200-1.800C9 11.200 8 12 8 13.6 8 15.300 9 17 12 17Z"/></svg>Light the fire in a photo</button>
 <button id="pause" type="button" aria-keyshortcuts="P"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h3v16H6zM15 4h3v16h-3z"/></svg>Pause for a photo<kbd aria-hidden="true">P</kbd></button>
 </div>
 </section>
