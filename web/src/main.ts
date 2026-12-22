@@ -13,6 +13,7 @@ import { type Params, defaults } from './life';
 import { Meter } from './meter';
 import { Cap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
+import { FORMAT, type Held, sound, tuck, untuck } from './photo';
 import { cpu } from './profile';
 import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
@@ -116,11 +117,8 @@ function save(change: Stored, current = load()): boolean {
 }
 
 /** The fire this tab last burned, for a reload or a tab the browser put away. */
-interface Kept {
+interface Kept extends Held {
   version: string;
-  seed: Key;
-  params: Params;
-  fire: SavedFire;
   /** The choice under Stop adding wood and when it ends. JSON turns no end into null. */
   hours: string;
   stopAt: number | null;
@@ -205,6 +203,8 @@ async function start(): Promise<void> {
   const kept = keeps ? takeKept() : undefined;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : kept?.seed ?? randomSeed();
   const { params, keep: preferences } = controls(seed, query, stored.knobs, kept?.params);
+  /** The heated area a fresh fire goes back to after one from a photo, unless you chose another. */
+  let usual = controls(seed, query).params.spread;
   // Each visit starts at the best level, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
@@ -391,17 +391,20 @@ async function start(): Promise<void> {
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
   let notice = 0;
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
+  const hush = (): void => {
     clearTimeout(notice);
-    said.classList.toggle('said', !problem);
-    if (problem) {
-      said.textContent = problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.';
-      notice = window.setTimeout(() => {
-        said.textContent = '';
-        said.classList.add('said');
-      }, 2400);
-      return;
-    }
+    said.textContent = '';
+    said.classList.add('said');
+  };
+  const tell = (text: string): void => {
+    hush();
+    said.classList.remove('said');
+    said.textContent = text;
+    notice = window.setTimeout(hush, 2400);
+  };
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
+    if (problem) return tell(problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.');
+    hush();
     add.dataset.kind = kind;
     pieces.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.piece === kind)));
     panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
@@ -416,12 +419,12 @@ async function start(): Promise<void> {
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
-  const light = (start?: Opening | SavedFire): void => {
+  const light = (start?: Opening | SavedFire | Fire): void => {
     hands.cancel();
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
-    fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
+    fire = start instanceof Fire ? start : new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
     thermo.reset();
@@ -548,6 +551,7 @@ async function start(): Promise<void> {
   panel.querySelector('#reset-flames')!.addEventListener('click', () => {
     for (const name of KNOBS) delete preferences[name];
     Object.assign(params, defaults(), drawn(seed));
+    usual = params.spread;
     save({ knobs: undefined });
     rec?.change({ kind: 'params', ...params });
     showKnobs();
@@ -594,7 +598,7 @@ async function start(): Promise<void> {
     panel.close();
     seed = randomSeed();
     seedNumber = null;
-    Object.assign(params, drawn(seed), preferences);
+    Object.assign(params, { spread: usual }, drawn(seed), preferences);
     light(opening);
     if (resumes) applySupply();
   };
@@ -695,8 +699,10 @@ async function start(): Promise<void> {
     const key = e.key.toLowerCase();
     if (paused.open) {
       if (key === 'p' && !e.repeat) resume();
-      else if (key === 'arrowright' || key === 'arrowdown') photo.focus();
-      else if (key === 'arrowleft' || key === 'arrowup') play.focus();
+      else if (key.startsWith('arrow')) {
+        const row = photo.hasAttribute('href') ? [play, photo, pick] : [play, pick], step = key === 'arrowright' || key === 'arrowdown' ? 1 : -1;
+        row[Math.min(Math.max(row.indexOf(document.activeElement as typeof play) + step, 0), row.length - 1)].focus();
+      }
       else if (e.repeat && key === 'enter') e.preventDefault();
       return;
     }
@@ -1107,6 +1113,7 @@ async function start(): Promise<void> {
 
   const play = paused.querySelector<HTMLButtonElement>('#resume')!;
   const photo = paused.querySelector<HTMLAnchorElement>('#photo')!;
+  const pick = paused.querySelector<HTMLButtonElement>('#pick')!;
   let snapshot = 0;
   const pause = (): void => {
     if (!running || lost || hands.busy) return;
@@ -1125,7 +1132,9 @@ async function start(): Promise<void> {
     const id = ++snapshot;
     photo.textContent = 'Preparing…';
     draw();
-    canvas.toBlob(blob => {
+    const held = JSON.stringify({ format: FORMAT, seed, params, fire: fire.save() } satisfies Held & { format: number });
+    canvas.toBlob(async plain => {
+      const blob = plain && await tuck(plain, held).catch(() => plain);
       if (!paused.open || id !== snapshot) return;
       if (blob) photo.href = URL.createObjectURL(blob);
       photo.textContent = blob ? 'Save photo' : 'Photo unavailable';
@@ -1148,6 +1157,47 @@ async function start(): Promise<void> {
   panel.querySelector('#pause')!.addEventListener('click', pause);
   play.addEventListener('click', resume);
   paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
+
+  /** Lights the fire a photo holds, as it lay and burned when the photo was taken. */
+  const openPhoto = async (file: Blob): Promise<void> => {
+    const held: unknown = await untuck(file).then(text => text && JSON.parse(text)).catch(() => undefined);
+    if (lost || !running) return;
+    resume();
+    panel.close();
+    if (!held) return tell('This picture holds no fire.');
+    if ((held as { format?: number }).format !== FORMAT) return tell('This photo is from another version of the fireplace.');
+    if (!sound(held)) return tell('The fire in this photo is damaged.');
+    hands.cancel();
+    const knobs = { ...defaults(), ...held.params };
+    let next: Fire;
+    try {
+      next = new Fire(kernels, renderer, passes, held.seed, rowsNow(), knobs, held.fire);
+    } catch {
+      return tell('The fire in this photo is damaged.');
+    }
+    hush();
+    tray.hidePopover();
+    seed = held.seed;
+    seedNumber = null;
+    Object.assign(params, knobs);
+    light(next);
+    showKnobs();
+  };
+  // Its own Cancel would end the pause from inside that dialog.
+  const picker = document.querySelector<HTMLInputElement>('#picker')!;
+  for (const button of [pick, panel.querySelector('#unpack')!]) button.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => {
+    if (picker.files?.length) void openPhoto(picker.files[0]);
+    // The same photo can be chosen again.
+    picker.value = '';
+  });
+  // A file dropped anywhere else would replace the page.
+  window.addEventListener('dragover', e => e.preventDefault());
+  window.addEventListener('drop', e => {
+    e.preventDefault();
+    const file = e.dataTransfer?.files[0];
+    if (file) void openPhoto(file);
+  });
 
   const state = (): RecordState => {
     const dpr = view.devicePixelRatio || 1;

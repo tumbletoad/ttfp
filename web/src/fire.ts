@@ -123,9 +123,6 @@ export class Fire {
     this.wanderKey = [(this.life.patches[0] ^ 0x27d4eb2f) >>> 0, (this.life.patches[1] ^ 0x165667b1) >>> 0];
     this.spread = Math.min(Math.max(params.spread, 0), 1);
     const [nx, ny] = this.gridFits(w, h, rows);
-    const device = k.device;
-    this.sparkBuffer = device.createBuffer({ size: 4 * PARTICLE_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
     this.wood = new Wood(this.life.patches);
     this.wood.bedHeat = (x, z) => this.bed.at(x, z);
     // A hit belongs to the face the hand saw. Divide its dose with the wood.
@@ -133,8 +130,6 @@ export class Fire {
       const tip = this.tip;
       if (tip?.hit?.log.grain === grain) tip.steam = this.wood.spray(tip.tool, tip.hit);
     };
-    this.poses = new Poses(device, this.wood);
-    this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
     if (typeof start === 'string') {
       this.opening = start;
       this.scene = new Scene(this.hearth, w, h, this.spread, start);
@@ -145,6 +140,12 @@ export class Fire {
       this.bed.restore(start.bed);
       this.scene = Scene.restore(this.hearth, start.scene).fit(w, h, this.spread);
     }
+    // A saved fire that fails to come back stops above, before it holds any graphics memory.
+    const device = k.device;
+    this.sparkBuffer = device.createBuffer({ size: 4 * PARTICLE_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
+    this.poses = new Poses(device, this.wood);
+    this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
     renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.bed);
