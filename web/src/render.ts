@@ -108,9 +108,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     reveal: compute(light, 'reveal'),
     luminance: compute(pyramid, 'luminance'),
     halve: compute(pyramid, 'halve'),
-    downsample: compute(pyramid, 'downsample'),
     blur: compute(pyramid, 'blur'),
-    glow: compute(pyramid, 'glow'),
     blend: compute(frame, 'blend'),
     doubleFlame: compute(composite, 'double_flame'),
     bedLight: compute(composite, 'bed_light'),
@@ -224,18 +222,15 @@ export class Renderer {
   }
 
   private blur(
-    src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], keep = false, pipe = this.pipes.blur,
+    src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], keep = false, scratch?: GPUTexture,
   ): Blur {
     const d = this.device;
     const { width: w, height: h } = src;
     const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
-    // Grid blurs use integer taps and finish before the frame fills flameMix.
-    // The canvas glow samples by UV, so its scratch image must fit the level exactly.
-    const glow = pipe === this.pipes.glow;
-    const tmp = glow ? tex(d, w, h, 'rgba16float', usage) : this.flameMix;
+    const tmp = scratch ?? tex(d, w, h, 'rgba16float', usage);
     // The horizontal pass reads the level for the last time unless another blur still needs it.
     const out = keep ? tex(d, w, h, 'rgba16float', usage) : src;
-    if (glow) owned.push(tmp);
+    if (!scratch) owned.push(tmp);
     if (keep) owned.push(out);
     const uniform = (horizontal: number): GPUBuffer => {
       const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -248,12 +243,12 @@ export class Renderer {
     };
     const group = (u: GPUBuffer, a: GPUTexture, b: GPUTexture): GPUBindGroup =>
       d.createBindGroup({
-        layout: pipe.getBindGroupLayout(0),
+        layout: this.pipes.blur.getBindGroupLayout(0),
         entries: [
           { binding: 0, resource: { buffer: u } },
           { binding: 1, resource: a.createView() },
           { binding: 2, resource: b.createView() },
-          ...(glow ? [{ binding: 5, resource: this.linear }] : []),
+          { binding: 5, resource: this.linear },
         ],
       });
     return { level, sigma, out, groups: [group(uniform(1), src, tmp), group(uniform(0), tmp, out)], size: [w, h] };
@@ -263,7 +258,6 @@ export class Renderer {
     base: GPUTexture,
     levels: number,
     owned: (GPUTexture | GPUBuffer)[],
-    pipe = this.pipes.halve,
     start = 1,
   ): [GPUTexture[], GPUBindGroup[], GPUBuffer[]] {
     const d = this.device;
@@ -281,12 +275,12 @@ export class Renderer {
       owned.push(t, u);
       groups.push(
         d.createBindGroup({
-          layout: pipe.getBindGroupLayout(0),
+          layout: this.pipes.halve.getBindGroupLayout(0),
           entries: [
             { binding: 0, resource: { buffer: u } },
             { binding: 1, resource: src.createView() },
             { binding: 2, resource: t.createView() },
-            ...(pipe === this.pipes.downsample ? [{ binding: 5, resource: this.linear }] : []),
+            { binding: 5, resource: this.linear },
           ],
         }),
       );
@@ -371,7 +365,8 @@ export class Renderer {
     this.timber.heat.grid(this.therm, nx, ny, fresh);
     owned.push(...this.flames, this.flameMix, this.aux, this.therm);
     [this.auxLevels, this.auxGroups] = this.halvings(this.aux, 1, owned);
-    this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned);
+    // The blurs of the grid finish before the frame fills flameMix.
+    this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned, false, this.flameMix);
     this.emitGroups = [];
     this.revealGroups = [];
     this.projections = 0;
@@ -398,7 +393,7 @@ export class Renderer {
     );
     this.lights = [NEAR, ...FAR].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned, l === wanted[i + 1]);
+      return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned, l === wanted[i + 1], this.flameMix);
     });
     this.bindSparks(sparks);
     this.thermalGroup = d.createBindGroup({
@@ -442,12 +437,12 @@ export class Renderer {
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
     // Skip the half-size image when neither glow needs it.
     const start = Math.min(2, ...wanted);
-    const [bloom, groups] = this.halvings(this.hdr, Math.max(...wanted), owned, this.pipes.downsample, start);
+    const [bloom, groups] = this.halvings(this.hdr, Math.max(...wanted), owned, start);
     this.bloom = bloom;
     this.bloomGroups = groups;
     this.glows = [GLOW_NEAR, GLOW_WIDE].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(bloom[l - start], l, sigma / pitch / 2 ** l, owned, l === wanted[i + 1], this.pipes.glow);
+      return this.blur(bloom[l - start], l, sigma / pitch / 2 ** l, owned, l === wanted[i + 1]);
     });
   }
 
@@ -814,15 +809,13 @@ export class Renderer {
     passes?: Passes,
     blurStage?: string,
   ): GPUComputePassEncoder {
-    const bloom = levels === this.bloom;
-    const reduce = bloom ? this.pipes.downsample : this.pipes.halve;
     groups.forEach((group, l) => {
-      pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : reduce);
+      pass.setPipeline(l === 0 && levels === this.pyramid ? this.pipes.luminance : this.pipes.halve);
       pass.setBindGroup(0, group);
       pass.dispatchWorkgroups(Math.ceil(levels[l].width / 8), Math.ceil(levels[l].height / 8));
     });
     if (passes && blurStage) pass = passes.stage(pass, blurStage);
-    pass.setPipeline(bloom ? this.pipes.glow : this.pipes.blur);
+    pass.setPipeline(this.pipes.blur);
     for (const b of blurs) {
       for (const group of b.groups) {
         pass.setBindGroup(0, group);
