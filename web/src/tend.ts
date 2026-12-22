@@ -367,6 +367,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
   function key(e: KeyboardEvent, remoteExit?: HTMLElement) {
     if (e.key !== 'Escape') finishGrip();
+    else if (ash) cancel();
     if (sweepExit && e.target === sweepExit) {
       // Only Down resumes. Left and Right could be attempts to reach the toolbar.
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') return true;
@@ -435,6 +436,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = true;
   });
   const begin = (e: PointerEvent) => {
+    // Another finger leaves a press on the coals alone.
+    if (ash && !ash.released && ash.down.pointerId !== e.pointerId) return;
     ash = undefined;
     finishGrip();
     if (!e.isPrimary && e.pointerType === 'touch' && e.currentTarget === canvas && hand?.down.pointerType === 'touch' &&
@@ -558,6 +561,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   function cancel() {
+    if (ash && canvas.hasPointerCapture(ash.down.pointerId)) canvas.releasePointerCapture(ash.down.pointerId);
     ash = undefined;
     stopSpraying();
     endSweep();
@@ -734,9 +738,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   canvas.addEventListener('pointerdown', begin);
   canvas.addEventListener('click', e => {
-    const down = ash?.released && ash.down;
+    if (!ash?.released) return;
+    const { down } = ash;
     ash = undefined;
-    if (!down || e.detail !== 1 || (e.pointerId > 0 && e.pointerId !== down.pointerId) ||
+    if (e.detail !== 1 || (e.pointerId > 0 && e.pointerId !== down.pointerId) ||
         moved(down, e) || busy() || armed || !enabled()) return;
     const { x, y } = picture(down);
     fire().tap(x, y, 'ash');

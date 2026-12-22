@@ -297,16 +297,31 @@ test('a hold or a drag on bare coals blows there until it lifts and leaves no sc
     assert.equal(steps(5).length, 0);
     move(0.1);
     assert.equal(steps(5).length, 5);
+    // A second finger on the picture or on Add neither takes the breath over nor ends it.
+    const other = { pointerType: 'touch', pointerId: 7, isPrimary: false, button: 0 };
+    for (const target of [h.canvas, h.add]) {
+      h.send(target, 'pointerdown', -0.1, 0.151, { ...other, buttons: 1 });
+      move(0.15);
+      const held = steps(5);
+      assert.ok(held.length === 5 && held.every(x => Math.abs(x - 0.15) < 1e-9));
+      h.send(h.window, 'pointerup', -0.1, 0.151, { ...other, buttons: 0 });
+      h.send(target, 'click', -0.1, 0.151, { ...other, detail: 1 });
+      assert.equal(steps(5).length, 5);
+    }
     release(0.1);
     assert.equal(steps(60).length, 0);
 
-    press();
-    move(0.1);
-    assert.equal(steps(5).length, 5);
-    h.hands.cancel();
-    assert.equal(steps(60).length, 0);
-    release(0.1);
-    assert.equal(h.fire.ash.length, 1);
+    // After Escape nothing blows until the next press, even if it comes before the hold.
+    for (const before of [5, 60]) {
+      press();
+      steps(before);
+      h.key('Escape');
+      assert.ok(!h.canvas.hasPointerCapture(1));
+      move(0.1);
+      assert.equal(steps(60).length, 0);
+      release(0.1);
+      assert.equal(h.fire.ash.length, 1);
+    }
 
     h.hands.select('torch');
     press();
