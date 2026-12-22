@@ -131,6 +131,8 @@ body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
 #paused[open] { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
 #paused > * { padding-inline: 12px; font-weight: 500; }
 #paused > #resume { background: #61371e; }
+#next { flex-direction: column; gap: 1px; touch-action: none; }
+#next small { color: var(--dim); }
 #photo { display: flex; align-items: center; justify-content: center; min-height: 44px; width: 78px; color: var(--dim); text-decoration: none; border-radius: 6px; }
 #photo[href] { color: var(--gold); }
 #paused :is(button, [href]):hover { background: #78411f; color: #fff3db; }
@@ -395,6 +397,7 @@ Move <kbd aria-hidden="true">G</kbd></button>
 <p id="thermo-said" class="said" aria-live="polite"></p>
 <dialog id="paused" aria-label="Fire paused">
 <button id="resume" type="button" aria-keyshortcuts="P Escape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>Resume</button>
+<button id="next" type="button" aria-keyshortcuts=".">Next frame<small>Hold for slow motion</small></button>
 <a id="photo" download="hearth.png" aria-live="polite">Save photo</a>
 <button id="pick" type="button">Open photo</button>
 </dialog>
@@ -586,6 +589,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Stir the air</dt><dd>Move the mouse or swipe from open air</dd>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
 <dt>Pause for a photo or resume</dt><dd><kbd>P</kbd></dd>
+<dt>Next frame while paused</dt><dd><kbd>.</kbd></dd>
 <dt id="film-key">Save a clip</dt><dd><kbd>V</kbd></dd>
 </dl>
 <h3>Tools</h3>

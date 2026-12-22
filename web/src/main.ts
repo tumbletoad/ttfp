@@ -2,6 +2,7 @@
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
+import { advance } from './advance';
 import { Awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
 import { favorite, thumbnail } from './favorite';
@@ -623,8 +624,11 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'tending', ...tending });
     return tending;
   };
-  const checkFire = (): void => {
+  const checkTimer = (): void => {
     if (fire.tending.autoFeed && Date.now() >= stopAt) applySupply();
+  };
+  const checkFire = (): void => {
+    checkTimer();
     awake.want(running && keepOn.checked && fire.burning);
   };
   const relight = (opening?: Opening): void => {
@@ -749,9 +753,11 @@ async function start(): Promise<void> {
       return;
     }
     if (paused.open) {
+      if (forward.key(e)) return;
       if (key === 'p' && !e.repeat) resume();
       else if (key.startsWith('arrow')) {
-        const row = photo.hasAttribute('href') ? [play, photo, pick] : [play, pick], step = key === 'arrowright' || key === 'arrowdown' ? 1 : -1;
+        const row = photo.hasAttribute('href') ? [play, next, photo, pick] : [play, next, pick];
+        const step = key === 'arrowright' || key === 'arrowdown' ? 1 : -1;
         row[Math.min(Math.max(row.indexOf(document.activeElement as typeof play) + step, 0), row.length - 1)].focus();
       }
       else if (e.repeat && key === 'enter') e.preventDefault();
@@ -1167,9 +1173,11 @@ async function start(): Promise<void> {
   schedule();
 
   const play = paused.querySelector<HTMLButtonElement>('#resume')!;
+  const next = paused.querySelector<HTMLButtonElement>('#next')!;
   const photo = paused.querySelector<HTMLAnchorElement>('#photo')!;
   const pick = paused.querySelector<HTMLButtonElement>('#pick')!;
   let snapshot = 0;
+  let settle: number;
   const pause = (): void => {
     if (!running || lost || hands.busy) return;
     panel.close();
@@ -1184,23 +1192,55 @@ async function start(): Promise<void> {
     awake.want(false);
     rec?.change({ kind: 'pause' });
     void rec?.close();
+    prepare();
+  };
+  const discard = (): void => {
+    snapshot++;
+    clearTimeout(settle);
+    if (photo.hasAttribute('href')) URL.revokeObjectURL(photo.href);
+    photo.removeAttribute('href');
+  };
+  const prepare = (): void => {
+    if (!paused.open || lost) return;
     // Read the bare canvas in the same turn as a draw. A presented WebGPU texture is discarded.
     const id = ++snapshot;
     photo.textContent = 'Preparing…';
     draw();
     const held = JSON.stringify({ format: FORMAT, seed, params, fire: fire.save() } satisfies Held & { format: number });
+    // Chrome can leave an idle PNG encoder waiting until the next input
+    // when the page stops asking for frames. Leave the fire itself still.
+    let pending = true;
+    const wait = () => { if (pending && paused.open && id === snapshot) requestAnimationFrame(wait); };
+    wait();
     canvas.toBlob(async plain => {
+      pending = false;
+      if (id !== snapshot) return;
       const blob = plain && await tuck(plain, held).catch(() => plain);
       if (!paused.open || id !== snapshot) return;
       if (blob) photo.href = URL.createObjectURL(blob);
       photo.textContent = blob ? 'Save photo' : 'Photo unavailable';
     });
   };
+  const forward = advance(next, first => {
+    if (!paused.open || lost) return forward.stop();
+    if (first) {
+      discard();
+      photo.textContent = 'Preparing…';
+    }
+    checkTimer();
+    timing?.flush();
+    // Leave room for the fractional step from before the pause.
+    fire.advance(DT, params, 2);
+    draw();
+  }, () => {
+    // A run of quick taps needs only the last picture.
+    if (paused.open) settle = window.setTimeout(prepare, 100);
+  });
   const resume = (): void => {
     if (!paused.open) return;
-    if (photo.hasAttribute('href')) URL.revokeObjectURL(photo.href);
-    photo.removeAttribute('href');
     paused.close();
+    forward.stop();
+    discard();
     if (!running || lost) return;
     resetClock();
     meterStart = last;
