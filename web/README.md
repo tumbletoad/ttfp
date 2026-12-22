@@ -66,7 +66,7 @@ Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or 
 
 The coals cool where the fire dies back. With automatic feeding off, the edges go dark first. A small patch in the middle stays hot enough to start again. Move a fresh piece close to it or use **Add**.
 
-The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Fuel** shows how much of the original fuel remains in the third you point at. Check both ends of a log before moving it. Fresh wood starts moist, dries as it heats up and reads **burning** when it releases gas. A splash of water makes the surface read **wet** until it dries off.
+The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Fuel** shows how much of the original fuel remains in the third you point at. Check both ends of a log before moving it. Fresh wood starts moist. Look for fine wisps of steam as the exposed wood dries. It reads **burning** when it releases gas. A splash of water makes the surface read **wet** until it dries off.
 
 **Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
 

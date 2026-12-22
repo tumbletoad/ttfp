@@ -805,7 +805,7 @@ export class Renderer {
     this.cur = volume.current;
     if (heat) {
       this.ticks++;
-      if (g.stepUint[STEP.tool]) this.dropsUntil = this.ticks + Math.ceil(0.5 / DT);
+      if (g.stepUint[STEP.tool] || g.step[STEP.steam] > 0) this.dropsUntil = this.ticks + Math.ceil(0.5 / DT);
     }
     if (this.moved && this.projections) this.saveStops(encoder);
     this.projections++;
