@@ -19,6 +19,8 @@ struct Step {
   steam: f32,
   // Where a breath lands along the bed, meters, and how hard it blows.
   breath: vec2f,
+  // The way hot gas rises in the picture, a unit vector.
+  up: vec2f,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;

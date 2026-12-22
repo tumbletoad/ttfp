@@ -22,6 +22,7 @@ import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
 import type { Opening } from './scene';
 import { Thermometer } from './thermo';
+import { Tilt } from './tilt';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
 
@@ -65,6 +66,7 @@ interface Stored {
   brightness?: Brightness;
   meter?: boolean;
   awake?: boolean;
+  tilt?: boolean;
   ui?: UiSize;
   tending?: Tending;
   knobs?: Partial<Params>;
@@ -73,7 +75,7 @@ interface Stored {
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'fps', 'quality', 'brightness', 'meter', 'awake', 'ui', 'tending', 'knobs', 'losses', 'lossId'] as const;
+const STORED = ['level', 'fps', 'quality', 'brightness', 'meter', 'awake', 'tilt', 'ui', 'tending', 'knobs', 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -417,6 +419,7 @@ async function start(): Promise<void> {
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
+  const tilt = new Tilt(up => { fire.up = up; });
   const light = (start?: Opening | SavedFire | Fire, keepFlames = false): void => {
     hands.cancel();
     hands.clearUndo();
@@ -430,6 +433,7 @@ async function start(): Promise<void> {
       old.destroy();
     }
     fire.tending = supply();
+    fire.up = tilt.up;
     if (typeof start === 'object') {
       rec?.change({ kind: 'restore', key: [...seed], opening: start.opening, steps: start.steps, params: { ...params } });
     } else rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params } });
@@ -458,6 +462,25 @@ async function start(): Promise<void> {
   const keepOn = panel.querySelector<HTMLInputElement>('[name=awake]')!;
   keepOn.checked = stored.awake !== false;
   keepOn.parentElement!.hidden = !navigator.wakeLock;
+  const tilted = panel.querySelector<HTMLInputElement>('[name=tilt]')!;
+  tilted.checked = stored.tilt === true;
+  // Only a device you hold turns the picture against gravity.
+  tilted.parentElement!.hidden = !('DeviceOrientationEvent' in window && isSecureContext && matchMedia('(any-pointer: coarse)').matches);
+  const followTilt = async (e?: Event): Promise<void> => {
+    const still = panel.querySelector('#still')!;
+    still.textContent = '';
+    // Only a visitor who just asked for it waits for an answer. A page in the background gets no angles.
+    const problem = await tilt.follow(tilted.checked, e?.type === 'change');
+    if (problem) {
+      tilted.checked = false;
+      still.textContent = problem === 'refused' ? 'The browser did not allow the motion sensor.' : 'No motion sensor answered on this device.';
+    }
+    save({ tilt: tilted.checked });
+  };
+  if (tilted.checked && !tilted.parentElement!.hidden) {
+    if (Tilt.asks) window.addEventListener('pointerup', followTilt, { once: true, capture: true });
+    else void followTilt();
+  }
 
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   const sizeUi = () => {
@@ -698,6 +721,8 @@ async function start(): Promise<void> {
     } else if (t === keepOn) {
       checkFire();
       save({ awake: t.checked });
+    } else if (t === tilted) {
+      void followTilt(e);
     } else if (t === showThermo) {
       thermo.toggle(t.checked);
     }
