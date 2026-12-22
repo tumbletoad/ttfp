@@ -620,6 +620,81 @@ test('a chosen log shows an end in open air and squares up for placement on mous
   }
 });
 
+test('a twist turns the wood around the first finger and a pinch sets depth without moving the grip', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  const touch = { pointerType: 'touch', button: 0, buttons: 1 };
+  const other = { ...touch, isPrimary: false, pointerId: 2 };
+  const wait = () => { for (let i = 0; i < 40; i++) h.step(); };
+  h.hands.select('split');
+  h.send(h.canvas, 'pointerdown', 0, 0.57, touch);
+  h.send(h.canvas, 'pointerdown', 0.12, 0.57, other);
+  const start = held(), z = depth(start);
+  h.send(h.window, 'pointermove', 0, 0.69, other);
+  wait();
+  close(basis(held())[1], 1);
+  close(depth(held()), z);
+  h.send(h.window, 'pointermove', 0, 0.75, other);
+  wait();
+  close(depth(held()), z + 0.06);
+  h.send(h.window, 'pointermove', 0, 0.65, other);
+  wait();
+  close(depth(held()), z - 0.04);
+  close((held().a[1] + held().b[1]) / 2 - SLANT * depth(held()), 0.57);
+  h.send(h.window, 'pointerup', 0, 0.65, { ...other, buttons: 0 });
+  assert.ok(h.hands.busy);
+  h.send(h.window, 'pointermove', 0.12, 0.57, touch);
+  wait();
+  close(basis(held())[1], 1);
+  close((held().a[0] + held().b[0]) / 2, 0.12);
+  h.send(h.window, 'pointerup', 0.12, 0.57, { ...touch, buttons: 0 });
+  h.step();
+  assert.ok(!h.hands.busy);
+  assert.equal(held().grain, start.grain);
+});
+
+test('a second finger can cross, move with the first or cancel without turning the wood', () => {
+  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
+  const touch = { pointerType: 'touch', button: 0, buttons: 1 };
+  const other = { ...touch, isPrimary: false, pointerId: 2 };
+  h.hands.select('twig');
+  h.send(h.canvas, 'pointerdown', 0, 0.56, touch);
+  h.send(h.canvas, 'pointerdown', 0.12, 0.56, other);
+  const start = held();
+  h.send(h.window, 'pointermove', 0.06, 0.62, touch);
+  h.send(h.window, 'pointermove', 0.18, 0.62, other);
+  h.step();
+  for (const x of [0.06, -0.06, 0.18]) {
+    h.send(h.window, 'pointermove', x, 0.62, other);
+    h.step();
+  }
+  h.send(h.window, 'pointercancel', 0.18, 0.62, other);
+  h.send(h.window, 'pointermove', 0.06, 0.80, other);
+  for (let i = 0; i < 40; i++) h.step();
+  close(depth(held()), depth(start));
+  close(rise(held()), rise(start));
+  assert.ok(h.hands.busy);
+  h.hands.cancel();
+});
+
+test('letting go with the first finger ends the turn even while the other finger moves', () => {
+  const h = hearth(), count = h.grains().length;
+  const touch = { pointerType: 'touch', button: 0, buttons: 1 };
+  const other = { ...touch, isPrimary: false, pointerId: 2 };
+  h.send(h.add, 'pointerdown', 0.6, 0.86, touch);
+  h.send(h.window, 'pointermove', 0, 0.6, touch);
+  h.send(h.canvas, 'pointerdown', 0.12, 0.6, other);
+  h.send(h.window, 'pointermove', 0.12, 0.68, other);
+  for (let i = 0; i < 30; i++) h.step();
+  const held = h.fire.scene.logs.at(-1)!;
+  assert.ok(rise(held) > 0.06);
+  h.send(h.window, 'pointerup', 0, 0.6, { ...touch, buttons: 0 });
+  h.send(h.window, 'pointermove', 0.12, 0.5, other);
+  h.send(h.window, 'pointerup', 0.12, 0.5, { ...other, buttons: 0 });
+  assert.deepEqual(h.fire.scene.logs.at(-1), held);
+  assert.ok(!h.hands.busy && !h.add.captured.size);
+  assert.equal(h.grains().length, count + 1);
+});
+
 test('a draw between a move and a side scroll keeps the offered end at the same angle', () => {
   function turn(draw: boolean) {
     const h = hearth();
