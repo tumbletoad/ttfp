@@ -2,7 +2,8 @@ import { CONTACT, FLOOR, FOOTING, SLANT } from './camera';
 import { Material } from './material';
 import { compile, shader } from './pipelines';
 import { type Log, MAX_LOGS, type Scene } from './scene';
-import { bound, type Poses } from './poses';
+import type { Poses } from './poses';
+import { bound } from './solid';
 
 const angles = 96;
 const cap = 20;

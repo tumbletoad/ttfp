@@ -6,6 +6,12 @@ export const WEDGE = 16;
 /** A fresh twig arches by BOW mean radii at its middle. Keep the hollow under its convex contact hull shallow. */
 export const BENT = 32;
 export const BOW = 0.45;
+// A twig's bow reaches at most 1.25 times its size off the axis, as in log_bound in scene.wgsl.
+export function bound({ ra, rb, girth: g, cuts }: Log) {
+  const radius = 1.09 * Math.max(ra, rb) * Math.max(g[0], g[1], g[2], g[3]);
+  return radius + (cuts & BENT ? 0.625 * BOW * (ra + rb) : 0);
+}
+
 const BARK = 0.995;
 const polar = (a: number) => ({ x: Math.cos(a), y: Math.sin(a) });
 

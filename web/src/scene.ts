@@ -6,7 +6,7 @@
 
 import { BED_DEPTH, BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import { airborne, body, type Body, type Grip, type Load, type Strike, simulate, snapshot, still, wake } from './motion';
-import { BENT, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
+import { BENT, bound, crook, extreme, kilograms, type Piece, pose, rim, sectionArea, shape, timber, touch, WEDGE } from './solid';
 export { timber } from './solid';
 export type { Load, Strike } from './motion';
 import { type Key, Rng, fade, lattice, placeSeed } from './rng';
@@ -361,21 +361,29 @@ export class Scene {
   }
 
   pickSaved(x: number, y: number, logs: readonly Log[]): Hit | undefined {
-    return this.pickFrom(x, y, logs.map(l => shape(l, this.keys[2][0])));
+    return this.pickFrom(x, y, logs);
   }
 
-  private pickFrom(x: number, y: number, pile: readonly Piece[], shown?: ReadonlyMap<number, Log>): Hit | undefined {
+  private pickFrom(x: number, y: number, pile: readonly (Piece | Log)[], shown?: ReadonlyMap<number, Log>): Hit | undefined {
     let hit: Hit | undefined;
-    for (const rest of pile) {
-      const visible = shown?.get(rest.log.grain);
-      const p = visible ? shape(visible, this.keys[2][0]) : rest;
-      const { log, width } = p, { a, b } = log;
-      if (x < Math.min(a[0], b[0]) - width || x > Math.max(a[0], b[0]) + width) continue;
+    for (const item of pile) {
+      const cached = 'log' in item;
+      const log = cached ? shown?.get(item.log.grain) ?? item.log : item;
+      // Reject rays outside the projected piece before rebuilding a saved or moving pose.
+      const { a, b } = log, radius = bound(log);
+      const left = Math.min(a[0], b[0]), right = Math.max(a[0], b[0]);
+      if (x < left - radius || x > right + radius) continue;
+      const ay = a[1] - SLANT * a[2], by = b[1] - SLANT * b[2];
+      const ry = radius * Math.sqrt(1 + SLANT * SLANT);
+      if (y < Math.min(ay, by) - ry || y > Math.max(ay, by) + ry) continue;
+      const p = cached && log === item.log ? item : shape(log, this.keys[2][0]);
+      const { width } = p;
+      if (x < left - width || x > right + width) continue;
       let z = Math.max(a[2], b[2]) + width;
       const back = Math.max(Math.min(a[2], b[2]) - width, hit?.point[2] ?? -Infinity);
       for (let i = 0; i < 64 && z > back; i++) {
         const h = y + SLANT * z;
-        if (h < this.bedBase(x, z)) break;
+        if (h < BED_TOP && h < this.bedBase(x, z)) break;
         const along = (x - a[0]) * p.dx + (z - a[2]) * p.dz;
         const s = along * p.cos + (h - a[1]) * p.sin;
         const side = (z - a[2]) * p.dx - (x - a[0]) * p.dz, up = (h - a[1]) * p.cos - along * p.sin;

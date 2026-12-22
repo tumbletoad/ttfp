@@ -185,7 +185,7 @@ fn outside(l: Log, f: Timber, q: vec3f) -> f32 {
 }
 
 // Bark at its full relief reaches 0.995 + 0.063 + 0.031 times the local radius.
-// A twig's bow adds up to 1.25 times its size, as bound in poses.ts.
+// A twig's bow adds up to 1.25 times its size, as bound in solid.ts.
 fn log_bound(l: Log) -> f32 {
   let bow = select(0.0, 0.625 * BOW * (l.ra + l.rb), (l.kind & BENT) != 0u);
   return 1.09 * max(l.ra, l.rb) * max(max(l.girth.x, l.girth.y), max(l.girth.z, l.girth.w)) + bow;
