@@ -405,6 +405,8 @@ async function start(): Promise<void> {
   const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
   let notice = 0;
+  const desk = document.querySelector<HTMLDialogElement>('#desk')!;
+  const note = desk.querySelector('textarea')!;
   const ROAST = 'Roast a marshmallow';
   const hush = (): void => {
     clearTimeout(notice);
@@ -417,7 +419,7 @@ async function start(): Promise<void> {
     said.textContent = text;
     notice = window.setTimeout(hush, 2400);
   };
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !desk.open && !thermo.on && view === window, (action, kind, problem) => {
     if (problem) return tell(problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.');
     hush();
     add.dataset.kind = kind;
@@ -428,10 +430,11 @@ async function start(): Promise<void> {
     repeat.setAttribute('aria-pressed', String(hands.repeating));
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
-      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : action === 'roast' ? ROAST :
+      action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : action === 'roast' ? ROAST : action === 'letter' ? 'Burn your letter' :
       action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
     intent.querySelector('span')!.textContent = hands.lifting ? 'Moving wood' : cue;
     said.textContent = action === 'roast' ? cue + '. Hold it over the coals. Tap it or press Enter to eat it. Escape puts it away.' :
+      action === 'letter' ? cue + '. Hold it in the flames. Tap it or press Enter to let go. Escape puts a fresh one away.' :
       action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' +
       (hands.lifting ? ' Brackets turn the wood. Minus moves it away and plus brings it closer.' : '') :
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
@@ -447,7 +450,11 @@ async function start(): Promise<void> {
   const tilt = new Tilt(up => { fire.up = up; });
   const light = (start?: Opening | SavedFire | Fire, keepFlames = false): void => {
     hands.cancel();
-    if (!keepFlames) hands.clearUndo();
+    if (!keepFlames) {
+      hands.clearUndo();
+      // The renderer outlives the fire. A letter burns with the pile it fell on.
+      fire?.post();
+    }
     cpu?.open('light');
     governor.reset();
     const old = fire;
@@ -559,10 +566,21 @@ async function start(): Promise<void> {
     panel.close();
     tray.hidePopover();
     if (thermo.on) thermo.toggle(false);
+    if (action === 'letter') {
+      hands.cancel();
+      desk.returnValue = '';
+      return desk.showModal();
+    }
     hands.select(action, keyboard, again);
     canvas.focus();
     wake(TAP_REST);
   };
+  desk.addEventListener('close', () => {
+    canvas.focus();
+    const text = note.value.trim();
+    note.value = '';
+    if (desk.returnValue) hands.hold(text, false);
+  });
   pieces.forEach(b => b.addEventListener('click', e => choose(b.dataset.piece as Action, !e.detail)));
   const toolKeys = new Map<string, Action>();
   tools.forEach(b => {
@@ -838,7 +856,7 @@ async function start(): Promise<void> {
   };
   let heldArrow = '';
   window.addEventListener('keydown', (e) => {
-    if (lost || e.isComposing || e.defaultPrevented) return;
+    if (lost || desk.open || e.isComposing || e.defaultPrevented) return;
     if (e.altKey) {
       // Some layouts type brackets with Option or AltGr.
       if (hands.lifting && (e.key === '[' || e.key === ']') && !e.metaKey &&
@@ -913,6 +931,8 @@ async function start(): Promise<void> {
       const piece = (['log', 'split', 'twig', 'cone'] as const)[+key - 1];
       hands.shortcut(() => choose(piece, true, hands.armed === piece && !hands.repeating));
     } else if (tool) {
+      // The key that opens the letter must not write in it.
+      if (tool === 'letter') e.preventDefault();
       hands.shortcut(() => {
         if (armed === tool) hands.cancel();
         else choose(tool, true);

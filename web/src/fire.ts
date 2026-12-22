@@ -4,6 +4,7 @@ import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP, TOOL } from './grid';
 import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
+import { Letter } from './letter';
 import type { Marshmallow } from './roast';
 import { type Key, Rng, fbm, placeSeed } from './rng';
 import { crumble, lasts } from './crumble';
@@ -366,6 +367,15 @@ export class Fire {
     this.renderer.marshmallow = held;
   }
 
+  get letter(): Letter | undefined {
+    return this.renderer.sheet?.letter;
+  }
+
+  /** Puts a letter in the hand, or takes it back. */
+  post(text?: string, at = { x: 0, y: 0 }): void {
+    this.renderer.post(text === undefined ? undefined : new Letter(at, [this.steps, text.length]), text);
+  }
+
   tap(x: number, y: number, surface: 'wood' | 'ash' = 'wood'): void {
     // A negative count scuffs the powder without throwing sparks, even in hot gas.
     this.knocks.push({ x, y, sparks: surface === 'ash' ? -18 : TAP_SPARKS });
@@ -484,8 +494,21 @@ export class Fire {
     this.breathe(s);
     const held = this.marshmallow;
     held?.step(this.bed.at(held.x, 0), DT);
-    s[STEP.flare] = held?.burning ? held.x : 0;
-    s[STEP.flare + 1] = held?.burning ? held.y : 0;
+    s.set(held?.burning ? [held.x, held.y, 0.036, 1] : [0, 0, 0, 0], STEP.flare);
+    const { letter } = this;
+    if (letter) {
+      letter.step({
+        coals: (x, z) => this.bed.at(x, z),
+        ground: (x, z) => {
+          const { y, log, u } = this.scene.top(x, z);
+          return { y, kelvin: log && this.wood.material(log.grain).parts[Math.min(2, Math.floor(3 * u))].kelvin };
+        },
+      }, DT);
+      const { blaze: { x, y, reach, power }, dust } = letter;
+      if (power > 0) s.set([x, y, reach, power], STEP.flare);
+      if (dust) this.knocks.push({ ...dust, sparks: 1 });
+      if (letter.gone) this.post();
+    }
     // While laying the fire, keep gravity and contact but put off heat from the bed.
     const waiting = this.opening === 'unlit';
     const supply = waiting ? 0 : w.release * VENTS * FUEL_DEPTH;
@@ -598,8 +621,10 @@ export class Fire {
     this.renderer.project(encoder, this.passes, this.reach(), this.volume, true);
     this.volume.sparks(encoder, this.passes);
     this.renderer.roaster?.feel(encoder, this.volume.grid);
+    this.renderer.sheet?.feel(encoder, this.volume.grid);
     this.k.device.queue.submit([encoder.finish()]);
     this.renderer.roaster?.felt();
+    this.renderer.sheet?.felt();
     cpu?.close();
     if (this.exits.length) this.leave();
 

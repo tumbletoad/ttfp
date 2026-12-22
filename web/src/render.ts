@@ -16,6 +16,8 @@ import compositeWgsl from './gpu/composite.wgsl';
 import heatMapWgsl from './gpu/heat-map.wgsl';
 import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
+import heldWgsl from './gpu/held.wgsl';
+import letterWgsl from './gpu/letter.wgsl';
 import roastWgsl from './gpu/roast.wgsl';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP, TOOL } from './grid';
 import { noise } from './rng';
@@ -23,6 +25,7 @@ import { bedHalf, type Log, type Scene, smooth, type V3 } from './scene';
 import { compile } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
 import type { Poses } from './poses';
+import { type Letter, Sheet } from './letter';
 import { type Marshmallow, Roaster } from './roast';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
@@ -229,6 +232,7 @@ export class Renderer {
   private streakGroup!: GPUBindGroup;
   private hearth: GPUBindGroupEntry[] = [];
   roaster?: Roaster;
+  sheet?: Sheet;
   private toneGroup!: GPUBindGroup;
   private mapPipe?: GPURenderPipeline;
   private mapGroup?: GPUBindGroup;
@@ -278,8 +282,17 @@ export class Renderer {
 
   /** The first one compiles its shader, so a fire without it pays nothing. */
   set marshmallow(held: Marshmallow | undefined) {
-    if (held) this.roaster ??= new Roaster(this.device, lightFormat(this.device), { color: streak, alpha: streak }, cameraWgsl + viewWgsl + lightWgsl + roastWgsl);
+    if (held) this.roaster ??= new Roaster(this.device, lightFormat(this.device), { color: streak, alpha: streak }, cameraWgsl + viewWgsl + lightWgsl + heldWgsl + roastWgsl);
     if (this.roaster) this.roaster.held = held;
+  }
+
+  /** Puts a letter in the picture with what it says, or takes it away. */
+  post(letter?: Letter, text = ''): void {
+    if (letter) {
+      this.sheet ??= new Sheet(this.device, lightFormat(this.device), { color: streak, alpha: streak }, cameraWgsl + viewWgsl + lightWgsl + heldWgsl + letterWgsl);
+      this.sheet.write(text, VIEW_HEIGHT / this.h);
+      this.sheet.letter = letter;
+    } else this.sheet?.clear();
   }
 
   setBrightness(value: Brightness): void {
@@ -753,6 +766,7 @@ export class Renderer {
     this.roaster?.forget();
     this.mapGroup = undefined;
     this.arrows = undefined;
+    this.sheet?.forget();
     this.compositeGroup = d.createBindGroup({ layout: this.pipes.composite.getBindGroupLayout(0), entries: hearth });
     // A remnant brings its own material and wood.
     this.remnantGroup = d.createBindGroup({
@@ -1021,7 +1035,9 @@ export class Renderer {
     rp.setPipeline(this.pipes.streak);
     rp.setBindGroup(0, this.streakGroup);
     rp.draw(4, SPARKS + (this.ticks < this.dropsUntil ? DROPS : 0));
-    this.roaster?.draw(rp, () => this.hearth.filter(e => [0, 1, 3, 4, 5, 6, 8, 19].includes(e.binding)));
+    const held = () => this.hearth.filter(e => [0, 1, 3, 4, 5, 6, 8, 19].includes(e.binding));
+    this.roaster?.draw(rp, held);
+    this.sheet?.draw(rp, held);
     rp.end();
     pass = passes.compute(encoder, 'bloom');
     pass = passes.stage(pass, 'bloom/halve');

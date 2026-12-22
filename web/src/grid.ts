@@ -12,13 +12,13 @@ export const DROPS = 128;
 export const PARTICLE_FLOATS = 16 + SPARKS * 48 + DROPS * 8;
 
 /** The Step uniform in grid.wgsl. */
-const STEP_FLOATS = 56;
+const STEP_FLOATS = 60;
 export const STEP = {
   wind0: 0, wind1: 1, chimney: 2, eddyAmp: 3, eddyLeft: 4, eddyStep: 5, eddyTi: 6, eddyTf: 7,
   eddyReach: 8, release: 9, reach: 10, drift: 11, flow: 12, slices: 13, sparks: 14, tool: 15,
   patchTi: 16, patchTf: 17, ventTi: 18, ventTf: 19, puffTi: 20, puffTf: 21, gust0i: 22, gust0f: 23,
   gust1i: 24, gust1f: 25, gust2i: 26, gust2f: 27, wander: 28, gustAmp: 29, aim: 30, keys: 32,
-  stroke: 44, steam: 48, breath: 50, up: 52, flare: 54,
+  stroke: 44, steam: 48, breath: 50, up: 52, flare: 54, blaze: 56,
 } as const;
 
 /** The tools in grid.wgsl. The mist of a splash takes 4. */
