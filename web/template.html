@@ -246,9 +246,13 @@ h2 { flex: 1; margin: 0; font: 500 20px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #lay:hover { background: #864823; }
 #lay kbd { color: inherit; background: #1e0e0633; border-color: #ffdaaf66; }
-#relight, #manual-note button, #pause, #unpack, #undo, #film { box-shadow: inset 0 0 0 1px var(--line); }
-:is(#pause, #unpack, #undo, #film) svg { color: var(--gold); }
-#undo.redo svg { transform: scaleX(-1); }
+#relight, #manual-note button, #pause, #unpack, #history button, #film { box-shadow: inset 0 0 0 1px var(--line); }
+:is(#pause, #unpack, #history, #film) svg { color: var(--gold); }
+#history { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#history button { padding: 0 9px; gap: 6px; flex: 1 1 124px; }
+#history button:disabled { opacity: .5; cursor: default; }
+#history span { color: var(--dim); background: #100e0b; min-width: 20px; border-radius: 10px; font-size: 12px; line-height: 20px; }
+#redo svg { transform: scaleX(-1); }
 #manual-note button { margin-top: 10px; width: 100%; color: var(--gold); font-weight: 500; }
 kbd {
   display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
@@ -451,6 +455,14 @@ Roast <kbd aria-hidden="true">Y</kbd></button>
 <label><input type="radio" name="feed" value="auto" checked>Automatic</label>
 <label><input type="radio" name="feed" value="manual">Manual</label>
 </div>
+<div id="history" role="group" aria-label="Wood changes" hidden>
+<button id="undo" type="button" aria-description="Restore the wood, fuel and coals. Keep the flames." aria-keyshortcuts="Z Control+Z Meta+Z">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 0 12h-2"/></svg>Undo <span></span><kbd aria-hidden="true">Z</kbd>
+</button>
+<button id="redo" type="button" aria-description="Bring back the last wood change you undid." aria-keyshortcuts="Shift+Z Control+Shift+Z Meta+Shift+Z Control+Y">
+<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 0 12h-2"/></svg>Redo <span></span><kbd aria-hidden="true">⇧Z</kbd>
+</button>
+</div>
 <div id="manual-note">
 <button id="embers" type="button" aria-describedby="kindling">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 18 2-4 5-1 3 4-2 3H4Zm9-4 4-3 5 1 2 5-3 3h-6M6 9l-1-2m6 2 1-5m6 3 1-2"/></svg>
@@ -548,9 +560,6 @@ Thermometer<kbd aria-hidden="true">T</kbd><input type="checkbox" name="thermo" a
 </details>
 <div class="actions">
 <button type="button" id="lay" aria-keyshortcuts="A"><svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="6" cy="15" rx="4" ry="5"/><path d="m4 10 8-4M8 19l10-4q2-1 2-3M15 6h7M18.5 2.5v7"/></svg><span>Add log</span><kbd aria-hidden="true">A</kbd></button>
-<button id="undo" type="button" aria-description="Restore the wood, fuel and coals. Keep the flames." hidden>
-<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 4-6 6 6 6M3 10h11a6 6 0 0 1 0 12h-2"/></svg><span>Undo wood change</span><kbd aria-hidden="true">Z</kbd>
-</button>
 <button id="relight" type="button" aria-keyshortcuts="R">
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22c5 0 8-3.6 8-8 0-2-1-4-2-5-1 2-2 2.5-3 3 1-4-.8-8-5-10 1.5 5-6 7-6 12 0 4.4 3 8 8 8Z"/><path d="M9 21c-1-3 2-5 3-7 0 2 4 3.5 3 7"/></svg>
 Light a fresh fire<kbd aria-hidden="true">R</kbd>

@@ -521,7 +521,7 @@ test('Undo returns to the start of a whole sweep, including a stroke from an emp
   }
 });
 
-test('only a completed wood change replaces Undo', () => {
+test('only a completed wood change adds an undo', () => {
   const h = hearth();
   assert.equal(h.hands.previous, undefined);
   const first = structuredClone(h.fire.scene.save());
@@ -532,6 +532,7 @@ test('only a completed wood change replaces Undo', () => {
   h.step();
   h.hands.cancel();
   assert.deepEqual(h.hands.previous?.scene, first);
+  assert.equal(h.hands.undos, 1);
   const added = structuredClone(h.fire.scene.save());
   h.hands.select('sweep', true);
   h.key('Enter');
@@ -548,27 +549,55 @@ test('Redo returns to the moment of Undo until another change takes its place', 
   const added = h.fire.scene, beforeUndo = structuredClone(added.save());
   h.hands.reverse(saved => {
     assert.deepEqual(saved.scene, first.save());
-    h.hands.clearUndo();
     h.fire.scene = first;
   });
-  assert.ok(h.hands.redo);
+  assert.equal(h.hands.redos, 1);
   h.press(0, 0.24, 0, 1);
-  h.hands.reverse(() => assert.fail('redo during a grip'));
+  h.hands.reverse(() => assert.fail('redo during a grip'), true);
   h.hands.cancel();
-  assert.ok(h.hands.redo);
+  assert.equal(h.hands.redos, 1);
   h.hands.reverse(saved => {
     assert.deepEqual(saved.scene, beforeUndo);
     h.fire.scene = added;
-  });
-  assert.ok(!h.hands.redo);
+  }, true);
+  assert.equal(h.hands.redos, 0);
   h.hands.reverse(() => { h.fire.scene = first; });
-  assert.ok(h.hands.redo);
+  assert.equal(h.hands.redos, 1);
   h.hands.addWood();
-  assert.ok(!h.hands.redo);
+  assert.equal(h.hands.redos, 0);
   assert.deepEqual(h.hands.previous?.scene, first.save());
 });
 
-test('a later chop replaces Undo for a drag, even if the wood was still moving', () => {
+test('twelve wood changes can be retraced both ways, until a new branch or a new fire', () => {
+  const h = hearth(), piles = [h.fire.scene];
+  for (let i = 0; i < 14; i++) {
+    h.hands.addWood();
+    piles.push(h.fire.scene);
+  }
+  const go = (i: number, redo = false) => {
+    h.hands.reverse(saved => {
+      assert.deepEqual(saved.scene, piles[i].save());
+      h.fire.scene = piles[i];
+    }, redo);
+    assert.equal(h.fire.scene, piles[i]);
+  };
+  for (let i = 13; i >= 2; i--) go(i);
+  h.hands.reverse(() => assert.fail('more than twelve changes retained'));
+  assert.equal(h.hands.redos, 12);
+  for (let i = 3; i <= 14; i++) go(i, true);
+  h.hands.reverse(() => assert.fail('beyond the latest pile'), true);
+  go(13);
+  go(12);
+  h.hands.addWood();
+  assert.equal(h.hands.undos, 11);
+  assert.equal(h.hands.redos, 0);
+  go(12);
+  go(11);
+  h.hands.clearUndo();
+  assert.equal(h.hands.undos + h.hands.redos, 0);
+});
+
+test('a later chop follows a drag in Undo, even if the wood was still moving', () => {
   const h = hearth();
   const before = structuredClone(h.fire.scene.save());
   h.press(0, 0.24, 0, 1);

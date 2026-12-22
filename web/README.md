@@ -58,9 +58,9 @@ Choose **Chop** or press **K** to cut a long log into shorter pieces. Aim along 
 
 Choose **Roast** or press **Y** to hold a marshmallow over the fire. It follows the mouse, stays just above your finger or moves with the arrows. The stick turns by itself. Low over the coals, clear of the flames, it turns golden in about half a minute. In the flames it browns before the middle melts and soon catches fire. A quick swing puts it out, and so does a tap. Tap it or press Enter to eat it. The label says how it turned out, and a fresh one follows. Press Escape or choose × to put it away.
 
-To undo the last change you made to the wood, press **Z**, **Ctrl+Z** or **⌘Z**, or choose **Settings → Fire → Undo wood change**. A whole sweep counts as one change. This restores the wood, fuel and coals from before the change, including any pieces that fell. It also undoes any burning or feeding since then. The flames and moving air continue. Your settings and timer stay in effect.
+To undo a change you made to the wood, press **Z**, **Ctrl+Z** or **⌘Z**, or choose **Settings → Fire → Undo**. You can step back through the last twelve changes. A whole sweep counts as one change. This restores the wood, fuel and coals from before the change, including any pieces that fell. It also undoes any burning or feeding since then. The flames and moving air continue. Your settings and timer stay in effect.
 
-To put the pile back as it was just before undoing, choose **Redo wood change** or press **Shift+Z**, **Ctrl+Y**, **Ctrl+Shift+Z** or **⌘⇧Z**. You can go back and forth until you add, nudge, move, cut or remove wood again. Spraying and blowing do not start a new undo. A new fire or a reload clears it.
+To put the pile back as it was just before undoing, choose **Redo** or press **Shift+Z**, **Ctrl+Y**, **Ctrl+Shift+Z** or **⌘⇧Z**. The numbers next to Undo and Redo show how many changes you can step through in each direction. Adding, nudging, moving, cutting or removing wood clears Redo. Spraying and blowing leave both lists alone. A new fire or a reload clears both.
 
 While you hold a log with the mouse, scroll up or down to turn it end over end around the spot you picked. Keep scrolling past the first half turn to swing the ends in depth as well. Scroll back to retrace the turn or stop a fast spin.
 
