@@ -13,6 +13,7 @@ import { Kernels } from './volume';
 import { controls, drawn, KNOBS } from './controls';
 import { Clip } from './clip';
 import { type Params, defaults } from './life';
+import { Look } from './look';
 import { Meter } from './meter';
 import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
@@ -305,12 +306,23 @@ async function start(): Promise<void> {
 
   /** Where the fire is on show: the page, or a small window that floats above the others. */
   let view = window;
-  const size = (): [number, number] => {
+  const look = new Look();
+  /** The pixels of the window's own picture. */
+  const shown = (): [number, number] => {
     const dpr = view.devicePixelRatio || 1;
     const s = scaleNow();
     const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
     const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
     return [Math.min(w, 7680), Math.min(h, 4320)];
+  };
+  /** The pixels of the whole picture, which is larger than the window when you look closer. */
+  const size = (): [number, number] => look.whole(...shown());
+  const fitted = (): boolean => {
+    const [w, h] = shown();
+    return canvas.width === w && canvas.height === h;
+  };
+  const fitCanvas = (): void => {
+    if (!fitted()) [canvas.width, canvas.height] = shown();
   };
 
   let lost = false;
@@ -359,8 +371,7 @@ async function start(): Promise<void> {
   if (lost) return;
 
   let [w, h] = size();
-  canvas.width = w;
-  canvas.height = h;
+  fitCanvas();
   // Moving wood can cost more than the solver. Include it in the governor's frame.
   kernels.timeEvent = timing?.event;
   renderer.timeEvent = timing?.event;
@@ -446,7 +457,16 @@ async function start(): Promise<void> {
     hush();
     label.textContent = said.textContent = taste;
     notice = window.setTimeout(() => { if (hands.armed === 'roast') label.textContent = ROAST; }, 2400);
-  });
+  }, look);
+  const glide = (dt: number): boolean => {
+    if (!look.step(dt)) return false;
+    const { style } = document.body;
+    style.setProperty('--left-out', String(look.left));
+    style.setProperty('--top-out', String(look.top));
+    style.setProperty('--zoom', String(1 / look.span));
+    hands.guide();
+    return true;
+  };
   const tilt = new Tilt(up => { fire.up = up; });
   const light = (start?: Opening | SavedFire | Fire, keepFlames = false): void => {
     hands.cancel();
@@ -503,6 +523,7 @@ async function start(): Promise<void> {
   };
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const brightnessChoice = choices.namedItem('brightness') as RadioNodeList;
+  const lookChoice = choices.namedItem('look') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
@@ -675,6 +696,7 @@ async function start(): Promise<void> {
       showKnobs();
       qualityChoice.value = quality;
       brightnessChoice.value = brightness;
+      lookChoice.value = look.zoom === 1 ? '1' : look.zoom < 2.3 ? '1.7' : '3';
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
@@ -821,6 +843,8 @@ async function start(): Promise<void> {
       timeWhenWanted();
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
+    } else if (t.name === 'look') {
+      look.lean(Number(t.value) / look.zoom);
     } else if (t.name === 'brightness') {
       brightness = t.value as Brightness;
       renderer.setBrightness(brightness);
@@ -854,6 +878,7 @@ async function start(): Promise<void> {
     remote = on;
     document.body.classList.toggle('remote', on);
   };
+  const nearer: Record<string, number> = { '+': 1.4, '=': 1.4, '-': 1 / 1.4 };
   let heldArrow = '';
   window.addEventListener('keydown', (e) => {
     if (lost || desk.open || e.isComposing || e.defaultPrevented) return;
@@ -872,6 +897,10 @@ async function start(): Promise<void> {
     if (paused.open) {
       if (forward.key(e)) return;
       if (key === 'p' && !e.repeat) resume();
+      else if (nearer[key]) {
+        look.lean(nearer[key]);
+        reframe();
+      }
       else if (key.startsWith('arrow')) {
         const row = photo.hasAttribute('href') ? [play, next, photo, pick] : [play, next, pick];
         const step = key === 'arrowright' || key === 'arrowdown' ? 1 : -1;
@@ -912,7 +941,10 @@ async function start(): Promise<void> {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
       if (pastTop && thermo.v === 0 && e.target === canvas) thermoClose.focus();
-      else thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
+      else {
+        thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
+        look.follow(thermo.u, thermo.v);
+      }
       e.preventDefault();
       return;
     }
@@ -958,6 +990,7 @@ async function start(): Promise<void> {
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
     else if (key === 's') toggleFull();
+    else if (nearer[key]) look.lean(nearer[key]);
     else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
@@ -970,6 +1003,7 @@ async function start(): Promise<void> {
       const target = e.target as HTMLElement;
       if ((dx || dy) && target instanceof HTMLButtonElement) setRemote(true);
       if (!panel.open && !tray.matches(':popover-open') && (target === canvas || target === document.body)) {
+        if (key === 'escape') look.lean(0);
         if (!dx && !dy && key !== 'enter') return;
         setRemote(true);
         add.focus();
@@ -1035,7 +1069,7 @@ async function start(): Promise<void> {
   canvas.addEventListener('dblclick', () => { if (air && !thermo.on && view === window) openPanel(); });
   const aim = (e: PointerEvent, force: boolean): void => {
     if (force || !thermo.pinned) heldArrow = '';
-    thermo.aim(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, force);
+    thermo.aim(...look.at(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight), force);
   };
   canvas.addEventListener('pointerdown', e => {
     if (!thermo.on || e.button !== 0 || hands.busy) return;
@@ -1107,10 +1141,9 @@ async function start(): Promise<void> {
     if (nw !== w || nh !== h) {
       w = nw;
       h = nh;
-      canvas.width = w;
-      canvas.height = h;
       renderer.resize(w, h);
     }
+    fitCanvas();
     try {
       fire.resize(w, h, rows);
       thermo.reset();
@@ -1213,11 +1246,13 @@ async function start(): Promise<void> {
     cpu?.close();
     const dt = Math.min((now - last) / 1000, 0.25);
     last = now;
+    // Draw the picture larger once it comes to rest. Until then it stretches.
+    if (glide(dt)) resizeAt = now + 150;
     if (now >= resizeAt) {
       // Quality may have changed while the window was settling.
       const [nw, nh] = size();
       resizeAt = Infinity;
-      if (nw !== w || nh !== h) {
+      if (nw !== w || nh !== h || !fitted()) {
         apply(nw, nh, rowsNow());
         refresh = new Refresh();
         governor.reset();
@@ -1285,6 +1320,7 @@ async function start(): Promise<void> {
       fire.glide(encoder, (cap?.period ?? refresh.period) * speed);
     }
     renderer.update(fire.alpha, fire.reach());
+    renderer.show(look, canvas.width, canvas.height);
     cpu?.close();
     cpu?.open('draw/encode');
     renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped, thermo.flow);
@@ -1361,6 +1397,44 @@ async function start(): Promise<void> {
       photo.textContent = blob ? 'Save photo' : 'Photo unavailable';
     });
   };
+  let framing = 0;
+  /** Moves the picture while the fire stands still and nothing else draws it. */
+  const reframe = (): void => {
+    if (!paused.open || lost || framing) return;
+    discard();
+    photo.textContent = 'Preparing…';
+    const move = (): void => {
+      framing = 0;
+      if (!paused.open || lost) return;
+      if (glide(DT)) {
+        draw();
+        framing = requestAnimationFrame(move);
+        return;
+      }
+      // A window that changed meanwhile waits for the fire to go on.
+      if (fitted()) apply(...size(), rowsNow());
+      prepare();
+    };
+    framing = requestAnimationFrame(move);
+  };
+  let turning = 0;
+  const roam = (e: WheelEvent): void => {
+    if (e.altKey || e.metaKey) return;
+    // The wheel turns wood in the hand. Let it run out after you let go.
+    if (hands.busy || e.timeStamp - turning < 300) {
+      if (!e.ctrlKey) turning = e.timeStamp;
+      return;
+    }
+    e.preventDefault();
+    const unit = e.deltaMode === 1 ? 1 / 3 : e.deltaMode === 2 ? 3 : 0.01;
+    // A pinch on a trackpad arrives as a wheel with Ctrl and in small parts.
+    const by = Math.exp(Math.max(-0.25, Math.min(0.25, -(e.ctrlKey ? e.deltaY * 0.01 : e.shiftKey ? 0 : e.deltaY * unit * 0.2))));
+    const aside = e.shiftKey ? e.deltaX || e.deltaY : e.deltaX;
+    look.lean(by, e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, e.ctrlKey ? 0 : -aside * unit * 0.1);
+    reframe();
+  };
+  canvas.addEventListener('wheel', roam, { passive: false });
+  paused.addEventListener('wheel', roam, { passive: false });
   const forward = advance(next, first => {
     if (!paused.open || lost) return forward.stop();
     if (first) {

@@ -318,14 +318,19 @@ body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #action, #meter, #t
 #home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
 .carrying :is(#thermo-read, #action) { visibility: hidden; }
+/* A place in the picture, wherever that is in the window. */
+#thermo i, #aim, #cut {
+  position: fixed; translate: -50% -50%;
+  left: calc((var(--u, .5) - var(--left-out, 0)) * var(--zoom, 1) * 100%); top: calc((var(--v, .5) - var(--top-out, 0)) * var(--zoom, 1) * 100%);
+}
 #thermo i, #aim {
-  position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
+  z-index: 1; width: 25px; height: 25px;
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
   mask: radial-gradient(circle, transparent 4px, #000 4.5px); filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
 }
 #thermo.pinned i { --c: var(--gold); }
 #cut {
-  position: fixed; translate: -50% -50%; width: 2px; pointer-events: none;
+  width: 2px; height: calc(12px + var(--long, 0) * var(--zoom, 1) * 100%); pointer-events: none;
   background: var(--gold); box-shadow: 0 0 0 1px #1a0906b0; border-radius: 2px;
 }
 #aim.ready { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--gold); }
@@ -668,6 +673,12 @@ Previous fire<kbd aria-hidden="true">Shift + R</kbd></button>
 <label><input type="radio" name="speed" value="1">Normal</label>
 </div>
 <p>Slow the fire for this visit, even in a clip. The timer keeps real time.</p>
+<div class="name" id="look">View</div>
+<div class="choices" role="radiogroup" aria-labelledby="look">
+<label><input type="radio" name="look" value="1" checked>Whole hearth</label>
+<label><input type="radio" name="look" value="1.7">Closer</label>
+<label><input type="radio" name="look" value="3">Close up</label>
+</div>
 <div class="name" id="brightness">Fire brightness</div>
 <div class="choices" role="radiogroup" aria-labelledby="brightness">
 <label><input type="radio" name="brightness" value="dim">Dim</label>
@@ -743,6 +754,8 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Settings</dt><dd><kbd>H</kbd></dd>
 <dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
 <dt>Performance meter</dt><dd><kbd>M</kbd></dd>
+<dt>Look closer or back away</dt><dd><kbd>+</kbd> <kbd>−</kbd>, scroll or pinch</dd>
+<dt>Slide a close view</dt><dd><kbd>Shift</kbd> and scroll, or move two fingers</dd>
 <dt id="full-key">Full screen</dt><dd><kbd>S</kbd></dd>
 <dt id="pop-key">Small window</dt><dd><kbd>O</kbd></dd>
 <dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>

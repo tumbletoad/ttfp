@@ -1,5 +1,8 @@
 // The same plane the thermometer samples, in kelvins above room temperature.
 @group(0) @binding(23) var<storage, read> gas_grid: array<f32>;
+// The part of the picture in the window, as in the tone pass, with the pixels of the window and of an arrow's tile.
+struct Part { light: vec4f, corner: vec2f, step: vec2f, window: vec2f, tile: f32 }
+@group(0) @binding(24) var<uniform> part: Part;
 
 // Match the legend in 350 K steps from 300 K to 1700 K. Display colors, not radiance.
 fn heat_color(kelvin: f32) -> vec3f {
@@ -10,10 +13,15 @@ fn heat_color(kelvin: f32) -> vec3f {
   return mix(stops[i], stops[i + 1u], t - f32(i)) / 255.0;
 }
 
+/** The pixel of the whole picture behind a pixel of the window. */
+fn behind(seen: vec2f) -> vec2f {
+  return (part.corner + seen * part.step) * vec2f(f32(V.w), f32(V.h));
+}
+
 @fragment
-fn heat_map(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let p = vec2i(pos.xy);
-  let g = grid_at(pos);
+fn heat_map(@builtin(position) seen: vec4f) -> @location(0) vec4f {
+  let p = vec2i(behind(seen.xy));
+  let g = grid_at(vec4f(vec2f(p) + 0.5, seen.zw));
   let c = textureLoad(surf_c, p, 0);
   let b = textureLoad(surf_b, p, 0);
   if (c.y < 0.0) {
@@ -51,12 +59,12 @@ struct Arrow {
 
 @vertex
 fn air_at(@builtin(vertex_index) corner: u32, @builtin(instance_index) index: u32) -> Arrow {
-  let step = V.arrow_spacing;
-  let size = vec2u(V.w, V.h);
+  let step = u32(part.tile);
+  let size = vec2u(part.window);
   let count = max(vec2u(1u), size / step);
   let tile = vec2u(index % count.x, index / count.x);
   let origin = 0.5 * vec2f(size) + (vec2f(tile) + 0.5 - 0.5 * vec2f(count)) * f32(step);
-  let g = grid_at(vec4f(origin, 0.0, 1.0));
+  let g = grid_at(vec4f(behind(origin), 0.0, 1.0));
   if (g.x < 0.0 || g.x >= f32(V.nx)) { return Arrow(); }
   let k = u32(g.x) + u32(g.y) * V.nx;
   let v = vec2f(gas_grid[V.mu + k], -gas_grid[V.mv + k]);
@@ -77,7 +85,7 @@ fn arrow(a: Arrow) -> @location(0) vec4f {
   let tip = vec2f(a.extent - a.local.x, abs(a.local.y));
   let wing = tip - vec2f(clamp(0.5 * (tip.x + tip.y), 0.0, 0.09));
   let dist = min(length(shaft), length(wing));
-  let edge = 0.5 / f32(V.arrow_spacing);
+  let edge = 0.5 / part.tile;
   let ink = max(0.017, edge);
   // A dark rim against bright flames, a pale centre against the cool room.
   let white = 1.0 - smoothstep(ink - edge, ink + edge, dist);
