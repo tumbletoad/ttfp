@@ -153,7 +153,7 @@ The meter shows frames per second, then JavaScript and GPU milliseconds per fram
 
 By default the page draws every frame the browser offers. When the measured refresh rate is close to a multiple of 60 Hz, such as 120 or 240 Hz, it caps at 60 to save work. At 75, 90 or 144 Hz it keeps the even rhythm of the display. The panel shows the rate in use. Choose **30 fps** to draw fewer frames. At any setting, the solver takes 60 steps per second when the device can keep up. At 30 fps that usually means two steps per draw. At higher rates the renderer can blend between steps. The browser remembers your choice. Choosing the display's default again clears that override.
 
-Quality "Auto" targets a mean GPU time of 70% of the draw period, counting rates below 60 Hz as 60 Hz. At 30 fps Auto keeps the same budget per draw as at 60 fps, so it may reduce detail to make room for a second simulation step. The page measures intervals between callbacks before applying the cap and keeps the shortest median until a resize or pause, so missed callbacks cannot raise the budget. Where the browser cannot time the GPU, Auto keeps the level it starts at and the panel says so. High, medium and low fix the level.
+Quality "Auto" targets a mean GPU time of 70% of the draw period. At 30 fps it allows twice as much time per draw as at 60 fps, so it can keep more detail. When matching the display it counts rates below 60 Hz as 60 Hz. The page measures intervals between callbacks before applying the cap and keeps the shortest median until a resize or pause, so missed callbacks cannot raise the budget. Where the browser cannot time the GPU, Auto keeps the level it starts at and the panel says so. High, medium and low fix the level.
 
 URL parameters, all optional:
 

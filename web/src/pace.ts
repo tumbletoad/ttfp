@@ -81,7 +81,7 @@ export class Refresh {
 export class Cap {
   private due = -Infinity;
 
-  constructor(private readonly period: number, private readonly slack = 2) {}
+  constructor(readonly period: number, private readonly slack = 2) {}
 
   /** Whether the display's frame at `now`, ms, is drawn. */
   take(now: number, automatic = false): boolean {

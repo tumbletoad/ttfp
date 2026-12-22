@@ -959,7 +959,8 @@ async function start(): Promise<void> {
   // The governor, once a second, as the GPU's times for that second come in.
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
-    const next = governor.judge(level, gpu, budget, fps === 'uncapped' ? refresh.period : undefined);
+    // At 30 fps a draw normally includes two steps. Give it the whole draw period.
+    const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period);
     if (next === level) return;
     rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
     level = next;
