@@ -24,6 +24,7 @@ struct BedLight { floor: vec3f, pool: f32, room: vec3f, shadow: f32 }
 @group(0) @binding(18) var<storage, read_write> bed_out: array<BedLight>;
 @group(0) @binding(19) var<storage, read> bed: array<BedLight>;
 @group(0) @binding(20) var<storage, read> wood: array<vec4f>;
+@group(0) @binding(22) var spill: texture_2d<f32>;
 
 const HAZE: f32 = 0.12;
 const NEAR_LIGHT: f32 = 1.5;
@@ -407,7 +408,11 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     fl = flame_core(textureSampleLevel(air, lin, (g - 0.25) / vec2f(f32(V.nx), f32(V.ny)), 0.0));
   } else { fl = flame_core(flame_at(g)); }
   var cover = clamp(fl.a, 0.0, 1.0);
-  var rgb = fl.rgb + HAZE * V.tint.rgb * fl.a * i_far;
+  // Keep the brightness and depth of the light pyramid. Where no flame
+  // reaches this patch, the hearth still catches warm light from afar.
+  let source = textureSampleLevel(spill, lin, uv, 0.0).rgb;
+  let tint = (source + 0.004 * V.tint.rgb) / (dot(source, LUMA) + 0.004);
+  var rgb = fl.rgb + HAZE * tint * fl.a * i_far;
 
   let n = s.normal;
   let front = s.front * max(0.0, n.z);
@@ -440,12 +445,12 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
       cover += vapour;
       let lamp = max(i_far, cool * seen * dot(b.room, LUMA));
       let scatter = 0.88 * vapour * cover / max(cover + 90.0 * dot(fl.rgb, LUMA), 1e-6);
-      rgb += scatter * lamp * mix(vec3f(1.0), V.tint.rgb, 0.45);
+      rgb += scatter * lamp * mix(vec3f(1.0), tint, 0.45);
     }
   }
   let coal = b.floor * s.floor_light;
   let strip = BED_EMISSIVITY * 2.5 * b.room * seen * facing;
-  var light = V.tint.rgb * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * (coal + strip);
+  var light = tint * (lit + back * 3.0 * b.pool * seen) + (1.0 - 0.55 * back) * (coal + strip);
   if (s.timber > 0.0) {
     let z = WALL + SPAN_Z * s.depth;
     // Only the local excess over the wider flame field picks out a ridge.
@@ -468,7 +473,7 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let reflected = b.pool * lift / d2 + max(room.r, 0.0);
     let floor_view = mix(0.052, 1.0, 1.0 / d2);
     let indirect = (0.36 + 1.18 * facing) * reflected / (floor_view + 12.0 * reflected);
-    let scattered = mix(V.tint.rgb, vec3f(1.0), 0.15) * indirect;
+    let scattered = mix(tint, vec3f(1.0), 0.15) * indirect;
     // At flame exposure the last coals barely register on bark. Let their
     // reflection fill the shadows near the bed until the flames take over.
     let nearby = 1.0 - smoothstep(0.09, 0.16, max(abs(z), 0.5 * height));
@@ -478,17 +483,18 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let limit = max(0.12, 0.44 * inverseSqrt(1.0 + 256.0 * response * response));
     let dim = max(limit - b.room.r, 0.0) / (0.004 + b.room.r);
     let embers = 0.56 * strip;
-    let bounce = max(V.tint.rgb * fill + scattered, embers * (nearby * dim)) + embers + local;
+    let bounce = max(tint * fill + scattered, embers * (nearby * dim)) + embers + local;
     // Keep detail in the split when several bright tongues overlap.
     let reflection = direct * inverseSqrt(1.0 + 36.0 * direct * direct);
-    light = mix(light, bounce + vec3f(11.4, 4.6, 0.65) * reflection, s.timber);
+    let ridge = 5.76 * mix(tint, vec3f(1.0), 0.24);
+    light = mix(light, bounce + ridge * reflection, s.timber);
   }
   if (s.stone > 0.0) {
     let z = (FLOOR - y) / SLANT;
     let direct = b.pool * s.far * (0.18 + s.floor_light * 5.0);
     let bounce = (0.54 * b.room + 0.21 * b.floor) * s.floor_light + 0.058 * b.room * s.far;
     let shade = 1.0 - 0.8 * b.shadow * smoothstep(0.0, 0.085, z) * (1.0 - smoothstep(0.16, 0.30, z));
-    light = mix(light, (V.tint.rgb * (0.58 * indirect + direct) + bounce) * shade, s.stone);
+    light = mix(light, (tint * (0.58 * indirect + direct) + bounce) * shade, s.stone);
   }
   if (s.ash > 0.0) {
     // Pale in weak light, still warm under a strong flame.

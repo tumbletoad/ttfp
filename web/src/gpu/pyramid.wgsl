@@ -47,7 +47,7 @@ fn halve(@builtin(global_invocation_id) id: vec3u) {
   textureStore(dst, id.xy, 0.25 * s);
 }
 
-// Bloom alone can skip the half-size image. Sample the center of each 2x2
+// Bloom and reflected color can skip the half-size image. Sample the center of each 2x2
 // box in source pixels, so an odd last row or column stays outside the box.
 @compute @workgroup_size(8, 8)
 fn downsample(@builtin(global_invocation_id) id: vec3u) {
