@@ -16,8 +16,8 @@ import { chromium } from 'playwright-core';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
-import { deflateSync } from 'node:zlib';
 import { chrome } from './chrome.mjs';
+import { png } from './png.mjs';
 
 const argv = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -39,42 +39,6 @@ for (const k of ['burn', 'spread', 'draft', 'chimney', 'sparks', 'grid', 'scale'
 if (!bench && !loop) query.set('still', '1');
 
 const { executablePath, args } = chrome(opt('chrome'));
-
-const crcTable = new Uint32Array(256).map((_, n) => {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  return c >>> 0;
-});
-const crc = (buf) => {
-  let c = 0xffffffff;
-  for (const b of buf) c = crcTable[(c ^ b) & 0xff] ^ (c >>> 8);
-  return (c ^ 0xffffffff) >>> 0;
-};
-function png(rgba, width, height) {
-  const raw = Buffer.alloc((4 * width + 1) * height);
-  for (let y = 0; y < height; y++) {
-    raw[y * (4 * width + 1)] = 0;
-    Buffer.from(rgba.buffer, rgba.byteOffset + 4 * width * y, 4 * width).copy(raw, y * (4 * width + 1) + 1);
-  }
-  const chunk = (type, data) => {
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length);
-    const td = Buffer.concat([Buffer.from(type), data]);
-    const c = Buffer.alloc(4);
-    c.writeUInt32BE(crc(td));
-    return Buffer.concat([len, td, c]);
-  };
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr.set([8, 6, 0, 0, 0], 8);
-  return Buffer.concat([
-    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-    chunk('IHDR', ihdr),
-    chunk('IDAT', deflateSync(raw, { level: 6 })),
-    chunk('IEND', Buffer.alloc(0)),
-  ]);
-}
 
 const page = readFileSync(new URL('../dist/index.html', import.meta.url));
 const server = createServer((_, res) => {
@@ -139,7 +103,7 @@ try {
         return { width, height, b64: btoa(s) };
       });
       const file = join(out, `frame-${String(f).padStart(3, '0')}.png`);
-      writeFileSync(file, png(new Uint8Array(Buffer.from(shot.b64, 'base64')), shot.width, shot.height));
+      writeFileSync(file, png(Buffer.from(shot.b64, 'base64'), shot.width, shot.height));
       if (shot.width !== w || shot.height !== h) console.log(`frames are ${shot.width}x${shot.height}, the canvas's backing size`);
       console.log(file);
     }
