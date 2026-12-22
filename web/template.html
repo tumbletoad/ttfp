@@ -135,6 +135,7 @@ header {
 header > svg { width: 25px; height: 28px; color: var(--gold); stroke-width: 1.6; }
 h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.025em; }
 .close, #full { width: 44px; margin-right: -10px; color: var(--dim); }
+#panel:has(#full[hidden]) :is(#full-key, #full-key + dd) { display: none; }
 #full[aria-pressed=false] .leave, #full[aria-pressed=true] .enter { display: none; }
 [role=tablist] { display: flex; flex: none; gap: 10px; background: #191613; box-shadow: inset 0 -1px var(--line); }
 [role=tab] { position: relative; flex: 1; color: var(--dim); font-size: 13px; font-weight: 500; }
@@ -520,7 +521,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt>Settings</dt><dd><kbd>H</kbd></dd>
 <dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
 <dt>Performance meter</dt><dd><kbd>M</kbd></dd>
-<dt>Full screen</dt><dd><kbd>S</kbd></dd>
+<dt id="full-key">Full screen</dt><dd><kbd>S</kbd></dd>
 <dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
 </dl>
 </section>
