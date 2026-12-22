@@ -398,6 +398,7 @@ async function start(): Promise<void> {
   };
   const tray = document.querySelector<HTMLElement>('#tray')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
+  const repeat = document.querySelector<HTMLButtonElement>('#repeat')!;
   const turns = Array.from(document.querySelectorAll<HTMLButtonElement>('#turn button'));
   const kindle = document.querySelector<HTMLButtonElement>('#kindle')!;
   const said = document.querySelector('#tend-said')!;
@@ -423,6 +424,8 @@ async function start(): Promise<void> {
     pieces.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.piece === kind)));
     panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
     intent.hidden = !action;
+    repeat.hidden = action !== kind;
+    repeat.setAttribute('aria-pressed', String(hands.repeating));
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'copper' ? 'Sprinkle copper salt' :
       action === 'sweep' ? 'Sweep wood' : action === 'chop' ? 'Chop a log' : action === 'roast' ? ROAST :
@@ -433,6 +436,7 @@ async function start(): Promise<void> {
       (hands.lifting ? ' Brackets turn the wood. Minus moves it away and plus brings it closer.' : '') :
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
+      hands.repeating ? cue + ' as often as you like. Aim with arrows and press Enter. Escape stops placing.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   }, taste => {
     const label = intent.querySelector('span')!;
@@ -550,12 +554,12 @@ async function start(): Promise<void> {
     restsAt = Math.max(restsAt, performance.now() + ms);
     idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
   };
-  const choose = (action: Action, keyboard: boolean) => {
+  const choose = (action: Action, keyboard: boolean, again = false) => {
     if (hands.busy) return;
     panel.close();
     tray.hidePopover();
     if (thermo.on) thermo.toggle(false);
-    hands.select(action, keyboard);
+    hands.select(action, keyboard, again);
     canvas.focus();
     wake(TAP_REST);
   };
@@ -582,6 +586,9 @@ async function start(): Promise<void> {
   intent.addEventListener('click', () => {
     hands.cancel();
     canvas.focus();
+  });
+  repeat.addEventListener('click', e => {
+    if (hands.armed) choose(hands.armed, !e.detail, !hands.repeating);
   });
   for (const button of turns) button.addEventListener('click', e => {
     hands.nudge(button.value);
@@ -844,8 +851,9 @@ async function start(): Promise<void> {
     }
     const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
     const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
-    if (hands.lifting && (dx || dy) && (e.target === intent || turns.includes(e.target as HTMLButtonElement))) {
-      const row = [...turns, intent];
+    if ((hands.lifting || !repeat.hidden) && (dx || dy) &&
+        (e.target === intent || e.target === repeat || turns.includes(e.target as HTMLButtonElement))) {
+      const row = hands.lifting ? [...turns, intent] : [repeat, intent];
       if (dx) row[(row.indexOf(e.target as HTMLButtonElement) + dx + row.length) % row.length].focus();
       else if (!e.repeat && dy > 0) canvas.focus();
       e.preventDefault();
@@ -880,7 +888,8 @@ async function start(): Promise<void> {
     if ((key === 'escape' && (hands.busy || hands.armed)) || (hands.lifting && tool === armed)) hands.cancel();
     else if (key === 'r') relight();
     else if (/^[1-4]$/.test(key)) {
-      hands.shortcut(() => choose((['log', 'split', 'twig', 'cone'] as const)[+key - 1], true));
+      const piece = (['log', 'split', 'twig', 'cone'] as const)[+key - 1];
+      hands.shortcut(() => choose(piece, true, hands.armed === piece && !hands.repeating));
     } else if (tool) {
       hands.shortcut(() => {
         if (armed === tool) hands.cancel();
@@ -1008,7 +1017,7 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', stopStirring);
   window.addEventListener('pointerdown', (e) => {
     // Keep the cancel button under the pointer until the click lands.
-    if (!intent.contains(e.target as Node)) setRemote(false);
+    if (!intent.contains(e.target as Node) && !repeat.contains(e.target as Node)) setRemote(false);
     stopStirring();
     if (e.pointerType === 'mouse') wake(MOUSE_REST);
   });

@@ -64,7 +64,7 @@ body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) > :is(#gear, #rack),
   #add span { position: absolute; clip-path: inset(50%); }
   #rack { right: calc(var(--right) + 96px); }
 }
-#tray, #intent, #turn, #kindle, #tend-said:not(.said) {
+#tray, #action, #turn, #kindle, #tend-said:not(.said) {
   position: fixed; inset: var(--tray-top) var(--right) auto auto; margin: 0;
   border: 1px solid #a36940; border-radius: 12px; box-shadow: 0 8px 24px #0009;
   background: linear-gradient(160deg, #2d2119, #191613 65%); color: var(--cream);
@@ -72,11 +72,18 @@ body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) > :is(#gear, #rack),
   font-size: 13px; z-index: 2;
 }
 #intent, #kindle { padding-inline: 14px; color: var(--gold); }
+#action { display: flex; max-width: calc((100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); }
+#action:has(#intent[hidden]) { display: none; }
+#repeat { padding-inline: 10px; border-right: 1px solid var(--line); border-radius: 11px 0 0 11px; }
+#repeat svg { width: 16px; }
+#repeat[aria-pressed=false] path { display: none; }
+#repeat[aria-pressed=true] { color: #ffdfb6; background: #61371e; }
+#action button:focus-visible { outline-offset: -3px; }
 #kindle { background: #61371e; color: #fff3db; }
 #kindle:hover { background: #78411f; }
 body:is(.aiming, .carrying, :has(dialog[open], #tray:popover-open, #thermo:not([hidden]), #tend-said:not(.said))) #kindle { visibility: hidden; }
 #tend-said:not(.said) { padding: 12px; pointer-events: none; }
-#meter:not([hidden]) ~ :is(#intent, #kindle, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
+#meter:not([hidden]) ~ :is(#action, #kindle, #tend-said:not(.said)) { top: max(var(--tray-top), var(--meter-bottom)); }
 #intent svg { width: 15px; }
 #turn {
   display: grid; grid-template-columns: repeat(2, 44px) repeat(2, 59px);
@@ -137,7 +144,7 @@ body:not(.lifting) #turn { display: none; }
 #panel[open] { opacity: 1; }
 @starting-style { #panel[open] { opacity: 0; } }
 #panel::backdrop, #paused::backdrop { background: transparent; }
-body:has(#paused[open]) :is(#meter, #thermo, #intent, #tend-said) { visibility: hidden; }
+body:has(#paused[open]) :is(#meter, #thermo, #action, #tend-said) { visibility: hidden; }
 body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
 #paused {
   inset: var(--top) var(--right) auto var(--left); margin: auto; padding: 5px; box-sizing: border-box;
@@ -291,11 +298,11 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .row input::before { display: none; }
 }
 body.afloat > :not(#home), body:not(.afloat) > #home, #aim[hidden] + #cut,
-body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #tray, #aim, #cut) { display: none; }
+body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #action, #meter, #thermo, #tray, #aim, #cut) { display: none; }
 #home { position: fixed; inset: 0; margin: auto; width: max-content; height: 44px; padding-inline: 16px; color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); }
 #home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
-.carrying :is(#thermo-read, #intent) { visibility: hidden; }
+.carrying :is(#thermo-read, #action) { visibility: hidden; }
 #thermo i, #aim {
   position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
@@ -342,7 +349,8 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
   .remote #intent:focus-visible::before {
     content: "OK to exit\A↓ to aim";
   }
-  .remote #turn:focus-within + #intent::before { content: "OK to adjust\A↓ to aim"; }
+  .remote #turn:focus-within + #action #intent::before { content: "OK to adjust\A↓ to aim"; }
+  .remote #repeat:focus-visible + #intent::before { content: "OK to switch\A↓ to aim"; }
   .remote #thermo-read div::before { content: "At top, ↑ for buttons"; flex-basis: 100%; }
   .remote #thermo-read div:focus-within::before { content: "← → to choose, ↓ to aim"; }
 }
@@ -425,7 +433,10 @@ Roast <kbd aria-hidden="true">Y</kbd></button>
 <button type="button" value="+" aria-keyshortcuts="= Plus" title="Bring the wood closer (+)">Nearer</button>
 <i id="depth" role="meter" aria-label="Target depth from back to front" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"></i>
 </div>
+<div id="action">
+<button id="repeat" type="button" aria-pressed="false" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="1" y="1" width="18" height="18" rx="4"/><path d="m5 10 3 3 7-7"/></svg>Keep placing</button>
 <button id="intent" type="button" hidden><span></span><span class="said"> — cancel</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
+</div>
 <button id="kindle" type="button" aria-keyshortcuts="L" hidden>
 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c-4 0-7-3-7-7 0-2 1-4 3-6 0 2 1 3 2 3 2-2 3-5 2-9 4 3 7 8 7 12 0 4-3 7-7 7Z"/></svg>
 Light the fire<kbd aria-hidden="true">L</kbd></button>
@@ -650,6 +661,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <h3>Tend the fire</h3>
 <dl>
 <dt>Log, split, twig, cone</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>4</kbd> or Tend the fire</dd>
+<dt>Keep placing</dt><dd>Press the same number again. Esc to stop.</dd>
 <dt>Aim wood or tools</dt><dd>Arrows, hold Shift for larger steps</dd>
 <dt>Place or use</dt><dd><kbd>Enter</kbd> or <kbd>Space</kbd>. Hold to spray or sweep</dd>
 <dt>Place a piece</dt><dd>Choose, then press and hold on the hearth</dd>

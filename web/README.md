@@ -30,7 +30,9 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Settings**. Tab reaches all three. Sweep the mouse through a flame to bend it briefly. With a finger or pen, start in open air and swipe through the flames. The starting point matters. Drag from a log to move it or from bare coals to blow on them.
 
-Open **Tend the fire** and choose **Log**, **Split**, **Twig** or **Cone**, or press **1**, **2**, **3** or **4**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it. Tap the × or press Escape to leave placement mode. Once you place or cancel, you can move the pile as usual.
+Open **Tend the fire** and choose **Log**, **Split**, **Twig** or **Cone**, or press **1**, **2**, **3** or **4**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it.
+
+To lay several pieces of the same kind, choose **Keep placing** or press the same number twice. Tap each spot or aim with the arrows and press Enter for each piece. Tap the × or press Escape to go back to moving the pile. You can undo the drops one at a time.
 
 **Add** remembers your choice, starting with a log. Press **A**, tap **Add** or focus it and press Enter to lay that kind of wood on the pile. Drag from **Add** to place another piece yourself.
 
