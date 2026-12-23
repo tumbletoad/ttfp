@@ -70,6 +70,8 @@ export class Meter {
   show(on: boolean): void {
     this.on = on;
     this.canvas.hidden = !on;
+    // No reading from before stays in sight.
+    this.canvas.width = 0;
   }
 
   get shown(): boolean {
