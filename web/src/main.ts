@@ -16,7 +16,7 @@ import { UI_SIZES, type UiSize, fit } from './size';
 import { cpu } from './profile';
 import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder, summary } from './record';
-import { PACKED_HDR, Renderer } from './render';
+import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
 import { canWidenPile, type Opening } from './scene';
 import { Thermometer } from './thermo';
@@ -69,6 +69,7 @@ interface Stored extends Partial<Params> {
   unplugged?: number;
   fps?: Fps;
   quality?: Quality;
+  brightness?: Brightness;
   meter?: boolean;
   awake?: boolean;
   ui?: UiSize;
@@ -78,7 +79,7 @@ interface Stored extends Partial<Params> {
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', ...KNOBS, 'losses', 'lossId'] as const;
+const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'brightness', 'meter', 'awake', 'ui', 'tending', ...KNOBS, 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -92,6 +93,7 @@ function load(): Stored {
     const all = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Record<string, unknown>;
     const stored = Object.fromEntries(STORED.filter((k) => k in all).map((k) => [k, all[k]])) as Stored;
     if (!QUALITIES.some(q => q === stored.quality)) delete stored.quality;
+    if (!BRIGHTNESS.some(b => b === stored.brightness)) delete stored.brightness;
     if (!FPS.some(f => f === stored.fps)) delete stored.fps;
     if (typeof stored.meter !== 'boolean') delete stored.meter;
     if (!Number.isInteger(stored.level)) delete stored.level;
@@ -214,12 +216,13 @@ async function start(): Promise<void> {
   // The best level this visit may reach: the first, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
-  // The address's frame rate and quality hold for the visit, and are not stored.
+  // Display choices in the address hold for this visit only.
   let refresh = new Refresh();
   let override = chosen('fps', FPS) ?? stored.fps;
   let fps: Fps = override ?? 'uncapped';
   let cap = rateCap(fps);
   let quality: Quality = chosen('quality', QUALITIES) ?? stored.quality ?? 'auto';
+  let brightness = chosen('brightness', BRIGHTNESS) ?? stored.brightness ?? 'normal';
   if (quality !== 'auto') level = Math.max(QUALITY_LEVEL[quality], floor);
   const pinnedRows = query.has('grid') ? Number(query.get('grid')) : undefined;
   const pinnedScale = query.has('scale') ? Number(query.get('scale')) : undefined;
@@ -353,7 +356,7 @@ async function start(): Promise<void> {
   const solve = Kernels.create(device);
   cpu?.close();
   cpu?.open('pipelines/render');
-  const render = Renderer.create(device, format, wood);
+  const render = Renderer.create(device, format, wood, brightness);
   cpu?.close();
   cpu?.open('pipelines/wait');
   const [renderer, kernels] = await Promise.all([render, solve]);
@@ -455,6 +458,7 @@ async function start(): Promise<void> {
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
   const fpsChoice = choices.namedItem('fps') as RadioNodeList;
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
+  const brightnessChoice = choices.namedItem('brightness') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
@@ -595,6 +599,7 @@ async function start(): Promise<void> {
       hideControls();
       showKnobs();
       qualityChoice.value = quality;
+      brightnessChoice.value = brightness;
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
@@ -705,6 +710,11 @@ async function start(): Promise<void> {
       timeWhenWanted();
       const [nw, nh] = size();
       apply(nw, nh, rowsNow());
+    } else if (t.name === 'brightness') {
+      brightness = t.value as Brightness;
+      renderer.setBrightness(brightness);
+      save({ brightness });
+      rec?.change({ kind: 'state', ...state() });
     } else if (t.name === 'ui') {
       uiSize = Number(t.value) as UiSize;
       sizeUi();
@@ -1226,7 +1236,7 @@ async function start(): Promise<void> {
   const state = (): RecordState => {
     const dpr = view.devicePixelRatio || 1;
     return {
-      fps, quality, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(view.innerWidth * dpr), Math.round(view.innerHeight * dpr)], dpr,
+      fps, quality, brightness, level, scale: scaleNow(), canvas: [w, h], viewport: [Math.round(view.innerWidth * dpr), Math.round(view.innerHeight * dpr)], dpr,
       ...fire.volume.size, visibility: view.document.visibilityState, meter: meter.shown, timed: timing?.enabled ?? false,
     };
   };

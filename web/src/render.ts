@@ -22,7 +22,9 @@ const GLOW_NEAR = 0.01;
 const GLOW_WIDE = 0.045;
 /** Of the eye's glow around bright light: the shares of the near and the wide glow. */
 const GLOW_SHARE: [number, number] = [0.1, 0.03];
-const EXPOSURE = 3.5;
+export const BRIGHTNESS = ['dim', 'normal', 'bright'] as const;
+export type Brightness = (typeof BRIGHTNESS)[number];
+const EXPOSURE: Record<Brightness, number> = { dim: 1.05, normal: 3.5, bright: 7 };
 const INSET = 0.08;
 /** The width the surface's heat takes the air and gas around it over, meters. */
 const SURFACE_REACH = 0.01;
@@ -199,27 +201,31 @@ export class Renderer {
   private perGrid: (GPUTexture | GPUBuffer)[] = [];
   private perSize: (GPUTexture | GPUBuffer)[] = [];
 
-  static async create(device: GPUDevice, format: GPUTextureFormat, wood: Promise<Timber>): Promise<Renderer> {
+  static async create(device: GPUDevice, format: GPUTextureFormat, wood: Promise<Timber>, brightness: Brightness): Promise<Renderer> {
     const [timber, pipes, renderer] = await Promise.all([
       wood,
       renderPipelines(device, format),
-      Promise.resolve().then(() => new Renderer(device)),
+      Promise.resolve().then(() => new Renderer(device, brightness)),
     ]);
     renderer.timber = timber;
     renderer.pipes = pipes;
     return renderer;
   }
 
-  private constructor(private readonly device: GPUDevice) {
+  private constructor(private readonly device: GPUDevice, brightness: Brightness) {
     this.viewBuf = device.createBuffer({ size: 4 * VIEW_FLOATS, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.toneBuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(this.toneBuf, 0, new Float32Array([GLOW_SHARE[0], GLOW_SHARE[1], EXPOSURE, INSET]));
+    this.setBrightness(brightness);
     const table = sootTable();
     this.soot = device.createBuffer({ size: table.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.soot, 0, table);
     this.view.set([...flameFront(), SLANT * SPAN_Z / (DEPTH_CELLS * VIEW_HEIGHT)], 20);
     this.view.set([...tint(table), 1 / DEPTH_CELLS], 24);
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  }
+
+  setBrightness(value: Brightness): void {
+    this.device.queue.writeBuffer(this.toneBuf, 0, new Float32Array([...GLOW_SHARE, EXPOSURE[value], INSET]));
   }
 
   private blur(

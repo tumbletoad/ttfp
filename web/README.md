@@ -97,6 +97,7 @@ Choose **Map** or press I to see the heat across the fire. Cold wood is blue. As
 
 Open **Settings** with H, the sliders button or a double-click in open air. **Fire** holds the flames, a Calm, Gentle or Brisk airflow, the wood and the thermometer. **Display** holds quality, frame rate, interface size, the meter and the choices below. Interface size leaves the fire as it is.
 
+- **Brightness.** Choose **Dim** for a dark room or **Bright** to see into the shadows. **Normal** restores the original light. The choice carries over to photos and later visits. The controls and heat map stay the same.
 - **Keep the screen on.** While the fire burns in sight, the page asks the browser to keep the display on. Five minutes after the last flame it lets the display sleep. The browser may decline, for example to save the battery, and the page asks again at your next click or key. Safari waits for your first tap or key.
 - **Full screen** (S) fills the screen. Press S again or Escape to return. An iPhone does not offer this to web pages.
 - **Small window** (O) floats the fire above your other windows while you use another tab or program. It only shows the fire. To tend it, close the window, press O again or choose **Bring the fire back** in the tab. Chrome and Edge offer this on a computer.
@@ -159,6 +160,7 @@ URL parameters, all optional:
 | `scale=S` | render scale of the canvas, 0.25 to 1 |
 | `fps=30`, `fps=60`, `fps=uncapped` | choose 30 fps, 60 fps or Match display for this visit only |
 | `quality=Q` | `auto`, `high`, `medium` or `low` for this visit; not stored |
+| `brightness=B` | `dim`, `normal` or `bright` for this visit only |
 | `meter=on`, `meter=off` | the meter for this visit; not stored. With the meter on, a fixed quality times its passes too |
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |
 | `timing` | GPU timestamp queries, where the browser has them |
