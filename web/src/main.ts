@@ -36,7 +36,7 @@ const LEVELS: { scale: number; rows: number }[] = [
 const STORE = 'ttfp-web';
 const KEPT = 'ttfp-web-fire';
 const PAGE_VERSION = document.documentElement.dataset.version!;
-/** How long the cue stays after the mouse moves, and the tiles after they were last used, ms. */
+/** How long the cue stays after the mouse moves, and the tiles after a tap, ms. */
 const MOUSE_REST = 1200;
 const TOOLS_REST = 5000;
 
@@ -472,6 +472,7 @@ async function start(): Promise<void> {
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
 
+  const tiles = [...tools, probe, gear];
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   let roomy = false;
   let zone = 0;
@@ -493,17 +494,28 @@ async function start(): Promise<void> {
     meter.place(scale);
     style.setProperty('--meter-bottom', `calc(env(safe-area-inset-top) + ${digits.style.height})`);
     // The tiles drop in over the top fifth, or a little past themselves in a short window.
-    zone = Math.max(innerHeight / 5, bar.offsetTop + bar.offsetHeight + 12);
+    const foot = bar.offsetTop + bar.offsetHeight;
+    zone = Math.max(innerHeight / 5, foot + 12);
+    // Names hang below the last row, so they cover no tile, and stay inside the window.
+    for (const t of tiles) {
+      const from = t === gear ? { offsetLeft: 0, offsetTop: 0 } : bar;
+      const middle = from.offsetLeft + t.offsetLeft + t.offsetWidth / 2;
+      const reach = t.querySelector<HTMLElement>('.tip')!.offsetWidth / 2 + 8;
+      const inside = Math.max(parseFloat(safe.left) + reach, Math.min(innerWidth - parseFloat(safe.marginRight) - reach, middle));
+      t.style.setProperty('--aside', inside - middle + 'px');
+      t.style.setProperty('--below', foot - from.offsetTop - t.offsetTop - t.offsetHeight + 'px');
+    }
   };
   sizeUi();
   window.addEventListener('resize', sizeUi);
 
-  const tiles = [...tools, probe, gear];
   let idleTimer = 0;
-  /** Whether the pointer or a tap called the tiles. Focus and open settings hold them too. */
+  /** Whether a mouse is at the top of the window. It holds the tiles for as long as it stays. */
+  let over = false;
+  /** Whether a tap called the tiles. A finger does not leave, so this lapses. */
   let called = false;
   const showTools = (): void => {
-    document.body.classList.toggle('tools', !paused.open && (panel.open ? roomy : called || tiles.some(t => t.matches(':focus-visible'))));
+    document.body.classList.toggle('tools', !paused.open && (panel.open ? roomy : over || called || tiles.some(t => t.matches(':focus-visible'))));
   };
   const hideControls = (): void => {
     clearTimeout(idleTimer);
@@ -525,9 +537,38 @@ async function start(): Promise<void> {
     document.body.classList.add('controls');
     showTools();
     clearTimeout(idleTimer);
-    idleTimer = window.setTimeout(hideControls, rest);
+    if (!over) idleTimer = window.setTimeout(hideControls, rest);
   };
-  for (const event of ['focusin', 'focusout']) window.addEventListener(event, () => queueMicrotask(showTools));
+  /** The mouse is gone, or may be. Its next move tells. */
+  const leave = (): void => {
+    over = false;
+    hideControls();
+  };
+  // Behind the settings or a photo the mouse can stay at the top or go there.
+  const uncover = (): void => { if (over) wake(); else showTools(); };
+  paused.addEventListener('close', uncover);
+  // One tile shows its name: the one the mouse or the focus reached last.
+  let hovered: HTMLElement | undefined;
+  const name = (moved: boolean): void => {
+    const focused = tiles.find(t => t.matches(':focus-visible'));
+    const named = moved ? hovered ?? focused : focused ?? hovered;
+    for (const t of tiles) t.classList.toggle('named', t === named);
+  };
+  for (const t of tiles) {
+    t.addEventListener('pointerenter', e => {
+      if (e.pointerType === 'touch') return;
+      hovered = t;
+      name(true);
+    });
+    t.addEventListener('pointerleave', () => {
+      if (hovered === t) hovered = undefined;
+      name(true);
+    });
+  }
+  for (const event of ['focusin', 'focusout']) window.addEventListener(event, () => queueMicrotask(() => {
+    showTools();
+    name(false);
+  }));
   // Tab stops at the tiles once. The arrows move between them from there.
   bar.addEventListener('focusin', e => { for (const t of [...tools, probe]) t.tabIndex = t === e.target ? 0 : -1; });
   for (const t of [...tools, probe]) t.tabIndex = t === pieces[0] ? 0 : -1;
@@ -544,7 +585,13 @@ async function start(): Promise<void> {
     if (!panel.open) canvas.focus();
   };
   let touched = false;
-  for (const tile of tiles) tile.addEventListener('pointerdown', e => { touched = e.pointerType === 'touch'; });
+  /** Whether the last press began with a tool in hand. The press itself can put it away. */
+  let working = false;
+  window.addEventListener('pointerdown', e => {
+    if (!e.isPrimary) return;
+    touched = e.pointerType === 'touch';
+    working = !!hands.armed;
+  }, true);
   const use = (tile: HTMLButtonElement, e: MouseEvent): void => {
     // The click that ends a drag from a tile chose nothing.
     if (hands.busy || (e.detail && tile.dataset.piece && hands.pulled)) return;
@@ -723,7 +770,7 @@ async function start(): Promise<void> {
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
   panel.addEventListener('close', () => {
     gear.setAttribute('aria-expanded', 'false');
-    showTools();
+    uncover();
   });
   panel.addEventListener('keydown', e => {
     // Space can be silent on an already checked radio. It should pin that range too.
@@ -741,7 +788,7 @@ async function start(): Promise<void> {
         return e.clientX >= left && e.clientX <= right && e.clientY >= top && e.clientY <= bottom;
       });
       if (tile && tile !== gear) use(tile, e);
-      if (e.clientY < zone) wake(true);
+      else if (e.clientY < zone) wake(true);
     }
     const t = e.target;
     if (!(t instanceof HTMLInputElement)) return;
@@ -922,15 +969,19 @@ async function start(): Promise<void> {
         const i = tiles.indexOf(target as HTMLButtonElement);
         if (i < 0) return;
         const at = target.getBoundingClientRect();
+        const seen = tiles.map(t => ({ t, r: t.getBoundingClientRect() }));
         // Down from the last row, like Escape, returns to the fire.
-        const row = dy && tiles.map(t => ({ t, r: t.getBoundingClientRect() })).filter(({ r }) => (r.top - at.top) * dy > at.height / 2)
+        const row = dy && seen.filter(({ r }) => (r.top - at.top) * dy > at.height / 2)
           .sort((a, b) => Math.abs(a.r.top - at.top) - Math.abs(b.r.top - at.top) || Math.abs(a.r.left - at.left) - Math.abs(b.r.left - at.left))[0];
         if (key === 'escape' || (dy > 0 && !row)) {
           canvas.focus();
           hideControls();
         } else if (row) row.t.focus();
-        else if (dx) tiles[(i + dx + tiles.length) % tiles.length].focus();
-        else if (!dy) return;
+        else if (dx) {
+          // A narrow window lays the rows out in another order.
+          seen.sort((a, b) => Math.abs(a.r.top - b.r.top) > at.height / 2 ? a.r.top - b.r.top : a.r.left - b.r.left);
+          seen[(seen.findIndex(s => s.t === target) + dx + seen.length) % seen.length].t.focus();
+        } else if (!dy) return;
       }
       e.preventDefault();
     }
@@ -946,7 +997,7 @@ async function start(): Promise<void> {
     if (e.pointerType !== 'mouse') {
       // Let the tap land before revealing any tile underneath it. Another tap dismisses them.
       // A finger at work must not keep calling them, so with a tool out only the top does.
-      const free = !hands.armed && !hands.lifting && !thermo.on;
+      const free = !working && !hands.armed && !hands.lifting && !thermo.on;
       if (document.body.classList.contains('tools')) hideControls();
       else if (free || e.clientY < zone) wake(true);
     }
@@ -982,20 +1033,24 @@ async function start(): Promise<void> {
     if (!intent.contains(e.target as Node)) setRemote(false);
     useMouse(e.pointerType !== 'touch');
     stopStirring();
-    if (e.pointerType === 'mouse' && e.target === canvas) wake(called);
+    if (e.pointerType === 'touch') over = false;
+    if (e.pointerType === 'mouse' && e.target === canvas) wake();
   });
   window.addEventListener('pointermove', (e) => {
     // A stroke or a drag into the top must not drop the tiles in its way.
     useMouse(e.pointerType !== 'touch');
-    if (e.pointerType !== 'touch') wake(e.clientY < zone && (called || !(hands.busy || e.buttons)));
+    if (e.pointerType !== 'touch') {
+      over = e.clientY < zone && (over || !(hands.busy || e.buttons));
+      wake();
+    }
     if (thermo.on || hands.busy || hands.armed || e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
         canvas.hasPointerCapture(e.pointerId) || panel.open || document.hidden) return stopStirring();
     const { x, y } = hands.picture(e);
     fire.stir(x, y);
   });
-  document.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideControls(); });
-  document.addEventListener('visibilitychange', hideControls);
-  window.addEventListener('blur', hideControls);
+  document.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') leave(); });
+  document.addEventListener('visibilitychange', leave);
+  window.addEventListener('blur', leave);
 
   // ---- Pacing ----
   // A hidden tab can outlive the recovery window without drawing a single frame.
@@ -1270,6 +1325,7 @@ async function start(): Promise<void> {
     fire.stopStirring();
     canvas.focus();
     paused.showModal();
+    showTools();
     view.cancelAnimationFrame(nextFrame);
     keepAwake();
     rec?.change({ kind: 'pause' });

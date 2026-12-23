@@ -193,6 +193,8 @@ interface Hand {
   fresh: boolean;
   /** The tile a new piece was pulled from. */
   tile?: HTMLElement;
+  /** Whether it is over a tile that takes it, or came from one and has not shown half of itself since. */
+  reaching?: boolean;
   caught: boolean;
   dragged: boolean;
   trail: Sample[];
@@ -606,7 +608,9 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       latest = e;
       sampleHand(true);
     } else fire().tend(caught ? before.hold(hit.log, hit.u) : before.copy(), true);
-    if (hand) capture(tile ?? canvas, e.pointerId);
+    if (!hand) return;
+    tile?.classList.add('from');
+    capture(tile ?? canvas, e.pointerId);
   };
 
   const end = () => {
@@ -619,7 +623,8 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     // Escape gives the pointer's tile keyboard focus styling until it loses focus.
     tile?.blur();
     document.body.classList.remove('carrying');
-    bin.classList.remove('target');
+    for (const el of [bin, tile]) el?.classList.remove('target');
+    tile?.classList.remove('from');
   };
   function stopStroke() {
     const id = stroke?.pointerId;
@@ -717,10 +722,12 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     if (up && dragged && (!fresh || hand.tile) && !hand.trim && !moved(down, e)) return cancel();
     if (dragged) document.body.classList.add('carrying');
     const target = e ? document.elementFromPoint(e.clientX, e.clientY) : null;
+    // A new piece can also go back to its own tile.
+    const takers = hand.tile ? [bin, hand.tile] : [bin];
     if (dragged) {
       if (!between && !up) hand.trail[lastMove(hand.trail)].held = true;
       if (e) {
-        bin.classList.toggle('target', bin.contains(target));
+        for (const t of takers) t.classList.toggle('target', t.contains(target));
         // Keep a burst just ahead of the physical angle so even a whole lap
         // in one event takes the intended path. A support stops queued travel.
         const point = picture(e);
@@ -750,7 +757,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       const room = tilt ? clearance(hand.last) : 0;
       if (tilt) tilt.room = Math.max(tilt.room, room);
       const turning = tilt && !up && room >= 0 && tilt.room - room < 0.5 * Math.min(log.ra, log.rb);
-      if (!turning && !bin.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
+      // Reaching a tile can lift the wood out at the top. On the way back only a pointer outside the picture takes it away.
+      hand.reaching = takers.some(t => t.classList.contains('target')) ||
+        !!hand.reaching && visible < 0.5 && clearance(hand.last) >= 0;
+      if (!turning && !hand.reaching && leaves(hand.visible, visible, hand.shown)) {
         if (fresh && !hand.tile) return cancel();
         fire().depart(scene.place(log)!, log.grain);
         return end();
@@ -815,9 +825,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     fire().tap(x, y, 'ash');
   });
   for (const tile of stock) tile.addEventListener('pointerdown', down => {
-    pulled = false;
     if (down.isPrimary && down.button === 0) pull = { down, tile };
   });
+  // Only the click of the same press belongs to the drag.
+  window.addEventListener('pointerdown', e => { if (e.isPrimary) pulled = false; }, true);
   function scroll(e: WheelEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey || !(e.deltaX || e.deltaY)) return;
     if (!hand || hand.last.type === 'pointerup' || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged)) return;
@@ -1049,6 +1060,6 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     get busy() { return busy(); },
     get lifting() { return !!lifted; },
     get armed() { return armed; }, get kind() { return kind; }, get touchedWood() { return touchedWood; },
-    /** Whether the last press on a wood tile took a piece along, so the click after it is not a choice. */
+    /** Whether the last press took a piece along from its tile, so the click after it is not a choice. */
     get pulled() { return pulled; } };
 }

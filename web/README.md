@@ -31,7 +31,7 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 ## Tend the fire
 
-Move the pointer to the top of the window or tap the hearth, and ten tiles drop in. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more.
+Move the pointer to the top of the window or tap the hearth, and ten tiles drop in. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. On a phone the wood, water, fuel and blowtorch take the lower row, closest to your thumb.
 
 Press a tile or its number to choose it. Press it again to put it away. The page lists its controls under **Settings → Shortcuts**.
 
@@ -59,7 +59,7 @@ The keys, except I and U, also act while Settings is open.
 
 Fresh wood has to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Place it where the coals or a burning neighbour can heat it.
 
-- **Add.** Drag a piece from the **Log**, **Split** or **Twig** tile. Or choose the tile, press anywhere on the hearth, move the piece and release. Press Escape to cancel. Press A to have the last kind you chose laid on the pile for you, a log at first. On a touch screen, choose a tile and tap **Add for me**, or tap × to cancel.
+- **Add.** Drag a piece from the **Log**, **Split** or **Twig** tile. Or choose the tile, press anywhere on the hearth, move the piece and release. Press Escape to cancel, or drop a dragged piece back on its tile. Press A to have the last kind you chose laid on the pile for you, a log at first. On a touch screen, choose a tile and tap **Add for me**, or tap × to cancel.
 - **Move.** Drag a log, near one end to turn it. Tap it for a nudge. Let go while it moves to throw it. A heavy piece follows your hand more slowly, other logs can block it, and wood that loses its support can tumble.
 - **Turn.** While you hold a log, scroll to turn it end over end around the spot you picked. Past the first half turn its ends swing in depth as well. Scroll back to retrace the turn.
 - **Closer or farther.** Use the side wheel, or hold Shift and scroll for fine steps. Right or down brings the log closer. From then on a sideways drag no longer turns it.

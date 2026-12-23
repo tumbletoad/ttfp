@@ -13,9 +13,10 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 await withChrome({}, async (browser, origin) => {
   // Manual tending on bare coals, so only the checks add wood.
-  async function open(width, height, { touch = false, store = {}, reduced = false } = {}) {
+  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false } = {}) {
     const context = await browser.newContext({
       viewport: { width, height }, hasTouch: touch, isMobile: touch, reducedMotion: reduced ? 'reduce' : 'no-preference',
+      ...(forced && { forcedColors: 'active', colorScheme: 'light' }),
     });
     context.setDefaultTimeout(4000);
     await context.addInitScript(s => { localStorage['ttfp-web'] ??= s; }, JSON.stringify({ quality: 'low', tending: { autoFeed: false }, ...store }));
@@ -46,6 +47,30 @@ await withChrome({}, async (browser, origin) => {
       close: () => context.close(),
     };
   }
+  /** Presses and moves a mouse or a finger, slowly enough for the wood to follow. */
+  const hand = async (page, by) => {
+    const cdp = by === 'finger' && await page.context().newCDPSession(page);
+    const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.length ? [{ x: at[0], y: at[1] }] : [] });
+    let last;
+    return {
+      async down(...at) {
+        last = at;
+        if (cdp) return touch('touchStart', ...at);
+        await page.mouse.move(...at);
+        await page.mouse.down();
+      },
+      async move(...to) {
+        for (let i = 1; i <= 12; i++) {
+          const at = last.map((v, k) => v + (to[k] - v) * i / 12);
+          await (cdp ? touch('touchMove', ...at) : page.mouse.move(...at));
+          await settle(page, 16);
+        }
+        last = to;
+        await settle(page, 60);
+      },
+      up: () => cdp ? touch('touchEnd') : page.mouse.up(),
+    };
+  };
   const settle = (page, ms = 350) => page.waitForTimeout(ms);
   /** The meter draws its figures in the first 300 of its 380 pixels. Every visible control lies in the window, is 44 px or more and covers no other. */
   const clear = async ({ page }, what) => {
@@ -80,7 +105,7 @@ await withChrome({}, async (browser, origin) => {
         await settle(page);
         await page.click(tile);
         assert.equal(await f.pressed(), id);
-await page.waitForFunction(() => { const e = document.querySelector('#held'); return e.hidden || getComputedStyle(e).opacity === '0'; })
+        await page.waitForFunction(() => { const e = document.querySelector('#held'); return e.hidden || getComputedStyle(e).opacity === '0'; })
           .catch(() => assert.fail('the cue repeats a tile in sight'));
         await mouse.move(640, 300);
         await f.hidden(`leaving after choosing ${id}`);
@@ -155,6 +180,258 @@ await page.waitForFunction(() => { const e = document.querySelector('#held'); re
       await mouse.move(640, 60, { steps: 5 });
       assert.ok(!await f.has('tools'), 'a stroke keeps the tiles away');
       await mouse.up();
+      return f;
+    },
+    // Wood gripped by its lower edge leaves the picture at the top before the hand does.
+    async carry() {
+      const pass = async (w, h, by) => {
+        const f = await open(w, h, { touch: by === 'finger', reduced: true }), { page } = f, what = `${w}x${h} by ${by}`;
+        await f.embers();
+        for (const key of ['4', 'a', 'Escape']) await page.keyboard.press(key);
+        await settle(page, 1500);
+        const press = await hand(page, by);
+        const { x, y, r } = await page.evaluate(() => {
+          dispatchEvent(new Event('pagehide'));
+          const [{ a, b, ra, rb }] = JSON.parse(sessionStorage['ttfp-web-fire']).fire.scene.logs, unit = innerHeight / 0.9;
+          const [x, y, z] = a.map((v, i) => (v + b[i]) / 2);
+          return { x: innerWidth / 2 + x * unit, y: innerHeight - (y - 0.48 * z) * unit, r: (ra + rb) / 2 * unit };
+        });
+        const { left, top, width, height } = await page.evaluate(() => {
+          const bar = document.querySelector('#bar'), t = document.querySelector('#sweep');
+          return { left: bar.offsetLeft + t.offsetLeft, top: bar.offsetTop + t.offsetTop, width: t.offsetWidth, height: t.offsetHeight };
+        });
+        const bin = [left + width / 2, top + height / 2], grip = [x, y + 0.7 * r];
+        await press.down(...grip);
+        await press.move(x, h / 2);
+        await press.move(bin[0], h / 2);
+        await press.move(...bin);
+        assert.ok(await page.evaluate(() => document.querySelector('#sweep').classList.contains('target')), `${what}: Remove is in reach`);
+        await press.move(bin[0], top + 2);
+        await press.move(bin[0], top + height + 6);
+        await press.move(w / 2, h * 0.6);
+        assert.ok(await f.has('carrying'), `${what}: the log stays in hand`);
+        await press.up();
+        await settle(page, 1200);
+        assert.equal(await f.wood(), 1, `${what}: passing Remove keeps the log`);
+        assert.deepEqual(f.errors, []);
+        return f;
+      };
+      const runs = [[600, 800, 'mouse'], [768, 1024, 'mouse'], [768, 1024, 'finger'], [820, 1180, 'finger'], [960, 1040, 'mouse'], [1080, 1920, 'mouse'], [1080, 1920, 'finger']];
+      for (const run of runs.slice(1)) await (await pass(...run)).close();
+      return pass(...runs[0]);
+    },
+    // A new piece goes back to its own tile, and a press beside the settings chooses like any other.
+    async tiles() {
+      const f = await open(1440, 900), { page } = f, { mouse } = page;
+      await f.embers();
+      for (const kind of ['log', 'split', 'twig']) {
+        await mouse.move(720, 100);
+        await settle(page);
+        const tile = page.locator(`[data-piece=${kind}]`), { x, y, width, height } = await tile.boundingBox();
+        const at = [x + width / 2, y + height / 2];
+        await mouse.move(...at);
+        await mouse.down();
+        await mouse.move(720, 500, { steps: 10 });
+        await settle(page, 200);
+        assert.equal(await clear(f, `carrying a new ${kind}`), 2, 'its own tile and Remove show');
+        await mouse.move(at[0] + 15, at[1], { steps: 10 });
+        await settle(page, 100);
+        assert.ok(await tile.evaluate(t => t.classList.contains('target')));
+        await mouse.up();
+        await settle(page, 60);
+        assert.equal(await f.wood(), 0, `a ${kind} goes back to its tile`);
+        assert.equal(await f.pressed(), '', 'and the click after it chooses nothing');
+      }
+      const middle = async (sel) => { const b = await page.locator(sel).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      await mouse.move(720, 110);
+      await settle(page);
+      await mouse.move(...await middle('[data-piece=log]'));
+      await mouse.down();
+      await mouse.move(720, 560, { steps: 10 });
+      await settle(page, 120);
+      await mouse.up();
+      await page.keyboard.press('h');
+      await settle(page);
+      await mouse.click(...await middle('[data-piece=split]'));
+      assert.equal(await f.pressed(), 'split', 'the first press beside the settings counts');
+      await f.shown('a mouse that stays at the top');
+
+      const g = await open(1366, 900, { touch: true });
+      await g.embers();
+      await g.page.touchscreen.tap(683, 400);
+      await settle(g.page);
+      await g.page.tap('#gear');
+      await g.shown('open settings');
+      await settle(g.page);
+      await g.page.touchscreen.tap(...await g.page.locator('[data-piece=log]').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]));
+      assert.equal(await g.pressed(), 'log');
+      await g.hidden('a finger that chose beside the settings');
+      await g.page.touchscreen.tap(683, 500);
+      await settle(g.page, 400);
+      assert.ok(!await g.has('tools'), 'placing wood does not call the tiles');
+      assert.equal(await g.pressed(), '');
+      assert.equal(await g.wood(), 1);
+      await g.page.touchscreen.tap(683, 250);
+      await g.shown('a tap with empty hands');
+      assert.deepEqual(g.errors, []);
+      await g.close();
+      return f;
+    },
+    // Longer than the tiles stay after a tap.
+    async rest() {
+      const mouse = async () => {
+        const f = await open(1280, 800), { page } = f;
+        await page.mouse.move(640, 100);
+        await f.shown('entering the top');
+        await settle(page);
+        await page.hover('[data-tool=water]');
+        await settle(page, 5600);
+        assert.ok(await f.has('tools'), 'a resting mouse holds the tiles');
+        await page.mouse.down();
+        await page.mouse.up();
+        assert.equal(await f.pressed(), 'water', 'the click reaches the tile');
+        await page.mouse.move(640, 300);
+        assert.ok(!await f.has('tools'), 'leaving hides them at once');
+        await page.keyboard.press('Escape');
+        // The mouse can wait at the top behind the settings or a photo.
+        for (const [show, hide] of [['h', 'h'], ['p', 'p'], ['h', 'Escape']]) {
+          await page.mouse.move(640, 100);
+          await page.keyboard.press(show);
+          await page.keyboard.press(hide);
+          await f.shown(`${show} then ${hide} with the mouse at the top`);
+          await page.keyboard.press(show);
+          await page.mouse.move(640, 700);
+          await page.keyboard.press(hide);
+          await f.hidden(`${show} then ${hide} with the mouse gone`);
+        }
+        // Playwright cannot take the mouse out of the window or the focus off it.
+        for (const gone of ['pointerleave', 'blur']) {
+          await page.mouse.move(640, 110);
+          await page.mouse.move(640, 100);
+          await f.shown('coming back');
+          await page.evaluate(type => type === 'blur' ? dispatchEvent(new Event(type)) :
+            document.dispatchEvent(new PointerEvent(type, { pointerType: 'mouse' })), gone);
+          await f.hidden(gone);
+        }
+        return f;
+      };
+      const touch = async () => {
+        const f = await open(390, 844, { touch: true }), { page } = f;
+        await page.touchscreen.tap(195, 300);
+        await f.shown('a tap');
+        await settle(page, 5600);
+        assert.ok(!await f.has('tools'), 'the tiles leave a finger by themselves');
+        return f;
+      };
+      const [f, other] = await Promise.all([mouse(), touch()]);
+      assert.deepEqual(other.errors, []);
+      await other.close();
+      return f;
+    },
+    // Names, hints and the meter share the space under the tiles.
+    async names() {
+      const f = await open(1280, 800, { reduced: true, store: { meter: true } }), { page } = f;
+      const look = (what, id) => page.evaluate(([what, id]) => {
+        const seen = e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+        const tips = [...document.querySelectorAll('.tip')].filter(seen);
+        if (tips.length !== 1 || (tips[0].parentElement.dataset.tool ?? tips[0].parentElement.dataset.piece ?? tips[0].parentElement.id) !== id)
+          return `${what}: ${id} shows ${tips.map(t => t.textContent).join(' and ') || 'no name'}`;
+        const box = tips[0].getBoundingClientRect();
+        if (box.left < 0 || box.right > innerWidth || box.bottom > innerHeight) return `${what}: the name of ${id} leaves the window`;
+        for (const e of document.querySelectorAll('.tile, #meter:not([hidden]), #held:not([hidden]), #thermo:not([hidden]) #thermo-read')) {
+          const b = e.getBoundingClientRect(), right = e.id === 'meter' ? b.left + b.width * 300 / 380 : b.right;
+          if (seen(e) && box.left < right && b.left < box.right && box.top < b.bottom && b.top < box.bottom) return `${what}: the name of ${id} covers ${e.id || e.textContent}`;
+        }
+        return '';
+      }, [what, id]);
+      const ids = await page.evaluate(() => [...document.querySelectorAll('.tile')].map(t => t.dataset.tool ?? t.dataset.piece ?? t.id));
+      const tile = id => page.locator(`[data-tool=${id}], [data-piece=${id}], #${id}`);
+      for (const [w, h] of [[1280, 800], [650, 500], [360, 480], [236, 420]]) {
+        await page.setViewportSize({ width: w, height: h });
+        for (const tool of ['', '4', '0']) {
+          if (tool) await page.keyboard.press(tool);
+          const what = `${w}x${h}${tool && ' with ' + tool}`;
+          await page.mouse.move(w / 2, h - 10);
+          await page.mouse.move(w / 2, 20);
+          await settle(page, 60);
+          for (const id of ids) {
+            await tile(id).hover();
+            await settle(page, 40);
+            assert.equal(await look(`${what}, mouse`, id), '');
+          }
+          if (tool === '4' && w < 700) await f.shot(`name-${w}x${h}-hover`);
+          // The arrows take the name from the resting mouse. As on a remote, the cue stays in sight.
+          await page.keyboard.press('Tab');
+          for (let i = 0; i < ids.length; i++) {
+            await settle(page, 40);
+            const id = await f.focus();
+            assert.equal(await look(`${what}, focus`, id), '');
+            if (!tool && id === 'log') await f.shot(`name-${w}x${h}-focus`);
+            await page.keyboard.press('ArrowRight');
+          }
+          await page.keyboard.press('Escape');
+          await page.keyboard.press('Escape');
+        }
+      }
+      return f;
+    },
+    // What a mouse cannot press must not look like a button. A finger, a remote and Tab get one.
+    async hint() {
+      const f = await open(1280, 800), { page } = f;
+      await f.embers();
+      const looks = () => page.evaluate(() => [...document.querySelectorAll('#held, #held button')].map(e => {
+        const s = getComputedStyle(e);
+        return s.backgroundImage !== 'none' || s.boxShadow !== 'none' ? s.pointerEvents : 'text';
+      }));
+      await page.keyboard.press('4');
+      await page.mouse.move(640, 500);
+      await settle(page, 900);
+      assert.deepEqual(await looks(), ['text', 'text', 'text']);
+      assert.equal(await page.evaluate(() => document.querySelector('#held').innerText.replace(/\s+/g, ' ').trim()), 'Place log — cancel Esc Add for me A');
+      await f.shot('wood-hint');
+      await page.evaluate(() => document.querySelector('#lay').focus());
+      assert.notEqual((await looks())[0], 'text', 'with the focus in it');
+      await page.keyboard.press('Enter');
+      await settle(page, 60);
+      assert.equal(await f.wood(), 1, 'the keyboard can press it');
+      return f;
+    },
+    async contrast() {
+      const light = async () => {
+        const f = await open(390, 660, { touch: true, forced: true }), { page } = f;
+        await page.touchscreen.tap(195, 330);
+        await f.shown('a tap');
+        await settle(page);
+        await f.shot('forced-touch');
+        return f;
+      };
+      const g = await light();
+      await g.close();
+      const f = await open(1280, 800, { forced: true }), { page } = f;
+      /** The ground and the ink of a tile. The ground must be plain and opaque, and the two far apart. */
+      const paint = (id, what) => page.evaluate(([id, what]) => {
+        const tile = document.querySelector(`[data-tool=${id}], [data-piece=${id}], #${id}`), s = getComputedStyle(tile);
+        const read = c => c.match(/[\d.]+/g).map(Number);
+        const light = c => read(c).slice(0, 3).map(v => (v /= 255) <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((a, v, i) => a + v * [.2126, .7152, .0722][i], 0);
+        const [a, b] = [light(s.backgroundColor), light(getComputedStyle(tile.querySelector('svg')).stroke)].sort((a, b) => b - a);
+        const ratio = (a + .05) / (b + .05);
+        if (s.backgroundImage !== 'none' || (read(s.backgroundColor)[3] ?? 1) < 1 || ratio < 4.5) throw new Error(`${what}: ${s.backgroundImage} ${s.backgroundColor}, contrast ${ratio.toFixed(1)}`);
+        return [s.backgroundColor, s.outlineStyle, s.outlineWidth, s.borderTopStyle].join(' ');
+      }, [id, what]);
+      await page.mouse.move(640, 60);
+      await settle(page);
+      const plain = await paint('water', 'plain');
+      await page.hover('[data-tool=water]');
+      const hover = await paint('water', 'hover');
+      await page.mouse.down();
+      await page.mouse.up();
+      const chosen = await paint('water', 'chosen under the mouse');
+      await page.hover('[data-tool=fuel]');
+      await f.shot('forced-desktop');
+      const kept = await paint('water', 'chosen');
+      const target = await page.evaluate(() => { document.querySelector('#sweep').classList.add('target'); }).then(() => paint('sweep', 'drag target'));
+      assert.equal(new Set([plain, hover, chosen, kept]).size, 4, 'each state looks different');
+      assert.equal(target, kept);
       return f;
     },
     async keys() {
@@ -243,12 +520,27 @@ await page.waitForFunction(() => { const e = document.querySelector('#held'); re
       await page.touchscreen.tap(195, 300);
       await f.shown('a tap');
       assert.equal(await clear(f, 'phone'), 11);
+      const rows = () => page.evaluate(() => {
+        const rows = {};
+        for (const t of document.querySelectorAll('.tile')) {
+          const { left, top } = t.getBoundingClientRect();
+          (rows[Math.round(top)] ??= []).push([left, t.dataset.tool ?? t.dataset.piece ?? t.id]);
+        }
+        return Object.keys(rows).sort((a, b) => a - b).map(k => rows[k].sort((a, b) => a[0] - b[0]).map(t => t[1]).join(' '));
+      });
+      assert.deepEqual(await rows(), ['move chop sweep probe gear', 'log split twig water fuel torch'], 'what you add most is nearest the hand');
+      await f.shot('phone-toolbar');
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.tile kbd')].filter(k => k.checkVisibility()).length), 0, 'no key hints');
       await page.touchscreen.tap(195, 400);
       await f.hidden('a second tap');
       await page.touchscreen.tap(195, 300);
       await settle(page);
       await page.tap('#gear');
+      await page.tap('#screen');
+      assert.equal(await page.evaluate(() => new Set([...document.querySelectorAll('.row input')].filter(i => i.checkVisibility())
+        .map(i => Math.round(i.getBoundingClientRect().right))).size), 1, 'the switches line up');
+      await f.shot('phone-display');
+      await page.tap('#hearth');
       await page.tap('#fire [value=manual]');
       await f.shot('phone-manual');
       await page.tap('#embers');

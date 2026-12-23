@@ -1076,18 +1076,21 @@ test('dragging a tile places its own kind, whatever was chosen, and a tap leaves
   }
 });
 
-test('a new piece dropped on Remove goes back', () => {
-  const h = hearth(), before = h.fire.scene.pack();
-  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
-  h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
-  h.step();
-  h.over(h.bin);
-  h.send(h.window, 'pointermove', -0.6, 0.86, { buttons: 1 });
-  h.step();
-  assert.ok(h.bin.classList.contains('target'));
-  h.send(h.window, 'pointerup', -0.6, 0.86, { buttons: 0 });
-  assert.ok(!h.hands.busy && !h.bin.classList.contains('target'));
-  assert.deepEqual(h.fire.scene.pack(), before);
+test('a new piece dropped on Remove or on its own tile goes back', () => {
+  for (const kind of ['log', 'split', 'twig'] as const) for (const own of [false, true]) {
+    const h = hearth(), before = h.fire.scene.pack(), tile = h.tiles[kind], taker = own ? tile : h.bin;
+    h.send(tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
+    h.step();
+    assert.ok(tile.classList.contains('from'));
+    h.over(taker);
+    h.send(h.window, 'pointermove', 0.6, 0.85, { buttons: 1 });
+    h.step();
+    assert.ok(taker.classList.contains('target'));
+    h.send(h.window, 'pointerup', 0.6, 0.85, { buttons: 0 });
+    assert.ok(!h.hands.busy && !taker.classList.contains('target') && !tile.classList.contains('from'));
+    assert.deepEqual(h.fire.scene.pack(), before);
+  }
 });
 
 test('a spray follows one pointer and spends a dose only on a simulation step', () => {
@@ -2882,6 +2885,38 @@ test('a release far off the page goes only if the wood it carried left the pictu
   assert.deepEqual(held.fire.departed, []);
   assert.equal(held.hands.busy, false);
   assert.deepEqual(held.fire.scene.pack(), before);
+});
+
+test('wood that crosses Remove stays in hand until half of it shows again or the pointer leaves the picture', () => {
+  for (const out of [false, true]) {
+    const h = hearth();
+    for (const grain of h.grains()) h.fire.scene = h.fire.scene.remove(grain);
+    const { grain } = h.fire.scene.fresh()!;
+    h.fire.scene = h.fire.scene.place(grip(h.fire.scene.fresh()!, 0.5, [0, 0.25, 0]))!;
+    for (let i = 0; i < 120; i++) h.step();
+    // Gripped by its lower edge, the log's middle passes the top before the pointer does.
+    const { a, b } = h.fire.scene.logs[0];
+    let y = (a[1] + b[1]) / 2 - SLANT * (a[2] + b[2]) / 2;
+    while (h.fire.scene.pick(0, y - 0.002)) y -= 0.002;
+    h.press(0, y, 0, 1);
+    const to = (y: number, el = h.canvas) => {
+      h.over(el);
+      h.send(h.window, 'pointermove', 0, y, { buttons: 1 });
+      h.step();
+    };
+    for (let at = y; at < 0.8; at += 0.02) to(at);
+    for (const at of [0.82, 0.85, 0.89]) to(at, h.bin);
+    const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+    assert.ok(inFrame(held(), h.fire.scene.halfWidth) < 0.5);
+    to(out ? 0.91 : 0.88);
+    assert.equal(h.hands.busy, !out);
+    assert.deepEqual(h.fire.departed, out ? [grain] : []);
+    if (out) continue;
+    for (const at of [0.8, 0.7, 0.6]) to(at);
+    // From here it can leave again as usual.
+    for (let at = 0.61; at < 0.895 && h.hands.busy; at += 0.01) to(at);
+    assert.deepEqual(h.fire.departed, [grain]);
+  }
 });
 
 test('wood carried over Remove goes there, wherever it is', () => {
