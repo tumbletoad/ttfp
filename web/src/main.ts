@@ -937,7 +937,7 @@ async function start(): Promise<void> {
     if (!governed() || fire.age < 1) return;
     const { settled, unplugged } = governor;
     // The map skips bloom. Its cheaper frames can still arrive after the fire returns.
-    const reduced = fire.resting || thermo.mapped || gpu?.passes.map !== undefined;
+    const reduced = fire.resting || thermo.mapped || gpu?.passes.has('map');
     const next = governor.judge(level, gpu?.mean, budget, cap?.period ?? refresh.period, battery?.charging === false, reduced);
     if (budget === undefined && (governor.settled !== settled || governor.unplugged !== unplugged)) {
       save({ settled: governor.settled, unplugged: governor.unplugged });

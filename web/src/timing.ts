@@ -62,6 +62,9 @@ const NONE: readonly Stretch[] = [];
 
 const WHOLE_RENDER = 'a render pass is not split: ending it and loading its target again changes its cost on a tiled GPU, and this browser cannot write timestamps inside a pass';
 
+/** The frames of a report window: their mean GPU milliseconds and the passes that ran in any of them. */
+export interface Report { mean: number; passes: Set<string> }
+
 /**
  * A frame's times as read, for a frame a record asked for: its tag; the sum of its
  * stretches' spans and the union of them, ms; and each stretch with its span and its own
@@ -146,9 +149,10 @@ export class Timing {
   private spans: Span[] = [];
   private open: Open | undefined;
   private ring = 0;
-  /** The frames timed since the last report, and their milliseconds together. */
+  /** The frames timed since the last report, their milliseconds together and the passes in them. */
   private frames = 0;
   private sum = 0;
+  private ran = new Set<string>();
   /**
    * The mean of the last report window. The meter shows it until the next window's first
    * frame is read, a few frames after the report, so the GPU time does not blink out.
@@ -366,6 +370,7 @@ export class Timing {
       if (counted) {
         this.frames++;
         this.sum += union;
+        for (const name of staged ? spans.map(s => s.name) : labels) this.ran.add(name);
       }
       if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, valid > 0 ? union : NaN, stretches, each as number[], own as number[]);
     }, () => {
@@ -384,17 +389,24 @@ export class Timing {
     await Promise.all(this.reading);
   }
 
-  /** Mean GPU milliseconds per frame since the last report, and starts a new window. */
-  report(): number | undefined {
-    this.previous = this.frames ? this.sum / this.frames : undefined;
+  /** The frames timed since the last report. Starts a new window. */
+  report(): Report | undefined {
+    const mean = this.frames ? this.sum / this.frames : undefined;
+    const passes = this.ran;
+    this.clear();
+    this.previous = mean;
+    return mean === undefined ? undefined : { mean, passes };
+  }
+
+  private clear(): void {
     this.frames = this.sum = 0;
-    return this.previous;
+    this.ran = new Set();
   }
 
   /** Drops what was timed so far, so that what is read next was timed from now on. */
   forget(): void {
     this.generation++;
-    this.frames = this.sum = 0;
+    this.clear();
     this.previous = undefined;
   }
 
