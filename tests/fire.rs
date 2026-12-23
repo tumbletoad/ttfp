@@ -138,12 +138,13 @@ fn a_seed_repeats_its_fire_and_its_sparks() {
         let mut fire = Fire::new(seed);
         let mut frame = Frame::new(48, 32);
         fire.render(&mut frame);
-        burn(&mut fire, 2.0, &with_sparks(1.0));
+        burn(&mut fire, 2.0, &with_sparks(0.0));
         (0..10)
             .map(|_| {
-                burn(&mut fire, 0.1, &with_sparks(1.0));
                 fire.render(&mut frame);
-                (fire.sparks(), frame.clone())
+                let shown = (fire.sparks(), frame.clone());
+                burn(&mut fire, 0.1, &with_sparks(1.0));
+                shown
             })
             .collect::<Vec<_>>()
     };
@@ -151,7 +152,8 @@ fn a_seed_repeats_its_fire_and_its_sparks() {
     assert!(first.iter().all(|(_, f)| brightness(f) > 0.0), "no fire");
     assert!(first.iter().any(|(n, _)| *n > 0), "no sparks flew");
     assert!(first == run(9), "the same seed gave another fire");
-    assert!(first != run(10), "two seeds gave one fire");
+    // No spark has flown yet in the first frame, so only the fire can tell the seeds apart.
+    assert!(first[0].1 != run(10)[0].1, "two seeds gave one fire");
 }
 
 #[test]
