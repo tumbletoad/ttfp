@@ -48,7 +48,7 @@ const BROKEN_B = 8;
 
 export type V3 = [number, number, number];
 
-export type Opening = 'stack' | 'embers';
+export type Opening = 'stack' | 'embers' | 'cabin';
 export type WoodKind = 'log' | 'split' | 'twig';
 // For a fire of twigs alone, pick longer, thicker ones. They still taper and keep their bark.
 export type Stock = WoodKind | 'branch' | 'long';
@@ -303,7 +303,9 @@ export class Scene {
       if (this.woodInView()) this.reveal = previous?.reveal || 1;
       else this.emptied = { halfWidth: this.halfWidth, pitch: this.pitch };
     }
-    this.cleared = previous?.cleared ?? (start === 'embers');
+    // Neither hand-built opening should grow a second stack in a wider window.
+    this.cleared = previous?.cleared ?? (start === 'embers' || start === 'cabin');
+    if (start === 'cabin') this.cabin();
     // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
     if (!this.cleared && (!this.emptied || this.reveal) && this.bedHalf > old) this.stack(this.pile.length ? old : 0);
     this.weigh(first);
@@ -857,6 +859,33 @@ export class Scene {
       if (Math.abs(next - p.sin) < 0.001) return;
       p.sin = next;
       p.cos = Math.sqrt(1 - p.sin * p.sin);
+    }
+  }
+
+  /** Cross two splits over the pair below, leaving an open flue through the middle. */
+  private cabin(): void {
+    const blocks = this.keys[2][0];
+    for (let course = 0; course < 4; course++) {
+      const across = course % 2 === 1;
+      const pair = [];
+      for (const side of [-1, 1]) {
+        const grain = 2 * course + Number(side > 0);
+        const rng = new Rng(placeSeed(this.key, grain, 5));
+        for (let trial = 0; trial < 24; trial++) {
+          const skew = rng.uniform(-0.023, 0.023);
+          const split = wood(rng, grain, course === 0,
+            across ? rng.uniform(-0.01, 0.01) : side * rng.uniform(0.096, 0.108),
+            -0.014 + (across ? side * rng.uniform(0.069, 0.078) : rng.uniform(-0.008, 0.008)),
+            across ? rng.uniform(0.34, 0.37) : skew, across ? skew : rng.uniform(0.26, 0.29),
+            rng.uniform(0.031, 0.038), 'split');
+          // A split on its rounded back can bear on both rails.
+          split.roll = rng.uniform(-0.45, 0.45) - timber(split, blocks).turn;
+          const log = this.drop(shape(split, blocks), this.pile);
+          if (log) { pair.push(this.make(log)); break; }
+        }
+      }
+      if (pair.length < 2) return;
+      this.pile.push(...pair);
     }
   }
 

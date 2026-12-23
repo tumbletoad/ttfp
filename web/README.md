@@ -103,7 +103,7 @@ Press **P** or choose the pause button at the top of **Settings** to hold the fi
 
 ### Earlier piles and reloads
 
-After **Fresh fire** or **Start with embers**, choose **Previous pile** in **Settings → Fire** or press Shift+R to bring the wood and coals back. Each pile keeps its heated area, airflow, chimney, sparks and time left on the timer. Your current **Flames** and other tending choices still apply, and your saved choices for fresh fires stay as they are.
+After starting a new fire, choose **Previous pile** in **Settings → Fire** or press Shift+R to bring the wood and coals back. Each pile keeps its heated area, airflow, chimney, sparks and time left on the timer. Your current **Flames** and other tending choices still apply, and your saved choices for fresh fires stay as they are.
 
 The tab saves its pile whenever you leave or hide it. After a reload, a tab the browser put away or a graphics failure, the wood lies as you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. After a crash you get the pile from the last time you hid the tab, or a fresh fire. Only the active pile survives a reload.
 
@@ -118,7 +118,7 @@ Choose **Automatic** or **Manual** in **Settings → Fire**.
 
 **A fire that ends by itself.** Choose a time under **Keep adding for**. **Wood and timer** shows the minutes left, rounded up. When it reads **Timer ended**, no more wood goes on and the fire burns out. That takes up to about 10 minutes at High, 20 at Normal, 60 at Low and two hours at Smoulder. Press R, or switch to Manual and back, for another round. The next visit starts with **All evening** again.
 
-**Your own fire.** Choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. **Twig** is then chosen, so press A to add the first one. Reloading the tab keeps even an empty bed.
+**Your own fire.** Under **Manual**, choose **Start with embers** for bare coals. **Twig** is then chosen, so press A to add the first one. Or choose **Start a log cabin fire** for pairs of splits laid crosswise, with room for flames to rise through the middle. Both replace the pile. Reloading the tab keeps even an empty bed.
 
 **An empty hearth.** Clearing the hearth by hand pauses new deliveries and lets the coals cool. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
 
@@ -162,7 +162,7 @@ URL parameters, all optional:
 
 `grid` or `scale` turns off the automatic quality steps.
 
-To compare two fires, match the seed, the five fire parameters, the window size and the saved tending choices. Set `quality`, `fps` and `meter` in the address, with a fixed quality, because Auto can change levels during a run. Keep the pointer off the page. A record tracks changes to tending choices and fire parameters in Settings, but not gestures. It lists any restriction on the requested quality among its errors. `fire.opening` says whether the fire began as `stack`, `embers` or `restored`, and each `relight` event names the new opening, the key and the fire parameters.
+To compare two fires, match the seed, the five fire parameters, the window size and the saved tending choices. Set `quality`, `fps` and `meter` in the address, with a fixed quality, because Auto can change levels during a run. Keep the pointer off the page. A record tracks changes to tending choices and fire parameters in Settings, but not gestures. It lists any restriction on the requested quality among its errors. `fire.opening` says whether the fire began as `stack`, `embers`, `cabin` or `restored`, and each `relight` event names the new opening, the key and the fire parameters.
 
 ## Grids and captures
 
