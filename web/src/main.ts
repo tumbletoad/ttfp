@@ -888,8 +888,7 @@ async function start(): Promise<void> {
   const govern = (gpu: number | undefined): void => {
     if (!governed() || fire.age < 1) return;
     const { settled, unplugged } = governor;
-    // Bare coals cost half as much as the fire this level has to carry, so their time says nothing.
-    const next = governor.judge(level, fire.resting ? undefined : gpu, budget, cap?.period ?? refresh.period, battery?.charging === false);
+    const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period, battery?.charging === false, fire.resting);
     if (budget === undefined && (governor.settled !== settled || governor.unplugged !== unplugged)) {
       save({ settled: governor.settled, unplugged: governor.unplugged });
     }

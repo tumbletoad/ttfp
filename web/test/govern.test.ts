@@ -352,6 +352,16 @@ test('Auto bounds the share of GPU time even at high refresh rates', () => {
   }
 });
 
+test('bare coals never raise the quality or prove a level, and still lower it when they cost too much', () => {
+  for (const [ms, budget, unplug, end] of [[7, undefined, false, 2], [1, undefined, false, 2], [5.5, undefined, true, 3], [9, 6, false, 4]] as const) {
+    const g = new Governor(LEVELS, 0, 4), coals = gpuOf(ms / (gpuOf(1)(2)));
+    let level = 2;
+    for (let i = 0; i < 120; i++) level = g.judge(level, i ? coals(level) : 9, budget, CAPPED, unplug && i > 0, i > 0);
+    assert.equal(level, end, `${ms} ms, budget ${budget}, unplugged ${unplug}`);
+    if (level === 2) assert.equal(g.settled, 4);
+  }
+});
+
 test('without the GPU timed it holds the level', () => {
   for (const start of [0, 3, 6]) {
     const levels = run({ gpu: gpuOf(40), start, timed: false });
