@@ -34,6 +34,11 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
+# The tests burn many minutes of fire, far too slow without optimization. Debug assertions and
+# overflow checks stay on.
+[profile.test]
+opt-level = 3
+
 [features]
 # Per-stage timers in the run loop, written into a `--record` file. Off in the shipped binary.
 profile = []
