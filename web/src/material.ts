@@ -33,7 +33,11 @@ export class Material {
   grid(field: GPUBuffer, nx: number, ny: number, fresh: boolean): void {
     this.field = field;
     this.data.set([nx, ny, MAX_LOGS, SPAN]);
-    if (fresh) this.visits.clear();
+    if (fresh) {
+      this.visits.clear();
+      this.points?.destroy();
+      this.points = undefined;
+    }
     if (this.painted) this.d.queue.writeBuffer(this.table, 0, this.data, 0, 2);
   }
 
