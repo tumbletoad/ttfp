@@ -513,6 +513,10 @@ async function start(): Promise<void> {
       tab.tabIndex = i === index ? 0 : -1;
       pages[i].hidden = i !== index;
     });
+    if (index === 2) {
+      pages[2].querySelector('details[open]')?.removeAttribute('open');
+      pages[2].scrollTop = 0;
+    }
     tabs[index].focus();
   };
   tabs.forEach((tab, i) => {
@@ -534,9 +538,11 @@ async function start(): Promise<void> {
     for (const el of shape.querySelectorAll<HTMLElement>('.heated')) el.hidden = hidden;
   };
   fitArea();
-  shape.addEventListener('toggle', () => {
-    if (shape.open) shape.scrollIntoView({ block: 'nearest' });
-  });
+  for (const group of panel.querySelectorAll<HTMLDetailsElement>('#shape, #shortcuts details')) {
+    group.addEventListener('toggle', () => {
+      if (group.open) group.scrollIntoView({ block: group === shape ? 'nearest' : 'start' });
+    });
+  }
   // Show the range without rounding the fire's exact value. Only zero turns sparks off.
   const showKnobs = (): void => {
     for (const name of KNOBS) {
@@ -578,7 +584,7 @@ async function start(): Promise<void> {
       panel.showModal();
     }
     selectTab(shortcuts ? 2 : 0);
-    pages[shortcuts ? 2 : 0].scrollTop = 0;
+    if (!shortcuts) pages[0].scrollTop = 0;
   };
   const currentPile = (): Kept => ({ version: __VERSION__, seed, params: { ...params }, fire: fire.save() });
   const previousButton = panel.querySelector<HTMLButtonElement>('#previous')!;
@@ -738,8 +744,13 @@ async function start(): Promise<void> {
     const armed = hands.armed; // Leaving remote mode can put Sweep away before X toggles it.
     const tool = toolKeys.get(key);
     if (key === 'tab' || key === 'h' || key === '?' || tool || /^[123]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
+    // Let the arrows scroll a long answer before moving on to another heading.
+    if (dy && e.target instanceof HTMLElement && e.target.matches('#shortcuts details[open] > summary')) {
+      const box = e.target.parentElement!.getBoundingClientRect(), view = pages[2].getBoundingClientRect();
+      if (dy > 0 ? box.bottom > view.bottom + 1 : box.top < view.top - 1) return;
+    }
     if (e.repeat) {
-      if (key === 'enter' || (remote && dy && panel.open && e.target !== pages[2])) e.preventDefault();
+      if (key === 'enter' || (remote && dy && panel.open)) e.preventDefault();
       return;
     }
     if (key === 'escape' && tray.matches(':popover-open')) return;
@@ -795,9 +806,9 @@ async function start(): Promise<void> {
         const sibling = dx < 0 ? target.previousElementSibling : target.nextElementSibling;
         const across = target.parentElement?.classList.contains('actions') && sibling?.checkVisibility() ? dx : 0;
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
-        if (!step || (target === pages[2] && target.scrollTop)) return;
+        if (!step) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          '.close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button, section[tabindex]'
+          '.close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;

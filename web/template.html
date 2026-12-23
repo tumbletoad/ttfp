@@ -142,7 +142,6 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 }
 #panel [role=tab]:focus-visible { outline: 1px solid var(--gold); outline-offset: -4px; }
 #panel [role=tab]:focus-visible::after { display: none; }
-#panel section:focus-visible { outline: 1px solid var(--gold); outline-offset: -1px; }
 #shortcuts {
   mask: linear-gradient(transparent 3px, #000 14px, #000 calc(100% - 14px), transparent calc(100% - 3px));
 }
@@ -163,11 +162,11 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
 .choices { display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: #0e0d0b; box-shadow: 0 0 0 1px var(--line); }
 .choices label { position: relative; flex: 1; color: #d6c6b6; font-size: 13px; gap: 3px; }
 #fire details { margin-top: 6px; border-bottom: 1px solid var(--line); }
-#fire summary {
+summary {
   display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer;
   font-weight: 500; border-radius: 6px; padding: 2px 0;
 }
-#fire summary::-webkit-details-marker { display: none; }
+summary::-webkit-details-marker { display: none; }
 #fire summary svg { color: var(--gold); }
 #fire summary svg:last-child { width: 14px; }
 #fire details[open] summary svg:last-child { transform: rotate(180deg); }
@@ -205,7 +204,7 @@ h2 { flex: 1; margin: 0; font: 500 22px/1.1 Georgia, serif; letter-spacing: -.02
     display: grid; grid-template-columns: min-content minmax(0, 1fr); align-items: center; gap: 4px 10px; padding-block: 8px;
   }
   #fire #manual-note, #ranges > :is(p, .name, button) { margin: 0; }
-  #fire summary { box-sizing: border-box; }
+  summary { box-sizing: border-box; }
   :is(#fire, #display, #ranges) > :is(.row, .actions, details, p, button) { grid-column: 1 / -1; }
   :is(#fire, #display) > :is(.row, .name, .actions, details) { margin-block: 0; line-height: 1.2; }
   :is(#fire, #display) :is(.row, summary, .choices label, button) { min-height: max(32px, 44px / var(--panel-scale, 1)); }
@@ -236,9 +235,19 @@ kbd {
   text-align: center; vertical-align: middle;
 }
 button kbd, .row kbd { margin-left: auto; }
-h3 { margin: 0 0 5px; color: var(--gold); font-size: 12px; font-weight: 600; }
+#panel form > #shortcuts { padding-block: 12px; }
+#shortcuts details { border-bottom: 1px solid var(--line); }
+#shortcuts summary { min-height: max(36px, 44px / var(--panel-scale, 1)); }
+#shortcuts summary span { margin-left: auto; text-align: right; }
+#shortcuts summary::after {
+  content: ""; flex: none; width: 5px; height: 5px; margin: 0 4px 3px 2px;
+  border: solid var(--gold); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+#shortcuts details[open] summary::after { transform: rotate(225deg); margin-block: 3px 0; }
+#shortcuts details[open] summary, #shortcuts summary:hover { color: var(--gold); }
+#shortcuts details dl { padding-block: 3px 10px; }
+#shortcuts > dl { padding-top: 7px; }
 dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: center; gap: 0 10px; margin: 0; font-size: 13px; }
-dl + h3 { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
 dt, dd { margin: 0; padding: 3px 0; }
 dd { color: #d2bdab; text-align: right; text-wrap: balance; }
 #panel p { margin: 7px 0 0; color: var(--dim); font-size: 12px; }
@@ -527,8 +536,9 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <label><input type="radio" name="ui" value="150">150%</label>
 </div>
 </section>
-<section id="shortcuts" role="tabpanel" aria-labelledby="keys" tabindex="0" hidden>
-<h3>Tend the fire</h3>
+<section id="shortcuts" role="tabpanel" aria-labelledby="keys" hidden>
+<details name="help">
+<summary>Add wood<span aria-hidden="true"><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> <kbd>A</kbd></span></summary>
 <dl>
 <dt>Log, split, twig</dt><dd><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> or Tend the fire</dd>
 <dt>Aim wood or tools</dt><dd>Arrows, hold Shift for larger steps</dd>
@@ -536,6 +546,11 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <dt>Place a piece</dt><dd>Choose, then press and hold on the hearth</dd>
 <dt>Add selected wood</dt><dd><kbd>A</kbd> or tap Add</dd>
 <dt>Place another</dt><dd>Drag from Add</dd>
+</dl>
+</details>
+<details name="help">
+<summary>Move wood<span aria-hidden="true"><kbd>G</kbd></span></summary>
+<dl>
 <dt>Nudge or move</dt><dd>Tap or drag a log</dd>
 <dt>Move without dragging</dt><dd><kbd>G</kbd> then tap twice, or aim and press Enter to pick up and put down</dd>
 <dt>Throw a log</dt><dd>Let go while moving</dd>
@@ -544,21 +559,23 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <dt>Closer or farther</dt><dd>Scroll sideways, spread or pinch</dd>
 <dt>Fine depth control</dt><dd><kbd>Shift</kbd> + scroll</dd>
 <dt>Remove a log</dt><dd>Middle-click or drag out</dd>
-<dt>Clear an area</dt><dd>Middle-drag or choose Sweep (<kbd>X</kbd>) and drag</dd>
-<dt>Blow on the coals</dt><dd>Hold or drag on bare coals</dd>
-<dt>Stir the air</dt><dd>Move the pointer through the flames</dd>
-<dt>Start fresh</dt><dd><kbd>R</kbd></dd>
-<dt>Previous pile</dt><dd><kbd>Shift</kbd> + <kbd>R</kbd></dd>
 </dl>
-<h3>Tools</h3>
+</details>
+<details name="help">
+<summary>Tools and air<span aria-hidden="true"><kbd>W</kbd> <kbd>F</kbd> <kbd>B</kbd> <kbd>X</kbd></span></summary>
 <dl>
 <dt>Water spray</dt><dd><kbd>W</kbd></dd>
 <dt>Fuel spray</dt><dd><kbd>F</kbd></dd>
 <dt>Blowtorch</dt><dd><kbd>B</kbd></dd>
 <dt>Apply</dt><dd>Hold or drag across the fire</dd>
 <dt>Put away</dt><dd>Same key or <kbd>Esc</kbd></dd>
+<dt>Clear an area</dt><dd>Middle-drag or choose Sweep (<kbd>X</kbd>) and drag</dd>
+<dt>Blow on the coals</dt><dd>Hold or drag on bare coals</dd>
+<dt>Stir the air</dt><dd>Move the pointer through the flames</dd>
 </dl>
-<h3>Thermometer</h3>
+</details>
+<details name="help">
+<summary>Thermometer<span aria-hidden="true"><kbd>T</kbd> <kbd>U</kbd> <kbd>I</kbd></span></summary>
 <dl>
 <dt>Show or hide</dt><dd><kbd>T</kbd></dd>
 <dt>Aim</dt><dd>Pointer or arrow keys</dd>
@@ -566,13 +583,20 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
 <dt>Toggle heat map</dt><dd><kbd>I</kbd></dd>
 </dl>
-<h3>Display</h3>
+</details>
+<details name="help">
+<summary>Fire and display<span aria-hidden="true"><kbd>R</kbd> <kbd>H</kbd> <kbd>?</kbd> <kbd class="full">S</kbd> <kbd class="small">O</kbd> <kbd>M</kbd></span></summary>
 <dl>
+<dt>Start fresh</dt><dd><kbd>R</kbd></dd>
+<dt>Previous pile</dt><dd><kbd>Shift</kbd> + <kbd>R</kbd></dd>
 <dt>Settings</dt><dd><kbd>H</kbd></dd>
 <dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
 <dt class="full">Full screen</dt><dd class="full"><kbd>S</kbd></dd>
 <dt class="small">Small window</dt><dd class="small"><kbd>O</kbd></dd>
 <dt>Performance meter</dt><dd><kbd>M</kbd></dd>
+</dl>
+</details>
+<dl>
 <dt>Close or cancel</dt><dd><kbd>Esc</kbd></dd>
 </dl>
 </section>
