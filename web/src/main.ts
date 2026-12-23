@@ -450,11 +450,13 @@ async function start(): Promise<void> {
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   const sizeUi = () => {
     const inset = parseFloat(getComputedStyle(digits).left) + parseFloat(getComputedStyle(gear).right) - 12;
-    const { button, panel, probe, tray: trayScale, across, compact, meter: scale, meterTop } = fit(innerWidth - inset, innerHeight, uiSize);
+    const { button, panel, probe, split, tray: trayScale, across, compact, meter: scale, meterTop } =
+      fit(innerWidth - inset, innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
     style.setProperty('--button-scale', String(button));
     style.setProperty('--panel-scale', String(panel));
     style.setProperty('--probe-scale', String(probe));
+    thermo.splitAt(split);
     tray.style.setProperty('--tray-scale', String(trayScale));
     tray.classList.toggle('across', across);
     tray.classList.toggle('compact', compact);
@@ -662,6 +664,7 @@ async function start(): Promise<void> {
       save({ ui: uiSize === 100 ? undefined : uiSize });
     } else if (t === showStats) {
       showMeter(showStats.checked);
+      sizeUi();
       save({ meter: showStats.checked });
     } else if (t === keepOn) {
       keepAwake();
@@ -744,6 +747,7 @@ async function start(): Promise<void> {
       if (thermo.on && !panel.open) canvas.focus();
     } else if (key === 'm') {
       showMeter(!meter.shown);
+      sizeUi();
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');

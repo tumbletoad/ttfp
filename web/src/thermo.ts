@@ -87,6 +87,7 @@ export class Thermometer {
   unit: 'C' | 'F' = 'C';
   u = 0.5;
   v = 0.65;
+  private split = 0.5;
   private aimed = 0;
   private gen = 0;
   private due = 0;
@@ -133,8 +134,12 @@ export class Thermometer {
     this.root.style.setProperty('--u', String(this.u));
     this.root.style.setProperty('--v', String(this.v));
     this.root.classList.toggle('left-half', u < 0.5);
-    // On a phone the top of the fire also has to fit the toolbar.
-    this.root.classList.toggle('high-pin', v < 0.6);
+    this.root.classList.toggle('high-pin', v < this.split);
+  }
+
+  splitAt(split: number): void {
+    this.split = split;
+    this.root.classList.toggle('high-pin', this.v < split);
   }
 
   // While sweeping, show each read as it arrives. Once aimed, reject anything older.
