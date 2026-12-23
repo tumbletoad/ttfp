@@ -83,11 +83,11 @@ On a remote, press an arrow or OK to focus **Add**. **Tend the fire** is on its 
 Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or the arrows. Click, tap **Pin** or press Enter to pin the crosshair or release it. While you aim, you do not move wood or stir the air.
 
 - **Log** shows the wood's temperature at that spot, blended along the grain between three sections. **Fuel left** and the condition describe the section under the tip. Fresh wood is moist until it dries, and spraying water makes the surface wet.
-- **Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it.
+- **Spent log** shows the last temperature of a burned-out piece where it still stands. Where a block has dropped, the probe reads what lies behind it.
 - **Embers** estimates the temperature of the coal you point at.
 - **Peak gas** is the hottest gas along the line of sight, up to four times a second. Hold still and the display smooths the flicker over about a second. The model assumes room air at 300 K and limits the gas to 1690 K. At a log's edge it can include some gas behind the wood. A dash means no reading.
 
-Choose **Map** or press I to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows wood and coals through the flames and elsewhere the hottest gas along the line of sight. Pieces that have burned out leave it right away. On a remote, **Map** is to the left of ×.
+Choose **Map** or press I to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows wood and coals through the flames and elsewhere the hottest gas along the line of sight. Pieces that have burned out leave it right away, also while they still fall apart in the fire. On a remote, **Map** is to the left of ×.
 
 ### Settings
 
@@ -113,7 +113,7 @@ A new tab, a new version of the page or an address with a `seed` starts its own 
 
 Choose **Automatic** or **Manual** in **Settings → Fire**.
 
-- **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. It counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals, and it waits after you move wood. Open **Wood and timer** to choose the size of the fire and which wood to add. **Clear spent wood** retires nearly spent pieces once they go dim, lie in front of the coals or crowd the pile.
+- **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. It counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals, and it waits after you move wood. Open **Wood and timer** to choose the size of the fire and which wood to add. **Clear spent wood** retires nearly spent pieces once they go dim, lie in front of the coals or crowd the pile. A burned-out piece cracks into blocks of glowing charcoal that drop into the coals. When other wood still rests on it, it gives way at once.
 - **Manual** leaves tending to you. The coals cool as the fire dies back, the edges first. A small patch in the middle stays hot enough to start again. Start there with a twig, add a split as it catches, then lay on a log and leave room around it for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going.
 
 **A fire that ends by itself.** Choose a time under **Keep adding for**. **Wood and timer** shows the minutes left, rounded up. When it reads **Timer ended**, no more wood goes on and the fire burns out. That takes up to about 10 minutes at High, 20 at Normal, 60 at Low and two hours at Smoulder. Press R, or switch to Manual and back, for another round. The next visit starts with **All evening** again.

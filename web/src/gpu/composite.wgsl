@@ -345,17 +345,77 @@ fn composite(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 }
 
 // A piece leaving the scene, as the surface cache held it: only its own pixels, and
-// none where something now stands in front of it. The blend constant fades it.
+// none where something now stands in front of it.
 // Its carried heat stays as it was at departure, so nothing it reads can be handed to another piece.
-struct Remnant { origin: vec2i, slot: u32, decay: f32, state: array<vec4f, 3> }
+// Its axis runs from a to b in canvas pixels, left to right. Each block has its drop in pixels, its turn,
+// the glow of its cracks and how much has not burned away. A piece that leaves whole is a single block.
+// There is room for MAX_CRUMBS of crumble.ts.
+struct Remnant {
+  origin: vec2i, slot: u32, decay: f32, state: array<vec4f, 3>,
+  a: vec2f, b: vec2f, radius: f32, cols: f32, rows: f32, shown: f32,
+  crumbs: array<vec4f, 36>,
+}
 @group(1) @binding(0) var<uniform> R: Remnant;
 @group(1) @binding(1) var remnant_a: texture_2d<f32>;
 @group(1) @binding(2) var remnant_b: texture_2d<f32>;
 @group(1) @binding(3) var remnant_c: texture_2d<f32>;
 
+struct Block { @builtin(position) pos: vec4f, @location(0) source: vec2f, @location(1) @interpolate(flat) index: u32 }
+
+// The axis' direction and its length in pixels.
+fn grain_axis() -> vec3f {
+  let d = R.b - R.a;
+  let size = max(length(d), 1.0);
+  return vec3f(select(vec2f(1.0, 0.0), d / size, size > 1.0), size);
+}
+
+// Char cracks into rough blocks, staggered from row to row, and no crack runs straight.
+// Which block a pixel of the piece belongs to, how near the closest crack and the closest side are, in blocks,
+// and a slow pattern from 0 to 1 that keeps its edges uneven. `stands` in crumble.ts follows the same cracks.
+fn block_at(p: vec2f) -> vec4f {
+  let axis = grain_axis();
+  let d = p - R.a;
+  let u = dot(d, axis.xy) / axis.z * R.cols;
+  let v = (dot(d, vec2f(-axis.y, axis.x)) / R.radius * 0.5 + 0.5) * R.rows;
+  let salt = f32(R.slot);
+  let across = v + 0.15 * sin(5.1 * u + 1.7 * salt) + 0.07 * sin(11.3 * u);
+  let row = clamp(floor(across), 0.0, R.rows - 1.0);
+  let along = u + 0.5 * fract(0.618 * (row + salt)) - 0.25 + 0.13 * sin(6.1 * v + salt) + 0.06 * sin(17.0 * v);
+  let col = clamp(floor(along), 0.0, R.cols - 1.0);
+  let left = along - col;
+  let above = across - row;
+  let crack = min(min(select(left, 9.0, col == 0.0), select(1.0 - left, 9.0, col == R.cols - 1.0)),
+                  min(select(above, 9.0, row == 0.0), select(1.0 - above, 9.0, row == R.rows - 1.0)));
+  return vec4f(row * R.cols + col, crack, min(min(left, 1.0 - left), min(above, 1.0 - above)),
+    0.5 + 0.5 * sin(8.0 * u + 3.0 * sin(6.0 * v + salt)));
+}
+
+@vertex
+fn remnant_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> Block {
+  let axis = grain_axis();
+  let side = vec2f(-axis.y, axis.x);
+  let cell = vec2f(axis.z / R.cols, 2.0 * R.radius / R.rows);
+  let at = vec2f(f32(i % u32(R.cols)), f32(i / u32(R.cols)));
+  // Reach over the wandering cracks. The outermost blocks also take the ends and the bark beyond the mean radius.
+  let past = vec2f(2.0 * R.radius);
+  let low = at * cell - select(0.5 * cell, past, at == vec2f(0.0));
+  let high = (at + 1.0) * cell + select(0.5 * cell, past, at == vec2f(R.cols, R.rows) - 1.0);
+  let q = select(low, high, vec2<bool>((vi & 1u) == 1u, vi > 1u)) - vec2f(0.0, R.radius);
+  let mid = (at + 0.5) * cell - vec2f(0.0, R.radius);
+  let now = R.crumbs[i];
+  let r = q - mid;
+  let turned = mid + vec2f(cos(now.y) * r.x - sin(now.y) * r.y, sin(now.y) * r.x + cos(now.y) * r.y);
+  let p = R.a + axis.xy * turned.x + side * turned.y + vec2f(0.0, now.x);
+  return Block(vec4f(vec2f(2.0, -2.0) * p / vec2f(f32(V.w), f32(V.h)) + vec2f(-1.0, 1.0), 0.0, 1.0), R.a + axis.xy * q.x + side * q.y, i);
+}
+
 @fragment
-fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-  let at = vec2i(pos.xy) - R.origin;
+fn remnant(in: Block) -> @location(0) vec4f {
+  let pos = in.pos;
+  let texel = floor(in.source);
+  let at = vec2i(texel) - R.origin;
+  let block = block_at(texel + 0.5);
+  if (any(at < vec2i(0)) || any(at >= vec2i(textureDimensions(remnant_a))) || u32(block.x) != in.index) { discard; }
   let a = textureLoad(remnant_a, at, 0);
   let c = textureLoad(remnant_c, at, 0);
   if (c.y >= 0.0 || owner_of(c.y) != R.slot || textureLoad(surf_a, vec2i(pos.xy), 0).a > a.a + 1.5 / 255.0) { discard; }
@@ -363,7 +423,16 @@ fn remnant(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let t = along(b.z);
   let i = u32(t.x);
   let state = mix(section_state(R.state[i]), section_state(R.state[i + 1u]), t.y);
-  return vec4f(hearth(pos, unpack(a, b, c, grid_at(pos), state, R.decay)), 1.0);
+  var s = unpack(a, b, c, grid_at(pos), state, R.decay);
+  // Air reaches the fresh faces, so the cracks light up before a block goes. Then the glow eats it from its sides.
+  let now = R.crumbs[in.index];
+  let eaten = (1.0 - now.w) * (0.4 + 0.3 * block.w);
+  let side = select(block.y, block.z, now.w < 1.0) - eaten;
+  if (side < 0.0 && now.w < 1.0) { discard; }
+  // Past 1150 K a whole edge would shine like a flame. The heart of the coals is no brighter.
+  let edge = smoothstep(0.3, 0.0, side);
+  s.glow = (1.0 + 0.8 * now.z) * s.glow + now.z * soot_color(min(state.x, 1150.0)) * 0.7 * block.w * edge * edge;
+  return R.shown * vec4f(hearth(pos, s), 1.0);
 }
 
 fn flame_core(fl: vec4f) -> vec4f {
