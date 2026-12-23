@@ -1469,118 +1469,32 @@ test('a slight pointer drift as a wheel turns does not throw the log past its ma
   assert.ok(Math.abs(rise(held()) / length - 0.08) < 0.005);
 });
 
-test('a tool shortcut can follow the last held step of a wheel turn', () => {
-  const h = hearth();
-  h.press(0.59, 0.27, 0, 1);
-  h.scroll(0, -100);
-  h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
-  assert.ok(h.hands.busy);
-  h.step();
-  assert.ok(!h.key('b'));
-  assert.ok(!h.hands.busy);
-  h.hands.select('torch', true);
-  h.key('Enter');
-  h.up('Enter');
-  h.step();
-  assert.deepEqual(h.fire.strokes.map(s => s[0]), ['torch']);
-});
-
-test('a shortcut just after wheel release waits for the final held step and respects cancellation', () => {
-  for (const action of ['add', 'sweep', 'cancel'] as const) {
-    const h = hearth(), count = h.grains().length;
+test('a new tool, press or piece right after a wheel turn starts at once and leaves the log in place', () => {
+  for (const wait of [0, 1]) for (const next of ['press', 'key', 'add'] as const) {
+    const h = hearth(), start = h.fire.scene.pick(0.59, 0.27)!.log, count = h.grains().length;
     h.press(0.59, 0.27, 0, 1);
-    h.scroll(0, -100);
+    h.scroll(0, -25);
     h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
-    h.hands.shortcut(action === 'sweep' ? () => h.hands.select('sweep', true) : () => h.hands.addWood());
-    if (action === 'cancel') h.hands.cancel();
-    h.step();
-    assert.equal(h.grains().length, count);
-    assert.equal(h.hands.busy, action !== 'cancel');
-    h.step();
+    if (wait) h.step();
+    assert.ok(h.hands.busy);
+    h.hands.shortcut(() => next === 'add' ? h.hands.addWood() : h.hands.select('torch', true));
     assert.ok(!h.hands.busy);
-    assert.equal(h.grains().length, count + Number(action === 'add'));
-    assert.equal(h.hands.armed, action === 'sweep' ? 'sweep' : undefined);
-  }
-});
-
-test('a press before the final wheel step waits for the turn and uses the new tool', () => {
-  for (const keyboard of [false, true]) for (const tap of [false, true]) {
-    const h = hearth(), start = h.fire.scene.pick(0.59, 0.27)!.log;
-    h.press(0.59, 0.27, 0, 1);
-    h.scroll(0, -25);
-    h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
-    h.hands.shortcut(() => h.hands.select('torch', true));
-    if (keyboard) h.key('Enter');
-    else h.press(0.033, 0.244, 0, 1);
-    const release = () => {
-      if (keyboard) h.up('Enter');
-      else {
-        h.send(h.window, 'pointerup', 0.033, 0.244, { buttons: 0 });
-        h.send(h.window, 'lostpointercapture', 0.033, 0.244, { buttons: 0 });
-      }
-    };
-    if (tap) release();
-    h.step();
-    assert.deepEqual(h.fire.strokes, []);
-    h.step();
-    h.step();
-    if (!tap) release();
-    h.step();
-    assert.deepEqual(h.fire.strokes.map(s => s[0]), tap ? ['torch'] : ['torch', 'torch']);
-    assert.ok(!h.hands.busy && !h.canvas.captured.size);
-    assert.ok(depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!) > 0.005);
-  }
-});
-
-test('a cancelled press waiting for a wheel turn cannot start a tool later', () => {
-  for (const stop of ['lostpointercapture', 'pointercancel', 'blur', 'stop']) {
-    const h = hearth();
-    const start = h.fire.scene.pick(0.59, 0.27)!.log;
-    h.press(0.59, 0.27, 0, 1);
-    h.scroll(0, -25);
-    h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
-    h.hands.shortcut(() => h.hands.select('water', true));
-    if (stop === 'blur') {
-      h.key(' ');
-      h.send(h.canvas, 'blur', 0, 0, {});
-    } else {
-      h.send(h.canvas, 'pointerdown', 0.033, 0.244, { pointerId: 2, button: 0, buttons: 1 });
-      if (stop === 'stop') h.hands.stopSpraying();
-      else h.send(h.window, stop, 0.033, 0.244, { pointerId: 2 });
+    if (next === 'press') {
+      h.press(0.033, 0.244, 0, 1);
+      h.send(h.window, 'pointerup', 0.033, 0.244, { buttons: 0 });
+    } else if (next === 'key') {
+      h.key('Enter');
+      h.up('Enter');
     }
     h.step();
-    h.step();
-    h.up(' ');
-    h.step();
-    assert.deepEqual(h.fire.strokes, []);
+    assert.deepEqual(h.fire.strokes.map(s => s[0]), next === 'add' ? [] : ['torch']);
+    assert.equal(h.grains().length, count + Number(next === 'add'));
     assert.ok(!h.hands.busy && !h.canvas.captured.size);
-    assert.ok(depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!) > 0.005);
+    assert.ok(Math.abs(depth(h.fire.scene.logs.find(l => l.grain === start.grain)!) - depth(start)) < 0.013);
   }
 });
 
-test('a queued sweep follows the path and stops at a button chord even if already released', () => {
-  for (const chord of [false, true]) {
-    const h = hearth(), middle = h.fire.scene.pick(0.033, 0.244)!.log.grain;
-    const last = h.fire.scene.pick(0.59, 0.27)!.log.grain;
-    h.press(0.59, 0.27, 0, 1);
-    h.scroll(0, -25);
-    h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
-    h.hands.shortcut(() => h.hands.select('sweep', true));
-    h.press(-0.18, 0.235, 0, 1);
-    if (chord) h.send(h.window, 'pointermove', 0.033, 0.244, { buttons: 3 });
-    else h.send(h.window, 'pointermove', 0.59, 0.27, {
-      buttons: 1, getCoalescedEvents: () => [h.at(-0.18, 0.65), h.at(0.59, 0.65), h.at(0.59, 0.27)],
-    });
-    h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
-    h.step();
-    h.step();
-    assert.ok(h.grains().includes(middle));
-    assert.equal(h.grains().includes(last), chord);
-    assert.ok(!h.hands.busy && !h.canvas.captured.size);
-  }
-});
-
-test('a queued re-grip with Shift and wheel adjusts depth instead of nudging the piece', () => {
+test('a new grip right after a wheel turn adjusts depth instead of nudging the piece', () => {
   const h = hearth(), start = h.fire.scene.pick(0.59, 0.27)!.log;
   for (const delta of [-100, 100]) {
     h.press(0.59, 0.27, 0, 1);
