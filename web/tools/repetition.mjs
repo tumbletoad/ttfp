@@ -59,7 +59,7 @@ await withChrome({ page, headers: { 'content-type': 'text/html' } }, async (brow
   await tab.waitForFunction(() => window.ttfp?.ready);
   await tab.evaluate(() => window.ttfp.run(12));
   // Older --page builds used a fixed surface 10 cm up.
-  const { cell, bedSurface = 0.1 } = await tab.evaluate(() => window.ttfp.lightRows(0, 1));
+  const { cell, cols, bedSurface = 0.1 } = await tab.evaluate(() => window.ttfp.lightRows(0, 1));
   const at = (m) => Math.round(m / cell);
   const above = (m) => at(bedSurface + m);
 
@@ -107,62 +107,66 @@ await withChrome({ page, headers: { 'content-type': 'text/html' } }, async (brow
 
   // Replay and peaks, at three heights, sampled 15 times a second.
   const heights = [0.05, 0.15, 0.25].map(above);
-  const series = [];
-  const steps = Math.round(seconds * 15);
-  for (let s = 0; s < steps; s++) {
+  const n = Math.round(seconds * 15);
+  if (!(n > 0)) throw new RangeError('Expected at least one sample');
+  const stride = 6;
+  const points = heights.length * Math.ceil(cols / stride);
+  const series = Array.from({ length: points }, () => new Float64Array(n));
+  for (let s = 0; s < n; s++) {
     await tab.evaluate(() => window.ttfp.run(1 / 15));
-    const rowsNow = [];
-    for (const j of heights) rowsNow.push(await rows(tab, j, j + 1));
-    series.push(rowsNow);
-  }
-  const cols = series[0][0].cols;
-  let replaySum = 0;
-  let weightSum = 0;
-  let pooled;
-  let moving = 0;
-  const variances = [];
-  for (let hIdx = 0; hIdx < heights.length; hIdx++) {
-    for (let c = 0; c < cols; c += 6) {
-      const raw = series.map((s) => s[hIdx].light[c]);
-      // Only the fire's own motion counts: the slow swell of the whole fire is taken off.
-      const half = 30;
-      const x = raw.map((v, i) => {
-        let sum = 0;
-        let n = 0;
-        for (let k = Math.max(0, i - half); k <= Math.min(raw.length - 1, i + half); k++) {
-          sum += raw[k];
-          n++;
-        }
-        return v - sum / n;
-      });
-      const r = acf(x, Math.min(25 * 15, x.length - 2));
-      let replay = 0;
-      for (let l = Math.round(1.5 * 15); l < r.length; l++) replay = Math.max(replay, r[l]);
-      const n = x.length;
-      const m = x.reduce((a, b) => a + b, 0) / n;
-      const power = [];
-      for (let k = Math.ceil((0.3 * n) / 15); k <= Math.floor((7 * n) / 15); k++) {
-        let re = 0;
-        let im = 0;
-        for (let i = 0; i < n; i++) {
-          const a = (2 * Math.PI * k * i) / n;
-          re += (x[i] - m) * Math.cos(a);
-          im -= (x[i] - m) * Math.sin(a);
-        }
-        power.push(re * re + im * im);
-      }
-      const variance = x.reduce((a, v) => a + (v - m) * (v - m), 0) / n;
-      variances.push(variance);
-      replaySum += variance * replay;
-      weightSum += variance;
-      pooled ??= new Float64Array(power.length);
-      power.forEach((v, k) => (pooled[k] += v));
+    let point = 0;
+    for (const j of heights) {
+      const { light } = await rows(tab, j, j + 1);
+      for (let c = 0; c < cols; c += stride) series[point++][s] = light[c];
     }
   }
+  let replaySum = 0;
+  let weightSum = 0;
+  const variances = [];
+  for (const [point, raw] of series.entries()) {
+    // Only the fire's own motion counts: the slow swell of the whole fire is taken off.
+    const half = 30;
+    const x = raw.map((v, i) => {
+      const lo = Math.max(0, i - half), hi = Math.min(n, i + half + 1);
+      let sum = 0;
+      for (let k = lo; k < hi; k++) sum += raw[k];
+      return v - sum / (hi - lo);
+    });
+    const r = acf(x, Math.min(25 * 15, n - 2));
+    let replay = 0;
+    for (let l = Math.round(1.5 * 15); l < r.length; l++) replay = Math.max(replay, r[l]);
+    const mean = x.reduce((a, b) => a + b, 0) / n;
+    for (let i = 0; i < n; i++) x[i] -= mean;
+    series[point] = x;
+    const variance = x.reduce((a, v) => a + v * v, 0) / n;
+    variances.push(variance);
+    replaySum += variance * replay;
+    weightSum += variance;
+  }
   const loudest = Math.max(...variances);
-  for (const v of variances) if (v > 0.01 * loudest) moving++;
-  const n = series.length;
+  const moving = variances.filter(v => v > 0.01 * loudest).length;
+
+  // Every point uses the same sampling times. Share one frequency at a time.
   const first = Math.ceil((0.3 * n) / 15);
+  const cos = new Float64Array(n), sin = new Float64Array(n);
+  const pooled = [];
+  for (let k = first; k <= Math.floor((7 * n) / 15); k++) {
+    for (let i = 0; i < n; i++) {
+      const a = (2 * Math.PI * k * i) / n;
+      cos[i] = Math.cos(a);
+      sin[i] = Math.sin(a);
+    }
+    let power = 0;
+    for (const x of series) {
+      let re = 0, im = 0;
+      for (let i = 0; i < n; i++) {
+        re += x[i] * cos[i];
+        im -= x[i] * sin[i];
+      }
+      power += re * re + im * im;
+    }
+    pooled.push(power);
+  }
   let peak = 0;
   let top = 0;
   for (let k = 0; k < pooled.length; k++) {
