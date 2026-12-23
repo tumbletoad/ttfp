@@ -12,6 +12,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
+import { readWgsl } from './tools/wgsl.mjs';
 
 const args = new Set(process.argv.slice(2));
 const dev = args.has('--dev');
@@ -23,15 +24,7 @@ const wgsl = {
   name: 'wgsl',
   setup(b) {
     b.onLoad({ filter: /\.wgsl$/ }, ({ path }) => {
-      let code = readFileSync(path, 'utf8');
-      if (!readable) {
-        code = code
-          .replace(/\/\/[^\n]*/g, '')
-          .replace(/\s+/g, ' ')
-          .replace(/ ?([{}()[\],;:=<>+\-*/%&|^!@.]) ?/g, '$1')
-          .trim();
-      }
-      return { contents: code + '\n', loader: 'text' };
+      return { contents: readWgsl(path, readable), loader: 'text' };
     });
   },
 };

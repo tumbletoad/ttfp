@@ -20,6 +20,7 @@
   "devDependencies": {
     "@webgpu/types": "0.1.74",
     "esbuild": "0.28.2",
+    "naga-wasm": "31.1.0",
     "playwright-core": "1.65.1",
     "typescript": "7.0.2"
   }
