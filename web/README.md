@@ -107,7 +107,7 @@ Press **P** or choose the pause button at the top of **Settings** to hold the fi
 
 ### Earlier piles and reloads
 
-After starting a new fire, choose **Previous pile** in **Settings → Fire** or press Shift+R to bring the wood and coals back. Each pile keeps its heated area, airflow, chimney, sparks and time left on the timer. Your current **Flames** and other tending choices still apply, and your saved choices for fresh fires stay as they are.
+After starting a new fire, choose **Previous pile** in **Settings → Fire** or press Shift+R to bring the wood and coals back. Each pile keeps its heated area, airflow, chimney, sparks, **Automatic** or **Manual** and time left on the timer. Your current **Flames** and other tending choices still apply. Going back also saves that pile's **Automatic** or **Manual** for your next fire. Your other saved choices stay as they are.
 
 The tab saves its pile whenever you leave or hide it. After a reload, a tab the browser put away or a graphics failure, the wood lies as you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. After a crash you get the pile from the last time you hid the tab, or a fresh fire. Only the active pile survives a reload.
 

@@ -582,11 +582,14 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'params', ...params });
     showKnobs();
   });
+  // How the pile was fed when the panel opened. A choice made there before a new fire is for the new one.
+  let fed = mode.value;
   const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
     hands.cancel();
     tray.hidePopover();
     if (!panel.open) {
+      fed = mode.value;
       fire.stopStirring();
       showThermo.checked = thermo.on;
       hideControls();
@@ -604,13 +607,14 @@ async function start(): Promise<void> {
   };
   const currentPile = (): Kept => ({ version: __VERSION__, seed, params: { ...params }, fire: fire.save() });
   const previousButton = panel.querySelector<HTMLButtonElement>('#previous')!;
-  type Previous = Kept & { seedNumber: number | null };
+  type Previous = Kept & { seedNumber: number | null; feed: string };
   let previous: Previous | undefined;
   const relight = (start: Opening | Previous = 'stack'): void => {
+    const feed = panel.open && typeof start === 'string' ? fed : mode.value;
     tray.hidePopover();
     panel.close();
     hands.cancel();
-    previous = { ...currentPile(), seedNumber };
+    previous = { ...currentPile(), seedNumber, feed };
     previousButton.hidden = false;
     if (typeof start === 'string') {
       seed = randomSeed();
@@ -621,8 +625,17 @@ async function start(): Promise<void> {
       seed = start.seed;
       seedNumber = start.seedNumber;
       Object.assign(params, start.params, { burn: params.burn });
+      mode.value = start.feed;
       light(start.fire);
+      tend();
     }
+  };
+  const tend = (): void => {
+    const tending = supply();
+    fire.tending = tending;
+    showRecipe();
+    save({ tending });
+    rec?.change({ kind: 'tending', ...tending });
   };
   const goBack = (): void => { if (previous) relight(previous); };
   const addWood = (): void => {
@@ -675,11 +688,7 @@ async function start(): Promise<void> {
     const t = e.target;
     if (!(t instanceof HTMLInputElement)) return;
     if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
-      const tending = supply();
-      fire.tending = tending;
-      showRecipe();
-      save({ tending });
-      rec?.change({ kind: 'tending', ...tending });
+      tend();
     } else if (t.name === 'fps') {
       fps = t.value as Fps;
       override = fps === refresh.fps ? undefined : fps;
