@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { controls } from '../src/controls';
+import { controls, fresh } from '../src/controls';
 import { seedOf } from '../src/rng';
 
 const seed = seedOf(17);
@@ -40,9 +40,12 @@ test('bad preferences leave the other controls alone', () => {
   assert.deepEqual(chosen, controls(seed, new URLSearchParams(), { sparks: 0 }));
 });
 
-test('a reload keeps the pile’s exact airflow without saving it as a new preference', () => {
-  const pile = { burn: 0.6, draft: 0.27, chimney: 0.42, sparks: 0.4, spread: 0.8 };
-  const fire = controls(seed, new URLSearchParams('chimney=0.28'), { sparks: 0 }, pile);
-  assert.deepEqual(fire.params, { ...pile, chimney: 0.28, sparks: 0 });
-  assert.deepEqual(fire.keep, { sparks: 0 });
+test('a reload keeps the active pile’s shape and leaves the other choices for fresh fires', () => {
+  const pile = { burn: 0.6, draft: 0.27, chimney: 0.42, sparks: 0.4, spread: 0 };
+  const wide = { burn: 0.75, draft: 0.9, chimney: 1, sparks: 0, spread: 0.9 };
+  const fire = controls(seed, new URLSearchParams('chimney=0.28'), wide, pile);
+  assert.deepEqual(fire.params, { ...pile, chimney: 0.28, burn: 0.75 });
+  assert.deepEqual(fire.keep, wide);
+  assert.deepEqual(controls(seed, new URLSearchParams(), fire.keep).params, wide);
+  assert.equal(fresh(seed).spread, 0.9);
 });
