@@ -191,7 +191,10 @@ interface Hand {
   before: Scene;
   hit: HandHit;
   fresh: boolean;
-  fromAdd: boolean;
+  /** The tile a new piece was pulled from. */
+  tile?: HTMLElement;
+  /** Whether it is over a tile that takes it, or came from one and has not shown half of itself since. */
+  reaching?: boolean;
   caught: boolean;
   dragged: boolean;
   trail: Sample[];
@@ -236,7 +239,8 @@ function sprayPoint(path: Point[], remaining: number): Point {
   return end;
 }
 
-export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire: () => Fire, enabled: () => boolean,
+/** `bin` takes the wood dropped on it. Each of `stock` hands out its `data-piece` when dragged. */
+export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iterable<HTMLElement>, fire: () => Fire, enabled: () => boolean,
   changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void) {
   let hand: Hand | undefined;
   let lifted: { before: Scene; hit: Hit; placing?: boolean; dropping?: number } | undefined;
@@ -245,6 +249,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let stroke: { pointerId: number; path: Point[]; fired: boolean } | undefined;
   const taps: (Point & { tool: Tool })[] = [];
   let kind: WoodKind = 'log';
+  /** A press on a wood tile. It takes a piece along once it leaves the tile. */
+  let pull: { down: PointerEvent; tile: HTMLElement } | undefined;
+  let pulled = false;
   let armed: Action | undefined;
   const mark = document.querySelector<HTMLElement>('#aim')!;
   const cut = document.querySelector<HTMLElement>('#cut')!;
@@ -278,7 +285,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     }
     return false;
   };
-  const label = add.querySelector('span')!;
   function aimAtWood(action: 'move' | 'chop') {
     const f = fire();
     const target = (at: Point) => {
@@ -338,7 +344,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     armed = action;
     canvas.tabIndex = action ? 0 : -1;
     if (isPiece(action)) kind = action;
-    label.textContent = 'Add ' + kind;
     document.body.classList.toggle('aiming', !!action);
     changed?.(action, kind);
   }
@@ -396,7 +401,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const scene = fire().scene, log = scene.fresh('hand', kind);
     const next = log && (at ? scene.place(lift(middle(log), at, true)) : quickAdd(log));
     if (log && !next) return;
-    select();
+    // Wood laid for you leaves the choice in hand for the next piece.
+    if (at || !isPiece(armed)) select();
     if (next) fire().tend(next);
     else changed?.(undefined, kind, 'full');
   }
@@ -466,7 +472,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') return true;
       if (e.key === 'Enter' && !e.repeat) {
         select();
-        add.focus();
+        bin.focus();
         return true;
       }
     }
@@ -522,33 +528,32 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (heldKey) cancel();
     mark.hidden = true;
   });
-  const begin = (e: PointerEvent) => {
+  const begin = (e: PointerEvent, tile?: HTMLElement) => {
     breeze = undefined;
     // Another finger leaves a press on the coals alone.
     if (ash && !ash.released && ash.down.pointerId !== e.pointerId) return;
     ash = undefined;
     finishGrip();
-    if (!e.isPrimary && e.pointerType === 'touch' && e.currentTarget === canvas && hand?.down.pointerType === 'touch' &&
-        hand.last.type !== 'pointerup' && (!hand.fromAdd || hand.dragged)) {
+    if (!e.isPrimary && e.pointerType === 'touch' && !tile && hand?.down.pointerType === 'touch' &&
+        hand.last.type !== 'pointerup') {
       hand.pinch ??= fingers(hand.last, e);
       return;
     }
     leaveRemote();
-    if (lifted && e.currentTarget === canvas && e.isPrimary && e.button === 0) {
+    if (lifted && !tile && e.isPrimary && e.button === 0) {
       // The click following a pickup still belongs to the first tap.
       lifted.placing = true;
       touchedWood = true;
       return;
     }
     if (busy() || !e.isPrimary) return;
-    const fromAdd = e.currentTarget === add;
-    const wheel = !fromAdd && e.button === 1 && e.buttons === 4;
+    const wheel = !tile && e.button === 1 && e.buttons === 4;
     if (!wheel && e.button !== 0) return;
     if (wheel && armed && armed !== 'sweep') return;
     touchedWood = false;
-    if (!enabled() && !fromAdd) return;
+    if (!enabled() && !tile) return;
     mark.hidden = true;
-    if (!wheel && !fromAdd && (isTool(armed) || armed === 'chop')) {
+    if (!wheel && !tile && (isTool(armed) || armed === 'chop')) {
       touchedWood = true;
       stroke = { pointerId: e.pointerId, path: [picture(e)], fired: false };
       if (armed === 'chop') { aim = picture(e); showAim(); }
@@ -556,7 +561,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       capture(canvas, e.pointerId);
       return;
     }
-    if (wheel || (!fromAdd && armed === 'sweep')) {
+    if (wheel || (!tile && armed === 'sweep')) {
       const hit = erase(picture(e));
       if (!hit && wheel) return;
       spentStart = hit === 'spent';
@@ -568,8 +573,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       capture(canvas, e.pointerId);
       return;
     }
-    const pickup = !fromAdd && armed === 'move';
-    const fresh = fromAdd || isPiece(armed);
+    const pickup = !tile && armed === 'move';
+    const fresh = !!tile || isPiece(armed);
+    if (tile) select(tile.dataset.piece as WoodKind);
     if (!pickup) select();
     const before = fire().scene;
     const at = picture(e);
@@ -591,32 +597,34 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     latest = undefined;
     const shown = inFrame(hit.log, before.halfWidth);
     const caught = !fresh && !before.landing(hit.log.grain) && !before.touching(hit.log.grain);
-    const placing = fresh && !fromAdd;
+    const placing = fresh && !tile;
     // Show one sawn end only when choosing a log well clear of the stack.
     if (placing && kind === 'log' && at.y > 0.5 &&
         before.logs.every(l => at.y > Math.max(l.a[1], l.b[1]) + 0.2)) hit.offer = 1;
-    hand = { down: e, last: e, basis: new Float64Array(9), before, hit, fresh, fromAdd, caught, dragged: placing,
+    hand = { down: e, last: e, basis: new Float64Array(9), before, hit, fresh, tile, caught, dragged: placing,
       trail: [sampled(e)], shown, visible: shown };
     // The fixed step advances falling neighbours. Keep the cancellation pile untouched.
     if (placing) {
       latest = e;
       sampleHand(true);
     } else fire().tend(caught ? before.hold(hit.log, hit.u) : before.copy(), true);
-    if (hand) capture(fromAdd ? add : canvas, e.pointerId);
+    if (!hand) return;
+    tile?.classList.add('from');
+    capture(tile ?? canvas, e.pointerId);
   };
 
   const end = () => {
     if (!hand) return;
-    const { down, fromAdd } = hand;
+    const { down, tile } = hand;
     hand = latest = undefined;
     if (armed === 'move' && !lifted) select();
-    const el = fromAdd ? add : canvas;
+    const el = tile ?? canvas;
     if (el.hasPointerCapture(down.pointerId)) el.releasePointerCapture(down.pointerId);
-    // Escape gives the pointer's Add button keyboard focus styling until it loses focus.
-    if (fromAdd) add.blur();
+    // Escape gives the pointer's tile keyboard focus styling until it loses focus.
+    tile?.blur();
     document.body.classList.remove('carrying');
-    add.classList.remove('target');
-    label.textContent = 'Add ' + kind;
+    for (const el of [bin, tile]) el?.classList.remove('target');
+    tile?.classList.remove('from');
   };
   function stopStroke() {
     const id = stroke?.pointerId;
@@ -642,7 +650,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   function cancel() {
     if (ash && canvas.hasPointerCapture(ash.down.pointerId)) canvas.releasePointerCapture(ash.down.pointerId);
-    ash = undefined;
+    ash = pull = undefined;
     stopSpraying();
     endSweep();
     const held = lifted ?? hand;
@@ -692,8 +700,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const queued = tilt && (tilt.delta || tilt.at !== tilt.goal);
     const e = latest ?? (!between && queued ? hand?.last : undefined);
     const current = fire().scene.logs.find(l => l.grain === hand?.hit.log.grain);
-    // A piece from Add has no pose to turn from before its first tick.
-    if (between && (e?.type === 'pointerup' || (hand?.fromAdd && !current))) return;
+    // A piece from its tile has no pose to turn from before its first tick.
+    if (between && (e?.type === 'pointerup' || (hand?.tile && !current))) return;
     latest = undefined;
     if (!hand) {
       if (!e) return;
@@ -711,16 +719,15 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (e && !fresh && !current) return cancel();
     const dragged = hand.dragged || !!hand.trim;
     const up = e?.type === 'pointerup';
-    if (up && dragged && (!fresh || hand.fromAdd) && !hand.trim && !moved(down, e)) return cancel();
-    if (dragged && !document.body.classList.contains('carrying')) {
-      document.body.classList.add('carrying');
-      label.textContent = fresh ? 'Cancel' : 'Remove';
-    }
+    if (up && dragged && (!fresh || hand.tile) && !hand.trim && !moved(down, e)) return cancel();
+    if (dragged) document.body.classList.add('carrying');
     const target = e ? document.elementFromPoint(e.clientX, e.clientY) : null;
+    // A new piece can also go back to its own tile.
+    const takers = hand.tile ? [bin, hand.tile] : [bin];
     if (dragged) {
       if (!between && !up) hand.trail[lastMove(hand.trail)].held = true;
       if (e) {
-        add.classList.toggle('target', add.contains(target));
+        for (const t of takers) t.classList.toggle('target', t.contains(target));
         // Keep a burst just ahead of the physical angle so even a whole lap
         // in one event takes the intended path. A support stops queued travel.
         const point = picture(e);
@@ -750,8 +757,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const room = tilt ? clearance(hand.last) : 0;
       if (tilt) tilt.room = Math.max(tilt.room, room);
       const turning = tilt && !up && room >= 0 && tilt.room - room < 0.5 * Math.min(log.ra, log.rb);
-      if (!turning && !add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
-        if (fresh && !hand.fromAdd) return cancel();
+      // Reaching a tile can lift the wood out at the top. On the way back only a pointer outside the picture takes it away.
+      hand.reaching = takers.some(t => t.classList.contains('target')) ||
+        !!hand.reaching && visible < 0.5 && clearance(hand.last) >= 0;
+      if (!turning && !hand.reaching && leaves(hand.visible, visible, hand.shown)) {
+        if (fresh && !hand.tile) return cancel();
         fire().depart(scene.place(log)!, log.grain);
         return end();
       }
@@ -772,14 +782,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         move(hit, hand.before);
         return end();
       }
-      if (fresh) next = quickAdd(hit.log);
-      else {
-        const { x, y } = project(hit.point);
-        const d = x < (hit.log.a[0] + hit.log.b[0]) / 2 ? -0.014 : 0.014;
-        next = hand.caught ? scene.place(hit.log) : scene.nudge(grain, hit.u, d);
-        fire().tap(x, y);
-      }
-    } else if (add.contains(target)) {
+      const { x, y } = project(hit.point);
+      const d = x < (hit.log.a[0] + hit.log.b[0]) / 2 ? -0.014 : 0.014;
+      next = hand.caught ? scene.place(hit.log) : scene.nudge(grain, hit.u, d);
+      fire().tap(x, y);
+    } else if (bin.contains(target)) {
       if (!fresh) next = scene.remove(grain, 'hand');
     } else if (target === canvas) {
       const log = scene.logs.find(l => l.grain === grain)!;
@@ -802,7 +809,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     end();
   }
 
-  canvas.addEventListener('pointerdown', begin);
+  canvas.addEventListener('pointerdown', e => begin(e));
   canvas.addEventListener('click', e => {
     if (lifted?.placing && e.detail && enabled() && lifted.dropping === undefined) {
       aim = picture(e);
@@ -817,7 +824,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const { x, y } = picture(down);
     fire().tap(x, y, 'ash');
   });
-  add.addEventListener('pointerdown', begin);
+  for (const tile of stock) tile.addEventListener('pointerdown', down => {
+    if (down.isPrimary && down.button === 0) pull = { down, tile };
+  });
+  // Only the click of the same press belongs to the drag.
+  window.addEventListener('pointerdown', e => { if (e.isPrimary) pulled = false; }, true);
   function scroll(e: WheelEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey || !(e.deltaX || e.deltaY)) return;
     if (!hand || hand.last.type === 'pointerup' || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged)) return;
@@ -929,11 +940,16 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   canvas.addEventListener('mousedown', e => {
     if ((armed || sweep?.button === 1) && e.button === 1) e.preventDefault();
   });
-  add.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && e.repeat) e.preventDefault();
-  });
-  add.addEventListener('click', e => { if (!e.detail) shortcut(addWood); });
   function track(e: PointerEvent) {
+    if (pull?.down.pointerId === e.pointerId) {
+      const { down, tile } = pull;
+      if (e.type === 'pointerup' || !(e.buttons & 1)) pull = undefined;
+      else if (moved(down, e) && !tile.contains(document.elementFromPoint(e.clientX, e.clientY))) {
+        pull = undefined;
+        pulled = true;
+        begin(down, tile);
+      }
+    }
     if (breeze?.from.pointerId === e.pointerId && breeze.last?.type !== 'pointerup') {
       if ((e.type === 'pointermove' && e.buttons !== 1) || clearance(e) < 0) breeze = undefined;
       // A double tap for Settings can drift farther than the start of a wood drag.
@@ -1018,7 +1034,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (coalesced?.length) for (const point of coalesced) trail.push(sampled(point));
       else trail.push(sampled(e));
       while (trail.length > 2 && trail[1].t < e.timeStamp / 1000 - 0.25) trail.shift();
-      hand.dragged ||= moved(hand.down, e) && (!hand.fresh || !add.contains(document.elementFromPoint(e.clientX, e.clientY)));
+      hand.dragged ||= moved(hand.down, e);
       latest = e;
       if (e.type === 'pointerup' && !hand.trim?.pending) sampleHand();
     } else if (e.type === 'pointermove' && e.pointerType === 'mouse') latest = e.target === canvas ? e : undefined;
@@ -1030,6 +1046,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       // Touch releases its implicit capture after pointerup, before click.
       if (breeze?.from.pointerId === e.pointerId && (breeze.last?.type !== 'pointerup' || event === 'pointercancel')) breeze = undefined;
       if (ash?.down.pointerId === e.pointerId && (!ash.released || event === 'pointercancel')) ash = undefined;
+      if (event === 'pointercancel' && pull?.down.pointerId === e.pointerId) pull = undefined;
       if (hand?.pinch?.other.pointerId === e.pointerId) hand.pinch = undefined;
       if (sweep?.pointerId === e.pointerId ||
           stroke?.pointerId === e.pointerId ||
@@ -1042,5 +1059,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, leaveRemote, shortcut, addWood,
     get busy() { return busy(); },
     get lifting() { return !!lifted; },
-    get armed() { return armed; }, get kind() { return kind; }, get touchedWood() { return touchedWood; } };
+    get armed() { return armed; }, get kind() { return kind; }, get touchedWood() { return touchedWood; },
+    /** Whether the last press took a piece along from its tile, so the click after it is not a choice. */
+    get pulled() { return pulled; } };
 }

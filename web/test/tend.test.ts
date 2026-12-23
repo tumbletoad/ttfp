@@ -195,12 +195,14 @@ class Element extends EventTarget {
   hasPointerCapture(id: number) { return this.captured.has(id); }
   releasePointerCapture(id: number) { this.captured.delete(id); }
   contains(other: unknown) { return other === this; }
-  querySelector() { return { textContent: '' }; }
+  dataset: { piece?: string } = {};
   blur() {}
 }
 
 function hearth(open = false) {
-  const canvas = new Element(), add = new Element();
+  const canvas = new Element(), bin = new Element();
+  const tiles = { log: new Element(), split: new Element(), twig: new Element() };
+  for (const [piece, tile] of Object.entries(tiles)) tile.dataset.piece = piece;
   const mark = { hidden: true, classList: new Classes(), style: { setProperty() {} } };
   const cut = { hidden: true, style: {} };
   let under: Element | null = canvas;
@@ -236,8 +238,8 @@ function hearth(open = false) {
     depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
   };
   let full = 0;
-  const hands = tending(canvas as unknown as HTMLCanvasElement, add as unknown as HTMLButtonElement,
-    () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; });
+  const hands = tending(canvas as unknown as HTMLCanvasElement, bin as unknown as HTMLElement,
+    Object.values(tiles) as unknown as HTMLElement[], () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; });
   const at = (x: number, y: number) => ({
     clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
@@ -273,7 +275,7 @@ function hearth(open = false) {
     send(window, 'wheel', 0, 0, { deltaMode: 0, deltaX, deltaY, ...more });
   const key = (key: string, more = {}) => hands.key({ key, target: canvas, ...more } as unknown as KeyboardEvent);
   const up = (key: string) => send(window, 'keyup', 0, 0, { key });
-  return { canvas, add, mark, cut, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
+  return { canvas, bin, tiles, get tile() { return tiles[hands.kind]; }, mark, cut, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
 
 test('a chop waits for release and takes only the front piece at the last aim', () => {
@@ -407,9 +409,9 @@ test('a hold or a drag on bare coals blows there until it lifts and leaves no sc
     assert.equal(steps(5).length, 0);
     move(0.1);
     assert.equal(steps(5).length, 5);
-    // A second finger on the picture or on Add neither takes the breath over nor ends it.
+    // A second finger on the picture or on a tile neither takes the breath over nor ends it.
     const other = { pointerType: 'touch', pointerId: 7, isPrimary: false, button: 0 };
-    for (const target of [h.canvas, h.add]) {
+    for (const target of [h.canvas, h.tile]) {
       h.send(target, 'pointerdown', -0.1, 0.151, { ...other, buttons: 1 });
       move(0.15);
       const held = steps(5);
@@ -495,7 +497,7 @@ test('a bed click needs a matching release and tolerates capture loss only after
   }
 });
 
-test('keyboard placement drops one piece at the crosshair and keeps Add instant', () => {
+test('keyboard placement drops one piece at the crosshair and keeps quick add instant', () => {
   for (const kind of ['log', 'split', 'twig'] as const) {
     const h = hearth(), count = h.grains().length;
     h.hands.select(kind, true);
@@ -539,21 +541,20 @@ test('keyboard placement accepts each kind of wood at all four corners', () => {
   }
 });
 
-test('holding Enter on Add lays one piece per press', () => {
+test('wood laid for you leaves the chosen kind in hand for the next piece', () => {
   const h = hearth(), count = h.grains().length;
   h.hands.select('twig', true);
-  const enter = (repeat: boolean) => {
-    const e = h.send(h.add, 'keydown', 0, 0, { key: 'Enter', repeat });
-    if (!e.defaultPrevented) h.send(h.add, 'click', 0, 0, { detail: 0 });
-  };
-  enter(false);
-  enter(true);
-  enter(true);
-  h.up('Enter');
-  assert.equal(h.grains().length, count + 1);
-  enter(false);
-  h.up('Enter');
+  h.hands.addWood();
+  assert.equal(h.hands.armed, 'twig');
+  h.hands.addWood();
   assert.equal(h.grains().length, count + 2);
+  assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
+  // Placing one by hand finishes the choice, and another request still lays the same kind.
+  h.key('Enter');
+  assert.ok(!h.hands.armed);
+  h.hands.addWood();
+  assert.ok(!h.hands.armed);
+  assert.equal(h.grains().length, count + 4);
   assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
 });
 
@@ -572,11 +573,11 @@ test('a keyboard sweep takes only the visible piece per press and follows the ar
   assert.ok(h.mark.hidden && !h.hands.armed && !h.hands.busy);
 });
 
-test('a remote Sweep tap offers another aim and a second OK safely returns to Add', () => {
+test('a remote Sweep tap offers another aim and a second OK safely returns to its tile', () => {
   const h = hearth(), count = h.grains().length;
   let focus = 'fire';
   const exit = { focus() { focus = 'exit'; } } as HTMLElement;
-  Object.assign(h.add, { focus() { focus = 'add'; } });
+  Object.assign(h.bin, { focus() { focus = 'tile'; } });
   const ok = (target: unknown) => h.hands.key({ key: 'Enter', target } as KeyboardEvent, exit);
   h.hands.select('sweep', true);
   ok(h.canvas);
@@ -585,7 +586,7 @@ test('a remote Sweep tap offers another aim and a second OK safely returns to Ad
   assert.equal(h.hands.armed, 'sweep');
   assert.ok(!h.hands.busy);
   assert.ok(ok(exit));
-  assert.equal(focus, 'add');
+  assert.equal(focus, 'tile');
   assert.ok(!h.hands.armed);
   assert.equal(h.grains().length, count - 1);
 });
@@ -715,7 +716,7 @@ test('only focused hearth keys spray, once per tick or once for a short tap', ()
   assert.ok(!h.key('ArrowLeft'));
   h.hands.select('water');
   assert.ok(h.mark.hidden);
-  assert.ok(!h.key('Enter', { target: h.add }) && !h.key('Tab'));
+  assert.ok(!h.key('Enter', { target: h.bin }) && !h.key('Tab'));
   h.key('Enter', { repeat: true });
   h.up('Enter');
   h.step();
@@ -934,7 +935,7 @@ test('a second finger can cross, move with the first or cancel without turning t
 
 test('letting go with the first finger ends the turn even while the other finger moves', () => {
   const h = hearth(), count = h.grains().length;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, firstFinger);
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, firstFinger);
   h.send(h.window, 'pointermove', 0, 0.6, firstFinger);
   h.send(h.canvas, 'pointerdown', 0.12, 0.6, secondFinger);
   h.send(h.window, 'pointermove', 0.12, 0.68, secondFinger);
@@ -945,7 +946,7 @@ test('letting go with the first finger ends the turn even while the other finger
   h.send(h.window, 'pointermove', 0.12, 0.5, secondFinger);
   h.send(h.window, 'pointerup', 0.12, 0.5, { ...secondFinger, buttons: 0 });
   assert.deepEqual(h.fire.scene.logs.at(-1), held);
-  assert.ok(!h.hands.busy && !h.add.captured.size);
+  assert.ok(!h.hands.busy && !h.tile.captured.size);
   assert.equal(h.grains().length, count + 1);
 });
 
@@ -1012,7 +1013,7 @@ test('a newly gripped piece turns and moves in depth without a drag, then cancel
     h.send(h.window, 'pointerup', 0.1, 0.64, { buttons: 0 });
     assert.deepEqual(h.fire.scene.pack(), before);
     assert.equal(h.fire.scene.fresh()!.grain, grain);
-    assert.ok(!h.hands.busy && !h.canvas.captured.size && !h.add.captured.size);
+    assert.ok(!h.hands.busy && !h.canvas.captured.size && !h.tile.captured.size);
   }
 });
 
@@ -1041,37 +1042,54 @@ test('Quick Add follows warmer coals in Manual even when many pieces remain', ()
     checkSpot(twig);
     h.hands.select('split');
     const split = fire.scene.fresh('hand', 'split')!;
-    h.over(h.add);
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
-    h.send(h.window, 'pointerup', 0.6, 0.86, { button: 0, buttons: 0 });
+    h.hands.addWood();
     checkSpot(split);
   }
 });
 
-test('Add, drag from Add and keyboard activation request the selected stock, even after Escape', () => {
-  for (const kind of ['log', 'split', 'twig'] as const) for (const use of ['tap', 'drag', 'key']) {
+test('dragging a tile places its own kind, whatever was chosen, and a tap leaves the choice to the click', () => {
+  for (const kind of ['log', 'split', 'twig'] as const) for (const use of ['tap', 'wobble', 'drag']) {
     const h = hearth(), before = h.grains().length, requested: unknown[][] = [];
     const stock = h.fire.scene.fresh.bind(h.fire.scene);
     h.fire.scene.fresh = (...args) => { requested.push(args); return stock(...args); };
-    h.hands.select(kind);
-    if (use === 'key') {
-      h.hands.cancel();
-      h.send(h.add, 'click', 0.6, 0.86, { detail: 0 });
-    } else {
-      h.over(h.add);
-      h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1, pointerType: 'touch' });
-      if (use === 'drag') {
-        h.over(h.canvas);
-        h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1, pointerType: 'touch' });
-        h.step();
-      }
-      h.send(h.window, 'pointerup', use === 'drag' ? 0.1 : 0.6, use === 'drag' ? 0.55 : 0.86,
-        { buttons: 0, pointerType: 'touch' });
-      h.send(h.add, 'click', 0.6, 0.86, { detail: 1 });
+    const tile = h.tiles[kind];
+    h.hands.select('water');
+    h.over(tile);
+    h.send(tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1, pointerType: 'touch' });
+    assert.ok(!h.hands.busy);
+    if (use === 'wobble') h.send(h.window, 'pointermove', 0.58, 0.85, { buttons: 1, pointerType: 'touch' });
+    if (use === 'drag') {
+      h.over(h.canvas);
+      h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1, pointerType: 'touch' });
+      assert.ok(h.hands.busy);
+      h.step();
     }
-    assert.deepEqual(requested, [['hand', kind]]);
-    assert.equal(h.grains().length, before + 1);
-    assert.ok(!h.hands.busy && !h.hands.armed);
+    h.send(h.window, 'pointerup', use === 'drag' ? 0.1 : 0.6, use === 'drag' ? 0.55 : 0.86,
+      { buttons: 0, pointerType: 'touch' });
+    const drag = use === 'drag';
+    assert.equal(h.hands.pulled, drag);
+    assert.deepEqual(requested, drag ? [['hand', kind]] : []);
+    assert.equal(h.grains().length, before + Number(drag));
+    assert.equal(h.hands.kind, drag ? kind : 'log');
+    assert.equal(h.hands.armed, drag ? undefined : 'water');
+    assert.ok(!h.hands.busy);
+  }
+});
+
+test('a new piece dropped on Remove or on its own tile goes back', () => {
+  for (const kind of ['log', 'split', 'twig'] as const) for (const own of [false, true]) {
+    const h = hearth(), before = h.fire.scene.pack(), tile = h.tiles[kind], taker = own ? tile : h.bin;
+    h.send(tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
+    h.step();
+    assert.ok(tile.classList.contains('from'));
+    h.over(taker);
+    h.send(h.window, 'pointermove', 0.6, 0.85, { buttons: 1 });
+    h.step();
+    assert.ok(taker.classList.contains('target'));
+    h.send(h.window, 'pointerup', 0.6, 0.85, { buttons: 0 });
+    assert.ok(!h.hands.busy && !taker.classList.contains('target') && !tile.classList.contains('from'));
+    assert.deepEqual(h.fire.scene.pack(), before);
   }
 });
 
@@ -1274,17 +1292,20 @@ test('a middle press cannot sweep away wood while placing a piece or aiming a to
   }
 });
 
-test('both quick add and cursor placement report when the hearth has no room', () => {
+test('quick add, a drag from a tile and cursor placement report when the hearth has no room', () => {
   const h = hearth();
   h.fire.scene.fresh = () => undefined;
-  h.send(h.add, 'click', 0.6, 0.86, { detail: 0 });
+  h.hands.addWood();
   assert.equal(h.full(), 1);
   h.hands.select('twig');
   h.press(0.033, 0.244, 0, 1);
   assert.equal(h.full(), 2);
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
+  assert.equal(h.full(), 3);
   h.hands.select('log', true);
   h.key(' ');
-  assert.equal(h.full(), 3);
+  assert.equal(h.full(), 4);
   assert.ok(h.mark.hidden && !h.hands.armed);
   assert.equal(h.tended.length, 0);
 });
@@ -1408,7 +1429,7 @@ test('a blocked or cancelled placement never picks up existing wood or spends th
       h.over(null);
       h.send(h.window, 'pointermove', 2, 0.64, { buttons: 1 });
       for (let i = 0; i < 50 && h.hands.busy; i++) h.step();
-    } else h.over(h.add);
+    } else h.over(h.bin);
     h.send(h.window, 'pointerup', 0.6, 0.86, { buttons: 0 });
     assert.ok(!h.hands.busy && !h.hands.armed && !h.canvas.captured.size);
     assert.equal(h.taps(), 0);
@@ -1419,7 +1440,7 @@ test('a blocked or cancelled placement never picks up existing wood or spends th
 
 test('one reverse notch turns away from a support after several blocked turns', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', -0.288, 0.306, { buttons: 1 });
   for (let i = 0; i < 30; i++) h.step();
   for (let i = 0; i < 3; i++) {
@@ -1436,7 +1457,7 @@ test('one reverse notch turns away from a support after several blocked turns', 
 test('letting go during the final wheel turn completes it as the piece drops', () => {
   for (const wait of [0, 1, 3, 7]) {
     const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
     h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
     for (let i = 0; i < 20; i++) h.step();
     const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
@@ -1458,7 +1479,7 @@ test('letting go during the final wheel turn completes it as the piece drops', (
 
 test('a slight pointer drift as a wheel turns does not throw the log past its mark', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
   const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
@@ -1710,7 +1731,7 @@ test('a last depth adjustment against the pile does not send the wood sliding aw
 
 test('turning a sliding piece at release keeps its travel and finishes the turn', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.65, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
   const a = held(), length = Math.hypot(...a.b.map((x, i) => x - a.a[i]));
@@ -1728,7 +1749,7 @@ test('turning a sliding piece at release keeps its travel and finishes the turn'
 
 test('a wheel adjustment immediately before a flick keeps the throw', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
   h.scroll(-100);
@@ -1742,7 +1763,7 @@ test('a wheel adjustment immediately before a flick keeps the throw', () => {
 function sweepHeavyLog(x: number, wheel = false) {
   const h = hearth();
   h.fire.scene = pile(102);
-  h.send(h.add, 'pointerdown', 0.56, 0.82, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.56, 0.82, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', x, 0.6, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
   const start = depth(h.fire.scene.logs.at(-1)!);
@@ -1772,7 +1793,7 @@ test('sideways motion leaves the last depth adjustment free to finish', () => {
 
 test('releasing a braked drag does not launch the wood again', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
   for (const x of [0.05, 0.09, 0.11, 0.105]) {
@@ -1790,7 +1811,7 @@ test('releasing a braked drag does not launch the wood again', () => {
 test('a quick stroke from a still grip throws equally far across event rates', () => {
   for (const count of [1, 2, 5, 40]) {
     const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
     h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
     for (let i = 0; i < 30; i++) h.step();
     for (let i = 1; i <= count; i++) h.send(h.window, 'pointermove', 0.06 * i / count, 0.6, { buttons: 1 }, 40 / count);
@@ -1803,7 +1824,7 @@ test('a quick stroke from a still grip throws equally far across event rates', (
 
 test('a coalesced flick can turn back and release at the previous pointer position', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
   for (let i = 0; i < 30; i++) h.step();
   const getCoalescedEvents = () => [0.08, 0.04, 0].map((x, i) => ({ ...h.at(x, 0.6), timeStamp: 500 + 30 * i }));
@@ -1871,7 +1892,7 @@ test('small cross-axis motion leaves the other end-drag control available', () =
 
 test('eight side wheel notches cross the hearth and Shift still makes small corrections', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.6, { buttons: 1 });
   for (const sign of [-1, 1]) {
     for (let i = 0; i < 8; i++) {
@@ -1888,10 +1909,10 @@ test('eight side wheel notches cross the hearth and Shift still makes small corr
   }
 });
 
-test('a drag from Add accepts both wheel axes before the first tick and leaves browser zoom alone', () => {
+test('a drag from a tile accepts both wheel axes before the first tick and leaves browser zoom alone', () => {
   const h = hearth(), log = h.fire.scene.fresh()!;
   assert.ok(!h.scroll(100).defaultPrevented);
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0.1, 0.6, { buttons: 1 });
   for (const key of ['ctrlKey', 'metaKey']) assert.ok(!h.scroll(100, 0, { [key]: true }).defaultPrevented);
   h.scroll(-3, -3, { deltaMode: 1 });
@@ -1950,7 +1971,7 @@ test('each lap turns the picked wood through vertical, swings in depth and retra
 
 test('a fresh log flips flat, turns crosswise and carries on past the crosswise lay', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
   for (let i = 0; i < 30; i++) h.step();
   const start = basis(held());
@@ -1975,7 +1996,7 @@ test('a fresh log flips flat, turns crosswise and carries on past the crosswise 
 test('the wheel still turns the same way after dropping and picking up a flipped log', () => {
   const h = hearth();
   for (const grain of h.grains()) h.fire.scene = h.fire.scene.remove(grain);
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
   for (let i = 0; i < 30; i++) h.step();
   h.scroll(-4000);
@@ -2067,7 +2088,7 @@ test('letting go beyond the edge keeps the next press while the last notch settl
 
 test('opposite wheel notches in the same frame add up before the log starts to turn', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
   for (let i = 0; i < 30; i++) h.step();
   const start = basis(held());
@@ -2083,7 +2104,7 @@ test('opposite wheel notches in the same frame add up before the log starts to t
 
 test('one notch back cancels the rest of a fast spin in the air', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 });
   for (let i = 0; i < 30; i++) h.step();
   h.scroll(-8000);
@@ -2177,10 +2198,10 @@ test('a preview on a support keeps the turn when a depth notch follows', () => {
   close(turn(true), turn(false));
 });
 
-test('a burst on the first move from Add starts at the same angle across draws', () => {
+test('a burst on the first move from a tile starts at the same angle across draws', () => {
   const turn = (draw: boolean) => {
     const h = hearth();
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
     h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 }, 10);
     h.scroll(-8000);
     if (draw) h.hands.between();
@@ -2193,7 +2214,7 @@ test('a burst on the first move from Add starts at the same angle across draws',
 
 test('a depth notch just short of vertical keeps the same side of the bark up', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', -0.1, 0.4, { buttons: 1 });
   for (let i = 0; i < 40; i++) h.step();
   h.scroll(-3000);
@@ -2211,9 +2232,9 @@ test('a depth notch just short of vertical keeps the same side of the bark up', 
   assert.ok(basis(held())[0] < -0.2);
 });
 
-test('a wheel burst on Add takes the long way around and the last notch can cross vertical on release', () => {
+test('a wheel burst on a new log takes the long way around and the last notch can cross vertical on release', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
   for (let i = 0; i < 20; i++) h.step();
   h.scroll(-100 * 99.5);
@@ -2238,7 +2259,7 @@ test('a wheel burst on Add takes the long way around and the last notch can cros
 test('a long wheel burst stops when a stationary hand releases the log', () => {
   for (const delay of [5, 14, 70]) {
     const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
     h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 });
     for (let i = 0; i < 30; i++) h.step();
     h.scroll(-8000);
@@ -2254,7 +2275,7 @@ test('a long wheel burst stops when a stationary hand releases the log', () => {
 
 test('scroll stops at the depth limits and reverses by a fraction of a notch', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
   h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
   for (const sign of [-1, 1]) {
     for (let i = 0; i < 10; i++) h.scroll(0, sign * 10, { deltaMode: 2 });
@@ -2648,7 +2669,7 @@ test('a small drift back to the picked spot commits a wheel adjustment', () => {
 
 test('without capture the window still tracks a drag and releases a missed mouse-up', () => {
   for (const fresh of [true, false]) {
-    const h = hearth(), before = h.fire.scene.pack(), start = fresh ? h.add : h.canvas;
+    const h = hearth(), before = h.fire.scene.pack(), start = fresh ? h.tile : h.canvas;
     start.setPointerCapture = () => { throw new DOMException('inactive', 'NotFoundError'); };
     h.send(start, 'pointerdown', 0.59, 0.27, { button: 0, buttons: 1 });
     h.send(h.window, 'pointermove', 0.2, 0.55, { buttons: 1 });
@@ -2673,21 +2694,22 @@ test('a wheel adjustment without translating is a placement, while a touch remai
   }
 });
 
-test('cancelling Add before or after a move leaves the next keyboard activation intact', () => {
+test('cancelling a drag from a tile before or after a move leaves the pile and the next request intact', () => {
   for (const drag of [true, false]) {
     const h = hearth(), before = h.fire.scene.pack(), count = h.grains().length;
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
     if (drag) {
       h.send(h.window, 'pointermove', 0.1, 0.55, { buttons: 1 });
       h.scroll(-100, 100);
       h.step();
     }
     h.hands.cancel();
+    h.send(h.window, 'pointermove', 0.2, 0.5, { buttons: 1 });
     h.send(h.window, 'pointerup', 0.6, 0.86, { buttons: 0 });
-    h.send(h.add, 'click', 0.6, 0.86, { detail: 1 });
-    assert.equal(h.add.captured.size, 0);
+    assert.ok(!h.hands.busy);
+    assert.equal(h.tile.captured.size, 0);
     assert.deepEqual(h.fire.scene.pack(), before);
-    h.send(h.add, 'click', 0.6, 0.86, { detail: 0 });
+    h.hands.addWood();
     assert.equal(h.grains().length, count + 1);
   }
 });
@@ -2817,10 +2839,10 @@ test('a log dragged out by a side or the top goes once under half of it shows an
   }
 });
 
-test('a drag from Add can cross the edge and come back before its first tick', () => {
+test('a drag from a tile can cross the edge and come back before its first tick', () => {
   for (const back of [false, true]) {
     const h = hearth(), edge = h.fire.scene.halfWidth;
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.tile, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
     const move = (x: number) => {
       h.over(x > edge ? null : h.canvas);
       h.send(h.window, 'pointermove', x, 0.7, { buttons: 1 });
@@ -2836,13 +2858,13 @@ test('a drag from Add can cross the edge and come back before its first tick', (
   }
 });
 
-test('a carried-out Add and the halves broken by its last blow have distinct grains', () => {
+test('a carried-out new log and the halves broken by its last blow have distinct grains', () => {
   const h = hearth(), parent = h.fire.scene.logs[0];
   const preview = h.fire.scene.fresh()!.grain;
   h.fire.depart = (scene, grain) => {
     h.fire.scene = scene.erode(parent, 0.5).remove(grain, 'hand');
   };
-  h.send(h.add, 'pointerdown', 0.65, 0.87, { button: 0, buttons: 1 });
+  h.send(h.tile, 'pointerdown', 0.65, 0.87, { button: 0, buttons: 1 });
   for (const x of [0, -1]) {
     h.send(h.window, 'pointermove', x, 0.65, { buttons: 1 });
     for (let i = 0; i < 30 && h.hands.busy; i++) h.step();
@@ -2865,9 +2887,41 @@ test('a release far off the page goes only if the wood it carried left the pictu
   assert.deepEqual(held.fire.scene.pack(), before);
 });
 
+test('wood that crosses Remove stays in hand until half of it shows again or the pointer leaves the picture', () => {
+  for (const out of [false, true]) {
+    const h = hearth();
+    for (const grain of h.grains()) h.fire.scene = h.fire.scene.remove(grain);
+    const { grain } = h.fire.scene.fresh()!;
+    h.fire.scene = h.fire.scene.place(grip(h.fire.scene.fresh()!, 0.5, [0, 0.25, 0]))!;
+    for (let i = 0; i < 120; i++) h.step();
+    // Gripped by its lower edge, the log's middle passes the top before the pointer does.
+    const { a, b } = h.fire.scene.logs[0];
+    let y = (a[1] + b[1]) / 2 - SLANT * (a[2] + b[2]) / 2;
+    while (h.fire.scene.pick(0, y - 0.002)) y -= 0.002;
+    h.press(0, y, 0, 1);
+    const to = (y: number, el = h.canvas) => {
+      h.over(el);
+      h.send(h.window, 'pointermove', 0, y, { buttons: 1 });
+      h.step();
+    };
+    for (let at = y; at < 0.8; at += 0.02) to(at);
+    for (const at of [0.82, 0.85, 0.89]) to(at, h.bin);
+    const held = () => h.fire.scene.logs.find(l => l.grain === grain)!;
+    assert.ok(inFrame(held(), h.fire.scene.halfWidth) < 0.5);
+    to(out ? 0.91 : 0.88);
+    assert.equal(h.hands.busy, !out);
+    assert.deepEqual(h.fire.departed, out ? [grain] : []);
+    if (out) continue;
+    for (const at of [0.8, 0.7, 0.6]) to(at);
+    // From here it can leave again as usual.
+    for (let at = 0.61; at < 0.895 && h.hands.busy; at += 0.01) to(at);
+    assert.deepEqual(h.fire.departed, [grain]);
+  }
+});
+
 test('wood carried over Remove goes there, wherever it is', () => {
   const h = hearth(), grain = h.fire.scene.pick(0.59, 0.27)!.log.grain;
-  h.over(h.add);
+  h.over(h.bin);
   drag(h, [0.59, 0.27], [[0.59, 0.35], [3, 0.35]]);
   assert.deepEqual(h.fire.departed, []);
   assert.ok(!h.grains().includes(grain));
@@ -2992,7 +3046,7 @@ test('a tap or a hand names the wood it moves from the fire, so it keeps its hea
   const moves = hand.tended.slice(1);
   assert.ok(moves.length > 1 && moves.every(t => t.picked === held));
   const fresh = hearth(), log = fresh.fire.scene.fresh()!;
-  fresh.send(fresh.add, 'pointerdown', 0, 0.4, { button: 0, buttons: 1 });
+  fresh.send(fresh.tile, 'pointerdown', 0, 0.4, { button: 0, buttons: 1 });
   for (const [x, y] of [[0, 0.45], [0.1, 0.4]]) {
     fresh.send(fresh.window, 'pointermove', x, y, { buttons: 1 });
     fresh.step();
