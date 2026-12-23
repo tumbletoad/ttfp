@@ -535,7 +535,8 @@ test('tables keep workloads and thermal states apart, and count runs that failed
   assert.equal(throttledOf(['Nominal', 'Moderate']), true);
 });
 
-test('the portable lock is written whole, taken from a dead holder, and waited for from a live one', async () => {
+test('the portable lock is written whole, taken from a dead holder, and waited for from a live one', { timeout: 5000 }, async (t) => {
+  advanceClock(t, 100);
   const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
   const path = join(dir, 'lock');
   // Pid 1 runs with start "s1"; every other pid but ours is gone.
@@ -552,7 +553,7 @@ test('the portable lock is written whole, taken from a dead holder, and waited f
     writeFileSync(path, JSON.stringify({ pid: 1, start: 's1' }));
     let got = false;
     const waiting = lockFile(adapter, path).then((r) => { got = true; return r; });
-    await new Promise((ok) => setTimeout(ok, 1500));
+    await sleep(1500);
     assert.equal(got, false);
     rmSync(path);
     (await waiting)();
