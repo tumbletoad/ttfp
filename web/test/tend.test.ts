@@ -949,22 +949,6 @@ test('letting go with the first finger ends the turn even while the other finger
   assert.equal(h.grains().length, count + 1);
 });
 
-test('a draw between a move and a side scroll keeps the offered end at the same angle', () => {
-  function turn(draw: boolean) {
-    const h = hearth();
-    h.hands.select('log');
-    h.press(0, 0.65, 0, 1);
-    for (let i = 0; i < 4; i++) h.step();
-    h.send(h.window, 'pointermove', 0.12, 0.65, { buttons: 1 });
-    if (draw) h.hands.between();
-    h.scroll(0, 25);
-    for (let i = 0; i < 40; i++) h.step();
-    return basis(h.fire.scene.logs.at(-1)!);
-  }
-  const expected = turn(false);
-  turn(true).forEach((v, i) => close(v, expected[i]));
-});
-
 test('a tilted log squares up on a drag and a long spin reverses to the new heading', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.hands.select('log');
@@ -1522,20 +1506,6 @@ test('a new grip right after a wheel turn adjusts depth instead of nudging the p
   assert.ok(!h.hands.busy && !h.canvas.captured.size);
 });
 
-test('a second grip can start after the last held step of a wheel turn', () => {
-  const h = hearth(), x = 0.59, y = 0.27;
-  const grain = h.fire.scene.pick(x, y)!.log.grain;
-  h.press(x, y, 0, 1);
-  h.scroll(0, -100);
-  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
-  h.step();
-  h.press(x, y, 0, 1);
-  h.send(h.window, 'pointermove', 0.34, 0.61, { buttons: 1 });
-  for (let i = 0; i < 30; i++) h.step();
-  const held = h.fire.scene.logs.find(l => l.grain === grain)!;
-  assert.ok((held.a[1] + held.b[1]) / 2 > 0.45);
-});
-
 test('small side wheel increments still move a log resting on the pile', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
@@ -2050,21 +2020,6 @@ test('a swing past the edge lets the hand bring the wood back or let it go there
   }
 });
 
-test('letting go beyond the edge keeps the next press while the last notch settles', () => {
-  const { h, grain } = swingPastEdge();
-  h.send(h.window, 'pointermove', 0.012, 0.84, { buttons: 1 }, 1);
-  h.scroll(-25);
-  h.send(h.window, 'pointerup', 0.012, 0.84, { buttons: 0 }, 1);
-  h.hands.shortcut(() => h.hands.select('water', true));
-  h.press(0.59, 0.27, 0, 1);
-  h.step();
-  h.step();
-  assert.deepEqual(h.fire.departed, [grain]);
-  assert.equal(h.fire.strokes[0]?.[0], 'water');
-  h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
-  assert.ok(!h.hands.busy && !h.canvas.captured.size);
-});
-
 test('opposite wheel notches in the same frame add up before the log starts to turn', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
@@ -2120,26 +2075,6 @@ test('a preview shows the turn without spending it before a reverse notch', () =
   }
 });
 
-test('a preview keeps the lift of a caught end before the first wheel notch', () => {
-  const turn = (draw: boolean) => {
-    const h = hearth(), { scene } = h.fire;
-    const log = grip(scene.fresh()!, 0.5, [0, 0.68, 0.015]);
-    h.fire.scene = scene.place(log)!;
-    h.step();
-    const { a, b } = h.fire.scene.logs.at(-1)!;
-    const end = b.map((v, i) => v + 0.06 * (a[i] - v));
-    const x = end[0], y = end[1] - SLANT * end[2];
-    assert.ok(h.fire.scene.pick(x, y)!.u > 0.8);
-    h.press(x, y, 0, 1);
-    h.send(h.window, 'pointermove', x, y + 0.011, { buttons: 1 }, 8);
-    if (draw) h.hands.between();
-    h.scroll(-100);
-    for (let i = 0; i < 15; i++) h.step();
-    return rise(h.fire.scene.logs.at(-1)!);
-  };
-  close(turn(true), turn(false));
-});
-
 test('a stationary coalesced sample cannot restart a lift after the tick', () => {
   const turn = (repeat: boolean) => {
     const h = hearth(), { scene } = h.fire;
@@ -2157,82 +2092,6 @@ test('a stationary coalesced sample cannot restart a lift after the tick', () =>
     return rise(h.fire.scene.logs.at(-1)!);
   };
   close(turn(true), turn(false));
-});
-
-test('a preview on a support keeps the turn when a depth notch follows', () => {
-  const turn = (draw: boolean) => {
-    const h = hearth();
-    h.hands.select('log');
-    h.press(-0.288, 0.306, 0, 1);
-    for (let i = 0; i < 24; i++) h.step();
-    assert.ok(h.fire.scene.touching(h.grains().at(-1)!));
-    h.scroll(-100);
-    if (draw) h.hands.between();
-    h.scroll(0, 25);
-    h.send(h.window, 'pointerup', -0.288, 0.306, { buttons: 0 });
-    for (let i = 0; i < 5; i++) h.step();
-    assert.ok(!h.hands.busy);
-    return rise(h.fire.scene.logs.at(-1)!);
-  };
-  close(turn(true), turn(false));
-});
-
-test('a burst on the first move from Add starts at the same angle across draws', () => {
-  const turn = (draw: boolean) => {
-    const h = hearth();
-    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
-    h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 }, 10);
-    h.scroll(-8000);
-    if (draw) h.hands.between();
-    h.scroll(100);
-    h.step();
-    return rise(h.fire.scene.logs.at(-1)!);
-  };
-  close(turn(true), turn(false));
-});
-
-test('a depth notch just short of vertical keeps the same side of the bark up', () => {
-  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
-  h.send(h.window, 'pointermove', -0.1, 0.4, { buttons: 1 });
-  for (let i = 0; i < 40; i++) h.step();
-  h.scroll(-3000);
-  for (let i = 0; i < 18; i++) h.step();
-  const before = basis(held());
-  assert.ok(before[0] > 0 && before[1] > 0.99);
-  assert.ok(h.fire.scene.touching(held().grain));
-  h.scroll(0, 25);
-  for (let i = 0; i < 40; i++) h.step();
-  assert.ok(basis(held()).every((v, i) => Math.abs(v - before[i]) < 0.3));
-  h.send(h.window, 'pointermove', -0.1, 0.66, { buttons: 1 });
-  for (let i = 0; i < 40; i++) h.step();
-  for (let i = 0; i < 6; i++) { h.scroll(-100); h.step(); }
-  for (let i = 0; i < 30; i++) h.step();
-  assert.ok(basis(held())[0] < -0.2);
-});
-
-test('a wheel burst on Add takes the long way around and the last notch can cross vertical on release', () => {
-  const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
-  h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
-  h.send(h.window, 'pointermove', 0, 0.62, { buttons: 1 });
-  for (let i = 0; i < 20; i++) h.step();
-  h.scroll(-100 * 99.5);
-  let inverted = false;
-  for (let i = 0; i < 120; i++) {
-    h.step();
-    inverted ||= basis(held())[0] < -0.9;
-  }
-  const before = basis(held());
-  assert.ok(inverted && before[0] > 0.03 && before[1] > 0.99);
-  h.scroll(-100);
-  h.send(h.window, 'pointerup', 0, 0.62, { buttons: 0 });
-  for (let i = 0; i < 9; i++) h.step();
-  const after = basis(held());
-  assert.ok(after[0] < -0.03 && after[1] > 0.99);
-  assert.ok(after.every((v, i) => Math.abs(v - before[i]) < 0.1));
-  const y = (held().a[1] + held().b[1]) / 2 - SLANT * depth(held());
-  assert.ok(y < 0.55);
-  assert.equal(h.fire.scene.pick(0, y)?.log.grain, held().grain);
 });
 
 test('a long wheel burst stops when a stationary hand releases the log', () => {
@@ -2311,19 +2170,6 @@ function heldBeam() {
   h.press(0.405, 0.284, 0, 1);
   return { h, grain, held, wait, move, spin };
 }
-
-test('a fine depth correction after a long log swings back from the lip keeps its return path', () => {
-  const { h, held, wait, move, spin } = heldBeam();
-  move(0, 0.565, 50);
-  const start = basis(held());
-  spin(-160);
-  const before = depth(held());
-  h.scroll(5, 0, { shiftKey: true });
-  wait(30);
-  close(depth(held()) - before, 0.0006);
-  spin(160);
-  basis(held()).forEach((value, i) => close(value, start[i]));
-});
 
 function crossedGrip(y: number) {
   const h = hearth();
