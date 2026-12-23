@@ -301,16 +301,15 @@ body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #t
 #thermo, #aim { pointer-events: none; }
 .carrying :is(#thermo-read, #intent) { visibility: hidden; }
 /* The picture stands in the middle of the window at the window's height, also while that changes. */
-#thermo i, #aim, #cut { position: fixed; left: calc(50% + var(--x, 0) * 100dvh); translate: -50% -50%; }
 #thermo i, #aim {
-  z-index: 1; top: calc(var(--v, .5) * 100%); width: 25px; height: 25px;
+  position: fixed; z-index: 1; left: calc(50% + var(--x, 0) * 100dvh); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
   mask: radial-gradient(circle, transparent 4px, #000 4.5px); filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
 }
 #thermo.pinned i { --c: var(--gold); }
 #aim.ready { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--gold); }
 #cut {
-  width: 2px; pointer-events: none;
+  position: fixed; translate: -50% -50%; width: 2px; pointer-events: none;
   background: var(--gold); box-shadow: 0 0 0 1px #1a0906b0; border-radius: 2px;
 }
 body:has(#aim:not([hidden])) canvas { cursor: none; }

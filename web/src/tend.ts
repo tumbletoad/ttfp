@@ -307,7 +307,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const { a, b, ra, rb } = hit.log;
     const start = project(a), end = project(b);
     const dx = end.x - start.x, dy = end.y - start.y;
-    cut.style.setProperty('--x', String((start.x + u * dx) / VIEW_HEIGHT));
+    cut.style.left = `${50 + 50 * (start.x + u * dx) / f.scene.halfWidth}%`;
     cut.style.top = `${100 * (1 - (start.y + u * dy) / VIEW_HEIGHT)}%`;
     cut.style.rotate = `${Math.atan2(-dy, dx)}rad`;
     cut.style.height = `calc(12px + ${200 * (ra + u * (rb - ra)) / VIEW_HEIGHT}%)`;
