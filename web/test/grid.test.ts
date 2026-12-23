@@ -10,12 +10,12 @@ test('one second of flame readings covers exactly sixty steps', () => {
   assert.deepEqual([...sampleSteps(1, 0.125)], [8, 7, 8, 7, 8, 7, 8, 7]);
 });
 
-test('a wide window on a device that binds 20 MiB gets a grid that fits it', () => {
+test('a wide window on a device that binds 16 MiB gets a grid that fits it', () => {
   const asked = gridFor(1440, 300, 384);
-  assert.ok(Grid.bytes(...asked) > 20 * MIB, 'the case needs a grid larger than the limit');
-  const fits = gridWithin(1440, 300, 384, 20 * MIB);
+  assert.ok(Grid.bytes(...asked) > 16 * MIB, 'the case needs a grid larger than the limit');
+  const fits = gridWithin(1440, 300, 384, 16 * MIB);
   assert.ok(fits, 'no grid fits');
-  assert.ok(Grid.bytes(...fits) <= 20 * MIB);
+  assert.ok(Grid.bytes(...fits) <= 16 * MIB);
   assert.ok(fits[1] < asked[1] && fits[1] >= 256, `${fits[1]} rows`);
 });
 
@@ -36,7 +36,7 @@ test('a device with room keeps the rows asked for', () => {
 });
 
 test('a device that cannot hold the smallest grid gets none', () => {
-  assert.equal(gridWithin(1920, 1080, 384, 1 * MIB), undefined);
+  assert.equal(gridWithin(1920, 1080, 384, 0.5 * MIB), undefined);
 });
 
 test('rows asked for below the least are taken as the least, as the grid itself does', () => {
