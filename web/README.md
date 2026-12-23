@@ -36,7 +36,7 @@ Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Sett
 | A | Add the selected kind of wood |
 | G | Move a piece without dragging |
 | K | Chop a log in two |
-| X | Sweep wood away |
+| X | Remove wood |
 | W, F, B | Choose water, fuel or the blowtorch. The same key puts it away |
 | R | Light a fresh fire |
 | Shift+R | Switch to the previous pile |
@@ -62,7 +62,7 @@ Fresh wood has to dry and heat up before it flames. A twig catches quickly, a sp
 - **Two fingers.** Hold the wood with one finger and put a second on the hearth. Twist to turn the log, spread to pull it closer or pinch to push it back.
 - **Move without dragging.** Choose **Move**, tap a piece to lift it, then tap where to set it down.
 - **Chop.** Choose **Chop** and slide along a log. The gold line shows the cut and stops short of either end. Release to chop, or use the arrows and press Enter. Escape cancels. The two pieces keep the heat and fuel from their part of the log. You can move them separately or chop a long piece again.
-- **Remove.** Middle-click a piece, or drop it on **Add**, which reads **Remove** while you drag. Drag with the middle button, or choose **Sweep** and drag, to clear a path. A log that you drag, drop or throw more than halfway out of the picture fades away. One that slides on the hearth can go until less than a third remains in view.
+- **Remove.** Middle-click a piece, or drop it on **Add**, which reads **Remove** while you drag. Drag with the middle button, or choose **Remove** and drag, to clear a path. A log that you drag, drop or throw more than halfway out of the picture fades away. One that slides on the hearth can go until less than a third remains in view.
 
 Escape cancels a drag and restores the pile, except for wood that already left the picture. Letting go where you started does the same if you have not used the wheel. Escape also stops a sweep, but what you swept away stays out.
 
@@ -78,7 +78,7 @@ Tap the pale ash on the coals to brush a little aside. Hold there to blow. The c
 
 ### Keyboard and remote
 
-Choose wood, a tool, **Move** or **Sweep** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place a piece, or to lift one and put it down. A gold ring shows where you can pick up wood. Keep the key down and move to spray or sweep a path. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. In Settings, the left and right arrows switch tabs when a tab has focus.
+Choose wood, a tool, **Move** or **Remove** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place a piece, or to lift one and put it down. A gold ring shows where you can pick up wood. Keep the key down and move to spray or sweep a path. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. In Settings, the left and right arrows switch tabs when a tab has focus.
 
 On a remote, press an arrow or OK to focus **Add**. **Tend the fire** is on its left and **Settings** on its right. In Settings, Up and Down move between rows, Left and Right change a choice and OK toggles a switch. To close a menu, press Up from the tabs of Settings or the first row of wood, then OK. While you aim, hold Up to reach the top of the fire, then press Up again to focus ×. OK there puts away the tool or the thermometer, and Down returns to aiming. After sweeping one piece the focus is on × as well.
 
