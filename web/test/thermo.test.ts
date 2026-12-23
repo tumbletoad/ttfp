@@ -75,7 +75,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
     const fire = { probe: () => ({ ...renderer.probe, wood: ledger(), conditions: taken().conditions, grid }) } as unknown as Fire;
     const buffer = new Uint8Array(512);
     const meter: Thermometer = Object.assign(Object.create(Thermometer.prototype), {
-      on: true, u: 0.5, v: 0.8, due: 0, buffer: { size: buffer.length },
+      on: true, x: 0, v: 0.8, side: 0.5, due: 0, buffer: { size: buffer.length },
     });
     meter.encode({
       copyBufferToBuffer() {},
@@ -279,12 +279,12 @@ test('the probe never waits for a read, moves without announcing stale heat and 
 
 test('a pin stays on its log in a wider window, and in the picture of a narrower one', () => {
   Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 } });
-  let now = 0, column = -1;
+  let now = 0, column = -1, crosshair = NaN;
   Object.defineProperty(performance, 'now', { value: () => now += 250, configurable: true });
   const part = { addEventListener() {}, setAttribute() {} };
   const root = {
     querySelectorAll: () => Array.from({ length: 5 }, () => ({})), querySelector: () => part,
-    style: { setProperty() {} }, classList: { toggle() {} },
+    style: { setProperty(name: string, value: string) { if (name === '--x') crosshair = Number(value); } }, classList: { toggle() {} },
   } as unknown as HTMLElement;
   const picture = { width: 960, height: 600 };
   const fire = { probe: () => ({ c: picture, spent: () => [], wood: ledger(), conditions: [], grid: { nx, ny, h: cell } }) } as unknown as Fire;
@@ -293,16 +293,16 @@ test('a pin stays on its log in a wider window, and in the picture of a narrower
     copyBufferToBuffer() {},
   } as unknown as GPUCommandEncoder;
   const thermometer = new Thermometer({ createBuffer: () => ({ size: 512 }) } as unknown as GPUDevice, root, {} as HTMLElement);
-  const reads = (width: number): number => {
+  const reads = (width: number): number[] => {
     picture.width = width;
     thermometer.encode(encoder, fire);
-    return column;
+    return [column, crosshair];
   };
   thermometer.toggle();
   thermometer.aim(0.5, 0.4);
   thermometer.pin();
-  assert.equal(reads(960), 780);
-  assert.equal(reads(1200), 900, 'as far from the middle as before');
-  assert.equal(reads(400), 399, 'the edge');
-  assert.equal(thermometer.x, 1 / 3, 'the crosshair stands at the edge as well');
+  // The pixel read, and the crosshair's distance from the middle in heights of the picture.
+  assert.deepEqual(reads(960), [780, 0.5]);
+  assert.deepEqual(reads(1200), [900, 0.5]);
+  assert.deepEqual(reads(400), [399, 1 / 3], 'the edge');
 });
