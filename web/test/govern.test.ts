@@ -282,19 +282,43 @@ test('on battery the picture gets lighter, and what it had comes back once plugg
     };
     assert.equal(settle(false, 60), plugged);
     const light = settle(true, 60);
+    assert.equal(g.settled, plugged);
     assert.ok(gpu(light) <= CAPPED / 4 || light === LEVELS.length - 1, `${ms} ms, level ${light}`);
     assert.ok(ms > 3 ? light > plugged : light === plugged);
     assert.equal(settle(true, 3600), light);
     assert.equal(settle(false, 1), plugged);
     assert.equal(settle(false, 600), plugged);
     assert.equal(settle(true, 1), light);
-    // The next visit knows both.
+    // The next visit knows both, and tries one level better.
     const next = new Governor(LEVELS, 0, g.settled, g.unplugged);
     assert.equal(next.start, Math.max(0, plugged - 1));
-    assert.equal(next.judge(next.start, gpu(next.start), undefined, CAPPED, true), light);
+    assert.equal(next.judge(next.start, gpu(next.start), undefined, CAPPED, true), Math.max(0, light - 1));
   }
-  const untimed = new Governor(LEVELS, 0, 3);
-  assert.deepEqual([true, false].map(battery => untimed.judge(0, undefined, undefined, CAPPED, battery)), [0, 0]);
+});
+
+test('a passing load on battery is forgotten over the next visits', () => {
+  // The last number is the windows on battery before the plug goes in, if it does.
+  for (const [settled, unplugged, onBattery] of [[0, 3, 60], [3, 3, 20]]) {
+    let g = new Governor(LEVELS, 0, settled, unplugged);
+    for (let visit = 0; visit < 4; visit++) {
+      let level = g.start;
+      for (let i = 0; i < 60; i++) level = g.judge(level, gpuOf(4)(level), undefined, CAPPED, i < onBattery);
+      g = new Governor(LEVELS, 0, g.settled, g.unplugged);
+    }
+    assert.deepEqual([g.settled, g.unplugged], [0, 0]);
+  }
+});
+
+test('the battery changes nothing for a budget or where the browser cannot time the GPU', () => {
+  for (const [gpu, budget] of [[gpuOf(9), 4], [gpuOf(9), 12], [() => undefined, undefined]] as const) {
+    const [level, plugged] = [true, false].map((unplug) => {
+      const g = new Governor(LEVELS, 0, 0, 4);
+      const levels = [0];
+      for (let i = 0; i < 120; i++) levels.push(g.judge(levels[i], gpu(levels[i]), budget, CAPPED, unplug && i < 60));
+      return levels;
+    });
+    assert.deepEqual(level, plugged);
+  }
 });
 
 test('Auto keeps full detail with headroom, and missed callbacks cannot raise its budget', () => {

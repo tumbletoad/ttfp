@@ -60,6 +60,8 @@ export class Governor {
   private upTo = -1;
   private settling = 0;
   private battery = false;
+  /** The level this visit had on the other power source, or would start at there. */
+  private elsewhere: number;
 
   /**
    * `best` is the highest level it may climb to: the first, or where a lost device left it.
@@ -68,6 +70,7 @@ export class Governor {
    */
   constructor(levels: Level[], private readonly best: number, public settled = 0, public unplugged = 0) {
     this.costs = costRatios(levels).map(nominal => ({ nominal, ratio: nominal, missed: 0 }));
+    this.elsewhere = unplugged - 1;
   }
 
   /**
@@ -85,23 +88,25 @@ export class Governor {
    */
   judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60, battery = false): number {
     this.sinceUp++;
-    if (battery !== this.battery) {
-      this.battery = battery;
-      // What fitted this power source last time still does.
-      return this.move(battery ? Math.max(level, this.unplugged) : Math.min(level, Math.max(this.best, this.settled)));
-    }
     if (gpu === undefined || !Number.isFinite(gpu) || gpu <= 0) {
       this.windowsInBudget = 0;
       this.over = 0;
       this.room = 0;
       return level;
     }
+    // A budget holds on battery too.
+    if (budget === undefined && battery !== this.battery) {
+      this.battery = battery;
+      const back = this.elsewhere;
+      this.elsewhere = level;
+      return this.move(battery ? Math.max(level, back) : Math.min(level, back));
+    }
     if (this.settling > 0) {
       // The window after a change holds the change itself.
       this.settling--;
       return level;
     }
-    const target = budget ?? (battery ? ON_BATTERY : SHARE) * period;
+    const target = budget ?? (this.battery ? ON_BATTERY : SHARE) * period;
     if (gpu > target) {
       this.windowsInBudget = 0;
       this.room = 0;
@@ -117,14 +122,14 @@ export class Governor {
         }
         this.wait = Math.min(2 * this.wait, LONGEST_WAIT);
       }
-      if (battery) this.unplugged = level + 1;
+      if (this.battery) this.unplugged = level + 1;
       else this.settled = level + 1;
       return this.move(level + 1);
     }
     this.over = 0;
     if (++this.windowsInBudget >= WAIT && this.sinceUp > FAILED) {
       this.stableLevel = Math.min(this.stableLevel, level);
-      if (battery) this.unplugged = Math.min(this.unplugged, level);
+      if (this.battery) this.unplugged = Math.min(this.unplugged, level);
       else this.settled = Math.min(this.settled, level);
     }
     // A longer draw period may already cover every target this climb missed.
