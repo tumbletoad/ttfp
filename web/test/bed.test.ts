@@ -84,6 +84,9 @@ test('a water hit and a hot spot stay local and survive crop and widening', () =
   const bank = new Float32Array(301);
   bed.project(bank, 0.005);
   assert.ok(bank[230] < 0.8 && bank[70] === 1);
+  // Halfway to the next column, the hit cools both sides equally.
+  assert.ok(bank[226] > bank[230]);
+  assert.equal(bank[226], bank[234]);
   bed.fit(0.2);
   bed.fit(2);
   const wider = new Float32Array(601);
