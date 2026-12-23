@@ -75,6 +75,33 @@ test('only the wet face raises steam and the supply falls away as it cools', () 
   assert.equal(last, 0);
 });
 
+test('a fresh log steams only as it dries and gives way to the hand', () => {
+  const fire = hearth(17, 960, 600, 'embers'), params = defaults();
+  fire.tending = { ...fire.tending, autoFeed: false };
+  const log = fire.scene.fresh('hand', 'log')!;
+  fire.tend(fire.scene.add(log)!);
+  fire.advance(DT, params, 1);
+  const { step, stepUint } = fire.volume.grid;
+  const parts = fire['wood'].material(log.grain).parts;
+  let wisps = 0;
+  for (let i = 0; i < 360; i++) {
+    const before = parts.map(p => p.moisture);
+    if (i === 120) fire.spray('fuel', 0.28, 0.6);
+    fire.advance(DT, params, 1);
+    const drying = parts.filter((p, j) => p.moisture < before[j]);
+    if (i === 120) {
+      assert.ok(drying.length && stepUint[STEP.tool]);
+      assert.equal(step[STEP.aim], Math.fround(0.28));
+    }
+    if (step[STEP.steam] > 0) {
+      assert.equal(stepUint[STEP.tool], 0);
+      assert.ok(drying.some(p => step[STEP.aim] === Math.fround(p.x)));
+      wisps++;
+    }
+  }
+  assert.ok(wisps && parts.every(p => !p.moisture));
+});
+
 test('a wet twig stays wet through regrips, then catches under the brush', () => {
   const { wood, scene, hit, parts, step } = fresh('twig');
   const b = parts[1];

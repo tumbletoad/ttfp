@@ -448,6 +448,18 @@ export class Fire {
     }
     this.breathe(s);
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
+    // Steam shares the spray's mist, but only where the drying face is visible.
+    const { drying, evaporated } = this.wood;
+    if (drying && !tip) {
+      const { x, y, z, radius } = drying;
+      const at = y - SLANT * z + 0.5 * radius;
+      const face = this.scene.pick(x, at);
+      if (face && this.wood.material(face.log.grain).parts[Math.min(2, Math.floor(3 * face.u))] === drying) {
+        s[STEP.aim] = x;
+        s[STEP.aim + 1] = at;
+        s[STEP.steam] = 0.75 * evaporated / (evaporated + 0.4);
+      }
+    }
     this.dark = s[STEP.flow] > FAINT ? 0 : this.dark + DT;
     if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
