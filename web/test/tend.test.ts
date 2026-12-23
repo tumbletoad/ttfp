@@ -1506,6 +1506,20 @@ test('a new grip right after a wheel turn adjusts depth instead of nudging the p
   assert.ok(!h.hands.busy && !h.canvas.captured.size);
 });
 
+test('a second grip can start after the last held step of a wheel turn', () => {
+  const h = hearth(), x = 0.59, y = 0.27;
+  const grain = h.fire.scene.pick(x, y)!.log.grain;
+  h.press(x, y, 0, 1);
+  h.scroll(0, -100);
+  h.send(h.window, 'pointerup', x, y, { buttons: 0 });
+  h.step();
+  h.press(x, y, 0, 1);
+  h.send(h.window, 'pointermove', 0.34, 0.61, { buttons: 1 });
+  for (let i = 0; i < 30; i++) h.step();
+  const held = h.fire.scene.logs.find(l => l.grain === grain)!;
+  assert.ok((held.a[1] + held.b[1]) / 2 > 0.45);
+});
+
 test('small side wheel increments still move a log resting on the pile', () => {
   const h = hearth(), x = 0.59, y = 0.27;
   const start = h.fire.scene.pick(x, y)!.log;
@@ -2075,6 +2089,26 @@ test('a preview shows the turn without spending it before a reverse notch', () =
   }
 });
 
+test('a preview keeps the lift of a caught end before the first wheel notch', () => {
+  const turn = (draw: boolean) => {
+    const h = hearth(), { scene } = h.fire;
+    const log = grip(scene.fresh()!, 0.5, [0, 0.68, 0.015]);
+    h.fire.scene = scene.place(log)!;
+    h.step();
+    const { a, b } = h.fire.scene.logs.at(-1)!;
+    const end = b.map((v, i) => v + 0.06 * (a[i] - v));
+    const x = end[0], y = end[1] - SLANT * end[2];
+    assert.ok(h.fire.scene.pick(x, y)!.u > 0.8);
+    h.press(x, y, 0, 1);
+    h.send(h.window, 'pointermove', x, y + 0.011, { buttons: 1 }, 8);
+    if (draw) h.hands.between();
+    h.scroll(-100);
+    for (let i = 0; i < 15; i++) h.step();
+    return rise(h.fire.scene.logs.at(-1)!);
+  };
+  close(turn(true), turn(false));
+});
+
 test('a stationary coalesced sample cannot restart a lift after the tick', () => {
   const turn = (repeat: boolean) => {
     const h = hearth(), { scene } = h.fire;
@@ -2089,6 +2123,20 @@ test('a stationary coalesced sample cannot restart a lift after the tick', () =>
     h.hands.between();
     h.scroll(-100);
     for (let i = 0; i < 15; i++) h.step();
+    return rise(h.fire.scene.logs.at(-1)!);
+  };
+  close(turn(true), turn(false));
+});
+
+test('a burst on the first move from Add starts at the same angle across draws', () => {
+  const turn = (draw: boolean) => {
+    const h = hearth();
+    h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', 0, 0.68, { buttons: 1 }, 10);
+    h.scroll(-8000);
+    if (draw) h.hands.between();
+    h.scroll(100);
+    h.step();
     return rise(h.fire.scene.logs.at(-1)!);
   };
   close(turn(true), turn(false));
