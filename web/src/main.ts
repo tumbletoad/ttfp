@@ -289,9 +289,9 @@ async function start(): Promise<void> {
       staged?.began(encoder, pass);
       return pass;
     },
-    render(encoder, label, view, loadOp) {
+    render(encoder, label, view) {
       const pass = encoder.beginRenderPass({
-        label, timestampWrites: timing?.pass(label), colorAttachments: [{ view, loadOp, storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+        label, timestampWrites: timing?.pass(label), colorAttachments: [{ view, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }],
       });
       staged?.began(encoder, pass, true);
       return pass;

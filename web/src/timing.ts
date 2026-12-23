@@ -16,7 +16,7 @@ export const INSIDE: GPUFeatureName = 'chromium-experimental-timestamp-query-ins
 /** Where the GPU work of the step and the frame is encoded: passes named for timing, and with `profile` the stages in them. */
 export interface Passes {
   compute(encoder: GPUCommandEncoder, label: Label): GPUComputePassEncoder;
-  render(encoder: GPUCommandEncoder, label: Label, view: GPUTextureView, load: GPULoadOp): GPURenderPassEncoder;
+  render(encoder: GPUCommandEncoder, label: Label, view: GPUTextureView): GPURenderPassEncoder;
   /**
    * Where the stage `name` begins in `pass`, before any of its work. The first stage of a
    * pass names the pass's own time. Returns the pass to go on in: with `profile=split` a

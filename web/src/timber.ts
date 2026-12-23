@@ -62,8 +62,7 @@ export class Timber {
   private readonly feet: GPUBuffer;
   private readonly idView: GPUTextureView;
   private readonly depthView: GPUTextureView;
-  private readonly depthPass: GPURenderPassDescriptor;
-  private colorPass!: GPURenderPassDescriptor;
+  private surfaces!: GPUTextureView[];
   private vertices!: GPUBuffer;
   private mesh!: GPUBindGroup;
   readonly heat: Material;
@@ -129,10 +128,6 @@ export class Timber {
     this.feet = d.createBuffer({ size: this.low.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.idView = tile('r8uint');
     this.depthView = tile('depth16unorm');
-    this.depthPass = {
-      colorAttachments: [{ view: this.idView, loadOp: 'clear', storeOp: 'store' }],
-      depthStencilAttachment: { view: this.depthView, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
-    };
   }
 
   layout(scene: Scene, poses: Poses, surfaces: GPUTexture[], time?: Timer): void {
@@ -142,9 +137,7 @@ export class Timber {
     const scn = { binding: 0, resource: { buffer: poses.scene } };
     const transform = { binding: 9, resource: { buffer: poses.transforms } };
     this.mesh = d.createBindGroup({ layout: this.project.getBindGroupLayout(0), entries: [scn, transform] });
-    this.colorPass = {
-      colorAttachments: surfaces.map(t => ({ view: t.createView(), loadOp: 'load' as const, storeOp: 'store' as const })),
-    };
+    this.surfaces = surfaces.map(t => t.createView());
     const encoder = d.createCommandEncoder();
     this.draw(encoder, scene, poses, time);
     d.queue.submit([encoder.finish()]);
@@ -265,8 +258,11 @@ export class Timber {
         const origin = y * 65536 + x;
         const x0 = Math.max(x, left), y0 = Math.max(y, top);
         const w = Math.min(x + tile_w, right) - x0, h = Math.min(y + tile_h, bottom) - y0;
-        this.depthPass.timestampWrites = time?.('wood-depth');
-        const pass = encoder.beginRenderPass(this.depthPass);
+        const pass = encoder.beginRenderPass({
+          timestampWrites: time?.('wood-depth'),
+          colorAttachments: [{ view: this.idView, loadOp: 'clear', storeOp: 'store' }],
+          depthStencilAttachment: { view: this.depthView, depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+        });
         pass.setScissorRect(2 * (x0 - x), 2 * (y0 - y), 2 * w, 2 * h);
         pass.setPipeline(this.project);
         pass.setBindGroup(0, this.mesh);
@@ -279,8 +275,10 @@ export class Timber {
           }
         }
         pass.end();
-        this.colorPass.timestampWrites = time?.(b[0] ? 'wood' : 'surfaces');
-        const color = encoder.beginRenderPass(this.colorPass);
+        const color = encoder.beginRenderPass({
+          timestampWrites: time?.(b[0] ? 'wood' : 'surfaces'),
+          colorAttachments: this.surfaces.map(view => ({ view, loadOp: 'load', storeOp: 'store' })),
+        });
         color.setPipeline(this.shade);
         color.setBindGroup(0, material);
         color.setScissorRect(x0, y0, w, h);

@@ -873,7 +873,7 @@ export class Renderer {
           { binding: 23, resource: g.gas.createView() },
         ],
       });
-      const map = passes.render(encoder, 'map', target, 'clear');
+      const map = passes.render(encoder, 'map', target);
       map.setPipeline(this.mapPipe);
       map.setBindGroup(0, this.mapGroup);
       map.draw(3);
@@ -893,7 +893,7 @@ export class Renderer {
       pass.dispatchWorkgroups(g.nx / 8, g.ny / 8);
     }
     pass.end();
-    let rp = passes.render(encoder, 'composite', this.hdrView, 'clear');
+    let rp = passes.render(encoder, 'composite', this.hdrView);
     rp = passes.stage(rp, 'composite/hearth');
     rp.setPipeline(this.pipes.composite);
     rp.setBindGroup(0, this.compositeGroup);
@@ -920,7 +920,7 @@ export class Renderer {
     pass = passes.stage(pass, 'bloom/halve');
     pass = this.runPyramid(pass, this.bloomGroups, this.bloom, this.glows, passes, 'bloom/glow');
     pass.end();
-    const tp = passes.render(encoder, 'tone', target, 'clear');
+    const tp = passes.render(encoder, 'tone', target);
     tp.setPipeline(this.pipes.tone);
     tp.setBindGroup(0, this.toneGroup);
     tp.draw(3);
