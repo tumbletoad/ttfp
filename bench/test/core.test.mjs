@@ -560,20 +560,38 @@ test('the portable lock is written whole, taken from a dead holder, and waited f
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a browser wait whose call is never answered fails at its deadline, with the step it was on', { timeout: 5000 }, async () => {
+// Leave a turn between ticks so an answered call can clear its timer.
+function advanceClock(t, turn) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const advance = () => {
+    t.mock.timers.tick(turn);
+    timer = setImmediate(advance);
+  };
+  let timer = setImmediate(advance);
+  t.after(() => clearImmediate(timer));
+}
+
+test('a browser wait whose call is never answered fails at its deadline, with the step it was on', { timeout: 5000 }, async (t) => {
+  advanceClock(t, 1);
   const cdp = { send: async () => ({ windowId: 1 }) };
   const silent = { targetId: 't', eval: () => new Promise(() => {}) };
   const t0 = Date.now();
   await assert.rejects(sizeWindow({ cdp, page: silent }, [1280, 720], 300), /window was not sized in 0.3 s \(waiting for it to be shown/);
-  assert.ok(Date.now() - t0 < 1000, `${Date.now() - t0} ms`);
+  assert.equal(Date.now() - t0, 300);
   // A page that answers, but with a window never shown, fails the same way.
   const hidden = { targetId: 't', eval: async () => ({ ow: 0, oh: 0 }) };
   await assert.rejects(sizeWindow({ cdp, page: hidden }, [1280, 720], 300), /outer size 0x0/);
-  // A deadline covers the whole wait, not each step: three steps of 150 ms overrun 300.
+});
+
+test('a series of browser calls shares one deadline', { timeout: 5000 }, async (t) => {
+  advanceClock(t, 1);
+  const start = Date.now();
   const within = deadline(300, () => 'over');
   await within(sleep(150));
   await within(sleep(100));
+  // Only 50 ms remain for the third call.
   await assert.rejects(within(sleep(150)), /over/);
+  assert.equal(Date.now() - start, 300);
 });
 
 // A run that holds the slot until told to release it, and leaves a mark once it measures.
@@ -662,7 +680,7 @@ test('the macOS adapter exports everything the interface asks', async () => {
 test('the cost reads stand at the page\'s own ends though its record starts late, and power and load end with them', { timeout: 10_000 }, async (t) => {
   // Keep the gaps between reads independent of how busy the test runner is.
   const read = 4, turn = 1;
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  advanceClock(t, turn);
   const stops = [];
   const os = {
     processes: () => { t.mock.timers.tick(read); return new Map([[1, { ppid: 0, cpuS: Date.now() / 1000 }]]); },
@@ -678,12 +696,6 @@ test('the cost reads stand at the page\'s own ends though its record starts late
     page = { from, to: from + 500 };
     return { started: sleep(90).then(() => from), done: sleep(720).then(() => { back = Date.now(); return { result: 'rec', ...page }; }) };
   };
-  const advance = () => {
-    t.mock.timers.tick(turn);
-    timer = setImmediate(advance);
-  };
-  let timer = setImmediate(advance);
-  t.after(() => clearImmediate(timer));
   const span = await measure({ measuredS: 0.5 }, os, { root: 1, record });
   assert.equal(span.result, 'rec');
   // The nearest sample should be within half the time between reads.
