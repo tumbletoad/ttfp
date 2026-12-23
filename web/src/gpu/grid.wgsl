@@ -1,7 +1,6 @@
 struct Grid {
   nx: u32, ny: u32, h: f32, eddy_top: u32,
-  heat: u32, burn: u32, light: u32, emb: u32,
-  mu: u32, mv: u32, psi: u32, scalars: u32,
+  light: u32, emb: u32, psi: u32, scalars: u32,
   colsum: u32, gust: u32, bank: u32,
 }
 
@@ -36,36 +35,3 @@ fn key(n: u32) -> vec2u {
   let v = S.keys[n / 2u];
   return select(v.xy, v.zw, n % 2u != 0u);
 }
-
-// Bilinear lookup of a field of `w` by `h` points at (gx, gy) in point units, as
-// `Taps` in sim.rs: beyond the sides and the top every field is 0, below the floor it
-// keeps its value there.
-fn taps(base: u32, gx: f32, gy: f32, w: u32, h: u32) -> f32 {
-  if (gx >= 0.0 && gy >= 0.0 && gx < f32(w - 1u) && gy < f32(h - 1u)) {
-    let i0 = u32(gx);
-    let j0 = u32(gy);
-    let fx = gx - f32(i0);
-    let fy = gy - f32(j0);
-    let k = base + j0 * w + i0;
-    return (1.0 - fx) * (1.0 - fy) * F[k] + fx * (1.0 - fy) * F[k + 1u]
-      + (1.0 - fx) * fy * F[k + w] + fx * fy * F[k + w + 1u];
-  }
-  let cx = clamp(gx, -1.0, f32(w));
-  let cy = clamp(gy, 0.0, f32(h));
-  let i0 = i32(cx + 1.0) - 1;
-  let j0 = i32(cy);
-  let fx = cx - f32(i0);
-  let fy = cy - f32(j0);
-  let wx0 = (1.0 - fx) * select(0.0, 1.0, u32(i0) < w);
-  let wx1 = fx * select(0.0, 1.0, u32(i0 + 1) < w);
-  let wy0 = (1.0 - fy) * select(0.0, 1.0, u32(j0) < h);
-  let wy1 = fy * select(0.0, 1.0, u32(j0 + 1) < h);
-  let c0 = u32(clamp(i0, 0, i32(w) - 1));
-  let c1 = u32(clamp(i0 + 1, 0, i32(w) - 1));
-  let r0 = u32(min(j0, i32(h) - 1)) * w;
-  let r1 = u32(min(j0 + 1, i32(h) - 1)) * w;
-  return wx0 * wy0 * F[base + r0 + c0] + wx1 * wy0 * F[base + r0 + c1]
-    + wx0 * wy1 * F[base + r1 + c0] + wx1 * wy1 * F[base + r1 + c1];
-}
-
-fn sample_c(base: u32, p: vec2f) -> f32 { return taps(base, p.x - 0.5, p.y - 0.5, G.nx, G.ny); }

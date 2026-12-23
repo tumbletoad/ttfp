@@ -14,6 +14,7 @@
 @group(0) @binding(14) var stop_in: texture_2d<f32>;
 @group(0) @binding(15) var material: texture_2d<f32>;
 @group(0) @binding(16) var old_stop: texture_2d<f32>;
+@group(0) @binding(18) var gas_out: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(19) var<storage, read> sparks: array<f32>;
 
 // Each light cell overlaps several surface pixels. Keep the two depths at
@@ -147,10 +148,7 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   let stop = textureLoad(stop_in, id.xy, 0);
   let ray = project_light(id.xy, uv, stop.xy);
   if (V.preview.x != 0u) { return; }
-  F[V.heat + k] = ray.heat;
-  F[V.burn + k] = ray.burned;
-  F[V.mu + k] = ray.flow.x;
-  F[V.mv + k] = ray.flow.y;
+  textureStore(gas_out, id.xy, vec4f(ray.heat, ray.flow, ray.burned));
   // Sparks start where a flame takes hold or a visible coal glows.
   let surface = stop.z > 0.0;
   let lit = smooth01((V.reach - abs((uv.x - 0.5) * f32(V.nx) * V.cell)) / FIRE_EDGE);
@@ -248,7 +246,7 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
 // A change of grid keeps the wood hot at the same physical positions.
 @group(0) @binding(16) var<uniform> old_size: vec2u;
 @group(0) @binding(17) var<uniform> new_size: vec2u;
-@group(0) @binding(18) var<storage, read> old_heat: array<f32>;
+@group(0) @binding(20) var<storage, read> old_heat: array<f32>;
 
 @compute @workgroup_size(8, 8)
 fn carry_heat(@builtin(global_invocation_id) id: vec3u) {

@@ -3,6 +3,8 @@
 // particles, `F` the front view they fly through.
 
 @group(0) @binding(3) var<storage, read_write> X: array<f32>;
+@group(0) @binding(4) var gas: texture_2d<f32>;
+@group(0) @binding(5) var lin: sampler;
 
 const MOST: u32 = 256u;
 const SLOT: u32 = 48u;
@@ -81,10 +83,16 @@ fn sx(s: u32, f: u32) -> u32 { return HEAD + s * SLOT + f; }
 fn gas_at(p: vec2f) -> vec3f {
   // Heat, and the gas's own flow with the draft, at a point in meters.
   let c = vec2f(p.x / G.h + 0.5 * f32(G.nx), p.y / G.h);
-  let heat = sample_c(G.heat, c);
-  let u = sample_c(G.mu, c);
-  let v = sample_c(G.mv, c);
-  return vec3f(heat, u, v);
+  return textureSampleLevel(gas, lin, c / vec2f(f32(G.nx), f32(G.ny)), 0.0).xyz;
+}
+
+// How much the coals glow at a point in cells.
+fn embers_at(c: vec2f) -> f32 {
+  let g = clamp(c - 0.5, vec2f(0.0), vec2f(f32(G.nx), f32(G.ny)) - 1.001);
+  let i = vec2u(g);
+  let f = g - vec2f(i);
+  let k = G.emb + i.y * G.nx + i.x;
+  return mix(mix(F[k], F[k + 1u], f.x), mix(F[k + G.nx], F[k + G.nx + 1u], f.x), f.y);
 }
 
 fn exchange(size: f32, temp: f32, gas: f32, slip: f32) -> vec2f {
@@ -121,10 +129,10 @@ fn pick(r: ptr<function, u32>, embers: bool) -> vec2f {
   let i = lo;
   var left = want;
   if (i > 0u) { left -= F[cdf + 2u * (i - 1u) + o]; }
-  let field = select(G.burn, G.emb, embers);
   var row = 0u;
   for (var j = 0u; j < G.ny; j++) {
-    let w = F[field + j * nx + i];
+    var w: f32;
+    if (embers) { w = F[G.emb + j * nx + i]; } else { w = textureLoad(gas, vec2u(i, j), 0).w; }
     if (w > 0.0) {
       row = j;
       left -= w;
@@ -382,7 +390,7 @@ fn spray(s: u32) {
       var steam = S.steam;
       if (steam < 0.0) {
         let c = S.aim / G.h + vec2f(0.5 * f32(G.nx), 0.0);
-        steam = -steam * smoothstep(0.0, 0.007, sample_c(G.emb, c));
+        steam = -steam * smoothstep(0.0, 0.007, embers_at(c));
       }
       if (steam <= 0.0) { X[k + 7u] = 0.0; return; }
       kind = MIST;
@@ -497,7 +505,7 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     if (lift.w == 0.0 && amount > 0.0 && uniform01(&stir) < 8.0 * length(stroke)) {
       let p = S.stroke.xy + 0.5 * stroke;
       let c = p / G.h + vec2f(0.5 * f32(G.nx), 0.0);
-      if (sample_c(G.emb, c) > 0.0) { lift = vec4f(p, clamp(stroke.x * 18.0, -0.7, 0.7), 1.0); }
+      if (embers_at(c) > 0.0) { lift = vec4f(p, clamp(stroke.x * 18.0, -0.7, 0.7), 1.0); }
     }
     // A group of sparks leaving the bed can take a flake of ash with it.
     if (shed && lift.w == 0.0 && uniform01(&stir) < 0.5) { lift = vec4f(group_at, 0.0, 1.0); }

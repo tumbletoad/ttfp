@@ -105,7 +105,7 @@ export class Volume {
     // The full projection replaces both before sparks, drawing or readback.
     const cells = n / 4;
     const scratch = (at: number) => ({ buffer: f, offset: 4 * at, size: 4 * cells });
-    const p = { buffer: storage(cells) }, q = scratch(this.grid.at.heat), rhs = scratch(this.grid.at.burn);
+    const p = { buffer: storage(cells) }, q = scratch(this.grid.at.light), rhs = scratch(this.grid.at.emb);
 
     const { pipes, linear } = k;
     const eddies = k.bind(pipes.eddies, { 0: g, 1: f, 2: s }, width / 8 + 1, height / 32);
@@ -153,9 +153,9 @@ export class Volume {
       };
     });
 
-    const sources = k.bind(pipes.sources, { 0: g, 1: f }, width / 4);
+    const sources = k.bind(pipes.sources, { 0: g, 1: f, 4: this.grid.gas }, width / 4);
     const totals = k.bind(pipes.totals, { 0: g, 1: f, 2: s });
-    const fly = k.bind(pipes.sparks, { 0: g, 1: f, 2: s, 3: sparkBuffer });
+    const fly = k.bind(pipes.sparks, { 0: g, 1: f, 2: s, 3: sparkBuffer, 4: this.grid.gas, 5: linear });
     this.sparks = (encoder, passes) => {
       let pass = passes.compute(encoder, 'sparks');
       pass = passes.stage(pass, 'sparks/sources');

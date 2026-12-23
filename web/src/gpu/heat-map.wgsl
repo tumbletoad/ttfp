@@ -1,5 +1,5 @@
 // The same plane the thermometer samples, in kelvins above room temperature.
-@group(0) @binding(23) var<storage, read> gas_grid: array<f32>;
+@group(0) @binding(23) var gas: texture_2d<f32>;
 
 // Match the legend in 350 K steps from 300 K to 1700 K. Display colors, not radiance.
 fn heat_color(kelvin: f32) -> vec3f {
@@ -37,6 +37,6 @@ fn heat_map(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let y = (2u * (V.h - u32(p.y)) - 1u) * V.ny;
   if (x < 0 || u32(x) >= 2u * V.nx * V.h) { return vec4f(0.0, 0.0, 0.0, 1.0); }
   let ij = vec2u(u32(x), y) / (2u * V.h);
-  let rise = gas_grid[V.heat + ij.y * V.nx + ij.x];
+  let rise = textureLoad(gas, ij, 0).x;
   return vec4f(heat_color(AMBIENT + rise) * smoothstep(0.0, 170.0, rise), 1.0);
 }

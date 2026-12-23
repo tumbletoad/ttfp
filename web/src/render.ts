@@ -26,7 +26,7 @@ const EXPOSURE = 3.5;
 const INSET = 0.08;
 /** The width the surface's heat takes the air and gas around it over, meters. */
 const SURFACE_REACH = 0.01;
-const VIEW_FLOATS = 32;
+const VIEW_FLOATS = 28;
 /**
  * At most this many pieces fade at once. The oldest also make room until all fit in a quarter of the canvas,
  * but the newest always stays, so one large piece alone can take more.
@@ -217,8 +217,8 @@ export class Renderer {
     const table = sootTable();
     this.soot = device.createBuffer({ size: table.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.soot, 0, table);
-    this.view.set([...flameFront(), SLANT * SPAN_Z / (DEPTH_CELLS * VIEW_HEIGHT)], 24);
-    this.view.set([...tint(table), 1 / DEPTH_CELLS], 28);
+    this.view.set([...flameFront(), SLANT * SPAN_Z / (DEPTH_CELLS * VIEW_HEIGHT)], 20);
+    this.view.set([...tint(table), 1 / DEPTH_CELLS], 24);
     this.linear = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   }
 
@@ -350,7 +350,7 @@ export class Renderer {
           { binding: 5, resource: { buffer: this.therm } },
           { binding: 16, resource: { buffer: old.gridUniform } },
           { binding: 17, resource: { buffer: grid.gridUniform } },
-          { binding: 18, resource: { buffer: heat } },
+          { binding: 20, resource: { buffer: heat } },
         ],
       }));
       pass.dispatchWorkgroups(nx / 8, ny / 8);
@@ -583,8 +583,8 @@ export class Renderer {
     const h = Math.min(ny / 8, Math.ceil((ny - box.top * scale + pad) / 8)) - y;
     const origin = { x: 8 * x, y: 8 * y };
     encoder.copyTextureToTexture({ texture: this.stops, origin }, { texture: this.flameMix, origin }, [8 * w, 8 * h]);
-    this.viewU[22] = x + 1;
-    this.viewU[23] = y + 1;
+    this.viewU[18] = x + 1;
+    this.viewU[19] = y + 1;
     const pass = encoder.beginComputePass({ timestampWrites: this.timeEvent?.('preview') });
     this.layStops(pass, w, h);
     pass.setPipeline(this.pipes.emit);
@@ -637,7 +637,7 @@ export class Renderer {
           { binding: 5, resource: this.near[cur].createView() },
           { binding: 6, resource: this.aux.createView() },
           { binding: 7, resource: this.linear },
-          { binding: 8, resource: { buffer: this.grid.buffer } },
+          { binding: 8, resource: this.grid.gas.createView() },
           { binding: 9, resource: this.stops.createView() },
         ],
       }),
@@ -719,24 +719,20 @@ export class Renderer {
     v[5] = g.h;
     v[6] = this.projections >= 2 ? alpha : 1;
     u[7] = this.poses.tick;
-    u[8] = g.at.mu;
-    v[9] = reach;
-    u[10] = g.at.mv;
-    v[11] = 1 - Math.exp(-DT / SURFACE_TAU);
-    u[12] = g.at.gust;
-    u[13] = g.at.heat;
-    v[14] = DT;
-    u[15] = g.at.light;
-    u[16] = g.at.burn;
-    u[17] = g.at.emb;
+    v[8] = reach;
+    v[9] = 1 - Math.exp(-DT / SURFACE_TAU);
+    u[10] = g.at.gust;
+    v[11] = DT;
+    u[12] = g.at.light;
+    u[13] = g.at.emb;
     const near = this.lights[0];
-    v[18] = g.h * 2 ** near.level;
-    v[19] = 1 / near.size[0];
-    v[20] = 1 / near.size[1];
+    v[14] = g.h * 2 ** near.level;
+    v[15] = 1 / near.size[0];
+    v[16] = 1 / near.size[1];
     this.alpha = alpha;
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
-    u[22] = u[23] = 0;
+    u[18] = u[19] = 0;
   }
 
   private layStops(pass: GPUComputePassEncoder, w: number, h: number): void {
@@ -768,6 +764,7 @@ export class Renderer {
           { binding: 1, resource: { buffer: this.grid.buffer } },
           { binding: 4, resource: this.aux.createView() },
           { binding: 5, resource: { buffer: this.therm } },
+          { binding: 18, resource: this.grid.gas.createView() },
         ]),
       ],
     });
@@ -867,7 +864,7 @@ export class Renderer {
           { binding: 2, resource: { buffer: this.therm } },
           ...this.surfaces.map((t, i) => ({ binding: 9 + i, resource: t.createView() })),
           { binding: 20, resource: { buffer: this.poses.wood } },
-          { binding: 23, resource: { buffer: g.buffer } },
+          { binding: 23, resource: g.gas.createView() },
         ],
       });
       const map = passes.render(encoder, 'map', target, 'clear');

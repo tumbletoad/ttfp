@@ -1,6 +1,6 @@
 import { EmberBed } from './bed';
 import { BED_DEPTH, BED_TOP, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
-import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP } from './grid';
+import { DEPTH_CELLS, DT, PARTICLE_FLOATS, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
@@ -62,11 +62,12 @@ export function gridFor(w: number, h: number, rows: number): [number, number] {
   return [nx, ny];
 }
 
-/** The grid for a canvas of `w` by `h` with up to `rows` rows that fit the storage buffer and 3D textures. */
+/** The grid for a canvas of `w` by `h` with up to `rows` rows that fit the storage buffers and 3D textures. */
 export function gridWithin(w: number, h: number, rows: number, limit: number, max3D = 2048): [number, number] | undefined {
   for (let r = gridFor(w, h, Math.min(rows, 2 * max3D))[1]; r >= 2 * GRID_STEP; r -= GRID_STEP) {
     const [nx, ny] = gridFor(w, h, r);
-    if (Math.max(nx / 2, ny / 2, DEPTH_CELLS) <= max3D && Grid.bytes(nx, ny) <= limit) return [nx, ny];
+    // The largest buffer is `source` in volume.ts, with four bytes for each cell of gas.
+    if (Math.max(nx / 2, ny / 2, DEPTH_CELLS) <= max3D && nx * ny * DEPTH_CELLS <= limit) return [nx, ny];
   }
   return undefined;
 }
