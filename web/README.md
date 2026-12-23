@@ -42,7 +42,7 @@ Open **Settings** with H, the sliders button or a double-click in open air. Pres
 | W, F, B | Water, fuel or blowtorch |
 | R, Shift+R | Light a fresh fire or return to the previous pile |
 | T | Toggle the thermometer |
-| U, I | With the thermometer on, change units or toggle the heat map |
+| U, I | With the thermometer on and Settings closed, change units or toggle the heat map |
 | S, O | Toggle full screen or a small floating window, where available |
 | M | Toggle the performance meter |
 | P | Pause for a photo or resume |
@@ -88,7 +88,7 @@ Choose a tool in **Tend the fire** and hold on the hearth to aim. The front piec
 
 ### Keyboard and remote
 
-Aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place wood or use a tool. Hold and aim to spray or sweep. Release to stop. A stream stops after five seconds without a key event. Shortcuts also work in Settings.
+Aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place wood or use a tool. Hold and aim to spray or sweep. Release to stop. A stream stops after five seconds without a key event. You can select wood and tools with their keys even in Settings.
 
 On a remote, press an arrow or OK to focus **Add**. Left reaches **Tend the fire** and Right reaches **Settings**. Press OK to open a menu. In Settings use Up and Down for rows, Left and Right for choices or tabs and OK for switches. Press Up from the tabs or the first row of wood, then OK to close.
 
