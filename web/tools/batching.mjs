@@ -50,12 +50,13 @@ await withChrome({ flags: ['--ignore-gpu-blocklist'] }, async (browser, origin) 
               if (t.steps !== step || !light.some(x => x > 0.1)) throw Error('fire went out between steps');
             } else t.set(s);
           }
-          const { f, at } = await t.readFront();
-          if (!f.every(Number.isFinite)) throw Error('non-finite projection');
+          const { f, at, gas } = await t.readFront();
+          // Half floats: an all-ones exponent is infinity or not a number.
+          if (!f.every(Number.isFinite) || gas.some(x => (x & 0x7c00) === 0x7c00)) throw Error('non-finite projection');
           // A stale lighting pass can change the picture alone. Blend both steps as the display does.
           const { rgba } = await t.capture(0.5);
           const hash = async (data) => new Uint8Array(await crypto.subtle.digest('SHA-256', data)).join();
-          const hashes = { picture: await hash(rgba) };
+          const hashes = { picture: await hash(rgba), gas: await hash(gas) };
           const starts = Object.entries(at).sort((x, y) => x[1] - y[1]);
           for (let i = 0; i < starts.length; i++) {
             const [name, from] = starts[i];

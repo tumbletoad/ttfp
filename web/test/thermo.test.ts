@@ -21,14 +21,14 @@ function halfBits(v: number): number {
 const plain = (owner: number) => halfBits(-1 - owner);
 
 function bytes(c: [number, number, number, number], front = 0, rise = 0, rows: number[] = []): ArrayBuffer {
-  const b = new ArrayBuffer(16 + 4 * rows.length);
-  new Uint16Array(b, 0, 4).set([halfBits(c[0]), c[1], halfBits(c[2]), halfBits(c[3])]);
-  new Uint8Array(b, 8, 4)[2] = front;
-  new Float32Array(b, 12).set([rise, ...rows]);
+  const b = new ArrayBuffer(24 + 4 * rows.length);
+  new Uint16Array(b, 0, 5).set([halfBits(c[0]), c[1], halfBits(c[2]), halfBits(c[3]), halfBits(rise)]);
+  new Uint8Array(b, 16, 4)[2] = front;
+  new Float32Array(b, 24).set(rows);
   return b;
 }
 const taken = (extra: Partial<Taken> = {}): Taken => ({
-  aim: 0, gen: 0, size: 16, gx: nx / 2, nx, cell, wood: ledger(), conditions: Array(10).fill('burning'), ...extra,
+  aim: 0, gen: 0, size: 24, gx: nx / 2, nx, cell, wood: ledger(), conditions: Array(10).fill('burning'), ...extra,
 });
 
 test('a log reads its own sections, mixed along the grain as the composite mixes them', () => {
@@ -71,7 +71,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
   const read = (depth: number, alpha = 0) => {
     const surfaces: Uint8Array[] = pixel(plain(0), 0, depth);
     const renderer = Object.assign(Object.create(Renderer.prototype), { surfaces, fades, ticks: 300, alpha });
-    const grid = { nx, ny, h: cell, at: { heat: 0 } };
+    const grid = { nx, ny, h: cell, gas: new Uint8Array(8) };
     const fire = { probe: () => ({ ...renderer.probe, wood: ledger(), conditions: taken().conditions, grid }) } as unknown as Fire;
     const buffer = new Uint8Array(512);
     const meter: Thermometer = Object.assign(Object.create(Thermometer.prototype), {
@@ -80,6 +80,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
     meter.encode({
       copyBufferToBuffer() {},
       copyTextureToBuffer({ texture, origin }: { texture: Uint8Array; origin: number[] }, { offset = 0 }) {
+        if (texture === grid.gas) return;
         assert.deepEqual(origin, surfaces.includes(texture) ? [50, 80] : [12, 10]);
         buffer.set(texture, offset);
       },
@@ -179,14 +180,14 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   const live = { textContent: '' } as HTMLElement;
   const thermometer = new Thermometer(device, root, live);
   const fire = {
-    probe: () => ({ c: { width: 1920, height: 1200 }, spent: () => [], wood: ledger(), conditions: taken().conditions, grid: { nx, ny, h: cell, at: { heat: 0 } } }),
+    probe: () => ({ c: { width: 1920, height: 1200 }, spent: () => [], wood: ledger(), conditions: taken().conditions, grid: { nx, ny, h: cell } }),
   } as unknown as Fire;
   let column = -1;
   const encoder = {
-    copyTextureToBuffer() {},
-    copyBufferToBuffer(_src: unknown, from: number, _dst: unknown, to: number) {
-      if (to === 12) column = from / 4 % nx;
+    copyTextureToBuffer({ origin }: { origin: number[] }, { offset }: { offset?: number }) {
+      if (offset === 8) column = origin[0];
     },
+    copyBufferToBuffer() {},
   } as unknown as GPUCommandEncoder;
   const frame = (ms: number) => {
     now = ms;

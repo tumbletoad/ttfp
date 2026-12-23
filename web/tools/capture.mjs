@@ -71,8 +71,8 @@ await withChrome({ flags }, async (browser, origin) => {
     await tab.evaluate((s) => window.ttfp.run(s), left);
     console.log(`ran ${seconds} s of fire in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
     const digest = await tab.evaluate(async () => {
-      const { f } = await window.ttfp.readFront();
-      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', f.buffer))].map((b) => b.toString(16).padStart(2, '0')).join('');
+      const { f, gas } = await window.ttfp.readFront();
+      return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await new Blob([f, gas]).arrayBuffer()))].map((b) => b.toString(16).padStart(2, '0')).join('');
     });
     console.log(`fire state sha256 ${digest}`);
     for (let f = 0; f < frames; f++) {

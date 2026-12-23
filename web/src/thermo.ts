@@ -52,12 +52,12 @@ export function material(bytes: ArrayBuffer, t: Taken): Reading {
     return log(f.state, 0, pixel[at + 6]);
   }
   const slot = owner(bits[1]);
-  if (slot >= 0) return log(t.wood, 4 * (1 + 3 * slot), pixel[10], t.conditions);
+  if (slot >= 0) return log(t.wood, 4 * (1 + 3 * slot), pixel[18], t.conditions);
   const c = Array.from(bits.subarray(0, 4), half);
   const r = t.rows;
   if (!r || !(c[0] >= -2 && c[0] <= -1)) return { label: 'Surface', note: 'no temperature here' };
   const ax = Math.min(Math.max(t.gx + (-c[0] - 1.5) * COAL_SPREAD / t.cell - 0.5, 0), t.nx - 1.001), i = Math.floor(ax);
-  const f = new Float32Array(bytes, 16, 2 * r.count), at = (row: number, n: number) => f[row * r.count + n - r.from];
+  const f = new Float32Array(bytes, 24, 2 * r.count), at = (row: number, n: number) => f[row * r.count + n - r.from];
   const row = (k: number) => at(k, i) + (at(k, i + 1) - at(k, i)) * (ax - i);
   const offset = c[3] - Math.floor((c[3] + 640) / 1024) * 1024;
   const temp = row(0) + (row(1) - row(0)) * r.fy;
@@ -214,7 +214,7 @@ export class Thermometer {
       rows = { from, count: x(gx - 0.5 + COAL_SPREAD / 2 / cell) + 2 - from, j: Math.floor(a), fy: a - Math.floor(a) };
     }
     // The map sees straight through the last image of a retired log.
-    const spent = this.mapped ? [] : p.spent(px, py), base = 16 + 8 * (rows?.count ?? 0);
+    const spent = this.mapped ? [] : p.spent(px, py), base = 24 + 8 * (rows?.count ?? 0);
     const size = base + (spent.length ? 16 * spent.length + 4 : 0);
     if (!this.buffer || this.buffer.size < size) {
       this.buffer?.destroy();
@@ -222,10 +222,10 @@ export class Thermometer {
     }
     const buffer = this.buffer;
     encoder.copyTextureToBuffer({ texture: p.c, origin: [px, py] }, { buffer }, [1, 1]);
-    encoder.copyTextureToBuffer({ texture: p.b, origin: [px, py] }, { buffer, offset: 8 }, [1, 1]);
-    encoder.copyBufferToBuffer(p.grid.buffer, 4 * (p.grid.at.heat + j * nx + i), buffer, 12, 4);
+    encoder.copyTextureToBuffer({ texture: p.grid.gas, origin: [i, j] }, { buffer, offset: 8 }, [1, 1]);
+    encoder.copyTextureToBuffer({ texture: p.b, origin: [px, py] }, { buffer, offset: 16 }, [1, 1]);
     if (rows) for (let k = 0; k < 2; k++) {
-      encoder.copyBufferToBuffer(p.therm, 4 * ((rows.j + k) * nx + rows.from), buffer, 16 + 4 * k * rows.count, 4 * rows.count);
+      encoder.copyBufferToBuffer(p.therm, 4 * ((rows.j + k) * nx + rows.from), buffer, 24 + 4 * k * rows.count, 4 * rows.count);
     }
     // Append each saved A/B/C pixel (4/4/8 bytes), then live A for the depth test.
     spent.forEach(({ rect, textures }, i) => {
@@ -249,7 +249,7 @@ export class Thermometer {
       this.sample = t.aim;
       const peak = t.gx < 0 || t.gx >= t.nx
         ? { label: 'Peak gas', note: 'outside the fire' }
-        : gas(new Float32Array(bytes, 12, 1)[0], last);
+        : gas(half(new Uint16Array(bytes, 8, 1)[0]), last);
       this.shown = [material(bytes, t), peak];
       this.paint();
       if (t.aim === this.aimed && this.say !== undefined) {

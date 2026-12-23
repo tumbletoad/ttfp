@@ -1289,10 +1289,14 @@ async function start(): Promise<void> {
         await device.queue.onSubmittedWorkDone();
       }
     },
-    /** The projected field buffer and where each field lies, for measuring the fire. */
-    async readFront(): Promise<{ f: Float32Array; at: Record<string, number>; nx: number; ny: number; h: number }> {
+    /**
+     * The projection, for measuring the fire: the buffer `f` and where each field lies, and in `gas` the half
+     * floats of each cell's heat, flow and burning.
+     */
+    async readFront(): Promise<{ f: Float32Array; at: Record<string, number>; gas: Uint16Array; nx: number; ny: number; h: number }> {
       const g = fire.volume.grid;
-      return { f: await g.read(device), at: g.at, nx: g.nx, ny: g.ny, h: g.h };
+      const [f, gas] = await Promise.all([g.read(device), g.readGas(device)]);
+      return { f, at: g.at, gas, nx: g.nx, ny: g.ny, h: g.h };
     },
     /**
      * The flame's height above the bed over `seconds`, as the terminal's dump measures it:

@@ -48,11 +48,23 @@ function layout(nx: number, ny: number) {
   const n = nx * ny;
   // Offsets in floats, in the order of the Grid uniform in grid.wgsl.
   const at = {
-    heat: alloc(n), burn: alloc(n),
-    light: alloc(n), emb: alloc(n), mu: alloc(n), mv: alloc(n),
+    light: alloc(n), emb: alloc(n),
     psi: alloc((nx + 1) * (ny / 4)), scalars: alloc(3), colsum: alloc(4 * nx), gust: alloc(nx), bank: alloc(nx),
   };
   return { at, bytes: 4 * top };
+}
+
+async function download(device: GPUDevice, size: number, copy: (encoder: GPUCommandEncoder, buffer: GPUBuffer) => void): Promise<ArrayBuffer> {
+  const buffer = device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  try {
+    const encoder = device.createCommandEncoder();
+    copy(encoder, buffer);
+    device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    return buffer.getMappedRange().slice(0);
+  } finally {
+    buffer.destroy();
+  }
 }
 
 export class Grid {
@@ -60,6 +72,8 @@ export class Grid {
   readonly bytes: number;
   readonly h: number;
   readonly buffer: GPUBuffer;
+  /** The gas each cell's ray crosses: its peak heat, its flow and how much of it burns. */
+  readonly gas: GPUTexture;
   readonly bank: Float32Array<ArrayBuffer>;
   readonly gridUniform: GPUBuffer;
   readonly stepUniform: GPUBuffer;
@@ -70,10 +84,13 @@ export class Grid {
   constructor(device: GPUDevice, readonly nx: number, readonly ny: number) {
     const { at, bytes } = layout(nx, ny);
     this.at = at;
-    this.bytes = bytes;
+    this.bytes = bytes + 8 * nx * ny;
     this.h = VIEW_HEIGHT / ny;
     this.bank = new Float32Array(nx);
     this.buffer = device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
+    this.gas = device.createTexture({
+      size: [nx, ny], format: 'rgba16float', usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC,
+    });
     const data = new Uint32Array([nx, ny, 0, ny / 2, ...Object.values(at)]);
     new Float32Array(data.buffer)[2] = this.h;
     this.gridUniform = device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -87,27 +104,23 @@ export class Grid {
     device.queue.writeBuffer(this.buffer, 4 * this.at.bank, this.bank);
   }
 
-  /** Read just the projection fields a measurement needs. Offsets and lengths are in floats. */
-  async read(device: GPUDevice, start = 0, count = this.bytes / 4 - start): Promise<Float32Array> {
-    const buf = device.createBuffer({ size: 4 * count, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
-    try {
-      const encoder = device.createCommandEncoder();
-      encoder.copyBufferToBuffer(this.buffer, 4 * start, buf, 0, 4 * count);
-      device.queue.submit([encoder.finish()]);
-      await buf.mapAsync(GPUMapMode.READ);
-      return new Float32Array(buf.getMappedRange().slice(0));
-    } finally {
-      buf.destroy();
-    }
+  /** Read just the fields of `buffer` a measurement needs. Offsets and lengths are in floats. */
+  async read(device: GPUDevice, start = 0, count = this.buffer.size / 4 - start): Promise<Float32Array> {
+    return new Float32Array(await download(device, 4 * count, (encoder, buffer) =>
+      encoder.copyBufferToBuffer(this.buffer, 4 * start, buffer, 0, 4 * count)));
+  }
+
+  /** The four half floats of `gas` for every cell. */
+  async readGas(device: GPUDevice): Promise<Uint16Array<ArrayBuffer>> {
+    const bytesPerRow = 8 * this.nx;
+    return new Uint16Array(await download(device, bytesPerRow * this.ny, (encoder, buffer) =>
+      encoder.copyTextureToBuffer({ texture: this.gas }, { buffer, bytesPerRow }, [this.nx, this.ny])));
   }
 
   destroy(): void {
     this.buffer.destroy();
+    this.gas.destroy();
     this.gridUniform.destroy();
     this.stepUniform.destroy();
-  }
-
-  static bytes(nx: number, ny: number): number {
-    return layout(nx, ny).bytes;
   }
 }

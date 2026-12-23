@@ -1,5 +1,7 @@
 // Room air and the distribution of spark origins in the projected view.
 
+@group(0) @binding(4) var gas: texture_2d<f32>;
+
 // The stream function of the eddies of restless air near the bed. Transport reads
 // only its even rows, so only those are stored.
 @compute @workgroup_size(8, 8)
@@ -53,7 +55,7 @@ fn sources(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_i
   var sum = vec2f(0.0);
   for (var j = id.y; j < G.ny; j += 64u) {
     let k = j * G.nx + id.x;
-    sum += vec2f(F[G.burn + k], F[G.emb + k]);
+    sum += vec2f(textureLoad(gas, vec2u(id.x, j), 0).w, F[G.emb + k]);
   }
   sums[at] = sum;
   workgroupBarrier();

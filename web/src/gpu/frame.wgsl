@@ -5,7 +5,7 @@
 @group(0) @binding(5) var near_cur: texture_2d<f32>;
 @group(0) @binding(6) var near_dst: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var lin: sampler;
-@group(0) @binding(8) var<storage, read> F: array<f32>;
+@group(0) @binding(8) var gas: texture_2d<f32>;
 @group(0) @binding(9) var stops: texture_2d<f32>;
 
 // Align both steps with the moving gas. At a solid silhouette the light
@@ -16,10 +16,9 @@ fn aligned(p: vec2i, open: bool) -> vec4f {
   let uv = (vec2f(p) + 0.5) / size;
   var d = vec2f(0.0);
   if (open) {
-    let k = u32(p.y) * V.nx + u32(p.x);
-    let v = vec2f(F[V.mu + k], F[V.mv + k]);
-    let free = 1.0 / (1.0 + 2.0 * F[V.burn + k]);
-    let shift = v * free * V.dt / (V.cell * size);
+    let ray = textureLoad(gas, p, 0);
+    let free = 1.0 / (1.0 + 2.0 * ray.w);
+    let shift = ray.yz * free * V.dt / (V.cell * size);
     let back = textureSampleLevel(stops, lin, uv - 0.5 * shift, 0.0).x;
     let ahead = textureSampleLevel(stops, lin, uv + 0.5 * shift, 0.0).x;
     if (max(back, ahead) == 0.0) {
