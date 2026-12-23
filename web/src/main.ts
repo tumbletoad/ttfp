@@ -1316,48 +1316,6 @@ async function start(): Promise<void> {
         texture.destroy();
       }
     },
-    /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
-    async bench(seconds: number): Promise<unknown> {
-      hands.stopSpraying();
-      running = false;
-      // Let the page's already queued draw finish outside the measurement.
-      await new Promise((r) => requestAnimationFrame(r));
-      timing?.flush();
-      await device.queue.onSubmittedWorkDone();
-      timing?.forget();
-      const cpu: number[] = [];
-      const intervals: number[] = [];
-      const t0 = performance.now();
-      let prev = t0;
-      let steps = 0;
-      await new Promise<void>((done) => {
-        const tick = (now: number): void => {
-          intervals.push(now - prev);
-          prev = now;
-          const c0 = performance.now();
-          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, batch.uncapped.most);
-          last = now;
-          draw();
-          cpu.push(performance.now() - c0);
-          if (now - t0 < seconds * 1000) requestAnimationFrame(tick);
-          else done();
-        };
-        last = performance.now();
-        requestAnimationFrame(tick);
-      });
-      timing?.flush();
-      await device.queue.onSubmittedWorkDone();
-      await new Promise((r) => setTimeout(r, 200));
-      // One report gives every timed frame equal weight, even in a short last second.
-      const gpu = timing?.report();
-      const stats = (xs: number[]): { mean: number; p50: number; p99: number; max: number } | undefined => {
-        if (!xs.length) return undefined;
-        const s2 = xs.slice().sort((a, b) => a - b);
-        return { mean: s2.reduce((a, b) => a + b, 0) / s2.length, p50: s2[Math.floor(0.5 * s2.length)], p99: s2[Math.floor(0.99 * (s2.length - 1))], max: s2[s2.length - 1] };
-      };
-      intervals.shift();
-      return { seconds, frames: cpu.length, steps, gpuFramesTimed: gpu?.frames ?? 0, cpuMs: stats(cpu), intervalMs: stats(intervals), gpuMs: stats(gpu?.all ?? []), passes: gpu?.passes ?? {} };
-    },
   };
   (window as unknown as { ttfp: typeof hooks }).ttfp = hooks;
 }

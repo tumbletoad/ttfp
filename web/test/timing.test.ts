@@ -36,7 +36,7 @@ test('without profile, a frame counts with the passes that were read, as on main
   const timing = new Timing(device(stamps));
   await frame(timing);
   assert.equal(timing.recent(), 2);
-  assert.deepEqual(timing.report()?.passes, { front: 2 });
+  assert.equal(timing.report(), 2);
 });
 
 /** Union and own times of intervals given as [begin, end] pairs, NaN for one not read. */
@@ -88,22 +88,20 @@ test("the meter and the governor get a frame's GPU time as the union of its pass
   timing.flush();
   await new Promise((r) => setTimeout(r, 0));
   assert.equal(timing.recent(), 3.5);
-  const report = timing.report();
-  assert.equal(report?.mean, 3.5);
-  assert.deepEqual(report?.passes, { front: 3, tone: 1 });
+  assert.equal(timing.report(), 3.5);
 });
 
 test("the meter keeps the last second's GPU time until the next second's first frame is read", async () => {
   const now = [0n, 2_000_000n];
   const timing = new Timing(device(now));
   await frame(timing);
-  assert.equal(timing.report()?.mean, 2);
+  assert.equal(timing.report(), 2);
   // The governor's report empties the window; the readbacks of the frames since are still out.
   assert.equal(timing.recent(), 2);
   now[1] = 5_000_000n;
   await frame(timing);
   assert.equal(timing.recent(), 5);
-  assert.equal(timing.report()?.mean, 5);
+  assert.equal(timing.report(), 5);
 });
 
 test('after forget, or a second with no frame read, the meter shows no GPU time', async () => {
@@ -143,9 +141,7 @@ test('a late read and a draw awaiting resolve survive a tab change only in the r
     await drained;
     assert.deepEqual(got, [[1, 3, 3], [2, 3, 3], [0, 4, 3.5]]);
     assert.equal(timing.recent(), 3);
-    const report = timing.report();
-    assert.deepEqual(report?.all, [3]);
-    assert.deepEqual(report?.passes, { frame: 3 });
+    assert.equal(timing.report(), 3);
   }
 });
 
@@ -158,11 +154,11 @@ test('an ordinary report keeps a read in flight for the next window', async () =
   timing.finish();
   await Promise.resolve();
   timing.flush();
-  assert.equal(timing.report()?.mean, 3);
+  assert.equal(timing.report(), 3);
   assert.equal(timing.recent(), 3);
   await Promise.resolve();
   assert.equal(timing.recent(), 3.5);
-  assert.deepEqual(timing.report()?.all, [3.5]);
+  assert.equal(timing.report(), 3.5);
 });
 
 test("a record gets the sum, the union, and each pass's span and own time", async () => {
@@ -198,7 +194,7 @@ test("a frame is resolved in a command buffer of its own, submitted before the n
   assert.deepEqual(log, ['encoder', 'resolve 0 2', 'copy', 'submit']);
   timing.finish();
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(timing.report()?.all, [2]);
+  assert.equal(timing.report(), 2);
   timing.flush();
   timing.flush();
   assert.deepEqual(log.slice(4), ['encoder', 'resolve 0 4', 'copy', 'submit']);
@@ -241,7 +237,7 @@ test('ordinary timing includes moving wood in the union and resolves the precedi
   timing.finish(2);
   await timing.drain();
   assert.deepEqual(got, [[1, 3, 3, ['tone']], [2, 4, 3.5, ['event/wood', 'front']]]);
-  assert.equal(timing.report()?.mean, 3.25);
+  assert.equal(timing.report(), 3.25);
   assert.equal(timing.recent(), 3.25);
 });
 

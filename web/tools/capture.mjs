@@ -33,7 +33,8 @@ if (!bench && !loop) query.set('still', '1');
 
 const flags = ['--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--disable-gpu-vsync'];
 await withChrome({ flags }, async (browser, origin) => {
-  const url = `${origin}/fp/?${query}${opt('extra', '')}`;
+  // The page takes the first value of a name, so --extra can still choose another quality.
+  const url = `${origin}/fp/?${query}${opt('extra', '')}${bench ? '&quality=high&fps=uncapped' : ''}`;
   const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   const tab = await context.newPage();
   const errors = [];
@@ -48,8 +49,18 @@ await withChrome({ flags }, async (browser, origin) => {
   const info = await tab.evaluate(() => ({ adapter: window.ttfp.adapter, size: window.ttfp.size, tending: window.ttfp.tending }));
   console.log(JSON.stringify(info));
   if (bench) {
-    const r = await tab.evaluate((s) => window.ttfp.bench(s), Number(bench));
-    console.log(JSON.stringify(r, null, 1));
+    const r = await tab.evaluate((s) => window.ttfp.record(s), Number(bench));
+    const drawn = r.frames.filter((f) => f.drawn);
+    const stats = (values) => {
+      const xs = values.filter((x) => x !== null).sort((a, b) => a - b);
+      const at = (share) => xs[Math.floor(share * (xs.length - 1))];
+      return xs.length ? { mean: xs.reduce((a, b) => a + b, 0) / xs.length, p50: at(0.5), p99: at(0.99), max: at(1) } : undefined;
+    };
+    console.log(JSON.stringify({
+      seconds: r.seconds, frames: drawn.length, steps: drawn.reduce((a, f) => a + f.steps, 0), gpuFramesTimed: r.gpu.framesTimed,
+      cpuMs: stats(drawn.map((f) => f.cpuMs)), intervalMs: stats(r.frames.slice(1).map((f, i) => f.t - r.frames[i].t)),
+      gpuMs: stats(drawn.map((f) => f.gpuMs)), passes: r.gpu.passes,
+    }, null, 1));
   } else {
     mkdirSync(out, { recursive: true });
     const t0 = Date.now();
