@@ -6,7 +6,7 @@ import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
 import { Renderer } from '../src/render';
 import { seedOf } from '../src/rng';
-import { grip, inFrame, Scene, type WoodKind } from '../src/scene';
+import { grip, inFrame, Scene, type Log, type WoodKind } from '../src/scene';
 import { Wood } from '../src/wood';
 import { hearth } from './hearth';
 
@@ -322,35 +322,29 @@ test('a nearer log hides spent wood unless both faces reach the front of the dep
   assert.ok(!renderer.sweepSpent(scene, 0, 0.4));
 });
 
-test('a lasting reveal or a placed log ends the pause, a glimpse or cancelled drag keeps it', () => {
-  for (const action of ['glimpse', 'stay', 'place', 'cancel']) {
+test('taking the last wood in view pauses the tender, whatever the window or a cancelled piece does next', () => {
+  for (const carried of [false, true]) {
     const fire = hearth(), params = defaults();
     const tick = (n: number) => { for (let i = 0; i < n; i++) fire.advance(DT, params, 1); };
     tick(120);
     fire.resize(390, 844, 128);
     tick(30);
-    let crop = fire.scene;
-    for (const l of crop.logs) if (inFrame(l, crop.halfWidth)) crop = crop.remove(l.grain, 'hand');
-    fire.tend(crop);
-    // The last sweep can land just before a queued resize, before Wood sees the removal.
-    if (action !== 'glimpse') tick(120);
-    assert.ok(!fire.scene.woodInView() && fire.scene.clearedCrop);
+    const seen = fire.scene.logs.filter(l => inFrame(l, fire.scene.halfWidth)), last = seen.pop()!;
+    const take = (l: Log) => fire.tend(fire.scene.remove(l.grain, 'hand'));
+    seen.forEach(take);
+    if (carried) {
+      fire.depart(fire.scene, last.grain);
+      tick(1);
+    } else take(last);
     fire.resize(1440, 900, 128);
-    const before = fire.scene;
-    assert.ok(before.woodInView());
-    if (action === 'place' || action === 'cancel') {
-      const { log, u } = before.pick(0.4464, 0.29)!;
-      fire.tend(before.hold(grip(log, u, [0, 0.36, 0]), u), true, log.grain);
-      tick(25);
-      const held = fire.scene.logs.find(l => l.grain === log.grain)!;
-      fire.tend(action === 'place' ? fire.scene.place(held)! : before.resume(fire.scene, log.grain));
-    }
-    tick(action === 'stay' ? 120 : 15);
-    fire.resize(390, 844, 128);
-    assert.equal(fire.scene.woodInView(), action === 'place', action);
-    const heat = fire.bed.at(0.2, 0);
+    assert.ok(fire.scene.woodInView());
+    tick(15);
+    assert.ok(!fire.tended, carried ? 'carried out' : 'swept');
+    const before = fire.scene, fresh = before.fresh()!;
+    fire.tend(before.hold(grip(fresh, 0.5, [0, 0.5, 0]), 0.5), true);
     tick(5);
-    assert.equal(fire.bed.at(0.2, 0) < heat, action === 'glimpse' || action === 'cancel', action);
+    fire.tend(before.resume(fire.scene, fresh.grain));
+    assert.ok(!fire.tended, 'a new piece that went back');
     fire.destroy();
   }
 });

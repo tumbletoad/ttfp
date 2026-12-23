@@ -224,6 +224,8 @@ export class Fire {
     this.scene = scene.width === width && scene.height === height && scene.spread === spread
       ? scene : scene.fit(width, height, spread);
     this.changed = true;
+    // Whether a hand cleared the picture shows now. A resize or a slide can come before the next step.
+    if (!holding) this.wood.layout(this.scene, false, this.steps * DT);
   }
 
   /** The hand carried a piece out of the picture. It goes once the next step has drawn it there. */
@@ -252,8 +254,6 @@ export class Fire {
 
   chop(hit: Hit): 'short' | 'full' | undefined {
     const seconds = this.steps * DT;
-    // Add and chop can arrive between two ticks. The new piece needs its own fuel before division.
-    if (this.changed) this.wood.layout(this.scene, false, seconds);
     const next = this.wood.chop(this.scene, hit, seconds);
     if (typeof next === 'string') return next;
     this.tend(next);
@@ -599,6 +599,6 @@ export class Fire {
       this.scene = this.scene.remove(grain, 'hand');
     }
     this.exits.length = 0;
-    this.changed = true;
+    this.tend(this.scene, this.holding);
   }
 }

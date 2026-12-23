@@ -252,9 +252,7 @@ export class Scene {
   private hand?: Grip;
   private tenderY = 0;
   private nextGrain: number;
-  private emptied?: { halfWidth: number; pitch: number };
-  private reveal = 0;
-  /** After clearing the pile or starting with embers, widening must not add wood. */
+  /** A wider view adds no wood to a pile that ran out, to a view cleared by hand or to a hand-built opening. */
   private cleared: boolean;
   readonly strikes: Strike[];
   crack?: { grain: number; ratio: number; cut: number };
@@ -295,19 +293,11 @@ export class Scene {
     this.crack = previous?.crack;
     this.pile = previous?.pile.map(snapshot) ?? [];
     const first = this.pile.length;
-    // A quality step can round the canvas a few pixels wider. Measure from the
-    // cleared view so that a series of small window changes still adds up.
-    this.emptied = previous?.emptied;
-    if (this.emptied && this.halfWidth > this.emptied.halfWidth + 3 * Math.max(this.pitch, this.emptied.pitch)) {
-      // If widening revealed nothing, a log drifting in later is still part of the cleared view.
-      if (this.woodInView()) this.reveal = previous?.reveal || 1;
-      else this.emptied = { halfWidth: this.halfWidth, pitch: this.pitch };
-    }
     // Neither hand-built opening should grow a second stack in a wider window.
     this.cleared = previous?.cleared ?? (start === 'embers' || start === 'cabin');
     if (start === 'cabin') this.cabin();
-    // Retry an empty opening, but never restack a cleared bed. Wood handles a natural vacancy.
-    if (!this.cleared && (!this.emptied || this.reveal) && this.bedHalf > old) this.stack(this.pile.length ? old : 0);
+    // Retry an empty opening, but never restack a cleared bed.
+    if (!this.cleared && this.bedHalf > old) this.stack(this.pile.length ? old : 0);
     this.weigh(first);
     this.logs = this.pile.map(p => p.log);
   }
@@ -318,8 +308,8 @@ export class Scene {
 
   /** The pile as plain data. A piece on its way in counts as laid where it was going. */
   save() {
-    const { width, height, spread, bedHalf, nextGrain, cleared, emptied, reveal } = this;
-    return { width, height, spread, bedHalf, nextGrain, cleared, emptied, reveal,
+    const { width, height, spread, bedHalf, nextGrain, cleared } = this;
+    return { width, height, spread, bedHalf, nextGrain, cleared,
       logs: this.pile.map(p => p.bringing?.target ?? p.log),
       rests: this.pile.map(p => p.awake ? null : p.contacts) };
   }
@@ -329,8 +319,6 @@ export class Scene {
     const scene = new Scene(key, saved.width, saved.height, saved.spread, undefined, { bedHalf: saved.bedHalf });
     scene.nextGrain = saved.nextGrain;
     scene.cleared = saved.cleared;
-    scene.emptied = saved.emptied;
-    scene.reveal = saved.reveal;
     scene.logs.splice(0, Infinity, ...saved.logs);
     scene.pile.splice(0, Infinity, ...saved.logs.map(l => scene.make(shape(l, scene.keys[2][0]))));
     scene.pile.forEach((p, i) => {
@@ -421,11 +409,6 @@ export class Scene {
     });
   }
 
-  /** Keep a cleared crop paused until a wider view is confirmed. */
-  get clearedCrop(): boolean {
-    return !!this.emptied && this.logs.length > 0;
-  }
-
   /** A preview consumes no grain until the piece is laid. Integers must pack exactly in f32. */
   fresh(by: 'hand' | 'tender' = 'hand', stock: Stock = 'log'): Log | undefined {
     if (this.full(by === 'tender') || this.nextGrain > 2 ** 24) return;
@@ -454,11 +437,7 @@ export class Scene {
       next.disturb(grain);
       next.pile.splice(index, 1);
       next.logs.splice(index, 1);
-      next.cleared ||= !next.pile.length && (by === 'hand' || !!next.emptied);
-      if (!next.pile.length || by === 'hand' && !next.woodInView()) {
-        if (!next.emptied || next.reveal) next.emptied = { halfWidth: this.halfWidth, pitch: this.pitch };
-        next.reveal = 0;
-      }
+      next.cleared ||= by === 'hand' ? !next.woodInView() : !next.pile.length;
       if (next.hand?.target.grain === grain) next.hand = undefined;
       if (next.crack?.grain === grain) next.crack = undefined;
     }
@@ -535,8 +514,6 @@ export class Scene {
     const p = i >= 0 && this.logs[i] === log ? next.pile[i] : next.insert(log, by);
     next.hand = undefined;
     if (this.hand && typeof by === 'object') p.adjust = { ...this.hand, ...by, age: 0 };
-    next.emptied = undefined;
-    next.reveal = 0;
     if (fresh) next.nextGrain++;
     if (!held || ((vx || vy) && !p.contacts.length && !p.patches.length && Math.hypot(p.vx, p.vy, p.vz) < 0.05)) {
       p.vx = vx; p.vy = vy; p.vz = 0;
@@ -603,10 +580,7 @@ export class Scene {
       }
     }
     // Only the live pile saw which wood was visible when the last piece left.
-    if (now.bedHalf > this.bedHalf && !this.emptied && next.emptied && !now.emptied) {
-      next.emptied = undefined;
-      next.cleared = this.cleared;
-    }
+    next.cleared = now.cleared;
     return next;
   }
 
@@ -735,13 +709,7 @@ export class Scene {
   /** One fixed physics tick. Sleeping bodies retain both their object identity and their last bearing forces. */
   advance(dt: number, exits?: number[]): boolean {
     this.scrape = undefined;
-    // A phone's bars can briefly reveal hidden wood. Confirm the wider view after one tending interval.
-    const revealed = this.reveal > 0 && this.reveal <= dt;
-    if (revealed) {
-      this.emptied = undefined;
-      this.reveal = 0;
-    } else if (this.reveal) this.reveal -= dt;
-    if (!this.pile.some(p => p.awake)) return revealed;
+    if (!this.pile.some(p => p.awake)) return false;
     simulate(this, this.pile, dt, this.hand);
     for (let i = 0; i < this.pile.length; i++) {
       const p = this.pile[i];

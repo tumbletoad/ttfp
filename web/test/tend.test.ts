@@ -1357,12 +1357,12 @@ test('sweeping past the last visible end clears a narrow view', () => {
   for (const log of crop.logs) {
     if (log.grain !== end && inFrame(log, edge)) h.fire.scene = h.fire.scene.remove(log.grain, 'hand');
   }
-  assert.ok(!h.fire.scene.clearedCrop);
+  assert.ok(h.fire.scene.woodInView());
   h.hands.select('sweep');
   h.send(h.canvas, 'pointerdown', edge - 0.025, 0.29, { button: 0, buttons: 1 });
   h.send(h.window, 'pointerup', edge + 0.011, 0.29, { button: 0, buttons: 0 });
   assert.ok(!h.grains().includes(end));
-  assert.ok(h.fire.scene.clearedCrop);
+  assert.ok(!h.fire.scene.woodInView());
 });
 
 test('an ordinary drag, cancelled sweep or chord cannot sweep the pile', () => {
