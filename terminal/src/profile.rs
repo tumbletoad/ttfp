@@ -115,6 +115,9 @@ stages! {
     Fit "encode.fit" Encode,
     Text "encode.text" Encode,
     Diff "encode.diff" Encode,
+    HandOver "hand_over" -,
+    // Beside the other stages where a thread of its own writes, as on Windows, and part
+    // of handing over elsewhere.
     Write "write" -,
 }
 

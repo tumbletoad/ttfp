@@ -4,6 +4,8 @@
 //! from anywhere else, such as a panic hook. A quit signal or console close event does not
 //! end the process: [`interrupted`] reports it, and the frame loop ends and restores.
 
+use std::time::Instant;
+
 mod detect;
 mod encode;
 mod fit;
@@ -19,6 +21,16 @@ pub use keys::Key;
 pub use unix::{Terminal, hold, interrupted, restore};
 #[cfg(windows)]
 pub use windows::{Terminal, hold, interrupted, restore};
+
+/// A frame whose write has ended.
+#[derive(Clone, Copy, Debug)]
+pub struct Sent {
+    /// How many of its bytes went out: all, unless the program was asked to end.
+    pub bytes: usize,
+    /// When it was handed over to be written, and when its write ended.
+    pub began: Instant,
+    pub done: Instant,
+}
 
 /// The glyphs for the terminal: sextants, unless it is known not to draw them itself.
 pub fn glyphs() -> crate::frame::Glyphs {

@@ -1,11 +1,12 @@
 use std::io;
 use std::ptr::null;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
 use std::time::Instant;
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, FALSE, HANDLE, INVALID_HANDLE_VALUE, TRUE, WAIT_FAILED,
+    CloseHandle, FALSE, HANDLE, INVALID_HANDLE_VALUE, TRUE, WAIT_FAILED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Console::{
@@ -19,15 +20,16 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, GetCurrentProcessId, INFINITE,
-    OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
-    SetWaitableTimer, Sleep, TIMER_ALL_ACCESS, WaitForMultipleObjects,
+    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateEventW, CreateWaitableTimerExW,
+    GetCurrentProcessId, INFINITE, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW, ResetEvent, SetEvent,
+    SetWaitableTimer, Sleep, TIMER_ALL_ACCESS, WaitForMultipleObjects, WaitForSingleObject,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::GetClassNameW;
 use windows_sys::core::BOOL;
 
 use super::keys::{Key, Parser};
-use super::{ENTER, LEAVE};
+use super::{ENTER, LEAVE, Sent};
 
 const UTF8: u32 = 65001;
 const VK_LEFT: u16 = 0x25;
@@ -59,6 +61,7 @@ pub struct Terminal {
     timer: HANDLE,
     keys: Parser,
     wheel: Wheel,
+    writer: Writer,
 }
 
 impl Terminal {
@@ -95,12 +98,20 @@ impl Terminal {
             restore();
             return Err(error);
         }
+        let writer = match Writer::new(output, &ORIGINAL) {
+            Ok(writer) => writer,
+            Err(error) => {
+                restore();
+                return Err(error);
+            }
+        };
         let terminal = Terminal {
             input,
             output,
             timer,
             keys: Parser::default(),
             wheel: Wheel::default(),
+            writer,
         };
 
         // No line input, echo or Ctrl+C signal, so Ctrl+C arrives as a key. No quick edit,
@@ -126,16 +137,21 @@ impl Terminal {
     }
 
     /// Waits until `deadline`, or less if input arrives, and appends the keys and turns of
-    /// the wheel read.
-    pub fn wait(&mut self, deadline: Instant, keys: &mut Vec<Key>) -> io::Result<()> {
+    /// the wheel read. With `held`, the end of the frame under way ends the wait too.
+    pub fn wait(&mut self, deadline: Instant, held: bool, keys: &mut Vec<Key>) -> io::Result<()> {
         let deadline = self.keys.deadline().map_or(deadline, |d| d.min(deadline));
         let remaining = deadline.saturating_duration_since(Instant::now());
         if !remaining.is_zero() {
             // Negative means relative, in units of 100 ns.
             let due = -((remaining.as_nanos() / 100).max(1) as i64);
             check(unsafe { SetWaitableTimer(self.timer, &due, 0, None, null(), FALSE) })?;
-            let handles = [self.input, self.timer];
-            if unsafe { WaitForMultipleObjects(2, handles.as_ptr(), FALSE, INFINITE) }
+            let handles = [self.input, self.timer, self.writer.desk.written];
+            let count = if held && self.writer.began.is_some() {
+                3
+            } else {
+                2
+            };
+            if unsafe { WaitForMultipleObjects(count, handles.as_ptr(), FALSE, INFINITE) }
                 == WAIT_FAILED
             {
                 return Err(io::Error::last_os_error());
@@ -206,9 +222,184 @@ impl Terminal {
         Ok(())
     }
 
-    /// Writes all of `bytes`, and returns how many: all of them.
+    /// Writes all of `bytes`, and returns how many: all of them. Not while a frame is
+    /// under way, or the two would mix.
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         write_all(self.output, bytes).map(|()| bytes.len())
+    }
+
+    /// Hands over a frame to be written while the caller goes on, and leaves another
+    /// buffer in `bytes`. The frame before must have been written, see [`Self::finish`].
+    pub fn send(&mut self, bytes: &mut Vec<u8>) -> io::Result<()> {
+        self.writer.send(bytes);
+        Ok(())
+    }
+
+    /// The frame last handed over, once, when its write has ended.
+    pub fn sent(&mut self) -> io::Result<Option<Sent>> {
+        self.writer.sent(0)
+    }
+
+    /// Waits for the write under way, if there is one, and returns it.
+    pub fn finish(&mut self) -> io::Result<Option<Sent>> {
+        self.writer.sent(INFINITE)
+    }
+}
+
+/// About how many bytes of a frame go to the console at a time. The console serves one
+/// request at a time, so while it takes a piece, the frame loop's own calls to it wait.
+const PIECE: usize = 64 * 1024;
+
+/// Writes frames on a thread of its own, one at a time, so the frame loop goes on while
+/// the console takes one.
+struct Writer {
+    desk: Arc<Desk>,
+    /// When the frame under way was handed over.
+    began: Option<Instant>,
+    /// The buffer of the frame before.
+    spare: Vec<u8>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// Where the frame loop and the writing thread meet.
+struct Desk {
+    output: HANDLE,
+    /// Frames go out while this holds something. `ORIGINAL`, except in tests.
+    taken: &'static Mutex<Option<Saved>>,
+    hands: Mutex<Hands>,
+    /// Tells the thread that `hands` changed.
+    handed: Condvar,
+    /// Set from the end of a write until the frame loop has heard of it.
+    written: HANDLE,
+}
+
+// SAFETY: the console and an event may be used from any thread.
+unsafe impl Send for Desk {}
+unsafe impl Sync for Desk {}
+
+#[derive(Default)]
+enum Hands {
+    #[default]
+    Empty,
+    Frame(Vec<u8>),
+    /// A frame whose write ended: how many bytes went out, and when.
+    Written(Vec<u8>, io::Result<usize>, Instant),
+    /// No frame follows.
+    End,
+}
+
+impl Writer {
+    fn new(output: HANDLE, taken: &'static Mutex<Option<Saved>>) -> io::Result<Writer> {
+        let written = unsafe { CreateEventW(null(), TRUE, FALSE, null()) };
+        if written.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let desk = Arc::new(Desk {
+            output,
+            taken,
+            hands: Mutex::default(),
+            handed: Condvar::new(),
+            written,
+        });
+        let theirs = Arc::clone(&desk);
+        let thread = thread::Builder::new()
+            .name("write".into())
+            .spawn(move || theirs.write_frames())?;
+        Ok(Writer {
+            desk,
+            began: None,
+            spare: Vec::new(),
+            thread: Some(thread),
+        })
+    }
+
+    fn send(&mut self, bytes: &mut Vec<u8>) {
+        debug_assert!(self.began.is_none(), "a frame is under way");
+        let frame = std::mem::replace(bytes, std::mem::take(&mut self.spare));
+        self.began = Some(Instant::now());
+        self.desk.hand(Hands::Frame(frame));
+    }
+
+    /// The frame under way, once its write ends within `timeout` milliseconds.
+    fn sent(&mut self, timeout: u32) -> io::Result<Option<Sent>> {
+        let Some(began) = self.began else {
+            return Ok(None);
+        };
+        if unsafe { WaitForSingleObject(self.desk.written, timeout) } != WAIT_OBJECT_0 {
+            return Ok(None);
+        }
+        unsafe { ResetEvent(self.desk.written) };
+        self.began = None;
+        let Hands::Written(buffer, bytes, done) = std::mem::take(&mut *self.desk.hands()) else {
+            return Ok(None);
+        };
+        self.spare = buffer;
+        bytes.map(|bytes| Some(Sent { bytes, began, done }))
+    }
+}
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let _ = self.sent(INFINITE);
+        self.desk.hand(Hands::End);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.written) };
+    }
+}
+
+impl Desk {
+    fn hands(&self) -> MutexGuard<'_, Hands> {
+        self.hands.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn hand(&self, hands: Hands) {
+        *self.hands() = hands;
+        self.handed.notify_one();
+    }
+
+    /// The writing thread: writes each frame handed over until the end.
+    fn write_frames(&self) {
+        let mut hands = self.hands();
+        loop {
+            match std::mem::take(&mut *hands) {
+                Hands::Frame(bytes) => {
+                    drop(hands);
+                    let sent = self.write(&bytes);
+                    hands = self.hands();
+                    *hands = Hands::Written(bytes, sent, Instant::now());
+                    unsafe { SetEvent(self.written) };
+                }
+                Hands::End => return,
+                other => *hands = other,
+            }
+            hands = self.handed.wait(hands).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// Writes a frame, and returns how much went out: all of it, or nothing once the
+    /// console is given back. `restore` takes the lock this holds, so what it writes comes
+    /// after a whole frame, and no frame follows it.
+    fn write(&self, bytes: &[u8]) -> io::Result<usize> {
+        let taken = self.taken.lock().unwrap_or_else(|e| e.into_inner());
+        if taken.is_none() {
+            return Ok(0);
+        }
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            // Each ends before an escape sequence, so none is cut in two, nor a character.
+            let end = rest.iter().skip(PIECE).position(|&b| b == 0x1b);
+            let piece;
+            (piece, rest) = rest.split_at(end.map_or(rest.len(), |n| PIECE + n));
+            write_all(self.output, piece)?;
+        }
+        Ok(bytes.len())
     }
 }
 
@@ -356,7 +547,7 @@ fn image_path(id: u32) -> Option<String> {
     (read != 0).then(|| String::from_utf16_lossy(&path[..len as usize]))
 }
 
-fn saved() -> std::sync::MutexGuard<'static, Option<Saved>> {
+fn saved() -> MutexGuard<'static, Option<Saved>> {
     ORIGINAL.lock().unwrap_or_else(|e| e.into_inner())
 }
 
@@ -387,7 +578,104 @@ fn check(result: BOOL) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::File;
+    use std::io::Read;
+    use std::os::windows::io::FromRawHandle;
+    use std::ptr::null_mut;
+    use std::time::Duration;
+
+    use windows_sys::Win32::System::Pipes::CreatePipe;
+
     use super::*;
+
+    /// A writer to a pipe, which holds up a write until the pipe is read, as a slow
+    /// terminal does. The console counts as taken over while `taken` holds something.
+    fn piped() -> (Writer, File, &'static Mutex<Option<Saved>>) {
+        let (mut from, mut to) = (null_mut(), null_mut());
+        check(unsafe { CreatePipe(&mut from, &mut to, null(), 4096) }).unwrap();
+        let taken = Box::leak(Box::new(Mutex::new(Some(Saved {
+            input_mode: 0,
+            output_mode: 0,
+            code_page: 0,
+        }))));
+        let writer = Writer::new(to, taken).unwrap();
+        (writer, unsafe { File::from_raw_handle(from) }, taken)
+    }
+
+    /// A frame of several pieces, unlike that of another `n`.
+    fn frame(n: usize) -> Vec<u8> {
+        let cells = (0..12_000).map(|i| format!("\x1b[48;2;{n};0;{}m\u{1fb00}", i % 256));
+        let frame = cells.collect::<String>().into_bytes();
+        assert!(frame.len() > 3 * PIECE);
+        frame
+    }
+
+    /// The loop goes on while a frame is written, hears of it once, when all of it has
+    /// gone out, and the frames arrive whole and in order.
+    #[test]
+    fn a_frame_is_sent_once_all_of_it_is_out() {
+        let (mut writer, mut pipe, _) = piped();
+        let mut bytes = Vec::new();
+        for n in 0..4 {
+            bytes.clear();
+            bytes.extend(frame(n));
+            let start = Instant::now();
+            writer.send(&mut bytes);
+            let mut read = vec![0; frame(n).len()];
+            let (last, most) = read.split_last_mut().unwrap();
+            pipe.read_exact(&mut most[..PIECE]).unwrap();
+            assert!(
+                writer.sent(0).unwrap().is_none(),
+                "part of it is in the pipe"
+            );
+            pipe.read_exact(&mut most[PIECE..]).unwrap();
+            pipe.read_exact(std::slice::from_mut(last)).unwrap();
+            assert!(read == frame(n), "frame {n} arrived otherwise");
+            let sent = writer.sent(INFINITE).unwrap().expect("written");
+            assert_eq!(sent.bytes, read.len());
+            assert!(start <= sent.began && sent.began <= sent.done);
+            assert!(writer.sent(INFINITE).unwrap().is_none(), "told twice");
+        }
+    }
+
+    /// Giving the console back waits for the frame under way, which goes out whole, and no
+    /// frame follows.
+    #[test]
+    fn no_frame_follows_once_the_console_is_given_back() {
+        let (mut writer, mut pipe, taken) = piped();
+        writer.send(&mut frame(1));
+        let mut read = vec![0; 1000];
+        pipe.read_exact(&mut read).unwrap();
+        let stall = Duration::from_millis(20);
+        let start = Instant::now();
+        let reader = thread::spawn(move || {
+            thread::sleep(stall);
+            pipe.read_to_end(&mut read).unwrap();
+            read
+        });
+        // As `restore` does.
+        taken.lock().unwrap().take();
+        assert!(start.elapsed() >= stall, "the frame is still under way");
+        let sent = writer.sent(INFINITE).unwrap().expect("written");
+        assert_eq!(sent.bytes, frame(1).len());
+        writer.send(&mut frame(2));
+        let sent = writer.sent(INFINITE).unwrap().expect("ended");
+        assert_eq!(sent.bytes, 0);
+        let to = writer.desk.output;
+        drop(writer);
+        unsafe { CloseHandle(to) };
+        assert!(reader.join().unwrap() == frame(1));
+    }
+
+    /// The loop learns of a write that failed, and the writer still ends.
+    #[test]
+    fn a_failed_write_is_an_error() {
+        let (mut writer, pipe, _) = piped();
+        writer.send(&mut frame(1));
+        drop(pipe);
+        assert!(writer.sent(INFINITE).is_err());
+        writer.send(&mut frame(2));
+    }
 
     /// Parts of a notch add up to one, a turn of two notches counts twice, and the 128 a
     /// pseudo console reports for each notch of its terminal counts once.
