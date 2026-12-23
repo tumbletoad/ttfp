@@ -2,7 +2,7 @@
 
 `ttfp` fills a terminal window with a wood fire simulated on the CPU. Leave it burning in a corner of your screen. Press `?` for settings or `q` to quit.
 
-For the WebGPU fireplace, see [TTFireplace](../README.md). The terminal edition has its own [changelog](CHANGELOG.md) and [releases](../docs/releases.md).
+For the WebGPU fireplace, see [TTFireplace](https://github.com/tumbletoad/ttfp#readme). The terminal edition has its own [changelog](CHANGELOG.md) and [release guide](https://github.com/tumbletoad/ttfp/blob/main/docs/releases.md).
 
 ## Run it from source
 
@@ -36,4 +36,4 @@ For Alacritty before 0.13.2 or a garbled fire, use `ttfp --glyphs half` (`cargo 
 
 ## License
 
-Choose either the [Apache License, Version 2.0](../LICENSE-APACHE) or the [MIT license](../LICENSE-MIT).
+Choose either the [Apache License, Version 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT).
