@@ -58,8 +58,6 @@ export interface Unavailable {
   reason: string;
 }
 
-const NONE: readonly Stretch[] = [];
-
 const WHOLE_RENDER = 'a render pass is not split: ending it and loading its target again changes its cost on a tiled GPU, and this browser cannot write timestamps inside a pass';
 
 /** The frames of a report window: their mean GPU milliseconds and the passes that ran in any of them. */
@@ -143,9 +141,7 @@ export class Timing {
   private frameGeneration = 0;
   /** The tag of the frame that ended, until its timestamps are resolved. */
   private ended: number | undefined;
-  /** Without `method`: each pass's label, two queries each, as the page has always timed. */
-  private current: string[] = [];
-  /** With `method`: the stretches between the frame's timestamps. */
+  /** The stretches between the frame's timestamps. */
   private spans: Span[] = [];
   private open: Open | undefined;
   private ring = 0;
@@ -161,7 +157,6 @@ export class Timing {
   private readonly writes: GPUComputePassTimestampWrites[] = [];
   private readonly reading = new Set<Promise<void>>();
   private gcd = 0n;
-  private readonly wholes = new Map<string, Stretch>();
   /** Reuse one frame's scratch. A still pile needs only a fraction of the query budget. */
   private begin = new Float64Array(32);
   private end = new Float64Array(this.begin.length);
@@ -210,8 +205,7 @@ export class Timing {
       return undefined;
     }
     const begin = this.used;
-    if (this.method) this.spans.push({ name: label, begin, end: begin + 1, whole: true });
-    else this.current.push(label);
+    this.spans.push({ name: label, begin, end: begin + 1, whole: true });
     this.used += 2;
     // Inside a pass each stage takes one query, so the next pair can start at an odd index.
     const pair = this.method === 'inside' ? begin : begin / 2;
@@ -271,16 +265,6 @@ export class Timing {
     return this.gcd === 0n ? null : Number(this.gcd);
   }
 
-  /** The same stretch object for a whole pass each time, so a frame without `profile` makes none. */
-  private whole(name: string): Stretch {
-    let s = this.wholes.get(name);
-    if (!s) {
-      s = { name, whole: true };
-      this.wholes.set(name, s);
-    }
-    return s;
-  }
-
   /** Ends this frame's timestamps. `tag` comes back with its times, once `flush` has resolved them. */
   finish(tag = -1): void {
     this.ended = tag;
@@ -297,23 +281,21 @@ export class Timing {
     this.ended = undefined;
     const n = this.used;
     this.used = 0;
-    const labels = this.current;
     const spans = this.spans;
-    if (this.method) {
-      this.spans = [];
-      this.open = undefined;
-    } else {
-      this.current = [];
-    }
+    this.spans = [];
+    this.open = undefined;
     // Only a frame a record asked for gets its passes' times one by one and a wait at the
     // record's end, so the page costs what it did when nobody records.
     const tagged = tag >= 0 && this.onFrame !== undefined;
-    const stretches: readonly Stretch[] = this.method ? spans : tagged ? labels.map((l) => this.whole(l)) : NONE;
+    const missed = () => {
+      if (!tagged || !spans.length) return;
+      const none = spans.map(() => NaN);
+      this.onFrame?.(tag, NaN, NaN, spans, none, none);
+    };
     const slot = this.ring;
     if (n === 0 || this.incomplete || this.busy[slot]) {
       this.incomplete = false;
-      if (tagged && stretches.length) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
-      return;
+      return missed();
     }
     this.ring = (this.ring + 1) % this.reads.length;
     const encoder = this.device.createCommandEncoder();
@@ -330,9 +312,8 @@ export class Timing {
       const t = new BigInt64Array(buf.getMappedRange(0, bytes));
       let total = 0;
       let valid = 0;
-      const staged = this.method !== undefined;
       const each: number[] | undefined = tagged ? [] : undefined;
-      const count = staged ? spans.length : n / 2;
+      const count = spans.length;
       if (count > this.begin.length) {
         const capacity = Math.max(count, Math.min(this.count / 2, 2 * this.begin.length));
         this.begin = new Float64Array(capacity);
@@ -340,11 +321,10 @@ export class Timing {
         this.order = new Uint32Array(capacity);
       }
       for (let i = 0; i < count; i++) {
-        const s = staged ? spans[i] : undefined;
-        const b = s ? s.begin : 2 * i;
+        const { begin, end } = spans[i];
         // A double holds a stamp to the nanosecond up to 2^53 ns, 104 days, and to a few ns long after.
-        this.begin[i] = b < 0 ? NaN : Number(t[b]);
-        this.end[i] = b < 0 ? NaN : Number(t[s ? s.end : 2 * i + 1]);
+        this.begin[i] = begin < 0 ? NaN : Number(t[begin]);
+        this.end[i] = begin < 0 ? NaN : Number(t[end]);
         let ms = (this.end[i] - this.begin[i]) / 1e6;
         if (ms < 0 || ms > 1000) ms = NaN;
         each?.push(ms);
@@ -365,17 +345,17 @@ export class Timing {
       this.busy[slot] = false;
       // Without `profile` a frame counts with the passes that were read, as it always has;
       // with it, only when every stretch was, so the meter and the governor see whole frames.
-      const counted = live && (staged ? count > 0 && valid === count : valid > 0);
+      const counted = live && valid > 0 && (!this.method || valid === count);
       // The frame's GPU time is the union: the time some pass of it ran.
       if (counted) {
         this.frames++;
         this.sum += union;
-        for (const name of staged ? spans.map(s => s.name) : labels) this.ran.add(name);
+        for (const { name } of spans) this.ran.add(name);
       }
-      if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, valid > 0 ? union : NaN, stretches, each as number[], own as number[]);
+      if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, valid > 0 ? union : NaN, spans, each as number[], own as number[]);
     }, () => {
       this.busy[slot] = false;
-      if (tagged) this.onFrame?.(tag, NaN, NaN, stretches, stretches.map(() => NaN), stretches.map(() => NaN));
+      missed();
     });
     if (tagged) {
       this.reading.add(read);

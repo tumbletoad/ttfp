@@ -39,6 +39,15 @@ test('without profile, a frame counts with the passes that were read, as on main
   assert.equal(timing.report()?.mean, 2);
 });
 
+test('a frame with no pass read does not lower the mean', async () => {
+  const timing = new Timing(device([4_000_000n, 1_000_000n]));
+  timing.pass('front');
+  timing.finish();
+  timing.flush();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(timing.recent(), undefined);
+});
+
 /** Union and own times of intervals given as [begin, end] pairs, NaN for one not read. */
 function swept(iv: [number, number][]): { union: number; own: number[] } {
   const own: number[] = [];
@@ -171,6 +180,20 @@ test("a record gets the sum, the union, and each pass's span and own time", asyn
   timing.flush();
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(got, [{ sum: 4, union: 3.5, span: [3, 1], own: [2.75, 0.75] }]);
+});
+
+test('a record hears only of its own frames, also when their read fails', async () => {
+  for (const fails of [false, true]) {
+    const timing = new Timing(device(overlapping, async () => { if (fails) throw new Error('lost'); }));
+    const got: number[][] = [];
+    timing.onFrame = (tag, sum, union) => got.push([tag, sum, union]);
+    timing.pass('front');
+    timing.finish();
+    timing.pass('front');
+    timing.finish(1);
+    await timing.drain();
+    assert.deepEqual(got, [fails ? [1, NaN, NaN] : [1, 3, 3]]);
+  }
 });
 
 /** A timer of frames of one 2 ms pass, and what its device was asked for, in order. */
