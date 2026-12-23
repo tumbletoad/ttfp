@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { UI_SIZES, fit } from '../src/size';
+import { FLAT, TALL, UI_SIZES, fit } from '../src/size';
 
 // Windows in CSS pixels, from a narrow phone to a wide display, and laptops at 150% zoom.
 const WINDOWS = [
@@ -32,13 +32,16 @@ test('the settings and the thermometer stay inside the window and clear of the t
     assert.ok(340 * f.panel + 24 <= Math.max(w, 340 + 24) + 1e-9, at);
     // The tiles stay in sight only where the settings fit below them without scrolling.
     if (f.roomy) assert.ok(f.rows === 1 && f.bottom + 12 + 410 * f.panel + 10 <= h + 1e-9, at);
-    assert.ok(f.probe >= 1 && f.probe <= f.panel, at);
-    if (w >= 476) assert.ok(12 + 212 * f.probe + 12.5 < w / 2, at);
-    else if (h >= 480) {
-      const height = (h >= 560 ? 170 : 152) * f.probe;
-      assert.ok(f.bottom + 8 + height + 12.5 < h * f.split, at);
-      assert.ok(h * f.split + 12.5 < h - 10 - height, at);
-    }
+    const [across, high] = (f.flat ? FLAT : TALL).map(v => v * f.probe);
+    assert.ok(f.probe >= 1, at);
+    // The smallest window has no room for the instrument below three rows of tiles. T shows the readings alone.
+    if (h < 300) return;
+    assert.ok(f.bottom + 8 + high <= h, at);
+    if (w >= 320) assert.ok(across <= w, at);
+    // The map's colors keep clear of the instrument, the tiles and the meter.
+    assert.ok(f.legend >= 60 && f.legendTop >= 50 * f.meter && f.legendTop + f.legend < h - 40, at);
+    if (!f.cramped) assert.ok(f.legendTop > f.bottom, at);
+    if ((w - across) / 2 < 80) assert.ok(f.legendTop + f.legend < h - high, at);
   });
 });
 

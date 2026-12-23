@@ -1,10 +1,15 @@
 import { BED_SURFACE, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
 import type { Fire } from './fire';
+import { outline } from './segments';
 
 const AMBIENT = 300;
 const COAL_SPREAD = 0.08;
 const BED_MIDDLE = FLOOR + 0.015;
 const BED_SEEN = BED_SURFACE + SLANT * 0.2;
+/** What the heat map's colors span, in kelvins, as heat-map.wgsl lays them out. */
+export const COLDEST = AMBIENT, HOTTEST = 1700;
+/** The first number beside the map's colors and the step to the next. */
+const TICKS = { C: [200, 200], F: [400, 400] };
 
 export interface Reading { label: string; kelvin?: number; note: string; fuel?: string }
 
@@ -32,7 +37,7 @@ function log(wood: Float32Array, start: number, front: number, conditions?: stri
   const u = Math.min(Math.max(3 * (front / 255) - 0.5, 0), 2), i = Math.min(Math.floor(u), 1), k = start + 4 * i;
   const a = wood[k], b = wood[k + 4];
   if (!(a > 0 && b > 0)) return { label, note: 'edge' };
-  const reading: Reading = { label, kelvin: a + (b - a) * (u - i), note: 'wood model' };
+  const reading: Reading = { label, kelvin: a + (b - a) * (u - i), note: conditions ? 'wood model' : 'last temperature' };
   if (!conditions) return reading;
   // Temperature varies smoothly. Fuel and moisture belong to the third under the tip.
   const section = start / 4 + Math.round(u);
@@ -71,17 +76,38 @@ export function gas(rise: number, previous?: number): Reading {
   return { label: 'Peak gas', kelvin, note: 'along the view' };
 }
 
-function degrees(kelvin: number, unit: 'C' | 'F'): string {
-  const d = unit === 'C' ? kelvin - 273.15 : kelvin * 1.8 - 459.67;
-  return `${Math.round(d / 10) * 10} °${unit}`;
+function degrees(kelvin: number, unit: 'C' | 'F'): number {
+  return unit === 'C' ? kelvin - 273.15 : kelvin * 1.8 - 459.67;
+}
+
+/** Three figures would claim more than the model knows, so the last is always 0. */
+function figure(r: Reading, unit: 'C' | 'F'): string {
+  return r.kelvin === undefined || !Number.isFinite(r.kelvin) ? '' : String(Math.round(degrees(r.kelvin, unit) / 10) * 10);
+}
+
+/** Where a temperature lies on the map's colors, from 0 at the cold end to 1. */
+export function warmth(kelvin: number): number {
+  return Math.min(1, Math.max(0, (kelvin - COLDEST) / (HOTTEST - COLDEST)));
+}
+
+/** The numbers beside the map's colors, with where each belongs. */
+export function ticks(unit: 'C' | 'F'): { text: string; at: number }[] {
+  const [first, step] = TICKS[unit], end = degrees(HOTTEST, unit), list = [];
+  for (let d = first; d <= end; d += step) {
+    list.push({ text: String(d), at: warmth(unit === 'C' ? d + 273.15 : (d + 459.67) / 1.8) });
+  }
+  return list;
 }
 
 export function format(r: Reading, unit: 'C' | 'F'): string {
-  return r.kelvin === undefined || !Number.isFinite(r.kelvin) ? '—' : '≈ ' + degrees(r.kelvin, unit);
+  const d = figure(r, unit);
+  return d ? `≈ ${d} °${unit}` : '—';
 }
 
 export class Thermometer {
   on = false;
+  /** Only the readings, without the instrument around them. */
+  compact = false;
   mapped = false;
   pinned = false;
   unit: 'C' | 'F' = 'C';
@@ -92,7 +118,6 @@ export class Thermometer {
   private side = Infinity;
   /** The part of x inside the picture. A narrow window holds the pin at its edge, and a wide one gives it back. */
   private seen = 0;
-  private split = 0.5;
   private aimed = 0;
   private gen = 0;
   private due = 0;
@@ -103,14 +128,41 @@ export class Thermometer {
   private say?: string;
   private sample = -1;
   private readonly cells: NodeListOf<HTMLElement>;
+  /** The lit segments of the large and the small number. */
+  private readonly lit: NodeListOf<SVGPathElement>;
 
   constructor(private readonly device: GPUDevice, private readonly root: HTMLElement, private readonly live: HTMLElement,
     private readonly toggled: (on: boolean) => void) {
     this.cells = root.querySelectorAll('[data-cell]');
-    root.querySelector('[data-pin]')!.addEventListener('click', () => this.pin());
+    this.lit = root.querySelectorAll('[data-lit]');
+    for (const path of root.querySelectorAll('[data-ghost]')) path.setAttribute('d', outline('8888'));
     root.querySelector('[data-unit]')!.addEventListener('click', () => this.switchUnit());
     root.querySelector('[data-map]')!.addEventListener('click', () => this.map());
-    root.querySelector('[data-close]')!.addEventListener('click', () => this.toggle(false));
+    root.querySelector('[data-close]')!.addEventListener('click', () => this.shrink());
+  }
+
+  /** The tile and its key: digits, heat map, off. From the bare readings the instrument comes back as it was. */
+  cycle(): void {
+    if (this.on && this.compact) this.shrink(false);
+    else if (!this.on) this.toggle(true);
+    else if (!this.mapped) this.map();
+    else this.toggle(false);
+  }
+
+  /** The same round without the instrument. */
+  glance(): void {
+    if (this.on && !this.compact) this.shrink();
+    else if (!this.on) {
+      this.shrink();
+      this.toggle(true);
+    } else if (!this.mapped) this.map();
+    else this.toggle(false);
+  }
+
+  shrink(compact = true): void {
+    this.compact = compact;
+    this.root.classList.toggle('compact', compact);
+    if (this.on) this.tell(compact ? 'Readings only.' : 'Thermometer back.');
   }
 
   toggle(on = !this.on): void {
@@ -128,6 +180,7 @@ export class Thermometer {
     if (on) this.aim(this.x, this.v, true);
     if (!on && !this.busy) this.buffer?.destroy();
     if (!on) this.buffer = undefined;
+    if (!on) this.shrink(false);
     this.tell(on ? 'Thermometer on.' : 'Thermometer off.');
   }
 
@@ -141,19 +194,15 @@ export class Thermometer {
     this.v = v;
     this.root.style.setProperty('--x', String(this.seen));
     this.root.style.setProperty('--v', String(this.v));
-    this.root.classList.toggle('left-half', x < 0);
-    this.root.classList.toggle('high-pin', v < this.split);
+    // The instrument leans toward its aim. At the far ends it must still read well.
+    this.root.style.setProperty('--yaw', String(Math.min(1, Math.max(-1, this.seen / 0.8))));
+    this.root.style.setProperty('--pitch', String((v - 0.6) / 0.6));
   }
 
   /** The picture's size, before the next pointer event can aim by it. */
   resize(w: number, h: number): void {
     this.side = w / h / 2;
     this.aim(this.x, this.v, true);
-  }
-
-  splitAt(split: number): void {
-    this.split = split;
-    this.root.classList.toggle('high-pin', this.v < split);
   }
 
   // While sweeping, show each read as it arrives. Once aimed, reject anything older.
@@ -170,7 +219,6 @@ export class Thermometer {
     if (pinned === this.pinned) return;
     this.pinned = pinned;
     this.root.classList.toggle('pinned', pinned);
-    this.root.querySelector('[data-pin]')?.setAttribute('aria-pressed', String(pinned));
     if (pinned) this.say = 'Pinned. ';
     else {
       this.say = undefined;
@@ -193,7 +241,11 @@ export class Thermometer {
   }
 
   map(): void {
-    if (!this.on) return;
+    // From nothing, show the map with only the readings over it.
+    if (!this.on) {
+      this.shrink();
+      this.toggle(true);
+    }
     this.mapped = !this.mapped;
     this.scale();
     // Keep the last reading, but discard a pending read from the other view.
@@ -288,20 +340,28 @@ export class Thermometer {
   }
 
   private paint(): void {
-    const [m, g] = this.shown ?? [{ label: 'Surface', note: '' }, { label: 'Peak gas', note: '' }];
-    [m.label, format(m, this.unit), g.label, format(g, this.unit), m.fuel ?? '']
+    const [m, g] = this.shown ?? [{ label: 'Surface', note: '' } as Reading, { label: 'Peak gas', note: '' }];
+    // In open air the gas is the reading.
+    const air = m.label === 'Surface' && g.kelvin !== undefined;
+    const both = air ? [g, m] : [m, g];
+    [...both.flatMap(r => [r.label, format(r, this.unit)]), m.fuel ?? (m.label === 'Surface' ? '' : m.note)]
       .forEach((text, k) => { this.cells[k].textContent = text; });
-    const other = this.unit === 'C' ? 'F' : 'C', unit = this.root.querySelector('[data-unit]')!;
-    unit.textContent = `°${other}`;
-    unit.setAttribute('aria-label', `Show in °${other}`);
+    this.lit.forEach((path, k) => path.setAttribute('d', outline((figure(both[k], this.unit) || '----').padStart(4))));
+    this.root.classList.toggle('fahrenheit', this.unit === 'F');
+    this.root.querySelector('[data-unit]')!.setAttribute('aria-label', `Show in °${this.unit === 'C' ? 'F' : 'C'}`);
+    this.root.classList.toggle('unread', both[0].kelvin === undefined);
+    this.root.style.setProperty('--warmth', String(warmth(both[0].kelvin ?? 0)));
   }
 
   private scale(): void {
     this.root.querySelector('[data-map]')!.setAttribute('aria-pressed', String(this.mapped));
     this.root.querySelector<HTMLElement>('[data-scale]')!.hidden = !this.mapped;
     if (this.mapped) {
-      this.root.querySelectorAll('[data-scale] span').forEach((el, i) => {
-        el.textContent = degrees(300 + 700 * i, this.unit);
+      const list = ticks(this.unit);
+      this.root.querySelectorAll<HTMLElement>('[data-scale] span').forEach((el, i) => {
+        el.hidden = !list[i];
+        el.textContent = list[i]?.text ?? '';
+        el.style.setProperty('--at', String(list[i]?.at ?? 0));
       });
     }
   }

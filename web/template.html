@@ -71,6 +71,10 @@ body:is(.sweeping, .lifting) .tile, .carrying .tile:not(#sweep, .from) { opacity
   box-shadow: inset 0 0 0 2px #ffab5c, inset 0 2px 2px -1px #ffe6c2, 0 0 calc(var(--tile) * .22) #ff8a3a73;
 }
 .tile:is([aria-pressed=true], .target, [aria-expanded=true]) kbd { color: #ffd9ad; }
+/* A red lamp on its tile says the thermometer is on. With another tool in hand only the lamp stays lit. */
+#probe::before { content: ""; position: absolute; left: 13%; top: 15%; width: 6px; height: 6px; border-radius: 50%; background: #ff3a22; box-shadow: 0 0 6px #ff3a22; opacity: 0; }
+#probe[aria-pressed=true]::before { opacity: 1; }
+.aiming #probe[aria-pressed=true] { background: linear-gradient(165deg, #3a2017f2, #1e110cf2 70%); box-shadow: inset 0 0 0 1.5px #b3492f, inset 0 1.5px 1px -.5px #ffdcae59, 0 2px 8px #0009; }
 #sweep.target { background: radial-gradient(circle at 50% 115%, #d0572c, #5c2413 75%); }
 .tip {
   position: absolute; top: calc(100% + 7px + var(--below, 0px)); left: 50%; translate: calc(-50% + var(--aside, 0px)); padding: 4px 9px; border-radius: 7px; white-space: nowrap;
@@ -292,6 +296,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before { transition: none !important; }
   #bar, #gear { transform: none; }
+  #thermo:not(.compact) #thermo-read { transform: scale(var(--probe-scale)); }
 }
 @media (forced-colors: active) {
   #panel form, #panel form > section { background: Canvas; }
@@ -308,6 +313,12 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .tile:hover { outline: 2px solid Highlight; outline-offset: 1px; }
   .tile:is([aria-pressed=true], [aria-expanded=true], .target) { background: ButtonText !important; color: ButtonFace; border: 3px double ButtonFace; }
   .tip, #cue, #held, #tend-said:not(.said) { background: Canvas !important; color: CanvasText; border: 1px solid CanvasText !important; }
+  /* The display and the map's colors carry their own high contrast. */
+  #lcd, [data-scale], #reticle { forced-color-adjust: none; }
+  #thermo-read, #triggers button { background: ButtonFace !important; color: ButtonText; border: 1px solid ButtonBorder; }
+  #triggers [data-map][aria-pressed=true] { background: ButtonText !important; color: ButtonFace !important; }
+  .compact #thermo-read { background: none !important; border: 0; }
+  #triggers svg { stroke: currentColor; }
   .row input { appearance: auto; width: 20px; height: 20px; }
   .row input::before { display: none; }
 }
@@ -316,65 +327,160 @@ body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #bar, #cue, #held, 
 #home { position: fixed; inset: 0; margin: auto; width: max-content; height: 44px; padding-inline: 16px; color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); }
 #home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
-.carrying :is(#thermo-read, #held) { visibility: hidden; }
+.carrying #held { visibility: hidden; }
 /* The picture stands in the middle of the window at the window's height, also while that changes. */
-#thermo i, #aim {
+#reticle, #aim {
   position: fixed; z-index: 1; left: calc(50% + var(--x, 0) * 100dvh); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
+}
+#aim {
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
   mask: radial-gradient(circle, transparent 4px, #000 4.5px); filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
 }
-#thermo.pinned i { --c: var(--gold); }
+/* A dot of light finds the spot. A ring closes around it once it holds. */
+#reticle { width: 34px; height: 34px; color: #ff3a22; filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 0 3px #000); }
+#reticle svg { width: 100%; height: 100%; stroke-width: 2.4; }
+#reticle circle:first-child { fill: currentColor; stroke: #ffd9c9; stroke-width: .8; }
+#reticle circle:last-child { stroke-dasharray: 8.6 10.25; stroke-dashoffset: 4.3; transition: stroke-dasharray .15s; }
+.pinned #reticle circle:last-child { stroke-dasharray: 18.85 0; }
 #aim.ready { border-radius: 50%; box-shadow: inset 0 0 0 2px var(--gold); }
 #cut {
   position: fixed; translate: -50% -50%; width: 2px; pointer-events: none;
   background: var(--gold); box-shadow: 0 0 0 1px #1a0906b0; border-radius: 2px;
 }
 body:has(#aim:not([hidden])) canvas { cursor: none; }
-body:not(.carrying):has(#thermo:not([hidden], .pinned)) canvas { cursor: none; }
-body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
+body:not(.carrying, .aiming, .sweeping, .lifting):has(#thermo:not([hidden], .pinned)) canvas { cursor: none; }
+body.controls:not(.carrying, .aiming, .sweeping, .lifting):has(#thermo.pinned) canvas { cursor: default; }
+/* An infrared thermometer seen from behind: a large display in graphite, in an orange shell. It leans toward its aim. */
 #thermo-read {
-  position: fixed; left: var(--left); bottom: var(--bottom); display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0 10px;
-  width: min(212px, (100vw - var(--left) - var(--right)) / var(--panel-scale, 1)); box-sizing: border-box;
-  padding: 8px 6px 4px 12px; border-radius: 5px; background: #0a0705eb; box-shadow: 0 0 0 1px #ffc38630; white-space: nowrap;
-  transform: scale(var(--panel-scale, 1)); transform-origin: var(--anchor, 0) 100%;
+  position: fixed; left: 50%; bottom: 11px; box-sizing: border-box; width: 246px; height: 206px; margin-left: -123px; padding: 13px 14px 0;
+  display: flex; flex-direction: column; gap: 9px; border-radius: 34px 34px 30px 30px / 30px 30px 40px 40px; pointer-events: auto;
+  transform-origin: 50% 100%; transform-style: preserve-3d;
+  transform: scale(var(--probe-scale)) perspective(760px) rotateY(calc(var(--yaw, 0) * -13deg)) rotateX(calc(var(--pitch, 0) * 8deg));
+  transition: transform .32s cubic-bezier(.2, .75, .3, 1), opacity .15s;
+  background: radial-gradient(120% 60% at 50% 0, #4b4642, transparent 70%), linear-gradient(170deg, #37322f, #1f1c1a 45%, #151312);
+  box-shadow: inset 0 1.5px 1px #8d857d, inset 0 -3px 5px #0009, inset 2px 0 2px -1px #6a635c, inset -2px 0 2px -1px #0b0a09, 0 0 0 1.5px #0c0a09;
 }
-/* Keep the reading away from the pin. While hovering, keep the buttons still. */
-#thermo.pinned { --panel-scale: var(--probe-scale); }
-#thermo.pinned.left-half #thermo-read { left: auto; right: var(--right); --anchor: 100%; }
-@media (width < 476px) and (min-height: 360px) {
-  #thermo:not(.pinned.high-pin) #thermo-read {
-    top: calc(var(--bar-bottom) + 8px);
-    bottom: auto; transform-origin: var(--anchor, 0) 0;
-  }
-  body.tools:has(.named) #thermo:not(.pinned.high-pin) #thermo-read { top: calc(var(--bar-bottom) + 40px); }
+@starting-style { #thermo-read { transform: translateY(110%) scale(var(--probe-scale)); } }
+#thermo-read::before, #thermo-read::after { content: ""; position: absolute; z-index: -1; }
+/* The shell shows around the face, more on the side turned to you. Its grip runs on below the window. */
+#thermo-read::before {
+  inset: -10px -9px -60px; border-radius: 44px 44px 40px 40px / 40px 40px 70px 70px; transform: translateZ(-16px);
+  background: linear-gradient(90deg, #ffb06a66, transparent 5%, transparent 94%, #3a120488), linear-gradient(172deg, #e9802f, #c4561a 30%, #8d3510 75%, #5b1f08);
+  box-shadow: inset 0 2px 1.5px #ffc78f, inset 0 0 0 1px #6b2609, 0 -4px 30px #0007;
 }
-#thermo-read strong { font: 600 18px/1.2 ui-monospace, Menlo, Consolas, monospace; color: #fff4e2; text-align: right; padding-right: 6px; }
-#thermo-read small { grid-column: 1 / -1; min-height: 1.4em; font-size: 13px; color: var(--gold); font-variant-numeric: tabular-nums; }
-#thermo-read [data-scale] {
-  grid-column: 1 / -1; display: flex; justify-content: space-between;
-  margin: 6px 6px 0 0; padding-top: 9px; font-size: 11px; color: var(--cream);
-  background: linear-gradient(90deg, #17316f, #802caa, #e23c4e, #ff9c23, #fffbc6) top / 100% 6px no-repeat;
+#thermo-read::after { inset: auto 34px -70px; height: 74px; border-radius: 12px; background: linear-gradient(90deg, #16110e, #3b342f 30%, #2a2522 70%, #0e0b0a); transform: translateZ(-8px); }
+#lcd {
+  flex: 1; min-height: 0; box-sizing: border-box; padding: 7px 13px 7px; border-radius: 15px; transform: translateZ(2px);
+  display: grid; grid-template-columns: 1fr auto; align-items: center; align-content: space-between;
+  color: #ff4d33; background: linear-gradient(155deg, #ffffff12, transparent 32%), radial-gradient(90% 90% at 50% 45%, #1d0604, #080302);
+  box-shadow: inset 0 3px 9px #000, inset 0 0 0 1px #000, 0 1px 0 #746b63, 0 -1.5px 1px #0b0908, 0 0 0 4px #191614;
+  font: 600 11.5px/1.25 system-ui, sans-serif; letter-spacing: .02em; white-space: nowrap;
 }
-#thermo-read div { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: end; margin-top: 4px; }
-#thermo-read button { pointer-events: auto; min-width: 44px; padding-inline: 8px; color: var(--dim); font-size: 13px; }
-#thermo-read button:hover, #thermo-read [aria-pressed=true] { color: var(--gold); }
-#thermo-read [aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--gold); }
+#lcd > span:first-child { font-size: 13.5px; color: #ff7a5f; }
+#lcd > b { grid-column: 2; grid-row: 1; justify-self: end; padding: 0 6px; border-radius: 4px; color: #140302; background: #ff4d33; font-size: 11px; letter-spacing: .06em; opacity: .07; }
+.pinned #lcd > b { opacity: 1; box-shadow: 0 0 8px #ff3a2266; }
+.figure { display: flex; align-items: baseline; gap: 5px; }
+.figure svg { width: auto; height: 1em; stroke: none; overflow: visible; }
+.figure g { transform: skewX(-6deg); transform-origin: 0 100%; }
+.figure path { fill: #ff3a22; }
+.figure [data-ghost] { opacity: .075; }
+.figure em { font-style: normal; }
+.figure em::before { content: "°C"; }
+.fahrenheit .figure em::before { content: "°F"; }
+#lcd > .figure:nth-of-type(1) { grid-column: 1 / -1; justify-content: center; font-size: 46px; margin: 3px 0 1px -6px; }
+#lcd > .figure:nth-of-type(1) svg { filter: drop-shadow(0 0 5px #ff2a1480); }
+#lcd > .figure:nth-of-type(1) :is(i, em) { font-size: 19px; font-style: normal; font-weight: 500; align-self: start; }
+#lcd > .figure:nth-of-type(1) i { align-self: center; }
+.unread .figure:nth-of-type(1) i { opacity: .1; }
+#lcd > :is(span:nth-of-type(2), .figure:nth-of-type(2)) { padding-top: 5px; border-top: 1px solid #ff4d3326; align-self: stretch; }
+#lcd > span:nth-of-type(2) { display: flex; align-items: center; font-size: 13px; color: #ff7a5f; }
+#lcd > .figure:nth-of-type(2) { grid-column: 2; font-size: 20px; align-items: center; justify-content: end; }
+#lcd > .figure:nth-of-type(2) em { font-size: 13px; color: #ff7a5f; }
+#lcd > .figure:nth-of-type(2) path { fill: #ff5a40; }
+#lcd > small { grid-column: 1 / -1; grid-row: 3; min-height: 1.25em; margin-bottom: 3px; font-size: 12.5px; text-align: center; color: #ff9076; font-variant-numeric: tabular-nums; }
+#triggers { display: flex; justify-content: space-between; align-items: center; height: 54px; padding: 0 5px 7px; transform: translateZ(8px); }
+#triggers svg { pointer-events: none; }
+#triggers button {
+  width: 50px; height: 44px; border-radius: 16px; color: #e8ded3; font-size: 13px; font-weight: 600; gap: 1px;
+  background: radial-gradient(110% 90% at 50% 0, #4a4440, #25211f 70%); box-shadow: inset 0 1.5px 1px #8a8078, inset 0 -2px 3px #0009, 0 2px 3px #000b, 0 0 0 1.5px #0b0908;
+}
+#triggers button:hover { color: #fff; background: radial-gradient(110% 90% at 50% 0, #5d5550, #302b28 70%); }
+/* Only the light changes. A press that moved the key would lift it out of its plane, and the click would miss. */
+#triggers button:active { filter: brightness(.8); }
+#triggers [data-map] { width: 78px; color: #2a0f03; background: linear-gradient(#f5924a, #cf5a1a 60%, #a8430f); box-shadow: inset 0 1.5px 1px #ffd0a1, inset 0 -2px 3px #5c1f0699, 0 2px 3px #000b, 0 0 0 1.5px #0b0908; }
+#triggers [data-map]:hover { color: #1b0800; background: linear-gradient(#ffa35c, #dc6824 60%, #b54c14); }
+#triggers [data-map] svg { width: 33px; height: 29px; stroke-width: 2.1; }
+#triggers [data-map][aria-pressed=true] { color: #fff6dc; background: linear-gradient(120deg, #802caa, #e23c4e 45%, #ff9c23); box-shadow: inset 0 1.5px 1px #ffe3bd, 0 0 12px #ff7a3a88, 0 0 0 1.5px #0b0908; }
+[data-unit] span { color: #c6bbb0; }
+[data-unit] span + span { margin-left: 1px; }
+#thermo:not(.fahrenheit) [data-unit] span:first-child, .fahrenheit [data-unit] span:last-child { color: #ffc79c; text-decoration: underline 2px; text-underline-offset: 4px; }
+/* A short window lays the keys beside the display. */
+body.flat #thermo:not(.compact) #thermo-read { width: 366px; height: 104px; margin-left: -183px; padding: 9px 9px 7px 11px; flex-direction: row; gap: 7px; border-radius: 26px; }
+body.flat #thermo:not(.compact) #lcd { padding-block: 4px; line-height: 1.15; }
+body.flat #thermo:not(.compact) #lcd > .figure:nth-of-type(1) { font-size: 30px; margin-block: 0; }
+body.flat #thermo:not(.compact) #lcd > .figure:nth-of-type(2) { font-size: 16px; }
+body.flat #thermo:not(.compact) #lcd > small { margin: 0; }
+body.flat #thermo:not(.compact) #lcd > :is(span:nth-of-type(2), .figure:nth-of-type(2)) { padding-top: 2px; }
+body.flat #thermo:not(.compact) #triggers { height: auto; padding: 0; gap: 5px; }
+body.flat #triggers button { width: 44px; }
+body.flat #triggers [data-map] { width: 50px; }
+/* With another tool in hand, and while it works, the instrument lets a press through to the fire. */
+body:is(.aiming, .carrying, .sweeping, .lifting) #thermo-read, .compact #thermo-read, body:is(.carrying, .sweeping, .lifting) #triggers { pointer-events: none; }
+#triggers button { pointer-events: auto; }
+body:is(.carrying, .sweeping, .lifting) #triggers button { pointer-events: none; }
+body.carrying #thermo-read { opacity: .45; }
+/* Without the instrument the same figures stand on one line at the bottom. */
+.compact #thermo-read {
+  width: max-content; height: auto; margin: 0; padding: 0; bottom: var(--bottom); translate: -50%; border-radius: 12px; background: none; box-shadow: none; transform: scale(var(--glance, 1)); transition: none;
+}
+.compact #thermo-read::before, .compact #thermo-read::after, .compact #triggers { display: none; }
+.compact #lcd {
+  grid-template-columns: 84px auto 168px auto auto; column-gap: 12px; align-content: center; transform: none; padding: 5px 16px; border-radius: 12px;
+  background: #0b0302b3; box-shadow: none; text-shadow: 0 0 6px #ff2a1466;
+}
+.compact #lcd > span:first-child { grid-area: 1 / 1; }
+.compact #lcd > b { grid-area: 2 / 1; justify-self: start; line-height: 1.2; }
+.compact #lcd > .figure:nth-of-type(1) { grid-area: 1 / 2 / span 2; font-size: 28px; margin: 0; }
+.compact #lcd > .figure:nth-of-type(1) :is(i, em) { font-size: 14px; }
+.compact #lcd > small { grid-area: 1 / 3 / span 2; margin: 0; }
+.compact #lcd > :is(span:nth-of-type(2), .figure:nth-of-type(2)) { padding: 0; border: 0; align-self: center; }
+.compact #lcd > span:nth-of-type(2) { grid-area: 1 / 4 / span 2; }
+.compact #lcd > .figure:nth-of-type(2) { grid-area: 1 / 5 / span 2; }
+@media (width < 600px) {
+  .compact #lcd { grid-template-columns: auto auto; column-gap: 14px; padding: 5px 12px; }
+  .compact #lcd > .figure:nth-of-type(1) { grid-area: 1 / 2 / span 2; justify-content: end; }
+  .compact #lcd > small { grid-area: 4 / 1 / auto / span 2; }
+  .compact #lcd > span:nth-of-type(2) { grid-area: 3 / 1; }
+  .compact #lcd > .figure:nth-of-type(2) { grid-area: 3 / 2; justify-content: end; }
+}
+/* The colors of heat-map.wgsl in the same even steps. */
+[data-scale] {
+  position: fixed; left: calc(var(--left) + 6px); top: var(--legend-top); height: var(--legend); width: 14px; border-radius: 7px;
+  background: linear-gradient(0deg, #17316f, #802caa, #e23c4e, #ff9c23, #fffbc6); box-shadow: 0 0 0 1.5px #0009, 0 0 0 2.5px #ffffff2e, 0 0 14px #000a;
+}
+[data-scale] span { position: absolute; left: 21px; bottom: calc(var(--at) * 100%); translate: 0 50%; color: #fff; font: 600 12.5px/1 system-ui, sans-serif; font-variant-numeric: tabular-nums; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000; }
+[data-scale] span::before { content: ""; position: absolute; left: -13px; top: 50%; width: 9px; height: 1.5px; margin-top: -.75px; background: #fff; box-shadow: 0 0 2px #000; }
+[data-scale]::after { content: "°C"; position: absolute; left: 0; bottom: calc(100% + 9px); color: #fff; font: 600 13px/1 system-ui, sans-serif; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.fahrenheit [data-scale]::after { content: "°F"; }
+body.cramped.tools [data-scale] { opacity: 0; }
+/* What the probe reads, on the colors. */
+[data-scale] b { position: absolute; left: -3px; right: -3px; bottom: calc(var(--warmth, 0) * 100%); height: 3px; margin-bottom: -1.5px; border-radius: 2px; background: #fff; box-shadow: 0 0 0 1.5px #000; transition: bottom .2s; }
+.unread [data-scale] b { display: none; }
 @media (min-width: 236px) {
-  .remote #intent::before, .remote #thermo-read div::before {
+  .remote #intent::before {
     content: "At top\A↑ to exit"; white-space: pre; text-align: center;
     align-self: center; margin-right: auto; color: var(--dim); font-size: 12px;
   }
   .remote #intent:focus-visible::before {
     content: "OK to exit\A↓ to aim";
   }
-  .remote #thermo-read div::before { content: "At top, ↑ for buttons"; flex-basis: 100%; }
-  .remote #thermo-read div:focus-within::before { content: "← → to choose, ↓ to aim"; }
-}
-@media (width < 476px) and (height < 560px) {
-  #thermo-read { padding-block: 3px 2px; line-height: 1.1; }
-  #thermo-read strong { font-size: 15px; line-height: inherit; }
-  #thermo-read small { min-height: 1.1em; }
-  #thermo-read :is([data-scale], div) { margin-top: 0; }
+  .remote #triggers::before, .remote.remote .compact #lcd::before {
+    content: "At top, ↑ for buttons"; position: absolute; bottom: calc(100% + 11px); left: 50%; translate: -50%; padding: 3px 9px; border-radius: 7px;
+    color: var(--cream); background: #19110ce6; font: 12px/1.4 system-ui, sans-serif; white-space: nowrap;
+  }
+  body:not(.flat).remote #triggers::before { bottom: 208px; }
+  .remote .compact #lcd::before { content: "At top, ↑ for tools"; }
+  .remote #triggers:focus-within::before { content: "← → to choose, ↑ for tools, ↓ to aim"; }
 }
 .said { position: fixed; top: 0; left: 0; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
@@ -425,17 +531,21 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 <i id="aim" hidden aria-hidden="true"></i>
 <i id="cut" hidden aria-hidden="true"></i>
 <div id="thermo" hidden>
-<i></i>
+<i id="reticle"><svg viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="2.6"/><circle cx="17" cy="17" r="12"/></svg></i>
+<div data-scale hidden aria-hidden="true"><b></b><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
 <section id="thermo-read" aria-label="Thermometer">
-<span data-cell></span><strong data-cell></strong>
-<span data-cell></span><strong data-cell></strong>
+<div id="lcd">
+<span data-cell></span><b aria-hidden="true">HOLD</b>
+<strong class="said" data-cell></strong>
+<div class="figure" aria-hidden="true"><i>≈</i><svg viewBox="-1.5 -2 74 26"><g><path data-ghost/><path data-lit/></g></svg><em></em></div>
+<span data-cell></span><strong class="said" data-cell></strong>
+<div class="figure" aria-hidden="true"><svg viewBox="-1.5 -2 74 26"><g><path data-ghost/><path data-lit/></g></svg><em></em></div>
 <small data-cell></small>
-<span data-scale hidden><span></span><span></span><span></span></span>
-<div>
-<button type="button" data-pin aria-pressed="false">Pin</button>
-<button type="button" data-unit></button>
-<button type="button" data-map aria-pressed="false" aria-keyshortcuts="I" aria-label="Heat map" title="Heat map (I)">Map</button>
-<button type="button" data-close aria-label="Turn off the thermometer">✕</button>
+</div>
+<div id="triggers">
+<button type="button" data-unit aria-keyshortcuts="U"><span aria-hidden="true">°C</span><span aria-hidden="true">°F</span></button>
+<button type="button" data-map aria-pressed="false" aria-keyshortcuts="I" aria-label="Heat map"><svg viewBox="0 0 32 28" aria-hidden="true"><path d="M3 8V3h6M23 3h6v5M29 20v5h-6M9 25H3v-5"/><path d="M11 8c-3 4 3 7 0 12M16 8c-3 4 3 7 0 12M21 8c-3 4 3 7 0 12"/></svg></button>
+<button type="button" data-close aria-label="Put the thermometer aside and keep the readings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </div>
 </section>
 </div>
@@ -619,13 +729,15 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 </dl>
 </details>
 <details name="help">
-<summary>Thermometer<span aria-hidden="true"><kbd>0</kbd> <kbd>U</kbd> <kbd>I</kbd></span></summary>
+<summary>Thermometer<span aria-hidden="true"><kbd>0</kbd> <kbd>T</kbd> <kbd>I</kbd> <kbd>U</kbd></span></summary>
 <dl>
-<dt>Show or hide</dt><dd><kbd>0</kbd> or <kbd>T</kbd></dd>
+<dt>Digits, heat map, off</dt><dd><kbd>0</kbd> each time</dd>
+<dt>Only the readings</dt><dd><kbd>T</kbd> instead, or ×. <kbd>0</kbd> brings it back</dd>
 <dt>Aim</dt><dd>Pointer or arrow keys</dd>
-<dt>Pin or release</dt><dd>Tap or press <kbd>Enter</kbd></dd>
+<dt>Hold or release</dt><dd>Tap the fire or press <kbd>Enter</kbd></dd>
 <dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
-<dt>Toggle heat map</dt><dd><kbd>I</kbd></dd>
+<dt>Heat map</dt><dd><kbd>I</kbd></dd>
+<dt>Turn off</dt><dd><kbd>Esc</kbd></dd>
 </dl>
 </details>
 <details name="help">

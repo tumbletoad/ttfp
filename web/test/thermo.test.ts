@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { FLOOR } from '../src/camera';
 import type { Fire } from '../src/fire';
 import { Renderer } from '../src/render';
-import { type Taken, Thermometer, format, gas, half, material } from '../src/thermo';
+import { outline } from '../src/segments';
+import { COLDEST, HOTTEST, type Taken, Thermometer, format, gas, half, material, ticks, warmth } from '../src/thermo';
 
 const nx = 768, ny = 384, cell = 0.9 / ny;
 
@@ -130,30 +132,82 @@ test('stone has no reading, cooled coals and gas reach room temperature', () => 
   assert.equal(format(gas(1390), 'F'), '≈ 2580 °F');
 });
 
-test('the heat scale follows the unit at the same pin and a fresh probe starts on the ordinary fire', () => {
-  const scale = { hidden: true }, labels = Array.from({ length: 3 }, () => ({ textContent: '' }));
-  const status = { textContent: '' };
+/** The page's thermometer as far as the probe touches it. */
+function face() {
+  const classes = new Set<string>(), vars: Record<string, string> = {};
+  const el = () => ({ textContent: '', hidden: false, attributes: {} as Record<string, string>, vars: {} as Record<string, string>,
+    addEventListener() {}, setAttribute(k: string, v: string) { this.attributes[k] = v; },
+    style: { setProperty(this: void, _k: string, _v: string) {} } });
+  const cells = Array.from({ length: 5 }, el), lit = [el(), el()], numbers = Array.from({ length: 7 }, el);
+  const parts: Record<string, ReturnType<typeof el>> = { '[data-scale]': el(), '[data-map]': el(), '[data-unit]': el(), '[data-close]': el() };
   const root = {
-    querySelectorAll: (s: string) => s.startsWith('[data-scale]') ? labels : Array.from({ length: 5 }, () => ({})),
-    querySelector: (s: string) => s === '[data-scale]' ? scale : { addEventListener() {}, setAttribute() {} },
-    style: { setProperty() {} }, classList: { toggle() {} },
+    querySelectorAll: (s: string) => ({ '[data-cell]': cells, '[data-lit]': lit, '[data-scale] span': numbers })[s] ?? [],
+    querySelector: (s: string) => parts[s],
+    classList: { toggle(name: string, on: boolean) { classes[on ? 'add' : 'delete'](name); } },
+    style: { setProperty(k: string, v: string) { vars[k] = v; } },
   } as unknown as HTMLElement;
-  const probe = new Thermometer({} as GPUDevice, root, status as HTMLElement, () => {});
+  return { root, cells, lit, numbers, classes, vars, scale: parts['[data-scale]'] };
+}
+
+test('the heat scale follows the unit at the same pin and a fresh probe starts on the ordinary fire', () => {
+  const f = face(), status = { textContent: '' };
+  const probe = new Thermometer({} as GPUDevice, f.root, status as HTMLElement, () => {});
+  const shown = () => f.numbers.filter(n => !n.hidden).map(n => n.textContent);
   probe.toggle();
   probe.aim(-0.3, 0.6);
   probe.pin();
   probe.map();
-  assert.ok(probe.mapped && !scale.hidden);
-  assert.deepEqual(labels.map(l => l.textContent), ['30 °C', '730 °C', '1430 °C']);
+  assert.ok(probe.mapped && !f.scale.hidden);
+  assert.deepEqual(shown(), ['200', '400', '600', '800', '1000', '1200', '1400']);
   probe.switchUnit();
-  assert.deepEqual(labels.map(l => l.textContent), ['80 °F', '1340 °F', '2600 °F']);
+  assert.deepEqual(shown(), ['400', '800', '1200', '1600', '2000', '2400']);
   probe.map();
-  assert.ok(!probe.mapped && scale.hidden);
+  assert.ok(!probe.mapped && f.scale.hidden);
   assert.deepEqual([probe.pinned, probe.x, probe.v], [true, -0.3, 0.6]);
   probe.map();
   probe.toggle(false);
   probe.toggle();
-  assert.ok(!probe.mapped && !probe.pinned && scale.hidden);
+  assert.ok(!probe.mapped && !probe.pinned && f.scale.hidden);
+});
+
+test('the numbers beside the map stand on the colors the shader gives those temperatures', () => {
+  const shader = readFileSync('src/gpu/heat-map.wgsl', 'utf8'), page = readFileSync('template.html', 'utf8');
+  const drawn = [...shader.slice(shader.indexOf('let stops'), shader.indexOf('let t =')).matchAll(/vec3f\((\d+), (\d+), (\d+)\)/g)]
+    .map(m => '#' + m.slice(1).map(v => Number(v).toString(16).padStart(2, '0')).join(''));
+  const bar = page.match(/linear-gradient\(0deg, (#17[^)]*)\)/)![1].split(', ');
+  assert.deepEqual(bar, drawn);
+  const step = Number(shader.match(/AMBIENT\) \/ (\d+)\.0/)![1]);
+  assert.equal(COLDEST + step * (drawn.length - 1), HOTTEST);
+  for (const unit of ['C', 'F'] as const) for (const { text, at } of ticks(unit)) {
+    const kelvin = COLDEST + at * (HOTTEST - COLDEST);
+    assert.ok(at > 0 && at < 1);
+    assert.ok(Math.abs(kelvin - (unit === 'C' ? Number(text) + 273.15 : (Number(text) + 459.67) / 1.8)) < 1e-9);
+  }
+  assert.deepEqual([warmth(0), warmth(300), warmth(1000), warmth(5000)], [0, 0, 0.5, 1]);
+});
+
+test('0 and T each go round digits, heat map and off, and only change how it looks in between', () => {
+  const f = face(), probe = new Thermometer({} as GPUDevice, f.root, { textContent: '' } as HTMLElement, () => {});
+  const state = () => probe.on ? (probe.compact ? 'readings ' : 'instrument ') + (probe.mapped ? 'map' : 'fire') : 'off';
+  const go = (step: 'cycle' | 'glance' | 'map' | 'shrink') => { probe[step](); return state(); };
+  assert.deepEqual([go('cycle'), go('cycle'), go('cycle')], ['instrument fire', 'instrument map', 'off']);
+  assert.deepEqual([go('glance'), go('glance'), go('glance')], ['readings fire', 'readings map', 'off']);
+  assert.equal(go('map'), 'readings map', 'the map alone');
+  probe.aim(0.2, 0.4);
+  probe.pin();
+  probe.switchUnit();
+  assert.equal(go('cycle'), 'instrument map', '0 brings the instrument back as it was');
+  assert.equal(go('shrink'), 'readings map');
+  assert.deepEqual([probe.pinned, probe.x, probe.v, probe.unit], [true, 0.2, 0.4, 'F']);
+  assert.ok(f.classes.has('compact') && f.classes.has('pinned'));
+  assert.equal(go('glance'), 'off');
+  assert.equal(go('cycle'), 'instrument fire', 'the next start has the instrument again');
+});
+
+test('a display digit lights the segments that make it', () => {
+  const parts = (text: string) => outline(text).split('Z').length - 1;
+  assert.deepEqual([...'0123456789'].map(parts), [6, 2, 5, 5, 4, 5, 6, 3, 7, 6]);
+  assert.deepEqual([parts('----'), parts('    '), parts(' 684')], [4, 0, 17]);
 });
 
 test('the probe never waits for a read, moves without announcing stale heat and releases its buffer', async () => {
@@ -170,13 +224,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
       destroy: () => destroyed++,
     }),
   } as unknown as GPUDevice;
-  const cells = Array.from({ length: 5 }, () => ({ textContent: '' }));
-  const root = {
-    querySelectorAll: (s: string) => s === '[data-cell]' ? cells : [],
-    querySelector: () => ({ addEventListener() {}, setAttribute() {} }),
-    classList: { add() {}, toggle() {} },
-    style: { setProperty() {} },
-  } as unknown as HTMLElement;
+  const { root, cells, lit, classes } = face();
   const live = { textContent: '' } as HTMLElement;
   const thermometer = new Thermometer(device, root, live, () => {});
   const fire = {
@@ -260,15 +308,18 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   await complete();
   assert.match(live.textContent!, /Surface no temperature here, Peak gas ≈ 270 °C/);
   assert.equal(cells[4].textContent, '', 'the fuel line stays clear in open air');
+  assert.deepEqual(cells.slice(0, 4).map(c => c.textContent), ['Peak gas', format(gas(240), 'C'), 'Surface', '—'], 'over open air the gas leads');
+  assert.deepEqual(lit.map(p => p.attributes.d), [outline(' 270'), outline('----')]);
   rise = 900;
   frame(2510);
   thermometer.map();
   await complete();
-  assert.equal(cells[3].textContent, format(gas(240), 'C'), 'switching views skips the pending sample without blanking the pin');
+  assert.equal(cells[1].textContent, format(gas(240), 'C'), 'switching views skips the pending sample without blanking the pin');
   frame(2770);
   thermometer.reset();
   await complete();
-  assert.equal(cells[3].textContent, '—');
+  assert.equal(cells[1].textContent, '—');
+  assert.ok(classes.has('unread') && lit.every(p => p.attributes.d === outline('----')), 'nothing stale stays lit');
   frame(3030);
   thermometer.toggle(false);
   await complete();
@@ -279,13 +330,9 @@ test('the probe never waits for a read, moves without announcing stale heat and 
 
 test('a pin stays on its log in a wider window, and waits at the edge of a narrower one', () => {
   Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 } });
-  let now = 0, column = -1, crosshair = NaN;
+  let now = 0, column = -1;
   Object.defineProperty(performance, 'now', { value: () => now += 250, configurable: true });
-  const part = { addEventListener() {}, setAttribute() {} };
-  const root = {
-    querySelectorAll: () => Array.from({ length: 5 }, () => ({})), querySelector: () => part,
-    style: { setProperty(name: string, value: string) { if (name === '--x') crosshair = Number(value); } }, classList: { toggle() {} },
-  } as unknown as HTMLElement;
+  const { root, vars } = face();
   const picture = { width: 960, height: 600 };
   const fire = { probe: () => ({ c: picture, spent: () => [], wood: ledger(), conditions: [], grid: { nx, ny, h: cell } }) } as unknown as Fire;
   const encoder = {
@@ -297,7 +344,7 @@ test('a pin stays on its log in a wider window, and waits at the edge of a narro
     picture.width = width;
     thermometer.resize(width, picture.height);
     thermometer.encode(encoder, fire);
-    return [column, crosshair];
+    return [column, Number(vars['--x'])];
   };
   thermometer.toggle();
   thermometer.aim(0.5, 0.4);
@@ -313,5 +360,5 @@ test('a pin stays on its log in a wider window, and waits at the edge of a narro
   reads(400);
   thermometer.resize(960, 600);
   thermometer.aim(0.7, 0.4, true);
-  assert.equal(crosshair, 0.7, 'a new pin in the wider window needs no reading first');
+  assert.equal(Number(vars['--x']), 0.7, 'a new pin in the wider window needs no reading first');
 });

@@ -411,7 +411,7 @@ async function start(): Promise<void> {
   // Each tile lists its number and any letter.
   const toolKeys = new Map(tools.flatMap(b => b.getAttribute('aria-keyshortcuts')!.toLowerCase().split(' ').map(key => [key, actionOf(b)] as const)));
   let notice = 0;
-  const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, pieces, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
+  const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, pieces, () => fire, () => !panel.open && (!thermo.on || !!hands.armed || hands.busy) && view === window, (action, kind, problem) => {
     clearTimeout(notice);
     said.classList.toggle('said', !problem);
     if (problem) {
@@ -478,7 +478,7 @@ async function start(): Promise<void> {
   let zone = 0;
   const sizeUi = () => {
     const safe = getComputedStyle(digits);
-    const { tile, gap, inset, rows, roomy: room, panel, probe, split, crowded, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
+    const { tile, gap, inset, rows, roomy: room, panel, probe, flat, legend, legendTop, cramped, crowded, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
     style.setProperty('--tile', tile + 'px');
     style.setProperty('--gap', gap + 'px');
@@ -490,7 +490,10 @@ async function start(): Promise<void> {
     document.body.classList.toggle('crowded', crowded);
     style.setProperty('--panel-scale', String(panel));
     style.setProperty('--probe-scale', String(probe));
-    thermo.splitAt(split);
+    document.body.classList.toggle('flat', flat);
+    document.body.classList.toggle('cramped', cramped);
+    style.setProperty('--legend', legend + 'px');
+    style.setProperty('--legend-top', legendTop + 'px');
     meter.place(scale);
     style.setProperty('--meter-bottom', `calc(env(safe-area-inset-top) + ${digits.style.height})`);
     // The tiles drop in over the top fifth, or a little past themselves in a short window.
@@ -575,13 +578,13 @@ async function start(): Promise<void> {
   const choose = (action: Action, keyboard: boolean) => {
     if (hands.busy) return;
     panel.close();
-    if (thermo.on) thermo.toggle(false);
     hands.select(action, keyboard);
     canvas.focus();
   };
-  const toggleThermo = (): void => {
-    hands.cancel();
-    thermo.toggle();
+  /** The thermometer starts in hand, so another tool goes away first. From then on both stay as they are. */
+  const measure = (step: () => void): void => {
+    if (!thermo.on) hands.cancel();
+    step();
     if (!panel.open) canvas.focus();
   };
   let touched = false;
@@ -595,7 +598,7 @@ async function start(): Promise<void> {
   const use = (tile: HTMLButtonElement, e: MouseEvent): void => {
     // The click that ends a drag from a tile chose nothing.
     if (hands.busy || (e.detail && tile.dataset.piece && hands.pulled)) return;
-    if (tile === probe) toggleThermo();
+    if (tile === probe) measure(() => thermo.cycle());
     else if (hands.armed === actionOf(tile)) {
       hands.cancel();
       canvas.focus();
@@ -845,6 +848,8 @@ async function start(): Promise<void> {
     showForm();
   });
   const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#thermo button'));
+  // Give a mouse's Enter back to the pin. The close button takes itself away.
+  for (const b of probeButtons) b.addEventListener('click', e => { if (e.detail || thermo.compact) canvas.focus(); });
   let remote = false;
   const setRemote = (on: boolean) => {
     if (!on) hands.leaveRemote();
@@ -886,6 +891,7 @@ async function start(): Promise<void> {
     if (remote && (dx || dy) && around) {
       if (dx) around[(around.indexOf(e.target as HTMLButtonElement) + dx + around.length) % around.length].focus();
       else if (!e.repeat && dy !== -1) canvas.focus();
+      else if (!e.repeat && around === probeButtons) probe.focus();
       e.preventDefault();
       return;
     }
@@ -893,7 +899,7 @@ async function start(): Promise<void> {
     if (thermo.on && !panel.open && !hands.busy && (dx || dy) && !navigating) {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
-      if (pastTop && thermo.v === 0 && e.target === canvas) probeButtons.at(-1)!.focus();
+      if (pastTop && thermo.v === 0 && e.target === canvas) (thermo.compact ? probe : probeButtons.at(-1)!).focus();
       else thermo.nudge(dx * step, dy * step, e.repeat);
       e.preventDefault();
       return;
@@ -920,7 +926,9 @@ async function start(): Promise<void> {
       });
     } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
-    else if (key === 't' || key === '0') toggleThermo();
+    else if (key === '0') measure(() => thermo.cycle());
+    else if (key === 't') measure(() => thermo.glance());
+    else if (key === 'i' && !panel.open) measure(() => thermo.map());
     else if (key === 'm') {
       showMeter(!meter.shown);
       sizeUi();
@@ -931,10 +939,10 @@ async function start(): Promise<void> {
     else if (key === 'p') pause();
     else if (key === 's') fillScreen();
     else if (key === 'o') void float();
-    else if (thermo.on && !panel.open && !navigating) {
+    // Escape leaves the tiles before it ends the measurement.
+    else if (thermo.on && !panel.open && !navigating && !(key === 'escape' && tiles.includes(e.target as HTMLButtonElement))) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
-      else if (key === 'i') thermo.map();
       else if ((key === 'enter' || key === ' ') && (e.target === document.body || e.target === canvas)) thermo.pin();
       else return;
       e.preventDefault();
@@ -1008,15 +1016,31 @@ async function start(): Promise<void> {
     if (force || !thermo.pinned) heldArrow = '';
     thermo.aim((e.clientX - canvas.clientWidth / 2) / canvas.clientHeight, e.clientY / canvas.clientHeight, force);
   };
+  /** A finger that calls the tiles or sends them away aims at nothing. */
+  let calling = false;
   canvas.addEventListener('pointerdown', e => {
-    if (!thermo.on || e.button !== 0 || hands.busy) return;
+    if (!thermo.on || e.button !== 0 || !e.isPrimary) return;
+    // A press with a tool belongs to the tool, also when it puts the tool away.
+    calling = e.pointerType !== 'mouse' && (e.clientY < zone || document.body.classList.contains('tools'));
+    if (working || hands.busy) return aim(e, false);
+    if (calling) return;
     aim(e, true);
-    thermo.pin(e.pointerType === 'mouse' ? !thermo.pinned : true);
+    thermo.pin();
+  });
+  // Where a mouse last held still. On its way to a button it crosses the fire, and that is no aim.
+  const rest = { x: 0, v: 0, left: 0, moved: 0 };
+  canvas.addEventListener('pointerleave', e => {
+    if (thermo.on && e.pointerType === 'mouse' && e.relatedTarget && e.timeStamp - rest.left < 1500) thermo.aim(rest.x, rest.v);
   });
   canvas.addEventListener('pointermove', e => {
-    if (!thermo.on || hands.busy) return;
-    if (e.pointerType === 'mouse') aim(e, false);
-    else if (e.buttons) aim(e, true);
+    if (!thermo.on || !e.isPrimary) return;
+    if (e.pointerType === 'mouse') {
+      if (e.timeStamp - rest.moved > 250) Object.assign(rest, { x: thermo.x, v: thermo.v, left: e.timeStamp });
+      rest.moved = e.timeStamp;
+      aim(e, false);
+    }
+    // A finger drags the pin along, but not while it works.
+    else if (e.buttons && !calling) aim(e, !working && !hands.busy);
   });
   canvas.addEventListener('pointerup', e => {
     if (thermo.pinned && e.pointerType !== 'mouse') thermo.settle();

@@ -4,6 +4,9 @@ export type UiSize = (typeof UI_SIZES)[number];
 /** The ten tiles and their gaps in one row, in tiles, as the page's styles lay them out. */
 const ROW = 12.64;
 
+/** The thermometer's width and height above the bottom edge, upright and flat. */
+export const TALL = [264, 227] as const, FLAT = [384, 125] as const;
+
 // Keep 44 px hit targets even in a short or zoomed window. In one row the tiles sit in the
 // middle with room for Settings in the corner. A narrow window wraps them, Settings included.
 export function fit(w: number, h: number, size: UiSize, withMeter = true) {
@@ -25,10 +28,17 @@ export function fit(w: number, h: number, size: UiSize, withMeter = true) {
   const beside = rows === 1 ? ((w - ROW * tile) / 2 - 8) / 300 : 0;
   const crowded = beside < 0.75;
   const meter = crowded ? 1 : Math.min(1.5 * k, beside);
-  // Keep the 212 px readout in the opposite half from the pin. On a narrow
-  // phone, split the space below the tiles instead (170 px with remote hints).
-  const top = Math.max(bottom, withMeter ? 50 * meter : 0) + 8;
-  const split = (top + h - 10) / (2 * h);
-  const probe = Math.min(panel, Math.max(1, w >= 476 ? (w / 2 - 26) / 212 : (h * split - top - 14) / 170));
-  return { tile, gap, inset, rows, bottom, roomy, panel, probe, split, crowded, meter };
+  // The thermometer stands on the bottom edge and takes under a quarter of a tall window. A short one lays it flat.
+  const flat = h < 560 && w >= 390;
+  const [across, high] = flat ? FLAT : TALL;
+  const probe = Math.max(1, Math.min(1.5 * k, 0.24 * k * h / high, (w - 16) / across));
+  // The heat map's colors stand at the left, above the thermometer where the two would touch.
+  const foot = h - ((w - across * probe) / 2 < 84 ? high * probe + 16 : 60);
+  const above = withMeter ? 50 * meter : 0;
+  // Where the tiles leave no room above it either, they cover the colors while they are down.
+  const cramped = foot - Math.max(bottom, above) < 110;
+  const head = Math.max(cramped ? 0 : bottom, above) + 24;
+  const legend = Math.max(60, Math.min(420, 0.5 * h, foot - head));
+  const legendTop = Math.max(head, Math.min((h - legend) / 2, foot - legend));
+  return { tile, gap, inset, rows, bottom, roomy, panel, probe, flat, legend, legendTop, cramped, crowded, meter };
 }

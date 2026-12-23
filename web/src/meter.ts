@@ -3,8 +3,8 @@
 // bevels with thin gaps between them and lean a little. Unlit segments show as faint
 // ghosts, lit ones glow softly, and the fire shows through around and behind them.
 
-/** The segments each digit lights, bit `i` for segment a to g. */
-const DIGITS = [0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f];
+import { DIGITS, segment, segments } from './segments';
+
 const LIT = 'rgba(255, 44, 22, 0.9)';
 const GHOST = 'rgba(255, 44, 22, 0.07)';
 const HALO = 'rgba(255, 40, 20, 0.55)';
@@ -17,46 +17,6 @@ const LEAN = 0.12;
 const SPACE = 4;
 const WIDE = 380;
 const TALL = HEIGHT + 2 * 14;
-
-type Point = [number, number];
-
-/** The six corners of a segment from `p` to `q`, bevelled to a point at both ends. */
-function segment(p: Point, q: Point): Point[] {
-  const dx = q[0] - p[0];
-  const dy = q[1] - p[1];
-  const len = Math.hypot(dx, dy);
-  const ux = dx / len;
-  const uy = dy / len;
-  const t = THICK / 2;
-  const a: Point = [p[0] + ux * GAP, p[1] + uy * GAP];
-  const b: Point = [q[0] - ux * GAP, q[1] - uy * GAP];
-  return [
-    a,
-    [a[0] + ux * t - uy * t, a[1] + uy * t + ux * t],
-    [b[0] - ux * t - uy * t, b[1] - uy * t + ux * t],
-    b,
-    [b[0] - ux * t + uy * t, b[1] - uy * t - ux * t],
-    [a[0] + ux * t + uy * t, a[1] + uy * t - ux * t],
-  ];
-}
-
-/** Segments a to g of a digit with its top left at (x, y), as lines between corners. */
-function segments(x: number, y: number): [Point, Point][] {
-  const l = x;
-  const r = x + WIDTH;
-  const t = y;
-  const m = y + HEIGHT / 2;
-  const b = y + HEIGHT;
-  return [
-    [[l, t], [r, t]],
-    [[r, t], [r, m]],
-    [[r, m], [r, b]],
-    [[l, b], [r, b]],
-    [[l, m], [l, b]],
-    [[l, t], [l, m]],
-    [[l, m], [r, m]],
-  ];
-}
 
 export class Meter {
   private readonly ctx: CanvasRenderingContext2D;
@@ -119,10 +79,10 @@ export class Meter {
           continue;
         }
         const lit = DIGITS[Number(ch)] ?? 0;
-        segments(x, y).forEach(([p, q], i) => {
+        segments(x, y, WIDTH, HEIGHT).forEach(([p, q], i) => {
           const on = (lit >> i) & 1;
           c.beginPath();
-          for (const [px, py] of segment(p, q)) c.lineTo(px, py);
+          for (const [px, py] of segment(p, q, THICK, GAP)) c.lineTo(px, py);
           c.closePath();
           c.shadowBlur = on ? 6 : 0;
           c.shadowColor = HALO;
