@@ -7,24 +7,14 @@
 //
 //   node tools/batching.mjs [--steps 60] [--chrome <path>]
 
-import { chromium } from 'playwright-core';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { chrome } from './chrome.mjs';
+import { opt, withChrome } from './chrome.mjs';
 
-const argv = process.argv.slice(2);
-const opt = (name, fallback) => {
-  const i = argv.indexOf(`--${name}`);
-  return i >= 0 ? argv[i + 1] : fallback;
-};
 const steps = Number(opt('steps', '60'));
-const { executablePath, args } = chrome(opt('chrome'));
 
 const built = spawnSync(process.execPath, ['build.mjs'], { cwd: fileURLToPath(new URL('..', import.meta.url)), stdio: 'inherit' });
 if (built.status !== 0) process.exit(built.status ?? 1);
-const page = readFileSync(new URL('../dist/index.html', import.meta.url));
 
 // Each case: a canvas, the address's settings, and what happens, in steps and changes.
 const cases = [
@@ -32,21 +22,15 @@ const cases = [
   { name: 'spread 0.9 to 0.8, 128 rows', size: [960, 360], query: '&grid=128&spread=0.9', script: [steps, { spread: 0.8 }, 42] },
   { name: 'hot wood, 192 rows to 128', size: [720, 450], query: '&grid=192', script: [481, { grid: 128 }, 30] },
 ];
-const server = createServer((_, res) => {
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(page);
-}).listen(0, '127.0.0.1');
-await new Promise((r) => server.on('listening', r));
 
-const browser = await chromium.launch({ executablePath, headless: true, args: [...args, '--enable-unsafe-webgpu', '--ignore-gpu-blocklist'] });
 let failed = false;
-try {
+await withChrome({ flags: ['--ignore-gpu-blocklist'] }, async (browser, origin) => {
   for (const c of cases) {
     const runs = [];
     for (const per of [1, 2, 3]) {
       const context = await browser.newContext({ viewport: { width: c.size[0], height: c.size[1] }, deviceScaleFactor: 1 });
       const tab = await context.newPage();
-      await tab.goto(`http://127.0.0.1:${server.address().port}/?seed=1&still=1${c.query}`);
+      await tab.goto(`${origin}/?seed=1&still=1${c.query}`);
       await tab.waitForFunction(() => window.ttfp?.ready || !document.getElementById('message').hidden, null, { timeout: 30000 });
       const fields = await tab.evaluate(
         async ([script, k]) => {
@@ -90,8 +74,5 @@ try {
       if (differ.length) failed = true;
     }
   }
-} finally {
-  await browser.close();
-  server.close();
-}
+});
 process.exitCode = failed ? 1 : 0;

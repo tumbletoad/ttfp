@@ -12,18 +12,11 @@
 //
 // --chrome points at a Chrome or Edge executable, else CHROME, else the usual places.
 
-import { chromium } from 'playwright-core';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { chrome } from './chrome.mjs';
+import { opt, withChrome } from './chrome.mjs';
 import { png } from './png.mjs';
 
-const argv = process.argv.slice(2);
-const opt = (name, fallback) => {
-  const i = argv.indexOf(`--${name}`);
-  return i >= 0 ? argv[i + 1] : fallback;
-};
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const out = opt('out', 'local-frames/run');
 const seconds = Number(opt('seconds', '12'));
@@ -38,22 +31,9 @@ for (const k of ['burn', 'spread', 'draft', 'chimney', 'sparks', 'grid', 'scale'
 }
 if (!bench && !loop) query.set('still', '1');
 
-const { executablePath, args } = chrome(opt('chrome'));
-
-const page = readFileSync(new URL('../dist/index.html', import.meta.url));
-const server = createServer((_, res) => {
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-  res.end(page);
-}).listen(0, '127.0.0.1');
-await new Promise((r) => server.on('listening', r));
-const url = `http://127.0.0.1:${server.address().port}/fp/?${query}${opt('extra', '')}`;
-
-const browser = await chromium.launch({
-  executablePath,
-  headless: true,
-  args: [...args, '--enable-unsafe-webgpu', '--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--disable-gpu-vsync'],
-});
-try {
+const flags = ['--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--disable-gpu-vsync'];
+await withChrome({ flags }, async (browser, origin) => {
+  const url = `${origin}/fp/?${query}${opt('extra', '')}`;
   const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   const tab = await context.newPage();
   const errors = [];
@@ -74,7 +54,7 @@ try {
     mkdirSync(out, { recursive: true });
     const t0 = Date.now();
     if (loop) {
-      if (argv.includes('--record')) {
+      if (process.argv.includes('--record', 2)) {
         const r = await tab.evaluate((s) => window.ttfp.record(s), Number(loop));
         const drawn = r.frames.filter((f) => f.drawn);
         console.log(`recorded ${r.frames.length} frames, ${drawn.length} drawn, ${drawn.reduce((a, f) => a + f.steps, 0)} steps, ${r.gpu.framesTimed} timed, errors ${r.errors.length}`);
@@ -110,7 +90,4 @@ try {
     }
   }
   if (errors.length) console.log('console:', [...new Set(errors)].slice(0, 20).join('\n'));
-} finally {
-  await browser.close();
-  server.close();
-}
+});
