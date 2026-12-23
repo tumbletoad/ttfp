@@ -16,6 +16,8 @@ type Point = { x: number; y: number };
 type HandHit = Hit & { offer?: number };
 type Sample = Point & { t: number; held?: boolean };
 type Tilt = { start: number; at: number; goal: number; sense: number; delta: number; room: number };
+/** One axis of the wheel within a step: the goal before it and the notches so far. */
+type Stroke = { goal?: number; ticks: number };
 type Trim = {
   origin?: Log;
   pivot?: Point & { z: number };
@@ -24,7 +26,7 @@ type Trim = {
   tilt?: Tilt;
   depth?: { at: number; back: number; front: number };
   wheel: number;
-  pending?: { tilt?: number; depth?: number };
+  pending?: { rested: boolean; tilt: Stroke; depth: Stroke };
 };
 
 const NOTCH = Math.PI / 40;
@@ -928,20 +930,22 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const capturePose = pressed || !hand.trim?.tilt || !!origin;
     const trim: Trim = hand.trim ??= { wheel: 0, origin: log, turn: 0, roll: 0 };
     const { steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
-    // A wheel may deliver a notch in many parts. Against a support keep at
-    // most one notch of unfinished travel. Reverse from the physical pose.
-    const grouped = pressed && trim.pending;
-    // The axes can arrive separately. Keep each previous goal until that axis reports or the step ends.
-    const batch = trim.pending ?? { tilt: trim.tilt?.goal, depth: trim.depth?.at };
-    const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number, previous = at) => {
-      // A turn on its own must not stop a side stroke short of the depth it asked for.
-      if (!ticks) return grouped || origin || axis === 'depth' ? previous : at;
-      const sign = Math.sign(ticks), step = notch * ticks, prior = batch[axis];
-      batch[axis] = undefined;
-      // Same-frame notches can add up until the wheel changes direction.
-      if (grouped && prior === undefined && step * (previous - at) >= 0) return previous + step;
-      const left = sign * ((prior ?? previous) - at);
-      return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), left));
+    // Add up the reports of one step, because browsers split them differently.
+    const batch = trim.pending ?? {
+      rested: now - trim.wheel >= STILL,
+      tilt: { goal: trim.tilt?.goal, ticks: 0 },
+      depth: { goal: trim.depth?.at, ticks: 0 },
+    };
+    const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number) => {
+      // Only against a support does the wood lag behind the wheel.
+      if (!pressed) return at + notch * ticks;
+      const stroke = batch[axis], goal = stroke.goal ?? at;
+      stroke.ticks += ticks;
+      // Turning must not stop a side stroke on its way, or free one that has long been blocked.
+      if (!stroke.ticks) return batch.rested ? at : goal;
+      const sign = Math.sign(stroke.ticks), step = notch * Math.abs(stroke.ticks), left = sign * (goal - at);
+      // Small reports build up to one notch. A reversal starts from the wood.
+      return at + sign * Math.max(step, left, Math.min(notch, left + step));
     };
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, now) ? batch : undefined;
@@ -954,7 +958,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       const ticks = -turn * tilt.sense;
       if (pressed) {
         tilt.at = angle;
-        tilt.goal = wheel('tilt', angle, NOTCH, ticks, tilt.goal);
+        tilt.goal = wheel('tilt', angle, NOTCH, ticks);
       } else tilt.delta += ticks * NOTCH;
     }
     // A picked piece can leave its support between wheel reports. Steer
@@ -972,7 +976,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (lock) {
       const from = trim.depth ? log : pose;
       trim.depth = {
-        at: wheel('depth', (from.a[2] + from.b[2]) / 2, DEPTH_NOTCH, depth, trim.depth?.at),
+        at: wheel('depth', (from.a[2] + from.b[2]) / 2, DEPTH_NOTCH, depth),
         back: Math.min(-0.18, from.a[2], from.b[2]),
         front: Math.max(0.19, from.a[2], from.b[2]),
       };

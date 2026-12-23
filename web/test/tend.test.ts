@@ -1621,23 +1621,6 @@ test('small side wheel increments still move a log resting on the pile', () => {
   assert.ok(moved > 0.01 && moved < 0.013);
 });
 
-test('a second depth report in one step adds to the first under load', () => {
-  const move = (shift: boolean, repeat: boolean) => {
-    const h = hearth(), x = -0.26, y = 0.275;
-    const start = h.fire.scene.pick(x, y)!.log;
-    h.press(x, y, 0, 1);
-    h.scroll(0, -25);
-    h.step();
-    const scroll = (px: number) => shift ? h.scroll(-4 * px, 0, { shiftKey: true }) : h.scroll(0, -px);
-    scroll(12);
-    if (repeat) scroll(16);
-    for (let i = 0; i < 12; i++) h.step();
-    return depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
-  };
-  // The second report asks for another 7.68 mm. Allow the pile to resist.
-  for (const shift of [false, true]) assert.ok(move(shift, true) - move(shift, false) > 0.006);
-});
-
 test('a diagonal wheel gesture under load works when its axes arrive separately', () => {
   const move = (order: 'both' | 'vertical first' | 'side first') => {
     const h = hearth(), x = -0.26, y = 0.275;
@@ -1658,21 +1641,48 @@ test('a diagonal wheel gesture under load works when its axes arrive separately'
   close(move('side first'), diagonal);
 });
 
+/** Holds a log under load, plays the wheel reports of each step and returns how far back the log went. */
+function pushed(...steps: { side?: number; shift?: number; turn?: number }[][]) {
+  const h = hearth(), x = -0.26, y = 0.275;
+  const start = h.fire.scene.pick(x, y)!.log;
+  h.press(x, y, 0, 1);
+  for (const reports of steps) {
+    for (const { side = 0, shift = 0, turn = 0 } of reports) h.scroll(turn - shift, -side, { shiftKey: !!shift });
+    h.step();
+  }
+  for (let i = 0; i < 40; i++) h.step();
+  return depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
+}
+
 test('turning a log under load leaves it the depth that the side wheel asked for', () => {
-  const move = (reports: { side?: number; turn?: number }[]) => {
-    const h = hearth(), x = -0.26, y = 0.275;
-    const start = h.fire.scene.pick(x, y)!.log;
-    h.press(x, y, 0, 1);
-    for (const { side = 0, turn = 0 } of reports) {
-      h.scroll(turn, -side);
-      h.step();
-    }
-    for (let i = 0; i < 12; i++) h.step();
-    return depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
-  };
   // 100 pixels ask for 48 mm, in one click or in small reports.
-  assert.ok(move([{ side: 100 }, { turn: 5 }]) > 0.04);
-  assert.ok(move(Array.from({ length: 100 }, (_, i) => i % 2 ? { turn: 1 } : { side: 2 })) > 0.04);
+  assert.ok(pushed([{ side: 100 }], [{ turn: 5 }]) > 0.04);
+  assert.ok(pushed(...Array.from({ length: 100 }, (_, i) => [i % 2 ? { turn: 1 } : { side: 2 }])) > 0.04);
+});
+
+test('scrolling on under load never shortens a side stroke, however the browser splits the reports', () => {
+  for (const stroke of [[[{ side: 100 }]], [[{ side: 100 }], [{ turn: 5 }]], [[{ side: 25 }]]]) {
+    const joined = pushed(...stroke, [{ side: 25 }]);
+    assert.ok(joined > pushed(...stroke, []) - 0.001);
+    // Shift moves the wood a quarter as far.
+    for (const split of [[{ side: 1 }, { side: 24 }], [{ side: 24 }, { side: 1 }], [{ side: 10 }, { shift: 60 }]]) {
+      close(pushed(...stroke, split), joined);
+    }
+  }
+});
+
+test('a turn after a rest does not send off a log that was blocked', () => {
+  const h = hearth(), x = -0.26, y = 0.22;
+  h.fire.scene = pile(3);
+  const grain = h.fire.scene.pick(x, y)!.log.grain;
+  const at = () => depth(h.fire.scene.logs.find(l => l.grain === grain)!);
+  h.press(x, y, 0, 1);
+  h.scroll(0, 400);
+  for (let i = 0; i < 30; i++) h.step();
+  const blocked = at();
+  h.scroll(5);
+  for (let i = 0; i < 40; i++) h.step();
+  assert.ok(Math.abs(at() - blocked) < 0.005);
 });
 
 test('a turn clear of the pile ends the previous side stroke', () => {
