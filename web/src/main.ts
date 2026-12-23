@@ -272,8 +272,11 @@ async function start(): Promise<void> {
       });
     }
   };
+  let meterAt = 0;
   const showMeter = (on: boolean): void => {
     meter.show(on);
+    // The next frame draws the present rate.
+    meterAt = 0;
     timeWhenWanted();
     // The meter decides whether a fixed quality's frames are timed.
     rec?.change({ kind: 'state', ...state() });
@@ -1005,7 +1008,7 @@ async function start(): Promise<void> {
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
   // What the meter shows: frames a second, and this side's milliseconds per frame.
-  let meterAt = performance.now() + 250;
+  meterAt = performance.now() + 250;
   let meterFrames = 0;
   let meterStart = performance.now();
   let jsMs = 0;
