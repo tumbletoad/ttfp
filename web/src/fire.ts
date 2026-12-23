@@ -232,6 +232,11 @@ export class Fire {
     this.exits.push(grain);
   }
 
+  /** Move only the wood by one step, so a hand can let go before the next one. */
+  settle(): void {
+    this.scene.advance(DT, this.exits);
+  }
+
   /** Take a piece from the picture in the pose last drawn, before it leaves the scene. A spent one falls apart into the coals. */
   private fade(grain: number, spent?: { supports: Log[]; onBed: boolean; holds: number[]; pressed: boolean }): void {
     const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
