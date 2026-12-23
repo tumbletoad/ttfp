@@ -90,10 +90,12 @@ fn project_light(p: vec2u, uv: vec2f, stop: vec2f) -> Front {
     let q = vec3f(uv.x, uv.y + SLANT * z / VIEW_HEIGHT, fraction);
     let thickness = clamp(0.5 + (fraction - stop.y) * f32(layers), 0.0, 1.0);
     if (thickness <= 0.0) { break; }
+    let seen = textureSampleLevel(gas3, lin, q, 0.0);
+    // The gas rises on past the top of the grid. Read the last row there, or each layer ends in an edge.
+    heat = max(heat, seen.x);
     // The part of an oblique ray above the grid sees no more gas.
     let inside = clamp((1.0 - q.y) * f32(textureDimensions(gas3).y) + 0.5, 0.0, 1.0);
-    let s = textureSampleLevel(gas3, lin, q, 0.0) * inside;
-    heat = max(heat, s.x);
+    let s = seen * inside;
     burned += thickness * s.w;
     if ((layer & 1) == 1) {
       let w = thickness * (15.0 + s.x * s.x * 0.001);
