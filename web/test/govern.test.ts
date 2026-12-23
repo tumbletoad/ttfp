@@ -298,14 +298,21 @@ test('on battery the picture gets lighter, and what it had comes back once plugg
 
 test('a passing load on battery is forgotten over the next visits', () => {
   // The last number is the windows on battery before the plug goes in, if it does.
-  for (const [settled, unplugged, onBattery] of [[0, 3, 60], [3, 3, 20]]) {
+  for (const [settled, unplugged, onBattery] of [[0, 3, 60], [3, undefined, 60], [3, 3, 20]] as const) {
+    // The first visit on battery starts by the level for the plug, so a slow GPU need not stutter.
+    // None starts above the level a lost device left.
+    for (const best of [0, 4]) {
+      const first = new Governor(LEVELS, best, settled, unplugged);
+      assert.equal(first.judge(best, 4, undefined, CAPPED, true), Math.max(best, 2));
+    }
     let g = new Governor(LEVELS, 0, settled, unplugged);
     for (let visit = 0; visit < 4; visit++) {
       let level = g.start;
       for (let i = 0; i < 60; i++) level = g.judge(level, gpuOf(4)(level), undefined, CAPPED, i < onBattery);
       g = new Governor(LEVELS, 0, g.settled, g.unplugged);
     }
-    assert.deepEqual([g.settled, g.unplugged], [0, 0]);
+    assert.equal(g.unplugged, 0);
+    if (onBattery < 60) assert.equal(g.settled, 0);
   }
 });
 
