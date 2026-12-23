@@ -1234,6 +1234,33 @@ mod tests {
         assert!(gas(&fire) > 0.0, "the dropped wood never left the flow");
     }
 
+    /// The fire burns on as wood enters the flow and as it leaves: the gas keeps its heat
+    /// from one step to the next.
+    #[test]
+    fn the_fire_burns_on_as_its_wood_changes() {
+        let at = |spread| Params {
+            spread,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(120, 80));
+        fire.steps(360, &at(0.6));
+        let heat = |fire: &Fire| fire.sim.heat.iter().sum::<f32>();
+        for spread in [0.7, 0.6] {
+            let air = fire.sim.air.clone();
+            for n in 0..150 {
+                let before = heat(&fire);
+                fire.steps(1, &at(spread));
+                let after = heat(&fire);
+                assert!(
+                    after > 0.9 * before,
+                    "to spread {spread}, step {n}: the heat fell from {before} to {after}"
+                );
+            }
+            assert!(fire.sim.air != air, "to spread {spread}: no wood changed");
+        }
+    }
+
     /// A narrower chimney closes the top beside its throat, and no air passes the top
     /// where it is closed, during the change or after it.
     #[test]
