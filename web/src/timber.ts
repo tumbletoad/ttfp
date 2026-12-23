@@ -1,11 +1,6 @@
-import { cameraWgsl, CONTACT, FLOOR, FOOTING, SLANT } from './camera';
-import noise from './gpu/noise.wgsl';
-import scene from './gpu/scene.wgsl';
-import surfaces from './gpu/surfaces.wgsl';
-import material from './gpu/material.wgsl';
-import carry from './gpu/carry.wgsl';
+import { CONTACT, FLOOR, FOOTING, SLANT } from './camera';
 import { Material } from './material';
-import { compile } from './pipelines';
+import { compile, shader } from './pipelines';
 import { type Log, MAX_LOGS, type Scene } from './scene';
 import { bound, type Poses } from './poses';
 
@@ -76,7 +71,7 @@ export class Timber {
   private readonly box = new Box();
 
   static async create(d: GPUDevice): Promise<Timber> {
-    const module = d.createShaderModule({ code: cameraWgsl + noise + scene + material + carry + surfaces });
+    const module = shader(d, 'surfaces');
     const pipes = compile(d, {
       shade: {
         layout: 'auto',
