@@ -15,7 +15,7 @@ const modules = {
   emit: ['camera', 'noise', 'view', 'light', 'emit'],
   pyramid: ['pyramid'],
   frame: ['view', 'frame'],
-  composite: ['camera', 'view', 'light', 'material', 'composite'],
+  composite: ['camera', 'view', 'light', 'material', 'composite', 'heat-map'],
   surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
   tone: ['tone'],
 };

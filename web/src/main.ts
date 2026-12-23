@@ -674,7 +674,7 @@ async function start(): Promise<void> {
     }
   });
   const rack = document.querySelector<HTMLButtonElement>('#rack')!;
-  const thermoClose = document.querySelector<HTMLButtonElement>('#thermo [data-close]')!;
+  const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#thermo button'));
   const bar: HTMLElement[] = [rack, add, gear];
   for (const button of [add, gear]) button.addEventListener('focus', () => tray.hidePopover());
   const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
@@ -700,8 +700,10 @@ async function start(): Promise<void> {
     }
     const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
     const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
-    if (remote && (dx || dy) && (e.target === intent || e.target === thermoClose)) {
-      if (!e.repeat && dy !== -1) canvas.focus();
+    const probe = probeButtons.indexOf(e.target as HTMLButtonElement);
+    if (remote && (dx || dy) && (e.target === intent || probe >= 0)) {
+      if (dx && probe >= 0) probeButtons[(probe + dx + probeButtons.length) % probeButtons.length].focus();
+      else if (!e.repeat && dy !== -1) canvas.focus();
       e.preventDefault();
       return;
     }
@@ -709,7 +711,7 @@ async function start(): Promise<void> {
     if (thermo.on && !panel.open && !hands.busy && (dx || dy) && !navigating) {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
-      if (pastTop && thermo.v === 0 && e.target === canvas) thermoClose.focus();
+      if (pastTop && thermo.v === 0 && e.target === canvas) probeButtons.at(-1)!.focus();
       else thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
       e.preventDefault();
       return;
@@ -749,6 +751,7 @@ async function start(): Promise<void> {
     else if (thermo.on && !panel.open && !navigating) {
       if (key === 'escape') thermo.toggle(false);
       else if (key === 'u') thermo.switchUnit();
+      else if (key === 'i') thermo.map();
       else if ((key === 'enter' || key === ' ') && (e.target === document.body || e.target === canvas)) thermo.pin();
       else return;
       e.preventDefault();
@@ -1075,7 +1078,7 @@ async function start(): Promise<void> {
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
-    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes);
+    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped);
     if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
@@ -1267,7 +1270,7 @@ async function start(): Promise<void> {
         buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         renderer.update(alpha, fire.reach());
         const encoder = device.createCommandEncoder();
-        renderer.frame(encoder, texture.createView(), passes);
+        renderer.frame(encoder, texture.createView(), passes, thermo.mapped);
         encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
         device.queue.submit([encoder.finish()]);
         await buf.mapAsync(GPUMapMode.READ);

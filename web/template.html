@@ -289,7 +289,12 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
 }
 #thermo-read strong { font: 600 18px/1.2 ui-monospace, Menlo, Consolas, monospace; color: #fff4e2; text-align: right; padding-right: 6px; }
 #thermo-read small { grid-column: 1 / -1; min-height: 1.4em; font-size: 13px; color: var(--gold); font-variant-numeric: tabular-nums; }
-#thermo-read div { grid-column: 1 / -1; display: flex; justify-content: end; margin-top: 4px; }
+#thermo-read [data-scale] {
+  grid-column: 1 / -1; display: flex; justify-content: space-between;
+  margin: 6px 6px 0 0; padding-top: 9px; font-size: 11px; color: var(--cream);
+  background: linear-gradient(90deg, #17316f, #802caa, #e23c4e, #ff9c23, #fffbc6) top / 100% 6px no-repeat;
+}
+#thermo-read div { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: end; margin-top: 4px; }
 #thermo-read button { pointer-events: auto; min-width: 44px; padding-inline: 8px; color: var(--dim); font-size: 13px; }
 #thermo-read button:hover, #thermo-read [aria-pressed=true] { color: var(--gold); }
 #thermo-read [aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--gold); }
@@ -298,9 +303,11 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
     content: "At top\A↑ to exit"; white-space: pre; text-align: center;
     align-self: center; margin-right: auto; color: var(--dim); font-size: 12px;
   }
-  .remote #intent:focus-visible::before, .remote #thermo-read div:has([data-close]:focus-visible)::before {
+  .remote #intent:focus-visible::before {
     content: "OK to exit\A↓ to aim";
   }
+  .remote #thermo-read div::before { content: "At top, ↑ for buttons"; flex-basis: 100%; }
+  .remote #thermo-read div:focus-within::before { content: "← → to choose, ↓ to aim"; }
 }
 .said { position: fixed; top: 0; left: 0; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
@@ -370,7 +377,13 @@ Sweep <kbd aria-hidden="true">X</kbd></button>
 <span data-cell></span><strong data-cell></strong>
 <span data-cell></span><strong data-cell></strong>
 <small data-cell></small>
-<div><button type="button" data-pin aria-pressed="false">Pin</button><button type="button" data-unit></button><button type="button" data-close aria-label="Turn off the thermometer">✕</button></div>
+<span data-scale hidden><span></span><span></span><span></span></span>
+<div>
+<button type="button" data-pin aria-pressed="false">Pin</button>
+<button type="button" data-unit></button>
+<button type="button" data-map aria-pressed="false" aria-keyshortcuts="I" aria-label="Heat map" title="Heat map (I)">Map</button>
+<button type="button" data-close aria-label="Turn off the thermometer">✕</button>
+</div>
 </section>
 </div>
 <p id="thermo-said" class="said" aria-live="polite"></p>
@@ -538,6 +551,7 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <dt>Aim</dt><dd>Pointer or arrow keys</dd>
 <dt>Pin or release</dt><dd>Tap or press <kbd>Enter</kbd></dd>
 <dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
+<dt>Toggle heat map</dt><dd><kbd>I</kbd></dd>
 </dl>
 <h3>Display</h3>
 <dl>
