@@ -125,7 +125,7 @@ Choose **Automatic** or **Manual** in **Settings → Fire**.
 
 **Your own fire.** Under **Manual**, choose **Start with embers** for bare coals. **Twig** is then chosen, so press A to add the first one. Or choose **Start a log cabin fire** for pairs of splits laid crosswise, with room for flames to rise through the middle. Both replace the pile. Reloading the tab keeps even an empty bed.
 
-**An empty hearth.** Clearing the hearth by hand pauses new deliveries and lets the coals cool. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
+**An empty hearth.** Clearing the hearth by hand pauses new deliveries and lets the coals cool. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again. The pause also holds when a wider window shows wood that lay outside the picture.
 
 **Flames** sets how hard the wood burns. **Smoulder** leaves glowing wood and coals with a rare flame. **Low** is a quiet fire of small flames that uses its wood slowly. **High** doubles the gas from the wood, and Automatic lays more to keep up. The change shows within seconds.
 

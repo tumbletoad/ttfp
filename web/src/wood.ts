@@ -214,7 +214,7 @@ export class Wood {
   private readonly pairs: { a: Section; b: Section; path: number; toA: number; toB: number }[] = [];
   private preview?: Log;
   private nextFeed = 0;
-  /** The visitor emptied the hearth. Nothing comes until they add wood or switch automatic on again. */
+  /** The visitor emptied what they see of the hearth. Nothing comes until they add wood or switch automatic on again. */
   private cleared = false;
   /** Wood the tender may keep after the visitor took some out, in cubic metres. It relaxes back to the goal. */
   private ceiling = Infinity;
@@ -418,9 +418,7 @@ export class Wood {
         this.active.push(s);
       });
     }
-    // A wider view can reveal wood left outside a cleared crop. Only a new removal can pause it again.
-    if (!holding && live.size && !scene.clearedCrop) this.cleared = false;
-    else if (taken) this.cleared = true;
+    if (taken && !scene.woodInView()) this.cleared = true;
     if (taken && live.size) {
       const { live: left } = this.stock(scene);
       const want = goal(this.target, scene.reach(scene.spread), this.autoKind);
@@ -535,8 +533,7 @@ export class Wood {
         const next = scene.remove(log.grain);
         spent?.(log.grain);
         this.coals += left;
-        // In a cleared view, let layout count this loss as the visitor's.
-        if (!this.cleared) this.logs.delete(log.grain);
+        this.logs.delete(log.grain);
         return next;
       }
       const loss = Math.max(...this.girth(log, fuel).map((g, j) => (log.girth[j] - g) * (log.ra + (log.rb - log.ra) * j / 3)));

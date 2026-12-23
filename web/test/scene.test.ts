@@ -245,27 +245,10 @@ test('a cancelled preview counts only wood already visible when the last origina
   const wider = held.fit(399, 303);
   const back = before.resume(wider.remove(last, 'hand'), log.grain);
   assert.ok(back.woodInView());
-  assert.equal(back.clearedCrop, false);
   assert.ok(back.fit(900, 357).logs.length > back.logs.length);
 
   const cleared = held.remove(last, 'hand').fit(399, 303);
-  assert.equal(before.resume(cleared, log.grain).logs.length, 0);
-});
-
-test('a later quality step cannot change whether the last exit cleared the view', () => {
-  let before = hearth(401, 490, 723, 1);
-  for (const log of before.logs.slice(1)) before = before.remove(log.grain, 'hand');
-  const last = before.logs[0].grain;
-  const log = grip(before.fresh('hand', 'split')!, 0.5, [0, 0.64, 0]);
-  const held = before.hold(log, 0.5).fit(417, 615);
-
-  const hidden = held.remove(last, 'hand').fit(368, 542);
-  assert.ok(hidden.woodInView());
-  assert.ok(before.resume(hidden, log.grain).clearedCrop);
-
-  const seen = held.fit(368, 542).remove(last, 'hand').fit(294, 434);
-  assert.ok(!seen.woodInView());
-  assert.ok(!before.resume(seen, log.grain).clearedCrop);
+  assert.equal(before.resume(cleared, log.grain).fit(900, 357).logs.length, 0);
 });
 
 test('cancelling above the pile leaves newly exposed wood at rest on the bed', () => {
@@ -407,22 +390,17 @@ test('an empty opening can grow and a cleared bed stays empty until wood is adde
   assert.equal(finish(empty.place(empty.fresh()!)!).logs.length, 1);
 });
 
-test('after a visitor clears the hearth, wider views show only the wood laid since', () => {
-  const start = hearth(17, 390, 844);
-  const relaid = (by?: 'hand') => {
-    let scene = start;
-    for (const l of start.logs) scene = finish(scene.remove(l.grain, by));
-    return finish(scene.place(scene.fresh()!)!);
-  };
-  const laid = relaid('hand'), wide = laid.fit(1920, 1200);
-  assert.deepEqual(wide.logs, laid.logs);
-  // The laid piece burns out and the tender brings another.
-  const spent = wide.remove(laid.logs[0].grain);
-  const next = spent.place(spent.fresh('tender')!, 'tender')!;
-  assert.equal(next.fit(3840, 1080).logs.length, 1);
-
-  // Wood that burned out by itself leaves the rest of the hearth to be revealed.
-  assert.ok(relaid().fit(1920, 1200).logs.length > 1);
+test('once the pile is gone, wider views show only the wood laid since', () => {
+  for (const by of ['hand', undefined] as const) {
+    let scene = hearth(17, 390, 844);
+    for (const l of scene.logs) scene = finish(scene.remove(l.grain, by));
+    const laid = finish(scene.place(scene.fresh()!)!), wide = laid.fit(1920, 1200);
+    assert.deepEqual(wide.logs, laid.logs);
+    // The laid piece burns out and the tender brings another.
+    const spent = wide.remove(laid.logs[0].grain);
+    const next = spent.place(spent.fresh('tender')!, 'tender')!;
+    assert.equal(next.fit(3840, 1080).logs.length, 1);
+  }
 });
 
 test('successive additions in a tall window keep some of each new log in view', () => {

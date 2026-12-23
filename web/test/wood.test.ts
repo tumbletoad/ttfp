@@ -411,7 +411,6 @@ test('switching back to automatic starts a cleared fire on the first quiet steps
     let scene = empty;
     if (!crop) for (const l of scene.logs) scene = scene.remove(l.grain, 'hand');
     wood.layout(scene, false, 6);
-    assert.equal(scene.clearedCrop, crop);
     Object.assign(wood, { autoFeed: true, target: 'large' });
     const t = crop ? 60 : 7;
     assert.equal(tended(wood, scene, t), scene);
@@ -431,43 +430,24 @@ test('switching back to automatic starts a cleared fire on the first quiet steps
   }
 });
 
-test('the tender waits for a wider view before topping up worn hidden wood', () => {
-  let { wood, empty: pile } = clearView(2, 0.1);
-  // Let worn pieces settle before the next feed is due.
-  for (let t = 7; t < 25; t++) {
+test('a view cleared by hand stays paused in a wider window until a piece is added', () => {
+  for (const add of [false, true]) {
+    let { wood, empty: pile } = clearView(2, 0.1);
+    // Let worn pieces settle before the next feed is due.
+    for (let t = 7; t < 25; t++) {
+      for (let i = 0; i < 60; i++) pile.advance(DT);
+      pile = wood.tend(pile, t);
+      wood.layout(pile, false, t);
+    }
+    pile = pile.fit(1440, 900);
+    assert.ok(pile.woodInView());
+    if (add) pile = pile.add(pile.fresh()!)!;
+    wood.layout(pile, false, 60);
     for (let i = 0; i < 60; i++) pile.advance(DT);
-    pile = wood.tend(pile, t);
-    wood.layout(pile, false, t);
+    // The visitor emptied what they saw, so the tender eases back in.
+    const first = fedBy(wood, pile, 61, 661);
+    assert.ok(add ? first! >= 60 + 38 : first === undefined, `${first}`);
   }
-  assert.equal(tended(wood, pile, 60).nextGrain, pile.nextGrain);
-  const wide = pile.fit(1440, 900);
-  wood.layout(wide, false, 60);
-  for (let i = 0; i < 60; i++) if (wide.advance(DT)) wood.layout(wide, false, 60 + (i + 1) * DT);
-  // The visitor emptied what they saw, so the tender eases back in.
-  const first = fedBy(wood, wide, 61, 61 + 600);
-  assert.ok(first !== undefined && first >= 60 + 38);
-});
-
-test('returning to a cleared crop after a brief reveal keeps deliveries paused', () => {
-  const { wood, empty } = clearView(10, 1);
-  const glimpse = empty.fit(390, 820);
-  assert.ok(glimpse.woodInView());
-  wood.layout(glimpse, false, 599.8);
-  assert.ok(!wood.tending);
-  assert.equal(tended(wood, glimpse, 600), glimpse);
-  const back = glimpse.fit(390, 844);
-  assert.ok(back.clearedCrop && !back.woodInView());
-  wood.layout(back, false, 600.05);
-  assert.ok(!wood.tending);
-  for (const p of wood.material(back.logs[0].grain).parts) p.left = 0;
-  const retired = wood.tend(back, 601);
-  assert.equal(retired.logs.length, back.logs.length - 1);
-  wood.layout(retired, false, 601);
-  assert.equal(fedBy(wood, retired, 602, 1200), undefined);
-  const wide = retired.fit(1440, 900);
-  wood.layout(wide, false, 1200);
-  for (let i = 0; i < 60; i++) if (wide.advance(DT)) wood.layout(wide, false, 1200 + (i + 1) * DT);
-  assert.ok(wood.tending);
 });
 
 test('wood slipping into a cleared view cannot call the tender back', () => {
@@ -491,41 +471,6 @@ test('wood slipping into a cleared view cannot call the tender back', () => {
   assert.ok(fedBy(wood, added, 3601, 4800)! >= 3638);
 });
 
-test('wood that slides in after a small widening cannot restart deliveries', () => {
-  const { scene } = hearth(1);
-  let empty = scene.fit(1440, 900).fit(390, 900);
-  for (const l of empty.logs) if (inFrame(l, empty.halfWidth)) empty = empty.remove(l.grain, 'hand');
-  empty = empty.fit(410, 900);
-  assert.ok(empty.clearedCrop);
-  for (let i = 0; i < 180; i++) empty.advance(DT);
-  assert.ok(empty.logs.some(l => inFrame(l, empty.halfWidth)));
-  assert.ok(empty.fit(410, 900).clearedCrop);
-});
-
-function staysCleared(scene: Scene): boolean {
-  for (let i = 0; i < 60; i++) scene.advance(DT);
-  return scene.clearedCrop;
-}
-
-test('a quality step keeps a cleared crop that only a real widening can reveal', () => {
-  // Two governor levels of a 393 by 852 phone at 2.625 device pixels. A log ends at the edge.
-  const coarse = hearth().scene.fit(619, 1342), fresh = coarse.fresh()!;
-  let kept = 0;
-  for (let d = 0.0005; d < 0.012; d += 0.0001) {
-    const x = coarse.halfWidth - d;
-    let empty = coarse.place({ ...fresh, a: [x, 0.35, 0], b: [x + 0.25, 0.35, 0] })!;
-    for (const l of coarse.logs) empty = empty.remove(l.grain, 'hand');
-    if (!empty.clearedCrop) continue;
-    kept++;
-    assert.ok(staysCleared(empty.fit(774, 1677)), `${d}`);
-    assert.ok(!staysCleared(empty.fit(900, 1677)));
-    let slow = empty.fit(774, 1677);
-    for (let w = 780; w <= 900; w += 6) slow = slow.fit(w, 1677);
-    assert.ok(!staysCleared(slow));
-  }
-  assert.ok(kept > 10);
-});
-
 test('a cropped bevel with no wood to pick cannot keep deliveries going after a clear', () => {
   const { scene } = hearth();
   const x = scene.halfWidth - 0.003;
@@ -533,10 +478,7 @@ test('a cropped bevel with no wood to pick cannot keep deliveries going after a 
   const empty = pile.remove(scene.logs[0].grain, 'hand');
   assert.ok(inFrame(empty.logs[0], empty.halfWidth));
   assert.equal(empty.pick(empty.halfWidth, empty.logs[0].a[1]), undefined);
-  assert.ok(empty.clearedCrop);
-  assert.ok(empty.fit(321, 1200).clearedCrop);
-  assert.ok(!staysCleared(empty.fit(390, 844)));
-  assert.ok(!empty.add(empty.fresh()!)!.clearedCrop);
+  assert.ok(!empty.woodInView());
 });
 
 test('only automatic supply revives a log that burned and went cold off the coals', () => {
