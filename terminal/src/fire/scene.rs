@@ -261,6 +261,23 @@ impl Scene {
         pile::next_beat(self.key, self.bed_half, clock)
     }
 
+    /// When all wood on this bed that moves at `clock` has come to rest: `clock` itself
+    /// when none does.
+    pub(crate) fn rests(&self, clock: f64) -> f64 {
+        pile::rests(self.key, self.bed_half, clock)
+    }
+
+    /// How far the surface of the wood has moved from one time on its clock to another,
+    /// meters, at most: without bound when a log came or broke in between.
+    pub(crate) fn drift(&self, from: f64, to: f64) -> f32 {
+        let (was, now) = (self.stack(from), self.stack(to));
+        if was.len() != now.len() {
+            return f32::INFINITY;
+        }
+        let logs = was.iter().zip(&now);
+        logs.map(|(was, now)| was.drift(now)).fold(0.0, f32::max)
+    }
+
     /// Draws the pixels of `columns` and `rows`, row 0 at the top.
     fn draw(&mut self, columns: Range<usize>, rows: Range<usize>) {
         for row in rows {

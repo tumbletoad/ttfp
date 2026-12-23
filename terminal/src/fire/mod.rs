@@ -87,6 +87,10 @@ const WOOD_CLOCK: (f32, f32) = (0.25, 1.25);
 /// The wood's clock stands still this long after the fire is lit, seconds, so the wood
 /// stays as it was laid while the fire takes hold.
 const QUIET: f32 = 60.0;
+/// The flow takes the wood anew once the surface of a log has burnt this many of the flow's
+/// cells away from where the flow has it. It looks every `WALL_CHECK` steps.
+const WALL_DRIFT: f32 = 0.5;
+const WALL_CHECK: u64 = STEPS_PER_SECOND as u64;
 /// Sparks the wood throws at full `sparks` as a log snaps, and as a new one lands.
 const SNAP_SPARKS: f32 = 45.0;
 const LAID_SPARKS: f32 = 25.0;
@@ -98,11 +102,13 @@ pub struct Fire {
     /// Key of the hearth's layout, the same at every frame size.
     hearth: u64,
     scene: Scene,
-    /// How long the wood has burnt, seconds on its own clock, see `pile`, when the next
-    /// thing happens to it, and how long the last one still takes, seconds.
+    /// How long the wood has burnt, seconds on its own clock, see `pile`, when what moves
+    /// of it comes to rest, when the next thing happens to it, and the time whose wood the
+    /// flow has or takes next.
     wood: f64,
+    rests: f64,
     beat: Beat,
-    stirring: f32,
+    walled: f64,
     flares: Vec<Flare>,
     sources: Vec<Source>,
     /// The sources that fed the flow when the layout last changed, how far the fuel
@@ -159,8 +165,9 @@ impl Fire {
             life,
             hearth,
             wood: 0.0,
+            rests: 0.0,
             beat: scene.next_beat(0.0),
-            stirring: 0.0,
+            walled: 0.0,
             flares: Vec::new(),
             scene,
             sources: Vec::new(),
@@ -241,12 +248,13 @@ impl Fire {
         let grid = (sim.nx, sim.ny, sim.h);
         // The flow takes the wood as it will lie when it enters, and a log that is falling
         // or on its way as it will come to rest.
-        let clock = if gently || self.stirring > 0.0 {
-            self.wood + f64::from(LAYING + 2.0 * DT)
+        self.rests = self.scene.rests(self.wood);
+        self.walled = if gently {
+            self.rests.max(self.wood + f64::from(LAYING + 2.0 * DT))
         } else {
-            self.wood
+            self.rests
         };
-        let (solid, mut sources) = self.scene.ground(grid, clock);
+        let (solid, mut sources) = self.scene.ground(grid, self.walled);
         // Gently, the fuel passes from the old layout's sources to the new ones, so no
         // source starts or stops in one step.
         self.was = if gently {
@@ -278,7 +286,7 @@ impl Fire {
         // so the logs about to go burn down before they go.
         if self.aim != self.scene.spread() {
             let fuel = Scene::plan(self.hearth, self.scene.shape(), VIEW_HEIGHT, self.aim);
-            sources = fuel.ground(grid, clock).1;
+            sources = fuel.ground(grid, self.walled).1;
         }
         // Laid at once, the fuel is the new sources from now on. A gentle change that
         // follows hands over from these, which index the current grid.
@@ -420,15 +428,17 @@ impl Fire {
     fn burn_wood(&mut self, intensity: f32, sparks: f32) {
         let rate = if self.age < QUIET {
             0.0
-        } else if self.stirring > 0.0 {
+        } else if self.wood < self.rests {
             1.0
         } else {
-            WOOD_CLOCK.0 + WOOD_CLOCK.1 * life::fraction(intensity)
+            wood_rate(intensity)
         };
-        self.stirring -= DT;
         self.wood += f64::from(DT * rate);
         let Beat { at, what, x, reach } = self.beat;
         if self.wood < at {
+            if self.steps % WALL_CHECK == 0 && self.walls_lag() {
+                self.settle(true);
+            }
             return;
         }
         // Wood past the end of a fire that has not caught or has drawn back lies cold.
@@ -444,9 +454,18 @@ impl Fire {
         if what == What::Laid {
             self.beat = self.scene.next_beat(self.wood);
         } else {
-            self.stirring = LAYING;
             self.settle(true);
         }
+    }
+
+    /// Whether the wood has burnt away from the walls the flow has for it. Walls about to
+    /// enter the flow come first, and so does a draft that still changes, as new walls would
+    /// finish it at once.
+    fn walls_lag(&self) -> bool {
+        self.unlaid.is_none()
+            && self.sim.easing == 0
+            && self.wood > self.walled
+            && self.scene.drift(self.walled, self.wood) > WALL_DRIFT * self.sim.h
     }
 
     /// Draws the fire into `frame`, at the frame's size and with its pixels' aspect.
@@ -534,22 +553,38 @@ impl Fire {
         self.sparks.count()
     }
 
-    /// Seconds on the wood's clock until something next happens to the wood in sight: a log
-    /// snaps or a new one is laid. The clock keeps about the fire's time at the default
-    /// intensity. For watching the fire.
-    pub fn wood_stirs_in(&self) -> f32 {
-        let mut beat = self.beat;
-        while beat.x.abs() > self.scene.half_width() {
-            beat = self.scene.next_beat(beat.at);
+    /// Burns the fire for `seconds`. With a `stir` above 0 it is later in the evening: the
+    /// wood burns on at once first, so that a second after this a log in sight snaps or is
+    /// brought, for the `stir`th time that leaves room for the `seconds`. For watching the
+    /// fire.
+    pub fn warm_up(&mut self, seconds: f32, stir: usize, params: &Params) {
+        // The wood is laid for the spread before it burns on.
+        self.steps(0, params);
+        if stir == 0 {
+            self.steps((seconds / DT).round() as u32, params);
+            return;
         }
-        (beat.at - self.wood) as f32
+        let rate = f64::from(wood_rate(params.intensity));
+        let before = rate * f64::from(seconds + 1.0);
+        let half = self.scene.half_width();
+        let (mut at, mut left) = (self.wood + before, stir);
+        while left > 0 {
+            let beat = self.scene.next_beat(at);
+            at = beat.at;
+            left -= usize::from(beat.what != What::Laid && beat.x.abs() < half);
+        }
+        self.burn_on(at - before);
+        // Wood that moves meanwhile keeps the fire's time, so only the clock tells when to
+        // stop.
+        while self.wood + rate < at {
+            self.steps(1, params);
+        }
     }
 
-    /// Burns the wood for `seconds` on its own clock at once, under a fire that has taken
-    /// hold. For watching what happens to it later in an evening.
-    pub fn age_wood(&mut self, seconds: f32) {
+    /// Burns the wood on to `clock` at once, under a fire that has taken hold.
+    fn burn_on(&mut self, clock: f64) {
         self.age = self.age.max(QUIET);
-        self.wood += f64::from(seconds.max(0.0));
+        self.wood = clock;
         self.settle(false);
     }
 
@@ -590,6 +625,11 @@ pub struct Gas {
     /// Luminance of the flame's own light after exposure, before the glow and the
     /// tone curve: 1 shows as display white.
     pub light: f32,
+}
+
+/// How fast the clock of wood at rest runs against the time of a fire at `intensity`.
+fn wood_rate(intensity: f32) -> f32 {
+    WOOD_CLOCK.0 + WOOD_CLOCK.1 * life::fraction(intensity)
 }
 
 /// How far the flames have caught across the bed `age` seconds into the opening, 0 to
@@ -1437,11 +1477,29 @@ mod tests {
         fire.render(&mut Frame::new(120, 80));
         fire.steps(600, &Params::default());
         while fire.beat.what != what || fire.beat.x.abs() > 0.4 {
-            fire.wood = fire.beat.at;
-            fire.beat = fire.scene.next_beat(fire.wood);
+            fire.beat = fire.scene.next_beat(fire.beat.at);
         }
-        fire.age_wood((fire.beat.at - fire.wood) as f32 - before);
+        fire.burn_on(fire.beat.at - f64::from(before));
         fire
+    }
+
+    /// Cells of the flow that hold wood where the hearth at `clock` has air, or air where it
+    /// has wood.
+    fn missing(fire: &Fire, clock: f64) -> usize {
+        let sim = &fire.sim;
+        let (solid, _) = fire.scene.ground((sim.nx, sim.ny, sim.h), clock);
+        let sealed = sim::sealed(sim.nx, sim.ny, &solid);
+        let cells = sealed.iter().zip(&sim.air);
+        cells.filter(|&(&s, &air)| s != (air == 0.0)).count()
+    }
+
+    /// The wood goes on burning after the flow takes it, by a cell here and there.
+    fn assert_flow_holds_the_wood(fire: &Fire) {
+        let missing = missing(fire, fire.wood);
+        assert!(
+            missing < 5,
+            "the flow has {missing} cells of the wood wrong"
+        );
     }
 
     /// Around a log that snaps the fire burns more fuel for some seconds. Over six fires,
@@ -1502,31 +1560,129 @@ mod tests {
         }
     }
 
+    /// In a fire that just burns on in one window, the picture shows a log on its way and as
+    /// it falls apart. The flow has a new log as it lands, a second after it set out, and
+    /// the halves of a log a second after it snapped.
+    #[test]
+    fn the_picture_and_the_flow_have_the_wood_as_it_lands() {
+        for what in [What::Brought, What::Snapped] {
+            let mut fire = about_to(what, 3, 0.1);
+            let mut frame = Frame::new(120, 80);
+            let lands = fire.beat.at + f64::from(LAYING);
+            while fire.wood < lands + f64::from(DT) {
+                fire.steps(1, &Params::default());
+                fire.render(&mut frame);
+                let shape = fire.scene.shape();
+                let whole = Scene::new(fire.hearth, shape, VIEW_HEIGHT, 1.0, fire.wood);
+                let lit = |s: &scene::Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
+                let pixels = fire.scene.surfaces().iter().zip(whole.surfaces());
+                // It draws a log again once that has moved by a part of a pixel.
+                let old = pixels.filter(|(a, b)| (lit(a) - lit(b)).abs() > 0.3);
+                let old = old.count();
+                assert!(old < 10, "{what:?}: {old} pixels show the wood as it was");
+            }
+            assert_flow_holds_the_wood(&fire);
+        }
+    }
+
     /// A window that changes size while a new log is on its way still gets the log, in the
     /// picture and in the flow.
     #[test]
     fn a_resize_keeps_a_log_that_is_on_its_way() {
         let mut fire = about_to(What::Brought, 3, 0.5);
         fire.steps(60, &Params::default());
-        // Cells of the flow that hold wood where the hearth at `clock` has air, or air
-        // where it has wood.
-        let off = |fire: &Fire, clock: f64| {
-            let sim = &fire.sim;
-            let (solid, _) = fire.scene.ground((sim.nx, sim.ny, sim.h), clock);
-            let sealed = sim::sealed(sim.nx, sim.ny, &solid);
-            let cells = sealed.iter().zip(&sim.air);
-            cells.filter(|&(&s, &air)| s != (air == 0.0)).count()
-        };
-        let missing = off(&fire, fire.wood + 1.0);
+        let missing = missing(&fire, fire.wood + 1.0);
         assert!(missing > 20, "the log already lies in the flow");
         fire.render(&mut Frame::new(160, 100));
         fire.steps(120, &Params::default());
-        // The wood goes on shrinking, by a cell here and there.
-        let missing = off(&fire, fire.wood);
-        assert!(
-            missing < 5,
-            "the flow lacks {missing} cells of the log on the bed"
+        assert_flow_holds_the_wood(&fire);
+    }
+
+    /// A wider window can show a place on the bed whose log is on its way there. The log
+    /// lands as fast as any, even over a smouldering bed, and enters the flow.
+    #[test]
+    fn a_wider_window_finds_a_log_on_its_way() {
+        let mut fire = Fire::new(3);
+        fire.render(&mut Frame::new(60, 80));
+        let wide = Scene::plan(fire.hearth, (160, 80, 1.0), VIEW_HEIGHT, 1.0);
+        let mut beat = wide.next_beat(100.0);
+        while beat.what != What::Brought || !(0.5..0.7).contains(&beat.x.abs()) {
+            beat = wide.next_beat(beat.at);
+        }
+        fire.burn_on(beat.at + 0.5);
+        assert_eq!(
+            fire.rests, fire.wood,
+            "the narrow window has the log in sight"
         );
+        fire.render(&mut Frame::new(160, 80));
+        let smoulder = Params {
+            intensity: 0.0,
+            ..Params::default()
+        };
+        fire.steps(32, &smoulder);
+        assert!(fire.wood > beat.at + 1.0, "the log hangs in the air");
+        assert_flow_holds_the_wood(&fire);
+    }
+
+    /// No log hangs in the air or stands half fallen while a fresh fire leaves its wood as
+    /// it was laid, and the flow holds all of it, then and once the wood burns.
+    #[test]
+    fn a_fresh_fire_lies_still_until_its_wood_burns() {
+        for seed in [1963, 4175, 6592, 7972] {
+            let mut fire = Fire::new(seed);
+            fire.render(&mut Frame::new(120, 60));
+            let moves = fire.scene.drift(fire.wood, fire.wood + 0.001);
+            assert!(moves < 1e-5, "seed {seed}: a log hangs in the air");
+            assert_flow_holds_the_wood(&fire);
+            fire.age = QUIET;
+            fire.steps(120, &Params::default());
+            assert_flow_holds_the_wood(&fire);
+        }
+    }
+
+    /// While nothing happens to the wood it still burns thinner, and the flow follows it.
+    #[test]
+    fn the_flow_follows_the_wood_as_it_burns_away() {
+        let mut fire = Fire::new(4);
+        fire.render(&mut Frame::new(120, 80));
+        let compact = Params {
+            spread: 0.0,
+            ..Params::default()
+        };
+        fire.steps(0, &compact);
+        while fire.beat.at - fire.wood < 300.0 {
+            fire.burn_on(fire.beat.at + 1.0);
+        }
+        fire.wood += 250.0;
+        let stale = missing(&fire, fire.wood);
+        assert!(stale > 40, "the wood hardly burnt: {stale} cells");
+        fire.steps(150, &compact);
+        assert_flow_holds_the_wood(&fire);
+    }
+
+    /// A fire warmed up to watch its wood stops about a second before a log in sight snaps
+    /// or is brought, however fast the wood burns.
+    #[test]
+    fn a_warm_up_ends_just_before_the_wood_stirs() {
+        for intensity in [0.0, 0.6, 1.0] {
+            for stir in [1, 3] {
+                let mut fire = Fire::new(1);
+                fire.render(&mut Frame::new(30, 30));
+                let params = Params {
+                    intensity,
+                    ..Params::default()
+                };
+                fire.warm_up(5.0, stir, &params);
+                assert!(fire.rests <= fire.wood, "the wood moves already");
+                let mut waited = 0;
+                while fire.wood >= fire.rests {
+                    fire.steps(1, &params);
+                    waited += 1;
+                    assert!(waited < 90, "at {intensity}, {stir}: nothing happens");
+                }
+                assert!(waited > 30, "at {intensity}, {stir}: {waited} steps");
+            }
+        }
     }
 
     /// A small fire burns its wood slowly and a roaring one fast, and a fresh one leaves it

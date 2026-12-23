@@ -29,7 +29,8 @@ Options:
   --warmup S       seconds the fire burns before the first frame; a fire opens
                    over its first 8 s, so 0 shows the opening  [default: 10]
   --stir N         burn the wood on before the warmup, so that the first frame comes
-                   a second before a log snaps or is brought for the Nth time
+                   a second before a log snaps or is brought, the Nth time one does
+                   that leaves room for the warmup
   --seed N         seed of the fire  [default: 1]
   --intensity P    how much fuel burns, a whole percent from 0 to 100, as ttfp
                    takes it: 1 is 1%, and 1.0, as older versions took it, is
@@ -103,16 +104,7 @@ fn run(o: &Options) -> io::Result<()> {
     let mut fire = Fire::new(o.seed);
     let mut frame = Frame::new(o.width, o.height);
     fire.render(&mut frame);
-    // The wood is laid for the spread before it burns on.
-    fire.steps(0, &o.params);
-    for n in (0..o.stir).rev() {
-        // Past each time but the last, and for that one a second more than the warmup before it.
-        let past = if n > 0 { 1.5 } else { -o.warmup - 1.0 };
-        fire.age_wood(fire.wood_stirs_in() + past);
-    }
-    for _ in 0..(o.warmup / FRAME_SECONDS).round() as usize {
-        fire.step(FRAME_SECONDS, &o.params);
-    }
+    fire.warm_up(o.warmup, o.stir, &o.params);
 
     let params = Params {
         spread: o.then_spread.unwrap_or(o.params.spread),

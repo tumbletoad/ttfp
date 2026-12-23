@@ -123,6 +123,14 @@ impl Log {
             && (0..2).all(|c| near(self.torn[c], other.torn[c], 0.04))
     }
 
+    /// How far the surface of the log lies from that of `other`, the same log at another
+    /// time, meters, at most.
+    pub(crate) fn drift(&self, other: &Log) -> f32 {
+        let far = |p: [f32; 2], q: [f32; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+        far(self.a, other.a).max(far(self.b(), other.b()))
+            + (1.0 + GIRTH) * (self.radius - other.radius).abs()
+    }
+
     /// The least box around the log: left, right, bottom and top.
     pub(crate) fn bounds(&self) -> [f32; 4] {
         let (b, r) = (self.b(), (1.0 + GIRTH) * self.radius);
@@ -280,8 +288,22 @@ impl Place {
         )
     }
 
-    /// The turn of the `n`th log here.
+    /// The turn of the `n`th log here. A fire is lit over wood at rest: what would be moving
+    /// at 0 on the wood's clock has just come to lie by then.
     fn turn(&self, key: u64, n: i64) -> Turn {
+        let moving = [0, 1].map(|n| self.drawn(key, n).rests(0.0));
+        let early = moving.into_iter().flatten().fold(0.0, f64::max);
+        let turn = self.drawn(key, n);
+        Turn {
+            n,
+            laid: turn.laid - early,
+            snaps: turn.snaps - early,
+            gone: turn.gone - early,
+        }
+    }
+
+    /// The same as the seed alone draws it.
+    fn drawn(&self, key: u64, n: i64) -> Turn {
         // When the fire is lit the places are spread evenly over their turns, so the pile
         // holds fresh and burnt wood and never burns down as one: steps of the golden
         // ratio, from a point the seed draws.
@@ -371,6 +393,16 @@ struct Turn {
     laid: f64,
     snaps: f64,
     gone: f64,
+}
+
+impl Turn {
+    /// When the log comes to rest, if it is on its way to the bed or falls at `clock`.
+    fn rests(&self, clock: f64) -> Option<f64> {
+        let coming = self.laid - f64::from(BRINGING)..self.laid;
+        let falling = self.snaps..self.snaps + f64::from(FALL);
+        let moves = [coming, falling].into_iter().find(|m| m.contains(&clock));
+        moves.map(|m| m.end)
+    }
 }
 
 /// A log before it burns.
@@ -542,6 +574,16 @@ pub(crate) enum What {
     Snapped,
 }
 
+/// When all wood that moves at `clock` on a bed that reaches `bed_half` from the middle has
+/// come to rest: `clock` itself when none does.
+pub(crate) fn rests(key: u64, bed_half: f32, clock: f64) -> f64 {
+    places(bed_half)
+        .iter()
+        .flat_map(|place| place.turns_at(key, clock))
+        .filter_map(|turn| turn?.rests(clock))
+        .fold(clock, f64::max)
+}
+
 /// The first thing to happen after `clock` to the wood on a bed that reaches `bed_half`
 /// from the middle.
 pub(crate) fn next_beat(key: u64, bed_half: f32, clock: f64) -> Beat {
@@ -631,6 +673,26 @@ mod tests {
             let [brought, laid, snapped] = happened;
             assert!(brought.abs_diff(laid) <= 1 && laid.abs_diff(snapped) <= 12);
             assert!(laid > 4 * places(BED).len(), "{laid} logs in four hours");
+        }
+    }
+
+    /// A fire is lit over wood at rest, on a bed of any width: nothing is on its way or
+    /// falls, as nothing moves the wood for the first minute.
+    #[test]
+    fn the_first_wood_lies_still() {
+        for key in 1..=3000 {
+            for bed in [0.3, BED, 3.0] {
+                // A log may well set out or snap right after.
+                if next_beat(key, bed, 0.0).at < 0.001 {
+                    continue;
+                }
+                let [now, soon] = [0.0, 0.001].map(|clock| stack(key, bed, clock, |_| TOP));
+                assert_eq!(now.len(), soon.len(), "seed {key}");
+                for (log, then) in now.iter().zip(&soon) {
+                    let far = log.drift(then);
+                    assert!(!log.carried && far < 1e-5, "seed {key}: {log:?} moves");
+                }
+            }
         }
     }
 
