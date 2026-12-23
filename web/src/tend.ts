@@ -931,21 +931,23 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const trim: Trim = hand.trim ??= { wheel: 0, origin: log, turn: 0, roll: 0 };
     const { steer, turn: heading } = drag(hand.hit, point, hand.fresh, trim);
     // Add up the reports of one step, because browsers split them differently.
+    const rested = now - trim.wheel >= STILL;
     const batch = trim.pending ?? {
-      rested: now - trim.wheel >= STILL,
+      rested,
       tilt: { goal: trim.tilt?.goal, ticks: 0 },
-      depth: { goal: trim.depth?.at, ticks: 0 },
+      // Wood that has not arrived after a rest is blocked. The next small report must not set it off.
+      depth: { goal: rested ? undefined : trim.depth?.at, ticks: 0 },
     };
     const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number) => {
       // Only against a support does the wood lag behind the wheel.
       if (!pressed) return at + notch * ticks;
       const stroke = batch[axis], goal = stroke.goal ?? at;
       stroke.ticks += ticks;
-      // Turning must not stop a side stroke on its way, or free one that has long been blocked.
+      // One axis must not stop the other on its way.
       if (!stroke.ticks) return batch.rested ? at : goal;
       const sign = Math.sign(stroke.ticks), step = notch * Math.abs(stroke.ticks), left = sign * (goal - at);
-      // Small reports build up to one notch. A reversal starts from the wood.
-      return at + sign * Math.max(step, left, Math.min(notch, left + step));
+      // Small reports build up to one notch. After a rest no more than that is left of a turn.
+      return at + sign * Math.max(step, batch.rested ? 0 : left, Math.min(notch, left + step));
     };
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, now) ? batch : undefined;

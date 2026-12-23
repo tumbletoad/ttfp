@@ -1671,18 +1671,29 @@ test('scrolling on under load never shortens a side stroke, however the browser 
   }
 });
 
-test('a turn after a rest does not send off a log that was blocked', () => {
-  const h = hearth(), x = -0.26, y = 0.22;
-  h.fire.scene = pile(3);
-  const grain = h.fire.scene.pick(x, y)!.log.grain;
-  const at = () => depth(h.fire.scene.logs.find(l => l.grain === grain)!);
-  h.press(x, y, 0, 1);
-  h.scroll(0, 400);
-  for (let i = 0; i < 30; i++) h.step();
-  const blocked = at();
-  h.scroll(5);
-  for (let i = 0; i < 40; i++) h.step();
-  assert.ok(Math.abs(at() - blocked) < 0.005);
+test('a small correction after a rest does not send off a log that was blocked', () => {
+  const moved = (seed: number, x: number, y: number, [turn, side]: number[], ...steps: number[][][]) => {
+    const h = hearth();
+    h.fire.scene = pile(seed);
+    const grain = h.fire.scene.pick(x, y)!.log.grain;
+    const at = () => depth(h.fire.scene.logs.find(l => l.grain === grain)!);
+    h.press(x, y, 0, 1);
+    h.scroll(turn, side);
+    for (let i = 0; i < 30; i++) h.step();
+    const blocked = at();
+    for (const reports of steps) {
+      for (const [turn, side] of reports) h.scroll(turn, side);
+      h.step();
+    }
+    for (let i = 0; i < 40; i++) h.step();
+    return Math.abs(at() - blocked);
+  };
+  // The turn and the side wheel, alone, in one report and in two.
+  for (const reports of [[[5, 0]], [[0, 1]], [[5, 1]], [[5, 0], [0, 1]]]) {
+    assert.ok(moved(3, -0.26, 0.22, [0, 400], reports) < 0.005, String(reports));
+  }
+  // The same after a hard turn.
+  assert.ok(moved(10, -0.1, 0.18, [-400, 0], ...Array.from({ length: 30 }, () => [[-1, 0]])) < 0.005);
 });
 
 test('a turn clear of the pile ends the previous side stroke', () => {
