@@ -304,8 +304,9 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .tile { background: ButtonFace !important; color: ButtonText; border: 1px solid ButtonBorder; transition: none; }
   /* Without this the browser puts text on a plate of its own, which hides the light key of a chosen tile. */
   .tile kbd { forced-color-adjust: none; color: inherit !important; }
+  /* Highlight can be translucent, so a chosen tile swaps its two colors. */
   .tile:hover { outline: 2px solid Highlight; outline-offset: 1px; }
-  .tile:is([aria-pressed=true], [aria-expanded=true], .target) { background: Highlight !important; color: HighlightText; border: 3px double HighlightText; }
+  .tile:is([aria-pressed=true], [aria-expanded=true], .target) { background: ButtonText !important; color: ButtonFace; border: 3px double ButtonFace; }
   .tip, #cue, #held, #tend-said:not(.said) { background: Canvas !important; color: CanvasText; border: 1px solid CanvasText !important; }
   .row input { appearance: auto; width: 20px; height: 20px; }
   .row input::before { display: none; }
