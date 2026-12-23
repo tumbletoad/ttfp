@@ -1,8 +1,10 @@
 # Local only, never committed: private notes, frame dumps, scratch output.
 /local/
 
-# Build output.
+# Rust output, including builds from before the move.
 /target/
+/terminal/target/
+/terminal/local/
 
 # Agent worktrees and local agent state.
 .claude/

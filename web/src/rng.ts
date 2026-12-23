@@ -1,4 +1,4 @@
-// The generator and noise of src/fire/noise.rs, on 64-bit integers kept as two 32-bit
+// The generator and noise of terminal/src/fire/noise.rs, on 64-bit integers kept as two 32-bit
 // halves, so one seed lays out the same hearth here and in the terminal. The results
 // land in `lo` and `hi`, so nothing allocates per call.
 

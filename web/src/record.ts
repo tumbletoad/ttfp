@@ -66,7 +66,7 @@ export type RecordEvent = { t: number; frame: number } & RecordChange;
 
 export interface Recording {
   schema: 2;
-  /** The build: its commit, with `-dirty` for uncommitted changes, and whether it is the dev build. */
+  /** Web version, page fingerprint and source revision, plus the development flag. */
   build: { version: string; dev: boolean };
   url: string;
   userAgent: string;

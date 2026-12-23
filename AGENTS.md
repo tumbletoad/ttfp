@@ -1,65 +1,55 @@
-# TTFP
+# TTFireplace
 
-A fireplace for your terminal, by TumbleToad. One Rust crate, one small binary called `ttfp`. These notes are for people and coding agents alike.
+Read `local/AGENTS.md` first if it exists. It holds this checkout’s private setup. Keep machine details, account details and scratch output out of tracked files.
 
-If the git-ignored `local/AGENTS.md` exists, read it first. It holds this checkout's own setup.
+## Start with the edition
 
-## What to read
+- [TTFireplace](web/README.md) is the flagship. Work in `web/` for the WebGPU fireplace. Its TypeScript and shaders build into one offline `dist/index.html`. Preserve the `ttfp-web` package name, saved settings and `window.ttfp` hooks.
+- [TTFireplace for Terminal](terminal/README.md) runs on the CPU. Work in `terminal/` for the Rust crate. The command stays `ttfp`.
+- [Benchmarks](bench/README.md) and [documentation](docs/planning/PLAN.md) serve both editions. Run the shared tools from the repository root.
+- [VISION.md](VISION.md) describes how the fire should look, move and feel. Use it to choose between solutions. Only the owner changes it.
+- Read the [plan](docs/planning/PLAN.md) and [status](docs/planning/STATUS.md) for design decisions. The reports in `docs/planning/research/` give their background. The code and tests show what works today.
 
-- `VISION.md`: how the fire should look, move, and feel. Where two solutions both work, choose by it. Only the owner changes it.
-- `docs/planning/PLAN.md`: the technical decisions and the steps. `docs/planning/STATUS.md`: the state of each step.
-- `docs/planning/research/`: reports behind the decisions. A report informs. `PLAN.md` decides.
-- The code and its tests. They are the source of truth for how things work.
+## Web checks
 
-## How the program is built
+Run these checks in `web/`.
 
-The program is a pipeline. Each stage has one job and one output.
-
-| Stage | Module | Input | Output |
-|---|---|---|---|
-| Simulate and render the fire | `src/fire/` | `Params`, time step | a `Frame` of sRGB pixels |
-| Encode | `src/term/` | a `Frame` | terminal bytes: cells, colors, only what changed |
-| Present | `src/term/` | bytes | the terminal window, plus key and resize events |
-| Run | `src/main.rs` | arguments, events | the loop that paces the stages |
-
-- `src/frame.rs` and `src/params.rs` are the contract between the stages. Change them only when a stage needs it, and say so in the pull request.
-- `src/fire/` does no I/O and knows nothing about terminals. `src/term/` knows nothing about fire.
-- All randomness comes from one seeded generator inside the fire. The same seed, size, and parameters give the same frames. Tests and frame dumps depend on that.
-
-## Rules of the house
-
-- Judge the fire with your eyes. Dump frames to PNG and look at them before you call visual work done. See "Check your work".
-- Put the engineering where it shows: the physics of the fire and the quality of its light. Keep the rest small and plain.
-- No runtime dependency beyond the platform bindings (`libc` on Unix, `windows-sys` on Windows). A new one needs a reason and its measured cost in binary size, stated in the pull request. Development dependencies are free.
-- No GPU. `PLAN.md` gives the reasoning. Reopen it only with a measurement.
-- Always leave the terminal as you found it: on quit, on Ctrl+C, on a panic, and on a closed window.
-- Serve the common use, and leave the rare corner. Name an unhandled corner in one line.
-- Budgets in `PLAN.md` are guidelines. Measure before you optimize, and report the number with how you measured it.
-- A test checks behavior a person or a caller depends on: an invariant of the physics, the bytes a terminal receives, a restored terminal. Do not pin exact pixel values of the fire.
-- A comment says why, when the code cannot. No history and no restating the code.
-- Nothing about one person's machine or accounts goes into a tracked file. That belongs in `local/`.
-
-## Check your work
-
+```sh
+npm ci
+npm run check
+npm run check:wgsl -- --offline
+npm test
+npm run build
 ```
+
+Keep the page self-contained. Check reloads and recordings when changing version handling. For visual work, use the [capture tools](web/README.md) to inspect the built page on a system with WebGPU.
+
+## Terminal checks
+
+Run these checks in `terminal/`.
+
+```sh
 cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo test
-cargo build --release
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked --release
 ```
 
-- **Look at the fire.** `cargo run --release --example dump -- --help` shows how to write PNG frames to `local/frames/`. Open the frames and compare them with `VISION.md`. Look at a run of consecutive frames for motion and at frames minutes apart for variety.
-- **Run it in a real terminal** when you change `src/term/` or `src/main.rs`. Resize the window, press the keys, quit with `q` and with Ctrl+C, and check that the terminal is restored.
-- **Measure** when you change a hot path. State the terminal size, the frame rate, the machine, and the command.
-- **Benchmark** what a user gets with `node bench/run.mjs` (one case) and `node bench/matrix.mjs` (many runs); it opens real windows and needs the main checkout's `local/bench.json`. See `bench/README.md`.
+- `src/fire/` simulates and renders sRGB frames without I/O. It knows nothing about terminals. `src/term/` encodes and presents changed cells, reads keys and handles resizing. `src/main.rs` paces the loop.
+- `src/frame.rs` and `src/params.rs` are the contract between stages. Explain any change to them in the pull request. A single seeded generator makes the same seed, size and parameters produce the same frames.
+- Keep the simulation on the CPU. Revisit this decision only with measurements. Runtime dependencies are limited to platform bindings (`libc` and `windows-sys`). A new one needs a reason and a measured binary size cost. Development dependencies are fine.
+- For visual changes, `cargo run --release --example dump -- --help` shows how to write PNGs to `local/frames/` inside `terminal/`.
+- After changes to `src/term/` or `src/main.rs`, resize a real terminal and try the keys. Verify restoration on quit, Ctrl+C, panic and a closed window.
 
-## Pull requests
+## Shared checks
 
-- One change per pull request, on its own branch. Title: `type(scope): subject`.
-- The body says why, what changed, and how you verified it. Attach or describe the frames you looked at for visual work.
-- Pull requests are squash-merged. Update `docs/planning/STATUS.md` in the pull request that finishes a step.
+- Inspect consecutive frames for motion and frames minutes apart for variety. Compare them with the vision before calling visual work done.
+- Check behaviors people depend on, such as a physics invariant, terminal output or a restored pile. Avoid pinning exact pixel values. Keep comments for reasons the code cannot express.
+- Keep common use simple. Name an unhandled corner in one line. Measure before optimizing. Report the size, frame rate, machine and command for changes to a hot path.
+- At the repository root, `node --test "bench/test/*.test.mjs"` checks the harness. `node bench/run.mjs` and `node bench/matrix.mjs` open real windows and need the main checkout’s `local/bench.json`.
 
-## Folders
+## Pull requests and releases
 
-- `docs/planning/`: plan, status, and research. Tracked.
-- `local/`: private notes, frame dumps, and scratch output. Never tracked.
+Keep one change per branch and pull request. Use `type(scope): subject` for the title. Explain why, what changed and how you checked it. Describe or attach the frames for visual work. Update the status when a plan step changes. Pull requests are squash-merged.
+
+Keep [Web](web/CHANGELOG.md) and [Terminal](terminal/CHANGELOG.md) release notes separate. Follow the [release guide](docs/releases.md) for CI, version sources and artifact checks. Tags, publication and deployment need owner approval.

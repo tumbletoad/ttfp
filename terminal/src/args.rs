@@ -10,7 +10,7 @@ use crate::settings::{Knob, Setting, Settings};
 use crate::bench;
 
 pub const HELP: &str = "\
-ttfp: a fireplace for your terminal
+TTFireplace for Terminal
 
 Usage: ttfp [options]
 

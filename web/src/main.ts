@@ -1,4 +1,4 @@
-// TTFP in the browser: a fireplace that fills the window, simulated and lit on the GPU.
+// TTFireplace fills the browser window with a fire simulated and lit on the GPU.
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
@@ -35,6 +35,7 @@ const LEVELS: { scale: number; rows: number }[] = [
 ];
 const STORE = 'ttfp-web';
 const KEPT = 'ttfp-web-fire';
+const PAGE_VERSION = document.documentElement.dataset.version!;
 const MOUSE_REST = 1200;
 const TAP_REST = 4000;
 
@@ -134,7 +135,7 @@ function takeKept(): Kept | undefined {
     const kept = JSON.parse(sessionStorage.getItem(KEPT) ?? 'null') as Kept | null;
     // Take it once. If it cannot burn, the next reload lights a fresh fire.
     sessionStorage.removeItem(KEPT);
-    if (kept?.version === __VERSION__) return kept;
+    if (kept?.version === PAGE_VERSION) return kept;
   } catch { /* A private window may refuse storage. */ }
 }
 
@@ -613,7 +614,7 @@ async function start(): Promise<void> {
     selectTab(shortcuts ? 2 : 0);
     if (!shortcuts) pages[0].scrollTop = 0;
   };
-  const currentPile = (): Kept => ({ version: __VERSION__, seed, params: { ...params }, fire: fire.save() });
+  const currentPile = (): Kept => ({ version: PAGE_VERSION, seed, params: { ...params }, fire: fire.save() });
   const previousButton = panel.querySelector<HTMLButtonElement>('#previous')!;
   type Previous = Kept & { seedNumber: number | null; feed: string; kind: WoodKind };
   let previous: Previous | undefined;
@@ -1293,7 +1294,7 @@ async function start(): Promise<void> {
     timing,
     cpu,
     adapter: adapter.info ? { vendor: adapter.info.vendor, architecture: adapter.info.architecture, description: adapter.info.description } : {},
-    version: __VERSION__,
+    version: `${PAGE_VERSION} ${document.documentElement.dataset.commit}`,
     dev: __DEV__,
   };
 
@@ -1465,7 +1466,6 @@ async function start(): Promise<void> {
 }
 
 declare const __DEV__: boolean;
-declare const __VERSION__: string;
 
 start().catch((e: unknown) => {
   console.error(e);

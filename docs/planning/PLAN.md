@@ -1,6 +1,8 @@
 # Plan
 
-What TTFP is built from and the steps to a first release. `VISION.md` says what the fire should be. This file says how. `STATUS.md` tracks the steps.
+[TTFireplace](../../web/README.md) is the WebGPU fireplace in `web/`. [TTFireplace for Terminal](../../terminal/README.md) is the CPU edition in `terminal/`. The editions share the [vision](../../VISION.md) and [benchmark harness](../../bench/README.md). See the [status](STATUS.md) and [current release process](../releases.md).
+
+The Rust decisions and steps below use paths relative to `terminal/`. The Web design is in [group 5](#group-5-the-web).
 
 ## Decisions
 
@@ -77,9 +79,9 @@ The meter is off by default. It draws small red seven-segment digits, each line 
 | Memory | under 20 MB |
 | Start to first frame | under 50 ms |
 
-### Distribution
+### Distribution plans for the terminal edition
 
-Free and open source under MIT or Apache-2.0, at the user's choice.
+Both editions use MIT or Apache-2.0, at the user's choice. The current workflows stage downloads for review. The channels below are longer-term plans that still need owner approval.
 
 - One release pipeline built with `dist` (cargo-dist): a pushed tag builds every target, writes checksums and attestations, creates the GitHub Release, generates the shell and PowerShell install scripts, and updates the Homebrew tap.
 - Six targets: Windows, macOS, and Linux, each on x64 and arm64, with static musl builds on Linux.
@@ -136,4 +138,4 @@ Steps run in parallel unless a step names one it comes after.
 
 ### Group 5: the web
 
-- **5a. Web version.** The fire in a browser tab, simulated and lit on the GPU through WebGPU, as one `index.html` in `web/`. `research/web.md` holds the design and the measurements.
+- **5a. Web version.** The fire in a browser tab, simulated and lit on the GPU through WebGPU. Build the standalone page at `web/dist/index.html`. `research/web.md` holds the design and the measurements.

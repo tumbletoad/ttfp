@@ -1,4 +1,4 @@
-// The color of the light a flame gives off, as src/fire/spectrum.rs: Planck spectrum
+// The color of the light a flame gives off, as terminal/src/fire/spectrum.rs: Planck spectrum
 // to CIE XYZ to linear sRGB.
 
 export const MAX_TEMP = 2600;
