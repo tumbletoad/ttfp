@@ -33,36 +33,48 @@ jobs:
         with:
           fetch-depth: 2
       - &scope
-        name: Check for web-only changes
+        name: Select Rust and benchmark checks
         id: scope
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           # Expect the PR merge's first parent or a one-commit push to main.
-          # Without -r, Git lists only changed entries at the root. Any doubt
-          # about the base or the diff leaves all checks on.
+          # Without -r, Git lists only changed entries at the root. Only skip
+          # steps once every changed entry is known to be independent of Rust.
           if parent=$(git rev-parse --verify -q HEAD^) && [[ "$parent" == "$BASE" ]] &&
              roots=$(git diff-tree --name-only --no-renames --ignore-submodules=none "$BASE" HEAD --) &&
-             [[ "$roots" == web && -d web && ! -L web ]]; then
-            echo 'web_only=true' >> "$GITHUB_OUTPUT"
-            echo 'Only web/ changed. The Web workflow checks the page.'
+             [[ -n "$roots" ]]; then
+            skip_bench=true
+            while IFS= read -r path; do
+              case "$path" in
+                bench|docs|web)
+                  [[ -d "$path" && ! -L "$path" ]] || exit 0
+                  if [[ "$path" == bench ]]; then skip_bench=false; fi
+                  ;;
+                AGENTS.md|CLAUDE.md|VISION.md) [[ -f "$path" && ! -L "$path" ]] || exit 0 ;;
+                *) exit 0 ;;
+              esac
+            done <<< "$roots"
+            echo 'skip_rust=true' >> "$GITHUB_OUTPUT"
+            echo "skip_bench=$skip_bench" >> "$GITHUB_OUTPUT"
+            echo "Skipping Rust checks. Skip benchmark tests: $skip_bench"
           fi
-      - if: steps.scope.outputs.web_only != 'true'
+      - if: steps.scope.outputs.skip_rust != 'true'
         run: rustup toolchain install stable --profile minimal -c rustfmt,clippy && rustup default stable
-      - if: matrix.os == 'ubuntu-latest' && steps.scope.outputs.web_only != 'true'
+      - if: matrix.os == 'ubuntu-latest' && steps.scope.outputs.skip_rust != 'true'
         run: cargo fmt --check
-      - if: steps.scope.outputs.web_only != 'true'
+      - if: steps.scope.outputs.skip_rust != 'true'
         run: cargo clippy --all-targets -- -D warnings
-      - if: steps.scope.outputs.web_only != 'true'
+      - if: steps.scope.outputs.skip_rust != 'true'
         run: cargo test
-      - if: steps.scope.outputs.web_only != 'true'
+      - if: steps.scope.outputs.skip_rust != 'true'
         run: cargo build --release
-      - if: steps.scope.outputs.web_only != 'true'
+      - if: steps.scope.outputs.skip_bench != 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
       - name: The benchmark harness's own tests
-        if: steps.scope.outputs.web_only != 'true'
+        if: steps.scope.outputs.skip_bench != 'true'
         run: node --test "bench/test/*.test.mjs"
 
   msrv:
@@ -71,7 +83,7 @@ jobs:
       - *checkout
       - *scope
       - name: Build with rust-version from Cargo.toml
-        if: steps.scope.outputs.web_only != 'true'
+        if: steps.scope.outputs.skip_rust != 'true'
         run: |
           msrv=$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)
           rustup toolchain install "$msrv" --profile minimal
