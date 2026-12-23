@@ -56,6 +56,8 @@ function pitch(start: Log, log: Log, turn: number, tilt?: Tilt) {
 const MOUSE_DRAG = 4;
 const AIM_STEP = VIEW_HEIGHT * 0.01;
 const STROKE = 0.05;
+/** Fixed steps until a press on the coals becomes a breath. A tap ends sooner. */
+const HOLD = 15;
 const STILL = 0.1;
 const SLOWEST_THROW = 0.5;
 const FASTEST_THROW = 3;
@@ -248,7 +250,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   let expiry = 0;
   const busy = () => !!hand || !!sweep || !!stroke || !!heldKey;
   let latest: PointerEvent | undefined;
-  let ash: { down: PointerEvent; released: boolean } | undefined;
+  /** A press on bare coals. A tap scuffs their ash. A hold or a drag blows on them. */
+  let ash: { down: PointerEvent; at: Point; held: number; released: boolean } | undefined;
+  const onCoals = (at: Point) => Math.abs(at.x) < fire().scene.bedHalf &&
+    at.y >= FLOOR - SLANT * 0.08 && at.y <= BED_TOP + SLANT * 0.10;
   let touchedWood = false;
   const sampled = (e: PointerEvent): Sample => ({ ...picture(e), t: e.timeStamp / 1000 });
   const picture = (e: MouseEvent): Point => ({
@@ -362,6 +367,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
   function key(e: KeyboardEvent, remoteExit?: HTMLElement) {
     if (e.key !== 'Escape') finishGrip();
+    else if (ash) cancel();
     if (sweepExit && e.target === sweepExit) {
       // Only Down resumes. Left and Right could be attempts to reach the toolbar.
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') return true;
@@ -430,6 +436,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     mark.hidden = true;
   });
   const begin = (e: PointerEvent) => {
+    // Another finger leaves a press on the coals alone.
+    if (ash && !ash.released && ash.down.pointerId !== e.pointerId) return;
     ash = undefined;
     finishGrip();
     if (!e.isPrimary && e.pointerType === 'touch' && e.currentTarget === canvas && hand?.down.pointerType === 'touch' &&
@@ -480,9 +488,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const reach = e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0;
     const hit: HandHit | undefined = fresh ? log && middle(log) : pickWood(fire(), at, reach);
     if (!hit) {
-      if (Math.abs(at.x) < before.bedHalf && at.y >= FLOOR - SLANT * 0.08 && at.y <= BED_TOP + SLANT * 0.10) {
-        ash = { down: e, released: false };
-      }
+      if (onCoals(at)) ash = { down: e, at, held: 0, released: false };
       return;
     }
     touchedWood = true;
@@ -555,6 +561,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   function cancel() {
+    if (ash && canvas.hasPointerCapture(ash.down.pointerId)) canvas.releasePointerCapture(ash.down.pointerId);
     ash = undefined;
     stopSpraying();
     endSweep();
@@ -565,6 +572,11 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   }
 
   function sample(remaining = 1) {
+    if (ash && !ash.released && ++ash.held >= HOLD) {
+      if (!touchedWood) capture(canvas, ash.down.pointerId);
+      touchedWood = true;
+      if (onCoals(ash.at)) fire().blow(ash.at.x);
+    }
     if (hand?.next) finishGrip();
     // A quick tap can end before the next tick. Let go of the pointer
     // immediately and spend its dose even if another tool is selected.
@@ -726,9 +738,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   canvas.addEventListener('pointerdown', begin);
   canvas.addEventListener('click', e => {
-    const down = ash?.released && ash.down;
+    if (!ash?.released) return;
+    const { down } = ash;
     ash = undefined;
-    if (!down || e.detail !== 1 || (e.pointerId > 0 && e.pointerId !== down.pointerId) ||
+    if (e.detail !== 1 || (e.pointerId > 0 && e.pointerId !== down.pointerId) ||
         moved(down, e) || busy() || armed || !enabled()) return;
     const { x, y } = picture(down);
     fire().tap(x, y, 'ash');
@@ -901,8 +914,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   function track(e: PointerEvent) {
     if (ash?.down.pointerId === e.pointerId && !ash.released) {
       const { down } = ash;
-      if ((e.type === 'pointermove' && !(e.buttons & 1)) || moved(down, e) ||
-          e.getCoalescedEvents?.().some(p => moved(down, p))) ash = undefined;
+      ash.at = picture(e);
+      if (moved(down, e) || e.getCoalescedEvents?.().some(p => moved(down, p))) ash.held = HOLD;
+      if (e.type === 'pointermove' && !(e.buttons & 1) || e.type === 'pointerup' && ash.held >= HOLD) ash = undefined;
       else if (e.type === 'pointerup') ash.released = true;
     }
     if (heldKey) return;

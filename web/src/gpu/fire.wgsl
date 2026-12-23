@@ -27,6 +27,7 @@ fn eddies(@builtin(global_invocation_id) id: vec3u) {
 // and go in strength. Each column keeps the strength of the inflow low down.
 const SWAY: f32 = 0.015;
 const GUST_INFLOW: f32 = 0.8;
+const BREATH: f32 = 5.0;
 
 @compute @workgroup_size(64)
 fn gusts(@builtin(global_invocation_id) id: vec3u) {
@@ -37,7 +38,9 @@ fn gusts(@builtin(global_invocation_id) id: vec3u) {
     + 0.45 * noise_t(key(4u), x / 0.4 + 31.0, S.gust1_i, S.gust1_f)
     + 0.6 * noise_t(key(4u), x / 1.0 + 77.0, S.gust2_i, S.gust2_f);
   let e = S.gust_amp * g;
-  F[G.gust + i] = max(1.0 + GUST_INFLOW * e, 0.2);
+  // A breath on the coals is one strong gust. It feeds their glow and clears their ash.
+  let off = (x - S.breath.x) / 0.12;
+  F[G.gust + i] = max(1.0 + GUST_INFLOW * e, 0.2) + BREATH * S.breath.y * exp(-off * off);
 }
 
 var<workgroup> sums: array<vec2f, 64>;

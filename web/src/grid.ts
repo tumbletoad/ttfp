@@ -35,7 +35,7 @@ export const STEP = {
   eddyReach: 8, release: 9, reach: 10, drift: 11, flow: 12, slices: 13, sparks: 14, tool: 15,
   patchTi: 16, patchTf: 17, ventTi: 18, ventTf: 19, puffTi: 20, puffTf: 21, gust0i: 22, gust0f: 23,
   gust1i: 24, gust1f: 25, gust2i: 26, gust2f: 27, wander: 28, gustAmp: 29, aim: 30, keys: 32,
-  stroke: 44, steam: 48,
+  stroke: 44, steam: 48, breath: 50,
 } as const;
 
 function layout(nx: number, ny: number) {
