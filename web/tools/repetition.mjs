@@ -1,6 +1,6 @@
 // Measures how much the fire repeats itself, headless, from the solver's own fields.
 //
-// - beads: periodicity along the flame columns. In each column of flame, the light's
+// - beads: periodicity along the flame columns. In every other column, the light's
 //   wiggle around a running mean is autocorrelated over vertical lags; the score is the
 //   height of the strongest repeat beyond the first dip, 0 for none and 1 for a perfect
 //   chain. Averaged over columns and frames.
@@ -23,20 +23,6 @@ const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const seconds = Number(opt('seconds', '60'));
 const query = `seed=${opt('seed', '1')}&still=1${opt('extra', '')}`;
 
-const rows = async (tab, j0, j1) => {
-  const { b64, ...grid } = await tab.evaluate(async ([a, b]) => {
-    const { light, cols, rows, cell } = await window.ttfp.lightRows(a, b);
-    const bytes = new Uint8Array(light.buffer, light.byteOffset, light.byteLength);
-    let s = '';
-    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return { b64: btoa(s), cols, rows, cell };
-  }, [j0, j1]);
-  // Copy just this sample out of the pool, at an aligned offset for floats.
-  const { buffer, byteOffset, byteLength } = Buffer.from(b64, 'base64');
-  return { ...grid, light: new Float32Array(buffer.slice(byteOffset, byteOffset + byteLength)) };
-};
-
-
 function acf(x, maxLag) {
   const n = x.length;
   const m = x.reduce((a, b) => a + b, 0) / n;
@@ -57,25 +43,51 @@ await withChrome({ page, headers: { 'content-type': 'text/html' } }, async (brow
   const tab = await (await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 })).newPage();
   await tab.goto(`${origin}/?${query}`);
   await tab.waitForFunction(() => window.ttfp?.ready);
-  await tab.evaluate(() => window.ttfp.run(12));
   // Older --page builds used a fixed surface 10 cm up.
-  const { cell, cols, bedSurface = 0.1 } = await tab.evaluate(() => window.ttfp.lightRows(0, 1));
+  const { cell, cols, bedSurface = 0.1 } = await tab.evaluate(async () => {
+    await window.ttfp.run(12);
+    const { cell, cols, bedSurface } = await window.ttfp.lightRows(0, 1);
+    return { cell, cols, bedSurface };
+  });
   const at = (m) => Math.round(m / cell);
   const above = (m) => at(bedSurface + m);
+
+  // Take all heights at one instant and send only the columns the analysis uses.
+  const sample = async (dt, starts, height, stride) => {
+    const b64 = await tab.evaluate(async ({ dt, starts, height, stride, cols }) => {
+      await window.ttfp.run(dt);
+      const packed = new Float32Array(starts.length * height * Math.ceil(cols / stride));
+      let i = 0;
+      for (const j of starts) {
+        const { light } = await window.ttfp.lightRows(j, j + height);
+        for (let r = 0; r < height; r++) {
+          for (let c = 0; c < cols; c += stride) packed[i++] = light[r * cols + c];
+        }
+      }
+      const bytes = new Uint8Array(packed.buffer);
+      if (bytes.toBase64) return bytes.toBase64();
+      let s = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+      return btoa(s);
+    }, { dt, starts, height, stride, cols });
+    // Copy just this sample out of the pool, at an aligned offset for floats.
+    const { buffer, byteOffset, byteLength } = Buffer.from(b64, 'base64');
+    return new Float32Array(buffer.slice(byteOffset, byteOffset + byteLength));
+  };
 
   // Beads, over 40 frames 0.1 s apart.
   let beadSum = 0;
   let beadN = 0;
   const lags = [];
   const j0 = above(0);
-  const j1 = above(0.6);
+  const nr = above(0.6) - j0;
   for (let f = 0; f < 40; f++) {
-    await tab.evaluate(() => window.ttfp.run(0.1));
-    const { light, cols, rows: nr } = await rows(tab, j0, j1);
+    const light = await sample(0.1, [j0], nr, 2);
+    const width = light.length / nr;
     const win = Math.max(4, at(0.03));
-    for (let c = 0; c < cols; c += 2) {
+    for (let c = 0; c < width; c++) {
       const p = [];
-      for (let r = 0; r < nr; r++) p.push(light[r * cols + c]);
+      for (let r = 0; r < nr; r++) p.push(light[r * width + c]);
       const inside = p.map((v, i) => (v > 0.05 ? i : -1)).filter((i) => i >= 0);
       if (inside.length < at(0.08) || Math.max(...p) < 0.5) continue;
       const seg = p.slice(inside[0], inside[inside.length - 1] + 1);
@@ -113,12 +125,8 @@ await withChrome({ page, headers: { 'content-type': 'text/html' } }, async (brow
   const points = heights.length * Math.ceil(cols / stride);
   const series = Array.from({ length: points }, () => new Float64Array(n));
   for (let s = 0; s < n; s++) {
-    await tab.evaluate(() => window.ttfp.run(1 / 15));
-    let point = 0;
-    for (const j of heights) {
-      const { light } = await rows(tab, j, j + 1);
-      for (let c = 0; c < cols; c += stride) series[point++][s] = light[c];
-    }
+    const light = await sample(1 / 15, heights, 1, stride);
+    for (let point = 0; point < points; point++) series[point][s] = light[point];
   }
   let replaySum = 0;
   let weightSum = 0;
