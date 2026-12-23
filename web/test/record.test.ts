@@ -48,7 +48,7 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
     const i = rec.frame(now, drawn);
     if (i < 0) break;
     if (!drawn) continue;
-    rec.drew(i, 1, 0.2);
+    rec.drew(i, k % 2 ? 1 : 2, 0.2);
     late.push([i, 4]);
     if (k === 30) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
     // The GPU's time for a frame comes in two frames later. Tone begins half a ms before
@@ -66,10 +66,12 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
   const drawn = r.frames.filter((f) => f.drawn);
   assert.ok(Math.abs(drawn.length - 120) <= 1, `${drawn.length} drawn`);
   assert.ok(r.frames.every((f) => f.t < 2000));
-  assert.ok(drawn.every((f) => f.steps === 1 && f.gpuMs === 3.5 && f.gpuSumMs === 4));
+  assert.ok(drawn.every((f) => f.gpuMs === 3.5 && f.gpuSumMs === 4));
   assert.ok(r.frames.filter((f) => !f.drawn).every((f) => f.cpuMs === null && f.gpuMs === null && f.gpuSumMs === null));
   assert.equal(r.gpu.framesTimed, drawn.length);
   assert.equal(r.gpu.framesUntimed, 0);
+  // The means cover the frames of every step count.
+  assert.deepEqual(r.gpu.bySteps.map((g) => g.steps), [1, 2]);
   assert.deepEqual(r.gpu.passes, { front: 3, tone: 1 });
   assert.deepEqual(r.gpu.own, { front: 2.75, tone: 0.75 });
   assert.deepEqual(r.gpu.frame, { sumMs: 4, unionMs: 3.5, overlapMs: 0.5 });

@@ -187,14 +187,8 @@ function clockStep(): number {
 export class Recorder {
   private readonly frames: RecordFrame[] = [];
   private readonly events: RecordEvent[] = [];
-  private readonly errors: string[] = [];
-  private readonly passes = new Map<string, number>();
-  private readonly own = new Map<string, number>();
   private readonly stages = new Map<string, { ms: number[]; own: number[]; complete: number; partial: number; skipped: number; whole: boolean }>();
-  private readonly bySteps = new Map<number, { frames: number; ms: Map<string, number>; own: Map<string, number>; sumMs: number; unionMs: number }>();
-  private sumMs = 0;
-  private unionMs = 0;
-  private framesTimed = 0;
+  private readonly bySteps: Recording['gpu']['bySteps'] = [];
   private framesPartial = 0;
   private t0 = NaN;
   private head!: { startedAt: number; start: RecordState; fire: Recording['fire'] };
@@ -246,27 +240,19 @@ export class Recorder {
         }
         f.gpuMs = union;
         f.gpuSumMs = sum;
-        this.framesTimed++;
-        this.sumMs += sum;
-        this.unionMs += union;
-        let group = this.bySteps.get(f.steps);
+        let group = this.bySteps.find((g) => g.steps === f.steps);
         if (!group) {
-          group = { frames: 0, ms: new Map(), own: new Map(), sumMs: 0, unionMs: 0 };
-          this.bySteps.set(f.steps, group);
+          group = { steps: f.steps, frames: 0, ms: {}, own: {}, sumMs: 0, unionMs: 0 };
+          this.bySteps.push(group);
         }
         group.frames++;
         group.sumMs += sum;
         group.unionMs += union;
-        const add = (to: Map<string, number>, name: string, ms: number[]): void => {
-          to.set(name, (to.get(name) ?? 0) + ms.reduce((x, y) => x + y, 0));
-        };
         for (const [name, m] of mine) {
           // Own times only from whole frames: a reading left out hands its share to the others.
           this.stages.get(name)?.own.push(...m.own);
-          add(this.passes, name, m.ms);
-          add(group.ms, name, m.ms);
-          add(this.own, name, m.own);
-          add(group.own, name, m.own);
+          group.ms[name] = m.ms.reduce((x, y) => x + y, group.ms[name] ?? 0);
+          group.own[name] = m.own.reduce((x, y) => x + y, group.own[name] ?? 0);
         }
       };
     }
@@ -306,7 +292,6 @@ export class Recorder {
     } else {
       this.events.push({ t: performance.now() - this.t0, frame: this.drawing >= 0 ? this.drawing : this.frames.length, ...e });
     }
-    if (e.kind === 'error') this.errors.push(e.message);
   }
 
   /** Ends the record now, as when the loop stops for good. */
@@ -325,7 +310,15 @@ export class Recorder {
     }
     const frames = this.frames;
     const drawn = frames.filter((f) => f.drawn).length;
-    const perFrame = (m: Map<string, number>): Record<string, number> => Object.fromEntries([...m].map(([k, v]) => [k, v / Math.max(this.framesTimed, 1)]));
+    const total = (of: 'frames' | 'sumMs' | 'unionMs'): number => this.bySteps.reduce((n, g) => n + g[of], 0);
+    const framesTimed = total('frames');
+    const sumMs = total('sumMs') / framesTimed;
+    const unionMs = total('unionMs') / framesTimed;
+    const perFrame = (of: 'ms' | 'own'): Record<string, number> => {
+      const mean: Record<string, number> = {};
+      for (const g of this.bySteps) for (const [name, ms] of Object.entries(g[of])) mean[name] = (mean[name] ?? 0) + ms / framesTimed;
+      return mean;
+    };
     const method = timing?.method;
     const stages = [...this.stages].map(([name, st]) => ({
       name,
@@ -335,11 +328,6 @@ export class Recorder {
       ...spread(st.ms),
       own: spread(st.own),
     }));
-    const bySteps = [...this.bySteps]
-      .sort(([a], [b]) => a - b)
-      .map(([steps, g]) => ({ steps, frames: g.frames, ms: Object.fromEntries(g.ms), own: Object.fromEntries(g.own), sumMs: g.sumMs, unionMs: g.unionMs }));
-    const sumMs = this.sumMs / this.framesTimed;
-    const unionMs = this.unionMs / this.framesTimed;
     this.done({
       schema: 2,
       build: { version: this.page.version, dev: this.page.dev },
@@ -356,13 +344,13 @@ export class Recorder {
       gpu: {
         available: timing !== undefined,
         quantumNs: timing?.quantumNs ?? null,
-        framesTimed: this.framesTimed,
+        framesTimed,
         framesPartial: this.framesPartial,
-        framesUntimed: drawn - this.framesTimed - this.framesPartial,
+        framesUntimed: drawn - framesTimed - this.framesPartial,
         frame: { sumMs, unionMs, overlapMs: sumMs - unionMs },
-        passes: perFrame(this.passes),
-        own: perFrame(this.own),
-        bySteps,
+        passes: perFrame('ms'),
+        own: perFrame('own'),
+        bySteps: this.bySteps.sort((a, b) => a.steps - b.steps),
         stages,
       },
       ...(cpu
@@ -377,7 +365,7 @@ export class Recorder {
             },
           }
         : {}),
-      errors: this.errors,
+      errors: this.events.flatMap((e) => (e.kind === 'error' ? [e.message] : [])),
     });
   }
 }
