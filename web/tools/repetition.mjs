@@ -17,7 +17,7 @@
 //   node tools/repetition.mjs --seed 1 --size 1280x720 [--seconds 60] [--extra "&grid=256"]
 
 import { readFileSync } from 'node:fs';
-import { opt, withChrome } from './chrome.mjs';
+import { openFire, opt, withChrome } from './chrome.mjs';
 
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
 const seconds = Number(opt('seconds', '60'));
@@ -40,9 +40,7 @@ function acf(x, maxLag) {
 
 const page = readFileSync(opt('page', new URL('../dist/index.html', import.meta.url)));
 await withChrome({ page, headers: { 'content-type': 'text/html' } }, async (browser, origin) => {
-  const tab = await (await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 })).newPage();
-  await tab.goto(`${origin}/?${query}`);
-  await tab.waitForFunction(() => window.ttfp?.ready);
+  const tab = await openFire(browser, `${origin}/?${query}`, [w, h]);
   // Older --page builds used a fixed surface 10 cm up.
   const { cell, cols, bedSurface = 0.1 } = await tab.evaluate(async () => {
     await window.ttfp.run(12);

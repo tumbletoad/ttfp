@@ -9,7 +9,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { opt, withChrome } from './chrome.mjs';
+import { openFire, opt, withChrome } from './chrome.mjs';
 
 const steps = Number(opt('steps', '60'));
 if (!Number.isSafeInteger(steps) || steps < 1) throw Error('--steps needs a positive whole number');
@@ -29,14 +29,10 @@ await withChrome({ flags: ['--ignore-gpu-blocklist'] }, async (browser, origin) 
   for (const c of cases) {
     const runs = [];
     for (const per of [1, 2, 3, 4]) {
-      const context = await browser.newContext({ viewport: { width: c.size[0], height: c.size[1] }, deviceScaleFactor: 1 });
-      const tab = await context.newPage();
-      await tab.goto(`${origin}/?seed=1&still=1${c.query}`);
-      await tab.waitForFunction(() => window.ttfp?.ready || !document.getElementById('message').hidden, null, { timeout: 30000 });
+      const tab = await openFire(browser, `${origin}/?seed=1&still=1${c.query}`, c.size);
       const fields = await tab.evaluate(
         async ([script, k]) => {
           const t = window.ttfp;
-          if (!t?.ready) throw Error(document.getElementById('message').textContent);
           for (const s of script) {
             const step = t.steps;
             if (typeof s === 'number') {
@@ -67,7 +63,7 @@ await withChrome({ flags: ['--ignore-gpu-blocklist'] }, async (browser, origin) 
         [c.script, per],
       );
       runs.push({ per, fields });
-      await context.close();
+      await tab.close();
     }
     const [first, ...rest] = runs;
     const steps = c.script.filter((s) => typeof s === 'number').reduce((a, b) => a + b, 0);

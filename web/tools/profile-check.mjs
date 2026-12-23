@@ -16,7 +16,7 @@
 //     [--out check.json] [--chrome PATH]
 
 import { writeFileSync } from 'node:fs';
-import { opt, withChrome } from './chrome.mjs';
+import { openFire, opt, withChrome } from './chrome.mjs';
 
 const runs = Number(opt('runs', '5'));
 const seconds = Number(opt('seconds', '20'));
@@ -67,10 +67,8 @@ const flags = ['--enable-webgpu-developer-features', ...opt('args', '').split(' 
 await withChrome({ flags, headers }, async (browser, origin) => {
   const base = `${origin}/?${fire}`;
   async function record(query) {
-    const tab = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
+    const tab = await openFire(browser, base + query, [w, h], { timeout: 120000 });
     try {
-      await tab.goto(base + query);
-      await tab.waitForFunction(() => window.ttfp?.ready || !document.getElementById('message').hidden, null, { timeout: 120000 });
       await tab.waitForTimeout(warmup * 1000);
       return await tab.evaluate((s) => window.ttfp.record(s), seconds);
     } finally {
