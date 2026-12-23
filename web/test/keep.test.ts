@@ -52,16 +52,21 @@ test('a tower built by hand stands and burns on in a reopened page', () => {
 test('a fire that gets wood for a while burns out after it, also in a reopened page', () => {
   const fire = hearth(4);
   run(fire, 60);
+  assert.equal(fire.supplyMinutes, Infinity);
   fire.tending = { ...fire.tending, target: 'small', hours: 0.05 };
+  assert.equal(fire.supplyMinutes, 3);
   run(fire, 90);
   // Another setting does not start the time again.
   fire.tending = { ...fire.tending, clearSpent: false };
   const again = reopen(fire, 4);
   for (const f of [fire, again]) {
+    assert.equal(f.supplyMinutes, 2);
     run(f, 88);
     assert.ok(f.tended && !f.dark);
+    assert.equal(f.supplyMinutes, 1);
     run(f, 4);
     assert.ok(!f.tended);
+    assert.equal(f.supplyMinutes, 0);
     const grain = f.scene['nextGrain'];
     run(f, 1200);
     assert.equal(laid(f, grain), 0);
@@ -73,6 +78,8 @@ test('a fire that gets wood for a while burns out after it, also in a reopened p
   fire.tending = { ...fire.tending, hours: 0 };
   manual(again);
   again.tending = { ...again.tending, autoFeed: true };
+  assert.equal(fire.supplyMinutes, Infinity);
+  assert.equal(again.supplyMinutes, 3);
   for (const f of [fire, again]) {
     const grain = f.scene['nextGrain'];
     run(f, 120);
