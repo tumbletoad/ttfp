@@ -1,5 +1,5 @@
 //! Frames to terminal bytes: cells in the frame's glyphs and text, only the cells that
-//! visibly changed.
+//! changed by more than is allowed.
 
 use super::fit::{self, Split};
 use crate::frame::{Frame, Glyphs, Rgb};
@@ -9,11 +9,23 @@ const BEGIN_SYNC: &[u8] = b"[?2026h";
 const END_SYNC: &[u8] = b"[?2026l";
 
 /// How far, in sRGB code values, any channel of a cell of the picture the terminal shows
-/// may be from the frame before the cell is sent again. Cells under text are exact. One
-/// step is what the renderer's dither already moves a pixel by, so it does not show. The
-/// fire light moves much of the hearth by one step from one frame to the next, and those
-/// cells need not go out.
+/// may be from the frame before the cell is sent again, and more where `leeway` gives more.
+/// Cells under text are exact. One step is what the renderer's dither already moves a pixel
+/// by. The fire light moves much of the hearth by one step from one frame to the next, and
+/// those cells need not go out.
 pub(super) const TOLERANCE: u8 = 1;
+
+/// How far each channel of `color` may be off so that it can share the color of a similar
+/// one, in sRGB code values. A step changes a bright color less than a dark one, and in blue
+/// the least, so bright colors get more. The darkest colors share none, or a run of one
+/// color would replace the dither. From frame to frame `TOLERANCE` still holds for them.
+fn leeway(color: Rgb) -> Rgb {
+    match color[0].max(color[1]).max(color[2]) {
+        0..24 => [0; 3],
+        24..64 => [1; 3],
+        _ => [2, 2, 4],
+    }
+}
 
 /// Lines of text over the picture, from cell `column`, `row` rightwards and down, one
 /// character per cell, each in its own color. Behind the text the picture keeps `shade`
@@ -31,9 +43,8 @@ pub struct Text {
 }
 
 /// One character cell as the terminal shows it, and for a cell of the picture the split
-/// of its pixels. A space is kept as the half block of two pixels of its background, so
-/// it compares with the picture by its color, and a half block of one color goes out as
-/// a space.
+/// of its pixels. The glyph is the very character the terminal has: a cell of the picture
+/// that went out as a space is a space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Cell {
     glyph: char,
@@ -58,10 +69,7 @@ impl Cell {
 
     /// A character of text.
     fn glyph(glyph: char, fg: Rgb, bg: Rgb) -> Cell {
-        let (glyph, fg) = match glyph {
-            ' ' => (fit::UPPER_HALF, bg),
-            _ => (glyph, fg),
-        };
+        let fg = if glyph == ' ' { bg } else { fg };
         Cell {
             glyph,
             fg,
@@ -70,27 +78,91 @@ impl Cell {
         }
     }
 
-    /// Whether a terminal shows `self` and `other` alike, whatever split each came from.
-    fn shows_as(&self, other: &Cell) -> bool {
-        (self.glyph, self.fg, self.bg) == (other.glyph, other.fg, other.bg)
+    /// Whether a terminal that shows `self` need not be sent `want`: the very same text, or
+    /// a cell of the picture in similar colors, which a space shows whatever its split.
+    fn shows(&self, want: &Cell) -> bool {
+        let near = |shown: Rgb, want: Rgb| {
+            let leeway = leeway(want);
+            (0..3).all(|c| shown[c].abs_diff(want[c]) <= leeway[c].max(TOLERANCE))
+        };
+        match want.split {
+            Some(_) => {
+                (self.glyph == want.glyph || self.glyph == ' ')
+                    && near(self.fg, want.fg)
+                    && near(self.bg, want.bg)
+            }
+            None => (self.glyph, self.fg, self.bg) == (want.glyph, want.fg, want.bg),
+        }
+    }
+}
+
+/// The colors that can stand in for one color: those between two, channel by channel.
+#[derive(Clone, Copy)]
+struct Shades {
+    least: Rgb,
+    most: Rgb,
+}
+
+impl Shades {
+    /// Those no more than `by` from `color`.
+    fn around(color: Rgb, by: Rgb) -> Shades {
+        Shades {
+            least: std::array::from_fn(|c| color[c].saturating_sub(by[c])),
+            most: std::array::from_fn(|c| color[c].saturating_add(by[c])),
+        }
     }
 
-    /// Whether a terminal that shows `self` shows `other` as well as the eye can tell.
-    fn looks_like(&self, other: &Cell) -> bool {
-        let near = |a: Rgb, b: Rgb| (0..3).all(|i| a[i].abs_diff(b[i]) <= TOLERANCE);
-        self.glyph == other.glyph && near(self.fg, other.fg) && near(self.bg, other.bg)
+    /// Those that can stand in for both, if any can.
+    fn and(self, other: Shades) -> Option<Shades> {
+        let both = Shades {
+            least: std::array::from_fn(|c| self.least[c].max(other.least[c])),
+            most: std::array::from_fn(|c| self.most[c].min(other.most[c])),
+        };
+        (0..3)
+            .all(|c| both.least[c] <= both.most[c])
+            .then_some(both)
+    }
+
+    /// The one nearest to `color`.
+    fn nearest(self, color: Rgb) -> Rgb {
+        std::array::from_fn(|c| color[c].clamp(self.least[c], self.most[c]))
+    }
+}
+
+/// A cell to send: where it is, and the colors that can stand in for each of its two parts.
+/// A cell of the picture that one color can stand in for goes out as a space, with no
+/// foreground. A character of text goes out as itself even in the color of its background.
+struct Due {
+    at: usize,
+    fg: Option<Shades>,
+    bg: Shades,
+}
+
+impl Due {
+    fn new(at: usize, cell: &Cell) -> Due {
+        let picture = cell.split.is_some();
+        let shades = |color| Shades::around(color, if picture { leeway(color) } else { [0; 3] });
+        let (fg, bg) = (shades(cell.fg), shades(cell.bg));
+        let both = fg.and(bg).filter(|_| picture || cell.glyph == ' ');
+        Due {
+            at,
+            fg: both.is_none().then_some(fg),
+            bg: both.unwrap_or(bg),
+        }
     }
 }
 
 /// Turns frames into terminal bytes. It remembers what the screen shows, so it sends only
-/// the cells that changed visibly. The comparison is always with what the screen shows,
-/// so small changes cannot add up to a visible one that is never sent.
+/// the cells that changed by more than is allowed. The comparison is always with what the
+/// screen shows, so small changes cannot add up past that.
 pub struct Encoder {
     /// Columns and rows of `shown`, and the glyphs it is drawn with.
     size: (usize, usize),
     glyphs: Glyphs,
     shown: Vec<Cell>,
     next: Vec<Cell>,
+    /// The cells of `next` to send, in order.
+    due: Vec<Due>,
     pen: Pen,
 }
 
@@ -116,6 +188,7 @@ impl Encoder {
             glyphs: Glyphs::Half,
             shown: Vec::new(),
             next: Vec::new(),
+            due: Vec::new(),
             pen: Pen {
                 cursor: None,
                 fg: None,
@@ -128,7 +201,7 @@ impl Encoder {
     /// `text` over it, wrapped in one synchronized update. Each cell shows its pixels in
     /// the frame's glyphs. A frame of a new size or in other glyphs redraws every cell,
     /// because the terminal may have moved or dropped what it showed. Appends nothing if
-    /// no cell changed visibly. The bytes must reach the terminal, because the next frame
+    /// no cell changed that much. The bytes must reach the terminal, because the next frame
     /// is encoded against what they show.
     pub fn encode(&mut self, frame: &Frame, text: Option<&Text>, out: &mut Vec<u8>) {
         let (size, glyphs) = (frame.cells(), frame.glyphs());
@@ -149,22 +222,18 @@ impl Encoder {
         let start = out.len();
         out.extend_from_slice(BEGIN_SYNC);
         let body = out.len();
+        self.due.clear();
         for (i, cell) in self.next.iter_mut().enumerate() {
-            let (x, y) = (i % size.0, i / size.0);
-            // Text has no dither to hide a step, and a one-step error on a flat label
-            // would stay for as long as the label.
-            let unchanged = !full
-                && if text.is_some_and(|t| t.covers(x, y)) {
-                    self.shown[i].shows_as(cell)
-                } else {
-                    self.shown[i].looks_like(cell)
-                };
-            if unchanged {
+            if !full && self.shown[i].shows(cell) {
                 *cell = self.shown[i];
-                continue;
+            } else {
+                self.due.push(Due::new(i, cell));
             }
-            self.pen.move_to(out, x, y);
-            self.pen.put(out, *cell, size.0);
+        }
+        for k in 0..self.due.len() {
+            let i = self.due[k].at;
+            self.pen.move_to(out, i % size.0, i / size.0);
+            self.pen.put(out, &mut self.next[i], &self.due[k..], size.0);
         }
         std::mem::swap(&mut self.shown, &mut self.next);
         (self.size, self.glyphs) = (size, glyphs);
@@ -208,14 +277,6 @@ impl Encoder {
 }
 
 impl Text {
-    /// Whether the text is drawn over cell `x`, `y`, spaces included.
-    fn covers(&self, x: usize, y: usize) -> bool {
-        let (Some(dx), Some(dy)) = (x.checked_sub(self.column), y.checked_sub(self.row)) else {
-            return false;
-        };
-        self.alpha > 0.0 && self.lines.get(dy).is_some_and(|line| dx < line.len())
-    }
-
     /// Draws the text over `cells`, the cells of `frame`.
     fn draw(&self, cells: &mut [Cell], frame: &Frame) {
         if self.alpha <= 0.0 {
@@ -249,15 +310,18 @@ fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 }
 
 impl Pen {
-    /// Writes one cell at the cursor. A cell of one color goes out as a space, which needs
-    /// only its background color.
-    fn put(&mut self, out: &mut Vec<u8>, cell: Cell, columns: usize) {
-        if cell.glyph == fit::UPPER_HALF && cell.fg == cell.bg {
-            self.set_colors(out, None, Some(cell.bg));
-            out.push(b' ');
-        } else {
+    /// Writes `cell`, the first of those `due`, at the cursor, and gives it the glyph and the
+    /// colors that went out.
+    fn put(&mut self, out: &mut Vec<u8>, cell: &mut Cell, due: &[Due], columns: usize) {
+        cell.bg = reach(self.bg, cell.bg, due.iter().map(|d| d.bg));
+        if due[0].fg.is_some() {
+            cell.fg = reach(self.fg, cell.fg, due.iter().filter_map(|d| d.fg));
             self.set_colors(out, Some(cell.fg), Some(cell.bg));
             out.extend_from_slice(cell.glyph.encode_utf8(&mut [0; 4]).as_bytes());
+        } else {
+            (cell.glyph, cell.fg) = (' ', cell.bg);
+            self.set_colors(out, None, Some(cell.bg));
+            out.push(b' ');
         }
         self.cursor = match self.cursor {
             Some((x, y)) if x + 1 < columns => Some((x + 1, y)),
@@ -310,6 +374,22 @@ impl Pen {
         }
         self.cursor = Some((x, y));
     }
+}
+
+/// The color to send for `color`, where `shades` are those that can stand in for it and for
+/// the same part of each cell after it. The color on the `pen` stays if it is one of them.
+/// A new one is the nearest to `color` that lasts for the most cells.
+fn reach(pen: Option<Rgb>, color: Rgb, mut shades: impl Iterator<Item = Shades>) -> Rgb {
+    let Some(mut all) = shades.next() else {
+        return color;
+    };
+    if let Some(pen) = pen.filter(|&pen| all.nearest(pen) == pen) {
+        return pen;
+    }
+    while let Some(both) = shades.next().and_then(|next| all.and(next)) {
+        all = both;
+    }
+    all.nearest(color)
 }
 
 /// One cursor movement: nothing, a carriage return, or `ESC [ n cmd`.
@@ -406,6 +486,8 @@ fn digits(n: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fire::Fire;
+    use crate::params::Params;
     use crate::term::fit::tests::split_of;
 
     /// A terminal that understands exactly the sequences a correct encoder may send. It
@@ -647,30 +729,34 @@ mod tests {
         error(glyphs, pixels, split, [fg, bg])
     }
 
-    /// The most a channel of a part may show off the mean of its pixels, in sRGB code
-    /// values: the rounding of the mean and the step the eye cannot tell.
-    const VISIBLE: f64 = 1.5;
+    /// The most each channel of a part may show off `mean`, the mean of its pixels, in sRGB
+    /// code values: the rounding of the mean, and the steps its brightness allows.
+    fn allowed(mean: [f64; 3]) -> [f64; 3] {
+        match mean.iter().all(|&c| c < 63.5) {
+            true => [1.5; 3],
+            false => [2.5, 2.5, 4.5],
+        }
+    }
 
-    /// Checks that cell `x`, `y` shows `frame` as well as two colors can: each part of
-    /// the cell in the mean of the pixels it covers, and with a split no worse than the
-    /// half block's, within the step the eye cannot tell in each channel of each pixel.
+    /// Checks that cell `x`, `y` shows `frame` as well as two colors can: each part of a
+    /// split of its pixels in the mean of them, within the steps allowed, and
+    /// the split no worse than the half block's, within a step in each channel of each
+    /// pixel. In a cell of one color any split will do.
     fn assert_cell(frame: &Frame, x: usize, y: usize, (split, fg, bg): (Split, Rgb, Rgb)) {
         let glyphs = frame.glyphs();
         let pixels = pixels(frame, x, y);
-        for (shown, want) in [fg, bg].into_iter().zip(parts(glyphs, &pixels, split)) {
-            let Some(want) = want else { continue };
-            let near = (0..3).all(|c| (f64::from(shown[c]) - want[c]).abs() <= VISIBLE);
-            assert!(
-                near,
-                "cell {x},{y} shows {shown:?} for {want:?} in {glyphs:?}"
-            );
-        }
-        let err = best_error(glyphs, &pixels, split);
-        let half = best_error(glyphs, &pixels, Split::Half);
-        let slack = 3.0 * pixels.len() as f64;
+        let near = |shown: Rgb, mean: Option<[f64; 3]>| {
+            mean.is_none_or(|m| (0..3).all(|c| (f64::from(shown[c]) - m[c]).abs() <= allowed(m)[c]))
+        };
+        let most = best_error(glyphs, &pixels, Split::Half) + 3.0 * pixels.len() as f64;
+        let does = |by: Split| {
+            let [top, bottom] = parts(glyphs, &pixels, by);
+            near(fg, top) && near(bg, bottom) && best_error(glyphs, &pixels, by) <= most
+        };
+        let mut masks = (1..(1u16 << pixels.len()) - 1).map(|m| Split::Mask(m as u8));
         assert!(
-            err <= half + slack,
-            "cell {x},{y}: {err} against the half block's {half} in {glyphs:?}"
+            does(split) || fg == bg && masks.any(does),
+            "cell {x},{y} shows {fg:?} and {bg:?} as {split:?} for {pixels:?} in {glyphs:?}"
         );
     }
 
@@ -807,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn a_change_too_small_to_see_is_not_sent() {
+    fn a_change_of_one_step_is_not_sent() {
         for glyphs in Glyphs::ALL {
             let frame = random_frame(&mut Lcg(9), 30, 10, glyphs);
             let mut encoder = Encoder::new();
@@ -818,24 +904,100 @@ mod tests {
         }
     }
 
+    /// A color goes out again, exact, once it is further off than its brightness allows.
     #[test]
-    fn a_change_of_two_steps_sends_the_exact_color() {
+    fn a_change_past_the_steps_allowed_sends_the_exact_color() {
+        for (from, near, far) in [
+            ([12, 6, 2], [13, 7, 3], [12, 8, 2]),
+            ([50, 20, 8], [51, 21, 9], [50, 20, 10]),
+            ([100, 60, 20], [102, 62, 24], [100, 63, 20]),
+            ([240, 180, 90], [238, 178, 86], [240, 180, 95]),
+        ] {
+            for glyphs in Glyphs::ALL {
+                let (columns, rows) = (6, 3);
+                let mut frame = random_frame(&mut Lcg(14), columns, rows, glyphs);
+                paint(&mut frame, 2, 1, from);
+                let mut encoder = Encoder::new();
+                let mut screen = Screen::new(columns, rows);
+                screen.feed(&encode(&mut encoder, &frame));
+                paint(&mut frame, 2, 1, near);
+                assert!(encode(&mut encoder, &frame).is_empty(), "{near:?}");
+                paint(&mut frame, 2, 1, far);
+                screen.feed(&encode(&mut encoder, &frame));
+                assert_eq!(screen.cells_written, 1, "{far:?} in {glyphs:?}");
+                assert_eq!(screen.shows(2, 1, glyphs).2, far, "{glyphs:?}");
+            }
+        }
+    }
+
+    /// In bright light cells nearly alike share a color, and so do the two parts of one. In
+    /// the dark, where the dither matters, each keeps its own.
+    #[test]
+    fn bright_neighbors_share_colors_and_dark_ones_keep_their_own() {
+        let columns = 40;
+        for (light, shared) in [(200, true), (10, false)] {
+            // A step brighter every fourth column, and redder by a step below.
+            let color = |x: usize, y: usize| [light + (x / 4 + y) as u8, light / 2, light / 4];
+            let mut frame = Frame::new(0, 0);
+            frame.resize(columns, 1, Glyphs::Half);
+            for (i, pixel) in frame.pixels_mut().iter_mut().enumerate() {
+                *pixel = color(i % columns, i / columns);
+            }
+            let bytes = encode(&mut Encoder::new(), &frame);
+            let mut screen = Screen::new(columns, 1);
+            screen.feed(&bytes);
+            screen.assert_shows(&frame);
+            if shared {
+                let colors = bytes.windows(3).filter(|w| w == b"8;2").count();
+                assert!(colors <= 3, "{colors} colors for ten steps of light");
+            } else {
+                for x in 0..columns {
+                    let (_, top, bottom) = screen.shows(x, 0, Glyphs::Half);
+                    assert_eq!([top, bottom], [color(x, 0), color(x, 1)], "column {x}");
+                }
+            }
+        }
+    }
+
+    /// A real fire comes back cell by cell from its bytes, and the encoder knows what the
+    /// terminal shows: as the fire roars up and dies down, in windows of any shape, and
+    /// from one window to the next.
+    #[test]
+    fn the_fire_comes_back_from_its_bytes() {
         for glyphs in Glyphs::ALL {
-            let (columns, rows) = (6, 3);
-            let mut frame = random_frame(&mut Lcg(14), columns, rows, glyphs);
-            paint(&mut frame, 2, 1, [100, 100, 100]);
+            let mut fire = Fire::new(3);
             let mut encoder = Encoder::new();
-            let mut screen = Screen::new(columns, rows);
-            screen.feed(&encode(&mut encoder, &frame));
-            paint(&mut frame, 2, 1, [100, 102, 100]);
-            screen.feed(&encode(&mut encoder, &frame));
-            assert_eq!(screen.cells_written, 1, "{glyphs:?}");
-            assert_eq!(screen.shows(2, 1, glyphs).2, [100, 102, 100], "{glyphs:?}");
+            let mut frame = Frame::new(0, 0);
+            let mut screen = Screen::new(0, 0);
+            for (columns, rows) in [(100, 30), (7, 40), (180, 4), (1, 1), (60, 20)] {
+                frame.resize(columns, rows, glyphs);
+                fire.lay_out(&frame);
+                screen.resize(columns, rows);
+                for n in 0..60 {
+                    let intensity = if n < 30 { 1.0 } else { 0.1 };
+                    let params = Params {
+                        intensity,
+                        ..Params::default()
+                    };
+                    fire.steps(2, &params);
+                    fire.render(&mut frame);
+                    screen.feed(&encode(&mut encoder, &frame));
+                    screen.assert_shows(&frame);
+                    for (i, cell) in encoder.shown.iter().enumerate() {
+                        let known = Cell {
+                            split: None,
+                            ..*cell
+                        };
+                        let on_screen = screen.cell(i % columns, i / columns);
+                        assert_eq!(known, on_screen, "cell {i} at frame {n}");
+                    }
+                }
+            }
         }
     }
 
     /// Light that creeps a step per frame, or flickers by one, never leaves the screen
-    /// behind: a cell is sent once it would show two steps off.
+    /// behind: a cell is sent once its steps add up to more than is allowed.
     #[test]
     fn small_changes_add_up() {
         for glyphs in Glyphs::ALL {
@@ -1074,6 +1236,68 @@ mod tests {
             screen.assert_shows(&frame);
             assert!(encode(&mut encoder, &frame).is_empty(), "{glyphs:?}");
         }
+    }
+
+    /// Every character of a text is on the screen while the text is, also where its color is
+    /// the background's: at the end of a fade, or as ink on its own color. The block
+    /// elements that the picture uses are characters too, and spaces stay spaces.
+    #[test]
+    fn text_in_the_color_of_its_background_keeps_its_characters() {
+        const LINE: &str = "X ▀█▌ x";
+        for glyphs in Glyphs::ALL {
+            let mut frame = Frame::new(0, 0);
+            frame.resize(9, 1, glyphs);
+            let mut encoder = Encoder::new();
+            let mut screen = Screen::new(9, 1);
+            let on_screen =
+                |screen: &Screen| -> String { (0..9).map(|x| screen.cell(x, 0).glyph).collect() };
+            screen.feed(&encode(&mut encoder, &frame));
+            for ink in [[244, 123, 40], [0; 3]] {
+                for alpha in [0.001, 0.02, 0.5, 1.0, 0.5, 0.02, 0.001] {
+                    let line = LINE.chars().map(|c| (c, ink)).collect();
+                    let text = Text {
+                        column: 1,
+                        row: 0,
+                        lines: vec![line],
+                        shade: [0.5; 3],
+                        alpha,
+                    };
+                    screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
+                    let want = format!(" {LINE} ");
+                    assert_eq!(on_screen(&screen), want, "{ink:?} at {alpha} in {glyphs:?}");
+                    assert!(encode_with(&mut encoder, &frame, Some(&text)).is_empty());
+                }
+                // Gone, the text leaves none of its letters behind.
+                screen.feed(&encode(&mut encoder, &frame));
+                screen.assert_shows(&frame);
+                assert!(!on_screen(&screen).contains(['X', 'x', '█']), "{glyphs:?}");
+            }
+        }
+    }
+
+    /// A cell of the picture that went out as a space, though its split has a glyph, is a
+    /// space: a character that looks like that glyph still goes out over it.
+    #[test]
+    fn a_block_of_text_goes_out_over_a_cell_sent_as_a_space() {
+        let mut frame = Frame::new(0, 0);
+        frame.resize(1, 1, Glyphs::Sextant);
+        for (i, pixel) in frame.pixels_mut().iter_mut().enumerate() {
+            *pixel = [[100, 60, 20], [104, 64, 28]][i % 2];
+        }
+        let mut encoder = Encoder::new();
+        let mut screen = Screen::new(1, 1);
+        screen.feed(&encode(&mut encoder, &frame));
+        let space = screen.cell(0, 0);
+        assert_eq!((space.glyph, space.bg), (' ', [102, 62, 24]));
+        let text = Text {
+            column: 0,
+            row: 0,
+            lines: vec![vec![('▌', space.bg)]],
+            shade: [1.0; 3],
+            alpha: 1.0,
+        };
+        screen.feed(&encode_with(&mut encoder, &frame, Some(&text)));
+        assert_eq!(screen.cell(0, 0).glyph, '▌');
     }
 
     #[test]
