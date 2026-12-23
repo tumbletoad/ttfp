@@ -140,7 +140,7 @@ test('the heat scale follows the unit at the same pin and a fresh probe starts o
   } as unknown as HTMLElement;
   const probe = new Thermometer({} as GPUDevice, root, status as HTMLElement);
   probe.toggle();
-  probe.aim(0.35, 0.6);
+  probe.aim(-0.3, 0.6);
   probe.pin();
   probe.map();
   assert.ok(probe.mapped && !scale.hidden);
@@ -149,7 +149,7 @@ test('the heat scale follows the unit at the same pin and a fresh probe starts o
   assert.deepEqual(labels.map(l => l.textContent), ['80 °F', '1340 °F', '2600 °F']);
   probe.map();
   assert.ok(!probe.mapped && scale.hidden);
-  assert.deepEqual([probe.pinned, probe.u, probe.v], [true, 0.35, 0.6]);
+  assert.deepEqual([probe.pinned, probe.x, probe.v], [true, -0.3, 0.6]);
   probe.map();
   probe.toggle(false);
   probe.toggle();
@@ -198,7 +198,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   frame(0);
   assert.equal(requests, 0);
   thermometer.toggle();
-  thermometer.aim(47.5 / 1920, 0.4);
+  thermometer.aim((47.5 - 960) / 1200, 0.4);
   frame(100);
   assert.equal(column, 92, 'a pin on a gas cell edge reads the cell to the right, like the map');
   frame(400);
@@ -275,4 +275,34 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   frame(3290);
   assert.equal(requests, 12);
   assert.equal(destroyed, 1);
+});
+
+test('a pin stays on its log in a wider window, and in the picture of a narrower one', () => {
+  Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 } });
+  let now = 0, column = -1;
+  Object.defineProperty(performance, 'now', { value: () => now += 250, configurable: true });
+  const part = { addEventListener() {}, setAttribute() {} };
+  const root = {
+    querySelectorAll: () => Array.from({ length: 5 }, () => ({})), querySelector: () => part,
+    style: { setProperty() {} }, classList: { toggle() {} },
+  } as unknown as HTMLElement;
+  const picture = { width: 960, height: 600 };
+  const fire = { probe: () => ({ c: picture, spent: () => [], wood: ledger(), conditions: [], grid: { nx, ny, h: cell } }) } as unknown as Fire;
+  const encoder = {
+    copyTextureToBuffer({ texture, origin }: { texture: unknown; origin: number[] }) { if (texture === picture) column = origin[0]; },
+    copyBufferToBuffer() {},
+  } as unknown as GPUCommandEncoder;
+  const thermometer = new Thermometer({ createBuffer: () => ({ size: 512 }) } as unknown as GPUDevice, root, {} as HTMLElement);
+  const reads = (width: number): number => {
+    picture.width = width;
+    thermometer.encode(encoder, fire);
+    return column;
+  };
+  thermometer.toggle();
+  thermometer.aim(0.5, 0.4);
+  thermometer.pin();
+  assert.equal(reads(960), 780);
+  assert.equal(reads(1200), 900, 'as far from the middle as before');
+  assert.equal(reads(400), 399, 'the edge');
+  assert.equal(thermometer.x, 1 / 3, 'the crosshair stands at the edge as well');
 });

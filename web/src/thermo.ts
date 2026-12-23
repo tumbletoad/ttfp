@@ -85,8 +85,11 @@ export class Thermometer {
   mapped = false;
   pinned = false;
   unit: 'C' | 'F' = 'C';
-  u = 0.5;
+  /** Where it points: from the middle and from the top, in heights of the picture. A wider window leaves it on its log. */
+  x = 0;
   v = 0.65;
+  /** Half the picture's width, in the same heights. */
+  private side = Infinity;
   private split = 0.5;
   private aimed = 0;
   private gen = 0;
@@ -118,22 +121,22 @@ export class Thermometer {
     this.pin(false);
     this.say = undefined;
     this.reset();
-    if (on) this.aim(this.u, this.v, true);
+    if (on) this.aim(this.x, this.v, true);
     if (!on && !this.busy) this.buffer?.destroy();
     if (!on) this.buffer = undefined;
     this.tell(on ? 'Thermometer on.' : 'Thermometer off.');
   }
 
-  aim(u: number, v: number, force = false): void {
+  aim(x: number, v: number, force = false): void {
     if (this.pinned && !force) return;
-    u = Math.min(Math.max(u, 0), 1);
+    x = Math.min(Math.max(x, -this.side), this.side);
     v = Math.min(Math.max(v, 0), 1);
-    if (u !== this.u || v !== this.v) this.aimed++;
-    this.u = u;
+    if (x !== this.x || v !== this.v) this.aimed++;
+    this.x = x;
     this.v = v;
-    this.root.style.setProperty('--u', String(this.u));
+    this.root.style.setProperty('--x', String(this.x));
     this.root.style.setProperty('--v', String(this.v));
-    this.root.classList.toggle('left-half', u < 0.5);
+    this.root.classList.toggle('left-half', x < 0);
     this.root.classList.toggle('high-pin', v < this.split);
   }
 
@@ -164,8 +167,8 @@ export class Thermometer {
     }
   }
 
-  nudge(du: number, dv: number, repeat = false): void {
-    this.aim(this.u + du, this.v + dv, true);
+  nudge(dx: number, dv: number, repeat = false): void {
+    this.aim(this.x + dx, this.v + dv, true);
     if (repeat) this.say ??= '';
     else this.settle();
   }
@@ -201,7 +204,11 @@ export class Thermometer {
     if (now < this.due) return;
     this.due = now + 250;
     const p = fire.probe(), w = p.c.width, h = p.c.height, { nx, ny, h: cell } = p.grid;
-    const px = Math.min(Math.floor(this.u * w), w - 1), py = Math.min(Math.floor(this.v * h), h - 1);
+    if (this.side !== w / h / 2) {
+      this.side = w / h / 2;
+      this.aim(this.x, this.v, true);
+    }
+    const px = Math.min(Math.max(Math.floor(w / 2 + this.x * h), 0), w - 1), py = Math.min(Math.floor(this.v * h), h - 1);
     const pitch = VIEW_HEIGHT / h, y = (h - py - 0.5) * pitch;
     // Divide last, as in heat_map. A pixel center can be exactly on a gas cell edge.
     const gx = ((2 * px + 1 - w) * ny + nx * h) / (2 * h);

@@ -779,7 +779,7 @@ async function start(): Promise<void> {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
       if (pastTop && thermo.v === 0 && e.target === canvas) probeButtons.at(-1)!.focus();
-      else thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
+      else thermo.nudge(dx * step, dy * step, e.repeat);
       e.preventDefault();
       return;
     }
@@ -894,7 +894,7 @@ async function start(): Promise<void> {
   canvas.addEventListener('dblclick', () => { if (air && !thermo.on && view === window) openPanel(); });
   const aim = (e: PointerEvent, force: boolean): void => {
     if (force || !thermo.pinned) heldArrow = '';
-    thermo.aim(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, force);
+    thermo.aim((e.clientX - canvas.clientWidth / 2) / canvas.clientHeight, e.clientY / canvas.clientHeight, force);
   };
   canvas.addEventListener('pointerdown', e => {
     if (!thermo.on || e.button !== 0 || hands.busy) return;

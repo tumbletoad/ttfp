@@ -202,7 +202,7 @@ class Element extends EventTarget {
 function hearth(open = false) {
   const canvas = new Element(), add = new Element();
   const mark = { hidden: true, classList: new Classes(), style: { setProperty() {} } };
-  const cut = { hidden: true, style: {} };
+  const cut = { hidden: true, style: { setProperty() {} } };
   let under: Element | null = canvas;
   Object.assign(globalThis, {
     window: Object.assign(new EventTarget(), { setTimeout }),
