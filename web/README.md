@@ -64,7 +64,7 @@ Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or 
 
 Choose **Map** or press I with the thermometer on to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows wood and coals through the flames. Elsewhere it shows the hottest gas along the line of sight. The colors change immediately, so the gas can flicker faster than the number at the crosshair. Pieces that have burned out and are fading away leave the map right away.
 
-Pin a spot and switch between the fire and the map to compare them. On a remote, go to the top, press Up again, move left from × to **Map** and press OK. Press Down to aim again. Turning off the thermometer returns to the ordinary fire.
+Pin a spot and switch between the fire and the map to compare them. The readout moves to the other side of a pin, or above or below it in portrait. On a remote, go to the top, press Up again, move left from × to **Map** and press OK. Press Down to aim again. Turning off the thermometer returns to the ordinary fire.
 
 The coals cool where the fire dies back. With automatic feeding off, the edges go dark first. A small patch in the middle stays hot enough to start again. Move a fresh piece close to it or use **Add**.
 

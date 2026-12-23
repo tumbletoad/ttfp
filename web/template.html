@@ -280,9 +280,14 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
   padding: 8px 6px 4px 12px; border-radius: 5px; background: #0a0705eb; box-shadow: 0 0 0 1px #ffc38630; white-space: nowrap;
   transform: scale(var(--panel-scale, 1)); transform-origin: 0 100%;
 }
-@media (orientation: portrait) {
+/* Keep the reading away from the pin. While hovering, keep the buttons still. */
+@media (min-aspect-ratio: 1/1) {
+  #thermo.pinned { --panel-scale: var(--probe-scale); }
+  #thermo.pinned.left-half #thermo-read { left: auto; right: var(--right); transform-origin: 100% 100%; }
+}
+@media (aspect-ratio < 1/1) {
   #meter[hidden] ~ #thermo { --meter-bottom: 0px; }
-  #thermo-read {
+  #thermo:not(.pinned.high-pin) #thermo-read {
     top: calc(max(var(--meter-bottom), var(--top) + 44px * var(--button-scale)) + 8px);
     bottom: auto; transform-origin: 0 0;
   }

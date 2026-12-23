@@ -132,6 +132,9 @@ export class Thermometer {
     this.v = v;
     this.root.style.setProperty('--u', String(this.u));
     this.root.style.setProperty('--v', String(this.v));
+    this.root.classList.toggle('left-half', u < 0.5);
+    // On a phone the top of the fire also has to fit the toolbar.
+    this.root.classList.toggle('high-pin', v < 0.6);
   }
 
   // While sweeping, show each read as it arrives. Once aimed, reject anything older.

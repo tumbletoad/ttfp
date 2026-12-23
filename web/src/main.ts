@@ -450,10 +450,11 @@ async function start(): Promise<void> {
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   const sizeUi = () => {
     const inset = parseFloat(getComputedStyle(digits).left) + parseFloat(getComputedStyle(gear).right) - 12;
-    const { button, panel, tray: trayScale, across, compact, meter: scale, meterTop } = fit(innerWidth - inset, innerHeight, uiSize);
+    const { button, panel, probe, tray: trayScale, across, compact, meter: scale, meterTop } = fit(innerWidth - inset, innerHeight, uiSize);
     const style = document.documentElement.style;
     style.setProperty('--button-scale', String(button));
     style.setProperty('--panel-scale', String(panel));
+    style.setProperty('--probe-scale', String(probe));
     tray.style.setProperty('--tray-scale', String(trayScale));
     tray.classList.toggle('across', across);
     tray.classList.toggle('compact', compact);

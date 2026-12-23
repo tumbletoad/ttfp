@@ -5,7 +5,7 @@ import { UI_SIZES, fit } from '../src/size';
 // Windows in CSS pixels, from a narrow phone to a wide display, and laptops at 150% zoom.
 const WINDOWS = [
   [236, 220], [320, 480], [360, 640], [390, 844], [480, 320], [568, 320], [740, 360], [844, 390],
-  [768, 1024], [1024, 768], [911, 420], [911, 512], [1280, 600], [1366, 657], [1920, 969], [3200, 1333],
+  [768, 1024], [1024, 768], [800, 600], [911, 420], [911, 512], [1280, 600], [1366, 657], [1920, 969], [3200, 1333],
 ];
 
 test('every target stays at least 44 pixels and the controls stay inside the window', () => {
@@ -14,6 +14,9 @@ test('every target stays at least 44 pixels and the controls stay inside the win
       const f = fit(w, h, size);
       const at = `${w}x${h} at ${size}%`;
       assert.ok(f.button >= 1 && f.panel >= 1, at);
+      if (w >= h && w >= 480) {
+        assert.ok(f.probe >= 1 && 12 + 212 * f.probe + 12.5 < w / 2, at);
+      }
       assert.ok(208 * f.button + 24 <= w + 1e-9, at);
       assert.ok(340 * f.panel + 24 <= Math.max(w, 340 + 24) + 1e-9, at);
     }
