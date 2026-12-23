@@ -1,6 +1,7 @@
 import { BED_SURFACE, FLOOR, SLANT, VIEW_HEIGHT } from './camera';
 import type { Fire } from './fire';
 import { outline } from './segments';
+import { type Stand, step } from './size';
 
 const AMBIENT = 300;
 const COAL_SPREAD = 0.08;
@@ -108,6 +109,10 @@ export class Thermometer {
   on = false;
   /** Only the readings, without the instrument around them. */
   compact = false;
+  /** The window has no room for the instrument, whatever was chosen. */
+  private bare = false;
+  private stands?: { instrument: Stand; readings: Stand };
+  private at = { x: 0, up: 0 };
   mapped = false;
   pinned = false;
   unit: 'C' | 'F' = 'C';
@@ -141,9 +146,56 @@ export class Thermometer {
     root.querySelector('[data-close]')!.addEventListener('click', () => this.shrink());
   }
 
+  /** Whether only the readings show, by choice or for want of room. */
+  get slim(): boolean {
+    return this.compact || this.bare;
+  }
+
+  /** The room in the window. */
+  layout(bare: boolean, instrument: Stand, readings: Stand): void {
+    this.bare = bare;
+    this.stands = { instrument, readings };
+    this.dress();
+  }
+
+  private dress(): void {
+    this.root.classList.toggle('compact', this.slim);
+    this.place();
+  }
+
+  /** Keep the figures off the spot. Only arithmetic, as this runs on every move. */
+  private place(): void {
+    if (!this.on || !this.stands) return;
+    const s = this.slim ? this.stands.readings : this.stands.instrument;
+    const { x, up } = step(s, s.w / 2 + this.seen * s.h, this.v * s.h, this.at);
+    if (x !== this.at.x || up !== this.at.up) {
+      this.root.style.setProperty('--shift', x + 'px');
+      this.root.style.setProperty('--lift', up + 'px');
+    }
+    this.at = { x, up };
+    this.root.classList.toggle('lifted', up > 0);
+    // What reaches the tiles waits until they are gone, and what reaches the scale takes its place.
+    this.root.classList.toggle('tucked', s.h - up - s.high < s.tiles + 8);
+    this.root.classList.toggle('tight', up > 0 && (s.w - s.across) / 2 + x < 70);
+  }
+
+  /** Whether the instrument stands in front of this spot. */
+  private behind(x: number, v: number): boolean {
+    if (this.slim || !this.stands) return false;
+    const { h, across, high } = this.stands.instrument, up = (1 - v) * h - this.at.up;
+    return up > 0 && up < high && Math.abs(x * h - this.at.x) < across / 2;
+  }
+
+  /** Aim by a mouse on the move. The instrument stays where it is, so its keys hold still for the pointer. */
+  follow(x: number, v: number): void {
+    if (this.pinned || this.behind(x, v)) return;
+    this.point(x, v);
+    if (this.slim) this.place();
+  }
+
   /** The tile and its key: digits, heat map, off. From the bare readings the instrument comes back as it was. */
   cycle(): void {
-    if (this.on && this.compact) this.shrink(false);
+    if (this.on && this.compact && !this.bare) this.shrink(false);
     else if (!this.on) this.toggle(true);
     else if (!this.mapped) this.map();
     else this.toggle(false);
@@ -151,7 +203,7 @@ export class Thermometer {
 
   /** The same round without the instrument. */
   glance(): void {
-    if (this.on && !this.compact) this.shrink();
+    if (this.on && !this.slim) this.shrink();
     else if (!this.on) {
       this.shrink();
       this.toggle(true);
@@ -161,7 +213,7 @@ export class Thermometer {
 
   shrink(compact = true): void {
     this.compact = compact;
-    this.root.classList.toggle('compact', compact);
+    this.dress();
     if (this.on) this.tell(compact ? 'Readings only.' : 'Thermometer back.');
   }
 
@@ -186,6 +238,11 @@ export class Thermometer {
 
   aim(x: number, v: number, force = false): void {
     if (this.pinned && !force) return;
+    this.point(x, v);
+    this.place();
+  }
+
+  private point(x: number, v: number): void {
     const seen = Math.min(Math.max(x, -this.side), this.side);
     v = Math.min(Math.max(v, 0), 1);
     if (seen !== this.seen || v !== this.v) this.aimed++;
@@ -219,6 +276,7 @@ export class Thermometer {
     if (pinned === this.pinned) return;
     this.pinned = pinned;
     this.root.classList.toggle('pinned', pinned);
+    if (pinned) this.place();
     if (pinned) this.say = 'Pinned. ';
     else {
       this.say = undefined;

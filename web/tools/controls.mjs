@@ -75,6 +75,7 @@ await withChrome({}, async (browser, origin) => {
   /** The meter draws its figures in the first 300 of its 380 pixels. Every visible control lies in the window, is 44 px or more and covers no other. */
   const clear = async ({ page }, what) => {
     await settle(page);
+    await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))));
     const boxes = await page.evaluate(() => [...document.querySelectorAll('.tile, #meter:not([hidden]), #held:not([hidden]), #thermo:not([hidden]) #thermo-read, [data-scale]:not([hidden])')]
       .filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
       .map(e => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { id: e.dataset.tool ?? e.dataset.piece ?? (e.id || 'scale'), tile: e.matches('.tile'), left, top, right: e.id === 'meter' ? left + (right - left) * 300 / 380 : e.id || e.matches('.tile') ? right : right + 42, bottom }; }));
@@ -578,6 +579,14 @@ await withChrome({}, async (browser, origin) => {
           document.querySelector('[data-scale]').hidden ? 'fire' : 'map', ...(t.classList.contains('pinned') ? ['pinned'] : [])].join(' ');
       });
       const aimed = page => page.evaluate(() => ['--x', '--v'].map(n => Number(document.querySelector('#thermo').style.getPropertyValue(n)).toFixed(3)).join());
+      /** The figures and the reticle side by side, once nothing moves. */
+      const apart = async (f, what) => {
+        const tiles = await clear(f, what);
+        const [spot, face] = await f.page.evaluate(() => ['#reticle', '#thermo.compact #lcd, #thermo:not(.compact) #thermo-read'].map(s => { const { left, top, right, bottom } = document.querySelector(s).getBoundingClientRect(); return { left, top, right, bottom }; }));
+        const x = (spot.left + spot.right) / 2, y = (spot.top + spot.bottom) / 2;
+        assert.ok(tiles || x + 14 < face.left || x - 14 > face.right || y + 14 < face.top || y - 14 > face.bottom, `${what}: the figures cover the spot`);
+        return [x, y];
+      };
       const desk = async () => {
         const f = await open(1280, 800), { page } = f, { mouse, keyboard } = page;
         await f.embers();
@@ -692,6 +701,123 @@ await withChrome({}, async (browser, origin) => {
         assert.deepEqual(f.errors, []);
         await f.close();
       };
+      // A finger refines the spot it holds, and nothing but another touch of the fire moves it.
+      const drag = async () => {
+        const f = await open(390, 844, { touch: true }), { page } = f;
+        const is = async (what, want) => assert.equal(await state(page), want, what);
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, ...points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+        const slide = async (from, to) => {
+          await touch('touchStart', from);
+          for (let i = 1; i <= 8; i++) await touch('touchMove', from.map((v, k) => v + (to[k] - v) * i / 8));
+        };
+        const at = async (x, y) => assert.equal(await aimed(page), [(x - 195) / 844, y / 844].map(v => v.toFixed(3)).join());
+        await page.keyboard.press('0');
+        await page.touchscreen.tap(150, 480);
+        await is('a tap', 'instrument fire pinned');
+        await slide([150, 480], [230, 520]);
+        await is('a drag', 'instrument fire pinned');
+        await touch('touchEnd');
+        await is('a drag that ended', 'instrument fire pinned');
+        await at(230, 520);
+        await page.keyboard.press('7');
+        await slide([90, 400], [110, 440]);
+        await touch('touchEnd');
+        await is('water elsewhere', 'instrument fire pinned');
+        await at(230, 520);
+        await page.keyboard.press('Escape');
+        // A gesture that the system takes over never happened, and a second finger aims at nothing.
+        await slide([230, 520], [300, 420]);
+        await touch('touchCancel');
+        await is('a cancelled drag', 'instrument fire pinned');
+        await at(230, 520);
+        await touch('touchStart', [230, 520]);
+        await touch('touchStart', [230, 520], [60, 300]);
+        await touch('touchMove', [230, 520], [90, 380]);
+        await touch('touchEnd', [230, 520]);
+        await touch('touchCancel');
+        await at(230, 520);
+        await is('a second finger', 'instrument fire pinned');
+        // A trembling tap is a tap. A drag in the strip that calls the tiles is not for the thermometer.
+        await slide([195, 60], [230, 90]);
+        await touch('touchEnd');
+        await at(230, 520);
+        await touch('touchStart', [230, 520]);
+        await touch('touchMove', [234, 523]);
+        await touch('touchEnd');
+        await is('a trembling tap', 'instrument fire');
+        await slide([120, 420], [150, 500]);
+        await touch('touchEnd');
+        await is('a drag from nothing held', 'instrument fire pinned');
+        await at(150, 500);
+        await page.touchscreen.tap(150, 500);
+        await is('a tap that releases', 'instrument fire');
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
+      // A spot near the lower edge stays in sight, whatever shows the figures and however the window changes.
+      const sight = async () => {
+        const f = await open(390, 844, { touch: true, store: { meter: true } }), { page } = f, { keyboard } = page;
+        const is = async (what, want) => assert.equal(await state(page), want, what);
+        await keyboard.press('t');
+        await page.touchscreen.tap(195, 680);
+        await is('a tap low on the bare readings', 'readings fire pinned');
+        const spot = await aimed(page);
+        await apart(f, 'low with the readings');
+        await keyboard.press('0');
+        await is('0', 'instrument fire pinned');
+        assert.equal(await aimed(page), spot);
+        const at = await apart(f, 'low with the instrument');
+        await f.shot('sight-phone');
+        await page.touchscreen.tap(...at);
+        await is('a tap on the spot', 'instrument fire');
+        await page.touchscreen.tap(...at);
+        await is('and again', 'instrument fire pinned');
+        await page.tap('#thermo [data-map]');
+        await is('its key', 'instrument map pinned');
+        await apart(f, 'low with the map');
+        await f.shot('sight-phone-map');
+        for (const [w, h, look] of [[320, 480, 'readings'], [320, 320, 'readings'], [236, 220, 'readings'], [480, 320, 'readings'], [844, 390, 'instrument'], [1280, 800, 'instrument'], [390, 844, 'instrument']]) {
+          await page.setViewportSize({ width: w, height: h });
+          await apart(f, `held in ${w}x${h}`);
+          await is(`${w}x${h}`, `${look} map pinned`);
+          assert.equal(await aimed(page), spot, `${w}x${h} moves the pin`);
+          await f.shot(`sight-${w}x${h}`);
+        }
+        for (const [w, h] of [[390, 844], [320, 480], [1280, 800]]) {
+          await page.setViewportSize({ width: w, height: h });
+          for (const look of w > 320 ? ['0', 't'] : ['0']) {
+            await keyboard.press('Escape');
+            await keyboard.press(look);
+            for (let i = 0; i < 10; i++) {
+              await keyboard.press('Shift+ArrowDown');
+              if (i % 3 === 0) await apart(f, `arrows in ${w}x${h} with ${look}`);
+            }
+          }
+        }
+        // The smallest windows keep the whole round in reach of a finger.
+        await keyboard.press('Escape');
+        for (const [w, h] of [[320, 480], [320, 320], [236, 220]]) {
+          await page.setViewportSize({ width: w, height: h });
+          await settle(page);
+          for (const want of ['readings fire', 'readings map', 'off']) {
+            await page.touchscreen.tap(w / 2, 20);
+            await f.shown(`${w}x${h}, ${want}`);
+            await clear(f, `${w}x${h}, ${want} with the tiles`);
+            await page.tap('#probe');
+            await is(`${w}x${h}`, want);
+            await f.hidden('a choice');
+            if (want === 'off') continue;
+            await page.touchscreen.tap(w / 2, h * .6);
+            await is('a tap on the fire', `${want} pinned`);
+            await apart(f, `${w}x${h}, ${want}`);
+            await f.shot(`small-${w}x${h}-${want.replace(' ', '-')}`);
+            await page.touchscreen.tap(w / 2, h * .6);
+          }
+        }
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
       const remote = async () => {
         const f = await open(1280, 720), { page } = f, { keyboard } = page;
         await keyboard.press('ArrowLeft');
@@ -707,8 +833,24 @@ await withChrome({}, async (browser, origin) => {
         await keyboard.press('ArrowLeft');
         await keyboard.press('Enter');
         assert.equal(await state(page), 'instrument map');
+        // Put aside with its own key, it says where Up leads now.
+        const hint = (sel) => page.evaluate(s => getComputedStyle(document.querySelector(s), '::before').content, sel);
+        await keyboard.press('ArrowRight');
+        await keyboard.press('ArrowDown');
+        assert.match(await hint('#triggers'), /for buttons/);
+        await keyboard.press('ArrowUp');
+        await keyboard.press('Enter');
+        assert.equal(await state(page), 'readings map');
+        assert.match(await hint('#lcd'), /for tools/);
+        await f.shot('remote-readings');
         await keyboard.press('ArrowUp');
         assert.equal(await on(), 'probe');
+        await keyboard.press('Enter');
+        assert.equal(await state(page), 'instrument map');
+        for (const want of ['data-close', 'probe']) {
+          await keyboard.press('ArrowUp');
+          assert.equal(await on(), want);
+        }
         await keyboard.press('Enter');
         assert.equal(await state(page), 'off');
         assert.deepEqual(f.errors, []);
@@ -718,9 +860,10 @@ await withChrome({}, async (browser, origin) => {
         const f = await open(1920, 969, { store: { meter: true } }), { page } = f;
         await page.keyboard.press('0');
         await page.keyboard.press('i');
-        for (const [w, h] of [[1920, 969], [1024, 768], [844, 390], [600, 800], [480, 320], [390, 844], [320, 480]]) {
+        for (const [w, h] of [[1920, 969], [1024, 768], [844, 390], [600, 800], [480, 320], [390, 844], [320, 480], [320, 320], [236, 220]]) {
           await page.setViewportSize({ width: w, height: h });
-          for (const look of ['instrument', 'readings']) for (const [x, y] of [[w - 4, h * .7], [4, 4]]) {
+          const bare = w < 350 || h < 360;
+          for (const look of bare ? ['readings'] : ['instrument', 'readings']) for (const [x, y] of [[w - 4, h * .7], [4, 4]]) {
             const what = `${w}x${h} ${look}`;
             await page.mouse.move(x, h - 5);
             await page.mouse.move(x, y);
@@ -729,14 +872,16 @@ await withChrome({}, async (browser, origin) => {
               const box = document.querySelector('#lcd').getBoundingClientRect();
               return [...document.querySelectorAll('#lcd > :not(.said, b)')].filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom); }).length;
             }), 0, `${what}: a reading leaves the display`);
+            const keys = await page.evaluate(() => [...document.querySelectorAll('#triggers button')].filter(b => b.checkVisibility()).map(b => { const r = b.getBoundingClientRect(); return Math.min(r.width, r.height); }));
+            assert.ok(keys.length === (look === 'readings' ? 0 : 3) && keys.every(k => k >= 44), `${what}: keys of ${keys.map(k => k.toFixed(1))}`);
             if (y > 4) await f.shot(`thermo-${w}x${h}-${look}`);
             else if (look === 'instrument') await page.keyboard.press('t');
           }
-          await page.keyboard.press('0');
+          if (!bare) await page.keyboard.press('0');
         }
         return f;
       };
-      const [f, g] = await Promise.all([desk(), sizes(), finger().then(remote)]);
+      const [f, g] = await Promise.all([desk().then(async f => (await drag(), f)), sizes(), finger().then(remote), sight()]);
       assert.deepEqual(g.errors, []);
       await g.close();
       return f;

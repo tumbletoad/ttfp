@@ -90,11 +90,13 @@ On a remote, press an arrow or OK to focus the last tile you used, **Log** at fi
 
 ### Thermometer
 
-Choose the **Thermometer** tile or press 0. Again shows the heat map, and once more puts it away. Aim with the mouse, a finger or the arrows. Click or tap the fire, or press Enter, to hold the spot. Do it again to release it. While you aim, you do not move wood or stir the air.
+Choose the **Thermometer** tile or press 0. Again shows the heat map, and once more puts it away. Aim with the mouse, a finger or the arrows. Click or tap the fire, or press Enter, to hold the spot. Do it again to release it. A finger can also drag the spot along, and it holds where you lift. While you aim, you do not move wood or stir the air.
 
 Hold a spot and you can use the other tools as always. The thermometer keeps measuring there. On your way to a button, the aim goes back to where the mouse last held still.
 
 The keys on the instrument switch °C and °F, toggle the heat map, and put the instrument aside with ×. The readings then stay at the bottom of the window. T goes straight to them, and 0 brings the instrument back with the same view and spot.
+
+Where the spot would lie behind them, the instrument or the readings move aside or up. The spot stays where it is. A window without room for the instrument, such as 320 by 480, shows only the readings. The tile still goes round digits, heat map and off.
 
 - **Log** shows the wood's temperature at that spot, blended along the grain between three sections. The fuel left and the condition describe the section under the dot. Fresh wood is moist until it dries, and spraying water makes the surface wet.
 - **Spent log** shows the last temperature of a burned-out piece where it still stands. Where a block has dropped, the probe reads what lies behind it.
