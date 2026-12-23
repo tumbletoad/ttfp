@@ -62,6 +62,10 @@ An end can swing out of view while you turn a log in place. You can turn it back
 
 Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or the arrow keys. Click to pin or release the crosshair. On a touch screen, tap or drag to set its position. You can also use **Pin**, switch °C and °F with U, and close with Escape. While you aim you can inspect a log without moving it or stirring the air.
 
+Choose **Map** or press I with the thermometer on to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows wood and coals through the flames. Elsewhere it shows the hottest gas along the line of sight. The colors change immediately, so the gas can flicker faster than the number at the crosshair. Pieces that have burned out and are fading away leave the map right away.
+
+Pin a spot and switch between the fire and the map to compare them. The readout moves to the other side of a pin, or above or below it in portrait. On a remote, go to the top, press Up again, move left from × to **Map** and press OK. Press Down to aim again. Turning off the thermometer returns to the ordinary fire.
+
 The coals cool where the fire dies back. With automatic feeding off, the edges go dark first. A small patch in the middle stays hot enough to start again. Move a fresh piece close to it or use **Add**.
 
 The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Fuel left** and the wood's condition describe the third under the tip. Compare both ends before turning a log. Fresh wood is moist until it heats up and dries. Spraying water makes the surface wet.

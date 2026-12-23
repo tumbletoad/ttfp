@@ -129,6 +129,32 @@ test('stone has no reading, cooled coals and gas reach room temperature', () => 
   assert.equal(format(gas(1390), 'F'), '≈ 2580 °F');
 });
 
+test('the heat scale follows the unit at the same pin and a fresh probe starts on the ordinary fire', () => {
+  const scale = { hidden: true }, labels = Array.from({ length: 3 }, () => ({ textContent: '' }));
+  const status = { textContent: '' };
+  const root = {
+    querySelectorAll: (s: string) => s.startsWith('[data-scale]') ? labels : Array.from({ length: 5 }, () => ({})),
+    querySelector: (s: string) => s === '[data-scale]' ? scale : { addEventListener() {}, setAttribute() {} },
+    style: { setProperty() {} }, classList: { toggle() {} },
+  } as unknown as HTMLElement;
+  const probe = new Thermometer({} as GPUDevice, root, status as HTMLElement);
+  probe.toggle();
+  probe.aim(0.35, 0.6);
+  probe.pin();
+  probe.map();
+  assert.ok(probe.mapped && !scale.hidden);
+  assert.deepEqual(labels.map(l => l.textContent), ['30 °C', '730 °C', '1430 °C']);
+  probe.switchUnit();
+  assert.deepEqual(labels.map(l => l.textContent), ['80 °F', '1340 °F', '2600 °F']);
+  probe.map();
+  assert.ok(!probe.mapped && scale.hidden);
+  assert.deepEqual([probe.pinned, probe.u, probe.v], [true, 0.35, 0.6]);
+  probe.map();
+  probe.toggle(false);
+  probe.toggle();
+  assert.ok(!probe.mapped && !probe.pinned && scale.hidden);
+});
+
 test('the probe never waits for a read, moves without announcing stale heat and releases its buffer', async () => {
   Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 }, GPUMapMode: { READ: 1 } });
   let now = 0, requests = 0, destroyed = 0, finish!: () => void;
@@ -145,7 +171,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   } as unknown as GPUDevice;
   const cells = Array.from({ length: 5 }, () => ({ textContent: '' }));
   const root = {
-    querySelectorAll: () => cells,
+    querySelectorAll: (s: string) => s === '[data-cell]' ? cells : [],
     querySelector: () => ({ addEventListener() {}, setAttribute() {} }),
     classList: { add() {}, toggle() {} },
     style: { setProperty() {} },
@@ -155,7 +181,13 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   const fire = {
     probe: () => ({ c: { width: 1920, height: 1200 }, spent: () => [], wood: ledger(), conditions: taken().conditions, grid: { nx, ny, h: cell, at: { heat: 0 } } }),
   } as unknown as Fire;
-  const encoder = { copyTextureToBuffer() {}, copyBufferToBuffer() {} } as unknown as GPUCommandEncoder;
+  let column = -1;
+  const encoder = {
+    copyTextureToBuffer() {},
+    copyBufferToBuffer(_src: unknown, from: number, _dst: unknown, to: number) {
+      if (to === 12) column = from / 4 % nx;
+    },
+  } as unknown as GPUCommandEncoder;
   const frame = (ms: number) => {
     now = ms;
     thermometer.encode(encoder, fire);
@@ -165,7 +197,9 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   frame(0);
   assert.equal(requests, 0);
   thermometer.toggle();
+  thermometer.aim(47.5 / 1920, 0.4);
   frame(100);
+  assert.equal(column, 92, 'a pin on a gas cell edge reads the cell to the right, like the map');
   frame(400);
   assert.equal(requests, 1, 'one outstanding read');
   thermometer.nudge(0.01, 0);
@@ -225,14 +259,19 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   await complete();
   assert.match(live.textContent!, /Surface no temperature here, Peak gas ≈ 270 °C/);
   assert.equal(cells[4].textContent, '', 'the fuel line stays clear in open air');
+  rise = 900;
   frame(2510);
+  thermometer.map();
+  await complete();
+  assert.equal(cells[3].textContent, format(gas(240), 'C'), 'switching views skips the pending sample without blanking the pin');
+  frame(2770);
   thermometer.reset();
   await complete();
   assert.equal(cells[3].textContent, '—');
-  frame(2770);
+  frame(3030);
   thermometer.toggle(false);
   await complete();
-  frame(3030);
-  assert.equal(requests, 11);
+  frame(3290);
+  assert.equal(requests, 12);
   assert.equal(destroyed, 1);
 });

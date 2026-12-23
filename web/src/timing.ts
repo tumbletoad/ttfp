@@ -5,7 +5,7 @@
 // each pass: by timestamps written between them where the browser allows it, else by
 // giving each stage a pass of its own.
 
-export const LABELS = ['sources', 'front', 'sparks', 'light', 'frame', 'composite', 'bloom', 'tone'] as const;
+export const LABELS = ['sources', 'front', 'sparks', 'light', 'frame', 'composite', 'bloom', 'tone', 'map'] as const;
 export type Label = (typeof LABELS)[number];
 
 /** How `profile` times the stages inside a pass: timestamps between them, or a pass each. */

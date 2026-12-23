@@ -5,7 +5,8 @@ import { UI_SIZES, fit } from '../src/size';
 // Windows in CSS pixels, from a narrow phone to a wide display, and laptops at 150% zoom.
 const WINDOWS = [
   [236, 220], [320, 480], [360, 640], [390, 844], [480, 320], [568, 320], [740, 360], [844, 390],
-  [768, 1024], [1024, 768], [911, 420], [911, 512], [1280, 600], [1366, 657], [1920, 969], [3200, 1333],
+  [440, 640], [476, 550], [540, 550], [540, 600], [768, 1024], [1024, 768], [800, 600],
+  [911, 420], [911, 512], [1280, 600], [1366, 657], [1920, 969], [3200, 1333],
 ];
 
 test('every target stays at least 44 pixels and the controls stay inside the window', () => {
@@ -14,6 +15,14 @@ test('every target stays at least 44 pixels and the controls stay inside the win
       const f = fit(w, h, size);
       const at = `${w}x${h} at ${size}%`;
       assert.ok(f.button >= 1 && f.panel >= 1, at);
+      assert.ok(f.probe >= 1 && f.probe <= f.panel, at);
+      if (w >= 476) {
+        assert.ok(12 + 212 * f.probe + 12.5 < w / 2, at);
+      } else if (h >= 480) {
+        const height = (h >= 560 ? 170 : 152) * f.probe;
+        assert.ok(f.meterTop + 50 * f.meter + 8 + height + 12.5 < h * f.split, at);
+        assert.ok(h * f.split + 12.5 < h - 10 - height, at);
+      }
       assert.ok(208 * f.button + 24 <= w + 1e-9, at);
       assert.ok(340 * f.panel + 24 <= Math.max(w, 340 + 24) + 1e-9, at);
     }

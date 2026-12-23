@@ -71,18 +71,23 @@ export function gas(rise: number, previous?: number): Reading {
   return { label: 'Peak gas', kelvin, note: 'along the view' };
 }
 
+function degrees(kelvin: number, unit: 'C' | 'F'): string {
+  const d = unit === 'C' ? kelvin - 273.15 : kelvin * 1.8 - 459.67;
+  return `${Math.round(d / 10) * 10} °${unit}`;
+}
+
 export function format(r: Reading, unit: 'C' | 'F'): string {
-  if (r.kelvin === undefined || !Number.isFinite(r.kelvin)) return '—';
-  const d = unit === 'C' ? r.kelvin - 273.15 : r.kelvin * 1.8 - 459.67;
-  return `≈ ${Math.round(d / 10) * 10} °${unit}`;
+  return r.kelvin === undefined || !Number.isFinite(r.kelvin) ? '—' : '≈ ' + degrees(r.kelvin, unit);
 }
 
 export class Thermometer {
   on = false;
+  mapped = false;
   pinned = false;
   unit: 'C' | 'F' = 'C';
   u = 0.5;
   v = 0.65;
+  private split = 0.5;
   private aimed = 0;
   private gen = 0;
   private due = 0;
@@ -98,6 +103,7 @@ export class Thermometer {
     this.cells = root.querySelectorAll('[data-cell]');
     root.querySelector('[data-pin]')!.addEventListener('click', () => this.pin());
     root.querySelector('[data-unit]')!.addEventListener('click', () => this.switchUnit());
+    root.querySelector('[data-map]')!.addEventListener('click', () => this.map());
     root.querySelector('[data-close]')!.addEventListener('click', () => this.toggle(false));
   }
 
@@ -105,6 +111,10 @@ export class Thermometer {
     if (on === this.on) return;
     this.on = on;
     this.root.hidden = !on;
+    if (!on && this.mapped) {
+      this.mapped = false;
+      this.scale();
+    }
     this.pin(false);
     this.say = undefined;
     this.reset();
@@ -123,6 +133,13 @@ export class Thermometer {
     this.v = v;
     this.root.style.setProperty('--u', String(this.u));
     this.root.style.setProperty('--v', String(this.v));
+    this.root.classList.toggle('left-half', u < 0.5);
+    this.root.classList.toggle('high-pin', v < this.split);
+  }
+
+  splitAt(split: number): void {
+    this.split = split;
+    this.root.classList.toggle('high-pin', this.v < split);
   }
 
   // While sweeping, show each read as it arrives. Once aimed, reject anything older.
@@ -155,9 +172,20 @@ export class Thermometer {
 
   switchUnit(): void {
     this.unit = this.unit === 'C' ? 'F' : 'C';
+    if (this.mapped) this.scale();
     this.paint();
     if (this.shown && this.sample === this.aimed) this.tell(this.words());
     else this.say ??= '';
+  }
+
+  map(): void {
+    if (!this.on) return;
+    this.mapped = !this.mapped;
+    this.scale();
+    // Keep the last reading, but discard a pending read from the other view.
+    // A fading log can cover the pin in the fire and leave it clear on the map.
+    this.gen++;
+    this.tell(this.mapped ? 'Heat map on. Wood and coals in front of peak gas.' : 'Heat map off.');
   }
 
   reset(): void {
@@ -175,8 +203,9 @@ export class Thermometer {
     const p = fire.probe(), w = p.c.width, h = p.c.height, { nx, ny, h: cell } = p.grid;
     const px = Math.min(Math.floor(this.u * w), w - 1), py = Math.min(Math.floor(this.v * h), h - 1);
     const pitch = VIEW_HEIGHT / h, y = (h - py - 0.5) * pitch;
-    const gx = (px + 0.5 - w / 2) * pitch / cell + nx / 2;
-    const i = Math.min(Math.max(Math.floor(gx), 0), nx - 1), j = Math.min(Math.floor(y / cell), ny - 1);
+    // Divide last, as in heat_map. A pixel center can be exactly on a gas cell edge.
+    const gx = ((2 * px + 1 - w) * ny + nx * h) / (2 * h);
+    const i = Math.min(Math.max(Math.floor(gx), 0), nx - 1), j = Math.floor((2 * (h - py) - 1) * ny / (2 * h));
     let rows: Taken['rows'];
     if (y <= BED_SEEN) {
       const x = (v: number) => Math.floor(Math.min(Math.max(v, 0), nx - 1.001));
@@ -184,7 +213,8 @@ export class Thermometer {
       const from = x(gx - 0.5 - COAL_SPREAD / 2 / cell);
       rows = { from, count: x(gx - 0.5 + COAL_SPREAD / 2 / cell) + 2 - from, j: Math.floor(a), fy: a - Math.floor(a) };
     }
-    const spent = p.spent(px, py), base = 16 + 8 * (rows?.count ?? 0);
+    // The map sees straight through the last image of a retired log.
+    const spent = this.mapped ? [] : p.spent(px, py), base = 16 + 8 * (rows?.count ?? 0);
     const size = base + (spent.length ? 16 * spent.length + 4 : 0);
     if (!this.buffer || this.buffer.size < size) {
       this.buffer?.destroy();
@@ -250,5 +280,15 @@ export class Thermometer {
     const other = this.unit === 'C' ? 'F' : 'C', unit = this.root.querySelector('[data-unit]')!;
     unit.textContent = `°${other}`;
     unit.setAttribute('aria-label', `Show in °${other}`);
+  }
+
+  private scale(): void {
+    this.root.querySelector('[data-map]')!.setAttribute('aria-pressed', String(this.mapped));
+    this.root.querySelector<HTMLElement>('[data-scale]')!.hidden = !this.mapped;
+    if (this.mapped) {
+      this.root.querySelectorAll('[data-scale] span').forEach((el, i) => {
+        el.textContent = degrees(300 + 700 * i, this.unit);
+      });
+    }
   }
 }

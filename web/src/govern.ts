@@ -87,9 +87,9 @@ export class Governor {
    * The level for the next window, from the window just closed at `level`: the GPU's
    * mean milliseconds per frame if timed, and the budget asked for, if any.
    * Pass the cap's period, or the measured one when matching the display.
-   * `resting` coals cost half as much as the fire a level has to carry, so their room proves nothing.
+   * Resting coals and the heat map both cost less than the fire a level has to carry.
    */
-  judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60, battery = false, resting = false): number {
+  judge(level: number, gpu: number | undefined, budget?: number, period = 1000 / 60, battery = false, reduced = false): number {
     this.sinceUp++;
     if (gpu === undefined || !Number.isFinite(gpu) || gpu <= 0) {
       this.windowsInBudget = 0;
@@ -132,7 +132,7 @@ export class Governor {
       return this.move(level + 1);
     }
     this.over = 0;
-    if (resting) {
+    if (reduced) {
       this.windowsInBudget = 0;
       this.room = 0;
       return level;

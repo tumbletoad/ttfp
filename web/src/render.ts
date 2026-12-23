@@ -12,6 +12,7 @@ import pyramidWgsl from './gpu/pyramid.wgsl';
 import frameWgsl from './gpu/frame.wgsl';
 import { SURFACE_TAU } from './material';
 import compositeWgsl from './gpu/composite.wgsl';
+import heatMapWgsl from './gpu/heat-map.wgsl';
 import material from './gpu/material.wgsl';
 import toneWgsl from './gpu/tone.wgsl';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP } from './grid';
@@ -95,14 +96,14 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const light = module(cameraWgsl + noiseWgsl + viewWgsl + lightWgsl + emitWgsl);
   const pyramid = module(pyramidWgsl);
   const frame = module(viewWgsl + frameWgsl);
-  const composite = module(cameraWgsl + viewWgsl + lightWgsl + material + compositeWgsl);
+  const composite = module(cameraWgsl + viewWgsl + lightWgsl + material + compositeWgsl + heatMapWgsl);
   const tone = module(toneWgsl);
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
   // Only ash, drops and vapour attenuate the light behind them.
   const streak: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
   const over: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' };
-  return compile(device, {
+  const pipes = await compile(device, {
     emit: compute(light, 'emit'),
     stops: compute(light, 'lay_stops'),
     reveal: compute(light, 'reveal'),
@@ -136,6 +137,12 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
       fragment: { module: tone, entryPoint: 'tone', targets: [{ format }] },
     },
   });
+  const heatMap = () => device.createRenderPipeline({
+    layout: 'auto',
+    vertex: { module: composite, entryPoint: 'full' },
+    fragment: { module: composite, entryPoint: 'heat_map', targets: [{ format }] },
+  });
+  return { ...pipes, heatMap };
 }
 
 export class Renderer {
@@ -147,6 +154,8 @@ export class Renderer {
   private readonly linear: GPUSampler;
   private timber!: Timber;
   private pipes!: Awaited<ReturnType<typeof renderPipelines>>;
+  private mapPipe?: GPURenderPipeline;
+  private mapGroup?: GPUBindGroup;
   // At the simulation's resolution.
   private grid!: Grid;
   private near: GPUTexture[] = [];
@@ -582,6 +591,7 @@ export class Renderer {
   }
 
   bindFrame(): void {
+    this.mapGroup = undefined;
     const d = this.device;
     const [a, b, c] = this.surfaces.map(t => t.createView());
     // Keep the direct cubic below three canvas pixels per doubled-grid texel.
@@ -835,8 +845,36 @@ export class Renderer {
   }
 
   /** One displayed frame into `target`. */
-  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes): void {
+  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes, mapped = false): void {
     const g = this.grid;
+    const now = this.ticks + this.alpha;
+    for (let i = this.fades.length - 1; i >= 0; i--) {
+      const f = this.fades[i];
+      if (now - f.start >= f.steps) {
+        this.drop(f);
+        this.fades.splice(i, 1);
+      }
+    }
+    if (mapped) {
+      // Draw straight to the display so bloom and exposure cannot change the scale.
+      this.mapPipe ??= this.pipes.heatMap();
+      this.mapGroup ??= this.device.createBindGroup({
+        layout: this.mapPipe.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: this.viewBuf } },
+          { binding: 2, resource: { buffer: this.therm } },
+          ...this.surfaces.map((t, i) => ({ binding: 9 + i, resource: t.createView() })),
+          { binding: 20, resource: { buffer: this.poses.wood } },
+          { binding: 23, resource: { buffer: g.buffer } },
+        ],
+      });
+      const map = passes.render(encoder, 'map', target, 'clear');
+      map.setPipeline(this.mapPipe);
+      map.setBindGroup(0, this.mapGroup);
+      map.draw(3);
+      map.end();
+      return;
+    }
     let pass = passes.compute(encoder, 'frame');
     pass.setPipeline(this.pipes.bedLight);
     pass.setBindGroup(0, this.bedGroup);
@@ -856,24 +894,16 @@ export class Renderer {
     rp.setBindGroup(0, this.compositeGroup);
     rp.draw(3);
     if (this.fades.length) {
-      const now = this.ticks + this.alpha;
       rp.setPipeline(this.pipes.remnant);
       rp.setBindGroup(0, this.remnantGroup);
-      let kept = 0;
       for (const f of this.fades) {
         const t = (now - f.start) / f.steps;
-        if (t >= 1) {
-          this.drop(f);
-          continue;
-        }
-        this.fades[kept++] = f;
         const o = 1 - smooth(t);
         rp.setBlendConstant([o, o, o, o]);
         rp.setScissorRect(...f.rect);
         rp.setBindGroup(1, f.group);
         rp.draw(3);
       }
-      this.fades.length = kept;
       rp.setScissorRect(0, 0, this.w, this.h);
     }
     rp = passes.stage(rp, 'composite/sparks');
