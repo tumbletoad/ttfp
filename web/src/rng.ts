@@ -83,20 +83,28 @@ export function fade(t: number): number {
   return t * t * t * (t * (t * 6 - 15) + 10);
 }
 
-// The weather and wood move through a cell over many steps. Only the weights
-// change within it. Keep a fixed number of cells, shared across fires.
-const cells = Array.from({ length: 256 }, () => ({
+// Within a cell only the weights change. Wood shares a fixed number of cells
+// across fires. Each weather octave follows one row, so keep its last cell
+// with its key. Otherwise moving wood can evict it on every step.
+const makeCell = () => ({
   x: NaN, y: NaN, lo: 0, hi: 0, a: 0, b: 0, c: 0, d: 0,
-}));
+});
+type Cell = ReturnType<typeof makeCell>;
+const cells = Array.from({ length: 128 }, makeCell);
+const weather = new WeakMap<Key, Cell[]>();
 
 /** Smooth value noise in [-1, 1] with features about one unit apart. */
 export function noise(key: Key, x: number, y: number): number {
+  return sample(key, x, y);
+}
+
+function sample(key: Key, x: number, y: number, line?: Cell): number {
   const fx = Math.floor(x);
   const fy = Math.floor(y);
   const sx = fade(x - fx);
   const sy = fade(y - fy);
   // Offset adjacent rows so neighbouring sections rarely compete for a slot.
-  const cell = cells[(key[0] + fx + 17 * fy) & (cells.length - 1)];
+  const cell = line ?? cells[(key[0] + fx + 29 * fy) & (cells.length - 1)];
   if (cell.x !== fx || cell.y !== fy || cell.lo !== key[0] || cell.hi !== key[1]) {
     cell.x = fx;
     cell.y = fy;
@@ -114,12 +122,17 @@ export function noise(key: Key, x: number, y: number): number {
 
 /** Octaves along one axis, each half the size and weight of the last. */
 export function fbm(key: Key, x: number, octaves: number): number {
+  let rows = weather.get(key);
+  if (!rows) {
+    rows = [];
+    weather.set(key, rows);
+  }
   let sum = 0;
   let weight = 1;
   let total = 0;
   let scale = 1;
   for (let o = 0; o < octaves; o++) {
-    sum += weight * noise(key, x * scale, o * 31.7);
+    sum += weight * sample(key, x * scale, o * 31.7, rows[o] ??= makeCell());
     total += weight * weight;
     weight *= 0.5;
     scale *= 2;
