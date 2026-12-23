@@ -38,6 +38,7 @@ test('switching tending changes the rate, leaving a small hot centre on a cleare
   const celsius = 300 + 930 * bank[200] - 273.15;
   assert.ok(celsius >= 300 && celsius <= 600);
   assert.ok(bank[240] < 0.01 && edge() < 0.01);
+  assert.ok(bank[0] < 0.01, 'the strip also cools beyond the bed');
   wood.autoFeed = true;
   wait(DT);
   assert.ok(edge() < 0.01);
