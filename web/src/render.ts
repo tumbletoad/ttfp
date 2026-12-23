@@ -761,7 +761,8 @@ export class Renderer {
     });
   }
 
-  project(encoder: GPUCommandEncoder, passes: Passes, reach: number, volume: Volume, heat: boolean): void {
+  /** The newest gas as light, and a step of the heat it leaves. Without new `air` only that heat moves on. */
+  project(encoder: GPUCommandEncoder, passes: Passes, reach: number, volume: Volume, heat: boolean, air = true): void {
     const g = this.grid;
     // The wood's heat follows the fire's reach step by step, also between frames.
     this.update(1, reach);
@@ -773,6 +774,17 @@ export class Renderer {
     if (this.moved && this.projections) this.saveStops(encoder);
     this.projections++;
     let pass = passes.compute(encoder, 'light');
+    const warm = (): void => {
+      pass = passes.stage(pass, 'light/thermal');
+      pass.setPipeline(this.pipes.thermal);
+      pass.setBindGroup(0, this.thermalGroup);
+      pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+    };
+    if (!air && !this.moved) {
+      warm();
+      pass.end();
+      return;
+    }
     pass = passes.stage(pass, 'light/emit');
     this.revealGroups[this.cur] ??= this.rays(volume, true);
     if (this.moved) {
@@ -786,10 +798,7 @@ export class Renderer {
     if (heat) {
       pass = passes.stage(pass, 'light/aux');
       pass = this.runPyramid(pass, this.auxGroups, this.auxLevels, [this.auxBlur]);
-      pass = passes.stage(pass, 'light/thermal');
-      pass.setPipeline(this.pipes.thermal);
-      pass.setBindGroup(0, this.thermalGroup);
-      pass.dispatchWorkgroups(Math.ceil(g.nx / 8), Math.ceil(g.ny / 8));
+      warm();
     }
     // The pyramid starts from the newest light.
     this.pyramidGroups[0] = this.pyramidFirst[this.cur];
