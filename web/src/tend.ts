@@ -315,6 +315,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     cut.style.height = `calc(12px + ${200 * (ra + u * (rb - ra)) / VIEW_HEIGHT}%)`;
   }
   function showAim(action = armed) {
+    // A hover queued before a key must not redirect the cut on the next tick.
+    if (!hand) latest = undefined;
     // At a corner a sloping piece can touch the picture at just one point.
     const inset = isPiece(action) || lifted ? AIM_STEP : 0;
     const half = fire().scene.halfWidth, side = Math.max(0, half - inset);
@@ -1142,7 +1144,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         // While the last notch settles, Enter belongs to the hearth, not Add.
         else if (hand.fromAdd && document.activeElement === add) canvas.focus();
       }
-    } else if (e.type === 'pointermove' && e.target === canvas && e.pointerType === 'mouse') latest = e;
+    } else if (e.type === 'pointermove' && e.pointerType === 'mouse') latest = e.target === canvas ? e : undefined;
   }
   window.addEventListener('pointermove', track);
   window.addEventListener('pointerup', track);

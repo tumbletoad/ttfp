@@ -244,6 +244,7 @@ function hearth(open = false) {
   let clock = 0;
   const send = (target: EventTarget, type: string, x: number, y: number, more: object, delay = 0) => {
     const e = Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, isPrimary: true, pointerType: 'mouse', ...at(x, y), ...more });
+    if (target === window && type === 'pointermove') Object.defineProperty(e, 'target', { value: under });
     clock += delay;
     Object.defineProperty(e, 'timeStamp', { value: clock });
     target.dispatchEvent(e);
@@ -303,6 +304,28 @@ test('a keyboard chop takes one blow and leaves the selected wood unchanged', ()
   assert.ok(!h.hands.armed && h.mark.hidden);
   h.hands.addWood();
   assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
+});
+
+test('a mouse move waiting for a tick cannot redirect a later keyboard chop', () => {
+  const cut = (when: 'sampled' | 'before K' | 'before arrow' | 'after arrow') => {
+    const h = hearth();
+    const hover = () => h.send(h.window, 'pointermove', 0.59, 0.27, { buttons: 0 });
+    if (when === 'sampled' || when === 'before K') hover();
+    if (when === 'sampled') h.hands.sample();
+    h.hands.select('chop', true);
+    if (when === 'before K') h.hands.sample();
+    if (when === 'before arrow') hover();
+    h.key('ArrowRight');
+    if (when === 'after arrow') hover();
+    h.hands.sample();
+    h.key('Enter');
+    const { log, u } = h.fire.chops[0];
+    return [log.grain, u];
+  };
+  const intended = cut('sampled');
+  assert.deepEqual(cut('before K'), intended);
+  assert.deepEqual(cut('before arrow'), intended);
+  assert.notDeepEqual(cut('after arrow'), intended);
 });
 
 test('a swipe stirs each stretch once, including a flick released between steps', () => {
