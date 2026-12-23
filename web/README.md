@@ -45,7 +45,7 @@ Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Sett
 | H, ? | Open Settings or the shortcuts |
 | S, O | Full screen or small window, where the browser offers them |
 | M | Toggle the meter |
-| P | Pause for a photo or resume |
+| P | Pause for a photo or resume. While paused, press **.** for the next frame |
 | Tab | Reach **Tend the fire**, **Add** and **Settings** |
 | Escape | Close a menu, cancel a placement or a drag, stop sweeping, put away a tool or the thermometer |
 
@@ -104,7 +104,7 @@ Open **Settings** with H, the sliders button or a double-click in open air. **Fi
 
 A choice that the browser does not offer is hidden.
 
-Press **P** or choose the pause button at the top of **Settings** to hold the fire still. **Save photo** downloads a PNG at the current drawing size without the controls. The fire and the timer for the wood pause together and the screen can sleep. Choose **Resume**, press P again or press Escape to continue.
+Press **P** or choose the pause button at the top of **Settings** to hold the fire still. **Next frame** or the period key advances the fire and its wood timer by 1/60 of a second. **Save photo** downloads the frame as a PNG at the current drawing size without the controls. While paused the screen can sleep. Choose **Resume**, press P again or press Escape to continue.
 
 ### Earlier piles and reloads
 
