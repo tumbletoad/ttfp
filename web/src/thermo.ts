@@ -104,7 +104,8 @@ export class Thermometer {
   private sample = -1;
   private readonly cells: NodeListOf<HTMLElement>;
 
-  constructor(private readonly device: GPUDevice, private readonly root: HTMLElement, private readonly live: HTMLElement) {
+  constructor(private readonly device: GPUDevice, private readonly root: HTMLElement, private readonly live: HTMLElement,
+    private readonly toggled: (on: boolean) => void) {
     this.cells = root.querySelectorAll('[data-cell]');
     root.querySelector('[data-pin]')!.addEventListener('click', () => this.pin());
     root.querySelector('[data-unit]')!.addEventListener('click', () => this.switchUnit());
@@ -116,6 +117,7 @@ export class Thermometer {
     if (on === this.on) return;
     this.on = on;
     this.root.hidden = !on;
+    this.toggled(on);
     if (!on && this.mapped) {
       this.mapped = false;
       this.scale();

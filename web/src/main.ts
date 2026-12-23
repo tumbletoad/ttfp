@@ -36,8 +36,9 @@ const LEVELS: { scale: number; rows: number }[] = [
 const STORE = 'ttfp-web';
 const KEPT = 'ttfp-web-fire';
 const PAGE_VERSION = document.documentElement.dataset.version!;
+/** How long the cue stays after the mouse moves, and the tiles after they were last used, ms. */
 const MOUSE_REST = 1200;
-const TAP_REST = 4000;
+const TOOLS_REST = 5000;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -320,7 +321,9 @@ async function start(): Promise<void> {
   };
 
   let lost = false;
-  const thermo = new Thermometer(device, document.querySelector('#thermo')!, document.querySelector('#thermo-said')!);
+  const probe = document.querySelector<HTMLButtonElement>('#probe')!;
+  const thermo = new Thermometer(device, document.querySelector('#thermo')!, document.querySelector('#thermo-said')!,
+    on => probe.setAttribute('aria-pressed', String(on)));
   device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
   device.lost.then((info) => {
     lost = true;
@@ -373,7 +376,6 @@ async function start(): Promise<void> {
   renderer.resize(w, h);
   thermo.resize(w, h);
   let fire!: Fire;
-  const add = document.querySelector<HTMLButtonElement>('#add')!;
   const choices = panel.querySelector('form')!.elements;
   const mode = choices.namedItem('feed') as RadioNodeList;
   const amount = choices.namedItem('load') as RadioNodeList;
@@ -387,7 +389,7 @@ async function start(): Promise<void> {
     if (typeof stored.tending.autoKind === 'string') stock.value = stored.tending.autoKind;
     clear.checked = stored.tending.clearSpent !== false;
   }
-  const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
+  const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent!.trim();
   const showRecipe = (): void => {
     const left = fire.supplyMinutes;
     const timer = left === Infinity ? '' : left ? `\n${left} min left` : '\nTimer ended';
@@ -395,18 +397,21 @@ async function start(): Promise<void> {
     if (recipe.textContent !== text) recipe.textContent = text;
   };
   const supply = (): Tending => {
-    tray.querySelector('small')!.textContent = option('feed');
     return { autoFeed: mode.value === 'auto', target: amount.value as Tending['target'],
       autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked, hours: Number(hours.value) };
   };
-  const tray = document.querySelector<HTMLElement>('#tray')!;
+  const bar = document.querySelector<HTMLElement>('#bar')!;
+  const held = document.querySelector<HTMLElement>('#held')!;
+  const lay = held.querySelector<HTMLButtonElement>('#lay')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
   const said = document.querySelector('#tend-said')!;
-  const pieces = tray.querySelectorAll<HTMLButtonElement>('[data-piece]');
-  const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
-  const toolKeys = new Map(Array.from(tools, b => [b.getAttribute('aria-keyshortcuts')!.toLowerCase(), b.dataset.tool as Action]));
+  const pieces = bar.querySelectorAll<HTMLButtonElement>('[data-piece]');
+  const tools = Array.from(bar.querySelectorAll<HTMLButtonElement>('[data-piece], [data-tool]'));
+  const actionOf = (tile: HTMLElement) => (tile.dataset.piece ?? tile.dataset.tool) as Action;
+  // Each tile lists its number and any letter.
+  const toolKeys = new Map(tools.flatMap(b => b.getAttribute('aria-keyshortcuts')!.toLowerCase().split(' ').map(key => [key, actionOf(b)] as const)));
   let notice = 0;
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
+  const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, pieces, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
     clearTimeout(notice);
     said.classList.toggle('said', !problem);
     if (problem) {
@@ -417,10 +422,9 @@ async function start(): Promise<void> {
       }, 2400);
       return;
     }
-    add.dataset.kind = kind;
-    pieces.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.piece === kind)));
-    panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
-    intent.hidden = !action;
+    for (const b of tools) b.setAttribute('aria-pressed', String(actionOf(b) === action));
+    held.hidden = !action;
+    lay.hidden = action !== kind;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Remove wood' :
       action === 'chop' ? 'Chop a log' : action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
@@ -439,7 +443,7 @@ async function start(): Promise<void> {
     if (typeof start !== 'string') hours.value = String(start.wood.lasts);
     fire.tending = supply();
     if (mode.value === 'manual' && !fire.scene.logs.length) {
-      // On bare coals a twig catches first. Choose it for Add without holding it.
+      // On bare coals a twig catches first. Have A add it, without holding one.
       hands.select('twig');
       hands.select();
     }
@@ -467,71 +471,103 @@ async function start(): Promise<void> {
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
-  const showThermo = panel.querySelector<HTMLInputElement>('[name=thermo]')!;
 
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
+  let roomy = false;
+  let zone = 0;
   const sizeUi = () => {
-    const inset = parseFloat(getComputedStyle(digits).left) + parseFloat(getComputedStyle(gear).right) - 12;
-    const { button, panel, probe, split, tray: trayScale, across, compact, meter: scale, meterTop } =
-      fit(innerWidth - inset, innerHeight, uiSize, meter.shown);
+    const safe = getComputedStyle(digits);
+    const { tile, gap, inset, rows, roomy: room, panel, probe, split, crowded, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
-    style.setProperty('--button-scale', String(button));
+    style.setProperty('--tile', tile + 'px');
+    style.setProperty('--gap', gap + 'px');
+    style.setProperty('--inset', inset + 'px');
+    style.setProperty('--rows', String(rows));
+    bar.classList.toggle('wrap', rows > 1);
+    bar.classList.toggle('narrow', rows > 2);
+    document.body.classList.toggle('roomy', roomy = room);
+    document.body.classList.toggle('crowded', crowded);
     style.setProperty('--panel-scale', String(panel));
     style.setProperty('--probe-scale', String(probe));
     thermo.splitAt(split);
-    tray.style.setProperty('--tray-scale', String(trayScale));
-    tray.classList.toggle('across', across);
-    tray.classList.toggle('compact', compact);
-    meter.place(scale, meterTop);
-    style.setProperty('--meter-bottom', `calc(${digits.style.top} + ${digits.style.height})`);
+    meter.place(scale);
+    style.setProperty('--meter-bottom', `calc(env(safe-area-inset-top) + ${digits.style.height})`);
+    // The tiles drop in over the top fifth, or a little past themselves in a short window.
+    zone = Math.max(innerHeight / 5, bar.offsetTop + bar.offsetHeight + 12);
   };
   sizeUi();
   window.addEventListener('resize', sizeUi);
 
+  const tiles = [...tools, probe, gear];
   let idleTimer = 0;
-  let restsAt = 0;
+  /** Whether the pointer or a tap called the tiles. Focus and open settings hold them too. */
+  let called = false;
+  const showTools = (): void => {
+    document.body.classList.toggle('tools', !paused.open && (panel.open ? roomy : called || tiles.some(t => t.matches(':focus-visible'))));
+  };
   const hideControls = (): void => {
     clearTimeout(idleTimer);
+    called = false;
     document.body.classList.remove('controls');
+    showTools();
   };
-  const wake = (ms: number): void => {
+  // A mouse calls the tiles by moving up, so its cue only tells. A finger or a remote needs one to press.
+  const useMouse = (on: boolean): void => { document.body.classList.toggle('mouse', on); };
+  useMouse(matchMedia('(hover: hover)').matches);
+  const touchOnly = matchMedia('(hover: none) and (pointer: coarse)');
+  let typed = false;
+  const showKeys = (): void => { document.body.classList.toggle('keyless', touchOnly.matches && !typed); };
+  showKeys();
+  touchOnly.addEventListener('change', showKeys);
+  const wake = (tools = false, rest = tools ? TOOLS_REST : MOUSE_REST): void => {
     if (panel.open || paused.open) return;
+    called = tools;
     document.body.classList.add('controls');
+    showTools();
     clearTimeout(idleTimer);
-    // Motion after a press must not cut its longer rest short.
-    restsAt = Math.max(restsAt, performance.now() + ms);
-    idleTimer = window.setTimeout(hideControls, restsAt - performance.now());
+    idleTimer = window.setTimeout(hideControls, rest);
   };
+  for (const event of ['focusin', 'focusout']) window.addEventListener(event, () => queueMicrotask(showTools));
+  // Tab stops at the tiles once. The arrows move between them from there.
+  bar.addEventListener('focusin', e => { for (const t of [...tools, probe]) t.tabIndex = t === e.target ? 0 : -1; });
+  for (const t of [...tools, probe]) t.tabIndex = t === pieces[0] ? 0 : -1;
   const choose = (action: Action, keyboard: boolean) => {
     if (hands.busy) return;
     panel.close();
-    tray.hidePopover();
     if (thermo.on) thermo.toggle(false);
     hands.select(action, keyboard);
     canvas.focus();
-    wake(TAP_REST);
   };
-  pieces.forEach(b => b.addEventListener('click', e => choose(b.dataset.piece as Action, !e.detail)));
-  tools.forEach(b => b.addEventListener('click', e => choose(b.dataset.tool as Action, !e.detail)));
-  tray.addEventListener('beforetoggle', e => {
-    if (e.newState !== 'open') return;
-    if (hands.busy) return e.preventDefault();
-    hands.select();
-    fire.stopStirring();
-  });
-  canvas.addEventListener('pointerdown', e => {
-    // The press dismissing the tray must not grab the wood behind it.
-    if (!tray.matches(':popover-open')) return;
-    tray.hidePopover();
-    e.preventDefault();
-    e.stopImmediatePropagation();
-  }, true);
+  const toggleThermo = (): void => {
+    hands.cancel();
+    thermo.toggle();
+    if (!panel.open) canvas.focus();
+  };
+  let touched = false;
+  for (const tile of tiles) tile.addEventListener('pointerdown', e => { touched = e.pointerType === 'touch'; });
+  const use = (tile: HTMLButtonElement, e: MouseEvent): void => {
+    // The click that ends a drag from a tile chose nothing.
+    if (hands.busy || (e.detail && tile.dataset.piece && hands.pulled)) return;
+    if (tile === probe) toggleThermo();
+    else if (hands.armed === actionOf(tile)) {
+      hands.cancel();
+      canvas.focus();
+    } else choose(actionOf(tile), !e.detail);
+    // A finger needs the hearth clear. The cue above it names the choice.
+    if (e.detail && touched) hideControls();
+  };
+  for (const tile of [...tools, probe]) tile.addEventListener('click', e => use(tile, e));
   intent.addEventListener('click', () => {
     hands.cancel();
     canvas.focus();
   });
+  lay.addEventListener('click', () => {
+    hands.addWood();
+    canvas.focus();
+  });
   const selectTab = (index: number): void => {
-    if (index === 0) showRecipe();
+    showRecipe();
+    showForm();
     tabs.forEach((tab, i) => {
       tab.setAttribute('aria-selected', String(i === index));
       tab.tabIndex = i === index ? 0 : -1;
@@ -579,6 +615,13 @@ async function start(): Promise<void> {
       radios[index].checked = true;
     }
   };
+  const form = panel.querySelector('#form')!, pace = panel.querySelector('#pace')!;
+  /** What the closed groups hold. */
+  const showForm = (): void => {
+    const sparks = option('sparks');
+    form.textContent = `${option('chimney')} · ${sparks === 'Off' ? 'No' : sparks} sparks`;
+    pace.textContent = option('quality') + (fpsChoice.value === 'uncapped' ? '' : ' · ' + option('fps'));
+  };
   panel.querySelector('#reset-flames')!.addEventListener('click', () => {
     const current = load();
     for (const name of KNOBS) {
@@ -589,17 +632,16 @@ async function start(): Promise<void> {
     save({}, current);
     rec?.change({ kind: 'params', ...params });
     showKnobs();
+    showForm();
   });
   // How the pile was fed when the panel opened. A choice made there before a new fire is for the new one.
   let fed = mode.value;
   const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
     hands.cancel();
-    tray.hidePopover();
     if (!panel.open) {
       fed = mode.value;
       fire.stopStirring();
-      showThermo.checked = thermo.on;
       hideControls();
       showKnobs();
       qualityChoice.value = quality;
@@ -608,8 +650,11 @@ async function start(): Promise<void> {
       uiChoice.value = String(uiSize);
       showStats.checked = meter.shown;
       // Let the dialog restore focus before the next key, even if its close event comes later.
-      canvas.focus();
+      // The keyboard returns to the Settings tile it came from, a pointer to the fire.
+      if (!gear.matches(':focus-visible')) canvas.focus();
       panel.showModal();
+      gear.setAttribute('aria-expanded', 'true');
+      showTools();
     }
     selectTab(shortcuts ? 2 : 0);
     if (!shortcuts) pages[0].scrollTop = 0;
@@ -620,7 +665,6 @@ async function start(): Promise<void> {
   let previous: Previous | undefined;
   const relight = (start: Opening | Previous = 'stack'): void => {
     const feed = panel.open && typeof start === 'string' ? fed : mode.value;
-    tray.hidePopover();
     panel.close();
     hands.cancel();
     previous = { ...currentPile(), seedNumber, feed, kind: hands.kind };
@@ -651,7 +695,6 @@ async function start(): Promise<void> {
   };
   const goBack = (): void => { if (previous) relight(previous); };
   const addWood = (): void => {
-    tray.hidePopover();
     panel.close();
     hands.addWood();
   };
@@ -672,13 +715,16 @@ async function start(): Promise<void> {
   panel.querySelectorAll<HTMLElement>('.small').forEach(el => { el.hidden = !window.documentPictureInPicture; });
   const home = document.querySelector<HTMLButtonElement>('#home')!;
   home.addEventListener('click', () => void float());
-  panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   previousButton.addEventListener('click', goBack);
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
+  panel.addEventListener('close', () => {
+    gear.setAttribute('aria-expanded', 'false');
+    showTools();
+  });
   panel.addEventListener('keydown', e => {
     // Space can be silent on an already checked radio. It should pin that range too.
     const t = e.target;
@@ -687,13 +733,23 @@ async function start(): Promise<void> {
     if (!e.repeat) t.click();
   });
   panel.addEventListener('click', e => {
-    if (outside && e.target === panel) panel.close();
+    if (outside && e.target === panel) {
+      panel.close();
+      // The tiles stay in sight above the settings, so a press on one should count.
+      const tile = roomy && tiles.find(t => {
+        const { left, right, top, bottom } = t.getBoundingClientRect();
+        return e.clientX >= left && e.clientX <= right && e.clientY >= top && e.clientY <= bottom;
+      });
+      if (tile && tile !== gear) use(tile, e);
+      if (e.clientY < zone) wake(true);
+    }
     const t = e.target;
     if (!(t instanceof HTMLInputElement)) return;
     const knob = KNOBS.find(name => name === t.name);
     if (!knob) return;
     params[knob] = preferred[knob] = Number(t.value);
     save({ [knob]: params[knob] });
+    showForm();
     rec?.change({ kind: 'params', ...params });
   });
   panel.addEventListener('change', (e) => {
@@ -738,15 +794,10 @@ async function start(): Promise<void> {
       fillScreen();
     } else if (t === small) {
       void float();
-    } else if (t === showThermo) {
-      thermo.toggle(t.checked);
     }
+    showForm();
   });
-  const rack = document.querySelector<HTMLButtonElement>('#rack')!;
   const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#thermo button'));
-  const bar: HTMLElement[] = [rack, add, gear];
-  for (const button of [add, gear]) button.addEventListener('focus', () => tray.hidePopover());
-  const items: HTMLElement[] = Array.from(tray.querySelectorAll('button'));
   let remote = false;
   const setRemote = (on: boolean) => {
     if (!on) hands.leaveRemote();
@@ -757,6 +808,11 @@ async function start(): Promise<void> {
   window.addEventListener('keydown', (e) => {
     if (lost || e.isComposing || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
     const key = e.key.toLowerCase();
+    if (!typed && key.length === 1 && key !== ' ') {
+      // A tablet with a keyboard can use the hints after all.
+      typed = true;
+      showKeys();
+    }
     if (view !== window) {
       if (key === 'o' && !e.repeat) view.close();
       return;
@@ -779,14 +835,14 @@ async function start(): Promise<void> {
     }
     const dx = Number(key === 'arrowright') - Number(key === 'arrowleft');
     const dy = Number(key === 'arrowdown') - Number(key === 'arrowup');
-    const probe = probeButtons.indexOf(e.target as HTMLButtonElement);
-    if (remote && (dx || dy) && (e.target === intent || probe >= 0)) {
-      if (dx && probe >= 0) probeButtons[(probe + dx + probeButtons.length) % probeButtons.length].focus();
+    const around = [probeButtons, [intent, lay].filter(b => !b.hidden)].find(all => all.includes(e.target as HTMLButtonElement));
+    if (remote && (dx || dy) && around) {
+      if (dx) around[(around.indexOf(e.target as HTMLButtonElement) + dx + around.length) % around.length].focus();
       else if (!e.repeat && dy !== -1) canvas.focus();
       e.preventDefault();
       return;
     }
-    const navigating = (dx || dy) && (bar.includes(e.target as HTMLElement) || tray.matches(':popover-open'));
+    const navigating = (dx || dy) && tiles.includes(e.target as HTMLButtonElement);
     if (thermo.on && !panel.open && !hands.busy && (dx || dy) && !navigating) {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
@@ -797,7 +853,7 @@ async function start(): Promise<void> {
     }
     const armed = hands.armed; // Leaving remote mode can put Sweep away before X toggles it.
     const tool = toolKeys.get(key);
-    if (key === 'tab' || key === 'h' || key === '?' || tool || /^[123]$/.test(key) || (key === 't' && !panel.open)) setRemote(false);
+    if (key === 'tab' || key === 'h' || key === '?' || tool || ((key === 't' || key === '0') && !panel.open)) setRemote(false);
     // Let the arrows scroll a long answer before moving on to another heading.
     if (dy && e.target instanceof HTMLElement && e.target.matches('#shortcuts details[open] > summary')) {
       const box = e.target.parentElement!.getBoundingClientRect(), view = pages[2].getBoundingClientRect();
@@ -807,31 +863,24 @@ async function start(): Promise<void> {
       if (key === 'enter' || (remote && dy && panel.open)) e.preventDefault();
       return;
     }
-    if (key === 'escape' && tray.matches(':popover-open')) return;
     if ((key === 'escape' && (hands.busy || hands.armed)) || (hands.lifting && tool === armed)) hands.cancel();
     else if (key === 'r' && e.shiftKey) goBack();
     else if (key === 'r') relight();
-    else if (key === '1' || key === '2' || key === '3') {
-      hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
-    } else if (tool) {
+    else if (tool) {
       hands.shortcut(() => {
         if (armed === tool) hands.cancel();
         else choose(tool, true);
       });
     } else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
-    else if (key === 't') {
-      hands.cancel();
-      tray.hidePopover();
-      thermo.toggle();
-      showThermo.checked = thermo.on;
-      if (thermo.on && !panel.open) canvas.focus();
-    } else if (key === 'm') {
+    else if (key === 't' || key === '0') toggleThermo();
+    else if (key === 'm') {
       showMeter(!meter.shown);
       sizeUi();
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
-    } else if (key === '?' || key === 'h') openPanel(key === '?');
+    } else if (key === 'h' && panel.open) panel.close();
+    else if (key === '?' || key === 'h') openPanel(key === '?');
     else if (key === 'p') pause();
     else if (key === 's') fillScreen();
     else if (key === 'o') void float();
@@ -845,11 +894,11 @@ async function start(): Promise<void> {
     } else if ((!hands.armed || navigating) && !e.shiftKey && !document.body.matches(':active')) {
       const target = e.target as HTMLElement;
       if ((dx || dy) && target instanceof HTMLButtonElement) setRemote(true);
-      if (!panel.open && !tray.matches(':popover-open') && (target === canvas || target === document.body)) {
+      if (!panel.open && (target === canvas || target === document.body)) {
         if (!dx && !dy && key !== 'enter') return;
         setRemote(true);
-        add.focus();
-      } else if (!remote) return;
+        tiles.find(t => !t.tabIndex)!.focus();
+      } else if (!remote && !(key === 'escape' && tiles.includes(target as HTMLButtonElement))) return;
       else if (panel.open) {
         // Move between rows without changing a value. Left and Right stay native.
         const input = target instanceof HTMLInputElement;
@@ -869,24 +918,19 @@ async function start(): Promise<void> {
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
         rows[i + step].focus();
-      } else if (tray.matches(':popover-open')) {
-        const i = items.indexOf(target);
-        if (target === rack && key === 'enter') {
-          tray.hidePopover();
-          hideControls();
-          canvas.focus();
-        } else if (dy < 0 && i >= 0 && i < 3) rack.focus();
-        else if ((dx || dy) && (target === rack || i >= 0)) {
-          items[i < 0 ? 0 : Math.max(0, Math.min(items.length - 1, i + dx + 3 * dy))].focus();
-        } else return;
       } else {
-        const i = bar.indexOf(target);
+        const i = tiles.indexOf(target as HTMLButtonElement);
         if (i < 0) return;
-        if (key === 'escape') {
-          hideControls();
+        const at = target.getBoundingClientRect();
+        // Down from the last row, like Escape, returns to the fire.
+        const row = dy && tiles.map(t => ({ t, r: t.getBoundingClientRect() })).filter(({ r }) => (r.top - at.top) * dy > at.height / 2)
+          .sort((a, b) => Math.abs(a.r.top - at.top) - Math.abs(b.r.top - at.top) || Math.abs(a.r.left - at.left) - Math.abs(b.r.left - at.left))[0];
+        if (key === 'escape' || (dy > 0 && !row)) {
           canvas.focus();
-        } else if (dx || dy) bar[(i + dx + dy + bar.length) % bar.length].focus();
-        else return;
+          hideControls();
+        } else if (row) row.t.focus();
+        else if (dx) tiles[(i + dx + tiles.length) % tiles.length].focus();
+        else if (!dy) return;
       }
       e.preventDefault();
     }
@@ -899,8 +943,13 @@ async function start(): Promise<void> {
   window.addEventListener('blur', releaseArrow);
   let air = false;
   canvas.addEventListener('click', e => {
-    // Let the tap land before revealing any button underneath it.
-    if (e.pointerType !== 'mouse') wake(TAP_REST);
+    if (e.pointerType !== 'mouse') {
+      // Let the tap land before revealing any tile underneath it. Another tap dismisses them.
+      // A finger at work must not keep calling them, so with a tool out only the top does.
+      const free = !hands.armed && !hands.lifting && !thermo.on;
+      if (document.body.classList.contains('tools')) hideControls();
+      else if (free || e.clientY < zone) wake(true);
+    }
     air = (e.detail === 1 || air) && !hands.touchedWood;
   });
   canvas.addEventListener('dblclick', () => { if (air && !thermo.on && view === window) openPanel(); });
@@ -931,22 +980,19 @@ async function start(): Promise<void> {
   window.addEventListener('pointerdown', (e) => {
     // Keep the cancel button under the pointer until the click lands.
     if (!intent.contains(e.target as Node)) setRemote(false);
+    useMouse(e.pointerType !== 'touch');
     stopStirring();
-    if (e.pointerType === 'mouse') wake(MOUSE_REST);
+    if (e.pointerType === 'mouse' && e.target === canvas) wake(called);
   });
   window.addEventListener('pointermove', (e) => {
-    if (e.pointerType !== 'touch') wake(MOUSE_REST);
-    if (thermo.on || hands.busy || hands.armed || e.buttons || tray.matches(':popover-open') || e.pointerType !== 'mouse' || e.target !== canvas ||
+    // A stroke or a drag into the top must not drop the tiles in its way.
+    useMouse(e.pointerType !== 'touch');
+    if (e.pointerType !== 'touch') wake(e.clientY < zone && (called || !(hands.busy || e.buttons)));
+    if (thermo.on || hands.busy || hands.armed || e.buttons || e.pointerType !== 'mouse' || e.target !== canvas ||
         canvas.hasPointerCapture(e.pointerId) || panel.open || document.hidden) return stopStirring();
     const { x, y } = hands.picture(e);
     fire.stir(x, y);
   });
-  add.addEventListener('pointerdown', () => {
-    tray.hidePopover();
-    wake(TAP_REST);
-  });
-  // A used Add wood stays in reach for the next piece.
-  add.addEventListener('pointerup', () => wake(TAP_REST));
   document.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') hideControls(); });
   document.addEventListener('visibilitychange', hideControls);
   window.addEventListener('blur', hideControls);
@@ -1058,8 +1104,7 @@ async function start(): Promise<void> {
     if (lost || paused.open) return pip.close();
     if (document.fullscreenElement) void document.exitFullscreen();
     hands.cancel();
-    thermo.toggle(showThermo.checked = false);
-    tray.hidePopover();
+    thermo.toggle(false);
     panel.close();
     pip.document.title = document.title;
     // The page hides a pointer at rest and shows it with its buttons. This window has none.
@@ -1209,6 +1254,8 @@ async function start(): Promise<void> {
   document.addEventListener('visibilitychange', keep);
   window.addEventListener('pagehide', keep);
 
+  // A finger does not hover, so show it where the tiles are.
+  if (matchMedia('(hover: none)').matches) wake(false, TOOLS_REST);
   // What the CPU did before this is the page's start.
   cpu?.started();
   schedule();
@@ -1218,7 +1265,6 @@ async function start(): Promise<void> {
   const pause = (): void => {
     if (!running || lost || hands.busy || view !== window) return;
     panel.close();
-    tray.hidePopover();
     hands.cancel();
     hideControls();
     fire.stopStirring();

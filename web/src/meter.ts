@@ -78,10 +78,9 @@ export class Meter {
     return this.on;
   }
 
-  place(scale: number, top: number): void {
+  place(scale: number): void {
     this.scale = scale;
     const style = this.canvas.style;
-    style.top = `calc(env(safe-area-inset-top) + ${top}px)`;
     style.width = `${WIDE * scale}px`;
     style.height = `${TALL * scale}px`;
   }

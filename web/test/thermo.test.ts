@@ -138,7 +138,7 @@ test('the heat scale follows the unit at the same pin and a fresh probe starts o
     querySelector: (s: string) => s === '[data-scale]' ? scale : { addEventListener() {}, setAttribute() {} },
     style: { setProperty() {} }, classList: { toggle() {} },
   } as unknown as HTMLElement;
-  const probe = new Thermometer({} as GPUDevice, root, status as HTMLElement);
+  const probe = new Thermometer({} as GPUDevice, root, status as HTMLElement, () => {});
   probe.toggle();
   probe.aim(-0.3, 0.6);
   probe.pin();
@@ -178,7 +178,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
     style: { setProperty() {} },
   } as unknown as HTMLElement;
   const live = { textContent: '' } as HTMLElement;
-  const thermometer = new Thermometer(device, root, live);
+  const thermometer = new Thermometer(device, root, live, () => {});
   const fire = {
     probe: () => ({ c: { width: 1920, height: 1200 }, spent: () => [], wood: ledger(), conditions: taken().conditions, grid: { nx, ny, h: cell } }),
   } as unknown as Fire;
@@ -292,7 +292,7 @@ test('a pin stays on its log in a wider window, and waits at the edge of a narro
     copyTextureToBuffer({ texture, origin }: { texture: unknown; origin: number[] }) { if (texture === picture) column = origin[0]; },
     copyBufferToBuffer() {},
   } as unknown as GPUCommandEncoder;
-  const thermometer = new Thermometer({ createBuffer: () => ({ size: 512 }) } as unknown as GPUDevice, root, {} as HTMLElement);
+  const thermometer = new Thermometer({ createBuffer: () => ({ size: 512 }) } as unknown as GPUDevice, root, {} as HTMLElement, () => {});
   const reads = (width: number): number[] => {
     picture.width = width;
     thermometer.resize(width, picture.height);
