@@ -35,6 +35,7 @@ Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Sett
 | 1, 2, 3 | Choose a log, split or twig to place |
 | A | Add the selected kind of wood |
 | G | Move a piece without dragging |
+| K | Chop a log in two |
 | X | Sweep wood away |
 | W, F, B | Choose water, fuel or the blowtorch. The same key puts it away |
 | R | Light a fresh fire |
@@ -60,6 +61,7 @@ Fresh wood has to dry and heat up before it flames. A twig catches quickly, a sp
 - **Closer or farther.** Use the side wheel, or hold Shift and scroll for fine steps. Right or down brings the log closer. From then on a sideways drag no longer turns it.
 - **Two fingers.** Hold the wood with one finger and put a second on the hearth. Twist to turn the log, spread to pull it closer or pinch to push it back.
 - **Move without dragging.** Choose **Move**, tap a piece to lift it, then tap where to set it down.
+- **Chop.** Choose **Chop** and slide along a log. The gold line shows the cut and stops short of either end. Release to chop, or use the arrows and press Enter. Escape cancels. The two pieces keep the heat and fuel from their part of the log. You can move them separately or chop a long piece again.
 - **Remove.** Middle-click a piece, or drop it on **Add**, which reads **Remove** while you drag. Drag with the middle button, or choose **Sweep** and drag, to clear a path. A log that you drag, drop or throw more than halfway out of the picture fades away. One that slides on the hearth can go until less than a third remains in view.
 
 Escape cancels a drag and restores the pile, except for wood that already left the picture. Letting go where you started does the same if you have not used the wheel. Escape also stops a sweep, but what you swept away stays out.

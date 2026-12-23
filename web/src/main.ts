@@ -401,11 +401,11 @@ async function start(): Promise<void> {
   const tools = tray.querySelectorAll<HTMLButtonElement>('[data-tool]');
   const toolKeys = new Map(Array.from(tools, b => [b.getAttribute('aria-keyshortcuts')!.toLowerCase(), b.dataset.tool as Action]));
   let notice = 0;
-  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, full) => {
+  const hands = tending(canvas, add, () => fire, () => !panel.open && !thermo.on && view === window, (action, kind, problem) => {
     clearTimeout(notice);
-    said.classList.toggle('said', !full);
-    if (full) {
-      said.textContent = 'Hearth full. Remove a piece first.';
+    said.classList.toggle('said', !problem);
+    if (problem) {
+      said.textContent = problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.';
       notice = window.setTimeout(() => {
         said.textContent = '';
         said.classList.add('said');
@@ -418,7 +418,7 @@ async function start(): Promise<void> {
     intent.hidden = !action;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Sweep wood' :
-      action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
+      action === 'chop' ? 'Chop a log' : action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
     said.textContent = action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :

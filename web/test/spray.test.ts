@@ -169,6 +169,18 @@ test('cutting a treated piece preserves both coatings on their own side of the c
   }
 });
 
+test('a chop can divide newly laid wood before the next tick', () => {
+  const fire = hearth();
+  const before = fire.scene.logs.map(l => l.grain);
+  const fresh = fire.scene.fresh()!;
+  fire.tend(fire.scene.place({ ...fresh, a: [-0.18, 0.65, 0], b: [0.18, 0.65, 0] })!);
+  fire.chop(fire.scene.pick(0, 0.65)!);
+  fire.advance(DT, defaults(), 1);
+  assert.deepEqual(fire.scene.logs.filter(l => l.source !== fresh.grain).map(l => l.grain), before);
+  assert.equal(fire.scene.logs.length, before.length + 2);
+  assert.ok(fire.probe().wood.every(Number.isFinite));
+});
+
 test('after a late sweep the first replacement gives off gas within a minute', () => {
   const fire = hearth(2, 390, 844), params = defaults();
   fire.tending = { autoFeed: true, target: 'small', autoKind: 'log', clearSpent: true };

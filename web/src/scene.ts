@@ -645,8 +645,12 @@ export class Scene {
     }
   }
 
+  get canSplit(): boolean {
+    return this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24;
+  }
+
   /** Lose material in place. For an accepted cut the fuel ledger supplies the left mass. */
-  erode(log: Log, cut: number, divide?: (left: Log, right: Log) => number): Scene {
+  erode(log: Log, cut: number, divide?: (left: Log, right: Log) => number, separation = 0): Scene {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
     if (!p || (p.awake && !cut)) return this;
@@ -656,7 +660,7 @@ export class Scene {
       b: trim(log.b, -0.16 * (p.radii[3] - log.rb * log.girth[3])) };
     next.disturb(log.grain);
     let pieces = [log];
-    if (cut && this.pile.length < MAX_LOGS && this.nextGrain < 2 ** 24) {
+    if (cut && this.canSplit) {
       pieces = [half(log, false, next.nextGrain++, cut), half(log, true, next.nextGrain++, cut)];
       const [left, right] = pieces;
       if (p.bow) {
@@ -684,11 +688,14 @@ export class Scene {
     }
     next.logs.splice(index, 1, ...pieces);
     const bodies = pieces.map(l => this.make(shape(l, this.keys[2][0])));
+    // The wedge pushes equally in opposite directions along the grain. The lighter end goes faster.
+    const impulse = bodies.length < 2 ? 0 : separation / (1 / bodies[0].mass + 1 / bodies[1].mass);
     for (const b of bodies) {
       const x = b.cx - p.cx, y = b.cy - p.cy, z = b.cz - p.cz;
-      b.vx = p.vx - p.pitchRate * p.dx * y - p.yawRate * z;
-      b.vy = p.vy + p.pitchRate * (p.dx * x + p.dz * z);
-      b.vz = p.vz - p.pitchRate * p.dz * y + p.yawRate * x;
+      const kick = (b === bodies[0] ? -impulse : impulse) / b.mass;
+      b.vx = p.vx - p.pitchRate * p.dx * y - p.yawRate * z + kick * p.dx * p.cos;
+      b.vy = p.vy + p.pitchRate * (p.dx * x + p.dz * z) + kick * p.sin;
+      b.vz = p.vz - p.pitchRate * p.dz * y + p.yawRate * x + kick * p.dz * p.cos;
       b.pitchRate = p.pitchRate; b.yawRate = p.yawRate; b.rollRate = p.rollRate;
       wake(b);
     }
