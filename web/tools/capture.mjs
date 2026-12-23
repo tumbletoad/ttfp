@@ -14,7 +14,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { opt, withChrome } from './chrome.mjs';
+import { openFire, opt, withChrome } from './chrome.mjs';
 import { png } from './png.mjs';
 
 const [w, h] = opt('size', '1280x720').split('x').map(Number);
@@ -36,17 +36,8 @@ const flags = ['--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '
 await withChrome({ flags }, async (browser, origin) => {
   // The page takes the first value of a name, so --extra can still choose another quality.
   const url = `${origin}/fp/?${query}${opt('extra', '')}${bench ? '&quality=high&fps=uncapped' : ''}`;
-  const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
-  const tab = await context.newPage();
   const errors = [];
-  tab.on('console', (m) => {
-    if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text());
-  });
-  tab.on('pageerror', (e) => errors.push(String(e)));
-  await tab.goto(url);
-  await tab.waitForFunction(() => window.ttfp?.ready || !document.getElementById('message').hidden, null, { timeout: 30000 });
-  const failed = await tab.evaluate(() => !document.getElementById('message').hidden && document.getElementById('message').textContent);
-  if (failed) throw new Error(`the page failed: ${failed}`);
+  const tab = await openFire(browser, url, [w, h], { errors });
   const info = await tab.evaluate(() => ({ adapter: window.ttfp.adapter, size: window.ttfp.size, tending: window.ttfp.tending }));
   console.log(JSON.stringify(info));
   if (bench) {

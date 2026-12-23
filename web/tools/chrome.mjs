@@ -31,6 +31,24 @@ export function opt(name, fallback) {
   return i >= 0 ? process.argv[i + 1] : fallback;
 }
 
+/** A fresh context per fire. A failed start displays a reason and never installs the hooks. */
+export async function openFire(browser, url, [width, height], { errors, timeout = 30000 } = {}) {
+  const tab = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+  if (errors) {
+    tab.on('console', (m) => {
+      if (m.type() === 'error' || m.type() === 'warning') errors.push(m.text());
+    });
+    tab.on('pageerror', (e) => errors.push(String(e)));
+  }
+  await tab.goto(url);
+  await tab.waitForFunction(() => {
+    const message = document.getElementById('message');
+    if (message && !message.hidden) throw new Error(`the page failed: ${message.innerText.trim()}`);
+    return window.ttfp?.ready;
+  }, null, { timeout });
+  return tab;
+}
+
 /** Give each tool its own loopback origin for WebGPU, including tools that open several pages. */
 export async function withChrome(options, run) {
   const { page = readFileSync(new URL('../dist/index.html', import.meta.url)), flags = [], headers } = options;
