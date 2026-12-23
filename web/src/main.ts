@@ -406,6 +406,11 @@ async function start(): Promise<void> {
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
+    if (mode.value === 'manual' && !fire.scene.logs.length) {
+      // On bare coals a twig catches first. Choose it for Add without holding it.
+      hands.select('twig');
+      hands.select();
+    }
     if (typeof start === 'string') rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: start, params: { ...params } });
     thermo.reset();
     fire.beforeStep = hands.sample;
