@@ -1166,5 +1166,5 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, leaveRemote, shortcut, addWood,
     get busy() { return busy(); },
     get lifting() { return !!lifted; },
-    get armed() { return armed; }, get touchedWood() { return touchedWood; } };
+    get armed() { return armed; }, get kind() { return kind; }, get touchedWood() { return touchedWood; } };
 }

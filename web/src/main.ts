@@ -18,7 +18,7 @@ import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder, summary } from './record';
 import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
-import { canWidenPile, type Opening } from './scene';
+import { canWidenPile, type Opening, type WoodKind } from './scene';
 import { Thermometer } from './thermo';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, type Report, Timing } from './timing';
@@ -612,14 +612,14 @@ async function start(): Promise<void> {
   };
   const currentPile = (): Kept => ({ version: __VERSION__, seed, params: { ...params }, fire: fire.save() });
   const previousButton = panel.querySelector<HTMLButtonElement>('#previous')!;
-  type Previous = Kept & { seedNumber: number | null; feed: string };
+  type Previous = Kept & { seedNumber: number | null; feed: string; kind: WoodKind };
   let previous: Previous | undefined;
   const relight = (start: Opening | Previous = 'stack'): void => {
     const feed = panel.open && typeof start === 'string' ? fed : mode.value;
     tray.hidePopover();
     panel.close();
     hands.cancel();
-    previous = { ...currentPile(), seedNumber, feed };
+    previous = { ...currentPile(), seedNumber, feed, kind: hands.kind };
     previousButton.hidden = false;
     if (typeof start === 'string') {
       seed = randomSeed();
@@ -632,6 +632,9 @@ async function start(): Promise<void> {
       Object.assign(params, start.params, { burn: params.burn });
       mode.value = start.feed;
       light(start.fire);
+      // Add lays what it did on this pile. The second call puts the piece down.
+      hands.select(start.kind);
+      hands.select();
       tend();
     }
   };
