@@ -162,13 +162,13 @@ header button { flex: none; width: 44px; color: var(--dim); }
 }
 #panel form > section {
   padding-block: 18px; overflow: auto; overscroll-behavior: contain; scroll-padding-block: 8px; scrollbar-width: thin;
-  scrollbar-color: #80553b transparent; border-radius: 0 0 11px 11px;
-  /* The two local layers cover the arrows when the list reaches either end. */
+  scrollbar-color: #80553b #191613; border-radius: 0 0 11px 11px;
+  /* The two local layers cover the arrows when the list reaches either end. They do not reach under a scrollbar. */
   background:
     linear-gradient(#191613 48%, transparent) center top / 100% 32px no-repeat local,
     linear-gradient(transparent, #191613 52%) center bottom / 100% 32px no-repeat local,
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 7 6 2l5 5' stroke='%23f6b575' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right 5px top 7px / 11px 8px no-repeat,
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23f6b575' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right 5px bottom 7px / 11px 8px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 7 6 2l5 5' stroke='%23f6b575' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") left 5px top 7px / 11px 8px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23f6b575' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") left 5px bottom 7px / 11px 8px no-repeat,
     linear-gradient(#080604, transparent) center top / 100% 13px no-repeat,
     linear-gradient(transparent, #080604) center bottom / 100% 13px no-repeat #191613;
 }
@@ -274,8 +274,8 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
 #panel p { margin: 7px 0 0; color: var(--dim); font-size: 12px; }
 @media (max-width: 360px) {
   #panel form > * { padding-inline: 12px; }
-  /* The scroll arrows take the last 16 px. Keep the controls and their focus rings clear of them. */
-  #panel form > section { padding-right: 20px; }
+  /* The scroll arrows take the first 16 px. Keep the controls and their focus rings clear of them. */
+  #panel form > section { padding-left: 20px; }
   [role=tablist] { gap: 0; }
   .choices { flex-wrap: wrap; }
   .choices label { flex-basis: 50px; }
