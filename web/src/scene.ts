@@ -262,25 +262,24 @@ export class Scene {
   /** Only the strongest slip on coals can brush ash in a step. */
   scrape?: { x: number; z: number; power: number };
 
-  constructor(readonly key: Key, width: number, height: number, spread: number, start?: Opening | Scene,
-    layout?: Partial<Pick<Scene, 'bedHalf' | 'bedRadius' | 'bed'>>) {
+  /** A bed of a given `half` width keeps it and gets no wood of its own. */
+  constructor(readonly key: Key, width: number, height: number, spread: number, start?: Opening | Scene, half?: number) {
     const previous = start instanceof Scene ? start : undefined;
-    layout ??= previous;
     const rng = new Rng(key);
     this.width = width;
     this.height = height;
     this.spread = spread;
     this.pitch = VIEW_HEIGHT / Math.max(height, 1);
     // Narrow views crop the same hearth. Only newly exposed slots add wood.
-    const old = layout?.bedHalf ?? 0;
-    this.bedHalf = Math.max(old, bedHalf(width * this.pitch, spread));
+    const old = half ?? previous?.bedHalf ?? 0;
+    this.bedHalf = half ?? Math.max(old, bedHalf(width * this.pitch, spread));
     this.bedSlope = Math.min(BED_SLOPE, 0.5 * this.bedHalf);
     // lumps, pieces, blocks, bricks
     this.keys = [rng.next(), rng.next(), rng.next(), rng.next()];
     const r = Math.ceil((Math.max(this.halfWidth, this.bedHalf) + MARGIN + VIEW_HEIGHT / 4) / 0.03) + 1;
-    if (layout?.bed && layout.bedRadius && r <= layout.bedRadius) {
-      this.bed = layout.bed;
-      this.bedRadius = layout.bedRadius;
+    if (previous && r <= previous.bedRadius) {
+      this.bed = previous.bed;
+      this.bedRadius = previous.bedRadius;
     } else {
       this.bed = new Float32Array(6 * (2 * r + 1));
       this.bedRadius = r;
@@ -302,8 +301,13 @@ export class Scene {
     this.logs = this.pile.map(p => p.log);
   }
 
-  fit(width: number, height: number, spread = this.spread): Scene {
-    return new Scene(this.key, width, height, spread, this);
+  /** The hearth in another view. Its bed can grow and take new wood, but not while a hand has `held` a piece from it. */
+  fit(width: number, height: number, spread = this.spread, held = false): Scene {
+    return new Scene(this.key, width, height, spread, this, held ? this.bedHalf : undefined);
+  }
+
+  copy(): Scene {
+    return new Scene(this.key, this.width, this.height, this.spread, this, this.bedHalf);
   }
 
   /** The pile as plain data. A piece on its way in counts as laid where it was going. */
@@ -316,7 +320,7 @@ export class Scene {
 
   /** Lays a saved pile again on a bed as wide as it had. What was moving has to find its own rest. */
   static restore(key: Key, saved: ReturnType<Scene['save']>): Scene {
-    const scene = new Scene(key, saved.width, saved.height, saved.spread, undefined, { bedHalf: saved.bedHalf });
+    const scene = new Scene(key, saved.width, saved.height, saved.spread, undefined, saved.bedHalf);
     scene.nextGrain = saved.nextGrain;
     scene.cleared = saved.cleared;
     scene.logs.splice(0, Infinity, ...saved.logs);
@@ -431,7 +435,7 @@ export class Scene {
 
   /** Keep cancellation snapshots independent, including in-flight pieces. */
   remove(grain: number, by?: 'hand'): Scene {
-    const next = this.fit(this.width, this.height);
+    const next = this.copy();
     const index = next.logs.findIndex(l => l.grain === grain);
     if (index >= 0) {
       next.disturb(grain);
@@ -486,7 +490,7 @@ export class Scene {
 
   /** Hold a material point. Only the fixed-step solver moves the piece. */
   hold(target: Log, u: number): Scene {
-    const next = this.fit(this.width, this.height);
+    const next = this.copy();
     const p = next.pile.find(l => l.log.grain === target.grain) ?? next.insert(target);
     p.bringing = undefined;
     p.adjust = undefined;
@@ -510,7 +514,7 @@ export class Scene {
     const held = this.hand?.target.grain === log.grain;
     if (held) log = this.logs[i];
     if (!tender && this.logs[i] !== log && !inFrame(log, this.halfWidth)) return;
-    const next = this.fit(this.width, this.height);
+    const next = this.copy();
     const p = i >= 0 && this.logs[i] === log ? next.pile[i] : next.insert(log, by);
     next.hand = undefined;
     if (this.hand && typeof by === 'object') p.adjust = { ...this.hand, ...by, age: 0 };
@@ -534,7 +538,7 @@ export class Scene {
   }
 
   nudge(grain: number, u: number, shift: number): Scene {
-    const next = this.fit(this.width, this.height);
+    const next = this.copy();
     const p = next.pile.find(q => q.log.grain === grain);
     if (!p) return this;
     next.hand = undefined;
@@ -547,8 +551,7 @@ export class Scene {
 
   /** Cancel a grip. Keep pieces that were already in flight moving unless the hand caught them. */
   resume(now: Scene, held: number): Scene {
-    // Quality may have widened the bed and cropped it again during the grip.
-    let next = new Scene(this.key, now.width, now.height, now.spread, this, now);
+    let next = new Scene(this.key, now.width, now.height, now.spread, this, this.bedHalf);
     const flights = new Map<number, Body>();
     for (const p of this.pile) {
       const grain = p.log.grain;
@@ -564,20 +567,6 @@ export class Scene {
       const i = next.logs.findIndex(l => l.grain === grain);
       next.logs[i] = p.log;
       next.pile[i] = snapshot(p);
-    }
-    // Dropping the same slots on different supports can pick different wood.
-    if (now.bedHalf > this.bedHalf) for (const p of now.pile) {
-      const { log } = p;
-      if (log.grain === held || this.logs.some(l => l.grain === log.grain)) continue;
-      if (next.pile.some(q => touch(p, q, -BALANCE))) wake(next.insert(log));
-      else {
-        // A piece resting on the bed alone still has the same supports.
-        const resting = !p.awake && p.contacts.every(c => c.other === undefined);
-        const revealed = resting ? snapshot(p) : next.make({ ...p });
-        if (!resting) wake(revealed);
-        next.pile.push(revealed);
-        next.logs.push(log);
-      }
     }
     // Only the live pile saw which wood was visible when the last piece left.
     next.cleared = now.cleared;
@@ -630,7 +619,7 @@ export class Scene {
     const index = this.logs.findIndex(l => l.grain === log.grain);
     const p = this.pile[index];
     if (!p || (p.awake && !cut)) return this;
-    const next = this.fit(this.width, this.height);
+    const next = this.copy();
     const trim = (end: V3, d: number): V3 => [end[0] + d * p.dx * p.cos, end[1] + d * p.sin, end[2] + d * p.dz * p.cos];
     log = { ...log, a: trim(log.a, 0.16 * (p.radii[0] - log.ra * log.girth[0])),
       b: trim(log.b, -0.16 * (p.radii[3] - log.rb * log.girth[3])) };
@@ -697,7 +686,7 @@ export class Scene {
       show(p, airborne(p, dt, t, this.hand));
       return shown;
     }
-    const next = this.fit(this.width, this.height);
+    const next = this.copy();
     simulate(next, next.pile, dt, this.hand, t);
     for (let i = 0; i < next.pile.length; i++) {
       const q = next.pile[i];
