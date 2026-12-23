@@ -913,23 +913,24 @@ mod tests {
         lit as f32 / windows.iter().map(Vec::len).sum::<usize>() as f32
     }
 
-    /// At 0% the wood smoulders: every bed, compact or full, is dark nearly all the
+    /// At 0% the wood smoulders: `windows` over a bed of `spread` are dark nearly all the
     /// time, with stretches of seconds with no flame. Its gas comes off too lean to hold
     /// a flame except where it gathers, now and then.
-    #[test]
-    fn smouldering_wood_is_dark_nearly_all_the_time() {
-        for spread in [0.0, 1.0] {
-            let windows = watch(0.0, spread, 1..4);
-            for lit in &windows {
-                let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
-                assert!(dark >= 30, "never 3 s without a flame at spread {spread}");
-            }
-            let shown = shown(&windows);
-            assert!(
-                shown < 0.1,
-                "a flame shows {shown} of the time at spread {spread}"
-            );
+    fn assert_dark(windows: &[Vec<bool>], spread: f32) {
+        for lit in windows {
+            let dark = lit.split(|&l| l).map(<[bool]>::len).max().unwrap_or(0);
+            assert!(dark >= 30, "never 3 s without a flame at spread {spread}");
         }
+        let shown = shown(windows);
+        assert!(
+            shown < 0.1,
+            "a flame shows {shown} of the time at spread {spread}"
+        );
+    }
+
+    #[test]
+    fn a_compact_smouldering_bed_is_dark_nearly_all_the_time() {
+        assert_dark(&watch(0.0, 0.0, 1..4), 0.0);
     }
 
     /// Above smouldering the flames come in over the low end of the intensity, so its
@@ -938,7 +939,9 @@ mod tests {
     /// draws, nearly all the time.
     #[test]
     fn the_flames_come_in_over_the_low_end() {
-        let [none, few, fifth] = [0.0, 0.05, 0.2].map(|i| shown(&watch(i, 1.0, 1..5)));
+        let windows = [0.0, 0.05, 0.2].map(|i| watch(i, 1.0, 1..5));
+        assert_dark(&windows[0], 1.0);
+        let [none, few, fifth] = windows.map(|w| shown(&w));
         assert!(
             none < 0.05 && none < few && few < fifth && fifth > 0.8,
             "a flame shows {none} of the time at 0%, {few} at 5% and {fifth} at 20%"
@@ -1229,6 +1232,33 @@ mod tests {
             }
         }
         assert!(gas(&fire) > 0.0, "the dropped wood never left the flow");
+    }
+
+    /// The fire burns on as wood enters the flow and as it leaves: the gas keeps its heat
+    /// from one step to the next.
+    #[test]
+    fn the_fire_burns_on_as_its_wood_changes() {
+        let at = |spread| Params {
+            spread,
+            ..Params::default()
+        };
+        let mut fire = Fire::new(2);
+        fire.render(&mut Frame::new(120, 80));
+        fire.steps(360, &at(0.6));
+        let heat = |fire: &Fire| fire.sim.heat.iter().sum::<f32>();
+        for spread in [0.7, 0.6] {
+            let air = fire.sim.air.clone();
+            for n in 0..150 {
+                let before = heat(&fire);
+                fire.steps(1, &at(spread));
+                let after = heat(&fire);
+                assert!(
+                    after > 0.9 * before,
+                    "to spread {spread}, step {n}: the heat fell from {before} to {after}"
+                );
+            }
+            assert!(fire.sim.air != air, "to spread {spread}: no wood changed");
+        }
     }
 
     /// A narrower chimney closes the top beside its throat, and no air passes the top

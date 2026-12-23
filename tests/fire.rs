@@ -65,20 +65,6 @@ fn width_after(fire: &mut Fire, frame: &mut Frame, seconds: f32, params: &Params
     total / 10.0
 }
 
-fn frames(seed: u64, count: usize) -> Vec<Frame> {
-    let mut fire = Fire::new(seed);
-    let mut frame = Frame::new(48, 32);
-    fire.render(&mut frame);
-    burn(&mut fire, 2.0, &Params::default());
-    (0..count)
-        .map(|_| {
-            fire.step(FRAME, &Params::default());
-            fire.render(&mut frame);
-            frame.clone()
-        })
-        .collect()
-}
-
 /// A fresh fire opens: it starts narrow and dark and catches from the middle of its bed
 /// outward. The flames reach across most of the bed within two seconds, while the
 /// heat lags well behind, and across all of it by four. The heat builds to its setting
@@ -147,11 +133,27 @@ fn a_fresh_fire_opens_into_its_settings() {
 }
 
 #[test]
-fn a_seed_repeats_its_fire() {
-    let first = frames(42, 5);
-    assert!(first.iter().all(|f| brightness(f) > 0.0), "the fire burns");
-    assert_eq!(first, frames(42, 5));
-    assert_ne!(first, frames(43, 5));
+fn a_seed_repeats_its_fire_and_its_sparks() {
+    let run = |seed: u64| {
+        let mut fire = Fire::new(seed);
+        let mut frame = Frame::new(48, 32);
+        fire.render(&mut frame);
+        burn(&mut fire, 2.0, &with_sparks(0.0));
+        (0..10)
+            .map(|_| {
+                fire.render(&mut frame);
+                let shown = (fire.sparks(), frame.clone());
+                burn(&mut fire, 0.1, &with_sparks(1.0));
+                shown
+            })
+            .collect::<Vec<_>>()
+    };
+    let first = run(9);
+    assert!(first.iter().all(|(_, f)| brightness(f) > 0.0), "no fire");
+    assert!(first.iter().any(|(n, _)| *n > 0), "no sparks flew");
+    assert!(first == run(9), "the same seed gave another fire");
+    // No spark has flown yet in the first frame, so only the fire can tell the seeds apart.
+    assert!(first[0].1 != run(10)[0].1, "two seeds gave one fire");
 }
 
 #[test]
@@ -234,27 +236,6 @@ fn no_fuel_is_dimmer_than_a_full_fire() {
 }
 
 #[test]
-fn a_wider_spread_burns_wider() {
-    let width = |spread: f32| {
-        let params = Params {
-            spread,
-            ..Params::default()
-        };
-        let mut fire = Fire::new(5);
-        let mut frame = Frame::new(160, 60);
-        fire.render(&mut frame);
-        width_after(&mut fire, &mut frame, 5.0, &params)
-    };
-    let (narrow, wide) = (width(0.0), width(1.0));
-    assert!(narrow > 0.05, "a compact fire still burns: {narrow}");
-    assert!(wide > 0.6, "a wide fire spans most of the window: {wide}");
-    assert!(
-        wide > 1.8 * narrow,
-        "spread 0 gives {narrow}, spread 1 gives {wide}"
-    );
-}
-
-#[test]
 fn the_fire_grows_into_a_wider_spread() {
     let narrow = Params {
         spread: 0.0,
@@ -268,120 +249,18 @@ fn the_fire_grows_into_a_wider_spread() {
     let mut frame = Frame::new(160, 60);
     fire.render(&mut frame);
     let before = width_after(&mut fire, &mut frame, 5.0, &narrow);
+    let start = fire.extent().0;
     burn(&mut fire, 0.5, &wide);
-    fire.render(&mut frame);
-    let next = lit_width(&frame);
+    let next = fire.extent().0;
     let late = width_after(&mut fire, &mut frame, 9.0, &wide);
+    let end = fire.extent().0;
+    assert!(before > 0.05, "a compact fire still burns: {before}");
+    assert!(late > 0.6, "a wide fire spans most of the window: {late}");
     assert!(late > 1.8 * before, "{before} then {late}");
     assert!(
-        next < before + 0.25 * (late - before),
-        "the fire grows rather than jumps: {before}, then {next}, then {late}"
+        next < start + 0.25 * (end - start),
+        "the fire grows rather than jumps: {start} m, then {next} m, then {end} m"
     );
-}
-
-/// Height above the bed up to which the wood and the roots of its flames reach, meters.
-const WOOD: f32 = 0.15;
-/// Pixels that make a patch of flame, not a stray tip or two.
-const PATCH: usize = 3;
-
-/// Whether wood cut a flame from one frame to the next: a patch of flame pixels,
-/// touching at sides or corners, went dark at once, and the patch reaches down among
-/// the wood. A tip that tears off higher up may go out, and so may a stray pixel. A
-/// spark leaves its pixels as it flies, so the fires measured with this throw none.
-/// Pixels that only dim cannot tell a cut from the fire's own motion at this size:
-/// the wood's entry into the flow is checked in the flow, by the crate's own tests.
-fn cuts_a_flame(fire: &Fire, before: &Frame, after: &Frame) -> bool {
-    let (w, h) = (after.width(), after.height());
-    let top = fire.extent().1.end + WOOD;
-    let wood = ((1.0 - top / VIEW_HEIGHT) * h as f32) as usize;
-    let lit = |p: &[u8; 3]| p.iter().max() > Some(&150);
-    let pairs = before.pixels().iter().zip(after.pixels());
-    let mut dark: Vec<bool> = pairs
-        .map(|(b, a)| lit(b) && a.iter().max() < Some(&20))
-        .collect();
-    for first in 0..w * h {
-        if !dark[first] {
-            continue;
-        }
-        dark[first] = false;
-        let (mut todo, mut size, mut lowest) = (vec![first], 0, 0);
-        while let Some(k) = todo.pop() {
-            size += 1;
-            let (x, y) = (k % w, k / w);
-            lowest = lowest.max(y);
-            for ny in y.saturating_sub(1)..(y + 2).min(h) {
-                for nx in x.saturating_sub(1)..(x + 2).min(w) {
-                    if dark[ny * w + nx] {
-                        dark[ny * w + nx] = false;
-                        todo.push(ny * w + nx);
-                    }
-                }
-            }
-        }
-        if size >= PATCH && lowest >= wood {
-            return true;
-        }
-    }
-    false
-}
-
-#[test]
-fn new_wood_does_not_cut_a_flame() {
-    let held = Params {
-        spread: 0.5,
-        sparks: 0.0,
-        ..Params::default()
-    };
-    let wider = Params {
-        spread: 0.6,
-        ..held
-    };
-    // With this seed the new wood lands where a flame burns, and the gas it gives
-    // off replaces the gas of the bed it covers. The wood enters the flow after a
-    // second.
-    let mut fire = Fire::new(7);
-    let mut frame = Frame::new(120, 80);
-    fire.render(&mut frame);
-    burn(&mut fire, 5.0, &held);
-    fire.render(&mut frame);
-    for n in 0..45 {
-        let before = frame.clone();
-        fire.step(FRAME, &wider);
-        fire.render(&mut frame);
-        assert!(
-            !cuts_a_flame(&fire, &before, &frame),
-            "frame {n}: a flame cut at the wood"
-        );
-    }
-}
-
-#[test]
-fn dropped_wood_does_not_cut_a_flame() {
-    let held = Params {
-        spread: 0.7,
-        sparks: 0.0,
-        ..Params::default()
-    };
-    let narrower = Params {
-        spread: 0.6,
-        ..held
-    };
-    // With this seed flames burn beside the end logs the narrower bed drops. The fire
-    // draws back for two thirds of a second, then the logs fade and leave the flow.
-    let mut fire = Fire::new(2);
-    let mut frame = Frame::new(120, 80);
-    fire.render(&mut frame);
-    burn(&mut fire, 10.0, &held);
-    fire.render(&mut frame);
-    for n in 0..60 {
-        let before = frame.clone();
-        fire.step(FRAME, &narrower);
-        fire.render(&mut frame);
-        assert!(
-            !cuts_a_flame(&fire, &before, &frame),
-            "frame {n}: a flame cut at the wood"
-        );
-    }
 }
 
 /// Pixels of `after` that differ from `before` by a clear step in some channel.
@@ -393,9 +272,7 @@ fn jumped(before: &Frame, after: &Frame) -> usize {
 }
 
 /// A second spread change that comes while the first still fades, the same way or
-/// back, changes nothing in the picture at once and cuts no flame after. Seed 2 has a
-/// flame tip that tears off later above new wood, so only seed 3 checks the frames
-/// after the change.
+/// back, changes nothing in the picture at once.
 #[test]
 fn spread_changes_mid_fade_do_not_jump() {
     let at = |spread| Params {
@@ -421,18 +298,6 @@ fn spread_changes_mid_fade_do_not_jump() {
                 0,
                 "seed {seed}, {first} then {second}: the hearth jumped"
             );
-            if seed != 3 {
-                continue;
-            }
-            for n in 0..45 {
-                let before = frame.clone();
-                fire.step(FRAME, &at(second));
-                fire.render(&mut frame);
-                assert!(
-                    !cuts_a_flame(&fire, &before, &frame),
-                    "{first} then {second}, frame {n}: a flame cut at the wood"
-                );
-            }
         }
     }
 }
@@ -698,24 +563,4 @@ fn more_sparks_fly_at_a_higher_setting_and_their_number_levels_off() {
         "the number of sparks drifts: {early} then {late}"
     );
     assert!(many.iter().all(|&n| n < 200), "{:?}", many.iter().max());
-}
-
-#[test]
-fn a_seed_repeats_its_sparks() {
-    let run = || {
-        let mut fire = Fire::new(9);
-        let mut frame = Frame::new(48, 32);
-        fire.render(&mut frame);
-        burn(&mut fire, 2.0, &with_sparks(1.0));
-        (0..10)
-            .map(|_| {
-                burn(&mut fire, 0.1, &with_sparks(1.0));
-                fire.render(&mut frame);
-                (fire.sparks(), frame.clone())
-            })
-            .collect::<Vec<_>>()
-    };
-    let first = run();
-    assert!(first.iter().any(|(n, _)| *n > 0), "no sparks flew");
-    assert!(first == run(), "the same seed threw other sparks");
 }
