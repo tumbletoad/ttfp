@@ -715,9 +715,20 @@ await withChrome({}, async (browser, origin) => {
         await page.keyboard.press('0');
         await page.touchscreen.tap(150, 480);
         await is('a tap', 'instrument fire pinned');
+        // Check before the next GPU sample can hide a blank display during a drag.
+        await page.waitForFunction(() => /\d/.test(document.querySelector('#lcd strong').textContent));
+        const readings = await page.evaluateHandle(() => {
+          const seen = [], value = document.querySelector('#lcd strong');
+          const read = () => seen.push(value.textContent);
+          window.addEventListener('pointermove', read);
+          window.addEventListener('pointerup', () => window.removeEventListener('pointermove', read), { once: true });
+          return seen;
+        });
         await slide([150, 480], [230, 520]);
         await is('a drag', 'instrument fire pinned');
         await touch('touchEnd');
+        const during = await readings.jsonValue();
+        assert.ok(during.length && during.every(text => /\d/.test(text)), `readings during drag: ${during}`);
         await is('a drag that ended', 'instrument fire pinned');
         await at(230, 520);
         await page.keyboard.press('7');

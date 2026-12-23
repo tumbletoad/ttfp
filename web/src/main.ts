@@ -1072,7 +1072,8 @@ async function start(): Promise<void> {
       finger.drag ||= Math.hypot(e.clientX - finger.left, e.clientY - finger.top) > 8;
       if (!finger.drag) return;
       aim(e, true);
-      thermo.pin(true);
+      // Pinning clears the last sample. Keep it visible between readings until the finger lifts.
+      if (!thermo.pinned) thermo.pin(true);
     }
   });
   canvas.addEventListener('pointerup', e => {
