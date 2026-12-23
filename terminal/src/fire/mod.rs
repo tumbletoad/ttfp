@@ -8,6 +8,7 @@
 mod glow;
 mod life;
 mod noise;
+mod pile;
 mod pressure;
 mod render;
 mod scene;
