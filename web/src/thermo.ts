@@ -90,6 +90,8 @@ export class Thermometer {
   v = 0.65;
   /** Half the picture's width, in the same heights. */
   private side = Infinity;
+  /** The part of x inside the picture. A narrow window holds the pin at its edge, and a wide one gives it back. */
+  private seen = 0;
   private split = 0.5;
   private aimed = 0;
   private gen = 0;
@@ -129,12 +131,13 @@ export class Thermometer {
 
   aim(x: number, v: number, force = false): void {
     if (this.pinned && !force) return;
-    x = Math.min(Math.max(x, -this.side), this.side);
+    const seen = Math.min(Math.max(x, -this.side), this.side);
     v = Math.min(Math.max(v, 0), 1);
-    if (x !== this.x || v !== this.v) this.aimed++;
+    if (seen !== this.seen || v !== this.v) this.aimed++;
     this.x = x;
+    this.seen = seen;
     this.v = v;
-    this.root.style.setProperty('--x', String(this.x));
+    this.root.style.setProperty('--x', String(this.seen));
     this.root.style.setProperty('--v', String(this.v));
     this.root.classList.toggle('left-half', x < 0);
     this.root.classList.toggle('high-pin', v < this.split);
@@ -168,7 +171,7 @@ export class Thermometer {
   }
 
   nudge(dx: number, dv: number, repeat = false): void {
-    this.aim(this.x + dx, this.v + dv, true);
+    this.aim(this.seen + dx, this.v + dv, true);
     if (repeat) this.say ??= '';
     else this.settle();
   }
@@ -208,7 +211,7 @@ export class Thermometer {
       this.side = w / h / 2;
       this.aim(this.x, this.v, true);
     }
-    const px = Math.min(Math.max(Math.floor(w / 2 + this.x * h), 0), w - 1), py = Math.min(Math.floor(this.v * h), h - 1);
+    const px = Math.min(Math.max(Math.floor(w / 2 + this.seen * h), 0), w - 1), py = Math.min(Math.floor(this.v * h), h - 1);
     const pitch = VIEW_HEIGHT / h, y = (h - py - 0.5) * pitch;
     // Divide last, as in heat_map. A pixel center can be exactly on a gas cell edge.
     const gx = ((2 * px + 1 - w) * ny + nx * h) / (2 * h);

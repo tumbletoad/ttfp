@@ -75,7 +75,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
     const fire = { probe: () => ({ ...renderer.probe, wood: ledger(), conditions: taken().conditions, grid }) } as unknown as Fire;
     const buffer = new Uint8Array(512);
     const meter: Thermometer = Object.assign(Object.create(Thermometer.prototype), {
-      on: true, x: 0, v: 0.8, side: 0.5, due: 0, buffer: { size: buffer.length },
+      on: true, seen: 0, v: 0.8, side: 0.5, due: 0, buffer: { size: buffer.length },
     });
     meter.encode({
       copyBufferToBuffer() {},
@@ -277,7 +277,7 @@ test('the probe never waits for a read, moves without announcing stale heat and 
   assert.equal(destroyed, 1);
 });
 
-test('a pin stays on its log in a wider window, and in the picture of a narrower one', () => {
+test('a pin stays on its log in a wider window, and waits at the edge of a narrower one', () => {
   Object.assign(globalThis, { GPUBufferUsage: { MAP_READ: 1, COPY_DST: 8 } });
   let now = 0, column = -1, crosshair = NaN;
   Object.defineProperty(performance, 'now', { value: () => now += 250, configurable: true });
@@ -305,4 +305,8 @@ test('a pin stays on its log in a wider window, and in the picture of a narrower
   assert.deepEqual(reads(960), [780, 0.5]);
   assert.deepEqual(reads(1200), [900, 0.5]);
   assert.deepEqual(reads(400), [399, 1 / 3], 'the edge');
+  assert.deepEqual(reads(960), [780, 0.5], 'back on its log');
+  reads(400);
+  thermometer.nudge(-0.0825, 0);
+  assert.equal(reads(960)[0], 630, 'a nudge starts from the edge, where the crosshair was');
 });
