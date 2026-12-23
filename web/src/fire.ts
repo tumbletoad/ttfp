@@ -77,8 +77,11 @@ function split(x: number, out: Float32Array, int: Int32Array, i: number, f: numb
   out[f] = x - n;
 }
 
+/** Less gas than one smouldering twig gives. Charred wood can leak a trace of it all night. */
+const FAINT = 6e-4;
+
 export type SavedFire = ReturnType<Fire['save']>;
-export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent'>;
+export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent' | 'hours'>;
 
 export class Fire {
   readonly opening: Opening | 'restored';
@@ -101,6 +104,8 @@ export class Fire {
   private spread: number;
   age = 0;
   steps = 0;
+  /** Seconds since the last flame. */
+  dark = 0;
   private readonly clock = new Clock();
   private stroke?: { x: number; y: number; toX: number; toY: number };
   private tip?: { tool: Tool; x: number; y: number; hit?: Hit; steam?: number };
@@ -142,6 +147,7 @@ export class Fire {
     } else {
       this.opening = 'restored';
       this.steps = start.steps;
+      this.dark = start.dark;
       this.wood.restore(start.wood);
       this.bed.restore(start.bed);
       this.scene = Scene.restore(this.hearth, start.scene).fit(w, h, this.spread);
@@ -156,7 +162,7 @@ export class Fire {
   save() {
     // A piece carried out of the picture only waits to be drawn there.
     const scene = this.exits.reduce((left, grain) => left.remove(grain, 'hand'), this.scene);
-    return { steps: this.steps, scene: scene.save(), wood: this.wood.save(), bed: this.bed.save() };
+    return { steps: this.steps, dark: this.dark, scene: scene.save(), wood: this.wood.save(), bed: this.bed.save() };
   }
 
   destroy(): void {
@@ -173,9 +179,14 @@ export class Fire {
     return fits;
   }
 
+  /** Whether new wood still comes by itself. */
+  get tended(): boolean {
+    return this.wood.tending;
+  }
+
   get tending(): Tending {
-    const { autoFeed, target, autoKind, clearSpent } = this.wood;
-    return { autoFeed, target, autoKind, clearSpent };
+    const { autoFeed, target, autoKind, clearSpent, hours } = this.wood;
+    return { autoFeed, target, autoKind, clearSpent, hours };
   }
 
   set tending(options: Tending) {
@@ -416,6 +427,7 @@ export class Fire {
     }
     this.breathe(s);
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
+    this.dark = s[STEP.flow] > FAINT ? 0 : this.dark + DT;
     if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));

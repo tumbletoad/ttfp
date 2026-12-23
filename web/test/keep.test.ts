@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Fire } from '../src/fire';
-import { DT } from '../src/grid';
+import { DT, STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import { grip, inFrame, type Log } from '../src/scene';
 import { hearth } from './hearth';
 
 const params = defaults();
-const run = (fire: Fire, seconds: number) => { for (let i = Math.round(seconds / DT); i > 0; i--) fire.advance(DT, params, 1); };
+const run = (fire: Fire, seconds: number, p = params) => { for (let i = Math.round(seconds / DT); i > 0; i--) fire.advance(DT, p, 1); };
 const manual = (fire: Fire) => { fire.tending = { ...fire.tending, autoFeed: false }; };
 const take = (fire: Fire, logs: readonly Log[]) => { for (const l of logs) fire.tend(fire.scene.remove(l.grain, 'hand')); };
 const inView = ({ scene }: Fire) => scene.logs.filter(l => inFrame(l, scene.halfWidth));
@@ -47,6 +47,49 @@ test('a tower built by hand stands and burns on in a reopened page', () => {
     const was = burned[i][j];
     assert.ok(Math.abs(v - was) <= 0.02 * Math.abs(was) + 1e-9, `${v} for ${was}`);
   }));
+});
+
+test('a fire that gets wood for a while burns out after it, also in a reopened page', () => {
+  const fire = hearth(4);
+  run(fire, 60);
+  fire.tending = { ...fire.tending, target: 'small', hours: 0.05 };
+  run(fire, 90);
+  // Another setting does not start the time again.
+  fire.tending = { ...fire.tending, clearSpent: false };
+  const again = reopen(fire, 4);
+  for (const f of [fire, again]) {
+    run(f, 88);
+    assert.ok(f.tended && !f.dark);
+    run(f, 4);
+    assert.ok(!f.tended);
+    const grain = f.scene['nextGrain'];
+    run(f, 1200);
+    assert.equal(laid(f, grain), 0);
+    assert.ok(f.dark > 60 && f['bed'].at(0.4, 0) < 0.06);
+    // The time without a flame decides when the screen may sleep, so a reload must not restart it.
+    assert.equal(reopen(f, 4).dark, f.dark);
+  }
+  // Choosing no end brings it back, and so does switching to Manual and back.
+  fire.tending = { ...fire.tending, hours: 0 };
+  manual(again);
+  again.tending = { ...again.tending, autoFeed: true };
+  for (const f of [fire, again]) {
+    const grain = f.scene['nextGrain'];
+    run(f, 120);
+    assert.ok(laid(f, grain) > 0 && !f.dark);
+  }
+});
+
+test('one smouldering twig counts as a fire, and the trace of gas it leaves does not', () => {
+  const fire = hearth(3, 960, 600, 'embers'), smoulder = { ...params, burn: 0.2 };
+  manual(fire);
+  fire.tend(fire.scene.add(fire.scene.fresh('hand', 'twig')!, true)!);
+  for (let i = 0; i < 13; i++) {
+    run(fire, 60, smoulder);
+    assert.ok(fire.dark < 200, `${fire.dark} s without a flame`);
+  }
+  run(fire, 540, smoulder);
+  assert.ok(fire['volume'].grid.step[STEP.flow] > 0 && fire.dark > 300);
 });
 
 test('an automatic fire keeps its pile and its schedule, also in another window', () => {

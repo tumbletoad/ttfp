@@ -341,10 +341,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     else if (sweepExit) select();
   }
   function quickAdd(log: Log) {
-    const { scene, bed, tending } = fire();
+    const { scene, bed, tended } = fire();
     const [x, , z] = middle(log).point;
     // Cold fragments can outlast the fire. Trust the coals even under a full pile.
-    const centre = !tending.autoFeed && bed.at(0, 0) > bed.at(x, z) + 0.3;
+    const centre = !tended && bed.at(0, 0) > bed.at(x, z) + 0.3;
     return scene.add(log, centre);
   }
   function addWood(at?: Point) {
