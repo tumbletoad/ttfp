@@ -2,23 +2,13 @@
 // projections and light the hearth at the canvas's own resolution.
 
 import type { EmberBed } from './bed';
-import { BED_TOP, cameraWgsl, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT, WALL } from './camera';
+import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT, WALL } from './camera';
 import type { Volume } from './volume';
-import noiseWgsl from './gpu/noise.wgsl';
-import viewWgsl from './gpu/view.wgsl';
-import lightWgsl from './gpu/light.wgsl';
-import emitWgsl from './gpu/emit.wgsl';
-import pyramidWgsl from './gpu/pyramid.wgsl';
-import frameWgsl from './gpu/frame.wgsl';
 import { SURFACE_TAU } from './material';
-import compositeWgsl from './gpu/composite.wgsl';
-import heatMapWgsl from './gpu/heat-map.wgsl';
-import material from './gpu/material.wgsl';
-import toneWgsl from './gpu/tone.wgsl';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP } from './grid';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth } from './scene';
-import { compile } from './pipelines';
+import { compile, shader } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
 import type { Poses } from './poses';
 import { flameFront, sootTable, tint } from './spectrum';
@@ -92,12 +82,11 @@ const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, 
 
 async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const lightTarget = lightFormat(device);
-  const module = (code: string): GPUShaderModule => device.createShaderModule({ code });
-  const light = module(cameraWgsl + noiseWgsl + viewWgsl + lightWgsl + emitWgsl);
-  const pyramid = module(pyramidWgsl);
-  const frame = module(viewWgsl + frameWgsl);
-  const composite = module(cameraWgsl + viewWgsl + lightWgsl + material + compositeWgsl + heatMapWgsl);
-  const tone = module(toneWgsl);
+  const light = shader(device, 'emit');
+  const pyramid = shader(device, 'pyramid');
+  const frame = shader(device, 'frame');
+  const composite = shader(device, 'composite');
+  const tone = shader(device, 'tone');
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
   // Only ash, drops and vapour attenuate the light behind them.

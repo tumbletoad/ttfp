@@ -1,31 +1,24 @@
-import { cameraWgsl } from './camera';
 import { DEPTH_CELLS, Grid } from './grid';
-import noise from './gpu/noise.wgsl';
-import grid from './gpu/grid.wgsl';
-import fire from './gpu/fire.wgsl';
-import sparks from './gpu/sparks.wgsl';
-import scene from './gpu/scene.wgsl';
-import voxel from './gpu/voxel.wgsl';
-import plume from './gpu/plume.wgsl';
 import type { Poses } from './poses';
-import { compile } from './pipelines';
+import { compile, shader } from './pipelines';
+import type { Shader } from './shaders';
 import type { Passes } from './timing';
 
 type Resource = GPUTexture | GPUBuffer | GPUBufferBinding | GPUSampler;
 type Dispatch = (pass: GPUComputePassEncoder) => void;
 
 function solverPipelines(device: GPUDevice) {
-  const shader = (code: string) => {
-    const module = device.createShaderModule({ code });
+  const compute = (name: Shader) => {
+    const module = shader(device, name);
     return (entryPoint: string): GPUComputePipelineDescriptor => ({ layout: 'auto', compute: { module, entryPoint } });
   };
-  const room = shader(noise + grid + fire);
-  const gas = shader(cameraWgsl + noise + grid + plume);
-  const hearth = shader(cameraWgsl + noise + scene + voxel);
+  const room = compute('fire');
+  const gas = compute('plume');
+  const hearth = compute('voxel');
   return compile(device, {
     feed: gas('feed'),
     voxelize: hearth('voxelize'), refresh: hearth('refresh'), columns: hearth('columns'), affected: hearth('affected'),
-    sparks: shader(noise + grid + sparks)('sparks'),
+    sparks: compute('sparks')('sparks'),
     eddies: room('eddies'), gusts: room('gusts'), sources: room('sources'), totals: room('totals'),
     predict: gas('predict'), burn: gas('burn'),
     transport: gas('transport'), divergence: gas('divergence'), relax: gas('relax'), project: gas('project'), adopt: gas('adopt'),

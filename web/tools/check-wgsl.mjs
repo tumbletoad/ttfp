@@ -6,25 +6,15 @@
 import { readFileSync } from 'node:fs';
 import { withChrome } from './chrome.mjs';
 import { cameraWgsl } from '../src/camera.ts';
+import { modules } from '../src/shaders.ts';
 
-const modules = {
-  plume: ['camera', 'noise', 'grid', 'plume'],
-  voxel: ['camera', 'noise', 'scene', 'voxel'],
-  fire: ['noise', 'grid', 'fire'],
-  sparks: ['noise', 'grid', 'sparks'],
-  emit: ['camera', 'noise', 'view', 'light', 'emit'],
-  pyramid: ['pyramid'],
-  frame: ['view', 'frame'],
-  composite: ['camera', 'view', 'light', 'material', 'composite', 'heat-map'],
-  surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
-  tone: ['tone'],
-};
 const sources = Object.fromEntries(
   Object.entries(modules).map(([name, parts]) => {
     const lines = [];
     let code = '';
     for (const p of parts) {
-      const source = p === 'camera' ? cameraWgsl : readFileSync(new URL(`../src/gpu/${p}.wgsl`, import.meta.url), 'utf8');
+      // The page's WGSL loader ends each file with a newline.
+      const source = p === 'camera' ? cameraWgsl : readFileSync(new URL(`../src/gpu/${p}.wgsl`, import.meta.url), 'utf8') + '\n';
       code += source;
       for (const [i] of source.split('\n').slice(0, -1).entries()) lines.push(p === 'camera' ? 'camera.ts' : `${p}.wgsl:${i + 1}`);
     }
