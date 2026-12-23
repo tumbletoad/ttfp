@@ -213,7 +213,7 @@ function hearth(open = false) {
   let taps = 0;
   const fire = {
     scene: pile(),
-    tending: { autoFeed: false },
+    tended: false,
     bed: { at: (_x: number, _z: number) => 1 },
     tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
     ash: [] as [number, number][],
@@ -825,7 +825,7 @@ test('Quick Add follows warmer coals in Manual even when many pieces remain', ()
   for (const mode of ['dying', 'hot', 'automatic', 'pile', 'wet centre']) {
     const h = hearth(), { fire } = h;
     if (mode !== 'pile') for (const grain of h.grains().slice(1)) fire.scene = fire.scene.remove(grain, 'hand');
-    fire.tending.autoFeed = mode === 'automatic';
+    fire.tended = mode === 'automatic';
     fire.bed.at = x => {
       if (mode === 'hot') return 1;
       if (mode === 'wet centre') return Math.abs(x) < 0.1 ? 0 : 0.6;

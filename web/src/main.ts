@@ -42,7 +42,10 @@ const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const panel = document.querySelector<HTMLDialogElement>('#panel')!;
 const keepOn = panel.querySelector<HTMLInputElement>('[name=awake]')!;
-const keepAwake = awake(() => keepOn.checked && !canvas.hidden, navigator.wakeLock);
+/** Seconds the coals hold the screen after the last flame. */
+const AFTERGLOW = 300;
+let out = false;
+const keepAwake = awake(() => keepOn.checked && !canvas.hidden && !out, navigator.wakeLock);
 
 const QUALITIES = ['auto', 'high', 'medium', 'low'] as const;
 type Quality = (typeof QUALITIES)[number];
@@ -347,6 +350,9 @@ async function start(): Promise<void> {
   const mode = choices.namedItem('feed') as RadioNodeList;
   const amount = choices.namedItem('load') as RadioNodeList;
   const stock = choices.namedItem('stock') as RadioNodeList;
+  const hours = choices.namedItem('hours') as RadioNodeList;
+  // This goes with the fire, not with the settings.
+  hours.value = String(kept?.fire.wood.lasts ?? 0);
   const clear = panel.querySelector<HTMLInputElement>('[name=clear]')!;
   const recipe = panel.querySelector('#recipe')!;
   if (stored.tending) {
@@ -357,10 +363,10 @@ async function start(): Promise<void> {
   }
   const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
   const supply = (): Tending => {
-    recipe.textContent = option('load') + ' · ' + option('stock');
+    recipe.textContent = [option('load'), option('stock'), ...hours.value === '0' ? [] : [option('hours')]].join(' · ');
     tray.querySelector('small')!.textContent = option('feed');
     return { autoFeed: mode.value === 'auto', target: amount.value as Tending['target'],
-      autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked };
+      autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked, hours: Number(hours.value) };
   };
   const tray = document.querySelector<HTMLElement>('#tray')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
@@ -603,7 +609,7 @@ async function start(): Promise<void> {
   panel.addEventListener('change', (e) => {
     const t = e.target;
     if (!(t instanceof HTMLInputElement)) return;
-    if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t === clear) {
+    if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
       const tending = supply();
       fire.tending = tending;
       save({ tending });
@@ -975,6 +981,10 @@ async function start(): Promise<void> {
     }
     if (now > reportAt) {
       reportAt = now + 1000;
+      if (out !== fire.dark > AFTERGLOW) {
+        out = !out;
+        keepAwake();
+      }
       cpu?.open('govern');
       govern(timing?.report()?.mean);
       cpu?.close();
@@ -1009,6 +1019,8 @@ async function start(): Promise<void> {
   keepOn.checked = stored.awake !== false;
   // Some web views have no screen lock.
   keepOn.parentElement!.hidden = !navigator.wakeLock;
+  // A fire that was out before the reload must not ask for the screen again.
+  out = fire.dark > AFTERGLOW;
   keepAwake();
   // A hidden tab loses the lock, and Safari grants the first one only after a press.
   document.addEventListener('visibilitychange', keepAwake);

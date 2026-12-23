@@ -208,6 +208,8 @@ export class Wood {
   private ceiling = Infinity;
   private restart = false;
   private last = 0;
+  private lasts = 0;
+  private until = Infinity;
   private pending?: { scene: Scene; work: Generator<void, Scene> };
   /** Gas-equivalent stock locked in the coals, no longer volatile. */
   coals = 0;
@@ -229,6 +231,7 @@ export class Wood {
       return;
     }
     this.ceiling = Infinity;
+    this.wind();
     if (this.cleared) {
       this.cleared = false;
       this.nextFeed = 0;
@@ -236,8 +239,23 @@ export class Wood {
     }
   }
 
+  /** How long the tender goes on, from this choice or from switching automatic on. 0 is for good. */
+  get hours(): number {
+    return this.lasts;
+  }
+
+  set hours(hours: number) {
+    if (hours === this.lasts) return;
+    this.lasts = hours;
+    this.wind();
+  }
+
+  private wind(): void {
+    this.until = this.lasts ? this.last + 3600 * this.lasts : Infinity;
+  }
+
   get tending(): boolean {
-    return this.autoFeed && !this.cleared;
+    return this.autoFeed && !this.cleared && this.last < this.until;
   }
 
   private add(dry: Log, stock = 1, kelvin = 300): Fuel {
@@ -256,15 +274,15 @@ export class Wood {
    * the next one still counts it as the visitor's. JSON has no Infinity.
    */
   save() {
-    const { nextFeed, cleared, last, coals, ceiling } = this;
+    const { nextFeed, cleared, last, lasts, until, coals, ceiling } = this;
     const fuel = [...this.logs.values()].map(({ dry, settled, parts }) => ({ dry, settled,
       parts: parts.map(({ capacity, initial, left, kelvin, moisture, damp, coat }) => ({ capacity, initial, left, kelvin, moisture, damp, coat })) }));
-    return { nextFeed, cleared, last, coals, ceiling: ceiling < Infinity ? ceiling : undefined, fuel };
+    return { nextFeed, cleared, last, lasts, until: lasts ? until : undefined, coals, ceiling: ceiling < Infinity ? ceiling : undefined, fuel };
   }
 
   /** Takes up a saved ledger. The next layout finds the wood it belongs to. */
-  restore({ fuel, ceiling = Infinity, ...plans }: ReturnType<Wood['save']>): void {
-    Object.assign(this, plans, { ceiling });
+  restore({ fuel, ceiling = Infinity, until = Infinity, ...plans }: ReturnType<Wood['save']>): void {
+    Object.assign(this, plans, { ceiling, until });
     for (const { dry, settled, parts } of fuel) {
       const piece = this.add(dry);
       piece.settled = settled;
