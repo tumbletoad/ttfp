@@ -243,12 +243,16 @@ test('a view that widens under a held piece gets its wood once the hand lets go'
   }
 });
 
-test('a grip cancelled after the last piece in view went leaves the hearth cleared', () => {
-  let before = hearth(1, 469, 357);
-  for (const log of before.logs.slice(0, -1)) before = before.remove(log.grain, 'hand');
-  const last = before.logs[0].grain, log = before.fresh()!;
-  const held = before.hold(log, 0.5).remove(last, 'hand');
-  assert.equal(before.resume(held, log.grain).fit(900, 357).logs.length, 0);
+test('a grip cancelled after the last piece in view went is cleared only if a hand took it', () => {
+  for (const by of ['hand', undefined] as const) {
+    let before = hearth(17, 430, 900);
+    const [last, ...others] = before.logs.filter(l => inFrame(l, before.halfWidth));
+    for (const l of others) before = before.remove(l.grain);
+    const log = before.fresh()!;
+    const back = before.resume(before.hold(log, 0.5).remove(last.grain, by), log.grain);
+    assert.ok(!back.woodInView());
+    assert.equal(back.fit(1500, 900).logs.length > back.logs.length, by === undefined);
+  }
 });
 
 test('resize extends a tended bed once, remembers removals, and respects an empty fire', () => {
