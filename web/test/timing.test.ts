@@ -44,9 +44,9 @@ function swept(iv: [number, number][]): { union: number; own: number[] } {
   const own: number[] = [];
   const begin = iv.map((i) => i[0]);
   const end = iv.map((i) => i[1]);
-  const union = sweep(begin, end, iv.length, new Float64Array(2 * iv.length), own);
-  // A frame nobody records takes the union alone, by another way.
-  assert.equal(sweep(begin, end, iv.length, new Float64Array(2 * iv.length)), union);
+  const union = sweep(begin, end, iv.length, new Uint32Array(iv.length), own);
+  // The meter gets the same total when nobody records.
+  assert.equal(sweep(begin, end, iv.length, new Uint32Array(iv.length)), union);
   return { union, own };
 }
 
@@ -64,6 +64,11 @@ test('passes that partly overlap share the overlap', () => {
 
 test('identical passes share all of it', () => {
   assert.deepEqual(swept([[1, 5], [1, 5], [1, 5]]), { union: 4, own: [4 / 3, 4 / 3, 4 / 3] });
+});
+
+test('out-of-order and nested passes keep their shares in submission order', () => {
+  const r = swept([[6, 9], [0, 10], [4, 6], [1, 3], [2, 2]]);
+  assert.deepEqual(r, { union: 10, own: [1.5, 6.5, 1, 1, 0] });
 });
 
 test('a pass not read is left out, and the others own the union', () => {
