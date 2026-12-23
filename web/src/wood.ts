@@ -3,7 +3,7 @@ import { type AutoKind, choose, gap, type Goal, goal, MIN_FEED_GAP, type Size, w
 import { DT } from './grid';
 import { gasPerMeter, PATCH_LIFE, STEADY } from './life';
 import { STRIKE_SPEED } from './motion';
-import { type Key, noise, placeSeed, Rng } from './rng';
+import { type Key, lattice, noise, placeSeed, Rng } from './rng';
 import { FIRST_FRESH, grip, half, type Hit, type Load, type Log, type Scene, smooth, type Stock, type Strike } from './scene';
 import { kilograms } from './solid';
 
@@ -118,8 +118,8 @@ class Section {
     return 1 - this.left / this.capacity;
   }
 
-  constructor(log: Log, readonly owner: number, i: number, stock: number, kelvin: number) {
-    const a = radius(log, i), b = radius(log, i + 1);
+  constructor(public log: Log, readonly owner: number, readonly third: number, stock: number, kelvin: number) {
+    const a = radius(log, third), b = radius(log, third + 1);
     const length = Math.hypot(log.b[0] - log.a[0], log.b[1] - log.a[1], log.b[2] - log.a[2]) / 3;
     this.radius = 0.5 * (a + b);
     this.area = Math.PI * (a + b) * Math.hypot(length, a - b);
@@ -213,6 +213,9 @@ export class Wood {
   private pending?: { scene: Scene; work: Generator<void, Scene> };
   /** Gas-equivalent stock locked in the coals, no longer volatile. */
   coals = 0;
+  /** Heat spent drying fresh wood this step, kg·K, and one source in proportion to its share. */
+  evaporated = 0;
+  drying?: Section;
   // Kelvin, m³/s, a fresh zero for the GPU's vent weights, and fraction consumed.
   data = new Float32Array(4);
 
@@ -391,6 +394,7 @@ export class Wood {
         }
       }
       parts.forEach((s, i) => {
+        s.log = log;
         s.radius = (radius(log, i) + radius(log, i + 1)) / 2;
         const u = (i + 0.5) / 3;
         s.x = log.a[0] + u * (log.b[0] - log.a[0]);
@@ -742,6 +746,8 @@ export class Wood {
       a.base = Math.max(a.base, toA * b.radiant);
       b.base = Math.max(b.base, toB * a.radiant);
     }
+    this.evaporated = 0;
+    this.drying = undefined;
     for (const s of this.active) {
       const target = 300 + heating(s.base, s.flame);
       const warm = Math.max(s.warm, WARM * s.flame);
@@ -753,6 +759,9 @@ export class Wood {
         const used = Math.min(s.moisture, (next - 373) * mass);
         s.moisture -= used;
         next -= used / mass;
+        this.evaporated += used;
+        const draw = 0.5 * (1 + lattice(this.patches, s.owner, Math.round(t / DT)));
+        if (draw * this.evaporated < used) this.drying = s;
       }
       this.data[4 * s.owner] = next;
       s.kelvin = this.data[4 * s.owner];

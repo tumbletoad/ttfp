@@ -4,7 +4,7 @@ import { DEPTH_CELLS, DT, Grid, PARTICLE_FLOATS, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
-import { type Key, Rng, fbm, placeSeed } from './rng';
+import { type Key, Rng, fbm, noise, placeSeed } from './rng';
 import { crumble, lasts } from './crumble';
 import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
 import { type Tool, Wood } from './wood';
@@ -448,6 +448,23 @@ export class Fire {
     }
     this.breathe(s);
     s[STEP.flow] = this.wood.step(t, reach, w.release * VENTS * FUEL_DEPTH, s[STEP.wander]) / FUEL_DEPTH;
+    // Steam shares the spray's mist, but only where the drying face is visible.
+    const { drying, evaporated } = this.wood;
+    if (drying && !tip) {
+      const { log, third, owner, radius } = drying;
+      const { a, b } = log;
+      // Three fixed sources would leave a row of evenly spaced plumes.
+      const u = (third + 0.5 + 0.42 * noise(this.wanderKey, t * 3, owner)) / 3;
+      const x = a[0] + u * (b[0] - a[0]);
+      const z = a[2] + u * (b[2] - a[2]);
+      const at = a[1] + u * (b[1] - a[1]) - SLANT * z + 0.5 * radius;
+      const face = this.scene.pick(x, at);
+      if (face?.log === log && Math.min(2, Math.floor(3 * face.u)) === third) {
+        s[STEP.aim] = x;
+        s[STEP.aim + 1] = at;
+        s[STEP.steam] = 0.75 * evaporated / (evaporated + 0.4);
+      }
+    }
     this.dark = s[STEP.flow] > FAINT ? 0 : this.dark + DT;
     if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
     this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
