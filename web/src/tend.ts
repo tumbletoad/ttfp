@@ -199,8 +199,6 @@ interface Hand {
   shown: number;
   visible: number;
   trim?: Trim;
-  shortcut?: () => void;
-  next?: { down: PointerEvent; path: (PointerEvent | WheelEvent)[] } | { keyDown: KeyboardEvent; up?: boolean };
 }
 
 function fingers(first: PointerEvent, other: PointerEvent) {
@@ -448,14 +446,18 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     document.body.classList.remove('lifting');
     select();
   }
-  // A released grip only needs to wait for the last notch's held step.
+  // A released grip still owes the last notch a held step. A new press or key takes that step at once.
   function finishGrip() {
-    if (hand?.last.type === 'pointerup' && !hand.trim?.pending) sampleHand();
+    if (hand?.last.type !== 'pointerup') return;
+    if (hand.trim?.pending) {
+      sampleHand();
+      fire().settle();
+    }
+    sampleHand();
   }
   function shortcut(run: () => void) {
     finishGrip();
-    if (hand?.last.type === 'pointerup' && !hand.next) hand.shortcut = run;
-    else if (!busy()) run();
+    if (!busy()) run();
   }
   function key(e: KeyboardEvent, remoteExit?: HTMLElement) {
     if (e.key !== 'Escape') finishGrip();
@@ -468,10 +470,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
         add.focus();
         return true;
       }
-    }
-    if (hand?.shortcut && e.target === canvas && (e.key === 'Enter' || e.key === ' ')) {
-      if (!e.repeat) hand.next ??= { keyDown: e };
-      return true;
     }
     if (e.target !== canvas || !armed || !enabled() || hand || sweep || stroke) return false;
     if (heldKey) sweepExit = undefined;
@@ -510,8 +508,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     return true;
   }
   function keyUp(value: string) {
-    const press = hand?.next;
-    if (press && 'keyDown' in press && press.keyDown.key === value) press.up = true;
     if (!heldKey || value !== heldKey) return;
     releaseKey();
     // On a remote without chords, offer another aim. A second OK must not dig deeper.
@@ -525,10 +521,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   });
   canvas.addEventListener('blur', () => {
     if (heldKey) cancel();
-    if (hand?.next && 'keyDown' in hand.next) {
-      hand.next = undefined;
-      hand.shortcut = undefined;
-    }
     mark.hidden = true;
   });
   const begin = (e: PointerEvent) => {
@@ -540,12 +532,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!e.isPrimary && e.pointerType === 'touch' && e.currentTarget === canvas && hand?.down.pointerType === 'touch' &&
         hand.last.type !== 'pointerup' && (!hand.fromAdd || hand.dragged)) {
       hand.pinch ??= fingers(hand.last, e);
-      return;
-    }
-    // Keep one new press while the last notch still needs its held step.
-    if (hand?.last.type === 'pointerup' && !hand.next && e.currentTarget === canvas && e.isPrimary && e.button === 0) {
-      hand.next = { down: e, path: [] };
-      capture(canvas, e.pointerId);
       return;
     }
     leaveRemote();
@@ -620,25 +606,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (hand) capture(fromAdd ? add : canvas, e.pointerId);
   };
 
-  function waitingPointer(id?: number) {
-    const press = hand?.next;
-    if (press && 'down' in press && (id === undefined || press.down.pointerId === id) &&
-        press.path.at(-1)?.type !== 'pointerup') return press;
-  }
-  function remember(path: (PointerEvent | WheelEvent)[], e: PointerEvent | WheelEvent) {
-    // If stepping stalls, drop the gesture rather than replaying a truncated sweep.
-    if (path.length >= 128) forgetPress();
-    else path.push(e);
-  }
-  function forgetPress() {
-    if (!hand?.next) return;
-    const press = hand.next;
-    hand.next = undefined;
-    if ('down' in press && canvas.hasPointerCapture(press.down.pointerId)) canvas.releasePointerCapture(press.down.pointerId);
-  }
   const end = () => {
     if (!hand) return;
-    forgetPress();
     const { down, fromAdd } = hand;
     hand = latest = undefined;
     if (armed === 'move' && !lifted) select();
@@ -658,7 +627,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
 
   function stopSpraying() {
     breeze = undefined;
-    forgetPress();
     taps.length = 0;
     releaseKey();
     stopStroke();
@@ -702,7 +670,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       touchedWood = true;
       if (onCoals(ash.at)) fire().blow(ash.at.x);
     }
-    if (hand?.next) finishGrip();
     // A quick tap can end before the next tick. Let go of the pointer
     // immediately and spend its dose even if another tool is selected.
     if (taps.length) {
@@ -792,7 +759,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       if (!turning && !add.classList.contains('target') && leaves(hand.visible, visible, hand.shown)) {
         if (fresh && !hand.fromAdd) return cancel();
         fire().depart(scene.place(log)!, log.grain);
-        return release(hand);
+        return end();
       }
       hand.visible = visible;
       if (!between && hand.trim?.pending) {
@@ -838,23 +805,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!next) return cancel();
     // A hand or a tap that moves wood from the fire starts its memory. New wood has none to keep.
     fire().tend(next, false, fresh ? undefined : grain);
-    release(hand);
-  }
-
-  function release({ shortcut: queued, next: press }: Hand) {
     end();
-    queued?.();
-    if (press && 'down' in press) {
-      begin(press.down);
-      // Joining only the endpoints of a curved sweep can erase wood it never touched.
-      for (const event of press.path) {
-        if ('deltaMode' in event) scroll(event);
-        else track(event);
-      }
-    } else if (press) {
-      key(press.keyDown);
-      if (press.up) keyUp(press.keyDown.key);
-    }
   }
 
   canvas.addEventListener('pointerdown', begin);
@@ -875,12 +826,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   add.addEventListener('pointerdown', begin);
   function scroll(e: WheelEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey || !(e.deltaX || e.deltaY)) return;
-    const press = waitingPointer();
-    if (press?.down.pointerType === 'mouse') {
-      e.preventDefault();
-      remember(press.path, e);
-      return;
-    }
     if (!hand || hand.last.type === 'pointerup' || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged)) return;
     e.preventDefault();
     // Shift can arrive as either axis. One wheel notch is about three lines or 100 CSS pixels.
@@ -1011,11 +956,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       else if (e.type === 'pointerup') ash.released = true;
     }
     if (heldKey) return;
-    const press = waitingPointer(e.pointerId);
-    if (press) {
-      remember(press.path, e);
-      return;
-    }
     if (!mark.hidden && e.type === 'pointermove' && (armed !== 'chop' || e.target !== canvas)) mark.hidden = true;
     if (stroke) {
       if (e.pointerId !== stroke.pointerId) return;
@@ -1086,11 +1026,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       while (trail.length > 2 && trail[1].t < e.timeStamp / 1000 - 0.25) trail.shift();
       hand.dragged ||= moved(hand.down, e) && (!hand.fresh || !add.contains(document.elementFromPoint(e.clientX, e.clientY)));
       latest = e;
-      if (e.type === 'pointerup') {
-        if (!hand.trim?.pending) sampleHand();
-        // While the last notch settles, Enter belongs to the hearth, not Add.
-        else if (hand.fromAdd && document.activeElement === add) canvas.focus();
-      }
+      if (e.type === 'pointerup' && !hand.trim?.pending) sampleHand();
     } else if (e.type === 'pointermove' && e.pointerType === 'mouse') latest = e.target === canvas ? e : undefined;
   }
   window.addEventListener('pointermove', track);
@@ -1100,7 +1036,6 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       // Touch releases its implicit capture after pointerup, before click.
       if (breeze?.from.pointerId === e.pointerId && (breeze.last?.type !== 'pointerup' || event === 'pointercancel')) breeze = undefined;
       if (ash?.down.pointerId === e.pointerId && (!ash.released || event === 'pointercancel')) ash = undefined;
-      if (waitingPointer(e.pointerId)) forgetPress();
       if (hand?.pinch?.other.pointerId === e.pointerId) hand.pinch = undefined;
       if (sweep?.pointerId === e.pointerId ||
           stroke?.pointerId === e.pointerId ||
