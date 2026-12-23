@@ -360,7 +360,7 @@ test('drawing a collision follows the substep trajectory without delivering its 
   const live = stack.toss(drop, 0, -2, 0.7)!, control = stack.toss(drop, 0, -2, 0.7)!;
   let together = false;
   for (let i = 0; i < 80; i++) {
-    const half = control.fit(control.width, control.height);
+    const half = control.copy();
     half.advance(DT / 2);
     const shown = live.glide(DT, 0.5);
     if (shown?.size === 2) together = true;

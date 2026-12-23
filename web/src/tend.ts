@@ -601,7 +601,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (placing) {
       latest = e;
       sampleHand(true);
-    } else fire().tend(caught ? before.hold(hit.log, hit.u) : before.fit(before.width, before.height), true);
+    } else fire().tend(caught ? before.hold(hit.log, hit.u) : before.copy(), true);
     if (hand) capture(fromAdd ? add : canvas, e.pointerId);
   };
 
