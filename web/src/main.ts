@@ -1211,6 +1211,8 @@ async function start(): Promise<void> {
     // A presented WebGPU texture is discarded. Read it in the same turn as a draw.
     const id = ++snapshot;
     photo.textContent = 'Preparing…';
+    // The photo has the full light of the fire, so show it too.
+    for (const fade of canvas.getAnimations()) fade.finish();
     draw();
     canvas.toBlob(blob => {
       if (!paused.open || id !== snapshot) return;
