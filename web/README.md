@@ -70,7 +70,9 @@ To build a tower, lay each log across two supports and let it settle before you 
 
 Choose a tool, hold on the hearth and move to aim. The tool stays selected until you put it away. Water cools the flames and leaves wood damp. Fuel gives a hot patch a short flare. The blowtorch can light cold wood. A piece in front shields the wood behind it.
 
-Sweep the mouse through a flame to bend it briefly. Tap the pale ash on the coals to brush a little aside. Hold there to blow. The coals glow up, shed their ash and throw a few sparks. Drag along the bed to take the breath with you. On a dying fire this can bring back coals that still glow, enough to light a fresh twig. Coals that have gone out stay cold.
+Sweep the mouse through a flame to bend it briefly. With a finger or pen, start in open air and swipe through the flame.
+
+Tap the pale ash on the coals to brush a little aside. Hold there to blow. The coals glow up, shed their ash and throw a few sparks. Drag along the bed to take the breath with you. On a dying fire this can bring back coals that still glow, enough to light a fresh twig. Coals that have gone out stay cold.
 
 ### Keyboard and remote
 

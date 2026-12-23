@@ -223,6 +223,8 @@ function hearth(open = false) {
     },
     breaths: [] as number[],
     blow(x: number) { this.breaths.push(x); },
+    gusts: [] as number[][],
+    stir(x: number, y: number, from: { x: number; y: number }) { this.gusts.push([from.x, from.y, x, y]); },
     sweepSpent(_x: number, _y: number) { return false; },
     strokes: [] as [string, number, number][],
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
@@ -269,6 +271,56 @@ function hearth(open = false) {
   return { canvas, add, mark, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
 
+test('a swipe stirs each stretch once, including a flick released between steps', () => {
+  for (const pointerType of ['touch', 'pen']) {
+    const h = hearth(), down = { pointerType, button: 0, buttons: 1 };
+    h.send(h.canvas, 'pointerdown', -0.08, 0.6, down);
+    h.send(h.window, 'pointermove', 0, 0.6, down);
+    h.step();
+    h.step();
+    h.send(h.window, 'pointerup', 0.08, 0.65, { ...down, buttons: 0 });
+    h.send(h.window, 'lostpointercapture', 0.08, 0.65, down);
+    if (pointerType === 'pen') h.send(h.window, 'pointermove', 0.2, 0.7, { ...down, buttons: 0 });
+    h.step();
+    h.step();
+    assert.equal(h.fire.gusts.length, 2);
+    assert.ok(h.hands.touchedWood, 'a swipe consumes the click even in open air');
+    const expected = [-0.08, 0.6, 0, 0.6, 0, 0.6, 0.08, 0.65];
+    h.fire.gusts.flat().forEach((value, i) => close(value, expected[i]));
+  }
+});
+
+test('a drifting double tap in open air leaves both clicks for Settings', () => {
+  for (const pointerType of ['touch', 'pen']) {
+    const h = hearth(), down = { pointerType, button: 0, buttons: 1 };
+    const clientX = h.at(0, 0.6).clientX + (pointerType === 'touch' ? 9 : 5);
+    for (let tap = 0; tap < 2; tap++) {
+      h.send(h.canvas, 'pointerdown', 0, 0.6, down);
+      h.send(h.window, 'pointermove', 0, 0.6, { ...down, clientX });
+      h.step();
+      h.send(h.window, 'pointerup', 0, 0.6, { ...down, clientX, buttons: 0 });
+      assert.equal(h.hands.touchedWood, false);
+    }
+    assert.deepEqual(h.fire.gusts, []);
+  }
+});
+
+test('only a swipe begun in open air stirs, even when crossing wood', () => {
+  for (const start of ['air', 'wood', 'cancel', 'tap', 'spray']) {
+    const h = hearth(), down = { pointerType: 'touch', button: 0, buttons: 1 };
+    assert.ok(h.fire.scene.pick(0, 0.24));
+    if (start === 'spray') h.hands.select('water');
+    h.send(h.canvas, 'pointerdown', 0, start === 'wood' ? 0.24 : 0.6, down);
+    h.send(h.window, 'pointermove', 0, start === 'tap' ? 0.599 : start === 'wood' ? 0.6 : 0.24, down);
+    if (start === 'cancel') h.send(h.window, 'pointercancel', 0, 0.24, down);
+    if (start === 'tap') h.send(h.window, 'pointerup', 0, 0.599, { ...down, buttons: 0 });
+    h.step();
+    assert.equal(h.fire.gusts.length, Number(start === 'air'), start);
+    assert.equal(h.fire.strokes.length, Number(start === 'spray'), start);
+    assert.equal(h.tended.length > 0, start === 'wood', start);
+  }
+});
+
 test('a hold or a drag on bare coals blows there until it lifts and leaves no scuff', () => {
   for (const pointerType of ['mouse', 'touch']) {
     const h = hearth();
@@ -310,6 +362,7 @@ test('a hold or a drag on bare coals blows there until it lifts and leaves no sc
     }
     release(0.1);
     assert.equal(steps(60).length, 0);
+    assert.deepEqual(h.fire.gusts, []);
 
     // After Escape nothing blows until the next press, even if it comes before the hold.
     for (const before of [5, 60]) {
