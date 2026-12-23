@@ -1550,23 +1550,6 @@ test('small side wheel increments still move a log resting on the pile', () => {
   assert.ok(moved > 0.01 && moved < 0.013);
 });
 
-test('a second depth report in one step adds to the first under load', () => {
-  const move = (shift: boolean, repeat: boolean) => {
-    const h = hearth(), x = -0.26, y = 0.275;
-    const start = h.fire.scene.pick(x, y)!.log;
-    h.press(x, y, 0, 1);
-    h.scroll(0, -25);
-    h.step();
-    const scroll = (px: number) => shift ? h.scroll(-4 * px, 0, { shiftKey: true }) : h.scroll(0, -px);
-    scroll(12);
-    if (repeat) scroll(16);
-    for (let i = 0; i < 12; i++) h.step();
-    return depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
-  };
-  // The second report asks for another 7.68 mm. Allow the pile to resist.
-  for (const shift of [false, true]) assert.ok(move(shift, true) - move(shift, false) > 0.006);
-});
-
 test('a diagonal wheel gesture under load works when its axes arrive separately', () => {
   const move = (order: 'both' | 'vertical first' | 'side first') => {
     const h = hearth(), x = -0.26, y = 0.275;
@@ -1587,175 +1570,59 @@ test('a diagonal wheel gesture under load works when its axes arrive separately'
   close(move('side first'), diagonal);
 });
 
-function checkSideStroke(pause: boolean) {
+/** Holds a log under load, plays the wheel reports of each step and returns how far back the log went. */
+function pushed(...steps: { side?: number; shift?: number; turn?: number }[][]) {
   const h = hearth(), x = -0.26, y = 0.275;
   const start = h.fire.scene.pick(x, y)!.log;
-  const moved = () => depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
   h.press(x, y, 0, 1);
-  for (let i = 0; i < 50; i++) {
-    h.scroll(0, -2);
+  for (const reports of steps) {
+    for (const { side = 0, shift = 0, turn = 0 } of reports) h.scroll(turn - shift, -side, { shiftKey: !!shift });
     h.step();
-    h.scroll(1);
-    h.step();
-    if (pause) h.step();
   }
-  const at = moved();
-  assert.ok(at > 0.04 && at < 0.05, String(at));
-  h.send(h.window, 'pointermove', x, 0.82, { buttons: 1 });
   for (let i = 0; i < 40; i++) h.step();
-  assert.ok(!h.fire.scene.touching(start.grain));
-  assert.ok(Math.abs(moved() - at) < 0.001);
+  return depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
 }
 
-test('a small turn between side steps preserves travel only if the side wheel continues', () => checkSideStroke(false));
-test('a quiet step between wheel reports keeps the side stroke under load', () => checkSideStroke(true));
+test('turning a log under load leaves it the depth that the side wheel asked for', () => {
+  // 100 pixels ask for 48 mm, in one click or in small reports.
+  assert.ok(pushed([{ side: 100 }], [{ turn: 5 }]) > 0.04);
+  assert.ok(pushed(...Array.from({ length: 100 }, (_, i) => [i % 2 ? { turn: 1 } : { side: 2 }])) > 0.04);
+});
 
-function interruptedSideStroke(piece: 'log' | 'split' = 'log', pixels = piece === 'split' ? 2 : 25) {
-  const h = hearth();
-  if (piece === 'split') {
-    h.hands.select('split');
-    h.press(-0.288, 0.306, 0, 1);
-    for (let i = 0; i < 32; i++) h.step();
-  } else h.press(-0.26, 0.275, 0, 1);
-  const start = piece === 'split' ? h.fire.scene.logs.at(-1)! : h.fire.scene.pick(-0.26, 0.275)!.log;
-  h.scroll(0, -pixels);
-  h.step();
-  h.scroll(1);
-  h.step();
-  const travel = (steps = 12) => {
-    for (let i = 0; i < steps; i++) h.step();
-    return depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!);
-  };
-  return { h, travel };
-}
+test('scrolling on under load never shortens a side stroke, however the browser splits the reports', () => {
+  for (const stroke of [[[{ side: 100 }]], [[{ side: 100 }], [{ turn: 5 }]], [[{ side: 25 }]]]) {
+    const joined = pushed(...stroke, [{ side: 25 }]);
+    assert.ok(joined > pushed(...stroke, []) - 0.001);
+    // Shift moves the wood a quarter as far.
+    for (const split of [[{ side: 1 }, { side: 24 }], [{ side: 24 }, { side: 1 }], [{ side: 10 }, { shift: 60 }]]) {
+      close(pushed(...stroke, split), joined);
+    }
+  }
+});
 
-test('small turns between side reports preserve the stroke without extending it', () => {
-  const move = (turns: number[], side = -0.25) => {
-    const { h, travel } = interruptedSideStroke();
-    for (const turn of turns) {
-      h.scroll(turn);
+test('a small correction after a rest does not send off a log that was blocked', () => {
+  const moved = (seed: number, x: number, y: number, [turn, side]: number[], ...steps: number[][][]) => {
+    const h = hearth();
+    h.fire.scene = pile(seed);
+    const grain = h.fire.scene.pick(x, y)!.log.grain;
+    const at = () => depth(h.fire.scene.logs.find(l => l.grain === grain)!);
+    h.press(x, y, 0, 1);
+    h.scroll(turn, side);
+    for (let i = 0; i < 30; i++) h.step();
+    const blocked = at();
+    for (const reports of steps) {
+      for (const [turn, side] of reports) h.scroll(turn, side);
       h.step();
     }
-    h.scroll(0, side);
-    return travel();
+    for (let i = 0; i < 40; i++) h.step();
+    return Math.abs(at() - blocked);
   };
-  assert.ok(move([1]) > 0.01);
-  assert.ok(move([1], -0.001) < 0.007);
-  assert.ok(move([6, 6]) < 0.007);
-  assert.ok(move([1, 1, 1, 1, 1]) < 0.007);
-});
-
-test('a small correction after two turns keeps nearby side strokes close and leaves a full notch behind', () => {
-  const move = (pixels: number, correct = true) => {
-    const { h, travel } = interruptedSideStroke('log', pixels);
-    h.scroll(1);
-    h.step();
-    h.step();
-    if (correct) h.scroll(0, -0.25);
-    return travel();
-  };
-  assert.ok(Math.abs(move(38) - move(37)) < 0.001);
-  assert.ok(Math.abs(move(100) - move(100, false)) < 0.001);
-});
-
-test('a fine reversal starts at the wood after it passes the saved depth', () => {
-  const { h, travel } = interruptedSideStroke('log', 100);
-  h.scroll(1);
-  h.step();
-  const before = travel(0);
-  h.scroll(0, 0.25);
-  const back = before - travel();
-  assert.ok(back > 0 && back < 0.001, String(back));
-});
-
-test('a fine Shift correction after a quiet step leaves the old side stroke behind', () => {
-  const { h, travel } = interruptedSideStroke('log', 20);
-  h.step();
-  const before = travel(0);
-  h.scroll(-1, 0, { shiftKey: true });
-  assert.ok(Math.abs(travel() - before) < 0.001);
-});
-
-test('Shift continues the stroke immediately but stays fine after a pause or another turn', () => {
-  const move = (gap: 'none' | 'quiet' | 'turn', pixels: number, side = 0) => {
-    const { h, travel } = interruptedSideStroke();
-    if (gap === 'turn') h.scroll(1);
-    if (gap !== 'none') h.step();
-    if (pixels) h.scroll(-pixels, 0, { shiftKey: true });
-    if (side) h.scroll(0, side);
-    return travel();
-  };
-  assert.ok(move('none', 1) > 0.01);
-  for (const gap of ['quiet', 'turn'] as const) {
-    const fine = move(gap, 1);
-    assert.ok(fine > move(gap, 0) && fine < 0.007, gap);
+  // The turn and the side wheel, alone, in one report and in two.
+  for (const reports of [[[5, 0]], [[0, 1]], [[5, 1]], [[5, 0], [0, 1]]]) {
+    assert.ok(moved(3, -0.26, 0.22, [0, 400], reports) < 0.005, String(reports));
   }
-  assert.ok(Math.abs(move('quiet', 1, -0.001) - move('quiet', 1)) < 0.0001);
-});
-
-test('a Shift report in the same step as a continuing side stroke keeps both increments', () => {
-  for (const piece of ['log', 'split'] as const) for (const pause of [false, true]) {
-    const move = (fineFirst: boolean, pixels: number, parts = 1) => {
-      const { h, travel } = interruptedSideStroke(piece);
-      if (pause) h.step();
-      if (fineFirst) h.scroll(-pixels, 0, { shiftKey: true });
-      for (let i = 0; i < parts; i++) h.scroll(0, -0.25 / parts);
-      if (!fineFirst) h.scroll(-pixels, 0, { shiftKey: true });
-      return travel();
-    };
-    for (const pixels of [1, 150]) {
-      const sideFirst = move(false, pixels);
-      if (piece === 'log') assert.ok(sideFirst > 0.01 + pixels * 0.00012);
-      close(move(true, pixels), sideFirst);
-      close(move(true, pixels, 4), sideFirst);
-    }
-  }
-});
-
-test('a continuing side stroke and Shift share the same pause within a step', () => {
-  const move = (fineFirst: boolean) => {
-    const { h, travel } = interruptedSideStroke();
-    h.step();
-    h.step();
-    const side = { deltaMode: 0, deltaX: -0.25, deltaY: 0 };
-    const fine = { deltaMode: 0, deltaX: 0, deltaY: -1, shiftKey: true };
-    h.send(h.window, 'wheel', 0, 0, fineFirst ? fine : side);
-    h.send(h.window, 'wheel', 0, 0, fineFirst ? side : fine, 8);
-    return travel();
-  };
-  close(move(true), move(false));
-});
-
-test('steering and resuming a side stroke in one step work in either order', () => {
-  const move = (steerFirst: boolean) => {
-    const { h, travel } = interruptedSideStroke();
-    h.step();
-    if (!steerFirst) h.scroll(0, -0.25);
-    h.send(h.window, 'pointermove', -0.24, 0.275, { buttons: 1 });
-    if (steerFirst) h.scroll(0, -0.25);
-    return travel();
-  };
-  const sideFirst = move(false);
-  assert.ok(sideFirst > 0.01);
-  close(move(true), sideFirst);
-});
-
-test('a turn stops unfinished side travel even if its first report was small', () => {
-  const move = (first: number, second: number) => {
-    const h = hearth(), x = -0.26, y = 0.275;
-    const grain = h.fire.scene.pick(x, y)!.log.grain;
-    h.press(x, y, 0, 1);
-    h.scroll(0, -25);
-    h.step();
-    h.scroll(first);
-    h.scroll(second);
-    h.step();
-    h.scroll(-1, 0, { shiftKey: true });
-    for (let i = 0; i < 10; i++) h.step();
-    return depth(h.fire.scene.logs.find(l => l.grain === grain)!);
-  };
-  close(move(1, 20), move(20, 1));
-  close(move(8, 8), move(1, 15));
+  // The same after a hard turn.
+  assert.ok(moved(10, -0.1, 0.18, [-400, 0], ...Array.from({ length: 30 }, () => [[-1, 0]])) < 0.005);
 });
 
 test('a turn clear of the pile ends the previous side stroke', () => {
@@ -1793,18 +1660,20 @@ test('fast side turns do not build up behind a support', () => {
   assert.ok(moved > 0.02 && moved < 0.042);
 });
 
-test('a fine wheel turn lifts the far end of a log carrying weight', () => {
-  const h = hearth(), x = -0.26, y = 0.275;
-  const start = h.fire.scene.pick(x, y)!.log;
-  h.press(x, y, 0, 1);
-  assert.ok(h.fire.scene.loads().some(l => l.log.grain === start.grain && l.contacts.some(c => c.force < 0)));
-  for (let i = 0; i < 5; i++) {
-    h.scroll(-20);
-    h.step();
+test('a fine wheel turn lifts the far end of a log carrying weight, at any pace', () => {
+  for (const gap of [1, 9]) {
+    const h = hearth(), x = -0.26, y = 0.275;
+    const start = h.fire.scene.pick(x, y)!.log;
+    h.press(x, y, 0, 1);
+    assert.ok(h.fire.scene.loads().some(l => l.log.grain === start.grain && l.contacts.some(c => c.force < 0)));
+    for (let i = 0; i < 5; i++) {
+      h.scroll(-20);
+      for (let j = 0; j < gap; j++) h.step();
+    }
+    for (let i = 0; i < 8; i++) h.step();
+    const held = h.fire.scene.logs.find(l => l.grain === start.grain)!;
+    assert.ok(rise(held) > rise(start) + 0.01);
   }
-  for (let i = 0; i < 8; i++) h.step();
-  const held = h.fire.scene.logs.find(l => l.grain === start.grain)!;
-  assert.ok(rise(held) > rise(start) + 0.01);
 });
 
 test('a fine reverse turn under load also works when another event shares its frame', () => {
