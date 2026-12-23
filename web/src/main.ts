@@ -44,6 +44,7 @@ const panel = document.querySelector<HTMLDialogElement>('#panel')!;
 const paused = document.querySelector<HTMLDialogElement>('#paused')!;
 const photo = paused.querySelector<HTMLAnchorElement>('#photo')!;
 const play = paused.querySelector<HTMLButtonElement>('#resume')!;
+const step = paused.querySelector<HTMLButtonElement>('#step')!;
 const keepOn = panel.querySelector<HTMLInputElement>('[name=awake]')!;
 /** Seconds the coals hold the screen after the last flame. */
 const AFTERGLOW = 300;
@@ -147,9 +148,13 @@ declare global {
   }
 }
 
-function closePhoto(): void {
+function clearPhoto(): void {
   if (photo.hasAttribute('href')) URL.revokeObjectURL(photo.href);
   photo.removeAttribute('href');
+}
+
+function closePhoto(): void {
+  clearPhoto();
   paused.close();
 }
 
@@ -756,8 +761,11 @@ async function start(): Promise<void> {
     }
     if (paused.open) {
       if (key === 'p' && !e.repeat) resume();
-      else if (key === 'arrowright' || key === 'arrowdown') photo.focus();
-      else if (key === 'arrowleft' || key === 'arrowup') play.focus();
+      else if (key === '.') {
+        e.preventDefault();
+        step.click();
+      } else if (key === 'arrowright' || key === 'arrowdown') (e.target === play ? step : photo).focus();
+      else if (key === 'arrowleft' || key === 'arrowup') (e.target === photo ? step : play).focus();
       else if (e.repeat && key === 'enter') e.preventDefault();
       return;
     }
@@ -1203,6 +1211,7 @@ async function start(): Promise<void> {
   schedule();
 
   let snapshot = 0;
+  let settle: number;
   const pause = (): void => {
     if (!running || lost || hands.busy || view !== window) return;
     panel.close();
@@ -1216,20 +1225,42 @@ async function start(): Promise<void> {
     keepAwake();
     rec?.change({ kind: 'pause' });
     void rec?.close();
+    prepare();
+  };
+  const prepare = (): void => {
+    if (!paused.open || lost) return;
     // A presented WebGPU texture is discarded. Read it in the same turn as a draw.
     const id = ++snapshot;
     photo.textContent = 'Preparing…';
     // The photo has the full light of the fire, so show it too.
     for (const fade of canvas.getAnimations()) fade.finish();
     draw();
+    // Chrome can defer its idle PNG encoder for a second after drawing stops.
+    let pending = true;
+    const wait = () => { if (pending && paused.open && id === snapshot) requestAnimationFrame(wait); };
+    wait();
     canvas.toBlob(blob => {
+      pending = false;
       if (!paused.open || id !== snapshot) return;
       if (blob) photo.href = URL.createObjectURL(blob);
       photo.textContent = blob ? 'Save photo' : 'No photo';
     });
   };
+  step.addEventListener('click', () => {
+    if (!paused.open || lost) return;
+    snapshot++;
+    clearPhoto();
+    photo.textContent = 'Preparing…';
+    // Keep the fraction of a tick the display had reached when it paused.
+    fire.advance(DT, params, 2);
+    draw();
+    // A run of quick taps needs only the last PNG.
+    clearTimeout(settle);
+    settle = window.setTimeout(prepare, 120);
+  });
   const resume = (): void => {
     if (!paused.open) return;
+    clearTimeout(settle);
     closePhoto();
     if (!running || lost) return;
     resetClock();
