@@ -181,10 +181,10 @@ summary {
   font-weight: 500; border-radius: 6px; padding: 2px 0;
 }
 summary::-webkit-details-marker { display: none; }
-#fire summary svg { color: var(--gold); }
-#fire summary svg:last-child { width: 14px; }
-#fire details[open] summary svg:last-child { transform: rotate(180deg); }
-#shape summary svg:last-child { margin-left: auto; }
+summary svg { color: var(--gold); }
+summary svg:last-child { width: 14px; }
+details[open] summary svg:last-child { transform: rotate(180deg); }
+summary svg + svg { margin-left: auto; }
 .group { padding-bottom: 12px; }
 #reset-flames { margin-top: 10px; width: 100%; box-shadow: inset 0 0 0 1px var(--line); }
 #supply .row { justify-content: space-between; margin-block: 8px; }
@@ -216,7 +216,7 @@ summary::-webkit-details-marker { display: none; }
   #panel form > :is(#fire, #display), .group {
     display: grid; grid-template-columns: min-content minmax(0, 1fr); align-items: center; gap: 4px 10px; padding-block: 8px;
   }
-  #fire #manual-note, #fire .group > * { margin-block: 0; }
+  #fire #manual-note, #panel .group > * { margin-block: 0; }
   summary { box-sizing: border-box; }
   :is(#fire, #display, .group) > :is(.row, .actions, details, p, button) { grid-column: 1 / -1; }
   :is(#fire, #display) > :is(.row, .name, .actions, details) { margin-block: 0; line-height: 1.2; }
@@ -549,8 +549,22 @@ Full screen<kbd aria-hidden="true">S</kbd><input type="checkbox" name="full" ari
 Small window<kbd aria-hidden="true">O</kbd><input type="checkbox" name="small" aria-keyshortcuts="O"></label>
 <label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/><path d="M12 14c2 0 3-1 3-3s-2-2-2-4c-2 1-4 2-4 4s1 3 3 3Z"/></svg>
 Keep the screen on<input type="checkbox" name="awake"></label>
-<label class="row"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M5 14h1m1-5 1 1m4-4v1m6 7h1"/><circle cx="12" cy="14" r="2"/></svg>
-Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
+<div class="name" id="brightness">Brightness</div>
+<div class="choices" role="radiogroup" aria-labelledby="brightness">
+<label><input type="radio" name="brightness" value="dim">Dim</label>
+<label><input type="radio" name="brightness" value="normal">Normal</label>
+<label><input type="radio" name="brightness" value="bright">Bright</label>
+</div>
+<div class="name" id="ui">Interface size</div>
+<div class="choices" role="radiogroup" aria-labelledby="ui">
+<label><input type="radio" name="ui" value="67">67%</label>
+<label><input type="radio" name="ui" value="100">100%</label>
+<label><input type="radio" name="ui" value="125">125%</label>
+<label><input type="radio" name="ui" value="150">150%</label>
+</div>
+<details id="speed">
+<summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M5 14h1m1-5 1 1m4-4v1m6 7h1"/><circle cx="12" cy="14" r="2"/></svg>Quality and frame rate<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
+<div class="group">
 <div class="name" id="qual">Quality</div>
 <div class="choices" role="radiogroup" aria-labelledby="qual">
 <label><input type="radio" name="quality" value="auto">Auto</label>
@@ -565,19 +579,9 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <label><input type="radio" name="fps" value="60">60 fps</label>
 <label><input type="radio" name="fps" value="uncapped">Match display</label>
 </div>
-<div class="name" id="brightness">Brightness</div>
-<div class="choices" role="radiogroup" aria-labelledby="brightness">
-<label><input type="radio" name="brightness" value="dim">Dim</label>
-<label><input type="radio" name="brightness" value="normal">Normal</label>
-<label><input type="radio" name="brightness" value="bright">Bright</label>
+<label class="row">Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="meter" aria-keyshortcuts="M"></label>
 </div>
-<div class="name" id="ui">Interface size</div>
-<div class="choices" role="radiogroup" aria-labelledby="ui">
-<label><input type="radio" name="ui" value="67">67%</label>
-<label><input type="radio" name="ui" value="100">100%</label>
-<label><input type="radio" name="ui" value="125">125%</label>
-<label><input type="radio" name="ui" value="150">150%</label>
-</div>
+</details>
 </section>
 <section id="shortcuts" role="tabpanel" aria-labelledby="keys" hidden>
 <details name="help">
