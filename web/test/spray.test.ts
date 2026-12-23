@@ -6,7 +6,7 @@ import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
 import { Renderer } from '../src/render';
 import { seedOf } from '../src/rng';
-import { grip, inFrame, Scene, type WoodKind } from '../src/scene';
+import { grip, inFrame, Scene, type Log, type WoodKind } from '../src/scene';
 import { Wood } from '../src/wood';
 import { hearth } from './hearth';
 
@@ -320,6 +320,33 @@ test('a nearer log hides spent wood unless both faces reach the front of the dep
   renderer.fade(scene, poses.logs[0], slot, state, 10, []);
   poses.logs = [];
   assert.ok(!renderer.sweepSpent(scene, 0, 0.4));
+});
+
+test('taking the last wood in view pauses the tender, whatever the window or a cancelled piece does next', () => {
+  for (const carried of [false, true]) {
+    const fire = hearth(), params = defaults();
+    const tick = (n: number) => { for (let i = 0; i < n; i++) fire.advance(DT, params, 1); };
+    tick(120);
+    fire.resize(390, 844, 128);
+    tick(30);
+    const seen = fire.scene.logs.filter(l => inFrame(l, fire.scene.halfWidth)), last = seen.pop()!;
+    const take = (l: Log) => fire.tend(fire.scene.remove(l.grain, 'hand'));
+    seen.forEach(take);
+    if (carried) {
+      fire.depart(fire.scene, last.grain);
+      tick(1);
+    } else take(last);
+    fire.resize(1440, 900, 128);
+    assert.ok(fire.scene.woodInView());
+    tick(15);
+    assert.ok(!fire.tended, carried ? 'carried out' : 'swept');
+    const before = fire.scene, fresh = before.fresh()!;
+    fire.tend(before.hold(grip(fresh, 0.5, [0, 0.5, 0]), 0.5), true);
+    tick(5);
+    fire.tend(before.resume(fire.scene, fresh.grain));
+    assert.ok(!fire.tended, 'a new piece that went back');
+    fire.destroy();
+  }
 });
 
 test('only exposed coals take water and brush heat, once per tick even across pauses', () => {
