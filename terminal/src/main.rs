@@ -12,7 +12,7 @@ use ttfp::fire::Fire;
 use ttfp::frame::{Frame, Glyphs};
 use ttfp::params::Params;
 use ttfp::profile::{self, Stage, span};
-use ttfp::term::{self, Encoder, Key, Terminal};
+use ttfp::term::{self, Encoder, Key, Sent, Terminal};
 
 use controls::{Controls, Press};
 use meter::Meter;
@@ -131,21 +131,26 @@ fn burn_out(
     let end = options.seconds.map(|s| pace.due() + Duration::from_secs(s));
     // The first frame's stages are its own, not the start's.
     profile::clear();
+    // The frame handed over last, until its write has ended.
+    let mut under_way = None;
 
-    loop {
+    let ended = loop {
+        if let Some(sent) = terminal.sent()? {
+            written(sent, &mut under_way, &mut pace, &mut meter, &mut record);
+        }
         let waiting = span(Stage::Wait);
-        terminal.wait(pace.due(), &mut keys)?;
+        terminal.wait(pace.due(), pace.held(), &mut keys)?;
         drop(waiting);
         let now = Instant::now();
         let acting = span(Stage::Act);
         if act(keys.drain(..), controls, &mut fire, now, file) == Some(Press::Quit) {
-            return Ok(Ended::Quit);
+            break Ended::Quit;
         }
         if term::interrupted().is_some() {
-            return Ok(Ended::Signal);
+            break Ended::Signal;
         }
         if end.is_some_and(|end| now >= end) {
-            return Ok(Ended::Seconds);
+            break Ended::Seconds;
         }
         drop(acting);
         let pacing = span(Stage::Pace);
@@ -174,31 +179,65 @@ fn burn_out(
         let encoding = span(Stage::Encode);
         encoder.encode(&frame, text.as_ref(), &mut bytes);
         drop(encoding);
-        let writing = span(Stage::Write);
-        let sent = terminal.write(&bytes)?;
-        drop(writing);
-        let done = Instant::now();
-        meter.sent(now);
-        // A write that a quit signal cut short did not show the frame.
-        if let Some(record) = record.as_deref_mut().filter(|_| sent == bytes.len()) {
-            record.frame(Shown {
-                due: pace.due(),
-                woke: now,
-                done,
-                rate: pace.rate(),
-                bytes: bytes.len(),
-                frame: &frame,
-                grid: fire.grid(),
-            });
+        let due = pace.due();
+        let rate = pace.rate();
+        // The frame before goes out whole first, because this one only changes it.
+        let handing = span(Stage::HandOver);
+        let ready = Instant::now();
+        if let Some(sent) = terminal.finish()? {
+            written(sent, &mut under_way, &mut pace, &mut meter, &mut record);
         }
+        let waited = ready.elapsed();
+        let len = bytes.len();
+        terminal.send(&mut bytes)?;
+        let handed = Instant::now();
+        drop(handing);
+        under_way = Some(Shown {
+            due,
+            woke: now,
+            rate,
+            bytes: len,
+            cells: frame.cells(),
+            glyphs: frame.glyphs(),
+            grid: fire.grid(),
+            #[cfg(feature = "profile")]
+            stages: profile::take(),
+        });
 
         frames += 1;
         if options.frames == Some(frames) {
-            return Ok(Ended::Frames);
+            break Ended::Frames;
         }
         let pacing = span(Stage::Pace);
-        pace.sent(step, done, !resized);
+        pace.sent(step, handed, waited, !resized);
         drop(pacing);
+    };
+    match terminal.finish() {
+        Ok(Some(sent)) => written(sent, &mut under_way, &mut pace, &mut meter, &mut record),
+        // A window that closes may take its console along.
+        Err(error) if ended != Ended::Signal => return Err(error),
+        _ => {}
+    }
+    Ok(ended)
+}
+
+/// Counts the frame `under_way`, now that its write has ended, and not when it was handed
+/// over.
+fn written(
+    sent: Sent,
+    under_way: &mut Option<Shown>,
+    pace: &mut Pace,
+    meter: &mut Meter,
+    record: &mut Option<&mut Record>,
+) {
+    pace.wrote(sent.done);
+    let Some(shown) = under_way.take() else {
+        return;
+    };
+    meter.sent(sent.done - shown.woke);
+    // A write that a quit signal cut short did not show the frame.
+    if let Some(record) = record.as_deref_mut().filter(|_| sent.bytes == shown.bytes) {
+        record.frame(shown, sent);
     }
 }
 

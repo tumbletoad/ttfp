@@ -73,7 +73,14 @@ const MOST_HOLD: u32 = 192;
 /// The clock of the frame loop: when the next frame is due, and at what rate.
 pub struct Pace {
     rate: Rate,
+    /// The next frame's slot, and when it is due: then, or later while the write under
+    /// way holds it.
+    slot: Instant,
     due: Instant,
+    /// When the last frame was handed over to be written, and the time the last write
+    /// took from there, beside the work.
+    handed: Instant,
+    write: Duration,
     /// On auto, what the frames say about the rate. `None` at a fixed rate.
     auto: Option<Auto>,
 }
@@ -83,7 +90,10 @@ impl Pace {
     pub fn new(fps: Option<Rate>, now: Instant) -> Pace {
         Pace {
             rate: fps.unwrap_or(Rate::Sixty),
+            slot: now,
             due: now,
+            handed: now,
+            write: Duration::ZERO,
             auto: fps.is_none().then(|| Auto::new(now)),
         }
     }
@@ -97,7 +107,10 @@ impl Pace {
         };
         if fps != asked {
             *self = Pace {
+                slot: self.slot,
                 due: self.due,
+                handed: self.handed,
+                write: self.write,
                 ..Pace::new(fps, now)
             };
         }
@@ -118,36 +131,68 @@ impl Pace {
     }
 
     /// Schedules the frame after the one that was due, which spent `step` in the fire and
-    /// was written at `done`. The next is due one period after it. A frame written past
-    /// that is late: the next comes at once and the schedule starts again from there, so
-    /// frames never bunch up to make up for it, and the fire falls behind by that much.
+    /// was handed over to be written at `handed`, `waited` of that only for the write
+    /// before its own to end. Where the loop writes its own frames, a frame is handed over
+    /// once it is written.
+    ///
+    /// The next frame's slot is one period after this one was due. A frame handed over
+    /// past that is late: the next slot is at once and the schedule starts again from
+    /// there, so frames never bunch up to make up for it, and the fire falls behind by
+    /// that much. A write that takes longer than the work on a frame holds the next frame
+    /// past its slot, until it would be ready as the write ends. Begun sooner it would
+    /// only wait, and show an older fire and older keys.
+    ///
     /// On auto, the frames with `counted` set tell the rate: not those that drew a new
     /// window size, which cost more than the frames that follow.
-    pub fn sent(&mut self, step: Duration, done: Instant, counted: bool) {
-        let next = self.due + self.rate.period();
-        let used = done.saturating_duration_since(self.due);
-        let late = done.saturating_duration_since(next).min(self.rate.period());
-        self.due = next.max(done);
+    pub fn sent(&mut self, step: Duration, handed: Instant, waited: Duration, counted: bool) {
+        let period = self.rate.period();
+        let next = self.due + period;
+        let used = handed.saturating_duration_since(self.due + waited);
+        let held = self.due - self.slot;
+        let late = held + handed.saturating_duration_since(next);
+        self.handed = handed;
+        self.slot = next.max(handed);
+        self.due = self.slot.max(handed + self.write.saturating_sub(used));
         if let Some(auto) = &mut self.auto {
-            let frame = Timing { used, step, late };
+            let frame = Timing {
+                used,
+                step,
+                write: self.write,
+                late: late.min(period),
+            };
             self.rate = match counted {
-                true => auto.count(self.rate, frame, done),
+                true => auto.count(self.rate, frame, handed),
                 false => {
-                    auto.restart(done);
+                    auto.restart(handed);
                     self.rate
                 }
             };
         }
     }
+
+    /// Learns that the write of the frame last handed over ended at `done`. A frame held
+    /// for longer is due then.
+    pub fn wrote(&mut self, done: Instant) {
+        self.write = done.saturating_duration_since(self.handed);
+        self.due = self.due.min(self.slot.max(done));
+    }
+
+    /// Whether the write under way holds the next frame past its slot.
+    pub fn held(&self) -> bool {
+        self.due > self.slot
+    }
 }
 
 /// One frame, as auto counts it.
 struct Timing {
-    /// The time from when it was due to the end of its write.
+    /// The time from when it was due until it was handed over, without its wait for the
+    /// write before.
     used: Duration,
     /// The time its steps of the fire took.
     step: Duration,
-    /// How long after its slot it ended, up to a period.
+    /// The time the last write beside the work took.
+    write: Duration,
+    /// How long after its slot it began and was handed over, all told, up to a period.
     late: Duration,
 }
 
@@ -211,15 +256,16 @@ impl Auto {
         self.roomy = 0;
     }
 
-    /// Counts a frame at `rate` written at `done`, and returns the rate to go on at.
+    /// Counts a frame at `rate` handed over at `done`, and returns the rate to go on at.
     fn count(&mut self, rate: Rate, frame: Timing, done: Instant) -> Rate {
         let tally = &mut self.tally;
         tally.frames += 1;
         tally.late += frame.late;
         if let Some(faster) = rate.faster() {
             // At the faster rate a frame takes fewer of the fire's steps and the same rest.
+            // A write beside the work needs the same room.
             let saved = frame.step * (rate.steps() - faster.steps()) / rate.steps();
-            let would = frame.used.saturating_sub(saved);
+            let would = frame.used.saturating_sub(saved).max(frame.write);
             tally.tight += u32::from(would > faster.period().mul_f32(ROOM));
         }
         let spent = done.saturating_duration_since(tally.since);
@@ -284,7 +330,8 @@ mod tests {
         rate: Rate,
     }
 
-    /// Runs `pace` from `clock` for `seconds`. Each frame wakes `wake(n)` after it is due
+    /// Runs `pace` from `clock` for `seconds`, with a loop that writes its own frames, as
+    /// on Unix. Each frame wakes `wake(n)` after it is due
     /// and takes `work(rate, n)` to write, a millisecond of it for each step of the fire.
     fn burn(
         pace: &mut Pace,
@@ -302,7 +349,8 @@ mod tests {
             let steps = pace.frame(start).expect("due");
             let step = MS * steps;
             let done = start + work(rate, n).max(step);
-            pace.sent(step, done, true);
+            pace.sent(step, done, Duration::ZERO, true);
+            pace.wrote(done);
             shown.push(Shown { start, steps, rate });
             *clock = done;
         }
@@ -333,6 +381,122 @@ mod tests {
         }
     }
 
+    /// A frame of a simulated run whose writes go on beside the work: when it began, when
+    /// its write ended, and its rate.
+    struct Written {
+        start: Instant,
+        done: Instant,
+        rate: Rate,
+    }
+
+    /// Runs `pace` for `seconds` as the frame loop does with a writer beside it. Frame `n`
+    /// takes `work(n)` until it can be handed over, a millisecond of it for each step of
+    /// the fire, and `write(n)` to write once the write before has ended.
+    fn beside(
+        pace: &mut Pace,
+        clock: &mut Instant,
+        seconds: f32,
+        work: impl Fn(usize) -> Duration,
+        write: impl Fn(usize) -> Duration,
+    ) -> Vec<Written> {
+        let end = *clock + Duration::from_secs_f32(seconds);
+        let mut shown = Vec::new();
+        let mut under_way = None;
+        while *clock < end {
+            let n = shown.len();
+            if let Some(done) = under_way.filter(|&done| pace.held() && done < pace.due()) {
+                pace.wrote(done);
+                under_way = None;
+            }
+            let start = pace.due().max(*clock);
+            let rate = pace.rate();
+            let step = MS * pace.frame(start).expect("due");
+            let ready = start + work(n);
+            let mut handed = ready;
+            if let Some(done) = under_way {
+                pace.wrote(done);
+                handed = ready.max(done);
+            }
+            let done = handed + write(n);
+            under_way = Some(done);
+            pace.sent(step, handed, handed - ready, true);
+            shown.push(Written { start, done, rate });
+            *clock = handed;
+        }
+        shown
+    }
+
+    /// Work and a write that fit a period each, and not together, keep auto at 60 frames a
+    /// second with every frame on time.
+    #[test]
+    fn a_write_beside_the_work_keeps_60() {
+        let t = Instant::now();
+        let mut pace = Pace::new(None, t);
+        let shown = beside(&mut pace, &mut t.clone(), 20.0, |_| 12 * MS, |_| 11 * MS);
+        let period = Rate::Sixty.period();
+        for (n, frame) in shown.iter().enumerate() {
+            assert_eq!(frame.start, t + period * n as u32, "frame {n}");
+            assert_eq!(frame.done - frame.start, 23 * MS, "frame {n}");
+        }
+        assert_eq!(pace.rate(), Rate::Sixty);
+    }
+
+    /// Behind a terminal that takes longer for a frame than the work on one, a frame is
+    /// begun in time to be ready as the write before ends. It never waits for that write
+    /// with a picture that grows old.
+    #[test]
+    fn a_slow_terminal_adds_no_wait() {
+        let t = Instant::now();
+        let mut pace = Pace::new(Some(Rate::Sixty), t);
+        let shown = beside(&mut pace, &mut t.clone(), 10.0, |_| 5 * MS, |_| 25 * MS);
+        for (n, pair) in shown.windows(2).enumerate().skip(1) {
+            assert_eq!(pair[1].done - pair[0].done, 25 * MS, "frame {n}");
+            assert_eq!(pair[1].done - pair[1].start, 30 * MS, "frame {n}");
+        }
+    }
+
+    /// One write that stalls holds up the frame that was already on its way, and no more:
+    /// the one after begins as the stall ends, and the pace goes on from there.
+    #[test]
+    fn a_stalled_write_holds_up_one_frame() {
+        let t = Instant::now();
+        let mut pace = Pace::new(Some(Rate::Sixty), t);
+        let write = |n| if n == 50 { 200 * MS } else { 2 * MS };
+        let shown = beside(&mut pace, &mut t.clone(), 5.0, |_| 5 * MS, write);
+        let stall = shown[50].done;
+        assert!(shown[51].start < stall, "on its way");
+        assert_eq!(shown[51].done, stall + 2 * MS);
+        assert_eq!(shown[52].start, shown[51].done, "at once");
+        for (n, pair) in shown.windows(2).enumerate().skip(52) {
+            let gap = pair[1].start - pair[0].start;
+            assert_eq!(gap, Rate::Sixty.period(), "frame {n}");
+        }
+    }
+
+    /// Auto counts a write beside the work: one too long for the rate steps it down, and
+    /// it steps back up only once the write has room as well.
+    #[test]
+    fn auto_heeds_the_write_beside_the_work() {
+        let t = Instant::now();
+        let mut clock = t;
+        let mut pace = Pace::new(None, t);
+        let shown = beside(&mut pace, &mut clock, 3.0, |_| 5 * MS, |_| 20 * MS);
+        let left = shown
+            .iter()
+            .find(|f| f.rate != Rate::Sixty)
+            .expect("steps down");
+        assert!(left.start - t < Duration::from_millis(1100));
+        assert_eq!(pace.rate(), Rate::Thirty);
+        beside(&mut pace, &mut clock, 10.0, |_| 5 * MS, |_| 14 * MS);
+        assert_eq!(
+            pace.rate(),
+            Rate::Thirty,
+            "14 ms leave too little room at 60"
+        );
+        beside(&mut pace, &mut clock, 5.0, |_| 5 * MS, |_| 8 * MS);
+        assert_eq!(pace.rate(), Rate::Sixty);
+    }
+
     /// A frame written after the next was due is not made up with a burst: the next comes
     /// at once, still a frame's steps, and the frames after it come a period apart.
     #[test]
@@ -340,13 +504,13 @@ mod tests {
         let t = Instant::now();
         let mut pace = Pace::new(Some(Rate::Thirty), t);
         let period = Rate::Thirty.period();
-        pace.sent(MS, t + 3 * period + MS, true);
+        pace.sent(MS, t + 3 * period + MS, Duration::ZERO, true);
         let late = t + 3 * period + MS;
         assert_eq!(pace.due(), late, "the next comes at once");
         assert_eq!(pace.frame(late), Some(2));
-        pace.sent(MS, late + 5 * MS, true);
+        pace.sent(MS, late + 5 * MS, Duration::ZERO, true);
         assert_eq!(pace.due(), late + period);
-        pace.sent(MS, late + period + 5 * MS, true);
+        pace.sent(MS, late + period + 5 * MS, Duration::ZERO, true);
         assert_eq!(pace.due(), late + 2 * period);
     }
 
@@ -509,7 +673,7 @@ mod tests {
     fn a_new_setting_takes_over_at_the_next_frame() {
         let t = Instant::now();
         let mut pace = Pace::new(None, t);
-        pace.sent(MS, t + MS, true);
+        pace.sent(MS, t + MS, Duration::ZERO, true);
         let due = pace.due();
         assert_eq!(
             pace.frame(due - Duration::from_nanos(1)),

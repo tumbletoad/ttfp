@@ -1,6 +1,7 @@
 //! `--bench`: a fixed fire through the same stages as a normal run, timed, and a report
 //! of what TTFP itself sees. A finished write means the terminal took the bytes, not
-//! that it has drawn them.
+//! that it has drawn them. The stages come one after another, so each has its own time.
+//! A normal run on Windows works on a frame while it writes the one before.
 
 use std::io;
 use std::path::PathBuf;
@@ -147,7 +148,7 @@ impl Screen {
             return Ok(true);
         };
         loop {
-            terminal.wait(deadline, keys)?;
+            terminal.wait(deadline, false, keys)?;
             for key in keys.drain(..) {
                 match key {
                     Key::WindowPixels(width, height) => {
@@ -283,7 +284,7 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
         drop(timer);
         let encoded = Instant::now();
         let sent = screen.write(&bytes)?;
-        meter.sent(start);
+        meter.sent(start.elapsed());
         if n < WARM_FRAMES {
             before = sent;
         } else {
@@ -296,7 +297,7 @@ fn measure(screen: &mut Screen, options: &Options, rate: Option<Rate>) -> io::Re
         }
         if let Some(pace) = &mut pace {
             let timer = span(Stage::Pace);
-            pace.sent(stepped - start, Instant::now(), true);
+            pace.sent(stepped - start, Instant::now(), Duration::ZERO, true);
             drop(timer);
         }
         // The warm-up's tallies are dropped, so the first measured frame's are its own.

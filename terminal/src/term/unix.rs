@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::time::Instant;
 
 use super::keys::{Key, Parser};
-use super::{ENTER, LEAVE};
+use super::{ENTER, LEAVE, Sent};
 
 const INPUT: libc::c_int = libc::STDIN_FILENO;
 const OUTPUT: libc::c_int = libc::STDOUT_FILENO;
@@ -18,6 +18,7 @@ static SIGNAL: AtomicI32 = AtomicI32::new(0);
 /// The terminal, taken over. Dropping it gives the terminal back.
 pub struct Terminal {
     keys: Parser,
+    sent: Option<Sent>,
 }
 
 impl Terminal {
@@ -34,6 +35,7 @@ impl Terminal {
         *saved() = Some(original);
         let terminal = Terminal {
             keys: Parser::default(),
+            sent: None,
         };
 
         // No SA_RESTART: a signal must interrupt a blocked read or write so the loop can quit.
@@ -57,8 +59,9 @@ impl Terminal {
         Ok((size.ws_col.into(), size.ws_row.into()))
     }
 
-    /// Waits until `deadline`, or less if a key or a signal arrives, and appends the keys read.
-    pub fn wait(&mut self, deadline: Instant, keys: &mut Vec<Key>) -> io::Result<()> {
+    /// Waits until `deadline`, or less if a key or a signal arrives, and appends the keys
+    /// read. No frame is under way here, so nothing is `held`.
+    pub fn wait(&mut self, deadline: Instant, _held: bool, keys: &mut Vec<Key>) -> io::Result<()> {
         let deadline = self.keys.deadline().map_or(deadline, |d| d.min(deadline));
         let timeout = deadline.saturating_duration_since(Instant::now());
         let mut timeout = libc::timeval {
@@ -91,6 +94,28 @@ impl Terminal {
     /// that has stopped reading cannot hold up the exit. Returns how many were written.
     pub fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         write_until(bytes, || interrupted().is_some())
+    }
+
+    /// Writes a frame, as [`Self::write`] does. A signal has to interrupt the write, so it
+    /// stays on the thread that takes the signals. Takes the buffer as Windows does, which
+    /// keeps it.
+    #[allow(clippy::ptr_arg)]
+    pub fn send(&mut self, bytes: &mut Vec<u8>) -> io::Result<()> {
+        let began = Instant::now();
+        let bytes = self.write(bytes)?;
+        let done = Instant::now();
+        self.sent = Some(Sent { bytes, began, done });
+        Ok(())
+    }
+
+    /// The frame last sent, once.
+    pub fn sent(&mut self) -> io::Result<Option<Sent>> {
+        Ok(self.sent.take())
+    }
+
+    /// The frame last sent, once: no write is ever under way.
+    pub fn finish(&mut self) -> io::Result<Option<Sent>> {
+        self.sent()
     }
 }
 

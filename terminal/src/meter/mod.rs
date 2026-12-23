@@ -356,11 +356,11 @@ impl Meter {
         on.fits = on.look.draw(left.as_deref(), &right, frame);
     }
 
-    /// Counts a frame whose step began at `start` and whose write has just ended.
-    pub fn sent(&mut self, start: Instant) {
+    /// Counts a frame that took `busy` from the start of its step to the end of its write.
+    pub fn sent(&mut self, busy: Duration) {
         if let Some(on) = &mut self.on {
             on.sent += 1;
-            on.busy += start.elapsed();
+            on.busy += busy;
         }
     }
 
@@ -501,7 +501,7 @@ mod tests {
         let blank = frame.clone();
         let now = Instant::now();
         meter.draw(Mode::Off, now, &mut frame);
-        meter.sent(now);
+        meter.sent(Duration::ZERO);
         assert_eq!(frame, blank);
         assert_eq!(meter.note(), None);
         meter.draw(Mode::Power, now, &mut frame);

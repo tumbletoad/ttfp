@@ -10,7 +10,8 @@
 use std::io;
 use std::time::{Duration, Instant, SystemTime};
 
-use ttfp::frame::{Frame, Glyphs};
+use ttfp::frame::Glyphs;
+use ttfp::term::Sent;
 
 use crate::bench::{self, Cpu, Setup, number, text};
 use crate::controls::Controls;
@@ -42,17 +43,19 @@ impl Ended {
     }
 }
 
-/// One frame as it was written.
-pub struct Shown<'a> {
+/// One frame as it was handed over to be written.
+pub struct Shown {
     /// When the frame was due, and when it began, after the wait.
     pub due: Instant,
     pub woke: Instant,
-    /// When its write finished.
-    pub done: Instant,
     pub rate: Rate,
     pub bytes: usize,
-    pub frame: &'a Frame,
+    pub cells: (usize, usize),
+    pub glyphs: Glyphs,
     pub grid: (usize, usize),
+    /// The time and calls of each stage since the frame before was handed over.
+    #[cfg(feature = "profile")]
+    pub stages: [ttfp::profile::Tally; ttfp::profile::COUNT],
 }
 
 /// The window and the fire's grid from a frame on.
@@ -113,11 +116,12 @@ impl Record {
         }
     }
 
-    pub fn frame(&mut self, shown: Shown) {
+    /// Adds a frame, now that its write has ended as `sent` says.
+    pub fn frame(&mut self, shown: Shown, sent: Sent) {
         let size = Size {
             frame: self.done.len(),
-            cells: shown.frame.cells(),
-            glyphs: shown.frame.glyphs(),
+            cells: shown.cells,
+            glyphs: shown.glyphs,
             grid: shown.grid,
         };
         let same = |last: &Size| {
@@ -128,12 +132,19 @@ impl Record {
         }
         self.due
             .push(shown.due.saturating_duration_since(self.began));
-        self.done.push(shown.done - self.began);
-        self.busy.push(shown.done - shown.woke);
+        self.done.push(sent.done - self.began);
+        self.busy.push(sent.done - shown.woke);
         self.rates.push(shown.rate);
         self.bytes.push(shown.bytes);
         #[cfg(feature = "profile")]
-        self.stages.push(ttfp::profile::take());
+        {
+            let mut stages = shown.stages;
+            stages[ttfp::profile::Stage::Write as usize] = ttfp::profile::Tally {
+                nanos: (sent.done - sent.began).as_nanos() as u64,
+                calls: 1,
+            };
+            self.stages.push(stages);
+        }
     }
 
     /// The record as JSON, once the run has ended as `ended` says, with `controls` as they
@@ -593,21 +604,28 @@ mod tests {
     fn the_frames_add_up_to_the_summary() {
         let controls = Controls::new(Settings::default(), 1);
         let mut record = Record::new(&controls, 8);
-        let frame = Frame::new(8, 8);
         let began = record.began;
         let done = [0, 17, 33, 67, 83, 183, 200, 250];
         let rates = [Rate::Sixty; 7].into_iter().chain([Rate::Thirty]);
         for (&ms, rate) in done.iter().zip(rates) {
             let done = began + Duration::from_millis(ms + 5);
-            record.frame(Shown {
+            let shown = Shown {
                 due: done,
                 woke: done,
-                done,
                 rate,
                 bytes: 10,
-                frame: &frame,
+                cells: (4, 2),
+                glyphs: Glyphs::Half,
                 grid: (4, 4),
-            });
+                #[cfg(feature = "profile")]
+                stages: [Default::default(); ttfp::profile::COUNT],
+            };
+            let sent = Sent {
+                bytes: 10,
+                began: done,
+                done,
+            };
+            record.frame(shown, sent);
         }
         let json = record.json(&controls, &Ok(Ended::Frames), (None, None));
         let field = |key: &str| {
