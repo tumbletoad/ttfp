@@ -41,3 +41,15 @@ export async function compile<T extends Record<string, Descriptor>>(device: GPUD
     [K in keyof T]: T[K] extends GPUComputePipelineDescriptor ? GPUComputePipeline : GPURenderPipeline;
   };
 }
+
+export type Resource = GPUBuffer | GPUBufferBinding | GPUTexture | GPUTextureView | GPUSampler;
+
+/** The bind group `index` for `pipe`: each resource under the number of its binding. */
+export function bind(
+  device: GPUDevice, pipe: GPUComputePipeline | GPURenderPipeline, resources: Record<number, Resource>, index = 0,
+): GPUBindGroup {
+  const entries = Object.entries(resources).map(([id, r]) => ({
+    binding: Number(id), resource: r instanceof GPUBuffer ? { buffer: r } : r instanceof GPUTexture ? r.createView() : r,
+  }));
+  return device.createBindGroup({ layout: pipe.getBindGroupLayout(index), entries });
+}

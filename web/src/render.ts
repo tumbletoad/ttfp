@@ -9,7 +9,7 @@ import { SURFACE_TAU } from './material';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP } from './grid';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth, type V3 } from './scene';
-import { compile, shader } from './pipelines';
+import { bind, compile, type Resource, shader } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
 import type { Poses } from './poses';
 import { flameFront, sootTable, tint } from './spectrum';
@@ -248,16 +248,7 @@ export class Renderer {
       d.queue.writeBuffer(b, 0, data);
       return b;
     };
-    const group = (u: GPUBuffer, a: GPUTexture, b: GPUTexture): GPUBindGroup =>
-      d.createBindGroup({
-        layout: this.pipes.blur.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: u } },
-          { binding: 1, resource: a.createView() },
-          { binding: 2, resource: b.createView() },
-          { binding: 5, resource: this.linear },
-        ],
-      });
+    const group = (u: GPUBuffer, a: GPUTexture, b: GPUTexture) => bind(d, this.pipes.blur, { 0: u, 1: a, 2: b, 5: this.linear });
     return { level, sigma, out, groups: [group(uniform(1), src, tmp), group(uniform(0), tmp, out)], size: [w, h] };
   }
 
@@ -276,16 +267,7 @@ export class Renderer {
       const lh = Math.max(Math.floor(base.height / 2 ** l), 1);
       const t = tex(d, lw, lh, 'rgba16float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
       owned.push(t);
-      groups.push(
-        d.createBindGroup({
-          layout: this.pipes.halve.getBindGroupLayout(0),
-          entries: [
-            { binding: 1, resource: src.createView() },
-            { binding: 2, resource: t.createView() },
-            { binding: 5, resource: this.linear },
-          ],
-        }),
-      );
+      groups.push(bind(d, this.pipes.halve, { 1: src, 2: t, 5: this.linear }));
       textures.push(t);
       src = t;
     }
@@ -350,15 +332,7 @@ export class Renderer {
       const encoder = d.createCommandEncoder();
       const pass = encoder.beginComputePass({ timestampWrites: this.timeEvent?.('carry-heat') });
       pass.setPipeline(this.pipes.carry);
-      pass.setBindGroup(0, d.createBindGroup({
-        layout: this.pipes.carry.getBindGroupLayout(0),
-        entries: [
-          { binding: 5, resource: { buffer: this.therm } },
-          { binding: 16, resource: { buffer: old.gridUniform } },
-          { binding: 17, resource: { buffer: grid.gridUniform } },
-          { binding: 20, resource: { buffer: heat } },
-        ],
-      }));
+      pass.setBindGroup(0, bind(d, this.pipes.carry, { 5: this.therm, 16: old.gridUniform, 17: grid.gridUniform, 20: heat }));
       pass.dispatchWorkgroups(nx / 8, ny / 8);
       pass.end();
       d.queue.submit([encoder.finish()]);
@@ -383,32 +357,16 @@ export class Renderer {
     this.pyramid = pyramid;
     this.pyramidGroups = groups;
     this.pyramidFirst = this.flames.map((f) =>
-      d.createBindGroup({
-        layout: this.pipes.luminance.getBindGroupLayout(0),
-        entries: [
-          { binding: 1, resource: f.createView() },
-          { binding: 2, resource: pyramid[0].createView() },
-          { binding: 3, resource: this.aux.createView() },
-        ],
-      }),
+      bind(d, this.pipes.luminance, { 1: f, 2: pyramid[0], 3: this.aux }),
     );
     this.lights = [NEAR, ...FAR].map((sigma, i) => {
       const l = wanted[i];
       return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned, l === wanted[i + 1], this.flameMix);
     });
     this.bindSparks(sparks);
-    this.thermalGroup = d.createBindGroup({
-      layout: this.pipes.thermal.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 1, resource: { buffer: this.grid.buffer } },
-        { binding: 5, resource: { buffer: this.therm } },
-        { binding: 6, resource: this.auxBlur.out.createView() },
-        { binding: 7, resource: this.lights[0].out.createView() },
-        { binding: 8, resource: this.linear },
-        { binding: 14, resource: this.stops.createView() },
-        { binding: 19, resource: { buffer: sparks } },
-      ],
+    this.thermalGroup = bind(d, this.pipes.thermal, {
+      0: this.viewBuf, 1: this.grid.buffer, 5: this.therm, 6: this.auxBlur.out, 7: this.lights[0].out,
+      8: this.linear, 14: this.stops, 19: sparks,
     });
     this.cur = 0;
   }
@@ -485,10 +443,7 @@ export class Renderer {
     data.set([...pixel(a), ...pixel(b), (crumble?.radius ?? log.ra) / scene.pitch, crumble?.cols ?? 1, crumble?.rows ?? 1], 16);
     const uniform = d.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(uniform, 0, data);
-    const group = d.createBindGroup({
-      layout: this.pipes.remnant.getBindGroupLayout(1),
-      entries: [{ binding: 0, resource: { buffer: uniform } }, ...textures.map((t, i) => ({ binding: i + 1, resource: t.createView() }))],
-    });
+    const group = bind(d, this.pipes.remnant, { 0: uniform, 1: textures[0], 2: textures[1], 3: textures[2] }, 1);
     // The copy has holes where other wood stood in front, even after that wood moves.
     const saved = supports ? this.poses.logs.map(l => this.poses.shown?.get(l.grain) ?? l).filter(l => {
       const box = footprint(scene, l);
@@ -602,7 +557,7 @@ export class Renderer {
   bindFrame(): void {
     this.mapGroup = undefined;
     const d = this.device;
-    const [a, b, c] = this.surfaces.map(t => t.createView());
+    const [a, b, c] = this.surfaces;
     // Keep the direct cubic below three canvas pixels per doubled-grid texel.
     const { nx, ny } = this.grid;
     const twice = this.w * this.h >= 12 * nx * ny;
@@ -611,104 +566,31 @@ export class Renderer {
       this.air = undefined;
     }
     if (twice) this.air ??= tex(d, 2 * nx, 2 * ny, HDR, GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
-    const flame = this.flameMix.createView();
-    const air = this.air?.createView();
-    this.airGroup = air && d.createBindGroup({
-      layout: this.pipes.doubleFlame.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 3, resource: flame },
-        { binding: 12, resource: air },
-      ],
-    });
-    this.stopsGroup = d.createBindGroup({
-      layout: this.pipes.stops.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 11, resource: a },
-        { binding: 13, resource: this.stops.createView() },
-        { binding: 15, resource: c },
-        { binding: 16, resource: flame },
-      ],
-    });
+    const { flameMix: flame, air } = this;
+    this.airGroup = air && bind(d, this.pipes.doubleFlame, { 0: this.viewBuf, 3: flame, 12: air });
+    this.stopsGroup = bind(d, this.pipes.stops, { 0: this.viewBuf, 11: a, 13: this.stops, 15: c, 16: flame });
     this.blendGroups = [0, 1].map((cur) =>
-      d.createBindGroup({
-        layout: this.pipes.blend.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.viewBuf } },
-          { binding: 1, resource: this.flames[1 - cur].createView() },
-          { binding: 2, resource: this.flames[cur].createView() },
-          { binding: 3, resource: flame },
-          { binding: 4, resource: this.near[1 - cur].createView() },
-          { binding: 5, resource: this.near[cur].createView() },
-          { binding: 6, resource: this.aux.createView() },
-          { binding: 7, resource: this.linear },
-          { binding: 8, resource: this.grid.gas.createView() },
-          { binding: 9, resource: this.stops.createView() },
-        ],
+      bind(d, this.pipes.blend, {
+        0: this.viewBuf, 1: this.flames[1 - cur], 2: this.flames[cur], 3: flame, 4: this.near[1 - cur],
+        5: this.near[cur], 6: this.aux, 7: this.linear, 8: this.grid.gas, 9: this.stops,
       }),
     );
-    this.bedGroup = d.createBindGroup({
-      layout: this.pipes.bedLight.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 1, resource: { buffer: this.soot } },
-        { binding: 2, resource: { buffer: this.therm } },
-        { binding: 4, resource: this.lights[0].out.createView() },
-        { binding: 8, resource: this.linear },
-        { binding: 9, resource: a },
-        { binding: 18, resource: { buffer: this.bedLight } },
-      ],
+    this.bedGroup = bind(d, this.pipes.bedLight, {
+      0: this.viewBuf, 1: this.soot, 2: this.therm, 4: this.lights[0].out, 8: this.linear, 9: a, 18: this.bedLight,
     });
-    const hearth: GPUBindGroupEntry[] = [
-      { binding: 0, resource: { buffer: this.viewBuf } },
-      { binding: 1, resource: { buffer: this.soot } },
-      { binding: 2, resource: { buffer: this.therm } },
-      { binding: 3, resource: flame },
-      { binding: 4, resource: this.lights[0].out.createView() },
-      { binding: 5, resource: this.lights[1].out.createView() },
-      { binding: 6, resource: this.lights[2].out.createView() },
-      { binding: 7, resource: this.lights[3].out.createView() },
-      { binding: 8, resource: this.linear },
-      { binding: 9, resource: a },
-      { binding: 10, resource: b },
-      { binding: 11, resource: c },
-      { binding: 13, resource: air ?? flame },
-      { binding: 16, resource: this.aux.createView() },
-      { binding: 17, resource: this.stops.createView() },
-      { binding: 19, resource: { buffer: this.bedLight } },
-      { binding: 20, resource: { buffer: this.poses.wood } },
-      { binding: 21, resource: { buffer: this.timber.heat.table } },
-    ];
-    this.compositeGroup = d.createBindGroup({ layout: this.pipes.composite.getBindGroupLayout(0), entries: hearth });
+    const hearth: Record<number, Resource> = {
+      0: this.viewBuf, 1: this.soot, 2: this.therm, 3: flame, 8: this.linear, 9: a,
+      4: this.lights[0].out, 5: this.lights[1].out, 6: this.lights[2].out, 7: this.lights[3].out,
+      13: air ?? flame, 16: this.aux, 17: this.stops, 19: this.bedLight,
+    };
+    this.compositeGroup = bind(d, this.pipes.composite, { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table });
     // A remnant brings its own material and wood.
-    this.remnantGroup = d.createBindGroup({
-      layout: this.pipes.remnant.getBindGroupLayout(0),
-      entries: hearth.filter(e => ![10, 11, 20, 21].includes(e.binding)),
-    });
-    this.toneGroup = d.createBindGroup({
-      layout: this.pipes.tone.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.toneBuf } },
-        { binding: 1, resource: this.hdrView },
-        { binding: 2, resource: this.glows[0].out.createView() },
-        { binding: 3, resource: this.glows[1].out.createView() },
-        { binding: 4, resource: this.linear },
-      ],
-    });
+    this.remnantGroup = bind(d, this.pipes.remnant, hearth);
+    this.toneGroup = bind(d, this.pipes.tone, { 0: this.toneBuf, 1: this.hdrView, 2: this.glows[0].out, 3: this.glows[1].out, 4: this.linear });
   }
 
   private bindSparks(sparks: GPUBuffer): void {
-    this.streakGroup = this.device.createBindGroup({
-      layout: this.pipes.streak.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 1, resource: { buffer: this.soot } },
-        { binding: 5, resource: this.lights[1].out.createView() },
-        { binding: 8, resource: this.linear },
-        { binding: 15, resource: { buffer: sparks } },
-      ],
-    });
+    this.streakGroup = bind(this.device, this.pipes.streak, { 0: this.viewBuf, 1: this.soot, 5: this.lights[1].out, 8: this.linear, 15: sparks });
   }
 
   /** Fills the view uniform for the state of the fire now. */
@@ -753,27 +635,12 @@ export class Renderer {
 
   private rays(volume: Volume, previous: boolean): GPUBindGroup {
     const cur = this.cur;
-    return this.device.createBindGroup({
-      layout: (previous ? this.pipes.reveal : this.pipes.emit).getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.viewBuf } },
-        { binding: 2, resource: { buffer: this.soot } },
-        { binding: 3, resource: this.flames[cur].createView() },
-        { binding: 8, resource: this.linear },
-        { binding: 9, resource: volume.heat.createView() },
-        { binding: 10, resource: volume.velocity.createView() },
-        { binding: 12, resource: this.near[cur].createView() },
-        { binding: 14, resource: this.stops.createView() },
-        ...(previous ? [
-          { binding: 16, resource: this.flameMix.createView() },
-        ] : [
-          { binding: 1, resource: { buffer: this.grid.buffer } },
-          { binding: 4, resource: this.aux.createView() },
-          { binding: 5, resource: { buffer: this.therm } },
-          { binding: 18, resource: this.grid.gas.createView() },
-        ]),
-      ],
-    });
+    const both = {
+      0: this.viewBuf, 2: this.soot, 3: this.flames[cur], 8: this.linear, 9: volume.heat, 10: volume.velocity,
+      12: this.near[cur], 14: this.stops,
+    };
+    return previous ? bind(this.device, this.pipes.reveal, { ...both, 16: this.flameMix })
+      : bind(this.device, this.pipes.emit, { ...both, 1: this.grid.buffer, 4: this.aux, 5: this.therm, 18: this.grid.gas });
   }
 
   /** The newest gas as light, and a step of the heat it leaves. Without new `air` only that heat moves on. */
@@ -863,15 +730,9 @@ export class Renderer {
     if (mapped) {
       // Draw straight to the display so bloom and exposure cannot change the scale.
       this.mapPipe ??= this.pipes.heatMap();
-      this.mapGroup ??= this.device.createBindGroup({
-        layout: this.mapPipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: this.viewBuf } },
-          { binding: 2, resource: { buffer: this.therm } },
-          ...this.surfaces.map((t, i) => ({ binding: 9 + i, resource: t.createView() })),
-          { binding: 20, resource: { buffer: this.poses.wood } },
-          { binding: 23, resource: g.gas.createView() },
-        ],
+      const [a, b, c] = this.surfaces;
+      this.mapGroup ??= bind(this.device, this.mapPipe, {
+        0: this.viewBuf, 2: this.therm, 9: a, 10: b, 11: c, 20: this.poses.wood, 23: g.gas,
       });
       const map = passes.render(encoder, 'map', target);
       map.setPipeline(this.mapPipe);

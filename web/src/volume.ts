@@ -1,10 +1,9 @@
 import { DEPTH_CELLS, Grid } from './grid';
 import type { Poses } from './poses';
-import { compile, shader } from './pipelines';
+import { bind, compile, type Resource, shader } from './pipelines';
 import type { Shader } from './shaders';
 import type { Passes } from './timing';
 
-type Resource = GPUTexture | GPUBuffer | GPUBufferBinding | GPUSampler;
 type Dispatch = (pass: GPUComputePassEncoder) => void;
 
 function solverPipelines(device: GPUDevice) {
@@ -38,10 +37,7 @@ export class Kernels {
   }
 
   bind(pipe: GPUComputePipeline, resources: Record<number, Resource>, x: number | GPUBuffer = 1, y = 1, z = 1): Dispatch {
-    const entries = Object.entries(resources).map(([id, v]) => ({
-      binding: Number(id), resource: v instanceof GPUBuffer ? { buffer: v } : v instanceof GPUTexture ? v.createView() : v,
-    }));
-    const group = this.device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries });
+    const group = bind(this.device, pipe, resources);
     return (pass) => {
       pass.setPipeline(pipe);
       pass.setBindGroup(0, group);

@@ -8,7 +8,7 @@ import type { Kernels } from '../src/volume';
 
 // Exercise the real Fire clock, picking, ledger and step packing. Stop at GPU dispatch.
 export function hearth(seed = 17, w = 1440, h = 900, start?: SavedFire | Opening) {
-  Object.assign(globalThis, { GPUBufferUsage: {}, GPUTextureUsage: {} });
+  Object.assign(globalThis, { GPUBuffer: Object, GPUTexture: Object, GPUBufferUsage: {}, GPUTextureUsage: {} });
   const noop = () => {};
   const pass = { end: noop };
   const device = {
