@@ -420,7 +420,7 @@ async function start(): Promise<void> {
     panel.querySelector('#lay span')!.textContent = 'Add ' + kind;
     intent.hidden = !action;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
-      action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Sweep wood' :
+      action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Remove wood' :
       action === 'chop' ? 'Chop a log' : action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
     intent.querySelector('span')!.textContent = cue;
     said.textContent = action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
