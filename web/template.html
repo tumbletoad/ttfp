@@ -23,6 +23,8 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
 }
 body { font: 14px/1.4 system-ui, sans-serif; color: var(--cream); -webkit-tap-highlight-color: #ffba7033; }
 canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
+body > canvas:first-child { object-fit: cover; }
+body > canvas.wider:first-child { object-fit: contain; }
 #meter { position: fixed; left: env(safe-area-inset-left); top: env(safe-area-inset-top); pointer-events: none; }
 body:not(.controls, .carrying, .aiming, .sweeping) canvas { cursor: none; }
 canvas.pick, body.aiming:not(.carrying) canvas.pick { cursor: grab; }
@@ -298,8 +300,9 @@ body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #meter, #thermo, #t
 #home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
 .carrying :is(#thermo-read, #intent) { visibility: hidden; }
+/* The picture stands in the middle of the window at the window's height, also while that changes. */
 #thermo i, #aim {
-  position: fixed; z-index: 1; left: calc(var(--u, .5) * 100%); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
+  position: fixed; z-index: 1; left: calc(50% + var(--x, 0) * 100dvh); top: calc(var(--v, .5) * 100%); width: 25px; height: 25px; translate: -50% -50%;
   --c: #fff; background: linear-gradient(var(--c), var(--c)) center / 1.5px 100% no-repeat, linear-gradient(var(--c), var(--c)) center / 100% 1.5px no-repeat;
   mask: radial-gradient(circle, transparent 4px, #000 4.5px); filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
 }

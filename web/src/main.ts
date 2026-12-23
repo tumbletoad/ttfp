@@ -311,9 +311,11 @@ async function start(): Promise<void> {
   let view: Window = window;
   const size = (s = scaleNow()): [number, number] => {
     const dpr = view.devicePixelRatio || 1;
-    const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
-    const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
-    return [Math.min(w, 7680), Math.min(h, 4320)];
+    const w = canvas.clientWidth * dpr;
+    const h = canvas.clientHeight * dpr;
+    // The browser crops a picture of another shape, so the limits must keep the window's.
+    const k = Math.min(s, 7680 / w, 4320 / h);
+    return [Math.max(Math.round(w * k), 16), Math.max(Math.round(h * k), 16)];
   };
 
   let lost = false;
@@ -368,6 +370,7 @@ async function start(): Promise<void> {
   kernels.timeEvent = timing?.event;
   renderer.timeEvent = timing?.event;
   renderer.resize(w, h);
+  thermo.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
   const choices = panel.querySelector('form')!.elements;
@@ -787,7 +790,7 @@ async function start(): Promise<void> {
       const step = e.shiftKey ? 0.05 : 0.01;
       heldArrow = e.repeat ? e.key : '';
       if (pastTop && thermo.v === 0 && e.target === canvas) probeButtons.at(-1)!.focus();
-      else thermo.nudge(dx * step * canvas.clientHeight / canvas.clientWidth, dy * step, e.repeat);
+      else thermo.nudge(dx * step, dy * step, e.repeat);
       e.preventDefault();
       return;
     }
@@ -902,7 +905,7 @@ async function start(): Promise<void> {
   canvas.addEventListener('dblclick', () => { if (air && !thermo.on && view === window) openPanel(); });
   const aim = (e: PointerEvent, force: boolean): void => {
     if (force || !thermo.pinned) heldArrow = '';
-    thermo.aim(e.clientX / canvas.clientWidth, e.clientY / canvas.clientHeight, force);
+    thermo.aim((e.clientX - canvas.clientWidth / 2) / canvas.clientHeight, e.clientY / canvas.clientHeight, force);
   };
   canvas.addEventListener('pointerdown', e => {
     if (!thermo.on || e.button !== 0 || hands.busy) return;
@@ -952,9 +955,14 @@ async function start(): Promise<void> {
   let recoverySteps = priorLosses > 0 ? RECOVERED / DT : 0;
   let last = performance.now();
   let resizeAt = Infinity;
+  const resized = (): void => {
+    // The height sets the fire's scale. Until the new size is drawn, a wider window keeps dark sides.
+    canvas.classList.toggle('wider', canvas.clientWidth * h > canvas.clientHeight * w);
+    resizeAt = performance.now() + 100;
+  };
   const observer = new ResizeObserver(() => {
     stopStirring();
-    resizeAt = performance.now() + 100;
+    resized();
   });
   observer.observe(canvas);
   let density = view.devicePixelRatio;
@@ -980,6 +988,7 @@ async function start(): Promise<void> {
       canvas.width = w;
       canvas.height = h;
       renderer.resize(w, h);
+      thermo.resize(w, h);
     }
     try {
       fire.resize(w, h, rows);
@@ -1055,7 +1064,7 @@ async function start(): Promise<void> {
     // The page hides a pointer at rest and shows it with its buttons. This window has none.
     pip.document.body.className = 'controls';
     pip.document.head.append(document.querySelector('style')!.cloneNode(true));
-    pip.addEventListener('resize', () => { resizeAt = performance.now() + 100; });
+    pip.addEventListener('resize', resized);
     pip.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) pip.close(); });
     pip.addEventListener('pagehide', () => show(window));
     show(pip);
@@ -1095,6 +1104,7 @@ async function start(): Promise<void> {
       // Quality may have changed while the window was settling.
       const [nw, nh] = size();
       resizeAt = Infinity;
+      canvas.classList.remove('wider');
       fitArea();
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());

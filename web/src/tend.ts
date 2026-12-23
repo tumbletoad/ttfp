@@ -317,10 +317,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!hand) latest = undefined;
     // At a corner a sloping piece can touch the picture at just one point.
     const inset = isPiece(action) || lifted ? AIM_STEP : 0;
-    const half = fire().scene.halfWidth, side = Math.max(0, half - inset);
+    const side = Math.max(0, fire().scene.halfWidth - inset);
     aim.x = Math.max(-side, Math.min(side, aim.x));
     aim.y = Math.max(inset, Math.min(VIEW_HEIGHT - inset, aim.y));
-    mark.style.setProperty('--u', String(0.5 + aim.x / (2 * half)));
+    mark.style.setProperty('--x', String(aim.x / VIEW_HEIGHT));
     mark.style.setProperty('--v', String(1 - aim.y / VIEW_HEIGHT));
     showTarget(action);
     mark.hidden = false;
