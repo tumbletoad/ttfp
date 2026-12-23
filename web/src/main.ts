@@ -830,7 +830,8 @@ async function start(): Promise<void> {
           return;
         }
         const sibling = dx < 0 ? target.previousElementSibling : target.nextElementSibling;
-        const across = target.parentElement?.matches('header, .actions') && sibling instanceof HTMLButtonElement && sibling.checkVisibility() ? dx : 0;
+        const across = target.parentElement?.matches('header, .actions, #manual-note') &&
+          sibling instanceof HTMLButtonElement && sibling.checkVisibility() ? dx : 0;
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
