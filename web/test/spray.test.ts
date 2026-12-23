@@ -83,7 +83,7 @@ test('a fresh log steams only as it dries and gives way to the hand', () => {
   fire.advance(DT, params, 1);
   const { step, stepUint } = fire.volume.grid;
   const parts = fire['wood'].material(log.grain).parts;
-  let wisps = 0;
+  const sources = new Set<number>();
   for (let i = 0; i < 360; i++) {
     const before = parts.map(p => p.moisture);
     if (i === 120) fire.spray('fuel', 0.28, 0.6);
@@ -95,11 +95,12 @@ test('a fresh log steams only as it dries and gives way to the hand', () => {
     }
     if (step[STEP.steam] > 0) {
       assert.equal(stepUint[STEP.tool], 0);
-      assert.ok(drying.some(p => step[STEP.aim] === Math.fround(p.x)));
-      wisps++;
+      const face = fire.scene.pick(step[STEP.aim], step[STEP.aim + 1]);
+      assert.ok(face && face.log.grain === log.grain && drying.includes(parts[Math.min(2, Math.floor(3 * face.u))]));
+      sources.add(step[STEP.aim]);
     }
   }
-  assert.ok(wisps && parts.every(p => !p.moisture));
+  assert.ok(sources.size > parts.length && parts.every(p => !p.moisture));
 });
 
 test('a wet twig stays wet through regrips, then catches under the brush', () => {

@@ -118,8 +118,8 @@ class Section {
     return 1 - this.left / this.capacity;
   }
 
-  constructor(log: Log, readonly owner: number, i: number, stock: number, kelvin: number) {
-    const a = radius(log, i), b = radius(log, i + 1);
+  constructor(public log: Log, readonly owner: number, readonly third: number, stock: number, kelvin: number) {
+    const a = radius(log, third), b = radius(log, third + 1);
     const length = Math.hypot(log.b[0] - log.a[0], log.b[1] - log.a[1], log.b[2] - log.a[2]) / 3;
     this.radius = 0.5 * (a + b);
     this.area = Math.PI * (a + b) * Math.hypot(length, a - b);
@@ -394,6 +394,7 @@ export class Wood {
         }
       }
       parts.forEach((s, i) => {
+        s.log = log;
         s.radius = (radius(log, i) + radius(log, i + 1)) / 2;
         const u = (i + 0.5) / 3;
         s.x = log.a[0] + u * (log.b[0] - log.a[0]);
