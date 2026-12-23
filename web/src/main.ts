@@ -960,6 +960,8 @@ async function start(): Promise<void> {
     tray.hidePopover();
     panel.close();
     pip.document.title = document.title;
+    // The page hides a pointer at rest and shows it with its buttons. This window has none.
+    pip.document.body.className = 'controls';
     pip.document.head.append(document.querySelector('style')!.cloneNode(true));
     pip.addEventListener('resize', () => { resizeAt = performance.now() + 100; });
     pip.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) pip.close(); });
