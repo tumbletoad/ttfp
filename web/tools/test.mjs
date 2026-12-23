@@ -45,6 +45,12 @@ function affected(files, inputs) {
   });
 }
 
+// Node sorts the paths before starting workers. Put the long fire simulations
+// first so short checks can fill the gaps as workers finish.
+const first = ['keep', 'feed', 'spray', 'tend', 'scene', 'wood', 'mechanics'];
+const order = new Map(first.map((name, i) => [`${name}.test.ts`, i]));
+const bundle = (file) => `${order.get(file) ?? 'z'}-${file.slice(0, -3)}`;
+
 const wgsl = { name: 'wgsl', setup: (b) => b.onLoad({ filter: /\.wgsl$/ }, () => ({ contents: '', loader: 'text' })) };
 const dir = join(root, 'test');
 const out = mkdtempSync(join(tmpdir(), 'ttfp-web-test-'));
@@ -52,13 +58,13 @@ try {
   const files = readdirSync(dir).filter((f) => f.endsWith('.test.ts'));
   const { metafile } = await build({
     absWorkingDir: root, metafile: true,
-    entryPoints: files.map((f) => join(dir, f)), outdir: out, outExtension: { '.js': '.mjs' },
+    entryPoints: files.map((f) => ({ in: join(dir, f), out: bundle(f) })), outdir: out, outExtension: { '.js': '.mjs' },
     bundle: true, platform: 'node', format: 'esm', logLevel: 'warning', plugins: [wgsl],
   });
   const tests = affected(files, metafile.inputs);
   console.log(`Running ${tests.length} of ${files.length} test files`);
   if (tests.length) {
-    const run = spawnSync(process.execPath, ['--test', ...tests.map((f) => join(out, f.replace(/\.ts$/, '.mjs')))], { stdio: 'inherit' });
+    const run = spawnSync(process.execPath, ['--test', ...tests.map((f) => join(out, `${bundle(f)}.mjs`))], { stdio: 'inherit' });
     process.exitCode = run.status ?? 1;
   }
 } finally {
