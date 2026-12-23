@@ -6,13 +6,13 @@ import { seedOf } from '../src/rng';
 const seed = seedOf(17);
 const saved = { spread: 0, chimney: 1, sparks: 0 };
 
-test('a shared seed gives the same draw and width despite saved choices', () => {
+test('a shared seed gives the same draw and width but keeps saved choices for the next fire', () => {
   const link = new URLSearchParams('seed=17&draft=0.27');
   const fire = controls(seed, link, saved);
-  assert.deepEqual(fire, controls(seed, link));
+  assert.deepEqual(fire.params, controls(seed, link).params);
   assert.equal(fire.params.draft, 0.27);
   assert.equal(fire.params.spread, 0.9);
-  assert.deepEqual(fire.keep, {});
+  assert.deepEqual(fire.keep, saved);
 });
 
 test('a shared seed keeps the saved flame setting unless the address chooses another', () => {
@@ -20,14 +20,15 @@ test('a shared seed keeps the saved flame setting unless the address chooses ano
   const link = new URLSearchParams('seed=17');
   const fire = controls(seed, link, high);
   assert.equal(fire.params.burn, 0.75);
-  assert.deepEqual(fire.keep, { burn: 0.75 });
+  assert.deepEqual(fire.keep, high);
   link.set('burn', '0.2');
   assert.equal(controls(seed, link, high).params.burn, 0.2);
+  assert.deepEqual(controls(seed, link, high).keep, high);
 });
 
 test('an address overrides one choice without forgetting a narrow bed or sparks off', () => {
   const fire = controls(seed, new URLSearchParams('chimney=0.23'), saved);
-  assert.deepEqual(fire.keep, { spread: 0, sparks: 0 });
+  assert.deepEqual(fire.keep, saved);
   assert.equal(fire.params.chimney, 0.23);
   assert.equal(fire.params.sparks, 0);
   assert.equal(fire.params.spread, 0);

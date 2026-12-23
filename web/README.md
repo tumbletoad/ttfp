@@ -114,13 +114,13 @@ Clearing the hearth by hand pauses new deliveries and lets the coals cool from t
 
 In **Fire**, open **Shape and sparks** to change the fire as it burns.
 
-- **Heated area** sets how far the bed heats the wood. Choose Center and light a fresh fire to start with a smaller pile. Narrowing a live fire leaves the wood in place. Hot ends can keep burning beyond the new edges.
+- **Heated area** sets how far the bed heats the wood. It appears when the window is wide enough for the bed to grow. Choose **Center**, then **Fresh fire** to start with a smaller pile. Narrowing a live fire leaves the wood in place. Hot ends can keep burning beyond the new edges.
 - **Chimney opening** changes the pull of the air. A narrow opening draws flames up and in. A wide one lets them rise across the hearth.
 - **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
 
 The seed sets airflow, chimney and sparks. Opening the panel shows each range without changing the exact values. Choose a range to keep it for fresh fires and later visits. You can also click the one already shown or focus it and press Space. **Reset flames, air and sparks** restores Normal flames, a spread of 0.9 and this seed's airflow, chimney and sparks.
 
-An address with a seed uses that seed's airflow, chimney and sparks and the usual spread. It keeps your Flames setting. An explicit setting in the address wins at startup. The address itself never changes your saved choices.
+An address with a seed uses that seed's airflow, chimney and sparks and the usual spread. It keeps your Flames setting. An explicit setting in the address wins at startup. The next fresh fire uses your saved choices again.
 
 The browser also remembers frame rate, quality, interface size, the meter and whether to keep the screen on. Auto starts one level above the last level it saved. It saves a step down at once, and a better level only after that level has held for a while. So a slower computer does not stutter its way down on every visit, and detail lost to a passing load comes back over the next visits. After a graphics failure it stays at the lower level that recovery set.
 

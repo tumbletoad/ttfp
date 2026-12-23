@@ -421,13 +421,13 @@ Sweep wood away <kbd aria-hidden="true">X</kbd></button>
 <details id="shape">
 <summary><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 22a7 7 0 0 1-7-7c0-3 2-5 4-6-1 2 0 3 1 4 3-3 3-6 2-10 4 3 7 8 7 12a7 7 0 0 1-7 7ZM19 2v5m-2.5-2.5h5M21 11v1"/></svg>Shape and sparks<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
 <div id="ranges">
-<div class="name" id="bed-area">Heated area</div>
-<div class="choices" role="radiogroup" aria-labelledby="bed-area">
+<div class="name heated" id="bed-area">Heated area</div>
+<div class="choices heated" role="radiogroup" aria-labelledby="bed-area">
 <label><input type="radio" name="spread" value="0">Center</label>
 <label><input type="radio" name="spread" value="0.5">Medium</label>
 <label><input type="radio" name="spread" value="0.9">Wide</label>
 </div>
-<p>Widening can add wood. Narrowing leaves the wood in place. Hot ends can keep burning.</p>
+<p class="heated">Widening can add wood. Narrowing leaves it in place. For a smaller pile, choose Center, then Fresh fire.</p>
 <div class="name" id="flue">Chimney opening</div>
 <div class="choices" role="radiogroup" aria-labelledby="flue">
 <label><input type="radio" name="chimney" value="0">Narrow</label>

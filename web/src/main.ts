@@ -500,6 +500,14 @@ async function start(): Promise<void> {
     });
   });
   const shape = panel.querySelector<HTMLDetailsElement>('#shape')!;
+  const fitArea = (): void => {
+    // On a narrow screen even the centered bed can fill the whole view.
+    const scene = fire.scene;
+    const hidden = scene.reach(0.9) - scene.reach(0) < scene.pitch;
+    if (hidden && document.activeElement?.matches('[name=spread]')) shape.querySelector('summary')!.focus();
+    for (const el of shape.querySelectorAll<HTMLElement>('.heated')) el.hidden = hidden;
+  };
+  fitArea();
   shape.addEventListener('toggle', () => {
     if (shape.open) shape.scrollIntoView({ block: 'nearest' });
   });
@@ -850,6 +858,7 @@ async function start(): Promise<void> {
     }
     try {
       fire.resize(w, h, rows);
+      fitArea();
       thermo.reset();
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.

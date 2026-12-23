@@ -18,10 +18,11 @@ export function controls(seed: Key, query: URLSearchParams, saved?: Partial<Para
     const raw = query.get(k);
     const value = raw ? Number(raw.replace(/%$/, '')) : NaN;
     const prior = saved?.[k];
-    if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
-    else if ((k === 'burn' || !query.has('seed')) && typeof prior === 'number' && prior >= 0 && prior <= 1) {
-      params[k] = keep[k] = prior;
+    if (typeof prior === 'number' && prior >= 0 && prior <= 1) {
+      keep[k] = prior;
+      if (k === 'burn' || !query.has('seed')) params[k] = prior;
     }
+    if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
   }
   return { params, keep };
 }
