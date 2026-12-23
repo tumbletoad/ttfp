@@ -21,7 +21,7 @@ import { type Key, seedOf } from './rng';
 import { canWidenPile, type Opening, type WoodKind } from './scene';
 import { Thermometer } from './thermo';
 import { Timber } from './timber';
-import { INSIDE, LABELS, type Label, type Method, type Passes, type Report, Timing } from './timing';
+import { INSIDE, type Method, type Passes, type Report, Timing } from './timing';
 
 /** Render scales and grid rows the governor steps through, best first. */
 const LEVELS: { scale: number; rows: number }[] = [
@@ -282,28 +282,17 @@ async function start(): Promise<void> {
   const meterAsked = chosen('meter', METER);
   showMeter(meterAsked ? meterAsked === 'on' : (stored.meter ?? false));
 
-  // Pass descriptors made once, so a frame allocates nothing for them.
-  const compute = new Map<Label, GPUComputePassDescriptor>();
-  const renders = new Map<Label, GPURenderPassDescriptor & { colorAttachments: GPURenderPassColorAttachment[] }>();
-  for (const l of LABELS) {
-    compute.set(l, { label: l });
-    renders.set(l, { label: l, colorAttachments: [{ view: undefined as unknown as GPUTextureView, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
-  }
   const staged = method && timing;
   const passes: Passes = {
     compute(encoder, label) {
-      const d = compute.get(label) as GPUComputePassDescriptor;
-      d.timestampWrites = timing?.pass(label);
-      const pass = encoder.beginComputePass(d);
+      const pass = encoder.beginComputePass({ label, timestampWrites: timing?.pass(label) });
       staged?.began(encoder, pass);
       return pass;
     },
     render(encoder, label, view, loadOp) {
-      const d = renders.get(label) as GPURenderPassDescriptor & { colorAttachments: GPURenderPassColorAttachment[] };
-      d.colorAttachments[0].view = view;
-      d.colorAttachments[0].loadOp = loadOp;
-      d.timestampWrites = timing?.pass(label);
-      const pass = encoder.beginRenderPass(d);
+      const pass = encoder.beginRenderPass({
+        label, timestampWrites: timing?.pass(label), colorAttachments: [{ view, loadOp, storeOp: 'store', clearValue: [0, 0, 0, 1] }],
+      });
       staged?.began(encoder, pass, true);
       return pass;
     },
