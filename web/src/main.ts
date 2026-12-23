@@ -251,8 +251,8 @@ async function start(): Promise<void> {
   if (limited) {
     help.textContent = 'A graphics problem limits quality for this visit. You can still choose a setting for later visits.' +
       (timing ? '' : ' Auto keeps the current quality on this device.');
-    help.closest('details')!.open = true;
   }
+  help.closest('details')!.open = !help.hidden;
   // Passes are timed for the meter, when asked for, and for the governor while it
   // chooses the quality or keeps to a budget.
   const timeWhenWanted = (): void => {
