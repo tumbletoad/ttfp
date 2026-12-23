@@ -6,7 +6,7 @@ use crate::frame::{Glyphs, Rgb};
 
 /// The glyph of the half block: its top half shows the foreground, its bottom half the
 /// background.
-pub const UPPER_HALF: char = '▀';
+const UPPER_HALF: char = '▀';
 
 /// The most pixels a cell holds.
 pub const MOST: usize = 6;
