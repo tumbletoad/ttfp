@@ -4,12 +4,12 @@
 
 import { awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
-import { controls, drawn, KNOBS } from './controls';
+import { controls, fresh, KNOBS } from './controls';
 import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT, sampleSteps } from './grid';
 import { Kernels } from './volume';
-import { type Params, defaults } from './life';
+import type { Params } from './life';
 import { Meter } from './meter';
 import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
@@ -364,8 +364,6 @@ async function start(): Promise<void> {
   const amount = choices.namedItem('load') as RadioNodeList;
   const stock = choices.namedItem('stock') as RadioNodeList;
   const hours = choices.namedItem('hours') as RadioNodeList;
-  // This goes with the fire, not with the settings.
-  hours.value = String(kept?.fire.wood.lasts ?? 0);
   const clear = panel.querySelector<HTMLInputElement>('[name=clear]')!;
   const recipe = panel.querySelector('#recipe')!;
   if (stored.tending) {
@@ -413,18 +411,19 @@ async function start(): Promise<void> {
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   });
   const light = (start: SavedFire | Opening = 'stack'): void => {
-    hands.cancel();
     cpu?.open('light');
     governor.reset();
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
+    // Keep each pile's time left, even if the other fire had a different timer.
+    if (typeof start !== 'string') hours.value = String(start.wood.lasts);
     fire.tending = supply();
     if (mode.value === 'manual' && !fire.scene.logs.length) {
       // On bare coals a twig catches first. Choose it for Add without holding it.
       hands.select('twig');
       hands.select();
     }
-    if (typeof start === 'string') rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: start, params: { ...params } });
+    rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params }, hours: fire.tending.hours });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -553,7 +552,7 @@ async function start(): Promise<void> {
       delete preferred[name];
       delete current[name];
     }
-    Object.assign(params, defaults(), drawn(seed));
+    Object.assign(params, fresh(seed));
     save({}, current);
     rec?.change({ kind: 'params', ...params });
     showKnobs();
@@ -578,14 +577,29 @@ async function start(): Promise<void> {
     selectTab(shortcuts ? 2 : 0);
     pages[shortcuts ? 2 : 0].scrollTop = 0;
   };
-  const relight = (opening?: Opening): void => {
+  const currentPile = (): Kept => ({ version: __VERSION__, seed, params: { ...params }, fire: fire.save() });
+  const previousButton = panel.querySelector<HTMLButtonElement>('#previous')!;
+  type Previous = Kept & { seedNumber: number | null };
+  let previous: Previous | undefined;
+  const relight = (start: Opening | Previous = 'stack'): void => {
     tray.hidePopover();
     panel.close();
-    seed = randomSeed();
-    seedNumber = null;
-    Object.assign(params, drawn(seed), preferred);
-    light(opening);
+    hands.cancel();
+    previous = { ...currentPile(), seedNumber };
+    previousButton.hidden = false;
+    if (typeof start === 'string') {
+      seed = randomSeed();
+      seedNumber = null;
+      Object.assign(params, fresh(seed), { burn: params.burn }, preferred);
+      light(start);
+    } else {
+      seed = start.seed;
+      seedNumber = start.seedNumber;
+      Object.assign(params, start.params, { burn: params.burn });
+      light(start.fire);
+    }
   };
+  const goBack = (): void => { if (previous) relight(previous); };
   const addWood = (): void => {
     tray.hidePopover();
     panel.close();
@@ -610,6 +624,7 @@ async function start(): Promise<void> {
   home.addEventListener('click', () => void float());
   panel.querySelector('#lay')!.addEventListener('click', addWood);
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
+  previousButton.addEventListener('click', goBack);
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
@@ -723,6 +738,7 @@ async function start(): Promise<void> {
     }
     if (key === 'escape' && tray.matches(':popover-open')) return;
     if ((key === 'escape' && (hands.busy || hands.armed)) || (hands.lifting && tool === armed)) hands.cancel();
+    else if (key === 'r' && e.shiftKey) goBack();
     else if (key === 'r') relight();
     else if (key === '1' || key === '2' || key === '3') {
       hands.shortcut(() => choose(key === '1' ? 'log' : key === '2' ? 'split' : 'twig', true));
@@ -768,8 +784,8 @@ async function start(): Promise<void> {
           target.click();
           return;
         }
-        // Add and Fresh fire share a line.
-        const across = Number(target.id === 'lay' && dx > 0) - Number(target.id === 'relight' && dx < 0);
+        const sibling = dx < 0 ? target.previousElementSibling : target.nextElementSibling;
+        const across = target.parentElement?.classList.contains('actions') && sibling?.checkVisibility() ? dx : 0;
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step || (target === pages[2] && target.scrollTop)) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
@@ -1099,7 +1115,7 @@ async function start(): Promise<void> {
     if (!keeps || (e.type === 'visibilitychange' && !document.hidden)) return;
     hands.cancel();
     try {
-      sessionStorage.setItem(KEPT, JSON.stringify({ version: __VERSION__, seed, params, fire: fire.save() } satisfies Kept));
+      sessionStorage.setItem(KEPT, JSON.stringify(currentPile()));
     } catch { /* Without storage a reload lights a fresh fire. */ }
   };
   document.addEventListener('visibilitychange', keep);
@@ -1156,6 +1172,7 @@ async function start(): Promise<void> {
       for (const k of KNOBS) if (p[k] !== undefined) params[k] = p[k];
     },
     relight(n: number): void {
+      hands.cancel();
       seedNumber = n;
       seed = seedOf(n);
       light();

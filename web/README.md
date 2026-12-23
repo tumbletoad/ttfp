@@ -89,6 +89,7 @@ Press **O** or turn on **Small window** in **Display** to float the fire above y
 | X | Sweep wood away |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
+| Shift+R | Switch to the previous pile |
 | M | Toggle the meter |
 | S | Fill the screen or return to the window |
 | T | Toggle the thermometer |
@@ -97,6 +98,8 @@ Press **O** or turn on **Small window** in **Display** to float the fire above y
 The keys also act while Settings is open. With the thermometer open and the fire in focus, Enter or Space pins the crosshair.
 
 To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
+
+After **Fresh fire** or **Start with embers**, choose **Previous pile** in **Settings → Fire** or press **Shift+R** to bring the wood and coals back. Each pile keeps its heated area, airflow, chimney, sparks and time left on the timer. Your current **Flames** and other tending choices still apply. Switching back leaves your saved choices for fresh fires alone. Reloading keeps only the active pile and its settings.
 
 ### After a reload
 
