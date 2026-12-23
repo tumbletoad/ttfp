@@ -258,6 +258,11 @@ export class Wood {
     return this.autoFeed && !this.cleared && this.last < this.until;
   }
 
+  /** Simulated seconds left on the wood timer, or Infinity for all evening. */
+  get timeLeft(): number {
+    return Math.max(0, this.until - this.last);
+  }
+
   private add(dry: Log, stock = 1, kelvin = 300): Fuel {
     let first = 1;
     const used = new Set<number>();

@@ -195,6 +195,10 @@ export class Fire {
     return this.calm > CLEARS;
   }
 
+  get supplyMinutes(): number {
+    return Math.ceil(this.wood.timeLeft / 60);
+  }
+
   get tending(): Tending {
     const { autoFeed, target, autoKind, clearSpent, hours } = this.wood;
     return { autoFeed, target, autoKind, clearSpent, hours };

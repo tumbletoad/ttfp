@@ -373,8 +373,13 @@ async function start(): Promise<void> {
     clear.checked = stored.tending.clearSpent !== false;
   }
   const option = (name: string) => panel.querySelector<HTMLInputElement>(`[name=${name}]:checked`)!.parentElement!.textContent;
+  const showRecipe = (): void => {
+    const left = fire.supplyMinutes;
+    const timer = left === Infinity ? '' : left ? `\n${left} min left` : '\nTimer ended';
+    const text = `${option('load')} · ${option('stock')}${timer}`;
+    if (recipe.textContent !== text) recipe.textContent = text;
+  };
   const supply = (): Tending => {
-    recipe.textContent = [option('load'), option('stock'), ...hours.value === '0' ? [] : [option('hours')]].join(' · ');
     tray.querySelector('small')!.textContent = option('feed');
     return { autoFeed: mode.value === 'auto', target: amount.value as Tending['target'],
       autoKind: stock.value as Tending['autoKind'], clearSpent: clear.checked, hours: Number(hours.value) };
@@ -508,6 +513,7 @@ async function start(): Promise<void> {
     canvas.focus();
   });
   const selectTab = (index: number): void => {
+    if (index === 0) showRecipe();
     tabs.forEach((tab, i) => {
       tab.setAttribute('aria-selected', String(i === index));
       tab.tabIndex = i === index ? 0 : -1;
@@ -654,6 +660,7 @@ async function start(): Promise<void> {
     if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t.name === 'hours' || t === clear) {
       const tending = supply();
       fire.tending = tending;
+      showRecipe();
       save({ tending });
       rec?.change({ kind: 'tending', ...tending });
     } else if (t.name === 'fps') {
@@ -1076,6 +1083,7 @@ async function start(): Promise<void> {
     }
     if (now > reportAt) {
       reportAt = now + 1000;
+      if (panel.open && !pages[0].hidden && hours.value !== '0') showRecipe();
       if (out !== fire.dark > AFTERGLOW) {
         out = !out;
         keepAwake();
