@@ -438,7 +438,7 @@ async function start(): Promise<void> {
     thermo.reset();
     fire.beforeStep = hands.sample;
     // Open on the dark, like the first shot of a film.
-    canvas.animate({ opacity: [0, 1] }, 1000);
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) canvas.animate({ opacity: [0, 1] }, 1000);
     cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
