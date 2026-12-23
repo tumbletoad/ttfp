@@ -352,7 +352,7 @@ test('Auto bounds the share of GPU time even at high refresh rates', () => {
   }
 });
 
-test('bare coals never raise the quality or prove a level, and still lower it when they cost too much', () => {
+test('bare coals and the heat map cannot prove a level but still lower it when they cost too much', () => {
   for (const [ms, budget, unplug, end] of [[7, undefined, false, 2], [1, undefined, false, 2], [5.5, undefined, true, 3], [9, 6, false, 4]] as const) {
     const g = new Governor(LEVELS, 0, 4), coals = gpuOf(ms / (gpuOf(1)(2)));
     let level = 2;

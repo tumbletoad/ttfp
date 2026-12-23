@@ -868,7 +868,7 @@ export class Renderer {
           { binding: 23, resource: { buffer: g.buffer } },
         ],
       });
-      const map = passes.render(encoder, 'tone', target, 'clear');
+      const map = passes.render(encoder, 'map', target, 'clear');
       map.setPipeline(this.mapPipe);
       map.setBindGroup(0, this.mapGroup);
       map.draw(3);

@@ -21,7 +21,7 @@ import { type Key, seedOf } from './rng';
 import { canWidenPile, type Opening } from './scene';
 import { Thermometer } from './thermo';
 import { Timber } from './timber';
-import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
+import { INSIDE, LABELS, type Label, type Method, type Passes, type Report, Timing } from './timing';
 
 /** Render scales and grid rows the governor steps through, best first. */
 const LEVELS: { scale: number; rows: number }[] = [
@@ -913,15 +913,17 @@ async function start(): Promise<void> {
   };
 
   // The governor, once a second, as the GPU's times for that second come in.
-  const govern = (gpu: number | undefined): void => {
+  const govern = (gpu: Report | undefined): void => {
     if (!governed() || fire.age < 1) return;
     const { settled, unplugged } = governor;
-    const next = governor.judge(level, gpu, budget, cap?.period ?? refresh.period, battery?.charging === false, fire.resting);
+    // The map skips bloom. Its cheaper frames can still arrive after the fire returns.
+    const reduced = fire.resting || thermo.mapped || gpu?.passes.map !== undefined;
+    const next = governor.judge(level, gpu?.mean, budget, cap?.period ?? refresh.period, battery?.charging === false, reduced);
     if (budget === undefined && (governor.settled !== settled || governor.unplugged !== unplugged)) {
       save({ settled: governor.settled, unplugged: governor.unplugged });
     }
     if (next === level) return;
-    rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu ?? null });
+    rec?.change({ kind: 'level', from: level, to: next, gpuMs: gpu?.mean ?? null });
     level = next;
     const [nw, nh] = size();
     apply(nw, nh, rowsNow());
@@ -1059,7 +1061,7 @@ async function start(): Promise<void> {
         keepAwake();
       }
       cpu?.open('govern');
-      govern(timing?.report()?.mean);
+      govern(timing?.report());
       cpu?.close();
     }
     cpu?.close();
