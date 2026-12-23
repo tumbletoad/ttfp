@@ -251,6 +251,7 @@ async function start(): Promise<void> {
   if (limited) {
     help.textContent = 'A graphics problem limits quality for this visit. You can still choose a setting for later visits.' +
       (timing ? '' : ' Auto keeps the current quality on this device.');
+    help.closest('details')!.open = true;
   }
   // Passes are timed for the meter, when asked for, and for the governor while it
   // chooses the quality or keeps to a budget.
@@ -560,7 +561,7 @@ async function start(): Promise<void> {
   fitArea();
   for (const group of panel.querySelectorAll('details')) {
     group.addEventListener('toggle', () => {
-      if (group.open) group.scrollIntoView({ block: group.name === 'fire' ? 'nearest' : 'start' });
+      if (group.open) group.scrollIntoView({ block: group.name === 'help' ? 'start' : 'nearest' });
     });
   }
   // Show the range without rounding the fire's exact value. Only zero turns sparks off.
