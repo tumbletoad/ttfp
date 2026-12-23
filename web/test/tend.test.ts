@@ -2034,6 +2034,21 @@ test('a swing past the edge lets the hand bring the wood back or let it go there
   }
 });
 
+test('letting go beyond the edge keeps the next press while the last notch settles', () => {
+  const { h, grain } = swingPastEdge();
+  h.send(h.window, 'pointermove', 0.012, 0.84, { buttons: 1 }, 1);
+  h.scroll(-25);
+  h.send(h.window, 'pointerup', 0.012, 0.84, { buttons: 0 }, 1);
+  h.hands.shortcut(() => h.hands.select('water', true));
+  h.press(0.59, 0.27, 0, 1);
+  h.step();
+  h.step();
+  assert.deepEqual(h.fire.departed, [grain]);
+  assert.equal(h.fire.strokes[0]?.[0], 'water');
+  h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
+  assert.ok(!h.hands.busy && !h.canvas.captured.size);
+});
+
 test('opposite wheel notches in the same frame add up before the log starts to turn', () => {
   const h = hearth(), held = () => h.fire.scene.logs.at(-1)!;
   h.send(h.add, 'pointerdown', 0.6, 0.86, { button: 0, buttons: 1 });
@@ -2123,6 +2138,24 @@ test('a stationary coalesced sample cannot restart a lift after the tick', () =>
     h.hands.between();
     h.scroll(-100);
     for (let i = 0; i < 15; i++) h.step();
+    return rise(h.fire.scene.logs.at(-1)!);
+  };
+  close(turn(true), turn(false));
+});
+
+test('a preview on a support keeps the turn when a depth notch follows', () => {
+  const turn = (draw: boolean) => {
+    const h = hearth();
+    h.hands.select('log');
+    h.press(-0.288, 0.306, 0, 1);
+    for (let i = 0; i < 24; i++) h.step();
+    assert.ok(h.fire.scene.touching(h.grains().at(-1)!));
+    h.scroll(-100);
+    if (draw) h.hands.between();
+    h.scroll(0, 25);
+    h.send(h.window, 'pointerup', -0.288, 0.306, { buttons: 0 });
+    for (let i = 0; i < 5; i++) h.step();
+    assert.ok(!h.hands.busy);
     return rise(h.fire.scene.logs.at(-1)!);
   };
   close(turn(true), turn(false));
