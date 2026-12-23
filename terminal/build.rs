@@ -23,8 +23,7 @@ fn packaged(crate_dir: &Path) -> Option<String> {
     ))
 }
 
-/// The commit of the checkout the crate is the root of. A crate inside another
-/// repository, such as a vendored copy, has none of its own.
+/// A vendored copy must not report the enclosing project's revision.
 fn checked_out(crate_dir: &Path) -> Option<String> {
     let git = |args: &[&str]| {
         let output = Command::new("git")
@@ -38,9 +37,10 @@ fn checked_out(crate_dir: &Path) -> Option<String> {
     };
     let root = git(&["rev-parse", "--show-toplevel"])?;
     let same = |path: &Path| std::fs::canonicalize(path).ok();
-    if same(Path::new(&root)) != same(crate_dir) {
+    if same(&Path::new(&root).join("terminal")) != same(crate_dir) {
         return None;
     }
+    git(&["ls-files", "--error-unmatch", "--", "Cargo.toml"])?;
     // A commit moves the branch, a checkout moves HEAD, and an edit makes the tree dirty.
     let branch = git(&["symbolic-ref", "-q", "HEAD"]).unwrap_or_else(|| "HEAD".into());
     for watched in ["HEAD", branch.as_str()] {
@@ -48,6 +48,12 @@ fn checked_out(crate_dir: &Path) -> Option<String> {
             println!("cargo:rerun-if-changed={path}");
         }
     }
-    println!("cargo:rerun-if-changed=src");
-    git(&["describe", "--always", "--dirty", "--abbrev=12"])
+    for path in ["src", "Cargo.toml", "Cargo.lock", "build.rs"] {
+        println!("cargo:rerun-if-changed={path}");
+    }
+    // A Web tag can point at this commit too. Report the commit itself.
+    let commit = git(&["rev-parse", "--verify", "HEAD"])?;
+    let changes = git(&["status", "--porcelain", "--untracked-files=no", "--", "."])?;
+    let suffix = if changes.is_empty() { "" } else { "-dirty" };
+    Some(format!("{}{suffix}", commit.get(..12)?))
 }

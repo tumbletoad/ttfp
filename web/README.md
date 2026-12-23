@@ -1,12 +1,14 @@
-# TTFP for the browser
+# TTFireplace
 
 Open the fire in a browser with WebGPU. The whole fireplace fits in one file, `index.html`, with no runtime dependencies.
+
+See the [Web changelog](CHANGELOG.md) for recent changes and the [release guide](../docs/releases.md) for downloads and versioning. The CPU edition has its own [terminal guide](../terminal/README.md).
 
 Gas rises through the spaces between the logs in a shallow 3D volume. The wood and coals that feed the flames also block the flow. Each step the renderer looks through twelve layers of gas, stopping at the wood. It keeps two depths where a log cuts across a cell so individual pixels can see the flame in front of the log or behind its edge.
 
 ## Build
 
-Tested with Node.js 22.19.
+Start at the repository root with Node.js 22 and npm.
 
 ```
 cd web
@@ -15,6 +17,7 @@ npm run build          # dist/index.html, minified
 npm run build:readable # the same, not minified
 npm run build:dev      # readable, with GPU timing on
 npm run check          # type check
+npm run check:wgsl -- --offline  # validate shaders without a browser
 npm test               # unit tests that need no GPU
 ```
 
@@ -113,6 +116,8 @@ After starting a new fire, choose **Previous pile** in **Settings → Fire** or 
 The tab saves its pile whenever you leave or hide it. After a reload, a tab the browser put away or a graphics failure, the wood lies as you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. After a crash you get the pile from the last time you hid the tab, or a fresh fire. Only the active pile survives a reload.
 
 A new tab, a new version of the page or an address with a `seed` starts its own fire. So does every reload where the browser refuses to store data, for example because you block cookies.
+
+The tab recognizes a page by its Web package version and a fingerprint of the built page. A commit that changes only the terminal edition leaves this identity intact. A recording also includes the source commit, marked `-dirty` for local Web changes or `unknown` when Git is unavailable.
 
 ### Keeping the fire going
 

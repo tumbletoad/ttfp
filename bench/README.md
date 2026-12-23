@@ -1,6 +1,6 @@
 # Benchmark harness
 
-Measures what a user with TTFP's window open gets: the real app in a real window at an exact size, its own frames, the frames that reached the display, and what that cost. One run writes one record, in the same shape on every machine. It runs on Node with no dependencies.
+Measure [TTFireplace](../web/README.md) or [TTFireplace for Terminal](../terminal/README.md) in a real window at an exact size. The harness reports the app’s frames, the frames that reached the display and what they cost. It runs on Node without dependencies. Run its commands from the repository root.
 
 ## Set up a machine
 
@@ -29,7 +29,7 @@ node bench/validate.mjs --target terminal|web                                   
 node --test "bench/test/*.test.mjs"                                                       # the harness's own tests, as CI runs them on every OS (Node 22)
 ```
 
-`node bench/run.mjs --help` lists the options. Use `web3d` for the current page. `--checkout PATH` measures another checkout, including older builds with `web2d`. The harness builds that checkout in release mode first.
+`node bench/run.mjs --help` lists the options. Use `web3d` for the current page or `terminal` for the CPU edition. Pass the repository root to `--checkout PATH`. The harness builds `web/dist/index.html` or `terminal/target/release/ttfp` (`ttfp.exe` on Windows). It also accepts older checkouts with `web2d` or a root Cargo manifest.
 
 A run: builds; measures idle power (or takes `--idle-power` from the matrix); opens the window at the size; warms up (10 s); measures (20 s); closes what it opened. A run that fails still writes a record, invalid, with the reason.
 

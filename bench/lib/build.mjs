@@ -16,8 +16,11 @@ export function source(checkout) {
 /** Builds and returns what to launch: the ttfp binary, or the built page. */
 export function build(version, checkout) {
   if (version === 'terminal') {
-    run('cargo', ['build', '--release', '--quiet'], checkout);
-    const bin = join(checkout, 'target/release', process.platform === 'win32' ? 'ttfp.exe' : 'ttfp');
+    // Older checkouts have the crate at the root. Build and launch from the
+    // same target even if the caller has set CARGO_TARGET_DIR.
+    const crate = existsSync(join(checkout, 'terminal/Cargo.toml')) ? join(checkout, 'terminal') : checkout;
+    run('cargo', ['build', '--release', '--quiet', '--target-dir', 'target'], crate);
+    const bin = join(crate, 'target/release', process.platform === 'win32' ? 'ttfp.exe' : 'ttfp');
     if (!existsSync(bin)) throw new Error(`no binary at ${bin}`);
     return { bin };
   }

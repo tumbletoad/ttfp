@@ -1,6 +1,8 @@
 # Status
 
-State of each step in `PLAN.md`. Update this file in the pull request that changes a state.
+[TTFireplace](../../web/README.md) and [TTFireplace for Terminal](../../terminal/README.md) have separate [checks and artifact staging](../releases.md). Publication of each edition waits for its own owner approval.
+
+State of each step in [the plan](PLAN.md). Update this file in the pull request that changes a state.
 
 | Step | State | Pull request |
 |---|---|---|
@@ -30,7 +32,7 @@ State of each step in `PLAN.md`. Update this file in the pull request that chang
 | 3c. Terminal coverage | in progress | #25 |
 | 3d. Benchmark | done | #18 |
 | 3e. Puffing from the flow | done | |
-| 4a. Release pipeline | not started | |
+| 4a. Release pipeline | in progress, native packages staged on version tags | |
 | 4b. README | not started | |
 | 4c. First release | waits on the owner | |
 | 4d. Launch | not started | |

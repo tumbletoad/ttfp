@@ -1,4 +1,4 @@
-//! TTFP, a fireplace for your terminal.
+//! TTFireplace for Terminal, a wood fire simulated on the CPU.
 //!
 //! The program is a pipeline: `fire` simulates and renders into a [`frame::Frame`],
 //! `term` encodes that frame into terminal bytes and presents it.

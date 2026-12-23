@@ -2,7 +2,7 @@
   "name": "ttfp-web",
   "private": true,
   "version": "0.0.0",
-  "description": "TTFP for the browser: the fire on the GPU through WebGPU.",
+  "description": "TTFireplace, a wood fire for browsers with WebGPU.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "scripts": {
