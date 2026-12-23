@@ -28,124 +28,128 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 ## Tend the fire
 
-Move the pointer or tap the hearth to show **Tend the fire**, **Add** and **Settings**. Tab reaches all three. Sweep the mouse through a flame to bend it briefly.
+You can leave the fire burning on its own. Move the pointer, tap the hearth or press Tab to reach **Tend the fire**, **Add** and **Settings**. Sweep the mouse through a flame to bend it briefly.
 
-Open **Tend the fire** and choose **Log**, **Split** or **Twig**, or press **1**, **2** or **3**. Press anywhere on the hearth to hold the piece there. You can turn it with the wheel before moving it. Release to place it. Tap the × or press Escape to leave placement mode. Once you place or cancel, you can move the pile as usual.
-
-**Add** remembers your choice, starting with a log. Press **A**, tap **Add** or focus it and press Enter to lay that kind of wood on the pile. Drag from **Add** to place another piece yourself.
-
-Choose **Water** (W), **Fuel** (F) or **Blowtorch** (B) from **Tend the fire**. Hold on the hearth and move the pointer or your finger to aim. Water cools the flames and leaves wood damp. Fuel gives a hot patch a short flare. The blowtorch can light cold wood. A piece in front shields the wood behind it.
-
-With the keyboard, choose wood, a tool or **Sweep** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place one piece or use the tool. Keep the key down and move with the arrows to spray or sweep a path. Release to stop. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. Water, fuel and the blowtorch stay selected until you choose another action, press the same shortcut again or press Escape.
-
-With a remote, press an arrow or Enter to focus **Add**. Go left for **Tend the fire** or right for **Settings**. Press Enter to open a menu. In Settings, use Up and Down to move between rows, Left and Right to change a choice and Enter to toggle a switch. Press Up from the tabs or the first row of wood, then Enter to close the menu.
-
-While aiming with the remote, hold Up to reach the top of the fire. Release and press Up again to focus ×. Press Enter to put the tool away or turn off the thermometer, or Down to keep aiming. Escape also backs out.
-
-With **Sweep**, tap OK to remove one piece. Focus moves to ×. Press Down to aim again at the same spot or OK to finish and focus **Add**. Holding OK and moving with the arrows still ends the sweep on release.
-
-Tap the pale ash on the coals to brush a little aside. The powder settles back over time. Hold the pointer or a finger there to blow. The coals glow up, shed their ash and throw a few sparks. Drag along the bed to take the breath with you. On a dying fire this can bring back coals that still glow, enough to light a fresh twig. Coals that have gone out stay cold.
-
-Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add** becomes **Remove**. Drop it there to take it out. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
-
-To move wood without dragging, choose **Move** or press **G**. Tap a piece to lift it, then tap where to set it down. If you drag the piece instead, it follows your hand as usual. With a keyboard or remote, aim with the arrows. A gold ring shows when you can pick up wood. Press Enter to lift it. Move it with the arrows, then press Enter again to let go. Other logs can block the way. Press Escape or choose × to cancel.
-
-Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
-
-While you hold a log with the mouse, scroll up or down to turn it end over end around the spot you picked. Keep scrolling past the first half turn to swing the ends in depth as well. Scroll back to retrace the turn or stop a fast spin.
-
-Use the side wheel to move it in depth, or hold Shift and scroll for finer adjustments. Right or down brings it closer. Left or up pushes it back. Setting the depth also stops sideways drags from turning the log. Other logs can block the move. This also works when dragging a new piece from **Add**.
-
-On a touch screen, hold the wood with one finger. Put a second finger on the hearth and twist to turn the piece around the first finger. Spread your fingers to pull it closer or pinch to push it back. Lift the second finger to keep dragging. Lift the first to let go.
-
-An end can swing out of view while you turn a log in place. You can turn it back or pull it in. If you drag or release it more than halfway out of the picture, the part still in view fades away. The same happens when a log flies or falls past halfway. A log sliding on the hearth can go a little farther, until less than a third remains in view.
-
-Turn on **Thermometer** in Settings or press T. Aim with the mouse, a finger or the arrow keys. Click to pin or release the crosshair. On a touch screen, tap or drag to set its position. You can also use **Pin**, switch °C and °F with U, and close with Escape. While you aim you can inspect a log without moving it or stirring the air.
-
-Choose **Map** or press I with the thermometer on to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows wood and coals through the flames. Elsewhere it shows the hottest gas along the line of sight. The colors change immediately, so the gas can flicker faster than the number at the crosshair. Pieces that have burned out and are fading away leave the map right away.
-
-Pin a spot and switch between the fire and the map to compare them. The readout moves to the other side of a pin, or above or below it in portrait. On a remote, go to the top, press Up again, move left from × to **Map** and press OK. Press Down to aim again. Turning off the thermometer returns to the ordinary fire.
-
-The coals cool where the fire dies back. With automatic feeding off, the edges go dark first. A small patch in the middle stays hot enough to start again. Move a fresh piece close to it or use **Add**.
-
-The thermometer samples the simulation up to four times a second. **Log** shows the local wood temperature, blended along the grain between three sections. **Fuel left** and the wood's condition describe the third under the tip. Compare both ends before turning a log. Fresh wood is moist until it heats up and dries. Spraying water makes the surface wet.
-
-**Spent log** shows the last temperature of a burned-out piece for the first half of its fade, then the probe reads what lies behind it. **Embers** estimates the temperature of the coal you point at. **Peak gas** samples the hottest gas along the line of sight. Hold the probe still and the display smooths the flicker over about a second. Moving it gives a fresh reading. At a log edge it can include some gas behind the wood. The model assumes room air at 300 K and limits the gas to 1690 K. A dash means no reading.
-
-Open **Settings** with H, the sliders button or a double-click in open air. In **Fire**, choose how high the flames burn and Calm, Gentle or Brisk airflow, switch on the thermometer, add wood or light a fresh fire. Fresh wood needs time to dry and heat up before it flames. A twig catches quickly, a split burns longer and a whole log lasts longest. Each section gives off less gas as it runs out of fuel. To grow the fire, place fresh wood where it can catch heat from the coals or a burning neighbour. **Display** holds quality, frame rate, interface size, the performance meter and **Keep the screen on**. Interface size changes the controls and meter without resizing the fire. In a narrow window the meter sits below the buttons.
-
-While the fire burns in sight the page asks the browser to keep the display on, as a video does. Five minutes after the last flame it lets the display sleep. The browser may decline, for example to save the battery, and the page asks again at your next click or key. Hide the tab or turn off **Keep the screen on** and the display sleeps as usual. Safari waits for your first tap or key. The switch is missing where the browser has no such request.
-
-Press **S** or turn on **Full screen** in **Display** to fill the whole screen. Press S again or Escape to return. An iPhone does not offer this to web pages, so the choice is hidden there.
-
-Press **O** or turn on **Small window** in **Display** to float the fire above your other windows. Put it in a corner, drag it to the size you like and work on. The fire keeps burning there while you use another tab or program. The small window only shows the fire. To tend it, bring it back first. Close the window, press O again or choose **Bring the fire back** in the tab. Chrome and Edge offer this on a computer. Elsewhere the choice is hidden.
-
-Press **P** or choose the pause button at the top of **Settings** to hold the fire still. **Save photo** downloads a PNG at the current drawing size without the controls. The fire and wood supply timer pause together and the screen can sleep. Choose **Resume**, press P again or press Escape to continue. Pause ends a running `ttfp.record` with a `pause` event. A `ttfp.bench` interrupted this way rejects the incomplete measurement.
-
-**Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
+Open **Settings** with H, the sliders button or a double-click in open air. Press ? for **Shortcuts**, including mouse and touch controls. To set a timer, open **Settings → Fire → Automatic → Wood and timer → Keep adding for**.
 
 | Key | Action |
 |---|---|
-| ? | Show the shortcuts |
-| H | Open Settings |
-| Escape | Close a menu, cancel placement or stop sweeping |
+| Tab | Reach the three controls on the hearth |
 | 1, 2, 3 | Choose a log, split or twig to place |
-| W, F, B | Choose water, fuel or the blowtorch |
-| G | Move a piece without dragging |
-| X | Sweep wood away |
 | A | Add the selected kind of wood |
-| R | Light a fresh fire |
-| Shift+R | Switch to the previous pile |
-| M | Toggle the meter |
-| S | Fill the screen or return to the window |
-| P | Pause for a photo or resume |
+| G | Move wood without dragging |
+| X | Sweep wood away |
+| W, F, B | Water, fuel or blowtorch |
+| R, Shift+R | Light a fresh fire or return to the previous pile |
 | T | Toggle the thermometer |
-| Tab | Reach **Tend the fire**, **Add** and **Settings** |
-
-The keys also act while Settings is open. With the thermometer open and the fire in focus, Enter or Space pins the crosshair.
-
-To build a tower, lay each log across two supports and let it settle before adding the next. Logs can slide, tip and roll. Friction helps them stay put. As the wood burns through, a long span can snap under the weight above it or break on impact. The pieces keep burning and can split again.
-
-After **Fresh fire** or **Start with embers**, choose **Previous pile** in **Settings → Fire** or press **Shift+R** to bring the wood and coals back. Each pile keeps its heated area, airflow, chimney, sparks and time left on the timer. Your current **Flames** and other tending choices still apply. Switching back leaves your saved choices for fresh fires alone. Reloading keeps only the active pile and its settings.
-
-### After a reload
-
-The tab saves its pile whenever you leave or hide it. After a reload, a tab the browser put away or a graphics failure, the wood lies as you left it, as burned and as hot as it was, and the flames catch again within seconds. Time away does not count. Press R when you want a fresh fire.
-
-A new tab, a new version of the page or an address with a `seed` starts its own fire. So does every reload where the browser refuses to store data, for example because you block cookies. After a crash you get the pile from the last time you hid the tab, or a fresh fire.
+| U, I | With the thermometer on, change units or toggle the heat map |
+| S, O | Toggle full screen or a small floating window, where available |
+| M | Toggle the performance meter |
+| P | Pause for a photo or resume |
+| H, ? | Open Settings or Shortcuts |
+| Escape | Close a menu, cancel placement or stop sweeping |
 
 ### Keeping the fire going
 
-Choose **Automatic** or **Manual** in **Settings → Fire**. The browser remembers the mode and the wood supply settings.
+In **Settings → Fire**, **Automatic** adds wood as the pile burns down. You can still move, add or remove wood. A cold log in a corner counts less than one that can catch on the coals. Automatic waits after you move wood. Clearing the hearth by hand pauses it until you add wood, switch to Manual and back or light a fresh fire.
 
-- **Automatic** adds wood as the pile burns down. You can still add, move or remove any piece. Open **Wood and timer** to choose the size of the fire and which wood to add. The tender counts how much unburned wood can still catch, so a cold log in a corner counts less than one on the coals. It waits after you move wood. Enable **Clear spent wood** to retire nearly spent pieces once they go dim, lie in front of the coals or crowd the pile. For a fire that ends by itself, choose a time under **Keep adding for**. **Wood and timer** shows the minutes left, rounded up. When it reads **Timer ended**, no more wood goes on and the fire burns out. That takes up to about 10 minutes at High, 20 at Normal, 60 at Low and two hours at Smoulder. Press R, or switch to Manual and back, for another round. The next visit starts with **All evening** again.
-- **Manual** leaves tending to you. The coals cool as the fire dies back. Start with a twig over the warm center, add a split as it catches, then lay on a log. As the flames dwindle, try adding a pair of logs over the center. Leave room around them for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going.
+- **Wood and timer** sets the size of the pile and the kinds of wood to add. **Clear spent wood** retires nearly spent pieces that go dim, cover the coals or crowd the pile.
+- **Keep adding for** sets a limit of 30 minutes, one hour or two hours. **Wood and timer** shows the minutes left, rounded up. At **Timer ended** the last wood burns down. Allow up to about 10 more minutes at High, 20 at Normal, 60 at Low or two hours at Smoulder. Press R or switch to Manual and back to restart. A new visit starts at **All evening**. The browser remembers the other wood settings and tending mode.
 
-To build your own fire, choose **Manual**, then **Start with embers**. This replaces the pile with a fresh bed of glowing coals. **Twig** is then chosen, so press **A** to add the first one, or place it yourself. Press **R** for a fresh stack of burning wood. Reloading the tab keeps even an empty bed. A recording identifies the opening as `stack`, `embers` or `restored` in `fire.opening`. Each `relight` event names the new opening.
+**Manual** leaves tending to you. Choose **Start with embers** to replace the pile with glowing coals. This selects **Twig**. Press A to lay it over the warm center. Add a split as it catches, then a log. Fresh wood needs time to dry and heat. Leave room for air. In a typical desktop window, two logs every eight minutes or so can keep a small fire going. The edges cool first. A few hot coals in the center can get you started again.
 
-Clearing the hearth by hand pauses new deliveries and lets the coals cool from the edges in. A few hot coals remain in the center. Add a piece, switch from Manual back to Automatic or light a fresh fire to start again.
+### Add, move or remove wood
 
-**Flames** sets how hard the wood burns. **Smoulder** leaves glowing wood and coals with a rare flame. **Low** is a quiet fire of small flames that uses its wood slowly. **High** doubles the gas from the wood, and Automatic lays more to keep up. The change shows within seconds. The browser remembers your choice for the next fire and the next visit.
+Choose **Log**, **Split** or **Twig** in **Tend the fire**. Press on the hearth to hold one there. Turn it, move it and release to place it. Tap × or press Escape to cancel. **Add** starts with a log and remembers your choice. Tap it to lay a piece on the pile, or drag from it to place one yourself.
 
-In **Fire**, open **Shape and sparks** to change the fire as it burns.
+Tap a piece to nudge it. Drag to move it, or drag near one end to turn it. Heavy wood follows more slowly. Release in motion to throw it. Press Escape to put the pile back. Without a wheel turn you can also release where you started. Wood that already left the picture stays gone.
 
-- **Heated area** sets how far the bed heats the wood. It appears when the window has room for extra wood on each side. Choose **Center**, then **Fresh fire** to start on a narrower bed. The number of pieces varies with the seed. Narrowing a live fire leaves the wood in place. Hot ends can keep burning beyond the new edges.
-- **Chimney opening** changes the pull of the air. A narrow opening draws flames up and in. A wide one lets them rise across the hearth.
-- **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
+| While holding wood | Mouse | Touch |
+|---|---|---|
+| Turn end over end | Scroll. Reverse to retrace the turn or stop a spin. Past half a turn, the ends swing in depth too. | Twist a second finger around the first. |
+| Pull closer or push back | Scroll sideways, or hold Shift and scroll for finer control. Right or down brings it closer. | Spread to pull closer, pinch to push back. |
 
-The seed sets airflow, chimney and sparks. Opening the panel shows each range without changing the exact values. Choose a range to keep it for fresh fires and later visits. You can also click the one already shown or focus it and press Space. **Reset flames, air and sparks** restores Normal flames, a spread of 0.9 and this seed's airflow, chimney and sparks.
+Setting the depth stops a sideways drag from turning the wood. Other pieces can block a move. These controls also work when dragging from **Add**. Lift the second finger to keep dragging or the first to let go.
 
-An address with a seed uses that seed's airflow, chimney and sparks and the usual spread. It keeps your Flames setting. An explicit setting in the address wins at startup. The next fresh fire uses your saved choices again.
+- **Move** (G) lets you tap once to lift a piece and again to set it down. Dragging still works. Aim with the arrows until a gold ring appears, then press Enter to lift. Aim again and press Enter to release. Escape or × cancels.
+- To build a tower, lay each log across two supports and let it settle. Pull out a support and the stack can topple. A long piece can snap on impact or under load as it burns through. The fragments keep burning and can split again.
+- To remove a piece, drag it onto **Remove** where **Add** was, or middle-click it. Drag with the middle button or use **Sweep** (X) to clear a path. Release to finish. Escape stops the sweep and leaves removed pieces out.
+- An end outside the picture can swing back. Drag, release or throw a piece over halfway out and it fades. A piece sliding on the hearth can go a little farther, until less than a third remains in view.
 
-The browser also remembers frame rate, quality, interface size, the meter and whether to keep the screen on. Auto starts one level above the last level it saved. It saves a step down at once, and a better level only after that level has held for a while. So a slower computer does not stutter its way down on every visit, and detail lost to a passing load comes back over the next visits. After a graphics failure it stays at the lower level that recovery set.
+### Coals and tools
 
-The meter shows frames per second, then JavaScript and GPU milliseconds per frame. It leaves out GPU time where the browser cannot measure it.
+Tap pale ash to brush it aside. It settles back over time. Hold to blow on the coals, then drag to blow along the bed. Hot coals glow, shed ash and throw sparks. They can light a twig again. Cold coals stay cold.
 
-By default the page draws every frame the browser offers. When the measured refresh rate is close to a multiple of 60 Hz, such as 120 or 240 Hz, it caps at 60 to save work. At 75, 90 or 144 Hz it keeps the even rhythm of the display. Choose **30 fps** to draw fewer frames. The solver still steps at 60 Hz and the renderer blends between steps. The panel shows the rate in use and remembers your choice. Choosing the display's default again clears that override.
+Choose a tool in **Tend the fire** and hold on the hearth to aim. The front piece shields the wood behind it. Press the same key again, choose another action or press Escape to put the tool away.
 
-Quality "Auto" targets a mean GPU time of 70% of the draw period. On battery it targets 25%, so on a laptop or phone the picture may get softer until you plug it in. That share has not been tried on a real battery yet. Only Chromium browsers tell the page about the battery. At 30 fps each draw usually covers two steps and gets twice the time. Match display counts rates below 60 Hz as 60 Hz. The page measures intervals between callbacks before applying the cap and keeps the shortest median until a resize or pause, so missed callbacks cannot raise the budget. Where the browser cannot time the GPU, Auto starts at the best level, keeps it and the panel says so. High, medium and low fix the level. Over bare coals the moving air shows only in the slow drift of their glow, so it is solved and lit every fourth step, which about halves the GPU time. Auto still follows the plug and lowers the quality when it has to, but does not raise it on that saving alone, because the next log needs it.
+- **Water** cools the flames and wets the wood.
+- **Fuel** gives a hot patch a brief flare.
+- **Blowtorch** can light cold wood.
 
-URL parameters, all optional:
+### Keyboard and remote
+
+Aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place wood or use a tool. Hold and aim to spray or sweep. Release to stop. A stream stops after five seconds without a key event. Shortcuts also work in Settings.
+
+On a remote, press an arrow or OK to focus **Add**. Left reaches **Tend the fire** and Right reaches **Settings**. Press OK to open a menu. In Settings use Up and Down for rows, Left and Right for choices or tabs and OK for switches. Press Up from the tabs or the first row of wood, then OK to close.
+
+- To leave a tool or the thermometer, aim at the top. Release Up, press it again to focus ×, then press OK to close or Down to aim again.
+- With **Sweep**, tap OK to remove one piece. Focus moves to ×. Press Down to aim again at the same spot or OK to finish at **Add**. Holding OK and moving still ends the sweep on release.
+
+### Thermometer
+
+Press T or turn on **Thermometer** in **Settings → Fire** to inspect the fire without disturbing it. Aim with the mouse, a finger or the arrows. Click, choose **Pin** or press Enter or Space over the fire to pin or release the crosshair. On touch, tap or drag to position it. U switches between °C and °F. Escape closes the thermometer.
+
+The probe samples up to four times a second. A dash means no reading.
+
+- **Log** blends the temperature along three sections. **Fuel left** and condition refer to the third under the tip. Compare both ends before turning a log. Fresh wood starts moist and dries with heat. Water wets the surface.
+- **Spent log** holds the last reading through the first half of the fade, then gives way to whatever is behind it.
+- **Embers** estimates the temperature of the coal under the tip.
+- **Peak gas** finds the hottest gas in view along the probe's line of sight. Hold still to smooth the flicker over about a second. Move for a fresh reading. At the edge of a log the reading can include gas behind it. The model uses 300 K for room air and caps the gas at 1690 K.
+
+Choose **Map** or press I to see wood and coals through the flames. Heat runs from blue through violet, red and orange to pale yellow. Spent pieces vanish at once. Exposed gas shows its peak instantly and can flicker faster than the readout. Pin a spot to compare the two views. The readout moves to the other side of a pin, or above or below it in portrait. On a remote, go left from × to **Map** and press OK, then Down to aim again. Closing the thermometer restores the usual view.
+
+### Flames, air and sparks
+
+In **Settings → Fire**, choose **Smoulder** for a glow with a rare flame, **Low** for small, slow-burning flames or **High** for about twice the gas release of **Normal**. On High, Automatic adds more wood to keep up. The browser remembers the flame setting. Try **Calm**, **Gentle** or **Brisk** airflow.
+
+Open **Shape and sparks** to adjust the fire as it burns.
+
+- **Heated area** appears when the window has room for wood on each side. Widening can add wood. Narrowing leaves the pile in place and the ends may keep burning. For a smaller bed choose **Center**, then **Fresh fire**. The seed affects the number of pieces.
+- A narrow **Chimney opening** draws the flames up and in. A wide one lets them rise across the hearth.
+- **Sparks** sets how often flecks fly up. **Off** lets the last ones die away.
+
+The seed sets airflow, chimney and sparks. Opening the panel shows their ranges without changing the exact values. Choose a range to keep it for fresh fires and later visits. To keep the one already shown, click it or focus it and press Space. **Reset flames, air and sparks** restores Normal flames, a spread of 0.9 and the seed's own settings.
+
+An address with a seed starts with that seed's values, the usual spread and your saved Flames setting. Explicit URL parameters take precedence at startup. The next fresh fire uses your saved choices.
+
+### After a reload
+
+The tab saves the active pile when you hide or leave it. Even an empty bed comes back. After a reload, a discarded tab or a graphics failure, the wood returns with its heat and fuel intact. Flames catch again in seconds. Time away doesn't count. After a crash you may get the last pile saved or a fresh fire. A fresh tab, a new build or an address with a `seed` starts a new fire. So does each reload when the browser blocks storage.
+
+After **Fresh fire** or **Start with embers**, choose **Previous pile** or press Shift+R to switch back and forth. Each pile keeps its heated area, airflow, chimney, sparks and time left on the timer. Both use the current Flames and tending choices. Switching leaves saved preferences alone. Reloading keeps only the active pile. In a recording, `fire.opening` says `stack`, `embers` or `restored`. Each `relight` names the new opening.
+
+### Pause for a photo
+
+In the main window, release any drag or held piece. Press P or choose the pause button at the top of **Settings**. The fire and wood timer stop and the screen can sleep. **Save photo** downloads a PNG at the current drawing size without the controls. Choose **Resume**, press P again or press Escape to continue. Pause ends `ttfp.record` with a `pause` event. An interrupted `ttfp.bench` rejects the incomplete measurement.
+
+### Display
+
+**Settings → Display** remembers frame rate, quality, interface size, the meter and whether to keep the screen on. Resizing the controls and meter leaves the fire alone. In narrow windows the meter sits below the buttons.
+
+- **Full screen** (S) fills the screen. Press S or Escape to return. The choice is hidden on iPhone.
+- **Small window** (O) floats a resizable fire above other windows in desktop Chrome and Edge. To tend it, close the window, press O or choose **Bring the fire back** in the tab.
+- **Keep the screen on** asks the browser to stay awake while the fire is visible and for five minutes after the last flame. Hiding the tab or turning this off lets the display sleep. Some browsers omit this option. Safari needs a tap or key first. If the browser declines, the page tries again on your next click or key.
+- **Performance meter** (M) shows frames per second, then JavaScript and, where available, GPU milliseconds per frame.
+
+**Frame rate** defaults to the display rhythm, capped at 60 near multiples of 60 Hz like 120 and 240. At 75, 90 or 144 Hz it follows the screen. Choose **30 fps** to draw less often. The solver still runs at 60 Hz and the renderer blends between steps. Choosing the display's default clears your override.
+
+**Quality** can stay at High, Medium or Low. **Auto** targets 70% of the draw period for mean GPU time, or 25% on battery where Chromium reports it. The picture may soften. The battery target hasn't been tested on a real battery. At 30 fps one draw usually covers two steps and gets twice the time. **Match display** counts rates below 60 Hz as 60 Hz. The page samples the display before applying the cap. It counts missed refreshes and keeps the fastest rate until a resize or pause, so slow frames cannot increase the budget.
+
+Auto remembers separate levels for external power and battery. It saves a reduction immediately and an increase once stable. The next visit tries one level higher, within the limit set after graphics recovery. Without GPU timing the panel says so and Auto keeps the starting level. Over bare coals the page solves and lights the air every fourth step, roughly halving GPU time. Auto can still lower the quality. The savings over coals or on the heat map alone won't raise the quality. The next log may need that time.
+
+### URL parameters
+
+All parameters are optional.
 
 | Parameter | Does |
 |---|---|
