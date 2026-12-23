@@ -4,7 +4,7 @@ import { Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
 import { DT } from '../src/grid';
 import { SLANT } from '../src/camera';
-import { grip, inFrame, leaves, type Log, Scene, timber, type WoodKind } from '../src/scene';
+import { canWidenPile, grip, inFrame, leaves, type Log, Scene, timber, type WoodKind } from '../src/scene';
 import { BENT, extreme, sectionArea, shape, touch } from '../src/solid';
 
 function hearth(seed: number, w: number, h: number, spread = 0.9) {
@@ -12,6 +12,14 @@ function hearth(seed: number, w: number, h: number, spread = 0.9) {
   new Life(rng);
   return new Scene(rng.next(), w, h, spread);
 }
+
+test('a wider bed needs room for more wood before it changes the starting pile', () => {
+  for (const [w, h] of [[412, 785], [360, 668], [390, 664], [960, 600]]) {
+    const center = hearth(17, w, h, 0), wide = hearth(17, w, h);
+    assert.ok(wide.bedHalf > center.bedHalf);
+    assert.equal(canWidenPile(w, h), wide.logs.length > center.logs.length);
+  }
+});
 
 // Probe the finished surfaces in world space, independently of the drop.
 function solid(l: Scene['logs'][number], blocksKey: number) {

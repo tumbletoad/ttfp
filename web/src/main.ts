@@ -4,6 +4,7 @@
 
 import { awake } from './awake';
 import { BED_SURFACE, BED_TOP } from './camera';
+import { controls, drawn, KNOBS } from './controls';
 import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
 import { DT, sampleSteps } from './grid';
@@ -16,8 +17,8 @@ import { cpu } from './profile';
 import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { PACKED_HDR, Renderer } from './render';
-import { type Key, Rng, seedOf } from './rng';
-import type { Opening } from './scene';
+import { type Key, seedOf } from './rng';
+import { canWidenPile, type Opening } from './scene';
 import { Thermometer } from './thermo';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
@@ -36,7 +37,6 @@ const STORE = 'ttfp-web';
 const KEPT = 'ttfp-web-fire';
 const MOUSE_REST = 1200;
 const TAP_REST = 4000;
-const KNOBS = ['burn', 'spread', 'draft', 'chimney', 'sparks'] as const;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -55,7 +55,7 @@ function chosen<T extends string>(key: string, all: readonly T[]): T | undefined
 }
 
 /** Keep the tending choices and display settings between fires. */
-interface Stored {
+interface Stored extends Partial<Params> {
   level?: number;
   /** The level Auto last settled at. */
   settled?: number;
@@ -67,13 +67,12 @@ interface Stored {
   awake?: boolean;
   ui?: UiSize;
   tending?: Tending;
-  burn?: number;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', 'burn', 'losses', 'lossId'] as const;
+const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'meter', 'awake', 'ui', 'tending', ...KNOBS, 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -89,7 +88,6 @@ function load(): Stored {
     if (!QUALITIES.some(q => q === stored.quality)) delete stored.quality;
     if (!FPS.some(f => f === stored.fps)) delete stored.fps;
     if (typeof stored.meter !== 'boolean') delete stored.meter;
-    if (!(stored.burn! >= 0 && stored.burn! <= 1)) delete stored.burn;
     if (!Number.isInteger(stored.level)) delete stored.level;
     for (const key of ['settled', 'unplugged'] as const) if (!LEVELS.some((_, i) => i === stored[key])) delete stored[key];
     if (!Number.isSafeInteger(stored.losses) || (stored.losses ?? 0) < 0) delete stored.losses;
@@ -142,13 +140,6 @@ function fail(why: string, next?: string): void {
   if (panel.open) panel.close();
 }
 
-/** Air and sparks come from the seed so a saved address lights the same fire. */
-function drawn(seed: Key): Pick<Params, 'draft' | 'chimney' | 'sparks'> {
-  const rng = new Rng([(seed[0] ^ 0x5bd1e995) >>> 0, (seed[1] ^ 0x27d4eb2f) >>> 0]);
-  const between = (): number => (2 + Math.floor(rng.uniform(0, 7))) / 10;
-  return { draft: between(), chimney: between(), sparks: between() };
-}
-
 function randomSeed(): Key {
   const a = new Uint32Array(2);
   crypto.getRandomValues(a);
@@ -195,14 +186,7 @@ async function start(): Promise<void> {
   const keeps = seedNumber === null && !query.has('still');
   const kept = keeps ? takeKept() : undefined;
   let seed: Key = seedNumber !== null ? seedOf(seedNumber) : kept?.seed ?? randomSeed();
-  const params: Params = { ...defaults(), ...(kept?.params ?? drawn(seed)) };
-  params.burn = stored.burn ?? params.burn;
-  for (const k of KNOBS) {
-    const q = query.get(k);
-    if (!q) continue;
-    const value = Number(q.replace(/%$/, ''));
-    if (Number.isFinite(value)) params[k] = Math.min(Math.max(value, 0), 1);
-  }
+  const { params, keep: preferred } = controls(seed, query, stored, kept?.params);
   // The best level this visit may reach: the first, or after a lost device where the loss left it.
   const floor = recoveryLevel(stored, LEVELS.length - 1);
   let level = floor;
@@ -298,9 +282,8 @@ async function start(): Promise<void> {
     stage: staged ? (pass, name) => staged.stage(pass, name) : (pass) => pass,
   };
 
-  const size = (): [number, number] => {
+  const size = (s = scaleNow()): [number, number] => {
     const dpr = window.devicePixelRatio || 1;
-    const s = scaleNow();
     const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
     const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
     return [Math.min(w, 7680), Math.min(h, 4320)];
@@ -414,7 +397,7 @@ async function start(): Promise<void> {
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     fire.tending = supply();
-    if (typeof start === 'string') rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: start });
+    if (typeof start === 'string') rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: start, params: { ...params } });
     thermo.reset();
     fire.beforeStep = hands.sample;
     cpu?.close();
@@ -433,8 +416,6 @@ async function start(): Promise<void> {
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const uiChoice = choices.namedItem('ui') as RadioNodeList;
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
-  const burns = panel.querySelectorAll<HTMLInputElement>('[name=burn]');
-  const drafts = panel.querySelectorAll<HTMLInputElement>('[name=draft]');
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
   const showThermo = panel.querySelector<HTMLInputElement>('[name=thermo]')!;
@@ -517,18 +498,49 @@ async function start(): Promise<void> {
       e.preventDefault();
     });
   });
+  const shape = panel.querySelector<HTMLDetailsElement>('#shape')!;
+  const fitArea = (): void => {
+    // Rounding the canvas can gain or lose a slot. Keep the row stable as Auto changes levels.
+    const hidden = LEVELS.some(({ scale }) => !canWidenPile(...size(pinnedScale ?? scale)));
+    if (hidden && document.activeElement?.matches('[name=spread]')) shape.querySelector('summary')!.focus();
+    for (const el of shape.querySelectorAll<HTMLElement>('.heated')) el.hidden = hidden;
+  };
+  fitArea();
+  shape.addEventListener('toggle', () => {
+    if (shape.open) shape.scrollIntoView({ block: 'nearest' });
+  });
+  // Show the range without rounding the fire's exact value. Only zero turns sparks off.
+  const showKnobs = (): void => {
+    for (const name of KNOBS) {
+      const x = params[name];
+      const low = name === 'sparks' ? x === 0 : x < 0.3;
+      const radios = panel.querySelectorAll<HTMLInputElement>(`[name=${name}]`);
+      const index = name === 'burn'
+        ? [0.3, 0.5, 0.675].filter(step => x >= step).length
+        : low ? 0 : x < 0.7 ? 1 : 2;
+      radios[index].checked = true;
+    }
+  };
+  panel.querySelector('#reset-flames')!.addEventListener('click', () => {
+    const current = load();
+    for (const name of KNOBS) {
+      delete preferred[name];
+      delete current[name];
+    }
+    Object.assign(params, defaults(), drawn(seed));
+    save({}, current);
+    rec?.change({ kind: 'params', ...params });
+    showKnobs();
+  });
   const openPanel = (shortcuts = false): void => {
     if (hands.busy) return;
     hands.cancel();
     tray.hidePopover();
-    // Opening the panel must leave a seeded or URL draft exactly as it was.
-    const choice = drafts[params.draft < 0.3 ? 0 : params.draft < 0.7 ? 1 : 2];
     if (!panel.open) {
       fire.stopStirring();
       showThermo.checked = thermo.on;
       hideControls();
-      choice.checked = true;
-      burns[[0.3, 0.5, 0.675].filter(step => params.burn >= step).length].checked = true;
+      showKnobs();
       qualityChoice.value = quality;
       fpsChoice.value = fps;
       uiChoice.value = String(uiSize);
@@ -545,7 +557,7 @@ async function start(): Promise<void> {
     panel.close();
     seed = randomSeed();
     seedNumber = null;
-    Object.assign(params, drawn(seed));
+    Object.assign(params, drawn(seed), preferred);
     light(opening);
   };
   const addWood = (): void => {
@@ -571,18 +583,27 @@ async function start(): Promise<void> {
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
+  panel.addEventListener('keydown', e => {
+    // Space can be silent on an already checked radio. It should pin that range too.
+    const t = e.target;
+    if (e.key !== ' ' || !(t instanceof HTMLInputElement) || !t.checked || !KNOBS.some(k => k === t.name)) return;
+    e.preventDefault();
+    if (!e.repeat) t.click();
+  });
   panel.addEventListener('click', e => {
     if (outside && e.target === panel) panel.close();
+    const t = e.target;
+    if (!(t instanceof HTMLInputElement)) return;
+    const knob = KNOBS.find(name => name === t.name);
+    if (!knob) return;
+    params[knob] = preferred[knob] = Number(t.value);
+    save({ [knob]: params[knob] });
+    rec?.change({ kind: 'params', ...params });
   });
   panel.addEventListener('change', (e) => {
     const t = e.target;
     if (!(t instanceof HTMLInputElement)) return;
-    if (t.name === 'draft') {
-      params.draft = Number(t.value);
-    } else if (t.name === 'burn') {
-      params.burn = Number(t.value);
-      save({ burn: params.burn });
-    } else if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t === clear) {
+    if (t.name === 'feed' || t.name === 'load' || t.name === 'stock' || t === clear) {
       const tending = supply();
       fire.tending = tending;
       save({ tending });
@@ -907,6 +928,7 @@ async function start(): Promise<void> {
       // Quality may have changed while the window was settling.
       const [nw, nh] = size();
       resizeAt = Infinity;
+      fitArea();
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
         refresh = new Refresh();

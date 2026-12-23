@@ -229,6 +229,14 @@ export function bedHalf(width: number, spread: number): number {
   return within + (MARGIN + BED_SLOPE) * smooth((s - 1) / LAST_STEP + 1);
 }
 
+const slots = (r: number) => Math.min(MAX_LOGS, Math.floor((r + 0.045) / LOG_SLOT));
+
+/** Whether Wide leaves room for more wood than Center on a fresh hearth. */
+export function canWidenPile(width: number, height: number): boolean {
+  const view = width * (VIEW_HEIGHT / height);
+  return slots(bedHalf(view, 0.9)) > slots(bedHalf(view, 0));
+}
+
 /** The hearth for a canvas of `width` by `height` pixels with a bed as wide as `spread` asks. */
 export class Scene {
   readonly width: number;
@@ -849,7 +857,6 @@ export class Scene {
 
   private stack(old: number): void {
     const laid = this.pile;
-    const slots = (r: number) => Math.min(MAX_LOGS, Math.floor((r + 0.045) / LOG_SLOT));
     const before = slots(old);
     const place = (i: number, row: number) => {
       const rng = new Rng(placeSeed(this.key, i, row));
