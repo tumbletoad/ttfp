@@ -23,7 +23,8 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
 }
 body { font: 14px/1.4 system-ui, sans-serif; color: var(--cream); -webkit-tap-highlight-color: #ffba7033; }
 canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; touch-action: none; }
-body > canvas:first-child { object-fit: cover; object-position: bottom; }
+body > canvas:first-child { object-fit: cover; }
+body > canvas.wider:first-child { object-fit: contain; }
 #meter { position: fixed; left: env(safe-area-inset-left); top: env(safe-area-inset-top); pointer-events: none; }
 body:not(.controls, .carrying, .aiming, .sweeping) canvas { cursor: none; }
 canvas.pick, body.aiming:not(.carrying) canvas.pick { cursor: grab; }

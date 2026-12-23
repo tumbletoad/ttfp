@@ -944,9 +944,14 @@ async function start(): Promise<void> {
   let recoverySteps = priorLosses > 0 ? RECOVERED / DT : 0;
   let last = performance.now();
   let resizeAt = Infinity;
+  const resized = (): void => {
+    // The height sets the fire's scale. Until the new size is drawn, a wider window keeps dark sides.
+    canvas.classList.toggle('wider', canvas.clientWidth * h > canvas.clientHeight * w);
+    resizeAt = performance.now() + 100;
+  };
   const observer = new ResizeObserver(() => {
     stopStirring();
-    resizeAt = performance.now() + 100;
+    resized();
   });
   observer.observe(canvas);
   let density = view.devicePixelRatio;
@@ -1047,7 +1052,7 @@ async function start(): Promise<void> {
     // The page hides a pointer at rest and shows it with its buttons. This window has none.
     pip.document.body.className = 'controls';
     pip.document.head.append(document.querySelector('style')!.cloneNode(true));
-    pip.addEventListener('resize', () => { resizeAt = performance.now() + 100; });
+    pip.addEventListener('resize', resized);
     pip.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) pip.close(); });
     pip.addEventListener('pagehide', () => show(window));
     show(pip);
@@ -1087,6 +1092,7 @@ async function start(): Promise<void> {
       // Quality may have changed while the window was settling.
       const [nw, nh] = size();
       resizeAt = Infinity;
+      canvas.classList.remove('wider');
       fitArea();
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
