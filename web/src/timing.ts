@@ -288,8 +288,9 @@ export class Timing {
     // record's end, so the page costs what it did when nobody records.
     const tagged = tag >= 0 && this.onFrame !== undefined;
     const missed = () => {
+      if (!tagged || !spans.length) return;
       const none = spans.map(() => NaN);
-      if (tagged && spans.length) this.onFrame?.(tag, NaN, NaN, spans, none, none);
+      this.onFrame?.(tag, NaN, NaN, spans, none, none);
     };
     const slot = this.ring;
     if (n === 0 || this.incomplete || this.busy[slot]) {
