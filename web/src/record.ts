@@ -52,12 +52,13 @@ export type RecordChange =
   | ({ kind: 'tending' } & Tending)
   | ({ kind: 'params' } & Params)
   | { kind: 'relight'; key: [number, number]; opening: Opening | 'restored'; params: Params; hours: number }
+  | { kind: 'pause' }
   | { kind: 'error'; message: string };
 /**
  * A change, when it happened, ms after the record's first frame, and the index of the
  * first frame that runs with it: the frame being drawn for a change made before its
  * draw (a resize), else the next one (a level the governor chose after drawing). Errors
- * before the first frame are kept at `t` 0 and `frame` 0.
+ * and pauses before the first frame are kept at `t` 0 and `frame` 0.
  */
 export type RecordEvent = { t: number; frame: number } & RecordChange;
 
@@ -87,7 +88,7 @@ export interface Recording {
   start: RecordState;
   end: RecordState;
   frames: RecordFrame[];
-  /** Level, state, parameter and tending changes, fresh fires and errors in order. A state event follows each level event. */
+  /** Level, state, parameter and tending changes, fresh fires, pauses and errors in order. A state event follows each level event. */
   events: RecordEvent[];
   gpu: {
     /** Whether the device has timestamp queries at all. */
@@ -296,9 +297,9 @@ export class Recorder {
 
   change(e: RecordChange): void {
     if (!this.open) return;
-    // Before the first frame only an error matters: the rest is in `start`.
+    // Keep an early stop. Other changes are in `start`.
     if (Number.isNaN(this.t0)) {
-      if (e.kind !== 'error') return;
+      if (e.kind !== 'error' && e.kind !== 'pause') return;
       this.events.push({ t: 0, frame: 0, ...e });
     } else {
       this.events.push({ t: performance.now() - this.t0, frame: this.drawing >= 0 ? this.drawing : this.frames.length, ...e });
@@ -380,7 +381,9 @@ export class Recorder {
 }
 
 /** A record in short: how long its drawn frames took and stood apart, ms. */
-export function summary({ seconds, frames, gpu }: Recording) {
+export function summary({ seconds, frames, gpu, events }: Recording) {
+  // The short form gives the requested seconds and has nowhere to show an early pause.
+  if (events.some(e => e.kind === 'pause')) throw new Error('Fire paused before the benchmark finished');
   const drawn = frames.filter(f => f.drawn);
   const stats = (all: (number | null)[]) => {
     const ms = all.filter(x => x !== null).sort((a, b) => a - b);
