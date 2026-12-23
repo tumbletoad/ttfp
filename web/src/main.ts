@@ -41,11 +41,14 @@ const TAP_REST = 4000;
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
 const panel = document.querySelector<HTMLDialogElement>('#panel')!;
+const paused = document.querySelector<HTMLDialogElement>('#paused')!;
+const photo = paused.querySelector<HTMLAnchorElement>('#photo')!;
+const play = paused.querySelector<HTMLButtonElement>('#resume')!;
 const keepOn = panel.querySelector<HTMLInputElement>('[name=awake]')!;
 /** Seconds the coals hold the screen after the last flame. */
 const AFTERGLOW = 300;
 let out = false;
-const keepAwake = awake(() => keepOn.checked && !canvas.hidden && !out, navigator.wakeLock);
+const keepAwake = awake(() => keepOn.checked && !canvas.hidden && !out && !paused.open, navigator.wakeLock);
 
 const QUALITIES = ['auto', 'high', 'medium', 'low'] as const;
 type Quality = (typeof QUALITIES)[number];
@@ -142,6 +145,12 @@ declare global {
   }
 }
 
+function closePhoto(): void {
+  if (photo.hasAttribute('href')) URL.revokeObjectURL(photo.href);
+  photo.removeAttribute('href');
+  paused.close();
+}
+
 function fail(why: string, next?: string): void {
   window.documentPictureInPicture?.window?.close();
   const m = document.getElementById('message') as HTMLDivElement;
@@ -150,6 +159,7 @@ function fail(why: string, next?: string): void {
   if (detail) detail.textContent = why;
   if (next) m.querySelector('.next')!.textContent = next;
   canvas.hidden = true;
+  if (paused.open) closePhoto();
   keepAwake();
   if (panel.open) panel.close();
 }
@@ -477,7 +487,7 @@ async function start(): Promise<void> {
     document.body.classList.remove('controls');
   };
   const wake = (ms: number): void => {
-    if (panel.open) return;
+    if (panel.open || paused.open) return;
     document.body.classList.add('controls');
     clearTimeout(idleTimer);
     // Motion after a press must not cut its longer rest short.
@@ -724,6 +734,13 @@ async function start(): Promise<void> {
       if (key === 'o' && !e.repeat) view.close();
       return;
     }
+    if (paused.open) {
+      if (key === 'p' && !e.repeat) resume();
+      else if (key === 'arrowright' || key === 'arrowdown') photo.focus();
+      else if (key === 'arrowleft' || key === 'arrowup') play.focus();
+      else if (e.repeat && key === 'enter') e.preventDefault();
+      return;
+    }
     // Holding Up must still reach and use the very top of the fire.
     const pastTop = remote && key === 'arrowup' && !e.repeat && !e.shiftKey;
     if (hands.key(e, pastTop || (remote && key === 'enter') ? intent : undefined)) {
@@ -785,6 +802,7 @@ async function start(): Promise<void> {
       showStats.checked = meter.shown;
       save({ meter: meter.shown });
     } else if (key === '?' || key === 'h') openPanel(key === '?');
+    else if (key === 'p') pause();
     else if (key === 's') fillScreen();
     else if (key === 'o') void float();
     else if (thermo.on && !panel.open && !navigating) {
@@ -811,11 +829,11 @@ async function start(): Promise<void> {
           return;
         }
         const sibling = dx < 0 ? target.previousElementSibling : target.nextElementSibling;
-        const across = target.parentElement?.classList.contains('actions') && sibling?.checkVisibility() ? dx : 0;
+        const across = target.parentElement?.matches('header, .actions') && sibling instanceof HTMLButtonElement && sibling.checkVisibility() ? dx : 0;
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          '.close, [aria-selected=true], summary, input:checked, input[type=checkbox], section button'
+          'header button, [aria-selected=true], summary, input:checked, input[type=checkbox], section button'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
@@ -913,7 +931,7 @@ async function start(): Promise<void> {
   });
   observer.observe(canvas);
   let density = view.devicePixelRatio;
-  document.addEventListener('visibilitychange', () => {
+  const resetClock = (): void => {
     last = performance.now();
     cap?.reset();
     refresh = new Refresh();
@@ -922,7 +940,8 @@ async function start(): Promise<void> {
     timing?.forget();
     governor.reset();
     rec?.change({ kind: 'state', ...state() });
-  });
+  };
+  document.addEventListener('visibilitychange', resetClock);
 
   const apply = (nw: number, nh: number, rows: number): void => {
     cpu?.open('rebuild');
@@ -997,7 +1016,7 @@ async function start(): Promise<void> {
     const pip = await window.documentPictureInPicture?.requestWindow({ width: 480, height: 300 }).catch(() => undefined);
     small.checked = false;
     if (!pip) return;
-    if (lost) return pip.close();
+    if (lost || paused.open) return pip.close();
     if (document.fullscreenElement) void document.exitFullscreen();
     hands.cancel();
     thermo.toggle(showThermo.checked = false);
@@ -1154,6 +1173,45 @@ async function start(): Promise<void> {
   cpu?.started();
   schedule();
 
+  let snapshot = 0;
+  const pause = (): void => {
+    if (!running || lost || hands.busy || view !== window) return;
+    panel.close();
+    tray.hidePopover();
+    hands.cancel();
+    hideControls();
+    fire.stopStirring();
+    canvas.focus();
+    paused.showModal();
+    view.cancelAnimationFrame(nextFrame);
+    keepAwake();
+    rec?.change({ kind: 'pause' });
+    void rec?.close();
+    // A presented WebGPU texture is discarded. Read it in the same turn as a draw.
+    const id = ++snapshot;
+    photo.textContent = 'Preparing…';
+    draw();
+    canvas.toBlob(blob => {
+      if (!paused.open || id !== snapshot) return;
+      if (blob) photo.href = URL.createObjectURL(blob);
+      photo.textContent = blob ? 'Save photo' : 'No photo';
+    });
+  };
+  const resume = (): void => {
+    if (!paused.open) return;
+    closePhoto();
+    if (!running || lost) return;
+    resetClock();
+    meterStart = last;
+    meterAt = last + 250;
+    meterFrames = 0;
+    keepAwake();
+    schedule();
+  };
+  panel.querySelector('#pause')!.addEventListener('click', pause);
+  play.addEventListener('click', resume);
+  paused.addEventListener('cancel', e => { e.preventDefault(); resume(); });
+
   const state = (): RecordState => {
     const dpr = view.devicePixelRatio || 1;
     return {
@@ -1212,7 +1270,7 @@ async function start(): Promise<void> {
      */
     record(seconds: number): Promise<Recording> {
       if (rec) return Promise.reject(new Error('a record is already running'));
-      if (lost || !running) return Promise.reject(new Error('the loop is not running'));
+      if (lost || !running || paused.open) return Promise.reject(new Error('the loop is not running'));
       return new Promise((resolve) => {
         rec = new Recorder(recorded, seconds, (r) => {
           rec = undefined;

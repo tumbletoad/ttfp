@@ -80,6 +80,8 @@ Press **S** or turn on **Full screen** in **Display** to fill the whole screen. 
 
 Press **O** or turn on **Small window** in **Display** to float the fire above your other windows. Put it in a corner, drag it to the size you like and work on. The fire keeps burning there while you use another tab or program. The small window only shows the fire. To tend it, bring it back first. Close the window, press O again or choose **Bring the fire back** in the tab. Chrome and Edge offer this on a computer. Elsewhere the choice is hidden.
 
+Press **P** or choose the pause button at the top of **Settings** to hold the fire still. **Save photo** downloads a PNG at the current drawing size without the controls. The fire and wood supply timer pause together and the screen can sleep. Choose **Resume**, press P again or press Escape to continue. Pause ends a running `ttfp.record` with a `pause` event. A `ttfp.bench` interrupted this way rejects the incomplete measurement.
+
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
 | Key | Action |
@@ -96,6 +98,7 @@ Press **O** or turn on **Small window** in **Display** to float the fire above y
 | Shift+R | Switch to the previous pile |
 | M | Toggle the meter |
 | S | Fill the screen or return to the window |
+| P | Pause for a photo or resume |
 | T | Toggle the thermometer |
 | Tab | Reach **Tend the fire**, **Add** and **Settings** |
 

@@ -161,6 +161,21 @@ test('the end is the state at the last frame, not after the readbacks drain', as
   assert.equal((result as Recording).end.level, 0);
 });
 
+test('a pause keeps a partial record but cannot pass for a complete benchmark', async () => {
+  for (const frames of [0, 3]) {
+    let result: Recording | undefined;
+    const rec = new Recorder(page().page, 10, r => { result = r; });
+    for (let i = 0; i < frames; i++) rec.drew(rec.frame(i * 16, true), 1, 0.2);
+    rec.change({ kind: 'pause' });
+    await rec.close();
+    const r = result as Recording;
+    assert.equal(r.frames.length, frames);
+    assert.deepEqual(r.events.map(e => [e.kind, e.frame]), [['pause', frames]]);
+    assert.deepEqual(r.errors, []);
+    assert.throws(() => summary(r), /paused/);
+  }
+});
+
 test('a device lost before the first frame is in the record', async () => {
   const { page: p } = page();
   let result: Recording | undefined;
