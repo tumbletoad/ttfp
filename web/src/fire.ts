@@ -220,9 +220,7 @@ export class Fire {
     this.knocks.push(...scene.knocks.splice(0));
     if (this.holding && !holding) this.wood.release(scene, this.steps * DT);
     this.holding = holding;
-    const { width, height, spread } = this.scene;
-    this.scene = scene.width === width && scene.height === height && scene.spread === spread
-      ? scene : scene.fit(width, height, spread);
+    this.scene = scene;
     this.changed = true;
     // Whether a hand cleared the picture shows now. A resize or a slide can come before the next step.
     if (!holding) this.wood.layout(this.scene, false, this.steps * DT);
@@ -311,7 +309,7 @@ export class Fire {
     }
     cpu?.open('scene');
     const before = this.scene;
-    if (resized || before.spread !== spread) this.scene = before.fit(w, h, spread);
+    this.scene = before.fit(w, h, spread, this.holding);
     // Narrowing the fire leaves the bed and its wood in place.
     const redraw = resized || this.scene.bedHalf > before.bedHalf || (old !== this.volume && !!this.poses.shown);
     if (redraw) {
@@ -513,12 +511,9 @@ export class Fire {
     const steps = this.clock.take(dt, most, regular);
     for (let remaining = steps; remaining > 0; remaining--) {
       this.beforeStep?.(remaining);
-      // Keep the widest layout for cancellation while the flame reach still follows aim.
-      if (this.scene.spread !== aim && (!this.holding || aim > this.scene.spread)) {
-        cpu?.open('fit');
-        this.fit(this.scene.width, this.scene.height, this.rows, aim);
-        cpu?.close();
-      }
+      // A bed that could not widen under a hand does so now.
+      const { width, height, spread, bedHalf } = this.scene;
+      if (!this.holding && (spread !== aim || this.scene.reach(aim) > bedHalf)) this.fit(width, height, this.rows, aim);
       this.stepOnce(params, aim);
     }
     return steps;

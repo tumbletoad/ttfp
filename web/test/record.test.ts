@@ -48,11 +48,11 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
     const [tag, n] = late.shift() as [number, number];
     timing.onFrame?.(tag, 4 * n, 3.5 * n, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3 * n, n], [2.75 * n, 0.75 * n]);
   };
-  for (let k = 0; rec.open; k++) {
+  for (let k = 0; k < 150; k++) {
     const now = 5000 + (k * 1000) / 75;
     const drawn = cap.take(now);
     const i = rec.frame(now, drawn);
-    if (i < 0) break;
+    assert.equal(i, k);
     if (!drawn) continue;
     const steps = k % 4 ? 1 : 2;
     rec.drew(i, steps, 0.2);
@@ -61,6 +61,7 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
     // The GPU's time for a frame comes in two frames later.
     if (late.length > 2) read();
   }
+  assert.equal(rec.frame(7000, cap.take(7000)), -1);
   while (late.length) read();
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
@@ -99,9 +100,9 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
     { name: 'front/pressure', whole: false },
     { name: 'tone', whole: true },
   ];
-  for (let k = 0; rec.open; k++) {
+  for (let k = 0; k < 60; k++) {
     const i = rec.frame(5000 + (k * 1000) / 60, true);
-    if (i < 0) break;
+    assert.equal(i, k);
     rec.drew(i, 3, 0.2);
     // Frame 3's readback found the ring busy; frame 5 missed one reading of three.
     if (k === 3) timing.onFrame?.(i, NaN, NaN, stretches, [NaN, NaN, NaN, NaN], [NaN, NaN, NaN, NaN]);
@@ -109,6 +110,7 @@ test('a profiled record counts, for each stage, its complete, partial and skippe
     else if (k === 5) timing.onFrame?.(i, 9, 9, stretches, [4, NaN, 4, 1], [4, NaN, 4, 2]);
     else timing.onFrame?.(i, 13, 12, stretches, [4, 4, 4, 1], [3.5, 3.5, 4, 1]);
   }
+  assert.equal(rec.frame(6000, true), -1);
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
   const n = r.frames.length;
@@ -140,15 +142,16 @@ test('each change names the first frame that runs with it', async () => {
   const { page: p } = page();
   let result: Recording | undefined;
   const rec = new Recorder(p, 1, (r) => (result = r));
-  for (let k = 0; rec.open; k++) {
+  for (let k = 0; k < 50; k++) {
     const i = rec.frame(1000 + k * 20, true);
-    if (i < 0) break;
+    assert.equal(i, k);
     // A resize lands before frame 3's draw; the governor's level after frame 5's.
     if (k === 3) rec.change({ kind: 'state', ...state, canvas: [640, 360] });
     rec.drew(i, 1, 0.2);
     if (k === 5) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
     if (k === 8) rec.change({ kind: 'tending', autoFeed: false, target: 'small', autoKind: 'twig', clearSpent: false });
   }
+  assert.equal(rec.frame(2000, true), -1);
   rec.change({ kind: 'error', message: 'too late' });
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
@@ -166,7 +169,8 @@ test('the end is the state at the last frame, not after the readbacks drain', as
   };
   let result: Recording | undefined;
   const rec = new Recorder(p, 1, (r) => (result = r));
-  for (let k = 0; rec.open; k++) if (rec.frame(1000 + k * 20, false) < 0) break;
+  for (let k = 0; k < 50; k++) assert.equal(rec.frame(1000 + k * 20, false), k);
+  assert.equal(rec.frame(2000, false), -1);
   await new Promise((r) => setTimeout(r, 0));
   assert.equal((result as Recording).end.level, 0);
 });
@@ -251,13 +255,15 @@ test('the short form of a record at 30 fps on a 60 Hz display counts and spaces 
   const { page: p, timing } = page();
   const result = await new Promise<Recording>(done => {
     const rec = new Recorder(p, 1, done);
-    for (let k = 0; rec.open; k++) {
+    for (let k = 0; k < 60; k++) {
       const i = rec.frame((k * 1000) / 60, k % 2 === 0);
-      if (i < 0 || k % 2) continue;
+      assert.equal(i, k);
+      if (k % 2) continue;
       rec.drew(i, 2, k === 10 ? 5 : 1);
       // One frame's times never come back.
       if (k) timing.onFrame?.(i, 4, 4, [{ name: 'front', whole: true }], [4], [4]);
     }
+    assert.equal(rec.frame(1000, true), -1);
   });
   const { intervalMs, cpuMs, gpuMs, ...rest } = summary(result);
   assert.deepEqual(rest, { seconds: 1, frames: 30, steps: 60, gpuFramesTimed: 29, passes: { front: 4 } });

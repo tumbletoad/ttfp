@@ -439,6 +439,8 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params }, hours: fire.tending.hours });
     thermo.reset();
     fire.beforeStep = hands.sample;
+    // Open on the dark, like the first shot of a film.
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) canvas.animate({ opacity: [0, 1] }, 1000);
     cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
@@ -1217,6 +1219,8 @@ async function start(): Promise<void> {
     // A presented WebGPU texture is discarded. Read it in the same turn as a draw.
     const id = ++snapshot;
     photo.textContent = 'Preparing…';
+    // The photo has the full light of the fire, so show it too.
+    for (const fade of canvas.getAnimations()) fade.finish();
     draw();
     canvas.toBlob(blob => {
       if (!paused.open || id !== snapshot) return;
