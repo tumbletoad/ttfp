@@ -371,16 +371,13 @@ export class Scene {
       const log = cached ? shown?.get(item.log.grain) ?? item.log : item;
       // Reject rays outside the projected piece before rebuilding a saved or moving pose.
       const { a, b } = log, radius = bound(log);
-      const left = Math.min(a[0], b[0]), right = Math.max(a[0], b[0]);
-      if (x < left - radius || x > right + radius) continue;
+      if (x < Math.min(a[0], b[0]) - radius || x > Math.max(a[0], b[0]) + radius) continue;
       const ay = a[1] - SLANT * a[2], by = b[1] - SLANT * b[2];
       const ry = radius * Math.sqrt(1 + SLANT * SLANT);
       if (y < Math.min(ay, by) - ry || y > Math.max(ay, by) + ry) continue;
       const p = cached && log === item.log ? item : shape(log, this.keys[2][0]);
-      const { width } = p;
-      if (x < left - width || x > right + width) continue;
-      let z = Math.max(a[2], b[2]) + width;
-      const back = Math.max(Math.min(a[2], b[2]) - width, hit?.point[2] ?? -Infinity);
+      let z = Math.max(a[2], b[2]) + p.width;
+      const back = Math.max(Math.min(a[2], b[2]) - p.width, hit?.point[2] ?? -Infinity);
       for (let i = 0; i < 64 && z > back; i++) {
         const h = y + SLANT * z;
         if (h < BED_TOP && h < this.bedBase(x, z)) break;
