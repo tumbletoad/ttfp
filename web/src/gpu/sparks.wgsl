@@ -27,6 +27,17 @@ const SIZE: f32 = 0.5e-3;
 const SIZE_SPREAD: f32 = 0.6;
 const SIZES: vec2f = vec2f(0.12e-3, 2.0e-3);
 const POP_SIZE: f32 = 1.6;
+/** The share of a pop's sparks that are heavy chips flying out over the hearth, and how they leave. */
+const CHIPS: f32 = 0.3;
+const CHIP_THROW: vec2f = vec2f(1.2, 2.6);
+const CHIP_SIZE: f32 = 3.0;
+/** Where chips land in the picture, from near the bottom edge up to the foot of the bed. */
+const LANDING: vec2f = vec2f(0.012, 0.085);
+/** What a hop keeps of the speed along the stone and off it, and the speed too slow to hop again. */
+const HOP: vec2f = vec2f(0.55, 0.4);
+const LIE: f32 = 0.12;
+/** A chip lying still in sight fades to a duller red than one in flight, kelvin. */
+const CHIP_DARK: f32 = 860.0;
 const DENSITY: f32 = 300.0;
 const HEAT_CAPACITY: f32 = 1400.0;
 const EMISSIVITY: f32 = 0.9;
@@ -61,6 +72,9 @@ const THROWS: u32 = KNOCKS + 1u;
 const FLOW_AT: u32 = 0u;
 const TOTAL_SHARE_AT: u32 = 1u;
 const TOTAL_EMBERS_AT: u32 = 2u;
+
+/** The word that holds where a chip lands, in the padding after the trail. Zero for the rest. */
+const LAND: u32 = 45u;
 
 fn sx(s: u32, f: u32) -> u32 { return HEAD + s * SLOT + f; }
 
@@ -171,6 +185,7 @@ fn launch(s: u32, at: vec2f, temp: f32, angle: f32, seed: u32) {
   X[sx(s, 10u)] = angle;
   X[sx(s, 12u)] = 0.0;
   X[sx(s, 13u)] = 0.0;
+  X[sx(s, LAND)] = 0.0;
   X[sx(s, 15u)] = bitcast<f32>(seed);
   for (var m = 0u; m < MARKS; m++) {
     X[sx(s, 16u + 4u * m)] = at.x;
@@ -192,11 +207,13 @@ fn fly(s: u32) -> bool {
   var remaining = X[sx(s, 6u)];
   let lifetime = X[sx(s, 7u)];
   let spin = X[sx(s, 9u)];
+  var land = X[sx(s, LAND)];
   var angle = X[sx(s, 10u)];
   var eddy = vec2f(X[sx(s, 12u)], X[sx(s, 13u)]);
   var alive = true;
   for (var part = 0u; part < PARTS; part++) {
-    let g = gas_at(at);
+    // A chip flies out toward you, through the room's still air in front of the fire.
+    let g = select(gas_at(at), vec3f(0.0), land > 0.0);
     let heat = g.x;
     let air_temp = AMBIENT + heat;
     var gas = g.yz;
@@ -234,12 +251,25 @@ fn fly(s: u32) -> bool {
     // A flake tumbles, and the air pushes it sideways one way and then the other as it
     // turns: it flutters and its path curves. Larger flakes flutter more.
     let speed = length(vel);
-    if (speed > 1e-3) {
+    if (speed > 1e-3 && land == 0.0) {
       let side = vec2f(-vel.y, vel.x) / speed;
       vel += side * FLUTTER * speed * sin(2.0 * angle) * min(size / SIZE, 2.0) * dt;
     }
 
-    let rate = select(spin, spin * (0.65 + 0.5 * slip), ash);
+    let ci = at.x / G.h + 0.5 * f32(G.nx);
+    let cj = at.y / G.h;
+    let open = F[G.air + u32(cj) * G.nx + u32(ci)] > 0.0;
+    if (land > 0.0 && at.y <= land && vel.y <= 0.0) {
+      if (open) {
+        // Wood lies here. Fall on, to the stone in front of it.
+        land = at.y - G.h;
+      } else {
+        at.y = land;
+        vel = select(vec2f(HOP.x * vel.x, -HOP.y * vel.y), vec2f(0.0), HOP.y * -vel.y < LIE);
+      }
+    }
+
+    let rate = select(spin, spin * (0.65 + 0.5 * slip), ash) * select(1.0, 0.0, land > 0.0 && at.y == land);
     angle += rate * dt;
     for (var m = 0u; m + 1u < MARKS; m++) {
       for (var f = 0u; f < 4u; f++) {
@@ -252,13 +282,13 @@ fn fly(s: u32) -> bool {
     X[sx(s, last + 2u)] = select(temp, remaining, ash);
     X[sx(s, last + 3u)] = angle;
 
-    let ci = at.x / G.h + 0.5 * f32(G.nx);
-    let cj = at.y / G.h;
     let inside = ci >= 0.0 && ci < f32(G.nx) && cj >= 0.0 && cj < f32(G.ny);
     if (!inside) { alive = false; break; }
     if (ash) {
       if (remaining <= 0.0 || at.y <= X[sx(s, 8u)]) { alive = false; break; }
-    } else if (!(temp >= DARK) || F[G.air + u32(cj) * G.nx + u32(ci)] <= 0.0) { alive = false; break; }
+    } else if (land > 0.0) {
+      if (!(temp >= CHIP_DARK)) { alive = false; break; }
+    } else if (!(temp >= DARK) || !open) { alive = false; break; }
   }
   X[sx(s, 0u)] = at.x;
   X[sx(s, 1u)] = at.y;
@@ -270,6 +300,7 @@ fn fly(s: u32) -> bool {
   X[sx(s, 12u)] = eddy.x;
   X[sx(s, 13u)] = eddy.y;
   X[sx(s, 15u)] = bitcast<f32>(r);
+  X[sx(s, LAND)] = land;
   return alive;
 }
 
@@ -499,7 +530,12 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
       var k = 0u;
       while (n - group >= ends[k]) { k++; }
       let at = spots[k] + KNOCK_SPREAD * vec2f(normal01(&r), normal01(&r));
-      throw_spark(s, at, uniform_in(&r, POP_THROW.x, POP_THROW.y), POP_SIZE, pcg(&r));
+      if (uniform01(&r) < CHIPS) {
+        throw_spark(s, at, uniform_in(&r, CHIP_THROW.x, CHIP_THROW.y), CHIP_SIZE, pcg(&r));
+        X[sx(s, LAND)] = uniform_in(&r, LANDING.x, LANDING.y);
+      } else {
+        throw_spark(s, at, uniform_in(&r, POP_THROW.x, POP_THROW.y), POP_SIZE, pcg(&r));
+      }
     }
   } else if (kind == 0.0 && s >= MOST - ASH_SLOTS && (s + base) % ASH_SLOTS < u32(lift.w)) {
     throw_ash(s, base ^ (s * 0x9E3779B9u));
