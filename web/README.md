@@ -40,18 +40,20 @@ Press a tile or its number to choose it. Press it again to put it away. The page
 | 1, 2, 3 | **Move** a piece without dragging, **Chop** a log in two or **Remove** wood |
 | 4, 5, 6 | Choose a **Log**, **Split** or **Twig** to place |
 | 7, 8, 9 | Choose **Water**, **Fuel** or the **Blowtorch** |
-| 0 | Toggle the **Thermometer** |
-| G, K, X, W, F, B, T | The same as 1, 2, 3, 7, 8, 9 and 0 |
+| 0 | Take the **Thermometer** out, then show its heat map, then put it away |
+| T | The same round with only the readings, without the instrument |
+| G, K, X, W, F, B | The same as 1, 2, 3, 7, 8 and 9 |
 | A | Add a piece of the last kind you chose |
 | R | Light a fresh fire |
 | Shift+R | Switch to the previous pile |
-| I, U | With the thermometer on, toggle the heat map or switch °C and °F |
+| I | Toggle the heat map |
+| U | With the thermometer on, switch °C and °F |
 | H, ? | Open or close Settings, or open the shortcuts |
 | S, O | Full screen or small window, where the browser offers them |
 | M | Toggle the meter |
 | P | Pause for a photo or resume. While paused, press **.** for the next frame |
 | Tab | Reach the tiles, then **Settings**. The arrows move between tiles |
-| Escape | Close Settings, cancel a placement or a drag, stop sweeping, put away a tool or the thermometer |
+| Escape | Close Settings, cancel a placement or a drag, stop sweeping, put away a tool, then the thermometer |
 
 The keys, except I and U, also act while Settings is open.
 
@@ -84,18 +86,24 @@ Tap the pale ash on the coals to brush a little aside. Hold there to blow. The c
 
 Choose wood, a tool, **Move** or **Remove** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place a piece, or to lift one and put it down. A gold ring shows where you can pick up wood. Keep the key down and move to spray or sweep a path. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. In Settings, the left and right arrows switch tabs when a tab has focus.
 
-On a remote, press an arrow or OK to focus the last tile you used, **Log** at first. Left and Right move along the tiles to **Settings**. Down returns to the fire. In Settings, Up and Down move between rows, Left and Right change a choice and OK toggles a switch. To close Settings, press Up from its tabs, then OK. While you aim, hold Up to reach the top of the fire, then press Up again to focus ×. OK there puts away the tool or the thermometer, and Down returns to aiming. After sweeping one piece the focus is on × as well.
+On a remote, press an arrow or OK to focus the last tile you used, **Log** at first. Left and Right move along the tiles to **Settings**. Down returns to the fire. In Settings, Up and Down move between rows, Left and Right change a choice and OK toggles a switch. To close Settings, press Up from its tabs, then OK. While you aim, hold Up to reach the top of the fire, then press Up again to focus ×. OK there puts away the tool, and Down returns to aiming. With the thermometer, Up focuses its buttons instead, and once more Up its tile. After sweeping one piece the focus is on × as well.
 
 ### Thermometer
 
-Choose the **Thermometer** tile or press 0. Aim with the mouse, a finger or the arrows. Click, tap **Pin** or press Enter to pin the crosshair or release it. While you aim, you do not move wood or stir the air.
+Choose the **Thermometer** tile or press 0. Again shows the heat map, and once more puts it away. Aim with the mouse, a finger or the arrows. Click or tap the fire, or press Enter, to hold the spot. Do it again to release it. A finger can also drag the spot along, and it holds where you lift. While you aim, you do not move wood or stir the air.
 
-- **Log** shows the wood's temperature at that spot, blended along the grain between three sections. **Fuel left** and the condition describe the section under the tip. Fresh wood is moist until it dries, and spraying water makes the surface wet.
+Hold a spot and you can use the other tools as always. The thermometer keeps measuring there. On your way to a button, the aim goes back to where the mouse last held still.
+
+The keys on the instrument switch °C and °F, toggle the heat map, and put the instrument aside with ×. The readings then stay at the bottom of the window. T goes straight to them, and 0 brings the instrument back with the same view and spot.
+
+Where the spot would lie behind them, the instrument or the readings move aside or up. The spot stays where it is. A window without room for the instrument, such as 320 by 480, shows only the readings. The tile still goes round digits, heat map and off.
+
+- **Log** shows the wood's temperature at that spot, blended along the grain between three sections. The fuel left and the condition describe the section under the dot. Fresh wood is moist until it dries, and spraying water makes the surface wet.
 - **Spent log** shows the last temperature of a burned-out piece where it still stands. Where a block has dropped, the probe reads what lies behind it.
 - **Embers** estimates the temperature of the coal you point at.
-- **Peak gas** is the hottest gas along the line of sight, up to four times a second. Hold still and the display smooths the flicker over about a second. The model assumes room air at 300 K and limits the gas to 1690 K. At a log's edge it can include some gas behind the wood. A dash means no reading.
+- **Peak gas** is the hottest gas along the line of sight, up to four times a second. Over open air it takes the large digits. Hold still and the display smooths the flicker over about a second. The model assumes room air at 300 K and limits the gas to 1690 K. At a log's edge it can include some gas behind the wood. Dashes mean no reading.
 
-Choose **Map** or press I to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows wood and coals through the flames and elsewhere the hottest gas along the line of sight. Pieces that have burned out leave it right away, also while they still fall apart in the fire. On a remote, **Map** is to the left of ×.
+Press I to see the heat across the fire. Cold wood is blue. As it heats, it turns violet, red, orange and then pale yellow. The map shows wood and coals through the flames and elsewhere the hottest gas along the line of sight. Pieces that have burned out leave it right away, also while they still fall apart in the fire. The scale at the left gives the temperature of each color, and its white line marks the large reading.
 
 ### Settings
 
