@@ -2,7 +2,7 @@
 //! the picture a camera in a dark room takes of it. All light is linear and unbounded
 //! until the tone curve.
 
-use super::scene::Surface;
+use super::scene::{Surface, Surfaces, WALL};
 use super::sim::{AMBIENT, Sim};
 use super::sparks::Sparks;
 use super::spectrum::{self, MAX_TEMP};
@@ -65,13 +65,16 @@ pub(crate) struct Renderer {
     /// The glow of the flames, on its own: in the first three of `emitted` only with
     /// the frame's pixels as coarse as the cells, see `render`.
     glow: [Vec<f32>; 3],
-    /// The same filtered to the frame's columns, still on the simulation's rows.
-    wide: Vec<f32>,
-    /// The same at each pixel of the frame, row 0 at the top.
-    light: [Vec<f32>; 6],
-    /// The glow at each pixel of the frame, with finer pixels than the cells.
-    halo: [Vec<f32>; 3],
-    blur: [Vec<f32>; 4],
+    /// The same on their way to the frame: the flames with their cover, the near light,
+    /// and the far light, on its own or with the glow.
+    flames: Strip<4>,
+    near: Strip<1>,
+    far: Strip<1>,
+    halo: Strip<4>,
+    row: Row,
+    /// Light at each pixel of the frame, row 0 at the top.
+    light: [Vec<f32>; 3],
+    blur: [Vec<f32>; 5],
     /// The running sums of a box blur.
     sums: Vec<f32>,
 }
@@ -85,7 +88,7 @@ struct Layout {
     /// From the simulation's cells to the frame's pixels, across and down: `sharp` for
     /// the flames, `soft` for the light they cast and their glow, which are smooth.
     sharp: [Filter; 2],
-    soft: [Tent; 2],
+    soft: [Filter; 2],
     glow: [usize; 2],
     near: usize,
     far: [usize; 3],
@@ -107,9 +110,12 @@ impl Renderer {
             layout: None,
             emitted: Default::default(),
             glow: Default::default(),
-            wide: Default::default(),
-            light: Default::default(),
+            flames: Default::default(),
+            near: Default::default(),
+            far: Default::default(),
             halo: Default::default(),
+            row: Default::default(),
+            light: Default::default(),
             blur: Default::default(),
             sums: Vec::new(),
         }
@@ -133,7 +139,7 @@ impl Renderer {
     pub(crate) fn render(
         &mut self,
         sim: &Sim,
-        hearth: &[Surface],
+        hearth: &Surfaces,
         embers: &[f32],
         sparks: &Sparks,
         frame: &mut Frame,
@@ -154,12 +160,7 @@ impl Renderer {
             self.fill_rim(sim);
             drop(timer);
         }
-        let timer = span(Stage::Resample);
-        self.resample(sim.nx, w, h);
-        drop(timer);
-        let timer = span(Stage::Light);
-        self.light_hearth(hearth, embers, w, h);
-        drop(timer);
+        self.paint(hearth, embers, w, h);
         let pitch = self.layout.as_ref().expect("prepared").pitch;
         let timer = span(Stage::SparksDraw);
         sparks.draw(&mut self.light, w, h, pitch, &self.soot);
@@ -180,15 +181,15 @@ impl Renderer {
         let sim_left = -0.5 * sim.nx as f32 * sim.h;
         let frame_left = -0.5 * w as f32 * across;
         let soft = [
-            Tent::new(sim.nx, sim.h, sim_left, w, across, frame_left),
-            Tent::new(sim.ny, sim.h, 0.0, h, down, 0.0),
+            Filter::Tent(Tent::new(sim.nx, sim.h, sim_left, w, across, frame_left)),
+            Filter::Tent(Tent::new(sim.ny, sim.h, 0.0, h, down, 0.0)),
         ];
         let sharp = match fine {
             true => [
                 Filter::Cubic(Cubic::new(sim.nx, sim.h, sim_left, w, across, frame_left)),
                 Filter::Cubic(Cubic::new(sim.ny, sim.h, 0.0, h, down, 0.0)),
             ],
-            false => soft.clone().map(Filter::Tent),
+            false => soft.clone(),
         };
         self.layout = Some(Layout {
             key,
@@ -200,17 +201,16 @@ impl Renderer {
             far: FAR_FALLOFF.map(|(width, _)| box_radius(width / sim.h)),
             pitch: [across, down],
         });
-        for c in 0..6 {
-            self.emitted[c].resize(sim.nx * sim.ny, 0.0);
-            self.light[c].resize(w * h, 0.0);
+        for light in &mut self.light {
+            light.resize(w * h, 0.0);
         }
-        for halo in &mut self.halo {
-            halo.resize(if fine { w * h } else { 0 }, 0.0);
+        for cells in (self.emitted.iter_mut())
+            .chain(&mut self.glow)
+            .chain(&mut self.blur)
+        {
+            cells.resize(sim.nx * sim.ny, 0.0);
         }
-        self.wide.resize(sim.ny * w, 0.0);
-        for b in self.blur.iter_mut().chain(&mut self.glow) {
-            b.resize(sim.nx * sim.ny, 0.0);
-        }
+        self.row = Row::new(w);
     }
 
     /// Soot glows by its temperature and covers what is behind it by its density.
@@ -234,37 +234,6 @@ impl Renderer {
         }
     }
 
-    /// Filters every field from the simulation grid to the frame, columns first: the
-    /// flames and their cover sharp, the light they cast and, with finer pixels, the
-    /// glow soft.
-    fn resample(&mut self, nx: usize, w: usize, h: usize) {
-        let layout = self.layout.as_ref().expect("prepared");
-        let wide = &mut self.wide;
-        let fields = self.emitted.iter().zip(&mut self.light).enumerate();
-        let glow = self
-            .glow
-            .iter()
-            .zip(&mut self.halo)
-            .filter(|(_, halo)| !halo.is_empty());
-        for (soft, (src, light)) in fields
-            .map(|(c, f)| (c >= 4, f))
-            .chain(glow.map(|f| (true, f)))
-        {
-            for (src_row, wide_row) in src.chunks_exact(nx).zip(wide.chunks_exact_mut(w)) {
-                match soft {
-                    true => layout.soft[0].across(src_row, wide_row),
-                    false => layout.sharp[0].across(src_row, wide_row),
-                }
-            }
-            for (y, out) in light.chunks_exact_mut(w).enumerate() {
-                match soft {
-                    true => layout.soft[1].down(wide, w, h - 1 - y, out),
-                    false => layout.sharp[1].down(wide, w, h - 1 - y, out),
-                }
-            }
-        }
-    }
-
     /// The solids of the simulation hold no gas, so the cells of air around them would
     /// fade the flames toward them over a whole cell of the frame. The solids next to
     /// the air take on the flames beside them, and the pixels that the wood and the
@@ -284,16 +253,17 @@ impl Renderer {
     fn add_glow(&mut self, w: usize, h: usize, fine: bool) {
         let layout = self.layout.as_ref().expect("prepared");
         let radii = layout.glow;
-        let [a, b, wide, narrow] = &mut self.blur;
+        let [a, b, wide, narrow, turned] = &mut self.blur;
         let s = &mut self.sums;
         let [r, g, bl, _, near, far] = &mut self.emitted;
         let mixing = span(Stage::GlowMix);
         for (k, l) in narrow.iter_mut().enumerate() {
             *l = 0.2126 * r[k] + 0.7152 * g[k] + 0.0722 * bl[k];
         }
+        transpose(narrow, turned, w, h);
         drop(mixing);
         let timer = span(Stage::GlowNear);
-        gaussian(narrow, near, a, b, s, (w, h), layout.near);
+        gaussian(turned, near, a, b, s, (w, h), layout.near);
         drop(timer);
         let mixing = span(Stage::GlowMix);
         far.fill(0.0);
@@ -301,7 +271,7 @@ impl Renderer {
         let stages = [Stage::GlowFar0, Stage::GlowFar1, Stage::GlowFar2];
         for ((&radius, (_, share)), stage) in layout.far.iter().zip(FAR_FALLOFF).zip(stages) {
             let timer = span(stage);
-            gaussian(narrow, wide, a, b, s, (w, h), radius);
+            gaussian(turned, wide, a, b, s, (w, h), radius);
             drop(timer);
             let _t = span(Stage::GlowMix);
             for (f, l) in far.iter_mut().zip(wide.iter()) {
@@ -320,10 +290,11 @@ impl Renderer {
         drop(mixing);
         for (light, glow) in self.emitted[..3].iter_mut().zip(&mut self.glow) {
             let timer = span(Stage::GlowNarrow);
-            gaussian(light, narrow, a, b, s, (w, h), radii[0]);
+            transpose(light, turned, w, h);
+            gaussian(turned, narrow, a, b, s, (w, h), radii[0]);
             drop(timer);
             let timer = span(Stage::GlowWide);
-            gaussian(light, wide, a, b, s, (w, h), radii[1]);
+            gaussian(turned, wide, a, b, s, (w, h), radii[1]);
             drop(timer);
             let _t = span(Stage::GlowMix);
             for (((l, g), n), wd) in light.iter_mut().zip(glow).zip(&*narrow).zip(&*wide) {
@@ -335,99 +306,343 @@ impl Renderer {
         }
     }
 
-    /// Puts the hearth behind the flames: each surface reflects the fire light and the
-    /// embers' light that reach it and glows by its own heat, and the flames hide it
-    /// by their cover. In finer pixels, the flames do not show where the wood or the
-    /// bed fills a pixel, and their glow lies over all.
-    fn light_hearth(&mut self, hearth: &[Surface], embers: &[f32], w: usize, h: usize) {
-        let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
+    /// Draws the flames, the light they cast and their glow over the hearth, a row of the
+    /// frame at a time from the top. What a row takes stays in the processor's nearest
+    /// memory from the first pass over it to the last.
+    ///
+    /// Each surface reflects the fire light and the embers' light that reach it and glows
+    /// by its own heat, and the flames hide it by their cover. In finer pixels, the flames
+    /// do not show where the wood or the bed fills a pixel, and their glow lies over all.
+    fn paint(&mut self, hearth: &Surfaces, embers: &[f32], w: usize, h: usize) {
         let layout = self.layout.as_ref().expect("prepared");
-        let [across, down] = layout.pitch;
-        let [r, g, b, cover, near, far] = &mut self.light;
-        // Row by row, so no pixel divides its index by the width.
-        for (y, row) in hearth.chunks_exact(w).enumerate() {
-            for (x, s) in row.iter().enumerate() {
-                let p = y * w + x;
+        let (sharp, soft) = (&layout.sharp, &layout.soft);
+        let nx = layout.key.0;
+        self.flames.start(sharp, nx, w);
+        self.near.start(soft, nx, w);
+        self.far.start(soft, nx, w);
+        self.halo.start(soft, nx, w);
+        let [r, g, b, cover, near, far] = &self.emitted;
+        let flames = [&r[..], g, b, cover];
+        let [r, g, b] = &self.glow;
+        let halo = [&far[..], r, g, b];
+        let row = &mut self.row;
+        for (held, _) in &mut row.near {
+            *held = usize::MAX;
+        }
+
+        let scale = (SOOT_TABLE_LEN - 1) as f32 / MAX_TEMP;
+        let shine = |temp: f32| {
+            let t = (temp.max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
+            self.soot[t as usize]
+        };
+        for (x, &temp) in embers.iter().enumerate().take(w) {
+            for (embers, c) in row.embers.iter_mut().zip(shine(temp)) {
+                embers[x] = c;
+            }
+        }
+
+        let [r, g, b] = self.light.each_mut().map(|light| light.chunks_exact_mut(w));
+        for (y, ((r, g), b)) in r.zip(g).zip(b).enumerate() {
+            let timer = span(Stage::Resample);
+            // The simulation counts its rows from the floor.
+            let up = |y: usize| h - 1 - y;
+            let light = [&mut *r, &mut *g, &mut *b, &mut row.cover];
+            self.flames.fill(sharp, flames, up(y), light);
+            if layout.fine {
+                let [r, g, b] = &mut row.halo;
+                self.halo.fill(soft, halo, up(y), [&mut row.far, r, g, b]);
+            } else {
+                self.far.fill(soft, [far], up(y), [&mut row.far]);
+            }
+            // The near light does not reach the wall. Elsewhere its slope takes the rows above
+            // and below as well.
+            let bare = hearth.is_bare(y);
+            let around = [y.saturating_sub(1), y, (y + 1).min(h - 1)];
+            for y in around.into_iter().filter(|_| !bare) {
+                let (held, light) = &mut row.near[y % 3];
+                if *held != y {
+                    self.near.fill(soft, [near], up(y), [&mut light[1..=w]]);
+                    (light[0], light[w + 1]) = (light[1], light[w]);
+                    *held = y;
+                }
+            }
+            drop(timer);
+
+            let _t = span(Stage::Light);
+            let s = hearth.row(y);
+            let light = [r, g, b].into_iter().zip(self.tint).enumerate();
+            if bare {
+                for (c, (light, tint)) in light {
+                    light_wall(light, &row.halo[c], &row.cover, &row.far, s.albedo[c], tint);
+                }
+                continue;
+            }
+            let near = around.map(|y| &row.near[y % 3].1[..]);
+            reflect(&mut row.lit, &s, near, &row.far, layout.pitch);
+            for glow in &mut row.glow {
+                glow.fill(0.0);
+            }
+            for x in (0..w).filter(|&x| s.glow[x] > 0.0) {
+                for (glow, c) in row.glow.iter_mut().zip(shine(embers[x] + s.heat[x])) {
+                    glow[x] = c * s.glow[x];
+                }
+            }
+            if layout.fine {
+                for (cover, gas) in row.cover.iter_mut().zip(s.gas) {
+                    *cover *= gas;
+                }
+            }
+            for (c, (light, tint)) in light {
                 if layout.fine {
-                    for (light, halo) in [&mut *r, &mut *g, &mut *b].into_iter().zip(&self.halo) {
-                        light[p] = s.gas * light[p] + halo[p];
+                    for ((light, halo), gas) in light.iter_mut().zip(&row.halo[c]).zip(s.gas) {
+                        *light = gas * *light + halo;
                     }
-                    cover[p] *= s.gas;
                 }
-                let n = s.normal;
-                // The near light's gradient, per meter, points to where it comes from.
-                let at = |x: usize, y: usize| near[y * w + x];
-                let gx = 0.5 * (at((x + 1).min(w - 1), y) - at(x.saturating_sub(1), y)) / across;
-                let gy = 0.5 * (at(x, y.saturating_sub(1)) - at(x, (y + 1).min(h - 1))) / down;
-                let (i_near, i_far) = (near[p].max(0.0), far[p].max(0.0));
-                let span = (gx * gx + gy * gy).sqrt().max(i_near / LIGHT_SPAN) + 1e-9;
-                let toward = (n[0] * gx + n[1] * gy).max(0.0) / span;
-                let lit = s.near * NEAR_LIGHT.1 * i_near * (s.front * n[2] + toward)
-                    + s.far * FAR_LIGHT * i_far * (s.front * n[2] + n[1].max(0.0));
-                let (mut ember, mut glow) = ([0.0; 3], [0.0; 3]);
-                if s.ember_light > 0.0 {
-                    let t = (embers[x].max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
-                    ember = self.soot[t as usize].map(|c| c * s.ember_light);
-                }
-                if s.glow > 0.0 {
-                    let t =
-                        ((embers[x] + s.heat).max(0.0) * scale).min((SOOT_TABLE_LEN - 1) as f32);
-                    glow = self.soot[t as usize].map(|c| c * s.glow);
-                }
-                let clear = 1.0 - cover[p].clamp(0.0, 1.0);
-                r[p] += clear * (s.albedo[0] * (self.tint[0] * lit + ember[0]) + glow[0]);
-                g[p] += clear * (s.albedo[1] * (self.tint[1] * lit + ember[1]) + glow[1]);
-                b[p] += clear * (s.albedo[2] * (self.tint[2] * lit + ember[2]) + glow[2]);
+                light_hearth(light, row, &s, c, tint);
             }
         }
     }
 
     /// Exposure, a filmic tone curve, sRGB encoding, and a fixed dither that hides
     /// banding in dark gradients and leaves pure black black.
-    fn expose(&self, frame: &mut Frame) {
+    fn expose(&mut self, frame: &mut Frame) {
         let w = frame.width();
-        let last = self.tone.len() as u32 - 1;
-        let tone = |c: f32| {
-            let bits = c.max(0.0).to_bits() & 0x7fff_ffff;
-            let i = (bits >> TONE_SHIFT)
-                .saturating_sub(self.tone_first)
-                .min(last);
-            self.tone[i as usize]
-        };
-        let [r, g, b, ..] = &self.light;
+        let (first, tone) = (self.tone_first, &self.tone[..]);
+        let ends = [TONE_STOPS.0, TONE_STOPS.1].map(|stop| (2.0f32).powi(stop));
+        let place = |c: f32| (least(most(c, ends[0]), ends[1]).to_bits() >> TONE_SHIFT) - first;
+        let ([r, g, b], row) = (&self.light, &mut self.row);
         for (y, pixels) in frame.pixels_mut().chunks_exact_mut(w).enumerate() {
             let span = y * w..(y + 1) * w;
             let (r, g, b) = (&r[span.clone()], &g[span.clone()], &b[span]);
-            for (x, pixel) in pixels.iter_mut().enumerate() {
+            let [tr, tg, tb] = row.tones.each_mut().map(|tones| &mut tones[..w]);
+            let dithers = &mut row.dither[..w];
+            for x in 0..w {
                 let rgb = [r[x], g[x], b[x]].map(|c| c * EXPOSURE);
                 let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-                let dither = dither(x, y);
-                *pixel = rgb.map(|c| (tone(c + INSET * (luma - c)) + dither).min(255.0) as u8);
+                let [r, g, b] = rgb.map(|c| place(c + INSET * (luma - c)));
+                (tr[x], tg[x], tb[x]) = (r, g, b);
+            }
+            for (x, d) in dithers.iter_mut().enumerate() {
+                *d = dither(x as i32, y as i32);
+            }
+            for (x, pixel) in pixels.iter_mut().enumerate() {
+                let code = |place: u32| (tone[place as usize] + dithers[x]).min(255.0) as u8;
+                *pixel = [code(tr[x]), code(tg[x]), code(tb[x])];
             }
         }
     }
 }
 
+/// One row of the frame while it is drawn: what each of its pixels takes from the flames
+/// and from the hearth, before the light goes into the picture.
+#[derive(Default)]
+struct Row {
+    cover: Vec<f32>,
+    far: Vec<f32>,
+    /// The glow, or nothing where the flames already hold it, see `Renderer::emitted`.
+    halo: [Vec<f32>; 3],
+    /// The near light on this row and the ones above and below, each with its number and in
+    /// the place of that modulo 3, and carried on by a pixel past both ends.
+    near: [(usize, Vec<f32>); 3],
+    /// Fire light that the surfaces reflect.
+    lit: Vec<f32>,
+    /// Light of the embers below each column, and of the surfaces by their own heat.
+    embers: [Vec<f32>; 3],
+    glow: [Vec<f32>; 3],
+    /// Where each color is in the tone table, and the dither.
+    tones: [Vec<u32>; 3],
+    dither: Vec<f32>,
+}
+
+impl Row {
+    fn new(w: usize) -> Self {
+        let row = || vec![0.0; w];
+        let rows = || [row(), row(), row()];
+        Self {
+            cover: row(),
+            far: row(),
+            halo: rows(),
+            near: [0; 3].map(|_| (usize::MAX, vec![0.0; w + 2])),
+            lit: row(),
+            embers: rows(),
+            glow: rows(),
+            tones: [0; 3].map(|_| vec![0; w]),
+            dither: row(),
+        }
+    }
+}
+
+/// Puts a row of the wall behind one color of the flames, under their glow. Only the far
+/// light reaches it.
+fn light_wall(
+    light: &mut [f32],
+    halo: &[f32],
+    cover: &[f32],
+    far: &[f32],
+    albedo: &[f32],
+    tint: f32,
+) {
+    let w = light.len();
+    let (halo, cover, far, albedo) = (&halo[..w], &cover[..w], &far[..w], &albedo[..w]);
+    let share = WALL.far * FAR_LIGHT;
+    for (x, light) in light.iter_mut().enumerate() {
+        let clear = 1.0 - least(most(cover[x], 0.0), 1.0);
+        let lit = share * most(far[x], 0.0);
+        *light = *light + halo[x] + clear * (albedo[x] * (tint * lit));
+    }
+}
+
+/// Puts a row of the hearth behind color `c` of the flames, by what `row` holds.
+fn light_hearth(light: &mut [f32], row: &Row, s: &Surface<&[f32]>, c: usize, tint: f32) {
+    let w = light.len();
+    let (cover, lit) = (&row.cover[..w], &row.lit[..w]);
+    let (embers, glow) = (&row.embers[c][..w], &row.glow[c][..w]);
+    let (albedo, share) = (&s.albedo[c][..w], &s.ember_light[..w]);
+    for (x, light) in light.iter_mut().enumerate() {
+        let clear = 1.0 - least(most(cover[x], 0.0), 1.0);
+        // Rounding can leave a face that looks straight up with a share just below 0.
+        let ember = embers[x] * most(share[x], 0.0);
+        *light += clear * (albedo[x] * (tint * lit[x] + ember) + glow[x]);
+    }
+}
+
+/// The fire light that a row of surfaces reflects. `near` holds the near light on the row
+/// above, on this one and on the one below, `pitch` the meters per pixel.
+fn reflect(
+    lit: &mut [f32],
+    s: &Surface<&[f32]>,
+    [above, here, below]: [&[f32]; 3],
+    far: &[f32],
+    [across, down]: [f32; 2],
+) {
+    let w = lit.len();
+    let (above, here, below) = (&above[..w + 2], &here[..w + 2], &below[..w + 2]);
+    let ([nx, ny, nz], far) = (s.normal.map(|n| &n[..w]), &far[..w]);
+    let (share_near, share_far, front) = (&s.near[..w], &s.far[..w], &s.front[..w]);
+    for (x, lit) in lit.iter_mut().enumerate() {
+        // The near light's gradient, per meter, points to where it comes from.
+        let gx = 0.5 * (here[x + 2] - here[x]) / across;
+        let gy = 0.5 * (above[x + 1] - below[x + 1]) / down;
+        let (i_near, i_far) = (most(here[x + 1], 0.0), most(far[x], 0.0));
+        let span = most((gx * gx + gy * gy).sqrt(), i_near / LIGHT_SPAN) + 1e-9;
+        let toward = most(nx[x] * gx + ny[x] * gy, 0.0) / span;
+        *lit = share_near[x] * NEAR_LIGHT.1 * i_near * (front[x] * nz[x] + toward)
+            + share_far[x] * FAR_LIGHT * i_far * (front[x] * nz[x] + most(ny[x], 0.0));
+    }
+}
+
+/// The larger and the smaller of two numbers. Unlike `f32::max` and `f32::min` they do
+/// not look for a NaN, so on the baseline x86-64 target each is a single instruction.
+fn most(a: f32, b: f32) -> f32 {
+    if a > b { a } else { b }
+}
+
+fn least(a: f32, b: f32) -> f32 {
+    if a < b { a } else { b }
+}
+
+/// Fields of the simulation on their way to the frame's pixels through the same filters,
+/// a row of the frame at a time. It holds only the rows of cells that a row of the frame
+/// is made of, already filtered to the frame's columns.
+#[derive(Default)]
+struct Strip<const N: usize> {
+    /// Each row is in the place of its number modulo how many there are, which is the
+    /// second.
+    rows: Vec<[Vec<f32>; N]>,
+    held: Vec<usize>,
+    /// A row of cells and what it becomes, the values of each side by side.
+    cells: Vec<[f32; N]>,
+    wide: Vec<[f32; N]>,
+}
+
+impl<const N: usize> Strip<N> {
+    /// Forgets the last frame, for one `w` wide of a simulation `nx` cells wide.
+    fn start(&mut self, [_, down]: &[Filter; 2], nx: usize, w: usize) {
+        let deep = down.reach();
+        self.cells.resize(nx, [0.0; N]);
+        self.wide.resize(w, [0.0; N]);
+        self.held.clear();
+        self.held.resize(deep, usize::MAX);
+        self.rows
+            .resize_with(deep, || std::array::from_fn(|_| Vec::new()));
+        for row in self.rows.iter_mut().flatten() {
+            row.resize(w, 0.0);
+        }
+    }
+
+    /// Filters `fields` to row `o` of the frame, counted from the floor.
+    fn fill(
+        &mut self,
+        [across, down]: &[Filter; 2],
+        fields: [&[f32]; N],
+        o: usize,
+        out: [&mut [f32]; N],
+    ) {
+        let (nx, deep) = (self.cells.len(), self.held.len());
+        for j in down.inputs(o) {
+            if self.held[j % deep] == j {
+                continue;
+            }
+            let rows = fields.map(|field| &field[j * nx..(j + 1) * nx]);
+            for (i, cell) in self.cells.iter_mut().enumerate() {
+                *cell = std::array::from_fn(|n| rows[n][i]);
+            }
+            across.across(&self.cells, &mut self.wide);
+            for (n, row) in self.rows[j % deep].iter_mut().enumerate() {
+                for (value, wide) in row.iter_mut().zip(&self.wide) {
+                    *value = wide[n];
+                }
+            }
+            self.held[j % deep] = j;
+        }
+        for (n, out) in out.into_iter().enumerate() {
+            down.down(|j| &self.rows[j % deep][n], o, out);
+        }
+    }
+}
+
 /// How the samples of one grid become those of another, along one axis.
+#[derive(Clone)]
 enum Filter {
     Tent(Tent),
     Cubic(Cubic),
 }
 
 impl Filter {
-    /// Filters a row of input samples into a row of output samples.
-    fn across(&self, src: &[f32], out: &mut [f32]) {
+    /// The input samples that output sample `o` is made of, from the first to the last.
+    fn inputs(&self, o: usize) -> std::ops::RangeInclusive<usize> {
+        match self {
+            Filter::Tent(tent) => {
+                let taps = tent.taps(o);
+                taps[0].0..=taps[taps.len() - 1].0
+            }
+            Filter::Cubic(cubic) => cubic.0[o].0[0]..=cubic.0[o].0[3],
+        }
+    }
+
+    /// The most input samples that an output sample is made of.
+    fn reach(&self) -> usize {
+        let outputs = match self {
+            Filter::Tent(tent) => tent.spans.len(),
+            Filter::Cubic(cubic) => cubic.0.len(),
+        };
+        let reach = |o| self.inputs(o).count();
+        (0..outputs).map(reach).max().unwrap_or(0)
+    }
+
+    /// Filters a row of input samples into rows of output samples, one for each value.
+    fn across<const N: usize>(&self, src: &[[f32; N]], out: &mut [[f32; N]]) {
         match self {
             Filter::Tent(tent) => tent.across(src, out),
             Filter::Cubic(cubic) => cubic.across(src, out),
         }
     }
 
-    /// Fills `out`, output row `o`, from the rows of `wide`, each `w` long.
-    fn down(&self, wide: &[f32], w: usize, o: usize, out: &mut [f32]) {
+    /// Fills `out`, output row `o`, from the input rows.
+    fn down<'a>(&self, row: impl Fn(usize) -> &'a [f32], o: usize, out: &mut [f32]) {
         match self {
-            Filter::Tent(tent) => tent.down(wide, w, o, out),
-            Filter::Cubic(cubic) => cubic.down(wide, w, o, out),
+            Filter::Tent(tent) => tent.down(row, o, out),
+            Filter::Cubic(cubic) => cubic.down(row, o, out),
         }
     }
 }
@@ -483,16 +698,31 @@ impl Tent {
         &self.taps[a..b]
     }
 
-    fn across(&self, src: &[f32], out: &mut [f32]) {
+    fn across<const N: usize>(&self, src: &[[f32; N]], out: &mut [[f32; N]]) {
         for (x, out) in out.iter_mut().enumerate() {
-            *out = self.taps(x).iter().map(|&(i, wt)| wt * src[i]).sum();
+            // Enlarging, nearly every output lies between two inputs.
+            *out = if let &[(i, a), (j, b)] = self.taps(x) {
+                lanes(src[i], src[j], |s, t| a * s + b * t)
+            } else {
+                let taps = self.taps(x).iter();
+                taps.fold([0.0; N], |sum, &(i, wt)| {
+                    lanes(sum, src[i], |sum, s| sum + wt * s)
+                })
+            };
         }
     }
 
-    fn down(&self, wide: &[f32], w: usize, o: usize, out: &mut [f32]) {
+    fn down<'a>(&self, row: impl Fn(usize) -> &'a [f32], o: usize, out: &mut [f32]) {
+        // Enlarging, nearly every row lies between two others.
+        if let &[(a, wa), (b, wb)] = self.taps(o) {
+            for ((o, a), b) in out.iter_mut().zip(row(a)).zip(row(b)) {
+                *o = wa * a + wb * b;
+            }
+            return;
+        }
         out.fill(0.0);
         for &(j, wt) in self.taps(o) {
-            for (o, s) in out.iter_mut().zip(&wide[j * w..(j + 1) * w]) {
+            for (o, s) in out.iter_mut().zip(row(j)) {
                 *o += wt * s;
             }
         }
@@ -502,6 +732,7 @@ impl Tent {
 /// A Catmull-Rom cubic that enlarges, sharper than the tent: for each output sample, the
 /// four nearest inputs and their weights. The output stays between the middle two, the
 /// nearest, so it neither rings nor overshoots.
+#[derive(Clone)]
 struct Cubic(Vec<([usize; 4], [f32; 4])>);
 
 impl Cubic {
@@ -536,27 +767,35 @@ impl Cubic {
         )
     }
 
-    fn across(&self, src: &[f32], out: &mut [f32]) {
+    fn across<const N: usize>(&self, src: &[[f32; N]], out: &mut [[f32; N]]) {
         for (out, (i, wt)) in out.iter_mut().zip(&self.0) {
-            let v = wt[0] * src[i[0]] + wt[1] * src[i[1]] + wt[2] * src[i[2]] + wt[3] * src[i[3]];
-            *out = between(v, src[i[1]], src[i[2]]);
+            let [a, b, c, d] = i.map(|i| src[i]);
+            let v = lanes(a, b, |a, b| wt[0] * a + wt[1] * b);
+            let v = lanes(v, c, |v, c| v + wt[2] * c);
+            let v = lanes(v, d, |v, d| v + wt[3] * d);
+            let v = lanes(v, lanes(b, c, least), most);
+            *out = lanes(v, lanes(b, c, most), least);
         }
     }
 
-    fn down(&self, wide: &[f32], w: usize, o: usize, out: &mut [f32]) {
+    fn down<'a>(&self, row: impl Fn(usize) -> &'a [f32], o: usize, out: &mut [f32]) {
         let (i, wt) = &self.0[o];
-        let [a, b, c, d] = i.map(|j| &wide[j * w..(j + 1) * w]);
+        let [a, b, c, d] = i.map(row);
         let rows = a.iter().zip(b).zip(c).zip(d);
         for (out, (((a, b), c), d)) in out.iter_mut().zip(rows) {
             let v = wt[0] * a + wt[1] * b + wt[2] * c + wt[3] * d;
-            *out = between(v, *b, *c);
+            *out = least(most(v, least(*b, *c)), most(*b, *c));
         }
     }
 }
 
-/// `v` kept between `a` and `b`.
-fn between(v: f32, a: f32, b: f32) -> f32 {
-    v.max(a.min(b)).min(a.max(b))
+/// `f` of each pair of values.
+fn lanes<const N: usize>(a: [f32; N], b: [f32; N], f: impl Fn(f32, f32) -> f32) -> [f32; N] {
+    let mut out = [0.0; N];
+    for n in 0..N {
+        out[n] = f(a[n], b[n]);
+    }
+    out
 }
 
 /// Radius of the box that, applied three times, blurs like a Gaussian of `sigma` cells.
@@ -565,10 +804,10 @@ fn box_radius(sigma: f32) -> usize {
 }
 
 /// A Gaussian blur from three box blurs along each axis. Light beyond the edge is dark.
-/// The blurs along the rows run down the columns of the field turned on its side: a
-/// running sum along a row waits on itself, and the sums of many rows run side by side.
+/// The blurs along the rows run down the columns of the field turned on its side, `turned`:
+/// a running sum along a row waits on itself, and the sums of many rows run side by side.
 fn gaussian(
-    src: &[f32],
+    turned: &[f32],
     out: &mut [f32],
     a: &mut [f32],
     b: &mut [f32],
@@ -576,8 +815,7 @@ fn gaussian(
     (w, h): (usize, usize),
     r: usize,
 ) {
-    transpose(src, a, w, h);
-    box_cols(a, b, s, h, w, r);
+    box_cols(turned, b, s, h, w, r);
     box_cols(b, a, s, h, w, r);
     box_cols(a, b, s, h, w, r);
     transpose(b, a, h, w);
@@ -606,25 +844,21 @@ fn transpose(src: &[f32], dst: &mut [f32], w: usize, h: usize) {
 fn box_cols(src: &[f32], dst: &mut [f32], sum: &mut Vec<f32>, w: usize, h: usize, r: usize) {
     let inv = 1.0 / (2 * r + 1) as f32;
     sum.clear();
-    sum.resize(w, 0.0);
+    sum.resize(2 * w, 0.0);
+    // Past the edges, a row of nothing enters and leaves the sums.
+    let (sum, none) = sum.split_at_mut(w);
     for row in src.chunks_exact(w).take(r + 1) {
         for (s, v) in sum.iter_mut().zip(row) {
             *s += v;
         }
     }
-    for y in 0..h {
-        for (d, s) in dst[y * w..(y + 1) * w].iter_mut().zip(sum.iter()) {
-            *d = s * inv;
-        }
-        if y + r + 1 < h {
-            for (s, v) in sum.iter_mut().zip(&src[(y + r + 1) * w..(y + r + 2) * w]) {
-                *s += v;
-            }
-        }
-        if y >= r {
-            for (s, v) in sum.iter_mut().zip(&src[(y - r) * w..(y - r + 1) * w]) {
-                *s -= v;
-            }
+    let row = |y: usize| src.get(y * w..(y + 1) * w).unwrap_or(none);
+    for (y, dst) in dst.chunks_exact_mut(w).take(h).enumerate() {
+        let (enter, leave) = (row(y + r + 1), y.checked_sub(r).map_or(&*none, row));
+        let rows = dst.iter_mut().zip(sum.iter_mut()).zip(enter).zip(leave);
+        for (((d, s), enter), leave) in rows {
+            *d = *s * inv;
+            *s = *s + enter - leave;
         }
     }
 }
@@ -660,15 +894,30 @@ fn srgb(linear: f32) -> f32 {
 
 /// Interleaved gradient noise (Jimenez 2014), in [0, 1). Fixed per pixel, so a still
 /// picture stays still.
-fn dither(x: usize, y: usize) -> f32 {
-    let f = 0.067_110_56 * x as f32 + 0.005_837_15 * y as f32;
-    (52.982_918 * f.fract()).fract()
+fn dither(x: i32, y: i32) -> f32 {
+    // Adding 2^23 rounds a smaller number to the nearest whole one. The baseline x86-64
+    // target has no instruction for `fract`, and a checked cast takes a pixel at a time.
+    let fract = |v: f32| {
+        let nearest = (v + 8_388_608.0) - 8_388_608.0;
+        v - if nearest > v { nearest - 1.0 } else { nearest }
+    };
+    fract(52.982_918 * fract(0.067_110_56 * x as f32 + 0.005_837_15 * y as f32))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fire::Fire;
     use crate::frame::Glyphs;
+
+    /// The dither is the noise it stands for, to the last bit, without its costly steps.
+    #[test]
+    fn the_dither_is_interleaved_gradient_noise() {
+        for (x, y) in (0..400).flat_map(|n| [(n, 3 * n), (7 * n, n), (4000 - n, 5)]) {
+            let f = 0.067_110_56 * x as f32 + 0.005_837_15 * y as f32;
+            assert_eq!(dither(x, y), (52.982_918 * f.fract()).fract(), "{x},{y}");
+        }
+    }
 
     /// Sextant pixels are finer than the simulation's cells. A block of wood stands in an
     /// even flame: the flame runs up to its edge at full strength, and no flame shows
@@ -705,6 +954,7 @@ mod tests {
             .collect();
         let mut renderer = Renderer::new();
         let embers = vec![0.0; w];
+        let hearth = Surfaces::from_pixels(w, &hearth);
         renderer.render(&sim, &hearth, &embers, &Sparks::new(1), &mut frame, true);
 
         let luma = |x: usize, y: usize| {
@@ -736,7 +986,7 @@ mod tests {
     /// agree.
     #[test]
     fn flames_meet_the_logs_of_the_hearth() {
-        let mut fire = crate::fire::Fire::new(1);
+        let mut fire = Fire::new(1);
         let mut frame = Frame::new(0, 0);
         frame.resize(120, 40, Glyphs::Sextant);
         fire.render(&mut frame);
@@ -751,7 +1001,7 @@ mod tests {
             sim.soot[k] = if air { 0.05 } else { 0.0 };
         }
         // Only the hearth's share of gas: the light of the wood itself would hide it.
-        let hearth: Vec<Surface> = (fire.scene.surfaces().iter())
+        let hearth: Vec<Surface> = (fire.scene.surfaces().pixels())
             .map(|s| Surface {
                 gas: s.gas,
                 ..Surface::default()
@@ -760,7 +1010,8 @@ mod tests {
         let embers = vec![0.0; w];
         let sparks = Sparks::new(1);
         let (renderer, sim) = (&mut fire.renderer, &fire.sim);
-        renderer.render(sim, &hearth, &embers, &sparks, &mut frame, true);
+        let surfaces = Surfaces::from_pixels(w, &hearth);
+        renderer.render(sim, &surfaces, &embers, &sparks, &mut frame, true);
 
         let luma = |x: usize, y: usize| {
             let [r, g, b] = frame.row(y)[x].map(f32::from);

@@ -29,7 +29,7 @@ use life::{Flare, Life};
 use noise::Rng;
 use pile::{Beat, What};
 use render::Renderer;
-use scene::{Scene, Source, Surface};
+use scene::{Scene, Source, Surfaces};
 use side::Sides;
 use sim::{DT, Sim};
 use sparks::Sparks;
@@ -141,9 +141,9 @@ pub struct Fire {
     unlaid: Option<Vec<bool>>,
     /// What the picture showed of the hearth when the bed last narrowed, and how far
     /// it has faded to the narrower layout since, 0 to 1. Empty when nothing fades.
-    fading: Vec<Surface>,
+    fading: Surfaces,
     faded: f32,
-    blended: Vec<Surface>,
+    blended: Surfaces,
     steps: u64,
     pending: f32,
     /// Seconds since the fire was lit: those of its steps, and those a long pause left
@@ -187,9 +187,9 @@ impl Fire {
             laying: Vec::new(),
             laid_for: 0.0,
             unlaid: None,
-            fading: Vec::new(),
+            fading: Surfaces::default(),
             faded: 0.0,
-            blended: Vec::new(),
+            blended: Surfaces::default(),
             steps: 0,
             pending: 0.0,
             age: 0.0,
@@ -221,12 +221,12 @@ impl Fire {
                 let shown = if self.blend_hearth() {
                     std::mem::take(&mut self.blended)
                 } else {
-                    self.scene.surfaces().to_vec()
+                    self.scene.surfaces().clone()
                 };
                 self.faded = 0.0;
                 shown
             } else {
-                Vec::new()
+                Surfaces::default()
             };
             self.scene = Scene::new(self.hearth, shape, VIEW_HEIGHT, spread, self.wood);
             moved = true;
@@ -398,7 +398,7 @@ impl Fire {
         if !self.fading.is_empty() {
             self.faded += DT / LAYING;
             if self.faded >= 1.0 {
-                self.fading.clear();
+                self.fading = Surfaces::default();
             }
         }
         if !self.laying.is_empty() {
@@ -528,10 +528,8 @@ impl Fire {
         if self.fading.is_empty() {
             return false;
         }
-        let surfaces = self.fading.iter().zip(self.scene.surfaces());
-        self.blended.clear();
         self.blended
-            .extend(surfaces.map(|(was, now)| was.mix(*now, self.faded)));
+            .blend(&self.fading, self.scene.surfaces(), self.faded);
         true
     }
 
@@ -1574,14 +1572,62 @@ mod tests {
                 fire.render(&mut frame);
                 let shape = fire.scene.shape();
                 let whole = Scene::new(fire.hearth, shape, VIEW_HEIGHT, 1.0, fire.wood);
-                let lit = |s: &scene::Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
-                let pixels = fire.scene.surfaces().iter().zip(whole.surfaces());
+                let lit = |s: scene::Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
+                let shown = fire.scene.surfaces().pixels();
+                let pixels = shown.zip(whole.surfaces().pixels());
                 // It draws a log again once that has moved by a part of a pixel.
-                let old = pixels.filter(|(a, b)| (lit(a) - lit(b)).abs() > 0.3);
+                let old = pixels.filter(|&(a, b)| (lit(a) - lit(b)).abs() > 0.3);
                 let old = old.count();
                 assert!(old < 10, "{what:?}: {old} pixels show the wood as it was");
             }
             assert_flow_holds_the_wood(&fire);
+        }
+    }
+
+    /// The rows that show only the wall take a shorter way through the light than others, to
+    /// the same picture: while a new log comes down past the wall, and while the bed fades to
+    /// another width.
+    #[test]
+    fn a_row_of_wall_is_lit_like_any_other() {
+        for glyphs in Glyphs::ALL {
+            let mut fire = about_to(What::Brought, 3, 0.1);
+            let mut frame = Frame::new(0, 0);
+            frame.resize(120, 40, glyphs);
+            let (w, h) = (frame.width(), frame.height());
+            let (mut bare, mut fading) = (Vec::new(), 0);
+            for n in 0..180 {
+                let params = Params {
+                    spread: if n < 120 { 1.0 } else { 0.5 },
+                    ..Params::default()
+                };
+                if n == 120 {
+                    (fire.aim, fire.spread) = (0.5, 0.5);
+                }
+                fire.steps(1, &params);
+                fire.render(&mut frame);
+                let hearth = if fire.blend_hearth() {
+                    fading += 1;
+                    &fire.blended
+                } else {
+                    fire.scene.surfaces()
+                };
+                bare.push((0..h).filter(|&y| hearth.is_bare(y)).count());
+                // The same hearth with no row known to be bare.
+                let pixels: Vec<scene::Surface> = hearth.pixels().collect();
+                let plain = Surfaces::from_pixels(w, &pixels);
+                let mut other = frame.clone();
+                let fine = glyphs == Glyphs::Sextant;
+                let (sim, embers, sparks) = (&fire.sim, &fire.embers, &fire.sparks);
+                (fire.renderer).render(sim, &plain, embers, sparks, &mut other, fine);
+                assert!(frame == other, "{glyphs:?}: the wall differs at step {n}");
+            }
+            let (least, most) = (bare[..120].iter().min(), bare[..120].iter().max());
+            assert!(
+                most > Some(&(h / 3)),
+                "{glyphs:?}: hardly any wall: {bare:?}"
+            );
+            assert!(least < most, "{glyphs:?}: no log came: {bare:?}");
+            assert!(fading > 0, "{glyphs:?}: the bed did not fade");
         }
     }
 
