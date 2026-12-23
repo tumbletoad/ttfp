@@ -35,20 +35,23 @@ function toSrgb([x, y, z]: Rgb): Rgb {
 
 const luminance = ([r, g, b]: Rgb): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 
-function soot(kelvin: number): Rgb {
-  const xyz: Rgb = [0, 0, 0];
-  for (let nm = 380; nm <= 780; nm += 5) {
-    const m = nm * 1e-9;
-    const planck = m ** -5 / (Math.exp(C2 / (m * kelvin)) - 1);
-    const emissivity = (m * 1e6) ** -SOOT_ALPHA;
-    const c = cmf(nm);
-    for (let i = 0; i < 3; i++) xyz[i] += c[i] * planck * emissivity;
-  }
-  return toSrgb(xyz);
-}
-
 /** Linear sRGB of glowing soot from 0 K to `MAX_TEMP`, as vec4s. Soot at 1500 K has luminance 1. */
 export function sootTable(): Float32Array {
+  // Only Planck's denominator changes with temperature.
+  const bands: { m: number; numerator: number; emissivity: number; c: Rgb }[] = [];
+  for (let nm = 380; nm <= 780; nm += 5) {
+    const m = nm * 1e-9;
+    bands.push({ m, numerator: m ** -5, emissivity: (m * 1e6) ** -SOOT_ALPHA, c: cmf(nm) });
+  }
+  function soot(kelvin: number): Rgb {
+    const xyz: Rgb = [0, 0, 0];
+    for (const { m, numerator, emissivity, c } of bands) {
+      const planck = numerator / (Math.exp(C2 / (m * kelvin)) - 1);
+      for (let i = 0; i < 3; i++) xyz[i] += c[i] * planck * emissivity;
+    }
+    return toSrgb(xyz);
+  }
+
   const scale = 1 / luminance(soot(1500));
   const out = new Float32Array(4 * SOOT_LEN);
   for (let i = 1; i < SOOT_LEN; i++) {
