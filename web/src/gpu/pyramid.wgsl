@@ -38,7 +38,7 @@ fn luminance(@builtin(global_invocation_id) id: vec3u) {
   textureStore(dst, id.xy, 0.25 * vec4f(l, gas, moment, opacity));
 }
 
-// Bloom can skip the half-size image. Sample the center of each 2x2
+// Bloom can skip a level. Sample the center of each 2x2
 // box in source pixels, so an odd last row or column stays outside the box.
 @compute @workgroup_size(8, 8)
 fn halve(@builtin(global_invocation_id) id: vec3u) {

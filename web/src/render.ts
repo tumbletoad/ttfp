@@ -85,6 +85,9 @@ interface Blur {
 const tex = (device: GPUDevice, w: number, h: number, format: GPUTextureFormat, usage: number): GPUTexture =>
   device.createTexture({ size: [Math.max(w, 1), Math.max(h, 1)], format, usage });
 
+const lightImage = (device: GPUDevice, w: number, h: number): GPUTexture =>
+  tex(device, w, h, HDR, GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
+
 async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const lightTarget = lightFormat(device);
   const light = shader(device, 'emit');
@@ -200,6 +203,7 @@ export class Renderer {
   /** What is made for the grid shown and for the canvas's size, let go when either changes. */
   private perGrid: (GPUTexture | GPUBuffer)[] = [];
   private perSize: (GPUTexture | GPUBuffer)[] = [];
+  private readonly perGlow: (GPUTexture | GPUBuffer)[] = [];
 
   static async create(device: GPUDevice, format: GPUTextureFormat, wood: Promise<Timber>, brightness: Brightness): Promise<Renderer> {
     const [timber, pipes, renderer] = await Promise.all([
@@ -229,15 +233,12 @@ export class Renderer {
   }
 
   private blur(
-    src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], keep = false, scratch?: GPUTexture,
+    src: GPUTexture, level: number, sigma: number, owned: (GPUTexture | GPUBuffer)[], keep: boolean, tmp: GPUTexture,
   ): Blur {
     const d = this.device;
     const { width: w, height: h } = src;
-    const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
-    const tmp = scratch ?? tex(d, w, h, 'rgba16float', usage);
     // The horizontal pass reads the level for the last time unless another blur still needs it.
-    const out = keep ? tex(d, w, h, 'rgba16float', usage) : src;
-    if (!scratch) owned.push(tmp);
+    const out = keep ? lightImage(d, w, h) : src;
     if (keep) owned.push(out);
     const uniform = (horizontal: number): GPUBuffer => {
       const b = d.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -254,18 +255,17 @@ export class Renderer {
 
   private halvings(
     base: GPUTexture,
-    levels: number,
+    levels: number[],
     owned: (GPUTexture | GPUBuffer)[],
-    start = 1,
   ): [GPUTexture[], GPUBindGroup[]] {
     const d = this.device;
     const textures: GPUTexture[] = [];
     const groups: GPUBindGroup[] = [];
     let src = base;
-    for (let l = start; l <= levels; l++) {
+    for (const l of levels) {
       const lw = Math.max(Math.floor(base.width / 2 ** l), 1);
       const lh = Math.max(Math.floor(base.height / 2 ** l), 1);
-      const t = tex(d, lw, lh, 'rgba16float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
+      const t = lightImage(d, lw, lh);
       owned.push(t);
       groups.push(bind(d, this.pipes.halve, { 1: src, 2: t, 5: this.linear }));
       textures.push(t);
@@ -276,6 +276,7 @@ export class Renderer {
 
   /** Seed the ash on opening. On resize only the newly visible bed needs embers. */
   setGrid(grid: Grid, scene: Scene, sparks: GPUBuffer, bed: EmberBed, spread?: number): void {
+    this.clearGlow();
     const d = this.device;
     const previous = this.perGrid;
     const old = this.grid;
@@ -340,7 +341,7 @@ export class Renderer {
     for (const r of previous) r.destroy();
     this.timber.heat.grid(this.therm, nx, ny, fresh);
     owned.push(...this.flames, this.flameMix, this.aux, this.therm);
-    [this.auxLevels, this.auxGroups] = this.halvings(this.aux, 1, owned);
+    [this.auxLevels, this.auxGroups] = this.halvings(this.aux, [1], owned);
     // The blurs of the grid finish before the frame fills flameMix.
     this.auxBlur = this.blur(this.auxLevels[0], 1, SURFACE_REACH / (2 * h), owned, false, this.flameMix);
     this.emitGroups = [];
@@ -353,7 +354,8 @@ export class Renderer {
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / (h * 2.5))), 1), levels);
     const wanted = [NEAR, ...FAR].map(levelFor);
     // The first level's groups come from `pyramidFirst`, one for each of the last two steps.
-    const [pyramid, groups] = this.halvings(this.flames[0], Math.max(...wanted), owned);
+    const sizes = Array.from({ length: Math.max(...wanted) }, (_, i) => i + 1);
+    const [pyramid, groups] = this.halvings(this.flames[0], sizes, owned);
     this.pyramid = pyramid;
     this.pyramidGroups = groups;
     this.pyramidFirst = this.flames.map((f) =>
@@ -380,6 +382,7 @@ export class Renderer {
   /** The textures at the canvas's resolution. */
   resize(w: number, h: number): void {
     const d = this.device;
+    this.clearGlow();
     for (const r of this.perSize) r.destroy();
     this.forget();
     const owned: (GPUTexture | GPUBuffer)[] = [];
@@ -391,18 +394,41 @@ export class Renderer {
     this.surfaces = SURFACE_FORMATS.map(f => tex(d, w, h, f, GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_SRC));
     owned.push(this.hdr, this.bedLight, ...this.surfaces);
     this.hdrView = this.hdr.createView();
+  }
+
+  // The glow reads the canvas and borrows space from the grid. Either can change on its own.
+  private clearGlow(): void {
+    for (const r of this.perGlow.splice(0)) r.destroy();
+  }
+
+  private bindGlow(): void {
+    const { device: d, w, h, perGlow: owned } = this;
+    if (owned.length) return;
     const pitch = VIEW_HEIGHT / h;
     const levelFor = (sigma: number): number => Math.min(Math.max(Math.floor(Math.log2(sigma / pitch / 2.5)), 1), 8);
     const wanted = [GLOW_NEAR, GLOW_WIDE].map(levelFor);
-    // Skip the half-size image when neither glow needs it.
-    const start = Math.min(2, ...wanted);
-    const [bloom, groups] = this.halvings(this.hdr, Math.max(...wanted), owned, start);
+    // A single 4x4 box can skip an image neither glow needs.
+    const levels: number[] = [];
+    for (let l = 1; l <= wanted[1]; l++) {
+      if (!wanted.includes(l) && Math.min(w, h) >= 2 ** (l + 1)) l++;
+      levels.push(l);
+    }
+    const [bloom, groups] = this.halvings(this.hdr, levels, owned);
     this.bloom = bloom;
     this.bloomGroups = groups;
+    // The composite has finished reading flameMix, and the next frame fills it again.
+    const sources = wanted.map(l => bloom[levels.indexOf(l)]);
+    const { width, height } = sources[0];
+    let tmp = this.flameMix;
+    if (tmp.width < width || tmp.height < height) {
+      tmp = lightImage(d, width, height);
+      owned.push(tmp);
+    }
     this.glows = [GLOW_NEAR, GLOW_WIDE].map((sigma, i) => {
       const l = wanted[i];
-      return this.blur(bloom[l - start], l, sigma / pitch / 2 ** l, owned, l === wanted[i + 1]);
+      return this.blur(sources[i], l, sigma / pitch / 2 ** l, owned, l === wanted[i + 1], tmp);
     });
+    this.toneGroup = bind(d, this.pipes.tone, { 0: this.toneBuf, 1: this.hdrView, 2: this.glows[0].out, 3: this.glows[1].out, 4: this.linear });
   }
 
   setScene(scene: Scene, poses: Poses): void {
@@ -586,7 +612,7 @@ export class Renderer {
     this.compositeGroup = bind(d, this.pipes.composite, { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table });
     // A remnant brings its own material and wood.
     this.remnantGroup = bind(d, this.pipes.remnant, hearth);
-    this.toneGroup = bind(d, this.pipes.tone, { 0: this.toneBuf, 1: this.hdrView, 2: this.glows[0].out, 3: this.glows[1].out, 4: this.linear });
+    this.bindGlow();
   }
 
   private bindSparks(sparks: GPUBuffer): void {
