@@ -4,9 +4,7 @@ Open a wood fire in your browser. Leave it burning on its own or build a pile, s
 
 ## Light the fire
 
-Open `index.html` in a browser with WebGPU. Once you have the file, you can use it offline. Move the pointer or tap the hearth to show the controls. Press `?` for shortcuts or `P` to pause for a photo.
-
-To build the file from source, use Node.js 22 and npm. Start in the repository root.
+There is no public download yet. To build the page, install Node.js 22 and npm, then run these commands from the repository root.
 
 ```sh
 cd web
@@ -14,7 +12,9 @@ npm ci
 npm run build
 ```
 
-The build writes `web/dist/index.html`. The [Web guide](web/README.md) covers tending the fire, saving a pile, display settings and troubleshooting. See the [Web changelog](web/CHANGELOG.md) for what’s new.
+Open `web/dist/index.html` in a browser with WebGPU. The page works offline. Move the pointer or tap the hearth to show the controls. Press `?` for shortcuts or `P` to pause for a photo.
+
+The [Web guide](web/README.md) covers tending the fire, saving a pile, display settings and troubleshooting. See the [Web changelog](web/CHANGELOG.md) for what’s new.
 
 ## TTFireplace for Terminal
 

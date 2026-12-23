@@ -2,7 +2,7 @@
 
 Open the fire in a browser with WebGPU. The whole fireplace fits in one file, `index.html`, with no runtime dependencies.
 
-See the [Web changelog](CHANGELOG.md) for recent changes and the [release guide](../docs/releases.md) for downloads and versioning. The CPU edition has its own [terminal guide](../terminal/README.md).
+Start with the [build instructions](#build) below. See the [Web changelog](CHANGELOG.md) for recent changes and the [release guide](../docs/releases.md) for versioning and packaging. The CPU edition has its own [terminal guide](../terminal/README.md).
 
 Gas rises through the spaces between the logs in a shallow 3D volume. The wood and coals that feed the flames also block the flow. Each step the renderer looks through twelve layers of gas, stopping at the wood. It keeps two depths where a log cuts across a cell so individual pixels can see the flame in front of the log or behind its edge.
 

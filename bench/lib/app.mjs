@@ -26,7 +26,7 @@ export function terminalApp(rec, from, to, asked = {}) {
   const counts = {};
   for (const i of idx) counts[f.fps[i]] = (counts[f.fps[i]] ?? 0) + 1;
   // A run at one rate lays its slots from its first write, which scheduled the next one at
-  // that rate (src/record.rs).
+  // that rate (terminal/src/record.rs).
   const tiers = [];
   for (let i = 0; i < at.length; i++) {
     if (i && f.fps[i] === f.fps[i - 1]) continue;
@@ -94,7 +94,7 @@ export function terminalApp(rec, from, to, asked = {}) {
 
 /**
  * `cadence` over each rate tier. The write that begins a tier was scheduled by the tier
- * before (src/record.rs), so it is the last point of the old tier and the first of the new:
+ * before (terminal/src/record.rs), so it is the last point of the old tier and the first of the new:
  * the interval into it counts at the old rate.
  */
 function tierCadence(times, tiers, from, to) {

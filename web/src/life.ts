@@ -1,4 +1,4 @@
-// The slow life of the fire, as src/fire/life.rs: how much gas the wood gives off and
+// The slow life of the fire, as terminal/src/fire/life.rs: how much gas the wood gives off and
 // how the air of the room moves. Each is smooth noise over time, keyed from the seed.
 // The noise over the bed itself runs on the GPU, in plume.wgsl.
 
