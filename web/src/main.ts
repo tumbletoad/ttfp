@@ -949,8 +949,10 @@ async function start(): Promise<void> {
     last = performance.now();
     cap?.reset();
     refresh = new Refresh();
-    // The GPU's times start afresh, without the frames before the tab was hidden.
-    reportAt = last + 1000;
+    // The meter and the GPU's times start afresh, without the time the tab was hidden.
+    reportAt = meterAt = last + 1000;
+    meterStart = last;
+    meterFrames = 0;
     timing?.forget();
     governor.reset();
     rec?.change({ kind: 'state', ...state() });
@@ -1115,7 +1117,7 @@ async function start(): Promise<void> {
     jsMs += 0.1 * (spent - jsMs);
     if (i >= 0) rec?.drew(i, steps, spent);
     meterFrames++;
-    if (meter.shown && now > meterAt) {
+    if (now > meterAt) {
       cpu?.open('meter');
       meter.draw((meterFrames * 1000) / (now - meterStart), jsMs, timing?.recent());
       cpu?.close();
@@ -1216,9 +1218,6 @@ async function start(): Promise<void> {
     closePhoto();
     if (!running || lost) return;
     resetClock();
-    meterStart = last;
-    meterAt = last + 250;
-    meterFrames = 0;
     keepAwake();
     schedule();
   };
