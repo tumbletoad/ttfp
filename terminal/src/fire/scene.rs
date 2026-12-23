@@ -7,8 +7,10 @@
 //! as where the fuel gas comes from. The picture sees each surface as the fire light
 //! it reflects and the glow it gives off.
 
+use std::ops::Range;
+
 use super::noise::{Noise, Rng};
-use super::pile::{CORNER, Log, stack};
+use super::pile::{self, Beat, CORNER, Log};
 
 /// Height in the picture of the hearth floor in front of the bed, meters. The floor
 /// is seen at a low angle: each meter of it toward the viewer takes this share of a
@@ -54,6 +56,14 @@ const INSET: f32 = 0.005;
 /// the log, meters, and the width of a crack.
 const BLOCK: (f32, f32) = (0.032, 0.022);
 const CRACK: f32 = 0.0025;
+/// How warm the heart of a log that is about to snap is, as `exposure` counts it.
+const HEART: f32 = 0.45;
+/// Width of the fibers of bark, meters.
+const FIBER: f32 = 0.006;
+/// A log is drawn again once it has moved or shrunk by this share of a pixel, together
+/// with what lies within this far of it, meters, which it warms.
+const SHOWS: f32 = 0.2;
+const NEARBY: f32 = 0.12;
 /// Spacing of the growth rings on the cut end of a log, meters.
 const RING: f32 = 0.004;
 /// Wood gives off the most gas where another hot face lies across a gap narrower than
@@ -91,6 +101,9 @@ const EMISSIVITY: f32 = 0.8;
 /// firebrick, and mortar, linear sRGB, and the most ash that greys burnt-out char.
 const CHAR: [f32; 3] = [0.05, 0.042, 0.036];
 const END_GRAIN: [f32; 3] = [0.075, 0.055, 0.04];
+/// The same of the bark and the cut end of a log just laid, before they char.
+const BARK: [f32; 3] = [0.28, 0.17, 0.1];
+const CUT: [f32; 3] = [0.45, 0.3, 0.17];
 const ASHEN: f32 = 0.35;
 const ASH: [f32; 3] = [0.12, 0.11, 0.1];
 const STONE: [f32; 3] = [0.18, 0.15, 0.12];
@@ -103,6 +116,10 @@ const JOINT: f32 = 0.008;
 const WALL_LIGHT: f32 = 0.8;
 /// Share of the far light that reaches the logs. Most of it lands on the wall and floor.
 const LOG_FAR_LIGHT: f32 = 0.4;
+
+/// The glowing bed lights the wood over it up to about this high, meters: about as far as
+/// the bed runs from front to back.
+const EMBERS_LIGHT: f32 = 0.1;
 
 /// What one pixel of the hearth shows, before the flames.
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -163,6 +180,8 @@ pub(crate) struct Source {
 
 /// The hearth at one frame size.
 pub(crate) struct Scene {
+    /// What its wood is keyed by, see `pile`.
+    key: u64,
     width: usize,
     height: usize,
     /// How wide a pixel is for its height.
@@ -173,6 +192,7 @@ pub(crate) struct Scene {
     spread: f32,
     bed_half: f32,
     bed_slope: f32,
+    /// The logs as the surfaces show them.
     logs: Vec<Log>,
     lumps: Noise,
     pieces: Noise,
@@ -184,9 +204,25 @@ pub(crate) struct Scene {
 
 impl Scene {
     /// The hearth for a frame of `width` by `height` pixels, each `aspect` as wide as it
-    /// is tall, that shows `view_height` meters, with a bed as wide as `spread` asks. The
-    /// same key, shape and spread give the same hearth.
+    /// is tall, that shows `view_height` meters, with a bed as wide as `spread` asks, and
+    /// its wood as it is at `clock`. The same key, shape, spread and clock give the same
+    /// hearth.
     pub(crate) fn new(
+        key: u64,
+        shape: (usize, usize, f32),
+        view_height: f32,
+        spread: f32,
+        clock: f64,
+    ) -> Self {
+        let mut scene = Self::plan(key, shape, view_height, spread);
+        scene.logs = scene.stack(clock);
+        scene.surfaces = vec![Surface::default(); scene.width * scene.height];
+        scene.draw(0..scene.width, 0..scene.height);
+        scene
+    }
+
+    /// The hearth without its picture, for where the wood and the fire lie.
+    pub(crate) fn plan(
         key: u64,
         (width, height, aspect): (usize, usize, f32),
         view_height: f32,
@@ -196,7 +232,8 @@ impl Scene {
         let pitch = view_height / height.max(1) as f32;
         let across = pitch * aspect;
         let bed_half = bed_half(width as f32 * across, spread);
-        let mut scene = Self {
+        Self {
+            key,
             width,
             height,
             aspect,
@@ -211,17 +248,66 @@ impl Scene {
             blocks: Noise::new(&mut rng),
             bricks: Noise::new(&mut rng),
             surfaces: Vec::new(),
-        };
-        scene.logs = stack(key, bed_half, |x| scene.full_top(x));
-        let left = -0.5 * width as f32 * across;
-        scene.surfaces = (0..width * height)
-            .map(|k| {
-                let x = left + ((k % width) as f32 + 0.5) * across;
-                let y = (height - k / width) as f32 * pitch - 0.5 * pitch;
-                scene.surface(x, y)
-            })
-            .collect();
-        scene
+        }
+    }
+
+    /// The wood on this bed at `clock`.
+    fn stack(&self, clock: f64) -> Vec<Log> {
+        pile::stack(self.key, self.bed_half, clock, |x| self.full_top(x))
+    }
+
+    /// The first thing to happen to the wood on this bed after `clock`.
+    pub(crate) fn next_beat(&self, clock: f64) -> Beat {
+        pile::next_beat(self.key, self.bed_half, clock)
+    }
+
+    /// Draws the pixels of `columns` and `rows`, row 0 at the top.
+    fn draw(&mut self, columns: Range<usize>, rows: Range<usize>) {
+        for row in rows {
+            let y = (self.height - row) as f32 * self.pitch - 0.5 * self.pitch;
+            for column in columns.clone() {
+                let x = (column as f32 + 0.5) * self.across - self.half_width();
+                self.surfaces[row * self.width + column] = self.surface(x, y);
+            }
+        }
+    }
+
+    /// Burns the wood in the picture down to what it is at `clock`. Only what has changed
+    /// enough to show is drawn again: a log as it moves, and one that lies still now and
+    /// then as it burns thinner.
+    pub(crate) fn burn_to(&mut self, clock: f64) {
+        let fine = SHOWS * self.pitch.min(self.across);
+        let mut logs = self.stack(clock);
+        for log in &mut logs {
+            if let Some(shown) = self.logs.iter().find(|shown| shown.looks_like(log, fine)) {
+                *log = *shown;
+            }
+        }
+        // A log lights and warms what lies near it, down to the bed. One on its way there
+        // passes in front of it all. For each column, the rows to draw again.
+        let mut rows = vec![0..0; self.width];
+        let column = |x: f32| (((x + self.half_width()) / self.across) as usize).min(self.width);
+        let row = |y: f32| self.height - ((y / self.pitch) as usize).min(self.height);
+        for (these, those) in [(&self.logs, &logs), (&logs, &self.logs)] {
+            for log in these.iter().filter(|log| !those.contains(log)) {
+                let [mut left, mut right, mut bottom, mut top] = log.bounds();
+                if !log.carried {
+                    (left, right, bottom, top) = (left - NEARBY, right + NEARBY, 0.0, top + NEARBY);
+                }
+                let (first, last) = (row(top).saturating_sub(1), row(bottom));
+                for rows in &mut rows[column(left)..(column(right) + 1).min(self.width)] {
+                    *rows = if rows.start == rows.end {
+                        first..last
+                    } else {
+                        rows.start.min(first)..rows.end.max(last)
+                    };
+                }
+            }
+        }
+        self.logs = logs;
+        for (column, rows) in rows.into_iter().enumerate() {
+            self.draw(column..column + 1, rows);
+        }
     }
 
     /// The frame the hearth is laid out for: its width and height in pixels, and how
@@ -263,19 +349,35 @@ impl Scene {
     }
 
     /// The hearth on a simulation grid of `nx` by `ny` cells of `h` meters, centered
-    /// on the frame: which cells are solid, and the cells of air that wood and
-    /// embers feed.
-    pub(crate) fn ground(&self, nx: usize, ny: usize, h: f32) -> (Vec<bool>, Vec<Source>) {
+    /// on the frame, with its wood as it lies at `clock`: which cells are solid, and the
+    /// cells of air that wood and embers feed.
+    pub(crate) fn ground(
+        &self,
+        (nx, ny, h): (usize, usize, f32),
+        clock: f64,
+    ) -> (Vec<bool>, Vec<Source>) {
+        let mut pile = self.stack(clock);
+        pile.retain(|log| !log.carried);
         let layer = layer(h);
         let reach = EMBER_REACH.max(1.5 * h);
         let inset = INSET.max(h);
         let mut solid = vec![false; nx * ny];
         let mut sources = Vec::new();
-        for j in 0..ny {
-            for i in 0..nx {
-                let (x, y) = ((i as f32 + 0.5 - 0.5 * nx as f32) * h, (j as f32 + 0.5) * h);
-                let above_bed = y - FLOOR - self.bed_depth(x);
-                let logs = self.logs.iter().map(|log| log.local([x, y]).2 + inset);
+        let across = |i: usize| (i as f32 + 0.5 - 0.5 * nx as f32) * h;
+        let beds: Vec<(f32, f32)> = (0..nx)
+            .map(|i| (self.bed_depth(across(i)), self.bed_edge(across(i))))
+            .collect();
+        // Higher up there is only air out of reach of the wood.
+        let top = pile
+            .iter()
+            .map(|log| log.bounds()[3])
+            .fold(BED_TOP, f32::max);
+        let rows = (((top + layer.max(reach)) / h) as usize + 1).min(ny);
+        for j in 0..rows {
+            for (i, &(depth, edge)) in beds.iter().enumerate() {
+                let (x, y) = (across(i), (j as f32 + 0.5) * h);
+                let above_bed = y - FLOOR - depth;
+                let logs = pile.iter().map(|log| log.local([x, y]).2 + inset);
                 if above_bed < 0.0 || logs.clone().any(|d| d < 0.0) {
                     solid[j * nx + i] = true;
                     continue;
@@ -283,8 +385,8 @@ impl Scene {
                 // The nearest hot face feeds the cell, the next nearest heats that face.
                 // Each face is as distant as it is and as warm as it is: the bed cools
                 // toward its ends, the wood is warm where the fire heats it.
-                let bed = if self.bed_depth(x) > 0.0 {
-                    (above_bed, self.bed_edge(x), false)
+                let bed = if depth > 0.0 {
+                    (above_bed, edge, false)
                 } else {
                     (f32::INFINITY, 0.0, false)
                 };
@@ -300,7 +402,7 @@ impl Scene {
                 let facing = across * (-second / GAP).exp();
                 // Gas from under a log leaves toward the front and back, out of the
                 // picture. Here it could only run along the log and outline it.
-                let under = self.logs.iter().any(|log| log.below(x, y));
+                let under = pile.iter().any(|log| log.below(x, y));
                 let base = if wood { WOOD_GAS } else { BED_GAS };
                 let gas = f32::from(u8::from(!under))
                     * (1.0 - first / layer).max(0.0)
@@ -343,7 +445,7 @@ impl Scene {
         FLOOR + BED_DEPTH * lumps
     }
 
-    fn bed_top(&self, x: f32) -> f32 {
+    pub(crate) fn bed_top(&self, x: f32) -> f32 {
         FLOOR + self.bed_depth(x)
     }
 
@@ -375,7 +477,7 @@ impl Scene {
             .logs
             .iter()
             .enumerate()
-            .filter(|&(n, _)| Some(n) != own)
+            .filter(|&(n, log)| Some(n) != own && !log.carried)
             .map(|(_, log)| log.local([x, y]).2.max(0.0))
             .fold(bed, f32::min);
         (-nearest / WARMTH).exp()
@@ -484,11 +586,20 @@ impl Scene {
         }
     }
 
+    /// Share of the embers' light that reaches a face of wood at `(x, y)` that turns up by
+    /// `up`, the upward part of its normal: the glowing bed below fills the more of its view
+    /// the more it faces down and the lower it lies.
+    fn ember_light(&self, x: f32, y: f32, up: f32) -> f32 {
+        let over = (y - self.bed_top(x)).max(0.0);
+        EMISSIVITY * self.bed_edge(x) * 0.5 * (1.0 - up) * (-over / EMBERS_LIGHT).exp()
+    }
+
     /// How near the logs are to a point, 0 to 1, as `exposure` counts it.
     fn log_exposure(&self, x: f32, y: f32) -> f32 {
         let nearest = self
             .logs
             .iter()
+            .filter(|log| !log.carried)
             .map(|log| log.local([x, y]).2.max(0.0))
             .fold(f32::INFINITY, f32::min);
         (-nearest / WARMTH).exp()
@@ -522,12 +633,13 @@ impl Scene {
         // looks narrower by the turn.
         let around = b.asin() * r;
         let lane = log.grain as f32 * 37.0;
-        let (near, next, key) = self.blocks.cells(along / BLOCK.0 + lane, around / BLOCK.1);
+        let grain = (along + log.start) / BLOCK.0 + lane;
+        let (near, next, key) = self.blocks.cells(grain, around / BLOCK.1);
         let apart = 0.5 * (next - near) * BLOCK.1 * normal[2].max(0.3);
         // Some cracks run deep and glow, others stay shallow and dark.
         let deep = smooth(
             1.5 * self.blocks.at(
-                f64::from(along / (2.0 * BLOCK.0) + lane),
+                f64::from((along + log.start) / (2.0 * BLOCK.0) + lane),
                 f64::from(around / (2.0 * BLOCK.1)) + 50.0,
             ) + 0.5,
         );
@@ -539,18 +651,35 @@ impl Scene {
         // the edges, and the cracks glow wherever hot faces are near.
         let hot = self.exposure(x, y, Some(n));
         let below = smooth(0.5 - 2.0 * normal[1]);
+        // The bark chars from the hot side up, and block by block.
+        let char = smooth(2.4 * log.charred + below * hot + 0.3 * key - 0.7);
+        // The heart of a burnt-down log glows all over, and more of it is ash.
+        let hot = hot.max(HEART * smooth(2.0 * log.burnt - 0.7)) * char;
+        let ends = [along, log.length - along];
+        let torn = [0, 1].map(|n| log.torn[n] * (-ends[n].max(0.0) / (0.5 * r)).exp());
+        let torn = torn[0].max(torn[1]);
         let blocks = below * hot * (0.7 + 0.3 * key);
-        let ash = ASHEN * smooth(2.0 * normal[1]) * smooth(2.0 * key + 0.4) * (1.0 - hot);
-        let tone = (0.8 + 0.25 * key) * (1.0 - 0.6 * crack);
+        let ash = ASHEN
+            * (0.5 + log.burnt)
+            * smooth(2.0 * normal[1])
+            * smooth(2.0 * key + 0.4)
+            * (1.0 - hot);
+        let tone = (0.8 + 0.25 * key) * (1.0 - 0.6 * crack * char);
+        // Fibers run along the bark.
+        let fiber = self.blocks.at(f64::from(grain), f64::from(around / FIBER));
+        let bark = BARK.map(|c| c * (1.0 + 0.35 * fiber));
         Surface {
-            albedo: [0, 1, 2].map(|i| tone * (CHAR[i] + (ASH[i] - CHAR[i]) * ash)),
+            albedo: [0, 1, 2].map(|i| {
+                let burnt = CHAR[i] + (ASH[i] - CHAR[i]) * ash;
+                tone * (bark[i] + (burnt - bark[i]) * char)
+            }),
             normal,
             near: 1.0,
             far: LOG_FAR_LIGHT,
             front: 0.2,
-            glow: EMISSIVITY * (crack * deep).max(blocks).max(0.15 * hot),
-            heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.sqrt()),
-            ember_light: 0.0,
+            glow: EMISSIVITY * (crack * deep * char).max(blocks).max(0.15 * hot).max(torn),
+            heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.max(torn).sqrt()),
+            ember_light: self.ember_light(x, y, normal[1]),
             gas: 1.0,
         }
     }
@@ -584,21 +713,27 @@ impl Scene {
         let bark = smooth((out - 0.8) / 0.12);
         let hot = self.exposure(x, y, Some(n));
         let key = self.blocks.lattice(lane, 9100);
+        let char = smooth(2.2 * log.charred + 0.8 * hot + 0.4 * wobble - 0.8);
+        let hot = hot.max(HEART * smooth(2.0 * log.burnt - 0.7)) * char;
         let tone = (0.85 + 0.25 * ring) * (1.0 - 0.6 * check);
         let dome = 0.25 / r;
         let len = (1.0 + dome * dome * (dx * dx + dy * dy)).sqrt();
         Surface {
-            albedo: [0, 1, 2].map(|i| tone * (END_GRAIN[i] + (CHAR[i] - END_GRAIN[i]) * bark)),
+            albedo: [0, 1, 2].map(|i| {
+                let mix = |wood: f32, rim: f32| wood + (rim - wood) * bark;
+                let (fresh, burnt) = (mix(CUT[i], BARK[i]), mix(END_GRAIN[i], CHAR[i]));
+                tone * (fresh + (burnt - fresh) * char)
+            }),
             normal: [dome * dx / len, dome * dy / len, 1.0 / len],
             near: 1.0,
             far: LOG_FAR_LIGHT,
             front: 0.3,
             glow: EMISSIVITY
-                * check
+                * (check * char)
                     .max(bark * hot * (0.7 + 0.3 * key))
                     .max(0.15 * hot * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot),
-            ember_light: 0.0,
+            ember_light: self.ember_light(x, y, dome * dy / len),
             gas: 1.0,
         }
     }
@@ -663,7 +798,7 @@ mod tests {
         for spread in [0.0, 0.7, 1.0] {
             let mut last = 0;
             for width in [4, 40, 80, 120, 240, 480, 960] {
-                let scene = Scene::new(5, (width, 80, 1.0), VIEW, spread);
+                let scene = Scene::new(5, (width, 80, 1.0), VIEW, spread, 0.0);
                 let half = 0.5 * width as f32 * VIEW / 80.0;
                 assert!(scene.logs.len() >= last, "{width}: {}", scene.logs.len());
                 last = scene.logs.len();
@@ -683,7 +818,7 @@ mod tests {
             assert!(few.contains(&last), "spread {spread}, widest: {last} logs");
         }
         for width in [10, 20] {
-            let narrow = Scene::new(5, (width, 80, 1.0), VIEW, 0.5);
+            let narrow = Scene::new(5, (width, 80, 1.0), VIEW, 0.5, 0.0);
             assert_eq!(
                 narrow.logs.len(),
                 1,
@@ -698,14 +833,14 @@ mod tests {
     fn a_full_spread_runs_past_the_sides() {
         for (width, height) in [(40, 80), (120, 80), (320, 200), (430, 180), (600, 160)] {
             let half = 0.5 * width as f32 * VIEW / height as f32;
-            let full = Scene::new(5, (width, height, 1.0), VIEW, 1.0);
+            let full = Scene::new(5, (width, height, 1.0), VIEW, 1.0, 0.0);
             for x in [-half - MARGIN, -half, half, half + MARGIN] {
                 let (bed, fire) = (full.bed_edge(x), burning(x, full.reach(1.0)));
                 assert!(bed > 0.999, "{width}x{height}: the bed thins at {x}");
                 assert!(fire > 0.999, "{width}x{height}: the fire dies down at {x}");
             }
             let below = 1.0 - LAST_STEP;
-            let step = Scene::new(5, (width, height, 1.0), VIEW, below);
+            let step = Scene::new(5, (width, height, 1.0), VIEW, below, 0.0);
             let edge = burning(half, step.reach(below));
             assert!(
                 edge < 0.5,
@@ -719,9 +854,10 @@ mod tests {
     #[test]
     fn spreading_keeps_the_logs_in_place() {
         for (key, width, height) in [(1, 120, 80), (9, 320, 200), (9, 480, 200)] {
-            let mut last = Scene::new(key, (width, height, 1.0), VIEW, 0.0).logs;
+            let mut last = Scene::new(key, (width, height, 1.0), VIEW, 0.0, 0.0).logs;
             for tenths in 1..=10 {
-                let logs = Scene::new(key, (width, height, 1.0), VIEW, tenths as f32 / 10.0).logs;
+                let logs =
+                    Scene::new(key, (width, height, 1.0), VIEW, tenths as f32 / 10.0, 0.0).logs;
                 for log in &last {
                     assert!(logs.contains(log), "{width}: {log:?} stays at {tenths}/10");
                 }
@@ -735,14 +871,15 @@ mod tests {
     /// gas comes mostly from the wood.
     #[test]
     fn wood_feeds_the_fire() {
-        let scene = Scene::new(3, (120, 80, 1.0), VIEW, 0.7);
+        let scene = Scene::new(3, (120, 80, 1.0), VIEW, 0.7, 0.0);
         for ny in [32, 80, 160] {
             let h = VIEW / ny as f32;
             let nx = ny * 3 / 2;
-            let (solid, sources) = scene.ground(nx, ny, h);
+            let (solid, sources) = scene.ground((nx, ny, h), 0.0);
             assert!(sources.iter().all(|s| !solid[s.cell]));
-            let log = scene.logs[0];
-            let center = [log.a[0] + 0.5 * log.length * log.axis[0], log.a[1]];
+            let thickest = |a: &&Log, b: &&Log| a.radius.total_cmp(&b.radius);
+            let log = scene.logs.iter().max_by(thickest).unwrap();
+            let center = [0, 1].map(|c| log.a[c] + 0.5 * log.length * log.axis[c]);
             let (i, j) = (
                 (center[0] / h + 0.5 * nx as f32) as usize,
                 (center[1] / h) as usize,
@@ -759,5 +896,40 @@ mod tests {
             let total: f32 = sources.iter().map(|s| s.gas * h * h).sum();
             assert!(from_wood > 0.6 * total, "{ny} rows: {from_wood} of {total}");
         }
+    }
+
+    /// Burning the picture down bit by bit, and drawing only what changed, shows the same
+    /// hearth as drawing all of it at once: through logs that snap and new ones that land.
+    #[test]
+    fn the_wood_burns_down_in_the_picture_as_it_lies() {
+        let shape = (160, 80, 1.0);
+        let mut scene = Scene::new(3, shape, VIEW, 1.0, 0.0);
+        let bed = |scene: &Scene| -> Vec<f32> {
+            let lit = |s: &Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
+            scene.surfaces.iter().map(lit).collect()
+        };
+        let start = bed(&scene);
+        for n in 1..=2400 {
+            let clock = f64::from(n);
+            scene.burn_to(clock);
+            if n % 200 == 0 {
+                let shown = bed(&scene);
+                let whole = bed(&Scene::new(3, shape, VIEW, 1.0, clock));
+                let off = shown.iter().zip(&whole);
+                let off = off.filter(|(a, b)| (*a - *b).abs() > 0.15).count();
+                let share = off as f32 / shown.len() as f32;
+                assert!(
+                    share < 0.002,
+                    "at {n} s, {share} of the picture is out of date"
+                );
+            }
+        }
+        let end = bed(&scene);
+        let moved = start.iter().zip(&end);
+        let moved = moved.filter(|(a, b)| (*a - *b).abs() > 0.15).count();
+        assert!(
+            moved > start.len() / 50,
+            "the wood looks the same after 40 minutes"
+        );
     }
 }

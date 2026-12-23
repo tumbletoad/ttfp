@@ -42,6 +42,8 @@ const SIZE_SPREAD: f32 = 0.6;
 const SIZES: (f32, f32) = (0.12e-3, 2.0e-3);
 /// A pop breaks larger pieces off the log, by this factor.
 const POP_SIZE: f32 = 1.6;
+/// Wood that breaks or lands on the embers throws its sparks over about this long, seconds.
+const BURST: f32 = 0.12;
 /// Char: density, kg/m³, heat capacity, J/(kg K), and emissivity.
 const DENSITY: f32 = 300.0;
 const HEAT_CAPACITY: f32 = 1400.0;
@@ -101,6 +103,15 @@ const GLOW: (f32, f32) = (0.25, 0.01);
 pub(crate) struct Sparks {
     rng: Rng,
     live: Vec<Spark>,
+    bursts: Vec<Burst>,
+}
+
+/// Sparks that wood still throws where it broke or landed: the middle of the place, how
+/// far it reaches to either side, and how many are left.
+struct Burst {
+    at: [f32; 2],
+    reach: f32,
+    left: f32,
 }
 
 struct Spark {
@@ -137,6 +148,7 @@ impl Sparks {
         Self {
             rng: Rng::new(seed),
             live: Vec::new(),
+            bursts: Vec::new(),
         }
     }
 
@@ -175,8 +187,37 @@ impl Sparks {
                 }
             }
         }
+        self.throw_bursts(sim);
         let rng = &mut self.rng;
         self.live.retain_mut(|s| s.fly(sim, rng));
+    }
+
+    /// Throws about `count` sparks at full `sparks` over the next moments, from as far as
+    /// `reach` to either side of `at`, where the wood breaks or lands on the embers.
+    pub(crate) fn burst(&mut self, at: [f32; 2], reach: f32, count: f32, sparks: f32) {
+        if sparks > 0.0 && count > 0.0 {
+            self.bursts.push(Burst {
+                at,
+                reach,
+                left: count * sparks.min(1.0),
+            });
+        }
+    }
+
+    /// Throws the next sparks of each burst.
+    fn throw_bursts(&mut self, sim: &Sim) {
+        let mut bursts = std::mem::take(&mut self.bursts);
+        for Burst { at, reach, left } in &mut bursts {
+            let now = *left * DT / BURST;
+            *left -= now;
+            for _ in 0..self.poisson(now) {
+                let x = at[0] + self.rng.uniform(-*reach, *reach);
+                let speed = self.rng.uniform(THROW.0, POP_THROW.1);
+                self.throw(sim, [x, at[1]], speed, POP_SIZE);
+            }
+        }
+        bursts.retain(|burst| burst.left > 0.1);
+        self.bursts = bursts;
     }
 
     /// A point in a source cell, picked by the weight `field` gives the cell.
