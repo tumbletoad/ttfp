@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Cap } from '../src/pace';
 import { CpuSpans } from '../src/profile';
-import { type Page, type RecordState, type Recording, Recorder } from '../src/record';
+import { type Page, type RecordState, type Recording, Recorder, summary } from '../src/record';
 import type { Timing } from '../src/timing';
 
 Object.assign(globalThis, { location: { href: 'http://localhost/?seed=1' }, crossOriginIsolated: false });
@@ -220,4 +220,27 @@ test('without timestamp queries a profiled record still has its CPU stages', asy
   assert.equal(r.profile?.method, null);
   assert.equal(r.profile?.gpuUnavailable, 'this device has no timestamp queries');
   assert.equal(r.profile?.cpu[0].name, 'frame');
+});
+
+test('the short form of a record at 30 fps on a 60 Hz display counts and spaces only drawn frames', async () => {
+  const { page: p, timing } = page();
+  const result = await new Promise<Recording>(done => {
+    const rec = new Recorder(p, 1, done);
+    for (let k = 0; rec.open; k++) {
+      const i = rec.frame((k * 1000) / 60, k % 2 === 0);
+      if (i < 0 || k % 2) continue;
+      rec.drew(i, 2, k === 10 ? 5 : 1);
+      // One frame's times never come back.
+      if (k) timing.onFrame?.(i, 4, 4, [{ name: 'front', whole: true }], [4], [4]);
+    }
+  });
+  const { intervalMs, cpuMs, gpuMs, ...rest } = summary(result);
+  assert.deepEqual(rest, { seconds: 1, frames: 30, steps: 60, gpuFramesTimed: 29, passes: { front: 4 } });
+  assert.ok(Math.abs(intervalMs!.mean - 1000 / 30) < 1e-9);
+  assert.deepEqual([cpuMs!.p50, cpuMs!.p99, cpuMs!.max], [1, 1, 5]);
+  assert.equal(gpuMs!.mean, 4);
+});
+
+test('a record that could never end is refused', () => {
+  for (const seconds of [NaN, 0, -1, Infinity]) assert.throws(() => new Recorder(page().page, seconds, () => {}), RangeError);
 });

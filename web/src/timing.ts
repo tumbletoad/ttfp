@@ -62,16 +62,8 @@ const NONE: readonly Stretch[] = [];
 
 const WHOLE_RENDER = 'a render pass is not split: ending it and loading its target again changes its cost on a tiled GPU, and this browser cannot write timestamps inside a pass';
 
-export interface Report {
-  /** Mean milliseconds per frame for each label's span, over the last report window. */
-  passes: Record<string, number>;
-  /** GPU milliseconds per frame, the union of its timed spans: mean, 99th percentile and most, and every frame's. */
-  all: number[];
-  mean: number;
-  p99: number;
-  max: number;
-  frames: number;
-}
+/** The frames of a report window: their mean GPU milliseconds and the passes that ran in any of them. */
+export interface Report { mean: number; passes: Set<string> }
 
 /**
  * A frame's times as read, for a frame a record asked for: its tag; the sum of its
@@ -153,14 +145,14 @@ export class Timing {
   private ended: number | undefined;
   /** Without `method`: each pass's label, two queries each, as the page has always timed. */
   private current: string[] = [];
-  private readonly labels: string[][] = [];
   /** With `method`: the stretches between the frame's timestamps. */
   private spans: Span[] = [];
   private open: Open | undefined;
   private ring = 0;
-  private readonly sums = new Map<string, number>();
-  private frames: number[] = [];
-  private framesInWindow = 0;
+  /** The frames timed since the last report, their milliseconds together and the passes in them. */
+  private frames = 0;
+  private sum = 0;
+  private ran = new Set<string>();
   /**
    * The mean of the last report window. The meter shows it until the next window's first
    * frame is read, a few frames after the report, so the GPU time does not blink out.
@@ -190,7 +182,6 @@ export class Timing {
     for (let i = 0; i < ring; i++) {
       this.reads.push(device.createBuffer({ size: 8 * this.count, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }));
       this.busy.push(false);
-      this.labels.push([]);
     }
   }
 
@@ -330,7 +321,6 @@ export class Timing {
     encoder.resolveQuerySet(this.set, 0, n, this.resolve, 0);
     encoder.copyBufferToBuffer(this.resolve, 0, this.reads[slot], 0, bytes);
     this.device.queue.submit([encoder.finish()]);
-    this.labels[slot] = labels;
     this.busy[slot] = true;
     const buf = this.reads[slot];
     const generation = this.frameGeneration;
@@ -341,7 +331,7 @@ export class Timing {
       let total = 0;
       let valid = 0;
       const staged = this.method !== undefined;
-      const each: number[] | undefined = tagged || staged ? [] : undefined;
+      const each: number[] | undefined = tagged ? [] : undefined;
       const count = staged ? spans.length : n / 2;
       if (count > this.begin.length) {
         const capacity = Math.max(count, Math.min(this.count / 2, 2 * this.begin.length));
@@ -364,10 +354,6 @@ export class Timing {
         }
         total += ms;
         valid++;
-        if (live && !staged) {
-          const l = this.labels[slot][i];
-          this.sums.set(l, (this.sums.get(l) ?? 0) + ms);
-        }
       }
       const own: number[] | undefined = tagged ? [] : undefined;
       const union = sweep(this.begin, this.end, count, this.order, own) / 1e6;
@@ -380,11 +366,11 @@ export class Timing {
       // Without `profile` a frame counts with the passes that were read, as it always has;
       // with it, only when every stretch was, so the meter and the governor see whole frames.
       const counted = live && (staged ? count > 0 && valid === count : valid > 0);
-      if (staged && counted) spans.forEach((s, i) => this.sums.set(s.name, (this.sums.get(s.name) ?? 0) + (each as number[])[i]));
       // The frame's GPU time is the union: the time some pass of it ran.
       if (counted) {
-        this.frames.push(union);
-        this.framesInWindow++;
+        this.frames++;
+        this.sum += union;
+        for (const name of staged ? spans.map(s => s.name) : labels) this.ran.add(name);
       }
       if (tagged) this.onFrame?.(tag, valid > 0 ? total : NaN, valid > 0 ? union : NaN, stretches, each as number[], own as number[]);
     }, () => {
@@ -403,38 +389,24 @@ export class Timing {
     await Promise.all(this.reading);
   }
 
-  /** The GPU times since the last report, and starts a new window. */
+  /** The frames timed since the last report. Starts a new window. */
   report(): Report | undefined {
-    const n = this.framesInWindow;
-    if (n === 0) {
-      this.previous = undefined;
-      return undefined;
-    }
-    const passes: Record<string, number> = {};
-    for (const [k, v] of this.sums) passes[k] = v / n;
-    const sorted = this.frames.slice().sort((a, b) => a - b);
-    const mean = sorted.reduce((a, b) => a + b, 0) / sorted.length;
-    const r: Report = {
-      all: this.frames,
-      passes,
-      mean,
-      p99: sorted[Math.min(sorted.length - 1, Math.floor(0.99 * sorted.length))],
-      max: sorted[sorted.length - 1],
-      frames: n,
-    };
-    this.sums.clear();
-    this.frames = [];
-    this.framesInWindow = 0;
+    const mean = this.frames ? this.sum / this.frames : undefined;
+    const passes = this.ran;
+    this.clear();
     this.previous = mean;
-    return r;
+    return mean === undefined ? undefined : { mean, passes };
+  }
+
+  private clear(): void {
+    this.frames = this.sum = 0;
+    this.ran = new Set();
   }
 
   /** Drops what was timed so far, so that what is read next was timed from now on. */
   forget(): void {
     this.generation++;
-    this.sums.clear();
-    this.frames = [];
-    this.framesInWindow = 0;
+    this.clear();
     this.previous = undefined;
   }
 
@@ -443,8 +415,7 @@ export class Timing {
    * first frame is read, the last window's; nothing after `forget` or a window with no frame.
    */
   recent(): number | undefined {
-    if (this.frames.length === 0) return this.previous;
-    return this.frames.reduce((a, b) => a + b, 0) / this.frames.length;
+    return this.frames ? this.sum / this.frames : this.previous;
   }
 }
 

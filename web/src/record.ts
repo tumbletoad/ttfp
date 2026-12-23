@@ -202,6 +202,7 @@ export class Recorder {
   open = true;
 
   constructor(private readonly page: Page, private readonly seconds: number, private readonly done: (r: Recording) => void) {
+    if (!(seconds > 0 && seconds < Infinity)) throw new RangeError('Expected a positive number of seconds');
     if (page.timing) {
       page.timing.onFrame = (tag, sum, union, stretches, span, own) => {
         const f = this.frames[tag];
@@ -376,4 +377,19 @@ export class Recorder {
       errors: this.errors,
     });
   }
+}
+
+/** A record in short: how long its drawn frames took and stood apart, ms. */
+export function summary({ seconds, frames, gpu }: Recording) {
+  const drawn = frames.filter(f => f.drawn);
+  const stats = (all: (number | null)[]) => {
+    const ms = all.filter(x => x !== null).sort((a, b) => a - b);
+    const { meanMs, p50Ms, maxMs } = spread(ms);
+    return ms.length ? { mean: meanMs, p50: p50Ms, p99: ms[Math.floor(0.99 * (ms.length - 1))], max: maxMs } : undefined;
+  };
+  return {
+    seconds, frames: drawn.length, steps: drawn.reduce((n, f) => n + f.steps, 0), gpuFramesTimed: gpu.framesTimed,
+    cpuMs: stats(drawn.map(f => f.cpuMs)), intervalMs: stats(drawn.slice(1).map((f, i) => f.t - drawn[i].t)),
+    gpuMs: stats(drawn.map(f => f.gpuMs)), passes: gpu.passes,
+  };
 }

@@ -24,6 +24,7 @@ const frames = Number(opt('frames', '1'));
 const every = Number(opt('every', '2'));
 const bench = opt('bench');
 const loop = opt('loop');
+if (bench !== undefined && !(bench > 0 && bench < Infinity)) throw new RangeError(`--bench takes a number of seconds, not ${bench}`);
 const query = new URLSearchParams({ seed: opt('seed', '1'), timing: '1' });
 for (const k of ['burn', 'spread', 'draft', 'chimney', 'sparks', 'grid', 'scale']) {
   const v = opt(k);
@@ -33,7 +34,8 @@ if (!bench && !loop) query.set('still', '1');
 
 const flags = ['--enable-webgpu-developer-features', '--ignore-gpu-blocklist', '--disable-gpu-vsync'];
 await withChrome({ flags }, async (browser, origin) => {
-  const url = `${origin}/fp/?${query}${opt('extra', '')}`;
+  // The page takes the first value of a name, so --extra can still choose another quality.
+  const url = `${origin}/fp/?${query}${opt('extra', '')}${bench ? '&quality=high&fps=uncapped' : ''}`;
   const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
   const tab = await context.newPage();
   const errors = [];

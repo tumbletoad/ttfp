@@ -15,7 +15,7 @@ import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
 import { cpu } from './profile';
 import { type Action, tending } from './tend';
-import { type RecordState, type Recording, Recorder } from './record';
+import { type RecordState, type Recording, Recorder, summary } from './record';
 import { PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
 import { canWidenPile, type Opening } from './scene';
@@ -937,7 +937,7 @@ async function start(): Promise<void> {
     if (!governed() || fire.age < 1) return;
     const { settled, unplugged } = governor;
     // The map skips bloom. Its cheaper frames can still arrive after the fire returns.
-    const reduced = fire.resting || thermo.mapped || gpu?.passes.map !== undefined;
+    const reduced = fire.resting || thermo.mapped || gpu?.passes.has('map');
     const next = governor.judge(level, gpu?.mean, budget, cap?.period ?? refresh.period, battery?.charging === false, reduced);
     if (budget === undefined && (governor.settled !== settled || governor.unplugged !== unplugged)) {
       save({ settled: governor.settled, unplugged: governor.unplugged });
@@ -1202,6 +1202,8 @@ async function start(): Promise<void> {
         recordLimit();
       });
     },
+    /** What `record` measures, in short. */
+    bench: async (seconds: number) => summary(await hooks.record(seconds)),
     /** Steps the fire `steps` solver steps, handed to it `per` at a time as a display's frames would. */
     async batched(steps: number, per: number): Promise<void> {
       const end = fire.steps + steps;
@@ -1315,48 +1317,6 @@ async function start(): Promise<void> {
         buf?.destroy();
         texture.destroy();
       }
-    },
-    /** Frames at the display's pace for `seconds`, and the GPU and CPU times they took. */
-    async bench(seconds: number): Promise<unknown> {
-      hands.stopSpraying();
-      running = false;
-      // Let the page's already queued draw finish outside the measurement.
-      await new Promise((r) => requestAnimationFrame(r));
-      timing?.flush();
-      await device.queue.onSubmittedWorkDone();
-      timing?.forget();
-      const cpu: number[] = [];
-      const intervals: number[] = [];
-      const t0 = performance.now();
-      let prev = t0;
-      let steps = 0;
-      await new Promise<void>((done) => {
-        const tick = (now: number): void => {
-          intervals.push(now - prev);
-          prev = now;
-          const c0 = performance.now();
-          steps += fire.advance(Math.min((now - last) / 1000, 0.25), params, batch.uncapped.most);
-          last = now;
-          draw();
-          cpu.push(performance.now() - c0);
-          if (now - t0 < seconds * 1000) requestAnimationFrame(tick);
-          else done();
-        };
-        last = performance.now();
-        requestAnimationFrame(tick);
-      });
-      timing?.flush();
-      await device.queue.onSubmittedWorkDone();
-      await new Promise((r) => setTimeout(r, 200));
-      // One report gives every timed frame equal weight, even in a short last second.
-      const gpu = timing?.report();
-      const stats = (xs: number[]): { mean: number; p50: number; p99: number; max: number } | undefined => {
-        if (!xs.length) return undefined;
-        const s2 = xs.slice().sort((a, b) => a - b);
-        return { mean: s2.reduce((a, b) => a + b, 0) / s2.length, p50: s2[Math.floor(0.5 * s2.length)], p99: s2[Math.floor(0.99 * (s2.length - 1))], max: s2[s2.length - 1] };
-      };
-      intervals.shift();
-      return { seconds, frames: cpu.length, steps, gpuFramesTimed: gpu?.frames ?? 0, cpuMs: stats(cpu), intervalMs: stats(intervals), gpuMs: stats(gpu?.all ?? []), passes: gpu?.passes ?? {} };
     },
   };
   (window as unknown as { ttfp: typeof hooks }).ttfp = hooks;
