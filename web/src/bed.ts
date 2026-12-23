@@ -42,28 +42,33 @@ export class EmberBed {
     Object.assign(this, rest, { heat: Float64Array.from(heat) });
   }
 
-  at(x: number, z: number): number {
+  /** At one depth, or across the column with twice the weight on the middle. */
+  at(x: number, z?: number): number {
     if (this.undisturbed) return 1;
     const u = x / PITCH + this.half;
     if (u < 0 || u >= 2 * this.half) return this.outside;
-    const i = Math.floor(u), f = u - i;
+    const i = Math.floor(u), f = u - i, k = 3 * i + 1;
+    if (z === undefined) {
+      const a = this.column(k);
+      return a + f * (this.column(k + 3) - a);
+    }
     const d = Math.min(1, Math.abs(z) / DEPTH);
-    const k = 3 * i + 1, n = k + (z < 0 ? -1 : 1);
+    const n = k + (z < 0 ? -1 : 1);
     const a = this.heat[k] + d * (this.heat[n] - this.heat[k]);
     const b = this.heat[k + 3] + d * (this.heat[n + 3] - this.heat[k + 3]);
     return a + f * (b - a);
   }
 
-  // The light and gas see a single strip, weighted toward the thick middle.
+  private column(k: number): number {
+    return 0.5 * this.heat[k] + 0.25 * (this.heat[k - 1] + this.heat[k + 1]);
+  }
+
   project(out: Float32Array, cell: number): void {
     if (this.undisturbed) {
       out.fill(1);
       return;
     }
-    for (let i = 0; i < out.length; i++) {
-      const x = (i + 0.5 - out.length / 2) * cell;
-      out[i] = 0.5 * this.at(x, 0) + 0.25 * (this.at(x, -DEPTH) + this.at(x, DEPTH));
-    }
+    for (let i = 0; i < out.length; i++) out[i] = this.at((i + 0.5 - out.length / 2) * cell);
   }
 
   /** Signed fraction of a hot bed at the point of impact, radius in meters. */
