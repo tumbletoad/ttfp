@@ -114,7 +114,7 @@ Clearing the hearth by hand pauses new deliveries and lets the coals cool from t
 
 In **Fire**, open **Shape and sparks** to change the fire as it burns.
 
-- **Heated area** sets how far the bed heats the wood. It appears when the window is wide enough for the bed to grow. Choose **Center**, then **Fresh fire** to start with a smaller pile. Narrowing a live fire leaves the wood in place. Hot ends can keep burning beyond the new edges.
+- **Heated area** sets how far the bed heats the wood. It appears when the window has room for extra wood on each side. Choose **Center**, then **Fresh fire** to start on a narrower bed. The number of pieces varies with the seed. Narrowing a live fire leaves the wood in place. Hot ends can keep burning beyond the new edges.
 - **Chimney opening** changes the pull of the air. A narrow opening draws flames up and in. A wide one lets them rise across the hearth.
 - **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
 

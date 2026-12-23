@@ -18,7 +18,7 @@ import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder } from './record';
 import { PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
-import type { Opening } from './scene';
+import { canWidenPile, type Opening } from './scene';
 import { Thermometer } from './thermo';
 import { Timber } from './timber';
 import { INSIDE, LABELS, type Label, type Method, type Passes, Timing } from './timing';
@@ -282,9 +282,8 @@ async function start(): Promise<void> {
     stage: staged ? (pass, name) => staged.stage(pass, name) : (pass) => pass,
   };
 
-  const size = (): [number, number] => {
+  const size = (s = scaleNow()): [number, number] => {
     const dpr = window.devicePixelRatio || 1;
-    const s = scaleNow();
     const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
     const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
     return [Math.min(w, 7680), Math.min(h, 4320)];
@@ -501,9 +500,8 @@ async function start(): Promise<void> {
   });
   const shape = panel.querySelector<HTMLDetailsElement>('#shape')!;
   const fitArea = (): void => {
-    // On a narrow screen even the centered bed can fill the whole view.
-    const scene = fire.scene;
-    const hidden = scene.reach(0.9) - scene.reach(0) < scene.pitch;
+    // Rounding the canvas can gain or lose a slot. Keep the row stable as Auto changes levels.
+    const hidden = LEVELS.some(({ scale }) => !canWidenPile(...size(pinnedScale ?? scale)));
     if (hidden && document.activeElement?.matches('[name=spread]')) shape.querySelector('summary')!.focus();
     for (const el of shape.querySelectorAll<HTMLElement>('.heated')) el.hidden = hidden;
   };
@@ -858,7 +856,6 @@ async function start(): Promise<void> {
     }
     try {
       fire.resize(w, h, rows);
-      fitArea();
       thermo.reset();
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.
@@ -931,6 +928,7 @@ async function start(): Promise<void> {
       // Quality may have changed while the window was settling.
       const [nw, nh] = size();
       resizeAt = Infinity;
+      fitArea();
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
         refresh = new Refresh();
