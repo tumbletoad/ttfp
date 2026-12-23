@@ -313,8 +313,10 @@ body:not(.carrying):has(#thermo.pinned) canvas { cursor: default; }
   .remote #thermo-read div:focus-within::before { content: "← → to choose, ↓ to aim"; }
 }
 @media (width < 476px) and (height < 560px) {
-  .remote #thermo-read { padding-block: 3px 2px; }
-  .remote #thermo-read :is([data-scale], div) { margin-top: 0; }
+  #thermo-read { padding-block: 3px 2px; line-height: 1.1; }
+  #thermo-read strong { font-size: 15px; line-height: inherit; }
+  #thermo-read small { min-height: 1.1em; }
+  #thermo-read :is([data-scale], div) { margin-top: 0; }
 }
 .said { position: fixed; top: 0; left: 0; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
