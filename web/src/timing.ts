@@ -5,8 +5,7 @@
 // each pass: by timestamps written between them where the browser allows it, else by
 // giving each stage a pass of its own.
 
-export const LABELS = ['sources', 'front', 'sparks', 'light', 'frame', 'composite', 'bloom', 'tone', 'map'] as const;
-export type Label = (typeof LABELS)[number];
+export type Label = 'sources' | 'front' | 'sparks' | 'light' | 'frame' | 'composite' | 'bloom' | 'tone' | 'map';
 
 /** How `profile` times the stages inside a pass: timestamps between them, or a pass each. */
 export type Method = 'inside' | 'split';
@@ -17,7 +16,7 @@ export const INSIDE: GPUFeatureName = 'chromium-experimental-timestamp-query-ins
 /** Where the GPU work of the step and the frame is encoded: passes named for timing, and with `profile` the stages in them. */
 export interface Passes {
   compute(encoder: GPUCommandEncoder, label: Label): GPUComputePassEncoder;
-  render(encoder: GPUCommandEncoder, label: Label, view: GPUTextureView, load: GPULoadOp): GPURenderPassEncoder;
+  render(encoder: GPUCommandEncoder, label: Label, view: GPUTextureView): GPURenderPassEncoder;
   /**
    * Where the stage `name` begins in `pass`, before any of its work. The first stage of a
    * pass names the pass's own time. Returns the pass to go on in: with `profile=split` a
@@ -154,7 +153,6 @@ export class Timing {
    * frame is read, a few frames after the report, so the GPU time does not blink out.
    */
   private previous: number | undefined;
-  private readonly writes: GPUComputePassTimestampWrites[] = [];
   private readonly reading = new Set<Promise<void>>();
   private gcd = 0n;
   /** Reuse one frame's scratch. A still pile needs only a fraction of the query budget. */
@@ -207,9 +205,7 @@ export class Timing {
     const begin = this.used;
     this.spans.push({ name: label, begin, end: begin + 1, whole: true });
     this.used += 2;
-    // Inside a pass each stage takes one query, so the next pair can start at an odd index.
-    const pair = this.method === 'inside' ? begin : begin / 2;
-    return this.writes[pair] ??= { querySet: this.set, beginningOfPassWriteIndex: begin, endOfPassWriteIndex: begin + 1 };
+    return { querySet: this.set, beginningOfPassWriteIndex: begin, endOfPassWriteIndex: begin + 1 };
   }
 
   /** With `method`: the pass just begun, which the stages that follow cut up. */
