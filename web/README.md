@@ -196,8 +196,11 @@ Serve `dist/index.html` over HTTPS on any static host. You can put it at any pat
 
 Run `npm run build` first. The tools that open the page use headless Chrome or Edge, with no visible window.
 
+After changing a shader, run `npm run check:wgsl` as well as the offline check. Naga can miss a `textureSample` call in a branch that only some pixels take. Open the page to check bindings and device limits.
+
 ```
 npm run check:wgsl                       # compile every shader, print errors
+npm run check:wgsl -- --offline          # validate readable and minified WGSL with Naga, without a browser
 npm run check:batching                   # build and compare the fields and a blended frame at one to four steps per draw
 node tools/capture.mjs --size 2560x1440 --seconds 14 --frames 6 --every 1 --out local-frames/run
 node tools/capture.mjs --loop 4 --record --seconds 10 --extra "&quality=high"  # the page's own loop first, recorded
