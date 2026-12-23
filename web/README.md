@@ -48,7 +48,9 @@ Tap the pale ash on the coals to brush a little aside. The powder settles back o
 
 Tap a log to nudge it or drag it to move it. Let go while the log still moves to throw it. Drag near one end to turn it. A heavy piece takes longer to follow your hand. Pull a support sideways and the wood above can tumble into the gap. While you drag a log, **Add** becomes **Remove**. Drop it there to take it out. Press Escape to cancel a drag and restore the pile. Wood that already left the picture stays gone. If you haven't used the wheel, you can also let go where you started.
 
-Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep wood away** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
+To move wood without dragging, choose **Move** or press **G**. Tap a piece to lift it, then tap where to set it down. If you drag the piece instead, it follows your hand as usual. With a keyboard or remote, aim with the arrows. A gold ring shows when you can pick up wood. Press Enter to lift it. Move it with the arrows, then press Enter again to let go. Other logs can block the way. Press Escape or choose × to cancel.
+
+Middle-click a piece to take it out at once. Keep the middle button down and drag across more wood to clear a path. You can also open **Tend the fire**, choose **Sweep** and drag with a finger or the main button. Release to finish. Escape stops a sweep and leaves the pieces already removed out of the fire.
 
 While you hold a log with the mouse, scroll up or down to turn it end over end around the spot you picked. Keep scrolling past the first half turn to swing the ends in depth as well. Scroll back to retrace the turn or stop a fast spin.
 
@@ -81,6 +83,7 @@ Press **S** or turn on **Full screen** in **Display** to fill the whole screen. 
 | Escape | Close a menu, cancel placement or stop sweeping |
 | 1, 2, 3 | Choose a log, split or twig to place |
 | W, F, B | Choose water, fuel or the blowtorch |
+| G | Move a piece without dragging |
 | X | Sweep wood away |
 | A | Add the selected kind of wood |
 | R | Light a fresh fire |
