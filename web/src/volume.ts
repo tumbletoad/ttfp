@@ -158,7 +158,7 @@ export class Volume {
       };
     });
 
-    const sources = k.bind(pipes.sources, { 0: g, 1: f }, width);
+    const sources = k.bind(pipes.sources, { 0: g, 1: f }, width / 4);
     const totals = k.bind(pipes.totals, { 0: g, 1: f, 2: s });
     const fly = k.bind(pipes.sparks, { 0: g, 1: f, 2: s, 3: sparkBuffer });
     this.sparks = (encoder, passes) => {

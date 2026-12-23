@@ -43,27 +43,28 @@ fn gusts(@builtin(global_invocation_id) id: vec3u) {
   F[G.gust + i] = max(1.0 + GUST_INFLOW * e, 0.2) + BREATH * S.breath.y * exp(-off * off);
 }
 
-var<workgroup> sums: array<vec2f, 64>;
+var<workgroup> sums: array<vec2f, 256>;
 
 // Projected reaction and exposed coals determine where sparks are born.
-@compute @workgroup_size(64)
-fn sources(@builtin(local_invocation_id) lid: vec3u, @builtin(workgroup_id) wid: vec3u) {
-  let i = wid.x;
+// Read four neighbouring columns together. A stride of four keeps the
+// same order of addition within each column, including the final pair.
+@compute @workgroup_size(4, 64)
+fn sources(@builtin(global_invocation_id) id: vec3u, @builtin(local_invocation_index) at: u32) {
   var sum = vec2f(0.0);
-  for (var j = lid.x; j < G.ny; j += 64u) {
-    let k = j * G.nx + i;
+  for (var j = id.y; j < G.ny; j += 64u) {
+    let k = j * G.nx + id.x;
     sum += vec2f(F[G.burn + k], F[G.emb + k]);
   }
-  sums[lid.x] = sum;
+  sums[at] = sum;
   workgroupBarrier();
-  for (var s = 32u; s > 0u; s >>= 1u) {
-    if (lid.x < s) { sums[lid.x] += sums[lid.x + s]; }
+  for (var s = 128u; s >= 4u; s >>= 1u) {
+    if (at < s) { sums[at] += sums[at + s]; }
     workgroupBarrier();
   }
-  if (lid.x == 0u) {
-    let c = G.colsum + 2u * i;
-    F[c] = sums[0].x;
-    F[c + 1u] = sums[0].y;
+  if (id.y == 0u) {
+    let c = G.colsum + 2u * id.x;
+    F[c] = sums[at].x;
+    F[c + 1u] = sums[at].y;
   }
 }
 
