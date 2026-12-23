@@ -189,7 +189,6 @@ interface Hand {
   pendingMove?: boolean;
   basis: Float64Array<ArrayBuffer>;
   before: Scene;
-  preview?: Scene;
   hit: HandHit;
   fresh: boolean;
   fromAdd: boolean;
@@ -692,7 +691,9 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     const tilt = hand?.trim?.tilt;
     const queued = tilt && (tilt.delta || tilt.at !== tilt.goal);
     const e = latest ?? (!between && queued ? hand?.last : undefined);
-    if (between && e?.type === 'pointerup') return;
+    const current = fire().scene.logs.find(l => l.grain === hand?.hit.log.grain);
+    // A piece from Add has no pose to turn from before its first tick.
+    if (between && (e?.type === 'pointerup' || (hand?.fromAdd && !current))) return;
     latest = undefined;
     if (!hand) {
       if (!e) return;
@@ -703,14 +704,10 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       return;
     }
     const { down, fresh, hit } = hand;
-    // Until the first tick, an Add preview has no physical pose to turn from.
-    const source = hand.preview ?? fire().scene;
     if (!between) {
       if (hand.trim) hand.trim.origin = undefined;
       hand.pendingMove = false;
-      hand.preview = undefined;
     }
-    const current = e && source.logs.find(l => l.grain === hit.log.grain);
     if (e && !fresh && !current) return cancel();
     const dragged = hand.dragged || !!hand.trim;
     const up = e?.type === 'pointerup';
@@ -743,11 +740,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
           }
         }
         const held = lift(hit, point, fresh, hand.basis, trim);
-        if (between && hand.fromAdd && !current) hand.preview = source;
-        fire().tend(source.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
+        fire().tend(fire().scene.hold(held, hit.u), true, fresh ? undefined : hit.log.grain);
       }
-      // The first Add preview can come back inside before the next tick or release.
-      if (hand.preview) return;
       const scene = fire().scene;
       const log = scene.logs.find(l => l.grain === hit.log.grain)!;
       const visible = inFrame(log, scene.halfWidth);
