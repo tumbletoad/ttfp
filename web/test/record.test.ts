@@ -42,23 +42,26 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
   const rec = new Recorder(p, 2, (r) => (result = r));
   const cap = new Cap(1000 / 60);
   const late: [number, number][] = [];
+  // Tone begins half a ms before the front ends: for each step the spans sum to 4 ms, and
+  // the frame took 3.5.
+  const read = () => {
+    const [tag, n] = late.shift() as [number, number];
+    timing.onFrame?.(tag, 4 * n, 3.5 * n, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3 * n, n], [2.75 * n, 0.75 * n]);
+  };
   for (let k = 0; rec.open; k++) {
     const now = 5000 + (k * 1000) / 75;
     const drawn = cap.take(now);
     const i = rec.frame(now, drawn);
     if (i < 0) break;
     if (!drawn) continue;
-    rec.drew(i, 1, 0.2);
-    late.push([i, 4]);
+    const steps = k % 4 ? 1 : 2;
+    rec.drew(i, steps, 0.2);
+    late.push([i, steps]);
     if (k === 30) rec.change({ kind: 'level', from: 0, to: 1, gpuMs: 13 });
-    // The GPU's time for a frame comes in two frames later. Tone begins half a ms before
-    // the front ends: the spans sum to 4 ms, the frame took 3.5.
-    if (late.length > 2) {
-      const [tag, ms] = late.shift() as [number, number];
-      timing.onFrame?.(tag, ms, 3.5, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1], [2.75, 0.75]);
-    }
+    // The GPU's time for a frame comes in two frames later.
+    if (late.length > 2) read();
   }
-  for (const [tag, ms] of late) timing.onFrame?.(tag, ms, 3.5, [{ name: 'front', whole: true }, { name: 'tone', whole: true }], [3, 1], [2.75, 0.75]);
+  while (late.length) read();
   await new Promise((r) => setTimeout(r, 0));
   const r = result as Recording;
   assert.ok(r, 'the record ended');
@@ -66,13 +69,20 @@ test('a record of a capped 75 Hz display holds each frame, drawn or skipped, for
   const drawn = r.frames.filter((f) => f.drawn);
   assert.ok(Math.abs(drawn.length - 120) <= 1, `${drawn.length} drawn`);
   assert.ok(r.frames.every((f) => f.t < 2000));
-  assert.ok(drawn.every((f) => f.steps === 1 && f.gpuMs === 3.5 && f.gpuSumMs === 4));
+  assert.ok(drawn.every((f) => f.gpuMs === 3.5 * f.steps && f.gpuSumMs === 4 * f.steps));
   assert.ok(r.frames.filter((f) => !f.drawn).every((f) => f.cpuMs === null && f.gpuMs === null && f.gpuSumMs === null));
   assert.equal(r.gpu.framesTimed, drawn.length);
   assert.equal(r.gpu.framesUntimed, 0);
-  assert.deepEqual(r.gpu.passes, { front: 3, tone: 1 });
-  assert.deepEqual(r.gpu.own, { front: 2.75, tone: 0.75 });
-  assert.deepEqual(r.gpu.frame, { sumMs: 4, unionMs: 3.5, overlapMs: 0.5 });
+  // About one frame in four took two steps and cost twice as much. Each frame weighs the same.
+  assert.deepEqual(r.gpu.bySteps.map((g) => g.steps), [1, 2]);
+  const steps = drawn.reduce((n, f) => n + f.steps, 0) / drawn.length;
+  const mean = (all: Record<string, number>, perStep: Record<string, number>) => {
+    assert.deepEqual(Object.keys(all), Object.keys(perStep));
+    for (const k in all) assert.ok(Math.abs(all[k] - perStep[k] * steps) < 1e-9, `${k} ${all[k]}`);
+  };
+  mean(r.gpu.passes, { front: 3, tone: 1 });
+  mean(r.gpu.own, { front: 2.75, tone: 0.75 });
+  mean(r.gpu.frame, { sumMs: 4, unionMs: 3.5, overlapMs: 0.5 });
   assert.equal(r.gpu.quantumNs, 100000);
   assert.deepEqual(r.events.map((e) => e.kind), ['level']);
   assert.equal(timing.onFrame, undefined);
