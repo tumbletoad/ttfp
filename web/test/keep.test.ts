@@ -130,6 +130,37 @@ test('a piece on its way in lands where it was going', () => {
   assert.ok(moved(at(again), at(fire)) < 0.06, `${moved(at(again), at(fire))} m apart`);
 });
 
+test('the air slows down over bare coals and is back at full speed for anything that stirs it', () => {
+  const fire = hearth(17, 960, 600, 'embers');
+  manual(fire);
+  /** Steps of the air in a second, while `act` runs before each step. */
+  const air = (act = () => {}) => {
+    let steps = 0;
+    for (let i = 0; i < 60; i++) {
+      const before = fire['volume'].current;
+      act();
+      run(fire, DT);
+      steps += Number(fire['volume'].current !== before);
+    }
+    return steps;
+  };
+  assert.equal(air(), 60);
+  run(fire, 10);
+  assert.equal(air(), 15);
+  let x = 0;
+  for (const act of [() => fire.blow(0), () => fire.spray('fuel', 0, 0.3), () => fire.stir(x += 0.002, 0.3)]) {
+    assert.equal(air(act), 60);
+    // The gas it left still has to clear, and a breath takes a moment to end.
+    assert.equal(air(), 60);
+    run(fire, 12);
+    assert.ok(fire.resting);
+  }
+  fire.tend(fire.scene.add(fire.scene.fresh('hand', 'twig')!, true)!);
+  assert.equal(air(), 60);
+  run(fire, 20);
+  assert.equal(air(), 60);
+});
+
 test('a start on embers leaves the whole bed to the visitor, even on a wider reload', () => {
   const fire = hearth(17, 390, 844, 'embers');
   manual(fire);

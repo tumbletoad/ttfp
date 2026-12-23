@@ -72,7 +72,7 @@ export class Volume {
   private mark!: Dispatch;
   private refresh!: Dispatch[];
   private readonly owned: (GPUTexture | GPUBuffer)[] = [];
-  private readonly advance: ((encoder: GPUCommandEncoder, passes: Passes) => void)[];
+  private readonly advance: ((encoder: GPUCommandEncoder, passes: Passes, air: boolean) => void)[];
   readonly sparks: (encoder: GPUCommandEncoder, passes: Passes) => void;
   current = 0;
   bytes: number;
@@ -132,13 +132,14 @@ export class Volume {
       const predict = cubes(pipes.predict, input, predicted);
       const burn = cubes(pipes.burn, { ...input, 1: f, 5: this.geometry, 6: predicted, 10: source, 15: wood }, b);
       const transport = cubes(pipes.transport, { ...input, 1: f, 4: b, 5: this.geometry, 6: curl }, advected);
-      return (encoder, passes) => {
+      return (encoder, passes, air) => {
         let pass = passes.compute(encoder, 'sources');
         pass = passes.stage(pass, 'sources/eddies');
         eddies(pass);
         pass = passes.stage(pass, 'sources/gusts');
         gusts(pass);
         pass.end();
+        if (!air) return;
         pass = passes.compute(encoder, 'front');
         pass = passes.stage(pass, 'front/feed');
         feed(pass);
@@ -209,10 +210,11 @@ export class Volume {
     }
   }
 
-  step(encoder: GPUCommandEncoder, passes: Passes): void {
+  /** One step of the gusts, and of the gas and its flow unless `air` is false. */
+  step(encoder: GPUCommandEncoder, passes: Passes, air = true): void {
     this.k.device.queue.writeBuffer(this.grid.stepUniform, 0, this.grid.step);
-    this.advance[this.current](encoder, passes);
-    this.current = 1 - this.current;
+    this.advance[this.current](encoder, passes, air);
+    if (air) this.current = 1 - this.current;
   }
 
   destroy(): void {

@@ -79,6 +79,10 @@ function split(x: number, out: Float32Array, int: Int32Array, i: number, f: numb
 
 /** Less gas than one smouldering twig gives. Charred wood can leak a trace of it all night. */
 const FAINT = 6e-4;
+/** Seconds for the last gas to clear once the wood is gone. */
+const CLEARS = 10;
+/** Over bare coals the air shows only in how their glow drifts, so it can move this many times slower. */
+const LULL = 4;
 
 export type SavedFire = ReturnType<Fire['save']>;
 export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent' | 'hours'>;
@@ -106,6 +110,8 @@ export class Fire {
   steps = 0;
   /** Seconds since the last flame. */
   dark = 0;
+  /** Seconds since wood, a tool, a stroke or a breath last fed or moved the air. */
+  private calm = 0;
   private readonly clock = new Clock();
   private stroke?: { x: number; y: number; toX: number; toY: number };
   private tip?: { tool: Tool; x: number; y: number; hit?: Hit; steam?: number };
@@ -182,6 +188,11 @@ export class Fire {
   /** Whether new wood still comes by itself. */
   get tended(): boolean {
     return this.wood.tending;
+  }
+
+  /** Whether only coals are left, so a step costs less than it does with wood. */
+  get resting(): boolean {
+    return this.calm > CLEARS;
   }
 
   get tending(): Tending {
@@ -444,6 +455,8 @@ export class Fire {
     } else {
       s[STEP.stroke + 2] = s[STEP.stroke + 3] = 0;
     }
+    const stirred = this.scene.logs.length || tip || this.breath.force || s[STEP.stroke + 2] || s[STEP.stroke + 3];
+    this.calm = stirred ? 0 : this.calm + DT;
   }
 
   /** Advances the fire by `dt` seconds of the viewer's clock, at most `most` steps. */
@@ -514,8 +527,9 @@ export class Fire {
     if (!this.holding) this.poses.picked = undefined;
     this.poses.tick = this.steps + 1;
     this.throwKnocks();
-    this.volume.step(encoder, this.passes);
-    this.renderer.project(encoder, this.passes, this.reach(), this.volume, true);
+    const air = !this.resting || this.steps % LULL === 0;
+    this.volume.step(encoder, this.passes, air);
+    this.renderer.project(encoder, this.passes, this.reach(), this.volume, true, air);
     this.volume.sparks(encoder, this.passes);
     this.k.device.queue.submit([encoder.finish()]);
     cpu?.close();
