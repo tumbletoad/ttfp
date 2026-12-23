@@ -11,6 +11,7 @@ import { cellOf, machineDiffs, summarize, workNotes } from '../tables.mjs';
 import { lockFile, takeSlot } from '../lib/slot.mjs';
 import { deadline, sizeWindow } from '../lib/web.mjs';
 import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -808,10 +809,30 @@ test('no run starts with less free space than the floor', () => {
   assert.equal(lowDisk({ minFreeGB: 20 }, free(20)), null);
 });
 
-test('a recorder that never exits is ended at its deadline, and the wait fails', async () => {
-  const child = spawn(process.execPath, ['-e', "process.on('SIGINT', () => {}); setInterval(() => {}, 1000)"], { stdio: 'ignore', windowsHide: true });
-  await assert.rejects(exitBy(child, Date.now() + 200, 'the recorder'), /the recorder had not ended by its deadline, so it was (interrupted|killed)/);
-  assert.ok(child.exitCode !== null || child.signalCode !== null, 'the recorder is gone');
+test('a recorder that never exits is ended at its deadline, and the wait fails', { timeout: 10_000 }, async (t) => {
+  const child = spawn(process.execPath, ['-e', `
+    process.on('SIGINT', () => process.send('interrupted'));
+    setInterval(() => {}, 1000);
+    process.send('ready');
+  `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'], windowsHide: true });
+  t.after(() => child.kill('SIGKILL'));
+  await once(child, 'message');
+  const windows = process.platform === 'win32';
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  const wait = assert.rejects(exitBy(child, Date.now() + 200, 'the recorder'), {
+    message: `the recorder had not ended by its deadline, so it was ${windows ? 'interrupted' : 'killed'}`,
+  });
+  t.mock.timers.tick(199);
+  await new Promise(setImmediate);
+  assert.equal(child.killed, false);
+  t.mock.timers.tick(1);
+  // Windows ends the child on SIGINT. Elsewhere it must survive until the forced kill.
+  if (!windows) {
+    await once(child, 'message');
+    t.mock.timers.tick(5000);
+  }
+  await wait;
+  assert.equal(child.signalCode, windows ? 'SIGINT' : 'SIGKILL');
 });
 
 test('a niced harness makes the run invalid', () => {
