@@ -38,6 +38,7 @@ test('switching tending changes the rate, leaving a small hot centre on a cleare
   const celsius = 300 + 930 * bank[200] - 273.15;
   assert.ok(celsius >= 300 && celsius <= 600);
   assert.ok(bank[240] < 0.01 && edge() < 0.01);
+  assert.ok(bank[0] < 0.01, 'the strip also cools beyond the bed');
   wood.autoFeed = true;
   wait(DT);
   assert.ok(edge() < 0.01);
@@ -84,6 +85,9 @@ test('a water hit and a hot spot stay local and survive crop and widening', () =
   const bank = new Float32Array(301);
   bed.project(bank, 0.005);
   assert.ok(bank[230] < 0.8 && bank[70] === 1);
+  // Halfway to the next column, the hit cools both sides equally.
+  assert.ok(bank[226] > bank[230]);
+  assert.equal(bank[226], bank[234]);
   bed.fit(0.2);
   bed.fit(2);
   const wider = new Float32Array(601);

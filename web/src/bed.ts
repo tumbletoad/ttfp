@@ -42,16 +42,11 @@ export class EmberBed {
     Object.assign(this, rest, { heat: Float64Array.from(heat) });
   }
 
-  /** At one depth, or across the column with twice the weight on the middle. */
-  at(x: number, z?: number): number {
+  at(x: number, z: number): number {
     if (this.undisturbed) return 1;
     const u = x / PITCH + this.half;
     if (u < 0 || u >= 2 * this.half) return this.outside;
     const i = Math.floor(u), f = u - i, k = 3 * i + 1;
-    if (z === undefined) {
-      const a = this.column(k);
-      return a + f * (this.column(k + 3) - a);
-    }
     const d = Math.min(1, Math.abs(z) / DEPTH);
     const n = k + (z < 0 ? -1 : 1);
     const a = this.heat[k] + d * (this.heat[n] - this.heat[k]);
@@ -59,6 +54,7 @@ export class EmberBed {
     return a + f * (b - a);
   }
 
+  /** The projection gives twice the weight to the middle of the bed. */
   private column(k: number): number {
     return 0.5 * this.heat[k] + 0.25 * (this.heat[k - 1] + this.heat[k + 1]);
   }
@@ -68,7 +64,22 @@ export class EmberBed {
       out.fill(1);
       return;
     }
-    for (let i = 0; i < out.length; i++) out[i] = this.at((i + 0.5 - out.length / 2) * cell);
+    // Adjacent cells usually fall between the same two columns of coals.
+    let left = -1, a = 0, slope = 0;
+    for (let i = 0; i < out.length; i++) {
+      const u = (i + 0.5 - out.length / 2) * cell / PITCH + this.half;
+      if (u < 0 || u >= 2 * this.half) {
+        out[i] = this.outside;
+        continue;
+      }
+      if (u < left || u >= left + 1) {
+        left = Math.floor(u);
+        const k = 3 * left + 1;
+        a = this.column(k);
+        slope = this.column(k + 3) - a;
+      }
+      out[i] = a + (u - left) * slope;
+    }
   }
 
   /** Signed fraction of a hot bed at the point of impact, radius in meters. */
@@ -77,15 +88,21 @@ export class EmberBed {
     if (delta < 0) this.undisturbed = false;
     const left = Math.max(-this.half, Math.ceil((x - radius) / PITCH));
     const right = Math.min(this.half, Math.floor((x + radius) / PITCH));
+    const back = (-DEPTH - z) ** 2, middle = z * z, front = (DEPTH - z) ** 2;
+    const radius2 = radius * radius;
     for (let i = left; i <= right; i++) {
-      const dx = i * PITCH - x;
-      for (let j = -1; j <= 1; j++) {
-        const dz = j * DEPTH - z;
-        const w = smooth(1 - (dx * dx + dz * dz) / (radius * radius));
-        const k = 3 * (i + this.half) + 1 + j;
-        this.heat[k] = Math.min(1, Math.max(0, this.heat[k] + delta * w));
-      }
+      const dx2 = (i * PITCH - x) ** 2;
+      const k = 3 * (i + this.half);
+      this.adjust(k, dx2 + back, radius2, delta);
+      this.adjust(k + 1, dx2 + middle, radius2, delta);
+      this.adjust(k + 2, dx2 + front, radius2, delta);
     }
+  }
+
+  private adjust(k: number, d2: number, radius2: number, delta: number): void {
+    if (d2 >= radius2) return;
+    const weight = smooth(1 - d2 / radius2);
+    this.heat[k] = Math.min(1, Math.max(0, this.heat[k] + delta * weight));
   }
 
   /** Air wakes the coals that still glow. Each grows from its own heat, so dead ones stay cold. */
