@@ -575,7 +575,9 @@ fn grain(seed: u32, uv: vec2f, cell: vec2f) -> vec3f {
 }
 
 // Average the normal across 1.2 mm. The nearer crack can swap at a junction.
-fn char_relief(seed: u32, uv: vec2f, slope: ptr<function, vec2f>) -> vec4f {
+// A crack is often thinner than a pixel, most of all where the wood turns away, and would break up into dots.
+// Take it at four points of the pixel, half of its width and height `apart` on the wood.
+fn char_relief(seed: u32, uv: vec2f, apart: mat2x2f, slope: ptr<function, vec2f>) -> vec4f {
   let fibre = grain(seed + 6u, uv, vec2f(0.012, 0.002));
   let rift = grain(seed + 7u, uv, vec2f(0.042, 0.009)) + 0.14 * fibre;
   let check = grain(seed + 8u, uv, vec2f(0.018, 0.032)) + 0.1 * fibre;
@@ -583,13 +585,18 @@ fn char_relief(seed: u32, uv: vec2f, slope: ptr<function, vec2f>) -> vec4f {
   let c = check.x + vec4f(check.yz, -check.yz);
   let h = smoothstep(vec4f(0.0), vec4f(0.32), min(abs(r), 1.8 * abs(c)));
   *slope = (h.xy - h.zw + 0.46 * fibre.yz) * (0.0008 / 0.0012);
-  let edge = min(abs(rift.x), 1.8 * abs(check.x));
+  let across = rift.yz * apart / 0.0006;
+  let along = check.yz * apart / 0.0006;
+  let rifts = abs(rift.x + vec4f(0.0, across, across.x + across.y));
+  let edge = min(rifts, 1.8 * abs(check.x + vec4f(0.0, along, along.x + along.y)));
+  let mean = vec4f(0.25);
   // Fresh bark follows the long rifts. Cross-grain checks darken as it chars.
-  let bark = smoothstep(0.0, 0.32, abs(rift.x)) + 0.23 * fibre.x;
-  return vec4f(smoothstep(0.0, 0.32, edge) + 0.23 * fibre.x, edge, fibre.x, bark);
+  let bark = dot(smoothstep(vec4f(0.0), vec4f(0.32), rifts), mean) + 0.23 * fibre.x;
+  return vec4f(dot(smoothstep(vec4f(0.0), vec4f(0.32), edge), mean) + 0.23 * fibre.x,
+    1.0 - dot(smoothstep(vec4f(0.0), vec4f(0.19), edge), mean), fibre.x, bark);
 }
 
-fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function, vec4f>) -> Surface {
+fn wood(n: u32, l: Log, p: vec3f, view: vec3f, right: vec3f, world: vec3f, terms: ptr<function, vec4f>) -> Surface {
   let f = timber(l);
   let seed = f.seed;
   var q = (p - l.a) * f.basis;
@@ -606,7 +613,17 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
   let d = section(l, f, q);
   // A twig's bow moves its section off the axis.
   let yz = q.yz - bend(f, q.x);
-  let face = f.basis * normalize(slope);
+  // Half a pixel to the right and half a pixel up in the picture, on the wood. Worked out ahead of the heavy
+  // parts below, since keeping the ray and the slope alive through them makes a repaint a quarter slower.
+  let out = normalize(slope);
+  let lift = out / max(dot(ray, out), 0.1);
+  let around = 0.045 * vec3f(0.0, -yz.y, yz.x) / dot(yz, yz);
+  let du = vec3f(1.0, 0.0, 0.0) - ray.x * lift;
+  let dv = around - dot(around, ray) * lift;
+  let a = 0.5 * pitch() * right * f.basis;
+  let b = 0.5 * pitch() / dot(view, view) * cross(view, right) * f.basis;
+  let apart = mat2x2f(dot(a, du), dot(a, dv), dot(b, du), dot(b, dv));
+  let face = f.basis * out;
   let hot = exposure(world, n);
   let end = d.z >= max(d.x, d.y);
   let intact = (l.kind & BARK_ON) != 0u;
@@ -661,7 +678,7 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let grain_uv = uv + vec2f(0.0026 * curl + 0.00052 * dust, 0.0045 * warp + 0.0008 * curl + 0.00026 * dust);
     weathering = coal_noise(seed + 5u, grain_uv / vec2f(0.05, 0.029));
     var grain_slope: vec2f;
-    let h = char_relief(seed, grain_uv, &grain_slope);
+    let h = char_relief(seed, grain_uv, apart, &grain_slope);
     // Only the most charred patches break into separate scales.
     let scale = grain_uv / vec2f(0.024, 0.012);
     let c = chunks(seed + 10u, scale);
@@ -675,11 +692,10 @@ fn wood(n: u32, l: Log, p: vec3f, view: vec3f, world: vec3f, terms: ptr<function
     let flank = select(face, mix(face, radial, 0.65), intact);
     let tangent = cross(flank, f.basis[0]);
     normal = normalize(flank + relief.x * f.basis[0] + relief.y * tangent);
-    let crack = 1.0 - smoothstep(0.0, 0.19, h.y);
     let open = smoothstep(-0.42, 0.5, curl + 0.34 * h.z + 0.25 * dust);
     // The lip of each scale screens a different stretch of the rift.
     vent = open - c.id;
-    depth = max(crack * smoothstep(-0.52, 0.38, warp), broken * (1.0 - ridge) * open * 0.78);
+    depth = max(h.y * smoothstep(-0.52, 0.38, warp), broken * (1.0 - ridge) * open * 0.78);
     // Cross-grain checks stay dark under raised bark. The long rifts expose the core.
     aperture = 1.0 - 0.6 * saturate(h.w);
     tone = (0.41 + 0.67 * h.x) * (1.0 + 0.33 * h.z) * mix(1.0, (0.52 + 0.56 * ridge) * (0.55 + 0.94 * c.id), broken);
@@ -765,11 +781,13 @@ fn shade(h: Hit, b: BedRow, terms: ptr<function, vec4f>) -> Surface {
     let pose = poses[n];
     var p = h.p;
     var view = vec3f(0.0, SLANT, 1.0);
+    var right = vec3f(1.0, 0.0, 0.0);
     if (pose.moved > 0.0) {
       p = (p - pose.offset) * pose.rotation;
       view = view * pose.rotation;
+      right = right * pose.rotation;
     }
-    s = wood(n, log_at(n), p, view, h.p, terms);
+    s = wood(n, log_at(n), p, view, right, h.p, terms);
     if (pose.moved > 0.0) { s.normal = pose.rotation * s.normal; }
   }
   return s;
