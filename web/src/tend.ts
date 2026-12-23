@@ -445,10 +445,13 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     document.body.classList.remove('lifting');
     select();
   }
-  // A released grip still holds the wood for the last notch. A new press or tool cuts that short.
+  // A released grip still owes the last notch a held step. A new press or key takes that step at once.
   function finishGrip() {
     if (hand?.last.type !== 'pointerup') return;
-    if (hand.trim) hand.trim.pending = undefined;
+    if (hand.trim?.pending) {
+      sampleHand();
+      fire().settle();
+    }
     sampleHand();
   }
   function shortcut(run: () => void) {
@@ -456,7 +459,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     if (!busy()) run();
   }
   function key(e: KeyboardEvent, remoteExit?: HTMLElement) {
-    if (e.key === 'Escape' && (ash || breeze)) cancel();
+    if (e.key !== 'Escape') finishGrip();
+    else if (ash || breeze) cancel();
     if (sweepExit && e.target === sweepExit) {
       // Only Down resumes. Left and Right could be attempts to reach the toolbar.
       if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') return true;

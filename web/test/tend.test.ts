@@ -219,6 +219,7 @@ function hearth(open = false) {
     tended: false,
     bed: { at: (_x: number, _z: number) => 1 },
     tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
+    settle() { this.scene.advance(1 / 60); },
     ash: [] as [number, number][],
     tap(x: number, y: number, surface = 'wood') {
       if (surface === 'ash') this.ash.push([x, y]);
@@ -1469,7 +1470,7 @@ test('a slight pointer drift as a wheel turns does not throw the log past its ma
   assert.ok(Math.abs(rise(held()) / length - 0.08) < 0.005);
 });
 
-test('a new tool, press or piece right after a wheel turn starts at once and leaves the log in place', () => {
+test('a new tool, press or piece right after a wheel turn starts at once and keeps the last notch', () => {
   for (const wait of [0, 1]) for (const next of ['press', 'key', 'add'] as const) {
     const h = hearth(), start = h.fire.scene.pick(0.59, 0.27)!.log, count = h.grains().length;
     h.press(0.59, 0.27, 0, 1);
@@ -1490,7 +1491,21 @@ test('a new tool, press or piece right after a wheel turn starts at once and lea
     assert.deepEqual(h.fire.strokes.map(s => s[0]), next === 'add' ? [] : ['torch']);
     assert.equal(h.grains().length, count + Number(next === 'add'));
     assert.ok(!h.hands.busy && !h.canvas.captured.size);
-    assert.ok(Math.abs(depth(h.fire.scene.logs.find(l => l.grain === start.grain)!) - depth(start)) < 0.013);
+    for (let i = 0; i < 9; i++) h.step();
+    assert.ok(depth(start) - depth(h.fire.scene.logs.find(l => l.grain === start.grain)!) > 0.005);
+  }
+});
+
+test('a page shortcut right after a wheel turn finds the hands free', () => {
+  for (const wait of [0, 1]) {
+    const h = hearth();
+    h.press(0.59, 0.27, 0, 1);
+    h.scroll(0, -25);
+    h.send(h.window, 'pointerup', 0.59, 0.27, { buttons: 0 });
+    if (wait) h.step();
+    assert.ok(h.hands.busy);
+    assert.ok(!h.key('h'));
+    assert.ok(!h.hands.busy);
   }
 });
 
