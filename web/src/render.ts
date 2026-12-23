@@ -3,11 +3,12 @@
 
 import type { EmberBed } from './bed';
 import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT, WALL } from './camera';
+import { type Crumb, type Crumble, landed, MAX_CRUMBS, pose, stands } from './crumble';
 import type { Volume } from './volume';
 import { SURFACE_TAU } from './material';
 import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP } from './grid';
 import { noise } from './rng';
-import { bedHalf, type Log, type Scene, smooth } from './scene';
+import { bedHalf, type Log, type Scene, smooth, type V3 } from './scene';
 import { compile, shader } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
 import type { Poses } from './poses';
@@ -52,13 +53,15 @@ interface Fade {
   group: GPUBindGroup;
   start: number;
   steps: number;
+  /** The blocks a spent piece falls apart into, and the tick it began. */
+  crumble?: Crumble;
+  born: number;
+  /** Fades as a whole. A spent piece does so only once the pile below it is disturbed. */
+  whole: boolean;
 }
 
-// Sweep and the thermometer follow a spent piece until the live surface takes over.
-function spentAt(f: Fade, now: number, x: number, y: number): Log[] | undefined {
-  const [left, top, w, h] = f.rect;
-  if (now <= f.start + f.steps / 2 && x >= left && x < left + w && y >= top && y < top + h) return f.saved;
-}
+/** Floats of a Remnant ahead of its blocks. */
+const CRUMBS_AT = 24;
 
 // A support can break more than once. Follow only the pieces cut from its span of grain.
 function partOf(log: Log, base: Log): boolean {
@@ -89,9 +92,8 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const tone = shader(device, 'tone');
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
-  // Only ash, drops and vapour attenuate the light behind them.
+  // Only ash, drops, vapour and spent wood attenuate the light behind them.
   const streak: GPUBlendComponent = { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' };
-  const over: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant', operation: 'add' };
   const pipes = await compile(device, {
     emit: compute(light, 'emit'),
     stops: compute(light, 'lay_stops'),
@@ -111,8 +113,9 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
     },
     remnant: {
       layout: 'auto',
-      vertex: { module: composite, entryPoint: 'full' },
-      fragment: { module: composite, entryPoint: 'remnant', targets: [{ format: lightTarget, blend: { color: over, alpha: over } }] },
+      vertex: { module: composite, entryPoint: 'remnant_vs' },
+      fragment: { module: composite, entryPoint: 'remnant', targets: [{ format: lightTarget, blend: { color: streak, alpha: streak } }] },
+      primitive: { topology: 'triangle-strip' },
     },
     streak: {
       layout: 'auto',
@@ -406,7 +409,7 @@ export class Renderer {
 
   get probe() {
     const [a, b, c] = this.surfaces;
-    const spent = (x: number, y: number) => this.fades.filter(f => spentAt(f, this.ticks + this.alpha, x, y));
+    const spent = (x: number, y: number) => this.fades.filter(f => this.spentAt(f, x, y));
     return { therm: this.therm, a, b, c, spent };
   }
 
@@ -449,10 +452,11 @@ export class Renderer {
   }
 
   /**
-   * Fade a piece's pixels, as the surfaces hold them now, over `seconds` of the fire's time. Call before the
-   * surfaces are drawn without it, outside a frame's encoder. `state` holds its sections' rows of the wood buffer.
+   * Take a piece from the picture over `seconds` of the fire's time, from its pixels as the surfaces hold them now.
+   * It fades, or falls apart as `crumble` says. Call before the surfaces are drawn without it, outside a frame's
+   * encoder. `state` holds its sections' rows of the wood buffer.
    */
-  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number, supports?: Log[], onBed = false): void {
+  fade(scene: Scene, log: Log, slot: number, state: Float32Array, seconds: number, supports?: Log[], onBed = false, crumble?: Crumble): void {
     const rect = footprint(scene, log);
     if (!rect) return;
     const [x, y, w, h] = rect;
@@ -466,10 +470,13 @@ export class Renderer {
     const encoder = d.createCommandEncoder();
     textures.forEach((t, i) => encoder.copyTextureToTexture({ texture: this.surfaces[i], origin: [x, y] }, { texture: t }, [w, h]));
     d.queue.submit([encoder.finish()]);
-    const data = new Float32Array(16);
+    const data = new Float32Array(CRUMBS_AT + 4 * MAX_CRUMBS);
     new Int32Array(data.buffer).set([x, y, slot]);
     data[3] = this.timber.heat.left(slot, this.poses.tick);
     data.set(state, 4);
+    const { a, b } = crumble ?? log;
+    const pixel = ([px, py, pz]: V3) => [this.w / 2 + px / scene.pitch, this.h - (py - SLANT * pz) / scene.pitch];
+    data.set([...pixel(a), ...pixel(b), (crumble?.radius ?? log.ra) / scene.pitch, crumble?.cols ?? 1, crumble?.rows ?? 1], 16);
     const uniform = d.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     d.queue.writeBuffer(uniform, 0, data);
     const group = d.createBindGroup({
@@ -484,14 +491,22 @@ export class Renderer {
     const perch = !onBed && supports?.length === 1 ? supports[0] : undefined;
     this.fades.push({
       grain: log.grain, slot, state, supports: supports ?? [], perch, saved, rect, textures, uniform, group, start: this.ticks, steps: seconds / DT,
+      crumble, born: this.ticks, whole: !crumble,
     });
   }
 
-  /** Take the topmost spent piece under the press in the first half of its fade. */
+  /** Sweep and the thermometer find a spent piece where its blocks still stand, until the live surface takes over from a fade. */
+  private spentAt(f: Fade, x: number, y: number): Log[] | undefined {
+    const [left, top, w, h] = f.rect, now = this.ticks + this.alpha, pitch = VIEW_HEIGHT / this.h;
+    if (x < left || x >= left + w || y < top || y >= top + h || (f.whole && now > f.start + f.steps / 2)) return;
+    if (!f.crumble || stands(f.crumble, f.slot, (Math.floor(x) + 0.5 - this.w / 2) * pitch, (this.h - Math.floor(y) - 0.5) * pitch, (now - f.born) * DT)) return f.saved;
+  }
+
+  /** Take the topmost spent piece under the press. */
   sweepSpent(scene: Scene, x: number, y: number): boolean {
     for (let i = this.fades.length - 1; i >= 0; i--) {
       const f = this.fades[i];
-      const saved = spentAt(f, this.ticks + this.alpha, (x + scene.halfWidth) / scene.pitch, (VIEW_HEIGHT - y) / scene.pitch);
+      const saved = this.spentAt(f, (x + scene.halfWidth) / scene.pitch, (VIEW_HEIGHT - y) / scene.pitch);
       if (!saved) continue;
       const old = scene.pickSaved(x, y, saved);
       if (!old || old.log.grain !== f.grain) continue;
@@ -524,10 +539,15 @@ export class Renderer {
         }
         if (!now || base.a[1] - now.a[1] < 0.02 || base.b[1] - now.b[1] < 0.02) continue;
       }
-      // Preserve the current point on the curve.
-      f.start = this.ticks - (this.ticks - f.start) * steps / f.steps;
+      f.start = this.ticks;
       f.steps = steps;
+      f.whole = true;
     }
+  }
+
+  /** The blocks of spent wood that reach the coals in this step. */
+  landed(): Crumb[] {
+    return this.fades.flatMap(f => f.crumble ? landed(f.crumble, (this.ticks - f.born - 1) * DT, (this.ticks - f.born) * DT) : []);
   }
 
   private drop(f: Fade): void {
@@ -881,13 +901,13 @@ export class Renderer {
       rp.setBindGroup(0, this.remnantGroup);
       for (const f of this.fades) {
         const t = (now - f.start) / f.steps;
-        const o = 1 - smooth(t);
-        rp.setBlendConstant([o, o, o, o]);
-        rp.setScissorRect(...f.rect);
+        const shown = f.whole ? 1 - smooth(t) : 1;
+        const blocks = f.crumble ? f.crumble.crumbs.map(c => pose(c, (now - f.born) * DT)) : [[0, 0, 0, 1]];
+        this.device.queue.writeBuffer(f.uniform, 4 * (CRUMBS_AT - 1), new Float32Array(
+          [shown, ...blocks.flatMap(([drop, turn, glow, left]) => [drop * this.h / VIEW_HEIGHT, turn, glow, left])]));
         rp.setBindGroup(1, f.group);
-        rp.draw(3);
+        rp.draw(4, blocks.length);
       }
-      rp.setScissorRect(0, 0, this.w, this.h);
     }
     rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);

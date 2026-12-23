@@ -5,6 +5,7 @@ import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Pa
 import { Clock } from './pace';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm, placeSeed } from './rng';
+import { crumble, lasts } from './crumble';
 import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
 import { type Tool, Wood } from './wood';
 import { Poses } from './poses';
@@ -19,7 +20,6 @@ const KNEE_SHARE = 0.7;
 const KNEE = 1.5;
 const CAUGHT = 4;
 const KINDLED = 8;
-const SPENT_FADE = 10;
 const LEAVE_FADE = 1.2;
 const EDDY_REACH = 0.5;
 const GRID_STEP = 64;
@@ -231,11 +231,13 @@ export class Fire {
     this.exits.push(grain);
   }
 
-  /** Fade a piece from the picture over `seconds` of the fire's time, in the pose last drawn. Call it before the piece leaves the scene. */
-  private fade(grain: number, seconds: number, supports?: Log[], onBed = false): void {
+  /** Take a piece from the picture in the pose last drawn, before it leaves the scene. A spent one falls apart into the coals. */
+  private fade(grain: number, spent?: { supports: Log[]; onBed: boolean; holds: number[]; pressed: boolean }): void {
     const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
     const left = this.wood.remnant(grain);
-    if (log && left) this.renderer.fade(this.scene, log, left.slot, left.state, seconds, supports, onBed);
+    if (!log || !left) return;
+    const crumbs = spent && crumble(log, (x, z) => this.scene.bedBase(x, z), spent.holds, spent.pressed);
+    this.renderer.fade(this.scene, log, left.slot, left.state, crumbs ? lasts(crumbs) : LEAVE_FADE, spent?.supports, spent?.onBed, crumbs);
   }
 
   sweepSpent(x: number, y: number): boolean {
@@ -367,6 +369,10 @@ export class Fire {
   /** The step's largest knocks scuff the ash before the sparks clear their slots. */
   private throwKnocks(): void {
     this.knocks.push(...this.scene.knocks.splice(0));
+    // A block of char that drops any way kicks a spark or two out of the coals.
+    for (const { at: [x, , z], height } of this.renderer.landed()) {
+      if (height > 0.02) this.knocks.push({ x, y: this.scene.bedBase(x, z) - SLANT * z, sparks: height > 0.05 ? 2 : 1 });
+    }
     const rub = this.scene.scrape;
     if (rub && !this.knocks.length) {
       // Show the scrape at the surface, above the sunken contact.
@@ -502,9 +508,14 @@ export class Fire {
     let next = this.wood.proceed(this.scene, moving, this.steps * DT, this.holding, this.exits);
     if (next === this.scene && !moving && !this.holding && this.steps && this.steps % 60 === 0) {
       next = this.wood.tend(this.scene, this.steps * DT, grain => {
-        const load = this.scene.loads().find(l => l.log.grain === grain)!;
-        const supports = this.scene.logs.filter(l => load.contacts.some(c => c.force > 0 && c.other === l.grain));
-        this.fade(grain, SPENT_FADE, supports, load.contacts.some(c => c.force > 0 && c.other === undefined));
+        const { contacts } = this.scene.loads().find(l => l.log.grain === grain)!;
+        const holds = contacts.filter(c => c.force > 0);
+        this.fade(grain, {
+          supports: this.scene.logs.filter(l => holds.some(c => c.other === l.grain)),
+          onBed: holds.some(c => c.other === undefined),
+          holds: holds.map(c => c.u),
+          pressed: contacts.some(c => c.force < 0),
+        });
       });
     }
     moving ||= next !== this.scene;
@@ -547,7 +558,7 @@ export class Fire {
     for (const grain of this.exits) {
       const log = this.scene.logs.find(l => l.grain === grain);
       if (!log) continue;
-      this.fade(grain, LEAVE_FADE);
+      this.fade(grain);
       this.scene = this.scene.remove(grain, 'hand');
     }
     this.exits.length = 0;

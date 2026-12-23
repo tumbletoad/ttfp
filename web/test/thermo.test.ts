@@ -63,7 +63,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
     Uint8Array.of(0, 0, 0, depth), Uint8Array.of(0, 0, front, 0),
     Object.assign(new Uint8Array(bytes([0, owner, 0, 0]), 0, 8), { width: 100, height: 100 }),
   ];
-  const fade = { start: 0, steps: 600, saved: [], rect: [38, 70, 13, 11] };
+  const fade = { start: 0, steps: 600, whole: true, saved: [], rect: [38, 70, 13, 11] };
   const fades = [
     { ...fade, slot: 0, state: ledger().slice(-12), textures: pixel(plain(0), 85, 120) },
     { ...fade, slot: 1, state: ledger().slice(4, 16), textures: pixel(0x8400 + (1 << 5) + 7, 255, 120) },
