@@ -81,13 +81,13 @@ export class Volume {
     this.grid = new Grid(k.device, width, height);
     this.bytes = this.grid.bytes;
     const nx = width / 2, ny = height / 2, nz = DEPTH_CELLS;
-    const texture = (scale: number): GPUTexture => {
+    const texture = (scale: number, format: GPUTextureFormat = 'rgba16float'): GPUTexture => {
       const t = k.device.createTexture({
-        size: [nx / scale, ny / scale, nz], dimension: '3d', format: 'rgba16float',
+        size: [nx / scale, ny / scale, nz], dimension: '3d', format,
         usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
       });
       this.owned.push(t);
-      this.bytes += 8 * t.width * t.height * t.depthOrArrayLayers;
+      this.bytes += (format === 'rgba8unorm' ? 4 : 8) * t.width * t.height * t.depthOrArrayLayers;
       return t;
     };
     const storage = (n: number, extra = 0): GPUBuffer => {
@@ -97,7 +97,7 @@ export class Volume {
       return b;
     };
     this.gas = [texture(1), texture(1)];
-    this.geometry = texture(1);
+    this.geometry = texture(1, 'rgba8unorm');
     this.velocity = texture(2);
     const predicted = texture(1), advected = texture(2), curl = texture(2);
     const n = nx * ny * nz;
