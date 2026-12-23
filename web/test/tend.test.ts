@@ -202,17 +202,20 @@ class Element extends EventTarget {
 function hearth(open = false) {
   const canvas = new Element(), add = new Element();
   const mark = { hidden: true, classList: new Classes(), style: { setProperty() {} } };
+  const cut = { hidden: true, style: {} };
   let under: Element | null = canvas;
   Object.assign(globalThis, {
     window: Object.assign(new EventTarget(), { setTimeout }),
     document: Object.assign(new EventTarget(), {
-      body: { classList: new Classes() }, elementFromPoint: () => under, querySelector: () => mark,
+      body: { classList: new Classes() }, elementFromPoint: () => under, querySelector: (id: string) => id === '#cut' ? cut : mark,
     }),
   });
   const tended: { scene: Scene; holding: boolean; picked?: number }[] = [];
   let taps = 0;
   const fire = {
     scene: pile(),
+    chops: [] as Hit[],
+    chop(hit: Hit) { this.chops.push(hit); },
     tended: false,
     bed: { at: (_x: number, _z: number) => 1 },
     tend(scene: Scene, holding = false, picked?: number) { this.scene = scene; tended.push({ scene, holding, picked }); },
@@ -241,6 +244,7 @@ function hearth(open = false) {
   let clock = 0;
   const send = (target: EventTarget, type: string, x: number, y: number, more: object, delay = 0) => {
     const e = Object.assign(new Event(type, { cancelable: true }), { pointerId: 1, isPrimary: true, pointerType: 'mouse', ...at(x, y), ...more });
+    if (target === window && type === 'pointermove') Object.defineProperty(e, 'target', { value: under });
     clock += delay;
     Object.defineProperty(e, 'timeStamp', { value: clock });
     target.dispatchEvent(e);
@@ -268,8 +272,61 @@ function hearth(open = false) {
     send(window, 'wheel', 0, 0, { deltaMode: 0, deltaX, deltaY, ...more });
   const key = (key: string, more = {}) => hands.key({ key, target: canvas, ...more } as unknown as KeyboardEvent);
   const up = (key: string) => send(window, 'keyup', 0, 0, { key });
-  return { canvas, add, mark, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
+  return { canvas, add, mark, cut, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
+
+test('a chop waits for release and takes only the front piece at the last aim', () => {
+  const h = hearth(), down = { pointerType: 'touch', button: 0, buttons: 1 };
+  const hit = h.fire.scene.pick(0, 0.24)!;
+  for (const end of ['pointercancel', 'pointerup']) {
+    h.hands.select('chop');
+    h.send(h.canvas, 'pointerdown', 0.2, 0.7, down);
+    h.send(h.window, 'pointermove', 0, 0.24, down);
+    h.hands.sample();
+    assert.equal(h.fire.chops.length, 0);
+    assert.ok(!h.mark.hidden && !h.cut.hidden);
+    h.send(h.window, end, 0, 0.24, { ...down, buttons: 0 });
+    assert.ok(!h.hands.busy && !h.hands.armed && h.cut.hidden);
+  }
+  assert.equal(h.fire.chops.length, 1);
+  assert.equal(h.fire.chops[0].log.grain, hit.log.grain);
+  assert.equal(h.fire.gusts.length, 0);
+});
+
+test('a keyboard chop takes one blow and leaves the selected wood unchanged', () => {
+  const h = hearth();
+  h.hands.select('twig');
+  h.hands.select('chop', true);
+  h.key('Enter');
+  h.key('Enter', { repeat: true });
+  h.up('Enter');
+  assert.equal(h.fire.chops.length, 1);
+  assert.ok(!h.hands.armed && h.mark.hidden);
+  h.hands.addWood();
+  assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
+});
+
+test('a mouse move waiting for a tick cannot redirect a later keyboard chop', () => {
+  const cut = (when: 'sampled' | 'before K' | 'before arrow' | 'after arrow') => {
+    const h = hearth();
+    const hover = () => h.send(h.window, 'pointermove', 0.59, 0.27, { buttons: 0 });
+    if (when === 'sampled' || when === 'before K') hover();
+    if (when === 'sampled') h.hands.sample();
+    h.hands.select('chop', true);
+    if (when === 'before K') h.hands.sample();
+    if (when === 'before arrow') hover();
+    h.key('ArrowRight');
+    if (when === 'after arrow') hover();
+    h.hands.sample();
+    h.key('Enter');
+    const { log, u } = h.fire.chops[0];
+    return [log.grain, u];
+  };
+  const intended = cut('sampled');
+  assert.deepEqual(cut('before K'), intended);
+  assert.deepEqual(cut('before arrow'), intended);
+  assert.notDeepEqual(cut('after arrow'), intended);
+});
 
 test('a swipe stirs each stretch once, including a flick released between steps', () => {
   for (const pointerType of ['touch', 'pen']) {

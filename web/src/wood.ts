@@ -42,6 +42,8 @@ const BED = 0.35;
 // Neither fragment may be shorter than this, nor than this many of its radii.
 const CHUNK = 0.07;
 const CHUNK_RADII = 2.5;
+// Relative speed of the two faces as the axe comes through, m/s.
+const CHOP_SPEED = 0.65;
 const SAMPLES = 24;
 // A fragment beds in for this many seconds before it can snap again, so a log does not fall apart at once.
 const SETTLE = 15;
@@ -140,12 +142,22 @@ function overhang(u: number, a: number, b: number, c: number): number {
   return 1.5 * (a * u * u + (b - a) * Math.max(0, u - 1 / 3) ** 2 + (c - b) * Math.max(0, u - 2 / 3) ** 2);
 }
 
+function shortest(log: Log): number {
+  return Math.max(CHUNK, CHUNK_RADII * Math.max(...log.girth.map((_, j) => radius(log, j))));
+}
+
+/** A blow near the end cuts as close as the shortest sound fragment allows. */
+export function chopAt({ log, u }: Hit): number | undefined {
+  const { a, b } = log;
+  const edge = shortest(log) / Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  if (edge <= 0.5) return Math.max(edge, Math.min(1 - edge, u));
+}
+
 function fracture({ dry, parts }: Fuel, load: Load | Strike) {
   const log = 'log' in load ? load.log : dry;
   const span = Math.hypot(log.b[0] - log.a[0], log.b[2] - log.a[2]);
   const length = Math.hypot(span, log.b[1] - log.a[1]);
-  const min = Math.max(CHUNK, CHUNK_RADII * Math.max(...log.girth.map((_, j) => radius(log, j))));
-  const edge = Math.ceil(SAMPLES * min / length);
+  const edge = Math.ceil(SAMPLES * shortest(log) / length);
   let ratio = 1, cut = 0;
   if (edge > SAMPLES / 2) return { ratio, cut };
   const fill = parts.map(s => s.left / (0.6 * s.initial + 0.4 * s.capacity));
@@ -613,11 +625,19 @@ export class Wood {
     return this.feed(scene, seconds, log, rng, gap(kind, rng.uniform(0, 1), live, want) / Math.max(1, this.pace), overstocked, long, early);
   }
 
-  private erode(scene: Scene, i: number, cut: number, seconds: number): Scene {
+  chop(scene: Scene, hit: Hit, seconds: number): Scene | 'short' | 'full' {
+    if (!scene.canSplit) return 'full';
+    const cut = chopAt(hit);
+    if (cut === undefined) return 'short';
+    const i = scene.logs.findIndex(l => l.grain === hit.log.grain);
+    return this.erode(scene, i, cut, seconds, CHOP_SPEED);
+  }
+
+  private erode(scene: Scene, i: number, cut: number, seconds: number, separation = 0): Scene {
     const log = scene.logs[i], fuel = this.logs.get(log.grain)!;
     return scene.erode({ ...log, mass: remainingMass(scene, fuel), girth: this.girth(log, fuel),
       thirds: fuel.parts.map(sectionMass) }, cut,
-      (l, r) => remainingMass(scene, this.split(fuel, l, r, cut, seconds)));
+      (l, r) => remainingMass(scene, this.split(fuel, l, r, cut, seconds)), separation);
   }
 
   /** Drags are provisional. A cancelled gesture takes its strikes with it. */

@@ -6,7 +6,7 @@ import { DT } from '../src/grid';
 import { gasPerMeter, Life } from '../src/life';
 import { Rng, seedOf } from '../src/rng';
 import { FIRST_FRESH, grip, inFrame, Scene, type Stock } from '../src/scene';
-import { Wood } from '../src/wood';
+import { chopAt, Wood } from '../src/wood';
 
 /** Let the tender finish within the second, as a quiet fire does. */
 function tended(wood: Wood, scene: Scene, seconds: number): Scene {
@@ -45,6 +45,30 @@ function freshWood(radius = 0.045, split = false) {
   const log = pile.logs[0];
   return { wood, pile, log, parts: wood.material(log.grain).parts };
 }
+
+test('a chop divides wood at the guide and keeps each end’s heat, water and fuel', () => {
+  const { wood, pile, log, parts } = freshWood(0.025);
+  const hit = { log, u: 0.36, point: log.a };
+  wood.spray('torch', { ...hit, u: 0 });
+  wood.spray('water', { ...hit, u: 1 });
+  const left = parts.reduce((sum, s) => sum + s.left, 0);
+  const cut = chopAt(hit)!;
+  assert.equal(cut, hit.u);
+  assert.ok(chopAt({ ...hit, u: 0 })! >= 0.07 / 0.27);
+  const next = wood.chop(pile, hit, 3);
+  assert.ok(next instanceof Scene);
+  const [a, b] = next.logs;
+  assert.ok(Math.abs((a.b[0] - a.a[0]) / (log.b[0] - log.a[0]) - cut) < 1e-6);
+  assert.ok(a.source === log.grain && b.source === log.grain);
+  wood.layout(next);
+  const pieces = next.logs.flatMap(l => wood.material(l.grain).parts);
+  assert.ok(Math.abs(left - pieces.reduce((sum, s) => sum + s.left, 0)) < 1e-10);
+  assert.ok(pieces[0].kelvin > 900 && pieces[0].damp === 0);
+  assert.ok(pieces[5].kelvin === 300 && pieces[5].damp > 0);
+  assert.equal(wood.chop(next, { log: a, u: 0.5, point: a.b }, 4), 'short');
+  next.advance(DT);
+  assert.ok(next.logs[1].a[0] > next.logs[0].b[0], 'the two cut faces move apart');
+});
 
 test('the probe distinguishes drying, burning and a splash without rewriting an earlier reading', () => {
   const { wood, parts, log } = freshWood();
