@@ -651,6 +651,7 @@ async function start(): Promise<void> {
   panel.querySelector('#relight')!.addEventListener('click', () => relight());
   previousButton.addEventListener('click', goBack);
   panel.querySelector('#embers')!.addEventListener('click', () => relight('embers'));
+  panel.querySelector('#cabin')!.addEventListener('click', () => relight('cabin'));
   let outside = false;
   panel.addEventListener('pointerdown', e => { outside = e.target === panel; });
   panel.addEventListener('keydown', e => {
@@ -829,7 +830,8 @@ async function start(): Promise<void> {
           return;
         }
         const sibling = dx < 0 ? target.previousElementSibling : target.nextElementSibling;
-        const across = target.parentElement?.matches('header, .actions') && sibling instanceof HTMLButtonElement && sibling.checkVisibility() ? dx : 0;
+        const across = target.parentElement?.matches('header, .actions, #manual-note') &&
+          sibling instanceof HTMLButtonElement && sibling.checkVisibility() ? dx : 0;
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
