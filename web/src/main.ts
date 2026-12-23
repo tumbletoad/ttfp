@@ -554,9 +554,9 @@ async function start(): Promise<void> {
     for (const el of shape.querySelectorAll<HTMLElement>('.heated')) el.hidden = hidden;
   };
   fitArea();
-  for (const group of panel.querySelectorAll<HTMLDetailsElement>('#shape, #shortcuts details')) {
+  for (const group of panel.querySelectorAll('details')) {
     group.addEventListener('toggle', () => {
-      if (group.open) group.scrollIntoView({ block: group === shape ? 'nearest' : 'start' });
+      if (group.open) group.scrollIntoView({ block: group.name === 'fire' ? 'nearest' : 'start' });
     });
   }
   // Show the range without rounding the fire's exact value. Only zero turns sparks off.
