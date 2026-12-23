@@ -102,6 +102,7 @@ impl Terminal {
             Ok(writer) => writer,
             Err(error) => {
                 restore();
+                unsafe { CloseHandle(timer) };
                 return Err(error);
             }
         };
