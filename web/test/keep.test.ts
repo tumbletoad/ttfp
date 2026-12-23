@@ -99,9 +99,11 @@ test('one smouldering twig counts as a fire, and the trace of gas it leaves does
   assert.ok(fire['volume'].grid.step[STEP.flow] > 0 && fire.dark > 300);
 });
 
+const firstFeedLimit = 150;
+
 test('an automatic fire keeps its pile and its schedule, also in another window', () => {
   const fire = hearth(4), first = fire.scene['nextGrain'];
-  run(fire, 150);
+  run(fire, firstFeedLimit);
   assert.ok(laid(fire, first) > 0);
   const grain = fire.scene['nextGrain'];
   for (const [w, h] of [[1440, 900], [390, 844], [2400, 900]]) {
@@ -127,7 +129,8 @@ test('a pile at rest does not stir when the page reopens', () => {
 
 test('a piece on its way in lands where it was going', () => {
   const fire = hearth(4), first = fire.scene['nextGrain'];
-  while (!laid(fire, first)) run(fire, DT);
+  for (let i = 0; i < firstFeedLimit / DT && !laid(fire, first); i++) run(fire, DT);
+  assert.ok(laid(fire, first), `no wood arrived in ${firstFeedLimit} seconds`);
   run(fire, 0.3);
   const { grain } = fire.scene.logs.at(-1)!;
   const again = reopen(fire, 4);
