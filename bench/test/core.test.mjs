@@ -819,17 +819,22 @@ test('a recorder that never exits is ended at its deadline, and the wait fails',
   await once(child, 'message');
   const windows = process.platform === 'win32';
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+  // Watch the real signals. The OS can report the exit a turn after the kill.
+  const signals = t.mock.method(child, 'kill');
+  const advance = async (ms, sent) => {
+    t.mock.timers.tick(ms - 1);
+    await new Promise(setImmediate);
+    assert.equal(signals.mock.callCount(), sent);
+    t.mock.timers.tick(1);
+  };
   const wait = assert.rejects(exitBy(child, Date.now() + 200, 'the recorder'), {
     message: `the recorder had not ended by its deadline, so it was ${windows ? 'interrupted' : 'killed'}`,
   });
-  t.mock.timers.tick(199);
-  await new Promise(setImmediate);
-  assert.equal(child.killed, false);
-  t.mock.timers.tick(1);
+  await advance(200, 0);
   // Windows ends the child on SIGINT. Elsewhere it must survive until the forced kill.
   if (!windows) {
     await once(child, 'message');
-    t.mock.timers.tick(5000);
+    await advance(5000, 1);
   }
   await wait;
   assert.equal(child.signalCode, windows ? 'SIGINT' : 'SIGKILL');
