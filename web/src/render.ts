@@ -728,12 +728,11 @@ export class Renderer {
     v[14] = DT;
     u[15] = g.at.light;
     u[16] = g.at.burn;
-    u[17] = g.at.air;
-    u[18] = g.at.emb;
+    u[17] = g.at.emb;
     const near = this.lights[0];
-    v[19] = g.h * 2 ** near.level;
-    v[20] = 1 / near.size[0];
-    v[21] = 1 / near.size[1];
+    v[18] = g.h * 2 ** near.level;
+    v[19] = 1 / near.size[0];
+    v[20] = 1 / near.size[1];
     this.alpha = alpha;
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);

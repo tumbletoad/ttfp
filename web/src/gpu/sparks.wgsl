@@ -259,7 +259,7 @@ fn fly(s: u32) -> bool {
     let ci = at.x / G.h + 0.5 * f32(G.nx);
     let cj = at.y / G.h;
     let inside = ci >= 0.0 && ci < f32(G.nx) && cj >= 0.0 && cj < f32(G.ny);
-    let open = inside && F[G.air + u32(cj) * G.nx + u32(ci)] > 0.0;
+    let open = inside && F[G.light + u32(cj) * G.nx + u32(ci)] >= 0.0;
     if (land > 0.0 && at.y <= land && vel.y <= 0.0) {
       if (open) {
         // Wood lies here. Fall on, to the stone in front of it.

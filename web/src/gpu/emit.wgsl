@@ -149,7 +149,6 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   if (V.preview.x != 0u) { return; }
   F[V.heat + k] = ray.heat;
   F[V.burn + k] = ray.burned;
-  F[V.light + k] = ray.light;
   F[V.mu + k] = ray.flow.x;
   F[V.mv + k] = ray.flow.y;
   // Sparks start where a flame takes hold or a visible coal glows.
@@ -157,7 +156,8 @@ fn emit(@builtin(global_invocation_id) local: vec3u) {
   let lit = smooth01((V.reach - abs((uv.x - 0.5) * f32(V.nx) * V.cell)) / FIRE_EDGE);
   F[V.emb + k] = max(stop.w, 0.0) * lit * smoothstep(850.0, 1100.0, THERM[k]);
   // Near coals and stone catch a spark. It is drawn in front of wood, so there it flies on.
-  F[V.air + k] = select(0.0, 1.0, !surface || stop.z < 0.7 || stop.w < 0.0 || ray.heat > 320.0);
+  // Gas too cool to glow leaves no light where a spark lands, so -1 can mark those cells.
+  F[V.light + k] = select(-1.0, ray.light, !surface || stop.z < 0.7 || stop.w < 0.0 || ray.heat > 320.0);
   let glow = select(0.0, 0.17, surface) * dot(soot_color(THERM[k]), LUMA);
   textureStore(aux, id.xy, vec4f(length(ray.flow), ray.heat, ray.moment, glow));
 }

@@ -1343,7 +1343,7 @@ async function start(): Promise<void> {
       for (let r = 0; r < rows; r++) {
         for (let c = 0; c < cols; c++) {
           const k = r * g.nx + i0 + c;
-          light[r * cols + c] = 4 * f[k];
+          light[r * cols + c] = 4 * Math.max(f[k], 0);
         }
       }
       return { light, cols, rows, cell: g.h, bedSurface: BED_SURFACE };

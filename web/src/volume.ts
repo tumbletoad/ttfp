@@ -92,7 +92,8 @@ export class Volume {
     this.gas = [texture(1), texture(1)];
     this.geometry = texture(1, 'rgba8unorm');
     this.velocity = texture(2);
-    const predicted = texture(1), advected = texture(2), curl = texture(2);
+    // Nothing reads the predicted gas after the burn. The new flow uses a corner of it until the projection.
+    const predicted = texture(1), advected = predicted, curl = texture(2);
     const n = nx * ny * nz;
     this.heights = storage(2 * nx * nz);
     this.halo = storage(n / 64);
@@ -112,8 +113,8 @@ export class Volume {
     const feed = k.bind(pipes.feed, { 0: g, 2: s, 5: this.geometry, 10: source, 11: wood }, nx / 16, ny / 8, nz);
     const flow = (pipe: GPUComputePipeline, fields: Record<number, Resource>) => k.bind(pipe, fields, nx / 16, ny / 16, nz);
     // A pass that samples a volume takes less GPU time in cubes of cells than in flat groups.
-    const cubes = (pipe: GPUComputePipeline, fields: Record<number, Resource>, t: GPUTexture) =>
-      k.bind(pipe, { ...fields, 7: t }, t.width / 4, t.height / 4, t.depthOrArrayLayers / 4);
+    const cubes = (pipe: GPUComputePipeline, fields: Record<number, Resource>, t: GPUTexture, size = t) =>
+      k.bind(pipe, { ...fields, 7: t }, size.width / 4, size.height / 4, size.depthOrArrayLayers / 4);
     const divergence = flow(pipes.divergence, { 0: g, 3: advected, 7: curl, 14: rhs });
     const relax = (a: GPUBufferBinding, b: GPUBufferBinding) => flow(pipes.relax, { 0: g, 2: s, 12: a, 13: b, 14: rhs });
     const ping = relax(p, q), pong = relax(q, p);
@@ -124,7 +125,7 @@ export class Volume {
       const input = { 0: g, 2: s, 3: this.velocity, 4: a, 9: linear };
       const predict = cubes(pipes.predict, input, predicted);
       const burn = cubes(pipes.burn, { ...input, 1: f, 5: this.geometry, 6: predicted, 10: source, 15: wood }, b);
-      const transport = cubes(pipes.transport, { ...input, 1: f, 4: b, 5: this.geometry, 6: curl }, advected);
+      const transport = cubes(pipes.transport, { ...input, 1: f, 4: b, 5: this.geometry, 6: curl }, advected, this.velocity);
       return (encoder, passes, air) => {
         let pass = passes.compute(encoder, 'sources');
         pass = passes.stage(pass, 'sources/eddies');

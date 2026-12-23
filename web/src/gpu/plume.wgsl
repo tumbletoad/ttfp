@@ -219,18 +219,17 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
   textureStore(out_a, id, vec4f(air * v, expansion));
 }
 
-fn at(q: vec3i) -> vec3f {
-  return textureLoad(vel, clamp(q, vec3i(0), vec3i(textureDimensions(vel)) - 1), 0).xyz;
-}
+// Until the projection the flow fills only a corner of its texture.
+fn at(q: vec3i, d: vec3u) -> vec3f { return textureLoad(vel, clamp(q, vec3i(0), vec3i(d) - 1), 0).xyz; }
 
 @compute @workgroup_size(8, 8)
 fn divergence(@builtin(global_invocation_id) id: vec3u) {
-  let d = textureDimensions(vel);
+  let d = textureDimensions(out_a);
   let h = span() / vec3f(d);
   let c = vec3i(id);
-  let dx = 0.5 * (at(c + X3) - at(c - X3));
-  let dy = 0.5 * (at(c + Y3) - at(c - Y3));
-  let dz = 0.5 * h.x / h.z * (at(c + Z3) - at(c - Z3));
+  let dx = 0.5 * (at(c + X3, d) - at(c - X3, d));
+  let dy = 0.5 * (at(c + Y3, d) - at(c - Y3, d));
+  let dz = 0.5 * h.x / h.z * (at(c + Z3, d) - at(c - Z3, d));
   let w = vec3f(dy.z - dz.y, dz.x - dx.z, dx.y - dy.x) / h.x;
   textureStore(out_a, id, vec4f(w, length(w)));
   rhs[index3(id, d)] = textureLoad(vel, c, 0).w - (dx.x + dy.y + dz.z);
@@ -255,7 +254,7 @@ fn relax(@builtin(global_invocation_id) id: vec3u) {
 
 @compute @workgroup_size(4, 4, 4)
 fn project(@builtin(global_invocation_id) id: vec3u) {
-  let d = textureDimensions(vel);
+  let d = textureDimensions(out_a);
   let h = span() / vec3f(d);
   let c = vec3i(id);
   let grad = 0.5 * vec3f(pressure(c + X3, d) - pressure(c - X3, d), pressure(c + Y3, d) - pressure(c - Y3, d),
