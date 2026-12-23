@@ -7,7 +7,7 @@ const LAYER: f32 = 0.03;
 const EMBER_REACH: f32 = 0.025;
 
 @group(0) @binding(0) var<storage, read> SCN: array<f32>;
-@group(0) @binding(1) var o_geo: texture_storage_3d<rgba16float, write>;
+@group(0) @binding(1) var o_geo: texture_storage_3d<rgba8unorm, write>;
 @group(0) @binding(2) var<storage, read_write> source: array<u32>;
 @group(0) @binding(3) var<storage, read_write> halo: array<f32>;
 @group(0) @binding(4) var current_gas: texture_storage_3d<rgba16float, write>;
@@ -89,7 +89,8 @@ fn material(id: vec3u, owner: ptr<function, u32>) -> vec4f {
   let gas = max(1.0 - first.x / layer, 0.0) * (LAYER / layer) * first.z * (charge + 0.69 * facing) * air;
   let hot = select(first.y, 0.79 + 0.46 * facing + 0.23 * end, wood);
   let heat = max(1.0 - first.x / reach, 0.0) * hot;
-  return vec4f(1.0, gas, heat, smoothstep(0.0, 0.013, first.x));
+  // Both shares can pass 1, and each channel ends there.
+  return vec4f(1.0, 0.5 * gas, 0.5 * heat, smoothstep(0.0, 0.013, first.x));
 }
 
 fn tile_size() -> vec3u { return textureDimensions(o_geo) / vec3u(8, 8, 1); }

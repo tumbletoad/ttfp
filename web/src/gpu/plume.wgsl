@@ -2,6 +2,7 @@
 // resolution in x and y. All distances and velocities are in meters and seconds.
 @group(0) @binding(3) var vel: texture_3d<f32>;
 @group(0) @binding(4) var gas: texture_3d<f32>;
+// Open air, half the wood's gas, half the surface's heat, distance from it.
 @group(0) @binding(5) var geo: texture_3d<f32>;
 @group(0) @binding(6) var extra: texture_3d<f32>;
 @group(0) @binding(7) var out_a: texture_storage_3d<rgba16float, write>;
@@ -45,7 +46,7 @@ fn feed(@builtin(global_invocation_id) id: vec3u) {
   let puff = noise3(key(2u), x / 0.035, p.z / 0.045, S.puff_ti, S.puff_tf);
   let opening = 0.04 + 0.96 * smooth01((vent + 0.54 * puff + 0.38) / 0.54);
   // A smouldering log can keep only its hottest pockets alight.
-  let share = material.y * opening * exp(0.72 * patchy);
+  let share = 2.0 * material.y * opening * exp(0.72 * patchy);
   let amount = mix(share * share * share, share, smoothstep(4.0, 30.0, S.release));
   // Even if all cells belonged to the same section its sum must fit in a u32.
   let cap = min(65535u, 0xffffffffu / arrayLength(&source));
@@ -114,7 +115,7 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   fu += fresh * (1.0 - fu);
   soot *= 1.0 - fresh;
   th += fresh * max(700.0 - th, 0.0);
-  th += 25.0 * material.z * DT * max(hot - th, 0.0);
+  th += 50.0 * material.z * DT * max(hot - th, 0.0);
   // Follow the same slanted ray as the picked face. Water clears the
   // plume through its depth. The two warm tools work near the open front.
   if (S.tool != 0u && abs(x - S.aim.x) < 0.11) {
