@@ -16,7 +16,10 @@ function hearth(pieces: number) {
   let bytes = 0;
   let table: Uint32Array;
   const d = {
-    createBuffer: ({ size }: { size: number }) => { bytes += size; return { size }; },
+    createBuffer: ({ size }: { size: number }) => {
+      bytes += size;
+      return { size, destroy() { bytes -= size; } };
+    },
     createBindGroup: () => ({}),
     queue: { writeBuffer(b: unknown, offset: number, data: Uint32Array, start = 0, size = data.length) {
       if (b === heat.table) (table ??= new Uint32Array(data.length)).set(data.subarray(start, start + size), offset / 4);
@@ -127,13 +130,22 @@ test('the first lift can show the old heat before a fixed step starts its memory
   assert.deepEqual(h.row(1), { tick: h.tick(), mode: 3, fade: 0, bank: 0 });
 });
 
-test('a new grid can shade remembered wood before another fixed step', () => {
+test('a new grid keeps carried heat but a fresh fire frees it until the next pickup', () => {
   const h = hearth(1);
   h.step([0], 0);
   const old = h.row(0);
+  const held = h.bytes();
   h.heat.grid({} as GPUBuffer, 32, 16, false);
   assert.deepEqual(h.dims(), [32, 16]);
   assert.deepEqual(h.row(0), old);
+  assert.equal(h.bytes(), held);
+  h.heat.grid({} as GPUBuffer, 32, 16, true);
+  assert.deepEqual(h.step(), []);
+  assert.equal(h.row(0).mode, 0);
+  assert.equal(h.bytes(), h.heat.table.size);
+  assert.deepEqual(h.step([0], 0), [1]);
+  assert.equal(h.row(0).fade, 0);
+  assert.equal(h.bytes(), held);
 });
 
 test('a ninth piece keeps its ordinary light even in a preview when the banks are full', () => {
