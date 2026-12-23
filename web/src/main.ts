@@ -619,7 +619,7 @@ async function start(): Promise<void> {
     tray.hidePopover();
     panel.close();
     hands.cancel();
-    previous = { ...currentPile(), seedNumber, feed, kind: (add.dataset.kind ?? 'log') as WoodKind };
+    previous = { ...currentPile(), seedNumber, feed, kind: hands.kind };
     previousButton.hidden = false;
     if (typeof start === 'string') {
       seed = randomSeed();
