@@ -284,8 +284,24 @@ test('a swipe stirs each stretch once, including a flick released between steps'
     h.step();
     h.step();
     assert.equal(h.fire.gusts.length, 2);
+    assert.ok(h.hands.touchedWood, 'a swipe consumes the click even in open air');
     const expected = [-0.08, 0.6, 0, 0.6, 0, 0.6, 0.08, 0.65];
     h.fire.gusts.flat().forEach((value, i) => close(value, expected[i]));
+  }
+});
+
+test('a drifting double tap in open air leaves both clicks for Settings', () => {
+  for (const pointerType of ['touch', 'pen']) {
+    const h = hearth(), down = { pointerType, button: 0, buttons: 1 };
+    const clientX = h.at(0, 0.6).clientX + (pointerType === 'touch' ? 9 : 5);
+    for (let tap = 0; tap < 2; tap++) {
+      h.send(h.canvas, 'pointerdown', 0, 0.6, down);
+      h.send(h.window, 'pointermove', 0, 0.6, { ...down, clientX });
+      h.step();
+      h.send(h.window, 'pointerup', 0, 0.6, { ...down, clientX, buttons: 0 });
+      assert.equal(h.hands.touchedWood, false);
+    }
+    assert.deepEqual(h.fire.gusts, []);
   }
 });
 

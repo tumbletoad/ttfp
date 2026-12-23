@@ -1020,7 +1020,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
   function track(e: PointerEvent) {
     if (breeze?.from.pointerId === e.pointerId && breeze.last?.type !== 'pointerup') {
       if ((e.type === 'pointermove' && e.buttons !== 1) || clearance(e) < 0) breeze = undefined;
-      else if (breeze.last || moved(breeze.from, e)) {
+      // A double tap for Settings can drift farther than the start of a wood drag.
+      else if (breeze.last || moved(breeze.from, e, 2)) {
         breeze.last = e;
         touchedWood = true;
       } else if (e.type === 'pointerup') breeze = undefined;
