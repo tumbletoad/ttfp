@@ -75,7 +75,7 @@ test('the probe reads the foremost saved log through holes until live wood takes
     const fire = { probe: () => ({ ...renderer.probe, wood: ledger(), conditions: taken().conditions, grid }) } as unknown as Fire;
     const buffer = new Uint8Array(512);
     const meter: Thermometer = Object.assign(Object.create(Thermometer.prototype), {
-      on: true, seen: 0, v: 0.8, side: 0.5, due: 0, buffer: { size: buffer.length },
+      on: true, seen: 0, v: 0.8, due: 0, buffer: { size: buffer.length },
     });
     meter.encode({
       copyBufferToBuffer() {},
@@ -295,6 +295,7 @@ test('a pin stays on its log in a wider window, and waits at the edge of a narro
   const thermometer = new Thermometer({ createBuffer: () => ({ size: 512 }) } as unknown as GPUDevice, root, {} as HTMLElement);
   const reads = (width: number): number[] => {
     picture.width = width;
+    thermometer.resize(width, picture.height);
     thermometer.encode(encoder, fire);
     return [column, crosshair];
   };
@@ -309,4 +310,8 @@ test('a pin stays on its log in a wider window, and waits at the edge of a narro
   reads(400);
   thermometer.nudge(-0.0825, 0);
   assert.equal(reads(960)[0], 630, 'a nudge starts from the edge, where the crosshair was');
+  reads(400);
+  thermometer.resize(960, 600);
+  thermometer.aim(0.7, 0.4, true);
+  assert.equal(crosshair, 0.7, 'a new pin in the wider window needs no reading first');
 });

@@ -143,6 +143,12 @@ export class Thermometer {
     this.root.classList.toggle('high-pin', v < this.split);
   }
 
+  /** The picture's size, before the next pointer event can aim by it. */
+  resize(w: number, h: number): void {
+    this.side = w / h / 2;
+    this.aim(this.x, this.v, true);
+  }
+
   splitAt(split: number): void {
     this.split = split;
     this.root.classList.toggle('high-pin', this.v < split);
@@ -207,10 +213,6 @@ export class Thermometer {
     if (now < this.due) return;
     this.due = now + 250;
     const p = fire.probe(), w = p.c.width, h = p.c.height, { nx, ny, h: cell } = p.grid;
-    if (this.side !== w / h / 2) {
-      this.side = w / h / 2;
-      this.aim(this.x, this.v, true);
-    }
     const px = Math.min(Math.max(Math.floor(w / 2 + this.seen * h), 0), w - 1), py = Math.min(Math.floor(this.v * h), h - 1);
     const pitch = VIEW_HEIGHT / h, y = (h - py - 0.5) * pitch;
     // Divide last, as in heat_map. A pixel center can be exactly on a gas cell edge.

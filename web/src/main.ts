@@ -370,6 +370,7 @@ async function start(): Promise<void> {
   kernels.timeEvent = timing?.event;
   renderer.timeEvent = timing?.event;
   renderer.resize(w, h);
+  thermo.resize(w, h);
   let fire!: Fire;
   const add = document.querySelector<HTMLButtonElement>('#add')!;
   const choices = panel.querySelector('form')!.elements;
@@ -987,6 +988,7 @@ async function start(): Promise<void> {
       canvas.width = w;
       canvas.height = h;
       renderer.resize(w, h);
+      thermo.resize(w, h);
     }
     try {
       fire.resize(w, h, rows);
