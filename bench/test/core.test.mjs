@@ -596,7 +596,12 @@ test('a series of browser calls shares one deadline', { timeout: 5000 }, async (
   assert.equal(Date.now() - start, 300);
 });
 
-// A run that holds the slot until told to release it, and leaves a mark once it measures.
+// A private lock alone would still recover runs from the user's registry.
+function slotEnv(dir) {
+  return { ...process.env, TTFP_BENCH_CONFIG: join(dir, 'bench.json'), LOCALAPPDATA: dir, HOME: dir, XDG_STATE_HOME: dir };
+}
+
+// Only the first run waits for release. If the second ever measures, leave its mark and exit.
 const SLOT_WORKER = `
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -605,7 +610,7 @@ import { loadConfig } from ${JSON.stringify(new URL('../lib/config.mjs', import.
 await holdSlot(loadConfig());
 const [name, dir] = process.argv.slice(2);
 writeFileSync(join(dir, name + '.measured'), '');
-while (!existsSync(join(dir, name + '.release'))) await new Promise((ok) => setTimeout(ok, 50));
+while (name === 'a' && !existsSync(join(dir, 'a.release'))) await new Promise((ok) => setTimeout(ok, 50));
 `;
 
 // The slot needs this system's adapter, which may arrive in a later change than the core.
@@ -624,12 +629,19 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
   test(`a run cancelled while it waits for the slot (${kind}) ends at once and never measures`, { timeout: 30_000, skip: NO_ADAPTER }, async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ttfp-bench-test-'));
     const lock = join(dir, 'lock');
-    const config = join(dir, 'bench.json');
-    writeFileSync(config, JSON.stringify({ machine: 'test', pause: [], ...(kind === 'lockf' ? { slot: ['lockf', '-k', lock] } : { lockFile: lock }) }));
+    writeFileSync(join(dir, 'bench.json'), JSON.stringify({ machine: 'test', pause: [], ...(kind === 'lockf' ? { slot: ['lockf', '-k', lock] } : { lockFile: lock }) }));
     writeFileSync(join(dir, 'worker.mjs'), SLOT_WORKER);
-    const env = { ...process.env, TTFP_BENCH_CONFIG: config };
-    const run = (name) => spawn(process.execPath, [join(dir, 'worker.mjs'), name, dir], { env, stdio: 'ignore', windowsHide: true });
-    const ended = (child) => new Promise((ok) => (child.exitCode !== null || child.signalCode !== null ? ok() : child.on('exit', () => ok())));
+    const env = slotEnv(dir);
+    const closed = [];
+    const run = (name) => {
+      // The guardian, owner and worker inherit stdout. The caller can exit before
+      // them, but the pipe stays open until the last of them has finished.
+      const child = spawn(process.execPath, [join(dir, 'worker.mjs'), name, dir], { env, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true });
+      closed.push(once(child, 'close'));
+      child.stdout.resume();
+      return child;
+    };
+    const ended = (child) => child.exitCode !== null || child.signalCode !== null;
     const until = async (cond, ms) => { for (const t0 = Date.now(); !cond() && Date.now() - t0 < ms;) await sleep(50); return cond(); };
     const a = run('a');
     let b = null;
@@ -638,20 +650,15 @@ for (const kind of ['lockFile', ...(process.platform === 'darwin' ? ['lockf'] : 
       b = run('b');
       await sleep(1500);
       assert.equal(existsSync(join(dir, 'b.measured')), false, 'the second run waits');
-      b.kill('SIGINT');
-      let gone = false;
-      ended(b).then(() => { gone = true; });
-      assert.ok(await until(() => gone, 3000), 'the cancelled run ends while the slot is held');
+      assert.ok(b.kill('SIGINT'), 'the waiting run is still alive');
+      assert.ok(await until(() => ended(b), 3000), 'the cancelled run ends while the slot is held');
       writeFileSync(join(dir, 'a.release'), '');
-      await ended(a);
-      await sleep(2500);
+      await Promise.all(closed);
       assert.equal(existsSync(join(dir, 'b.measured')), false, 'the cancelled run never measures');
     } finally {
       writeFileSync(join(dir, 'a.release'), '');
-      writeFileSync(join(dir, 'b.release'), '');
-      for (const c of [a, b]) if (c && c.exitCode === null && c.signalCode === null) c.kill('SIGTERM');
-      await Promise.all([a, b].filter(Boolean).map(ended));
-      await sleep(500);
+      for (const c of [a, b]) if (c && !ended(c)) c.kill('SIGTERM');
+      await Promise.all(closed);
       rmSync(dir, { recursive: true, force: true });
     }
   });
@@ -793,11 +800,11 @@ test('an adapter can import the slot at the top of its file', { timeout: 60_000,
 import { loadConfig } from ${JSON.stringify(pathToFileURL(join(bench, 'lib/config.mjs')).href)};
 await holdSlot(loadConfig());
 process.stdout.write('measured');`);
-    const child = spawn(process.execPath, [join(dir, 'worker.mjs')], { env: { ...process.env, TTFP_BENCH_CONFIG: join(dir, 'bench.json') }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(process.execPath, [join(dir, 'worker.mjs')], { env: slotEnv(dir), stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let out = '';
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', (d) => (out += d));
-    const code = await new Promise((ok) => child.on('exit', ok));
+    const [code] = await once(child, 'close');
     assert.equal(out.trim(), 'measured');
     assert.equal(code, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
