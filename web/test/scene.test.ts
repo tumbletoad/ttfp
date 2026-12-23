@@ -159,6 +159,7 @@ test('picking finds the front surface on the ray, including while wood moves', (
   const moving = scene.place(grip(hit.log, 0.5, [0, 0.6, 0]))!;
   moving.advance(1 / 60);
   assert.equal(moving.pick(0, 0.6)?.log, moving.logs.find(l => l.grain === hit.log.grain));
+  assert.equal(moving.pickSaved(x, y, scene.logs)?.log, hit.log, 'the saved pile still shows the wood in front');
 });
 
 test('removing a support tips its load and leaves a clear, stable rest', () => {
