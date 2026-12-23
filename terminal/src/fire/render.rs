@@ -744,7 +744,7 @@ mod tests {
         assert_eq!(fire.scene.shape(), (w, h, frame.aspect()));
         let sim = &mut fire.sim;
         let (nx, ny, cell) = (sim.nx, sim.ny, sim.h);
-        sim.set_solid(&fire.scene.ground(nx, ny, cell).0);
+        sim.set_solid(&fire.scene.ground((nx, ny, cell), 0.0).0);
         for k in 0..nx * ny {
             let air = sim.air[k] > 0.0;
             sim.heat[k] = if air { 1000.0 } else { 0.0 };

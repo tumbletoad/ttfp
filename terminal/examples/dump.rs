@@ -28,6 +28,9 @@ Options:
                    30 frames per second  [default: 0.0333]
   --warmup S       seconds the fire burns before the first frame; a fire opens
                    over its first 8 s, so 0 shows the opening  [default: 10]
+  --stir N         burn the wood on before the warmup, so that the first frame comes
+                   a second before a log snaps or is brought, the Nth time one does
+                   that leaves room for the warmup
   --seed N         seed of the fire  [default: 1]
   --intensity P    how much fuel burns, a whole percent from 0 to 100, as ttfp
                    takes it: 1 is 1%, and 1.0, as older versions took it, is
@@ -67,6 +70,7 @@ struct Options {
     frames: usize,
     every: f32,
     warmup: f32,
+    stir: usize,
     seed: u64,
     params: Params,
     then_spread: Option<f32>,
@@ -100,9 +104,7 @@ fn run(o: &Options) -> io::Result<()> {
     let mut fire = Fire::new(o.seed);
     let mut frame = Frame::new(o.width, o.height);
     fire.render(&mut frame);
-    for _ in 0..(o.warmup / FRAME_SECONDS).round() as usize {
-        fire.step(FRAME_SECONDS, &o.params);
-    }
+    fire.warm_up(o.warmup, o.stir, &o.params);
 
     let params = Params {
         spread: o.then_spread.unwrap_or(o.params.spread),
@@ -707,6 +709,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
         frames: 1,
         every: FRAME_SECONDS,
         warmup: 10.0,
+        stir: 0,
         seed: 1,
         params: Params::default(),
         then_spread: None,
@@ -739,6 +742,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Option<Options>, Stri
             "--frames" => o.frames = number(&flag, &value()?)?,
             "--every" => o.every = number(&flag, &value()?)?,
             "--warmup" => o.warmup = number(&flag, &value()?)?,
+            "--stir" => o.stir = number(&flag, &value()?)?,
             "--seed" => o.seed = number(&flag, &value()?)?,
             "--intensity" => {
                 let v = value()?;

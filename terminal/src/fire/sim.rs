@@ -154,7 +154,7 @@ pub(crate) struct Sim {
     draft: [Vec<f32>; 2],
     drawing: [Vec<f32>; 2],
     chimney: f32,
-    easing: u32,
+    pub(crate) easing: u32,
     opened: f32,
     /// The draft and the gas's own flow together, laid out like `u` and `v`.
     moving: [Vec<f32>; 2],

@@ -3,7 +3,7 @@
 
 use super::noise::{Noise, Rng};
 use super::scene::{Source, burning, burning_length, layer};
-use super::sim::{DEPTH, Sim};
+use super::sim::{DEPTH, DT, Sim};
 use crate::params::Params;
 
 /// Cross-section of fully open vent the wood offers per meter of burning bed, square
@@ -83,6 +83,47 @@ const GUSTS: [(f64, f64, f32); 3] = [(0.4, 2.5, 1.0), (0.2, 1.0, 0.7), (0.1, 0.4
 /// Restlessness of the air in a still room, and over how many seconds it wanders.
 const STILL_AIR: f32 = 0.15;
 const UNREST_LIFE: f64 = 40.0;
+
+/// A log that snaps bares fresh faces to the fire, and a log just laid is slow to catch, and
+/// then its bark burns. Either gives off as much gas as this many meters of bed beside the
+/// rest of the fire, at most, and takes the first of these times to flare up and the second
+/// to die down, seconds.
+const SNAPPED: (f32, (f32, f32)) = (0.35, (0.5, 7.0));
+const CAUGHT: (f32, (f32, f32)) = (0.4, (20.0, 30.0));
+/// A flare reaches about this far to either side, meters.
+const FLARE_REACH: f32 = 0.06;
+
+/// Flames that flare up over the wood in one place, beside the rest of the fire.
+pub(crate) struct Flare {
+    /// Where, meters from the middle, and how long ago it began, seconds.
+    x: f32,
+    age: f32,
+    /// Its gas and its times, as for `SNAPPED`.
+    gas: f32,
+    times: (f32, f32),
+}
+
+impl Flare {
+    pub(crate) fn snapped(x: f32) -> Self {
+        let (gas, times) = SNAPPED;
+        Self {
+            x,
+            age: 0.0,
+            gas,
+            times,
+        }
+    }
+
+    pub(crate) fn caught(x: f32) -> Self {
+        let (gas, times) = CAUGHT;
+        Self {
+            x,
+            age: 0.0,
+            gas,
+            times,
+        }
+    }
+}
 
 pub(crate) struct Life {
     supply: Noise,
@@ -269,6 +310,35 @@ impl Life {
         spread_out(sources, &mut sim.release, EXIT / layer(sim.h), room);
         length
     }
+
+    /// Adds the gas of the `flares` to what `fill_sources` gave the wood around them, each
+    /// a step older, and drops those that have burnt out.
+    pub(crate) fn fill_flares(
+        &self,
+        sim: &mut Sim,
+        sources: &[Source],
+        flares: &mut Vec<Flare>,
+        weather: &Weather,
+        reach: f32,
+    ) {
+        let most = EXIT / layer(sim.h);
+        for flare in flares.iter_mut() {
+            flare.age += DT;
+            let (rise, fall) = flare.times;
+            let near = |s: &Source| {
+                let d = (s.x - flare.x) / FLARE_REACH;
+                burning(s.x, reach) * s.gas * (-d * d).exp()
+            };
+            let whole: f32 = sources.iter().map(near).sum();
+            let now = (1.0 - (-flare.age / rise).exp()) * (-flare.age / fall).exp();
+            let gas = weather.release * now * VENTS * flare.gas / (sim.h * sim.h);
+            for s in sources {
+                let r = &mut sim.release[s.cell];
+                *r = (*r + gas * near(s) / whole.max(1e-9)).min(most.max(*r));
+            }
+        }
+        flares.retain(|flare| flare.age < 5.0 * flare.times.1);
+    }
 }
 
 /// Gas the wood gives off at `intensity`, from 0 to 1, in litres a second per meter of
@@ -284,7 +354,7 @@ pub fn gas_per_meter(intensity: f32) -> f32 {
 }
 
 /// `x` within 0 and 1, and 0 for a NaN.
-fn fraction(x: f32) -> f32 {
+pub(crate) fn fraction(x: f32) -> f32 {
     if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
 }
 
