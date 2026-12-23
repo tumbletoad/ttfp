@@ -74,6 +74,8 @@ While the fire burns in sight the page asks the browser to keep the display on, 
 
 Press **S** or turn on **Full screen** in **Display** to fill the whole screen. Press S again or Escape to return. An iPhone does not offer this to web pages, so the choice is hidden there.
 
+Press **O** or turn on **Small window** in **Display** to float the fire above your other windows. Put it in a corner, drag it to the size you like and work on. The fire keeps burning there while you use another tab or program. The small window only shows the fire. You tend it in the tab. Close the window or press O again to bring the fire back. Chrome and Edge offer this on a computer. Elsewhere the choice is hidden.
+
 **Shortcuts** lists the keys and the mouse and touch controls. Use the left and right arrow keys to switch tabs when a tab has focus.
 
 | Key | Action |
