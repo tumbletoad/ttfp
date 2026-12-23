@@ -308,6 +308,7 @@ async function start(): Promise<void> {
     const dpr = view.devicePixelRatio || 1;
     const w = canvas.clientWidth * dpr;
     const h = canvas.clientHeight * dpr;
+    // The browser crops a picture of another shape, so the limits must keep the window's.
     const k = Math.min(s, 7680 / w, 4320 / h);
     return [Math.max(Math.round(w * k), 16), Math.max(Math.round(h * k), 16)];
   };
@@ -942,12 +943,10 @@ async function start(): Promise<void> {
   // A hidden tab can outlive the recovery window without drawing a single frame.
   let recoverySteps = priorLosses > 0 ? RECOVERED / DT : 0;
   let last = performance.now();
-  // Dragging the window's edge asks for a new size every frame. Follow it ten times a second.
-  let resized = false;
-  let resizeAt = 0;
+  let resizeAt = Infinity;
   const observer = new ResizeObserver(() => {
     stopStirring();
-    resized = true;
+    resizeAt = performance.now() + 100;
   });
   observer.observe(canvas);
   let density = view.devicePixelRatio;
@@ -1030,7 +1029,7 @@ async function start(): Promise<void> {
     small.checked = view !== window;
     document.body.classList.toggle('afloat', small.checked);
     refresh = new Refresh();
-    resized = true;
+    resizeAt = 0;
     schedule();
   };
   const float = async (): Promise<void> => {
@@ -1048,7 +1047,7 @@ async function start(): Promise<void> {
     // The page hides a pointer at rest and shows it with its buttons. This window has none.
     pip.document.body.className = 'controls';
     pip.document.head.append(document.querySelector('style')!.cloneNode(true));
-    pip.addEventListener('resize', () => { resized = true; });
+    pip.addEventListener('resize', () => { resizeAt = performance.now() + 100; });
     pip.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) pip.close(); });
     pip.addEventListener('pagehide', () => show(window));
     show(pip);
@@ -1082,12 +1081,12 @@ async function start(): Promise<void> {
     // A move to a display with another scale keeps the size in CSS pixels, so the observer stays silent.
     if (view.devicePixelRatio !== density) {
       density = view.devicePixelRatio;
-      resized = true;
-    }
-    if (resized && now >= resizeAt) {
-      const [nw, nh] = size();
-      resized = false;
       resizeAt = now + 100;
+    }
+    if (now >= resizeAt) {
+      // Quality may have changed while the window was settling.
+      const [nw, nh] = size();
+      resizeAt = Infinity;
       fitArea();
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
