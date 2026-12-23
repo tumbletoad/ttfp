@@ -453,9 +453,10 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     let d2 = 1.0 + lift * lift;
     let bank = lift / (d2 + 6.0 * b.room.r);
     let local = (0.56 * coal + b.room * bank * (0.30 + 0.46 * under)) / d2;
-    // As the floor recedes, light scattered by the room reveals
-    // the grain. Limit the fill close to the flames.
-    let reflected = b.pool * lift / d2 + max(room.r, 0.0);
+    // Above the pile, light scattered from the wider bed still reaches
+    // the grain, even when the flames are low.
+    let glow = smoothstep(1.0, 2.0, lift) * seen * b.room.r;
+    let reflected = b.pool * lift / d2 + max(room.r, 0.0) + glow;
     let floor_view = mix(0.052, 1.0, 1.0 / d2);
     let indirect = (0.36 + 1.18 * facing) * reflected / (floor_view + 12.0 * reflected);
     let scattered = mix(V.tint.rgb, vec3f(1.0), 0.15) * indirect;
