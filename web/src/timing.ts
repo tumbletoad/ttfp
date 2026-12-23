@@ -170,10 +170,10 @@ export class Timing {
   private readonly reading = new Set<Promise<void>>();
   private gcd = 0n;
   private readonly wholes = new Map<string, Stretch>();
-  /** A frame's begins and ends, ns, and the sweep's scratch, made once so a frame allocates none. */
-  private begin: Float64Array;
-  private end: Float64Array;
-  private order: Uint32Array;
+  /** Reuse one frame's scratch. A still pile needs only a fraction of the query budget. */
+  private begin = new Float64Array(32);
+  private end = new Float64Array(this.begin.length);
+  private order = new Uint32Array(this.begin.length);
   /** With `method`: the stages it could not time, by name. */
   readonly unavailable = new Map<string, Unavailable>();
   /** Called with the times of each frame a record asked for, and with NaN for one not read. */
@@ -192,12 +192,6 @@ export class Timing {
       this.busy.push(false);
       this.labels.push([]);
     }
-    for (let i = 0; i < this.count / 2; i++) {
-      this.writes.push({ querySet: this.set, beginningOfPassWriteIndex: 2 * i, endOfPassWriteIndex: 2 * i + 1 });
-    }
-    this.begin = new Float64Array(this.count);
-    this.end = new Float64Array(this.count);
-    this.order = new Uint32Array(this.count);
   }
 
   /** Whether passes are timed now: for the meter, or when asked for. */
@@ -220,21 +214,17 @@ export class Timing {
       return undefined;
     }
     if (this.used === 0) this.frameGeneration = this.generation;
-    if (!this.method) {
-      this.current.push(label);
-      const writes = this.writes[this.used / 2];
-      this.used += 2;
-      return writes;
-    }
     if (this.used + 2 > this.count) {
       this.spans.push({ name: label, begin: -1, end: -1, whole: true });
       return undefined;
     }
-    // Stages timed inside a pass take one query each, so a pass may start at an odd one.
-    const writes = this.used % 2 === 0 ? this.writes[this.used / 2] : { querySet: this.set, beginningOfPassWriteIndex: this.used, endOfPassWriteIndex: this.used + 1 };
-    this.spans.push({ name: label, begin: this.used, end: this.used + 1, whole: true });
+    const begin = this.used;
+    if (this.method) this.spans.push({ name: label, begin, end: begin + 1, whole: true });
+    else this.current.push(label);
     this.used += 2;
-    return writes;
+    // Inside a pass each stage takes one query, so the next pair can start at an odd index.
+    const pair = this.method === 'inside' ? begin : begin / 2;
+    return this.writes[pair] ??= { querySet: this.set, beginningOfPassWriteIndex: begin, endOfPassWriteIndex: begin + 1 };
   }
 
   /** With `method`: the pass just begun, which the stages that follow cut up. */
@@ -354,9 +344,10 @@ export class Timing {
       const each: number[] | undefined = tagged || staged ? [] : undefined;
       const count = staged ? spans.length : n / 2;
       if (count > this.begin.length) {
-        this.begin = new Float64Array(count);
-        this.end = new Float64Array(count);
-        this.order = new Uint32Array(count);
+        const capacity = Math.max(count, Math.min(this.count / 2, 2 * this.begin.length));
+        this.begin = new Float64Array(capacity);
+        this.end = new Float64Array(capacity);
+        this.order = new Uint32Array(capacity);
       }
       for (let i = 0; i < count; i++) {
         const s = staged ? spans[i] : undefined;
