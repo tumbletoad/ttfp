@@ -437,6 +437,8 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params }, hours: fire.tending.hours });
     thermo.reset();
     fire.beforeStep = hands.sample;
+    // Open on the dark, like the first shot of a film.
+    canvas.animate({ opacity: [0, 1] }, 1000);
     cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
