@@ -15,7 +15,7 @@ import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { UI_SIZES, type UiSize, fit } from './size';
 import { cpu } from './profile';
 import { type Action, tending } from './tend';
-import { type RecordState, type Recording, Recorder } from './record';
+import { type RecordState, type Recording, Recorder, summary } from './record';
 import { PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
 import { canWidenPile, type Opening } from './scene';
@@ -1202,6 +1202,8 @@ async function start(): Promise<void> {
         recordLimit();
       });
     },
+    /** What `record` measures, in short. */
+    bench: async (seconds: number) => summary(await hooks.record(seconds)),
     /** Steps the fire `steps` solver steps, handed to it `per` at a time as a display's frames would. */
     async batched(steps: number, per: number): Promise<void> {
       const end = fire.steps + steps;

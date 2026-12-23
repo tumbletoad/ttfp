@@ -24,6 +24,7 @@ const frames = Number(opt('frames', '1'));
 const every = Number(opt('every', '2'));
 const bench = opt('bench');
 const loop = opt('loop');
+if (bench !== undefined && !(bench > 0 && bench < Infinity)) throw new RangeError(`--bench takes a number of seconds, not ${bench}`);
 const query = new URLSearchParams({ seed: opt('seed', '1'), timing: '1' });
 for (const k of ['burn', 'spread', 'draft', 'chimney', 'sparks', 'grid', 'scale']) {
   const v = opt(k);
@@ -49,18 +50,8 @@ await withChrome({ flags }, async (browser, origin) => {
   const info = await tab.evaluate(() => ({ adapter: window.ttfp.adapter, size: window.ttfp.size, tending: window.ttfp.tending }));
   console.log(JSON.stringify(info));
   if (bench) {
-    const r = await tab.evaluate((s) => window.ttfp.record(s), Number(bench));
-    const drawn = r.frames.filter((f) => f.drawn);
-    const stats = (values) => {
-      const xs = values.filter((x) => x !== null).sort((a, b) => a - b);
-      const at = (share) => xs[Math.floor(share * (xs.length - 1))];
-      return xs.length ? { mean: xs.reduce((a, b) => a + b, 0) / xs.length, p50: at(0.5), p99: at(0.99), max: at(1) } : undefined;
-    };
-    console.log(JSON.stringify({
-      seconds: r.seconds, frames: drawn.length, steps: drawn.reduce((a, f) => a + f.steps, 0), gpuFramesTimed: r.gpu.framesTimed,
-      cpuMs: stats(drawn.map((f) => f.cpuMs)), intervalMs: stats(r.frames.slice(1).map((f, i) => f.t - r.frames[i].t)),
-      gpuMs: stats(drawn.map((f) => f.gpuMs)), passes: r.gpu.passes,
-    }, null, 1));
+    const r = await tab.evaluate((s) => window.ttfp.bench(s), Number(bench));
+    console.log(JSON.stringify(r, null, 1));
   } else {
     mkdirSync(out, { recursive: true });
     const t0 = Date.now();
