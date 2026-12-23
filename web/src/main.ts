@@ -306,9 +306,10 @@ async function start(): Promise<void> {
   let view: Window = window;
   const size = (s = scaleNow()): [number, number] => {
     const dpr = view.devicePixelRatio || 1;
-    const w = Math.max(Math.round(canvas.clientWidth * dpr * s), 16);
-    const h = Math.max(Math.round(canvas.clientHeight * dpr * s), 16);
-    return [Math.min(w, 7680), Math.min(h, 4320)];
+    const w = canvas.clientWidth * dpr;
+    const h = canvas.clientHeight * dpr;
+    const k = Math.min(s, 7680 / w, 4320 / h);
+    return [Math.max(Math.round(w * k), 16), Math.max(Math.round(h * k), 16)];
   };
 
   let lost = false;
@@ -941,10 +942,12 @@ async function start(): Promise<void> {
   // A hidden tab can outlive the recovery window without drawing a single frame.
   let recoverySteps = priorLosses > 0 ? RECOVERED / DT : 0;
   let last = performance.now();
-  let resizeAt = Infinity;
+  // Dragging the window's edge asks for a new size every frame. Follow it ten times a second.
+  let resized = false;
+  let resizeAt = 0;
   const observer = new ResizeObserver(() => {
     stopStirring();
-    resizeAt = performance.now() + 100;
+    resized = true;
   });
   observer.observe(canvas);
   let density = view.devicePixelRatio;
@@ -1027,7 +1030,7 @@ async function start(): Promise<void> {
     small.checked = view !== window;
     document.body.classList.toggle('afloat', small.checked);
     refresh = new Refresh();
-    resizeAt = 0;
+    resized = true;
     schedule();
   };
   const float = async (): Promise<void> => {
@@ -1045,7 +1048,7 @@ async function start(): Promise<void> {
     // The page hides a pointer at rest and shows it with its buttons. This window has none.
     pip.document.body.className = 'controls';
     pip.document.head.append(document.querySelector('style')!.cloneNode(true));
-    pip.addEventListener('resize', () => { resizeAt = performance.now() + 100; });
+    pip.addEventListener('resize', () => { resized = true; });
     pip.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) pip.close(); });
     pip.addEventListener('pagehide', () => show(window));
     show(pip);
@@ -1079,12 +1082,12 @@ async function start(): Promise<void> {
     // A move to a display with another scale keeps the size in CSS pixels, so the observer stays silent.
     if (view.devicePixelRatio !== density) {
       density = view.devicePixelRatio;
-      resizeAt = now + 100;
+      resized = true;
     }
-    if (now >= resizeAt) {
-      // Quality may have changed while the window was settling.
+    if (resized && now >= resizeAt) {
       const [nw, nh] = size();
-      resizeAt = Infinity;
+      resized = false;
+      resizeAt = now + 100;
       fitArea();
       if (nw !== w || nh !== h) {
         apply(nw, nh, rowsNow());
