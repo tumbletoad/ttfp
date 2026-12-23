@@ -130,7 +130,7 @@ body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
   transform: scale(var(--panel-scale, 1)); transform-origin: 50% 0;
 }
 #paused[open] { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; }
-#paused > * { padding-inline: 12px; font-weight: 500; }
+#paused > * { padding-inline: 6px; font-weight: 500; }
 #paused > button { background: #61371e; }
 #photo { display: flex; align-items: center; justify-content: center; min-height: 44px; width: 78px; color: var(--dim); text-decoration: none; border-radius: 6px; }
 #photo[href] { color: var(--gold); }
@@ -440,6 +440,7 @@ Remove <kbd aria-hidden="true">X</kbd></button>
 <p id="thermo-said" class="said" aria-live="polite"></p>
 <dialog id="paused" aria-label="Fire paused">
 <button id="resume" type="button" aria-keyshortcuts="P Escape"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8Z"/></svg>Resume</button>
+<button id="step" type="button" aria-keyshortcuts=".">Next frame</button>
 <a id="photo" download="hearth.png" tabindex="0" aria-live="polite">Save photo</a>
 </dialog>
 <dialog id="panel" aria-labelledby="heading">
@@ -644,6 +645,7 @@ Keep the screen on<input type="checkbox" name="awake"></label>
 <dt class="small">Small window</dt><dd class="small"><kbd>O</kbd></dd>
 <dt>Performance meter</dt><dd><kbd>M</kbd></dd>
 <dt>Pause for a photo or resume</dt><dd><kbd>P</kbd></dd>
+<dt>Next frame while paused</dt><dd><kbd>.</kbd></dd>
 </dl>
 </details>
 <dl>
