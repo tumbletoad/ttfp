@@ -224,6 +224,9 @@ summary::-webkit-details-marker { display: none; }
   :is(#fire, #display) :is(.row, summary, .choices label, button) { min-height: max(32px, 44px / var(--panel-scale, 1)); }
   :is(#fire, #display) .choices { flex-wrap: wrap; }
   :is(#fire, #display) .choices label { flex: auto; min-width: calc(44px / var(--panel-scale, 1)); text-align: center; }
+  #panel form > #display { row-gap: 3px; padding-block: 4px; }
+  #display .choices { padding-block: 2px; }
+  #display :is(.row, .choices label) { min-height: max(2em, 44px / var(--panel-scale, 1)); }
   #air + .choices label { flex-direction: row; }
   #fire .choices svg { width: 25px; height: 15px; stroke-width: 2.4; }
   #fire .actions { display: flex; flex-wrap: wrap; padding: 0; border: 0; }
@@ -554,6 +557,12 @@ Performance meter<kbd aria-hidden="true">M</kbd><input type="checkbox" name="met
 <label><input type="radio" name="fps" value="30">30 fps</label>
 <label><input type="radio" name="fps" value="60">60 fps</label>
 <label><input type="radio" name="fps" value="uncapped">Match display</label>
+</div>
+<div class="name" id="brightness">Brightness</div>
+<div class="choices" role="radiogroup" aria-labelledby="brightness">
+<label><input type="radio" name="brightness" value="dim">Dim</label>
+<label><input type="radio" name="brightness" value="normal">Normal</label>
+<label><input type="radio" name="brightness" value="bright">Bright</label>
 </div>
 <div class="name" id="ui">Interface size</div>
 <div class="choices" role="radiogroup" aria-labelledby="ui">

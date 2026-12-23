@@ -8,7 +8,7 @@ import type { Timing } from '../src/timing';
 Object.assign(globalThis, { location: { href: 'http://localhost/?seed=1' }, crossOriginIsolated: false });
 
 const state: RecordState = {
-  fps: '60', quality: 'auto', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
+  fps: '60', quality: 'auto', brightness: 'normal', level: 0, scale: 1, canvas: [1280, 720], viewport: [1280, 720], dpr: 1,
   solver: '3d', grid: [832, 384], slices: 12, volume: [416, 192, 12], flow: [208, 96, 12], visibility: 'visible', meter: false, timed: true,
 };
 
