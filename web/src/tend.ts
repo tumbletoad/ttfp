@@ -24,7 +24,7 @@ type Trim = {
   tilt?: Tilt;
   depth?: { at: number; back: number; front: number };
   wheel: number;
-  pending?: { wheel: number; tilt?: number; depth?: number };
+  pending?: { tilt?: number; depth?: number };
 };
 
 const NOTCH = Math.PI / 40;
@@ -932,8 +932,7 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
     // most one notch of unfinished travel. Reverse from the physical pose.
     const grouped = pressed && trim.pending;
     // The axes can arrive separately. Keep each previous goal until that axis reports or the step ends.
-    const batch = trim.pending ?? { wheel: trim.wheel, tilt: trim.tilt?.goal, depth: trim.depth?.at };
-    const carry = pressed ? 1 - smooth((now - batch.wheel) / STILL) : 0;
+    const batch = trim.pending ?? { tilt: trim.tilt?.goal, depth: trim.depth?.at };
     const wheel = (axis: 'tilt' | 'depth', at: number, notch: number, ticks: number, previous = at) => {
       // A turn on its own must not stop a side stroke short of the depth it asked for.
       if (!ticks) return grouped || origin || axis === 'depth' ? previous : at;
@@ -941,8 +940,8 @@ export function tending(canvas: HTMLCanvasElement, add: HTMLButtonElement, fire:
       batch[axis] = undefined;
       // Same-frame notches can add up until the wheel changes direction.
       if (grouped && prior === undefined && step * (previous - at) >= 0) return previous + step;
-      const pending = Math.min(notch * carry, sign * ((prior ?? previous) - at));
-      return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), pending));
+      const left = sign * ((prior ?? previous) - at);
+      return at + step + sign * Math.max(0, Math.min(notch - Math.abs(step), left));
     };
     trim.wheel = now;
     trim.pending = pressed || moving(hand.trail, now) ? batch : undefined;
