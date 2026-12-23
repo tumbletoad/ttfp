@@ -392,6 +392,22 @@ test('one sample per fixed step, identical with one to four steps per draw', () 
   assert.deepEqual(play(4), single);
 });
 
+test('a wide swipe reaches the gas solver once and leaves no trail to the mouse', () => {
+  const fire = hearth();
+  const gust = () => {
+    fire.advance(DT, defaults(), 1);
+    const step = fire.volume.grid.step;
+    return Array.from(step.slice(STEP.stroke + 2, STEP.stroke + 4));
+  };
+  fire.stir(0.25, 0.625, { x: -0.25, y: 0.5 });
+  assert.deepEqual(gust(), [0.5, 0.125]);
+  fire.stir(0.125, 0.625);
+  assert.deepEqual(gust(), [0, 0]);
+  fire.stir(0.125, 0.5);
+  assert.deepEqual(gust(), [0, -0.125]);
+  assert.deepEqual(gust(), [0, 0]);
+});
+
 test('only dragging against the coals brushes ash, without a spark burst', () => {
   const slide = (y: number, z: number) => {
     const fire = hearth(), params = defaults();

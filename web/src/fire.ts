@@ -113,7 +113,7 @@ export class Fire {
   /** Seconds since wood, a tool, a stroke or a breath last fed or moved the air. */
   private calm = 0;
   private readonly clock = new Clock();
-  private stroke?: { x: number; y: number; toX: number; toY: number };
+  private stroke?: { x: number; y: number; toX: number; toY: number; once?: boolean };
   private tip?: { tool: Tool; x: number; y: number; hit?: Hit; steam?: number };
   /** Where a breath lands along the bed, and how hard it blows, from 0 to 1. */
   private readonly breath = { x: 0, force: 0 };
@@ -387,8 +387,12 @@ export class Fire {
     this.k.device.queue.writeBuffer(this.sparkBuffer, 16, slots);
   }
 
-  /** One swept segment in picture meters per solver step, regardless of mouse polling rate. */
-  stir(x: number, y: number): void {
+  /** A contact supplies both ends. A hovering mouse continues from the last step. */
+  stir(x: number, y: number, from?: { x: number; y: number }): void {
+    if (from) {
+      this.stroke = { ...from, toX: x, toY: y, once: true };
+      return;
+    }
     const p = this.stroke;
     if (!p || Math.hypot(x - p.x, y - p.y) > 0.18) {
       this.stroke = { x, y, toX: x, toY: y };
@@ -465,6 +469,7 @@ export class Fire {
     } else {
       s[STEP.stroke + 2] = s[STEP.stroke + 3] = 0;
     }
+    if (p?.once) this.stroke = undefined;
     const stirred = this.scene.logs.length || tip || this.breath.force || s[STEP.stroke + 2] || s[STEP.stroke + 3];
     this.calm = stirred ? 0 : this.calm + DT;
   }
