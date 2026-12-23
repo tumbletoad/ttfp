@@ -5,7 +5,7 @@ import type { Poses } from '../src/poses';
 import { DT } from '../src/grid';
 import type { Log } from '../src/scene';
 
-Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8, COPY_SRC: 4 } });
+Object.assign(globalThis, { GPUBuffer: Object, GPUBufferUsage: { STORAGE: 128, COPY_DST: 8, COPY_SRC: 4 } });
 
 // The table as material.wgsl reads it: a header, then one Visit per owner.
 const HEADER = 4 + BANKS, WORDS = 8, TAU = SURFACE_TAU / DT;

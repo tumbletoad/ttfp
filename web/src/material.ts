@@ -1,6 +1,7 @@
 import type { Poses } from './poses';
 import { type Log, MAX_LOGS } from './scene';
 import { DT } from './grid';
+import { bind } from './pipelines';
 import type { Fuel } from './wood';
 
 type Visit = { tick: number; home: Log; weight: number; bank: number };
@@ -48,7 +49,7 @@ export class Material {
   }
 
   /** New bindings for both passes when the grid, mesh or heat storage changes. */
-  bind(poses: Poses, vertices: GPUBuffer): GPUBindGroupEntry[] | undefined {
+  bind(poses: Poses, vertices: GPUBuffer): Record<number, GPUBuffer> | undefined {
     // Until the first pickup all visits have mode zero. The surface pass
     // needs a read-only binding for points, but never reads it.
     if (poses.picked !== undefined) {
@@ -58,14 +59,9 @@ export class Material {
     const key = [poses.scene, this.field, vertices, points];
     if (key.every((b, k) => b === this.key[k])) return;
     this.key = key;
-    const bind = (binding: number, buffer: GPUBuffer) => ({ binding, resource: { buffer } });
-    const common = [bind(0, poses.scene), bind(6, this.field), bind(9, poses.transforms), bind(12, vertices), bind(21, this.table)];
-    if (this.points) {
-      this.group = this.d.createBindGroup({
-        layout: this.pipe.getBindGroupLayout(0), entries: [...common, bind(11, this.points)],
-      });
-    }
-    return [...common, bind(5, points)];
+    const common = { 0: poses.scene, 6: this.field, 9: poses.transforms, 12: vertices, 21: this.table };
+    if (this.points) this.group = bind(this.d, this.pipe, { ...common, 11: this.points });
+    return { ...common, 5: points };
   }
 
   prepare(encoder: GPUCommandEncoder, poses: Poses, time?: (name: string) => GPUComputePassTimestampWrites | undefined): void {

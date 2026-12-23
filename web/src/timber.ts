@@ -1,6 +1,6 @@
 import { CONTACT, FLOOR, FOOTING, SLANT } from './camera';
 import { Material } from './material';
-import { compile, shader } from './pipelines';
+import { bind, compile, shader } from './pipelines';
 import { type Log, MAX_LOGS, type Scene } from './scene';
 import type { Poses } from './poses';
 import { bound } from './solid';
@@ -134,9 +134,7 @@ export class Timber {
     // A removed piece can return after a resize. Drop its old projection too.
     this.boxes.length = poses.logs.length;
     const d = this.d;
-    const scn = { binding: 0, resource: { buffer: poses.scene } };
-    const transform = { binding: 9, resource: { buffer: poses.transforms } };
-    this.mesh = d.createBindGroup({ layout: this.project.getBindGroupLayout(0), entries: [scn, transform] });
+    this.mesh = bind(d, this.project, { 0: poses.scene, 9: poses.transforms });
     this.surfaces = surfaces.map(t => t.createView());
     const encoder = d.createCommandEncoder();
     this.draw(encoder, scene, poses, time);
@@ -154,27 +152,16 @@ export class Timber {
     }
     const pieces = grow ? logs.length : poses.refit;
     if (pieces) {
-      const fitGroup = this.d.createBindGroup({
-        layout: this.fit.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: poses.scene } }, { binding: 1, resource: { buffer: this.vertices } },
-          { binding: 7, resource: { buffer: poses.sweep } },
-        ],
-      });
       const fit = encoder.beginComputePass({ timestampWrites: time?.('fit') });
       fit.setPipeline(this.fit);
-      fit.setBindGroup(0, fitGroup);
+      fit.setBindGroup(0, bind(this.d, this.fit, { 0: poses.scene, 1: this.vertices, 7: poses.sweep }));
       fit.dispatchWorkgroups(Math.ceil(count / 64), pieces);
       fit.end();
     }
 
     const bindings = this.heat.bind(poses, this.vertices);
     if (bindings) {
-      this.material = this.d.createBindGroup({
-        layout: this.shade.getBindGroupLayout(0),
-        entries: [...bindings, { binding: 2, resource: this.idView }, { binding: 3, resource: this.depthView },
-          { binding: 10, resource: { buffer: this.feet } }, { binding: 7, resource: { buffer: poses.sweep } }],
-      });
+      this.material = bind(this.d, this.shade, { ...bindings, 2: this.idView, 3: this.depthView, 7: poses.sweep, 10: this.feet });
     }
     const material = this.material!;
     this.heat.prepare(encoder, poses, time);
