@@ -431,14 +431,15 @@ export class Wood {
       const a = sorted[i];
       for (let j = i + 1; j < sorted.length && sorted[j].x <= a.x + reach; j++) {
         const b = sorted[j];
-        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+        const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        const d2 = dx * dx + dy * dy + dz * dz;
         const same = Math.floor((a.owner - 1) / 3) === Math.floor((b.owner - 1) / 3);
         const along = same && Math.abs(a.owner - b.owner) === 1;
-        const gap = Math.max(0, d - (a.radius + b.radius));
+        const gap = Math.max(0, Math.sqrt(d2) - (a.radius + b.radius));
         if (gap >= 0.14 && !along) continue;
         // One symmetric path in both directions. Along the grain only adjacent thirds touch.
         const r = Math.min(a.radius, b.radius);
-        const path = same && !along ? 0 : Math.min(1, r * r / (d * d));
+        const path = same && !along ? 0 : Math.min(1, r * r / d2);
         // A neighbour screens about r²/(4d²) of the air around a face.
         if (!same) {
           a.air *= 1 - path / 4;
