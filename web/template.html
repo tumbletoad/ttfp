@@ -254,8 +254,8 @@ body:not(.keyless) .row kbd + input { margin-left: 0; }
   :is(#fire, #display) .choices label { flex: auto; min-width: calc(44px / var(--panel-scale, 1)); text-align: center; }
   #panel :is(#fire, #display) > .choices + details { border-top: 1px solid var(--line); margin-top: 8px; }
   #panel #fire > details + details { margin-top: -8px; }
-  /* The link stands in the padding, so the tab still fits a common laptop window without scrolling. */
-  #panel #fire > #explore { grid-column: 1 / -1; margin-block: -8px -13px; }
+  /* The links stand in the padding, so the tab still fits a common laptop window without scrolling. */
+  #panel #fire > #links { grid-column: 1 / -1; margin-block: -8px -13px; }
 }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .actions button, #manual-note button { flex: 1 1 130px; padding-inline: 10px; font-weight: 550; border-radius: 9px; }
@@ -267,12 +267,28 @@ body:not(.keyless) .row kbd + input { margin-left: 0; }
 #manual-note { display: flex; flex-wrap: wrap; gap: 8px; }
 #manual-note button { flex-direction: column; gap: 1px; padding-block: 4px; color: var(--gold); font: 550 13px/1.15 system-ui, sans-serif; box-shadow: inset 0 0 0 1px var(--line); }
 #manual-note small { color: var(--dim); font-size: 12px; font-weight: 400; }
-#explore {
-  display: flex; align-items: center; gap: 5px; width: max-content; min-height: max(32px, 44px / var(--panel-scale, 1)); margin: 0 auto -14px; padding-inline: 10px;
-  color: var(--dim); font-size: 12.5px; text-decoration: none; border-radius: 10px; outline-offset: -5px;
+#links { --reach: max(32px, 44px / var(--panel-scale, 1)); display: flex; margin: 0 -8px -14px; }
+#links a {
+  flex: none; display: flex; justify-content: center; align-items: center; gap: 5px; box-sizing: border-box; min-width: var(--reach); min-height: var(--reach); padding-inline: 8px;
+  color: var(--dim); font-size: 12.5px; line-height: 1.15; text-decoration: none; border-radius: 8px; outline-offset: -2px;
 }
-#explore:hover { color: var(--gold); text-decoration: underline; text-underline-offset: 3px; }
+#links a:hover { color: var(--gold); background: #ffce9218; }
+/* Where a wider font leaves too little room, these two words take a line each. */
+#links #explore { flex-shrink: 1; }
 #explore svg { width: 11px; height: 11px; }
+#toad { margin-right: auto; }
+#toad small { display: block; font-size: 11px; opacity: .85; }
+#links :is(#source, #posts) { padding: 0; }
+/* The marks of GitHub and X keep their own white. */
+#links :is(#source, #posts) svg { fill: #fff; stroke: none; width: 17px; height: 17px; opacity: .8; }
+#links :is(#source, #posts):is(:hover, :focus-visible) svg { opacity: 1; }
+#links #posts svg { width: 15px; height: 15px; }
+@media (max-width: 340px) {
+  #links { margin-inline: -4px; }
+  #links a { font-size: 12px; padding-inline: 4px; }
+  #explore svg { display: none; }
+}
+@media (max-width: 300px) { #links { display: grid; grid-template-columns: minmax(0, 1fr) auto; } }
 kbd {
   display: inline-block; min-width: 10px; padding: 3px 5px; border: 1px solid #ffc38647; border-bottom-width: 2px;
   border-radius: 5px; background: #f5c69c09; color: #f0d6b6; font: 500 11px/1 system-ui, sans-serif;
@@ -328,6 +344,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   #lcd, [data-scale], #reticle { forced-color-adjust: none; }
   #thermo-read, #triggers button { background: ButtonFace !important; color: ButtonText; border: 1px solid ButtonBorder; }
   #triggers [data-map][aria-pressed=true] { background: ButtonText !important; color: ButtonFace !important; }
+  #links :is(#source, #posts) svg { fill: currentColor; opacity: 1; }
   .compact #thermo-read { background: none !important; border: 0; }
   #triggers svg { stroke: currentColor; }
   .row input { appearance: auto; width: 20px; height: 20px; }
@@ -506,6 +523,14 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
   .remote #triggers:focus-within::before { content: "← → to choose, ↑ for tools, ↓ to aim"; }
 }
 .said { position: fixed; top: 0; left: 0; margin: 0; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* A quick start never shows it. The browser draws the fade by itself while the page is busy. */
+#lighting {
+  position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; gap: .6em; margin: 0; pointer-events: none;
+  color: var(--dim); font: clamp(16px, 1.3vw, 26px)/1.2 Georgia, serif; opacity: 0; animation: lighting .5s ease-out .35s forwards;
+}
+#lighting svg { width: 1.7em; height: 1.9em; color: #ffa866; }
+@keyframes lighting { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #lighting { animation-duration: 1ms; } }
 #message { position: fixed; inset: 0; display: grid; place-content: safe center; text-align: center; padding: 2rem; overflow: auto; overflow-wrap: anywhere; }
 #message h1 { font-size: 1.3rem; font-weight: 500; margin: 0 0 .6rem; }
 #message p { margin: .2rem 0; opacity: .75; }
@@ -513,6 +538,8 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 </head>
 <body>
 <canvas tabindex="-1" aria-label="Fireplace"></canvas>
+<p id="lighting" role="status"><svg viewBox="0 0 28 30" aria-hidden="true"><path d="M5 22C1 15 11 12 10 5c2 1 4 3 4 5 2-2 3-5 2-8 9 7 11 14 6 20M10 21c-3-4 3-6 4-9 0 3 7 5 4 9"/><path d="m3 24 22 4M3 28l22-4"/></svg>Lighting the fire…</p>
+<noscript><style>#lighting { display: none; }</style></noscript>
 <canvas id="meter" hidden></canvas>
 <button id="home" type="button">Bring the fire back</button>
 <i id="cue" aria-hidden="true"><svg viewBox="0 0 26 9"><path d="M2 2q11 9 22 0"/></svg></i>
@@ -675,7 +702,12 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 </button>
 <button id="previous" type="button" aria-keyshortcuts="Shift+R" title="Previous pile (Shift+R)" hidden>Previous pile</button>
 </div>
+<nav id="links" aria-label="Links">
 <a id="explore" href="https://ttasks.app/" target="_blank" rel="noopener noreferrer" title="Opens in a new tab">Explore TTasks<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h6v6M12 4l-8 8"/></svg></a>
+<a id="toad" href="https://tumbletoad.dev/" target="_blank" rel="noopener noreferrer" title="Opens in a new tab"><span>tumbletoad.dev <small>Site in progress</small></span></a>
+<a id="source" href="https://github.com/tumbletoad/ttfp" target="_blank" rel="noopener noreferrer" aria-label="TTFireplace on GitHub" title="TTFireplace on GitHub"><svg viewBox="0 0 98 96" aria-hidden="true"><path d="M41.4395 69.3848C28.8066 67.8535 19.9062 58.7617 19.9062 46.9902C19.9062 42.2051 21.6289 37.0371 24.5 33.5918C23.2559 30.4336 23.4473 23.7344 24.8828 20.959C28.7109 20.4805 33.8789 22.4902 36.9414 25.2656C40.5781 24.1172 44.4062 23.543 49.0957 23.543C53.7852 23.543 57.6133 24.1172 61.0586 25.1699C64.0254 22.4902 69.2891 20.4805 73.1172 20.959C74.457 23.543 74.6484 30.2422 73.4043 33.4961C76.4668 37.1328 78.0937 42.0137 78.0937 46.9902C78.0937 58.7617 69.1934 67.6621 56.3691 69.2891C59.623 71.3945 61.8242 75.9883 61.8242 81.252L61.8242 91.2051C61.8242 94.0762 64.2168 95.7031 67.0879 94.5547C84.4102 87.9512 98 70.6289 98 49.1914C98 22.1074 75.9883 6.69539e-07 48.9043 4.309e-07C21.8203 1.92261e-07 -1.9479e-07 22.1074 -4.3343e-07 49.1914C-6.20631e-07 70.4375 13.4941 88.0469 31.6777 94.6504C34.2617 95.6074 36.75 93.8848 36.75 91.3008L36.75 83.6445C35.4102 84.2188 33.6875 84.6016 32.1562 84.6016C25.8398 84.6016 22.1074 81.1563 19.4277 74.7441C18.375 72.1602 17.2266 70.6289 15.0254 70.3418C13.877 70.2461 13.4941 69.7676 13.4941 69.1934C13.4941 68.0449 15.4082 67.1836 17.3223 67.1836C20.0977 67.1836 22.4902 68.9063 24.9785 72.4473C26.8926 75.2227 28.9023 76.4668 31.2949 76.4668C33.6875 76.4668 35.2187 75.6055 37.4199 73.4043C39.0469 71.7773 40.291 70.3418 41.4395 69.3848Z"/></svg></a>
+<a id="posts" href="https://x.com/tumbletoaddev" target="_blank" rel="noopener noreferrer" aria-label="TumbleToad on X" title="TumbleToad on X"><svg viewBox="0 0 1200 1227" aria-hidden="true"><path d="M714.163 519.284L1160.89 0H1055.03L667.137 450.887L357.328 0H0L468.492 681.821L0 1226.37H105.866L515.491 750.218L842.672 1226.37H1200L714.137 519.284H714.163ZM569.165 687.828L521.697 619.934L144.011 79.6944H306.615L611.412 515.685L658.88 583.579L1055.08 1150.3H892.476L569.165 687.854V687.828Z"/></svg></a>
+</nav>
 </section>
 <section id="display" role="tabpanel" aria-labelledby="screen" hidden>
 <div class="rows">
@@ -790,9 +822,16 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 </dialog>
 <div id="message" hidden>
 <h1>The fire is out</h1>
-<p class="why"></p>
+<p class="why">This browser could not start it.</p>
 <p class="next">Reload the page to try again. If this keeps happening, restart the browser or update the graphics driver.</p>
 </div>
 <script>/*BUNDLE*/</script>
+<script>
+// A browser too old to read the script above would wait for the fire forever.
+if (!('started' in document.body.dataset)) {
+  document.getElementById('lighting').remove();
+  document.getElementById('message').hidden = false;
+}
+</script>
 </body>
 </html>

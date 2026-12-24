@@ -4,7 +4,9 @@
 //   node tools/controls.mjs [--shots DIR] [--only NAME]
 
 import assert from 'node:assert/strict';
-import { mkdirSync } from 'node:fs';
+import { once } from 'node:events';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { opt, withChrome } from './chrome.mjs';
 
@@ -1056,63 +1058,183 @@ await withChrome({}, async (browser, origin) => {
       }
       return f;
     },
+    async lighting() {
+      // A slow start says so, until the first frame or a failure takes its place.
+      const html = readFileSync(new URL('../dist/index.html', import.meta.url), 'utf8'), at = html.indexOf('<script>') + 8, end = html.indexOf('</script>', at);
+      let send = '', hold, release = () => {}, reached = () => {};
+      const server = createServer(async (_, res) => {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.write(html.slice(0, at));
+        reached();
+        await hold;
+        res.end(send);
+      }).listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const watched = () => {
+        const { animate } = Element.prototype;
+        window.fades = [];
+        Element.prototype.animate = function (...args) { const a = animate.apply(this, args); if (this.matches('canvas')) window.fades.push(a.effect.getTiming().duration); return a; };
+      };
+      const visit = async (what, { script = html.slice(at, end), address = '', init, wait = true, ...options } = {}) => {
+        const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, ...options });
+        context.setDefaultTimeout(20000);
+        await context.addInitScript(watched);
+        if (init) await context.addInitScript(init);
+        const page = await context.newPage(), status = page.locator('#lighting'), started = new Promise(resolve => { reached = resolve; });
+        send = script + html.slice(end);
+        hold = new Promise(resolve => { release = resolve; });
+        const loaded = page.goto(`http://127.0.0.1:${server.address().port}/${address}`);
+        // A check that fails first closes the page under it.
+        loaded.catch(() => {});
+        await started;
+        if (wait) {
+          // The script has not arrived yet.
+          const delay = await page.waitForFunction(() => document.querySelector('#lighting')?.getAnimations()[0]?.effect.getTiming().delay).then(d => d.jsonValue());
+          assert.ok(delay >= 300, `${what}: a quick start flashes the status`);
+          await page.waitForFunction(() => { const e = document.querySelector('#lighting'); return e && getComputedStyle(e).opacity === '1'; });
+          assert.equal(await page.getByRole('status').filter({ hasText: 'Lighting the fire…' }).count(), 1, what);
+          assert.equal(await status.evaluate(e => getComputedStyle(e).pointerEvents), 'none', what);
+          if (shots) await page.screenshot({ path: join(shots, `lighting-${what.replaceAll(' ', '-')}.png`) });
+        }
+        release();
+        await loaded;
+        return { page, status, context };
+      };
+      try {
+        // Errors of something else in the page, such as an extension, are no reason to give up.
+        const noise = () => { let n = 0; setInterval(() => { if (n++ % 2) JSON.parse('{'); throw new Error('unrelated'); }, 40); };
+        for (const [what, options] of [['fire', { init: noise }], ['still', { address: '?still=1', reducedMotion: 'reduce', viewport: { width: 390, height: 844 } }]]) {
+          const { page, status, context } = await visit(what, options);
+          await status.waitFor({ state: 'detached' });
+          const now = await page.evaluate(() => ({ ready: window.ttfp.ready, steps: window.ttfp.steps, message: !document.querySelector('#message').hidden, canvas: !document.querySelector('canvas').hidden }));
+          assert.ok(now.ready && now.canvas && !now.message, `${what}: ${JSON.stringify(now)}`);
+          // The first fire follows the status soon. A fresh one takes its time, and with less motion neither fades.
+          await page.keyboard.press('r');
+          const [first, fresh] = await page.evaluate(() => window.fades);
+          if (what === 'still') {
+            assert.equal(now.steps, 0, what);
+            assert.equal(first, undefined, what);
+          } else assert.ok(first <= 500 && fresh > first, `${what}: ${first}, ${fresh}`);
+          if (shots) await page.screenshot({ path: join(shots, `lighting-${what}-after.png`) });
+          await context.close();
+        }
+        for (const [what, options, why] of [
+          ['no WebGPU', { init: () => delete Navigator.prototype.gpu }, /WebGPU is not available/],
+          ['no adapter', { init: () => { GPU.prototype.requestAdapter = async () => null; } }, /no graphics adapter/],
+          ['no device', { init: () => { GPUAdapter.prototype.requestDevice = async () => { throw new Error('no device today'); }; } }, /no device today/],
+          ['a script it cannot read', { script: 'let = = 1;' }, /could not start/],
+          ['a script that stops', { script: 'throw new Error("stopped");' }, /could not start/],
+        ]) {
+          const { page, status, context } = await visit(what, options);
+          await page.locator('#message').waitFor({ state: 'visible' });
+          assert.equal(await status.count(), 0, what);
+          assert.match(await page.innerText('#message'), why, what);
+          await context.close();
+        }
+        const without = await visit('no scripts', { javaScriptEnabled: false, wait: false });
+        assert.ok(!await without.status.isVisible(), 'no scripts');
+        await without.context.close();
+      } finally {
+        release();
+        server.close();
+        server.closeAllConnections();
+      }
+      return open(1280, 720);
+    },
     async explore() {
-      // The link waits in Settings and asks the network for nothing until it is chosen. Then it leaves the fire as it is.
-      const site = 'https://ttasks.app/', name = 'Explore TTasks';
+      // The links wait in Settings and ask the network for nothing until one is chosen. Then the fire stays as it is.
+      const links = [
+        ['explore', 'Explore TTasks', 'https://ttasks.app/'],
+        ['toad', 'tumbletoad.dev Site in progress', 'https://tumbletoad.dev/'],
+        ['source', 'TTFireplace on GitHub', 'https://github.com/tumbletoad/ttfp'],
+        ['posts', 'TumbleToad on X', 'https://x.com/tumbletoaddev'],
+      ];
       const visit = async (width, height, how, options) => {
-        const asked = [];
+        const asked = [], went = () => asked.filter(r => r.isNavigationRequest()).map(r => r.url());
         const f = await open(width, height, { ...options, outside: asked }), { page } = f, { keyboard } = page, what = `${width}x${height}, ${how}`;
-        const link = page.getByRole('link', { name, exact: true });
+        const all = page.locator('a[href^="http"]');
         await settle(page);
-        assert.equal(await page.getByText(name).filter({ visible: true }).count(), 0, `${what}: only in Settings`);
+        assert.equal(await all.filter({ visible: true }).count(), 0, `${what}: only in Settings`);
         if (how === 'finger') {
           await page.touchscreen.tap(width / 2, height * 0.3);
           await f.shown(what);
           await settle(page);
           await page.touchscreen.tap(...await page.locator('#gear').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]));
         } else await keyboard.press('h');
-        await link.scrollIntoViewIfNeeded();
+        await all.first().scrollIntoViewIfNeeded();
         await settle(page);
-        const b = await link.boundingBox(), p = await page.locator('#panel').boundingBox();
-        assert.ok(b.height >= 43.9 && b.width >= 43.9, `${what}: ${b.width}x${b.height}`);
-        assert.ok(b.x >= p.x && b.x + b.width <= p.x + p.width && b.y >= p.y && b.y + b.height <= p.y + p.height + 1, `${what}: the link leaves the panel`);
-        await f.shot(`explore-${width}x${height}`);
-        assert.deepEqual(asked.map(r => r.url()), [], `${what}: nothing before it is chosen`);
-        const opened = page.waitForEvent('popup');
-        if (how === 'finger') await link.tap();
-        else if (how === 'mouse') await link.click();
-        else {
-          if (how === 'remote') {
-            // Down goes from row to row and ends on the link.
-            const seen = new Set();
-            for (let i = 0; i < 20 && await f.focus() !== 'explore'; i++) seen.add(await f.focus()), await keyboard.press('ArrowDown');
-            assert.ok(seen.has('relight'), [...seen].join());
-          } else for (let i = 0; i < 20 && await f.focus() !== 'explore'; i++) await keyboard.press('Tab');
-          assert.equal(await f.focus(), 'explore', what);
-          assert.notEqual(await link.evaluate(e => getComputedStyle(e).outlineStyle), 'none', `${what}: the focus shows`);
-          await f.shot(`explore-${width}x${height}-focus`);
-          await keyboard.press('Enter');
+        assert.equal(await all.count(), links.length);
+        const p = await page.locator('#panel').boundingBox(), tops = new Set();
+        for (const [id, name] of links) {
+          const link = page.getByRole('link', { name, exact: true }), b = await link.boundingBox();
+          assert.equal(await link.getAttribute('id'), id);
+          assert.ok(b.height >= 43.9 && b.width >= 43.9, `${what}, ${name}: ${b.width}x${b.height}`);
+          assert.ok(b.x >= p.x && b.x + b.width <= p.x + p.width && b.y >= p.y && b.y + b.height <= p.y + p.height + 1, `${what}: ${name} leaves the panel`);
+          tops.add(Math.round(b.y));
         }
-        const away = await opened;
-        await away.waitForLoadState();
-        assert.equal(away.url(), site);
-        assert.deepEqual(await away.evaluate(() => [window.opener, document.referrer]), [null, '']);
-        assert.equal((await asked[0].allHeaders()).referer, undefined);
-        await away.close();
-        assert.ok(page.url().startsWith(origin) && await page.evaluate(() => window.ttfp.ready && document.querySelector('#panel').open), `${what}: the fire stays`);
-        // Without a network the page still works and only the new tab fails.
+        assert.equal(tops.size, 1, `${what}: the links wrap`);
+        assert.ok(await page.getByText('Site in progress', { exact: true }).isVisible(), what);
+        await f.shot(`explore-${width}x${height}`);
+        if (width < 400) {
+          // Another system's font is wider. The two marks stay side by side, whatever happens to the words.
+          const wider = await page.addStyleTag({ content: '#links a { letter-spacing: .07em; }' });
+          for (const w of [width, 236]) {
+            await page.setViewportSize({ width: w, height });
+            await settle(page);
+            await page.locator('#posts').scrollIntoViewIfNeeded();
+            const [a, b, q] = await Promise.all(['#source', '#posts', '#panel'].map(id => page.locator(id).boundingBox()));
+            assert.ok(Math.abs(a.y - b.y) < 1 && b.x > a.x, `${w}x${height}: the marks part`);
+            assert.ok(b.x + b.width <= q.x + q.width && !await page.evaluate(() => { const e = document.querySelector('#fire'); return e.scrollWidth > e.clientWidth + 1; }), `${w}x${height}: the links leave the panel`);
+            await f.shot(`explore-${w}x${height}-wide-font`);
+          }
+          await wider.evaluate(e => e.remove());
+          await page.setViewportSize({ width, height });
+          await settle(page);
+          await all.first().scrollIntoViewIfNeeded();
+        }
+        assert.deepEqual(asked.map(r => r.url()), [], `${what}: nothing before one is chosen`);
+        const seen = [];
+        for (const [id, name, site] of links) {
+          const link = page.locator('#' + id), opened = page.waitForEvent('popup');
+          if (how === 'finger') await link.tap();
+          else if (how === 'mouse') await link.click();
+          else {
+            // A remote goes down from row to row, then along the links.
+            const next = how !== 'remote' ? 'Tab' : id === 'explore' ? 'ArrowDown' : 'ArrowRight';
+            for (let i = 0; i < 20 && await f.focus() !== id; i++) seen.push(await f.focus()), await keyboard.press(next);
+            assert.equal(await f.focus(), id, what);
+            assert.notEqual(await link.evaluate(e => getComputedStyle(e).outlineStyle), 'none', `${what}: the focus shows`);
+            if (id === 'toad') await f.shot(`explore-${width}x${height}-focus`);
+            await keyboard.press('Enter');
+          }
+          const away = await opened;
+          await away.waitForLoadState();
+          assert.equal(away.url(), site);
+          assert.deepEqual(await away.evaluate(() => [window.opener, document.referrer]), [null, ''], name);
+          assert.equal((await asked.find(r => r.url() === site).allHeaders()).referer, undefined, name);
+          await away.close();
+          await page.bringToFront();
+          assert.ok(page.url().startsWith(origin) && await page.evaluate(() => window.ttfp.ready && document.querySelector('#panel').open), `${what}: the fire stays`);
+        }
+        if (how === 'remote') {
+          assert.ok(seen.includes('relight'), seen.join());
+          await keyboard.press('ArrowLeft');
+          assert.equal(await f.focus(), 'source', 'Left goes back');
+        }
+        const sites = links.map(l => l[2]);
+        assert.deepEqual(went(), sites, what);
+        // Without a network the page still works and only the new tab would fail.
         await page.context().setOffline(true);
-        await page.bringToFront();
         await keyboard.press('Escape');
         await keyboard.press('h');
-        assert.ok(await link.isVisible(), what);
+        assert.equal(await all.filter({ visible: true }).count(), links.length, what);
         await page.click('#keys');
         const support = page.locator('#shortcuts p').filter({ hasText: 'support@tumbletoad.com' });
         await support.scrollIntoViewIfNeeded();
         assert.match(await support.innerText(), /Email support is not available yet/);
         assert.equal(await page.locator('a[href^="mailto:"]').count(), 0);
         await f.shot(`support-${width}x${height}`);
-        assert.deepEqual(asked.filter(r => r.isNavigationRequest()).map(r => r.url()), [site], what);
+        assert.deepEqual(went(), sites, what);
         assert.deepEqual(f.errors, []);
         return f;
       };

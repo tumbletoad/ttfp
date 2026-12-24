@@ -1,5 +1,10 @@
 # TTFireplace changelog
 
+## 1.0.1 (2026-12-24)
+
+- See **Lighting the fire…** when the start takes more than a moment, or a message if the browser cannot read the page's script. The first fire fades in faster.
+- Find TTasks, the TumbleToad site (in progress), the source on GitHub and TumbleToad on X at the end of the **Fire** tab in Settings. Each opens in a new tab. The fireplace still loads nothing from the network.
+
 ## 1.0.0 (2026-12-24)
 
 - Open the WebGPU fireplace from one offline HTML file. Tend the wood yourself or let the fire feed itself.
