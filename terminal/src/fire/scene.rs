@@ -56,15 +56,26 @@ const COAL_RIM: f32 = 0.004;
 /// more. Logs that touch in the picture lie at different depths, and air and flame
 /// pass between them.
 const INSET: f32 = 0.005;
-/// Charring wood cracks into irregular blocks: their size along the grain and around
-/// the log, meters, and the width of a crack.
-const BLOCK: (f32, f32) = (0.05, 0.02);
-const CRACK: f32 = 0.0025;
+/// Charring wood splits along the grain into strips about this wide around the log, meters.
+/// The rifts between them run deep for about `RIFT` at a time, and wander with the grain
+/// over about `BEND`.
+const STRIP: f32 = 0.016;
+const RIFT: f32 = 0.047;
+const BEND: (f32, f32) = (0.07, 0.04);
+/// As the wood burns, checks about this far apart cut the strips across into plates, meters.
+const CHECK: f32 = 0.026;
+/// Width of a crack, and how far from it the plates curl down, meters.
+const CRACK: f32 = 0.0022;
+const CURL: f32 = 0.005;
+/// The cracks are laid out around a log of this radius, meters, and shrink with a thinner one.
+const AROUND: f32 = 0.05;
+/// The fire eats at most this much off the outline of a log, meters.
+const EATEN: f32 = 0.006;
 /// How warm the heart of a log that is about to snap is, as `exposure` counts it.
 const HEART: f32 = 0.45;
 /// The same where flames lick around a log, and for a log beside the fire, warm on one
 /// side, as a share of one among the flames.
-const EDGE: f32 = 0.75;
+const EDGE: f32 = 0.9;
 const ONE_SIDE: f32 = 0.55;
 /// Width of the fibers of bark, meters.
 const FIBER: f32 = 0.006;
@@ -75,7 +86,9 @@ const NEARBY: f32 = 0.12;
 /// The warmth of a log does not show from this far, meters.
 const FAR: f32 = 0.3;
 /// Spacing of the growth rings on the cut end of a log, meters.
-const RING: f32 = 0.004;
+const RING: f32 = 0.011;
+/// Checks that split the cut end of a log.
+const CHECKS: i64 = 7;
 /// Wood gives off the most gas where another hot face lies across a gap narrower than
 /// about this, meters.
 const GAP: f32 = 0.04;
@@ -98,7 +111,7 @@ const WOOD_HEAT: f32 = 0.0;
 /// them warm and cool them about it, see `glow`.
 const EMBER_TEMP: f32 = 1230.0;
 /// The seams between pieces of charcoal run this much hotter than the embers, the
-/// pieces themselves cooler, and they differ by up to this much. The blocks of a charred
+/// pieces themselves cooler, and they differ by up to this much. The plates of a charred
 /// log differ less. An ash crust is this much cooler, and char far from any hot face this
 /// much cooler, kelvin.
 const VEIN_HEAT: f32 = 150.0;
@@ -303,6 +316,21 @@ impl Surfaces {
     }
 }
 
+/// The grain at a point of the surface of a log, and where it cracks as it chars.
+struct Grain {
+    /// How far the nearest rift along the grain and the nearest check across it lie, meters:
+    /// below 0 toward the underside and the start of the log.
+    rift: f32,
+    check: f32,
+    /// How deep that rift runs here, 0 to 1.
+    deep: f32,
+    /// Whether the wood here burns down early or late, whether it chars and glows more or
+    /// less than the wood around it, and its fibers, each -1 to 1.
+    weak: f32,
+    key: f32,
+    fiber: f32,
+}
+
 /// A log that lies near a column of the picture: its number, the least box around it, and
 /// how much farther away it seems by its warmth, meters. One on its way is still cold, and
 /// one that falls apart goes cold.
@@ -352,7 +380,7 @@ pub(crate) struct Scene {
     logs: Vec<Log>,
     lumps: Noise,
     pieces: Noise,
-    blocks: Noise,
+    bark: Noise,
     bricks: Noise,
     surfaces: Surfaces,
 }
@@ -401,7 +429,7 @@ impl Scene {
             logs: Vec::new(),
             lumps: Noise::new(&mut rng),
             pieces: Noise::new(&mut rng),
-            blocks: Noise::new(&mut rng),
+            bark: Noise::new(&mut rng),
             bricks: Noise::new(&mut rng),
             surfaces: Surfaces::default(),
         }
@@ -718,6 +746,7 @@ impl Scene {
         let fill = |d: f32| (d / self.pitch + 0.5).clamp(0.0, 1.0);
         let lay = |s: Surface, n: usize| {
             let (along, across, outside) = self.logs[n].local([x, y]);
+            let outside = outside + self.eaten(&self.logs[n], along, across, outside);
             let cover = fill(-outside) * (1.0 - self.logs[n].crumbled());
             if cover > 0.0 {
                 let wood = self.wood(n, x, y, along, across, near);
@@ -842,8 +871,8 @@ impl Scene {
         (-self.nearest(x, y, near, |_| true) / WARMTH).exp()
     }
 
-    /// Charred wood: near black and cracked into irregular blocks, grey with ash where
-    /// it faces up and the fire has burnt it out, and glowing in the cracks and along
+    /// Charred wood: near black, split along the grain and checked across it, grey with ash
+    /// where it faces up and the fire has burnt it out, and glowing in the cracks and along
     /// the edges where hot faces are near. A log that points at the viewer shows its
     /// cut end.
     fn wood(&self, n: usize, x: f32, y: f32, along: f32, across: f32, near: &[Near]) -> Surface {
@@ -882,49 +911,71 @@ impl Scene {
             (1.0 - flat).sqrt(),
         ];
 
-        // The blocks on the unrolled surface. Where the surface turns away, a crack
-        // looks narrower by the turn.
-        let around = b.asin() * r;
-        let lane = log.grain as f32 * 37.0;
-        let grain = (along + log.start) / BLOCK.0 + lane;
-        let (first, next, key) = self.blocks.cells(grain, around / BLOCK.1);
-        let apart = 0.5 * (next - first) * BLOCK.1 * normal[2].max(0.3);
-        // Some cracks run deep and glow, others stay shallow and dark.
-        let deep = smooth(
-            1.5 * self.blocks.at(
-                f64::from((along + log.start) / (2.0 * BLOCK.0) + lane),
-                f64::from(around / (2.0 * BLOCK.1)) + 50.0,
-            ) + 0.5,
+        // The unrolled surface. The cracks keep their place on it as the log thins.
+        let (u, v) = (along + log.start, b.asin() * AROUND);
+        let grain = self.grain(log.grain, u, v);
+        let (key, fiber) = (grain.key, grain.fiber);
+        // Where the surface turns away, it looks narrower by the turn.
+        let seen = normal[2].max(0.3) * r / AROUND;
+        let (rift, check) = (grain.rift.abs() * seen, grain.check.abs());
+        // It burns down unevenly, here faster than there.
+        let old = smooth(1.2 * log.burnt + 0.5 * grain.weak + 0.1) * log.charred;
+        // Rifts run along the grain from the start. Checks open across it as the wood burns,
+        // here before there.
+        let split = smooth(3.0 * old - 0.3);
+        let line = |apart: f32, width: f32| {
+            let soft = 1.4 * self.pitch.max(width);
+            (1.0 - apart / soft).max(0.0) * (2.0 * width / soft).min(1.0)
+        };
+        let width = CRACK * (0.7 + 0.8 * old);
+        let (rifts, checks) = (
+            line(rift, width * (0.4 + grain.deep)) * grain.deep * smooth(2.5 * normal[2]),
+            line(check, 0.8 * width) * split,
         );
-        let width = CRACK * (0.4 + 1.2 * deep);
-        let crack =
-            (1.0 - apart / self.pitch.max(width)).max(0.0) * (2.0 * width / self.pitch).min(1.0);
+        let crack = rifts.max(checks);
+        let deep = grain.deep.max(split);
+        let apart = rift.min(check + 0.02 * (1.0 - split));
+        let edge = (COAL_RIM * (r / AROUND).min(1.0)).max(0.7 * self.pitch);
+        let rim = (-apart / edge).exp();
+        // The plates curl down at their edges, as far as the pixels show it.
+        let bent = CURL.max(self.pitch);
+        let curl =
+            |to: f32, by: f32| by * CURL / bent * to.signum() * (1.0 - to.abs() / bent).max(0.0);
+        let (tip, roll) = (
+            curl(grain.check, 0.8 * split),
+            curl(grain.rift, 0.5 + 0.4 * grain.deep),
+        );
+        let normal = {
+            let n = [0, 1].map(|c| normal[c] + tip * log.axis[c] + roll * up[c]);
+            let long = (n[0] * n[0] + n[1] * n[1] + normal[2] * normal[2])
+                .sqrt()
+                .max(1e-6);
+            [n[0] / long, n[1] / long, normal[2] / long]
+        };
 
-        // The underside glows block by block where it faces the embers, brightest at
+        // The underside glows plate by plate where it faces the embers, brightest at
         // the edges, and the cracks glow wherever hot faces are near.
         let hot = self.exposure(x, y, n, near);
-        let below = smooth(0.5 - 2.0 * normal[1]);
-        // The bark chars from the hot side up, and block by block.
-        let char = smooth(2.4 * log.charred + below * hot + 0.3 * key - 0.7);
+        let below = smooth(0.5 - 2.0 * b * up[1]);
+        // The bark chars from the hot side up, and plate by plate.
+        let char = smooth(2.4 * log.charred + below * hot + 0.2 * key + 0.15 * fiber - 0.7);
         // The heart of a burnt-down log glows all over, and more of it is ash.
         let hot = hot.max(HEART * smooth(2.0 * log.burnt - 0.7)) * char;
         let ends = [along, log.length - along];
         let torn = [0, 1].map(|n| log.torn[n] * (-ends[n].max(0.0) / (0.5 * r)).exp());
         let torn = torn[0].max(torn[1]);
-        let blocks = below * hot * (0.7 + 0.3 * key);
-        // Fibers run along the bark, and show in its char.
-        let fiber = self.blocks.at(f64::from(grain), f64::from(around / FIBER));
-        // The flames behind a log lick around it, so it burns along its edges and in its
-        // cracks, block by block.
-        let edge = if log.depth == Depth::Front {
-            let within = (-apart / COAL_RIM).exp().max(0.65 + 0.35 * fiber);
-            let lit = smooth((b.abs() - 0.4) / 0.4) * within;
-            lit.max(crack * deep) * smooth(3.0 * key - 0.3) * char
-        } else {
-            0.0
-        };
-        let hot = hot.max(EDGE * edge);
-        let blocks = blocks.max(edge);
+        let plates = below * hot * (0.35 + 0.5 * rim + 0.2 * key + 0.15 * fiber);
+        // The plates themselves stay dark between the cracks.
+        let skin = 0.15 * hot;
+        // The flames behind a log lick around it, so it burns along its edges and glows in
+        // its cracks, a stretch here and one there.
+        let (mut hot, mut plates) = (hot, plates);
+        if log.depth == Depth::Front {
+            let lit = smooth((b.abs() - 0.6) / 0.35) * (0.35 + 0.35 * fiber).max(rim);
+            let licked = smooth(3.0 * key) * char;
+            hot = hot.max((EDGE + 0.15 * old) * licked * lit.max(0.8 * deep));
+            plates = plates.max(licked * lit);
+        }
         let far = 1.0 + (CHAR_LIGHT - 1.0) * char;
         let (close, far, front, embers) = match log.depth {
             Depth::Back => (1.5, far, 0.9, 1.0),
@@ -933,24 +984,64 @@ impl Scene {
         };
         let ash = ASHEN
             * (0.5 + log.burnt)
-            * smooth(2.0 * normal[1])
-            * smooth(2.0 * key + 0.4)
+            * smooth(2.0 * b * up[1] + 0.5 * rim * old)
+            * smooth(1.2 * key + 0.5 + rim * old)
             * (1.0 - hot);
-        let tone = (0.8 + 0.25 * key) * (1.0 - 0.6 * crack * char) * (1.0 + 0.35 * fiber * char);
-        let bark = BARK.map(|c| c * (1.0 + 0.35 * fiber));
+        let tone = (0.95 + 0.2 * key - 0.3 * old) * (1.0 - 0.75 * crack) * (1.0 + 0.3 * fiber);
         Surface {
             albedo: [0, 1, 2].map(|i| {
                 let burnt = CHAR[i] + (ASH[i] - CHAR[i]) * ash;
-                tone * (bark[i] + (burnt - bark[i]) * char)
+                tone * (BARK[i] + (burnt - BARK[i]) * char)
             }),
             normal,
             near: close,
             far,
             front,
-            glow: EMISSIVITY * (crack * deep * char).max(blocks).max(0.15 * hot).max(torn),
+            glow: EMISSIVITY * (crack * deep * char).max(plates).max(skin).max(torn),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.max(torn).sqrt()),
             ember_light: embers * self.ember_light(x, y, normal[1]),
             gas: 1.0,
+        }
+    }
+
+    /// How far the fire has eaten into the outline of a log near a point of it, meters.
+    fn eaten(&self, log: &Log, along: f32, across: f32, outside: f32) -> f32 {
+        let most = EATEN * (0.4 + 0.6 * log.charred);
+        if outside > 0.5 * self.pitch || outside < -most - 0.5 * self.pitch {
+            return 0.0;
+        }
+        let (u, v) = ((along + log.start) / 0.016, across / 0.016);
+        let lane = 37.0 * log.grain as f32;
+        most * (0.5 + 0.5 * self.bark.at(f64::from(u + lane), f64::from(v) + 500.0))
+    }
+
+    /// The grain `u` meters along the log keyed by `grain` and `v` around it. The strips and
+    /// plates are at least a few pixels wide, so that they show as such in a small window.
+    fn grain(&self, grain: i64, u: f32, v: f32) -> Grain {
+        let noise = self.bark;
+        let at = |u: f32, v: f32| noise.at(f64::from(u), f64::from(v));
+        let lane = 37.0 * grain as f32;
+        let bend = at(u / BEND.0 + lane, v / BEND.1);
+        let fiber = at(u / BEND.0 * 1.5 + lane, (v + 0.006 * bend) / FIBER);
+        let wide = STRIP.max(3.0 * self.pitch);
+        let (strip, low, high) = noise.pieces(v / wide + 0.8 * bend, grain << 20);
+        let edge = strip + i64::from(high <= low);
+        let deep = smooth(0.4 + 1.3 * at(u / RIFT + lane, 1.7 * edge as f32 + 100.0));
+        // A check jogs from strip to strip.
+        let long = CHECK.max(5.0 * self.pitch);
+        let jog = 0.3 * noise.lattice(strip, grain);
+        let key = at(u / 0.045 + lane, v / 0.02 + 400.0);
+        let (_, from, to) = noise.pieces(
+            u / long + jog + 0.6 * bend + 0.15 * fiber,
+            (grain << 20) + 1,
+        );
+        Grain {
+            rift: wide * if low < high { -low } else { high },
+            check: long * if from < to { -from } else { to },
+            deep,
+            weak: at(u / 0.05 + lane, v / 0.03 + 300.0),
+            key,
+            fiber,
         }
     }
 
@@ -961,32 +1052,41 @@ impl Scene {
     fn end_grain(&self, n: usize, x: f32, y: f32, dx: f32, dy: f32, near: &[Near]) -> Surface {
         let log = &self.logs[n];
         let r = log.radius;
-        let out = ((dx * dx + dy * dy).sqrt() / r).min(1.0);
-        let angle = dy.atan2(dx);
+        let out = (dx.hypot(dy) / r).min(1.0);
         let lane = log.grain;
-        let wobble = 0.4
-            * self.blocks.at(
-                f64::from(2.0 * angle.cos()) + 7.0 * lane as f64,
-                f64::from(2.0 * angle.sin()),
-            );
-        let ring = (2.0 * ((out * r / RING + wobble).fract() - 0.5)).abs();
+        let noise = self.bark;
+        let draw = |k: i64| noise.lattice(lane, 9000 + k);
+        // The pith lies off the middle, and the rings and the checks run around it.
+        let (px, py) = (dx - 0.3 * r * draw(0), dy - 0.3 * r * draw(1));
+        let from_pith = px.hypot(py);
+        let wobble = noise.at(
+            f64::from(px / 0.018) + 7.0 * lane as f64,
+            f64::from(py / 0.018),
+        );
+        let ring = (2.0 * ((from_pith / RING + 0.5 * wobble).rem_euclid(1.0) - 0.5)).abs();
+        let ring = 0.5 + (ring - 0.5) * smooth(RING / self.pitch - 1.5);
+        let angle = py.atan2(px);
         let mut check: f32 = 0.0;
-        for k in 0..4 {
-            let at = std::f32::consts::PI * self.blocks.lattice(lane, 9000 + k);
-            let turn = (angle - at + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
-                - std::f32::consts::PI;
-            let width = CRACK * (0.5 + 2.0 * out);
-            let open = (1.0 - turn.abs() * out * r / self.pitch.max(width)).max(0.0)
-                * (2.0 * width / self.pitch).min(1.0);
-            check = check.max(open * smooth((out - 0.15) / 0.15));
+        for k in 0..CHECKS {
+            let turn = std::f32::consts::TAU * (k as f32 + 0.8 * draw(10 + k)) / CHECKS as f32;
+            let off = (angle - turn + 0.25 * wobble).sin() * from_pith;
+            if (angle - turn).cos() < 0.0 {
+                continue;
+            }
+            // Some split the end from the pith out, others from the bark in.
+            let inner = 0.45 * r * (1.0 + draw(20 + k));
+            let width = CRACK * (0.4 + 1.3 * from_pith / r);
+            let soft = 1.4 * self.pitch.max(width);
+            let open = (1.0 - off.abs() / soft).max(0.0) * (2.0 * width / soft).min(1.0);
+            check = check.max(open * smooth((from_pith - inner) / (0.3 * r)));
         }
         let bark = smooth((out - 0.8) / 0.12);
         let hot = self.exposure(x, y, n, near);
-        let key = self.blocks.lattice(lane, 9100);
-        let char = smooth(2.2 * log.charred + 0.8 * hot + 0.4 * wobble - 0.8);
+        let key = self.bark.lattice(lane, 9100);
+        let char = smooth(2.2 * log.charred + 0.8 * hot + 0.25 * wobble - 0.8);
         let hot = hot.max(HEART * smooth(2.0 * log.burnt - 0.7)) * char;
-        let tone = (0.85 + 0.25 * ring) * (1.0 - 0.6 * check);
-        let dome = 0.25 / r;
+        let tone = (0.8 + (0.4 - 0.25 * char) * (ring - 0.5) + 0.2 * wobble) * (1.0 - 0.75 * check);
+        let dome = 0.1 / r;
         let len = (1.0 + dome * dome * (dx * dx + dy * dy)).sqrt();
         Surface {
             albedo: [0, 1, 2].map(|i| {
@@ -1173,6 +1273,117 @@ mod tests {
         }
     }
 
+    /// A hearth at 3 mm a pixel, and its longer logs at `depth`, seen from the side.
+    fn wide(key: u64, depth: Depth) -> (Scene, Vec<usize>) {
+        let scene = Scene::new(key, (640, 270, 1.0), VIEW, 1.0, 0.0);
+        let logs = scene.logs.iter().enumerate();
+        let seen = logs.filter(|(_, log)| log.depth == depth && !log.end_on && log.length > 0.3);
+        let seen = seen.map(|(n, _)| n).collect();
+        (scene, seen)
+    }
+
+    /// The surface of log `n`, away from its ends and its outline: rows around it, 3 mm
+    /// apart on a log of `AROUND`, of points 3 mm apart along it.
+    fn bark(scene: &Scene, n: usize) -> Vec<Vec<Surface>> {
+        let log = &scene.logs[n];
+        let up = [-log.axis[1], log.axis[0]];
+        let point = |row: i32, column: i32| {
+            let along = 0.1 + 0.003 * column as f32;
+            let across = (0.003 * row as f32 / AROUND).sin() * log.girth_at(along);
+            let [x, y] = [0, 1].map(|c| log.a[c] + along * log.axis[c] + across * up[c]);
+            scene.wood(n, x, y, along, across, &scene.near(x))
+        };
+        let columns = ((log.length - 0.2) / 0.003) as i32;
+        let row = |row| (0..columns).map(|column| point(row, column)).collect();
+        (-14..=14).map(row).collect()
+    }
+
+    /// How much the bark changes from one point to the next along the grain, and around the log.
+    fn roughness(bark: &[Vec<Surface>]) -> (f32, f32) {
+        let apart = |a: &Surface, b: &Surface| (a.albedo[0] - b.albedo[0]).abs();
+        let along = bark.iter().flat_map(|row| row.windows(2));
+        let along: f32 = along.map(|two| apart(&two[0], &two[1])).sum();
+        let around = bark
+            .windows(2)
+            .flat_map(|two| two[0].iter().zip(two[1].iter()));
+        (along, around.map(|(a, b)| apart(a, b)).sum())
+    }
+
+    /// Char splits along the grain first, and checks open across it as the wood burns down.
+    #[test]
+    fn char_splits_along_the_grain_before_it_checks_across() {
+        let (mut young, mut old) = ([0.0; 2], [0.0; 2]);
+        for key in 1..=8 {
+            let (mut scene, logs) = wide(key, Depth::Back);
+            for n in logs {
+                scene.logs[n].charred = 1.0;
+                for (burnt, sum) in [(0.0, &mut young), (1.0, &mut old)] {
+                    scene.logs[n].burnt = burnt;
+                    let (along, around) = roughness(&bark(&scene, n));
+                    *sum = [sum[0] + along, sum[1] + around];
+                }
+            }
+        }
+        assert!(young[1] > 3.0 * young[0], "{young:?} along and around");
+        assert!(
+            old[0] > 2.0 * young[0],
+            "{old:?} once burnt, {young:?} before"
+        );
+        assert!(old[1] > 1.2 * old[0], "{old:?} along and around");
+    }
+
+    /// The cracks keep their place in the wood while a log burns thinner.
+    #[test]
+    fn cracks_stay_put_as_a_log_thins() {
+        for key in 1..=8 {
+            let (mut scene, logs) = wide(key, Depth::Back);
+            for n in logs {
+                scene.logs[n].charred = 1.0;
+                scene.logs[n].burnt = 0.5;
+                let mut tones = [1.0, 0.7].map(|share| {
+                    scene.logs[n].radius *= share;
+                    let bark = bark(&scene, n);
+                    bark.iter().flatten().map(|s| s.albedo[0]).collect()
+                });
+                for tones in &mut tones {
+                    let tones: &mut Vec<f32> = tones;
+                    let mean = tones.iter().sum::<f32>() / tones.len() as f32;
+                    tones.iter_mut().for_each(|tone| *tone -= mean);
+                }
+                let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+                let [thick, thin] = &tones;
+                let alike = dot(thick, thin) / (dot(thick, thick) * dot(thin, thin)).sqrt();
+                assert!(alike > 0.95, "seed {key}, log {n}: {alike}");
+            }
+        }
+    }
+
+    /// Until they burn through, the logs before the flames glow in places on their upper side,
+    /// away from the embers, and stay dark for the most part.
+    #[test]
+    fn embers_break_up_the_dark_logs_in_front() {
+        for burnt in [0.0, 0.3, 0.6] {
+            let (mut lit, mut all) = (0, 0);
+            for key in 1..=12 {
+                let (mut scene, logs) = wide(key, Depth::Front);
+                for n in logs {
+                    scene.logs[n].charred = 1.0;
+                    scene.logs[n].burnt = burnt;
+                    for s in bark(&scene, n)
+                        .iter()
+                        .flatten()
+                        .filter(|s| s.normal[1] > 0.1)
+                    {
+                        lit += usize::from(s.glow > 0.2 && s.heat > -0.35 * CHAR_COOL);
+                        all += 1;
+                    }
+                }
+            }
+            let share = lit as f32 / all as f32;
+            assert!((0.02..0.3).contains(&share), "burnt {burnt}: {share} lit");
+        }
+    }
+
     /// The logs behind and before the flames show in the picture and stand out of the way of
     /// the gas. The flames show over the ones behind and not over the ones in front.
     #[test]
@@ -1202,10 +1413,11 @@ mod tests {
                     let mut logs = scene.logs.iter().filter(|log| log.depth == depth);
                     logs.any(|log| log.local([x, y]).2 < -by)
                 };
-                if within(Depth::Front, h) {
+                // The fire has eaten into the outline of a log.
+                if within(Depth::Front, h + EATEN) {
                     assert!(with[p].gas < 0.01, "flame over a log in front at {x},{y}");
                     seen[1] += 1;
-                } else if within(Depth::Back, h) && !within(Depth::Front, -h) {
+                } else if within(Depth::Back, h + EATEN) && !within(Depth::Front, -h) {
                     assert!(with[p].gas > 0.99, "no flame before a log at {x},{y}");
                     assert!(with[p] != without[p], "no log shows at {x},{y}");
                     seen[0] += 1;
@@ -1292,33 +1504,35 @@ mod tests {
     #[test]
     fn the_wood_burns_down_in_the_picture_as_it_lies() {
         let shape = (160, 80, 1.0);
-        let mut scene = Scene::new(3, shape, VIEW, 1.0, 0.0);
-        let bed = |scene: &Scene| -> Vec<f32> {
-            let lit = |s: Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
-            scene.surfaces.pixels().map(lit).collect()
+        let look = |s: &Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
+        let apart = |a: &Scene, b: &Scene, off: &dyn Fn(&Surface, &Surface) -> bool| {
+            let pixels = a.surfaces.pixels().zip(b.surfaces.pixels());
+            pixels.filter(|(a, b)| off(a, b)).count() as f32 / (160.0 * 80.0)
         };
-        let start = bed(&scene);
-        for n in 1..=2400 {
-            let clock = f64::from(n);
-            scene.burn_to(clock);
-            if n % 200 == 0 {
-                let shown = bed(&scene);
-                let whole = bed(&Scene::new(3, shape, VIEW, 1.0, clock));
-                let off = shown.iter().zip(&whole);
-                let off = off.filter(|(a, b)| (*a - *b).abs() > 0.15).count();
-                let share = off as f32 / shown.len() as f32;
-                assert!(
-                    share < 0.002,
-                    "at {n} s, {share} of the picture is out of date"
-                );
+        let unlike = |a: &Surface, b: &Surface| (look(a) - look(b)).abs() > 0.15;
+        let colder = |a: &Surface, b: &Surface| (a.heat - b.heat).abs() > 15.0;
+        // A log is drawn again only once it has moved enough to show, so at any one moment a
+        // crack may lie a little off, or char be a little too warm.
+        let (mut late, mut cold) = (Vec::new(), Vec::new());
+        for key in 3..=6 {
+            let start = Scene::new(key, shape, VIEW, 1.0, 0.0);
+            let mut scene = Scene::new(key, shape, VIEW, 1.0, 0.0);
+            for n in 1..=2400 {
+                let clock = f64::from(n);
+                scene.burn_to(clock);
+                if n % 200 == 0 {
+                    let whole = Scene::new(key, shape, VIEW, 1.0, clock);
+                    late.push(apart(&scene, &whole, &unlike));
+                    cold.push(apart(&scene, &whole, &colder));
+                }
             }
+            let moved = apart(&start, &scene, &unlike);
+            assert!(moved > 0.02, "seed {key}: {moved} changed in 40 minutes");
         }
-        let end = bed(&scene);
-        let moved = start.iter().zip(&end);
-        let moved = moved.filter(|(a, b)| (*a - *b).abs() > 0.15).count();
-        assert!(
-            moved > start.len() / 50,
-            "the wood looks the same after 40 minutes"
-        );
+        let mean = |of: &[f32]| of.iter().sum::<f32>() / of.len() as f32;
+        let worst = late.iter().copied().fold(0.0, f32::max);
+        assert!(mean(&late) < 0.0013, "{} is out of date", mean(&late));
+        assert!(worst < 0.006, "{worst} is out of date at once");
+        assert!(mean(&cold) < 0.013, "{} is too warm or cold", mean(&cold));
     }
 }
