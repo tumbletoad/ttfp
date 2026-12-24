@@ -983,7 +983,7 @@ async function start(): Promise<void> {
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          'header button, [aria-selected=true], summary, input:checked, input[type=checkbox], section button'
+          'header button, [aria-selected=true], summary, input:checked, input[type=checkbox], section :is(button, a)'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
