@@ -258,6 +258,8 @@ body:not(.keyless) .row kbd + input { margin-left: 0; }
   #panel form > :is(#fire, #display) { padding-block: 13px; }
   .group { padding-block: 4px 12px; }
   #panel :is(#fire, #display, .group) > * { margin-block: 0; }
+  #display .rows .row { margin-block: 0; }
+  #display .rows .row + .row { margin-top: 4px; }
   :is(#fire, #display, .group) > :is(.row, .rows, .actions, details, p, button) { grid-column: 1 / -1; }
   :is(#fire, #display) > .name { line-height: 1.2; }
   :is(#fire, #display) :is(.row, summary, .choices label, button) { min-height: max(32px, 44px / var(--panel-scale, 1)); }
