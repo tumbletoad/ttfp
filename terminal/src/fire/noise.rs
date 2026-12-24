@@ -98,6 +98,25 @@ impl Noise {
         (near, next, key)
     }
 
+    /// The line cut into pieces of about one unit, at places keyed by `row`: the piece that
+    /// holds `x`, and how far `x` lies past its start and before its end.
+    pub(crate) fn pieces(self, x: f32, row: i64) -> (i64, f32, f32) {
+        let cut = |n: i64| n as f32 + 0.35 * self.lattice(n, row);
+        let n = x.floor() as i64;
+        let (first, start) = if x < cut(n) {
+            (n - 1, None)
+        } else {
+            (n, Some(cut(n)))
+        };
+        let end = cut(first + 1);
+        if x < end {
+            let start = start.unwrap_or_else(|| cut(first));
+            (first, x - start, end - x)
+        } else {
+            (first + 1, x - end, cut(first + 2) - x)
+        }
+    }
+
     /// Octaves along one axis, each half the size and half the weight of the last,
     /// rescaled so the result spans about the same range as one octave.
     pub(crate) fn fbm(self, x: f64, octaves: u32) -> f32 {
@@ -118,4 +137,36 @@ fn fade(t: f32) -> f32 {
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Pieces fill the line from end to end, none much shorter or longer than one unit, and
+    /// another row cuts it elsewhere.
+    #[test]
+    fn pieces_fill_the_line() {
+        let noise = Noise::new(&mut Rng::new(7));
+        let mut last = noise.pieces(-40.0, 3);
+        let mut elsewhere = 0;
+        for n in 1..=80_000 {
+            let x = -40.0 + 0.001 * n as f32;
+            let (piece, past, left) = noise.pieces(x, 3);
+            assert!(past >= 0.0 && left > 0.0, "{x}: {past} and {left}");
+            assert!(
+                (0.29..1.71).contains(&(past + left)),
+                "{x}: {past} + {left}"
+            );
+            if piece == last.0 {
+                assert!((past - last.1 - 0.001).abs() < 1e-4, "{x}: {past}");
+            } else {
+                assert_eq!(piece, last.0 + 1, "{x}");
+                assert!(past + last.2 < 0.0011, "{x}: {past} and {}", last.2);
+            }
+            elsewhere += usize::from((noise.pieces(x, 4).1 - past).abs() > 0.05);
+            last = (piece, past, left);
+        }
+        assert!(elsewhere > 40_000, "{elsewhere}");
+    }
 }
