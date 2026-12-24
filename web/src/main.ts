@@ -1306,14 +1306,6 @@ async function start(): Promise<void> {
         }, console.error);
       }
     }
-    if (!drawnOnce) {
-      drawnOnce = true;
-      // Its pipelines are built in the browser's GPU process, so their cost shows here.
-      void device.queue.onSubmittedWorkDone().then(() => {
-        document.getElementById('lighting')?.remove();
-        cpu?.startup.push({ name: 'first frame done, since the page opened', ms: performance.now(), parent: null });
-      }, console.error);
-    }
     const spent = performance.now() - t0;
     jsMs += 0.1 * (spent - jsMs);
     if (i >= 0) rec?.drew(i, steps, spent);
@@ -1345,6 +1337,16 @@ async function start(): Promise<void> {
     else timing?.flush();
   };
 
+  const canvasView = (): GPUTextureView => {
+    try {
+      return context.getCurrentTexture().createView();
+    } catch (e) {
+      // Without a first picture nothing else would say that the start failed.
+      if (!drawnOnce) fail(e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  };
+
   /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
   const draw = (target?: GPUTextureView, tag = -1, between = false): void => {
     cpu?.open('draw/view');
@@ -1356,7 +1358,7 @@ async function start(): Promise<void> {
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
-    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped);
+    renderer.frame(encoder, target ?? canvasView(), passes, thermo.mapped);
     if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
@@ -1364,6 +1366,13 @@ async function start(): Promise<void> {
     device.queue.submit([encoder.finish()]);
     if (thermo.on) thermo.submitted();
     cpu?.close();
+    if (target || drawnOnce) return;
+    // The photo of an early pause can come before the loop's first frame.
+    drawnOnce = true;
+    // Its pipelines are built in the browser's GPU process, so their cost shows here.
+    void device.queue.onSubmittedWorkDone().then(() => {
+      cpu?.startup.push({ name: 'first frame done, since the page opened', ms: performance.now(), parent: null });
+    }).catch(console.error).finally(() => document.getElementById('lighting')?.remove());
   };
 
   keepOn.checked = stored.awake !== false;

@@ -1118,15 +1118,66 @@ await withChrome({}, async (browser, origin) => {
           if (shots) await page.screenshot({ path: join(shots, `lighting-${what}-after.png`) });
           await context.close();
         }
+        {
+          // A pause can come before the first frame of the loop. Its photo is then the first picture.
+          const { page, status, context } = await visit('pause', { init: () => {
+            const next = window.requestAnimationFrame.bind(window);
+            window.requestAnimationFrame = f => window.free || !('started' in (document.body?.dataset ?? {})) ? next(f) : 0;
+          } });
+          await page.waitForFunction(() => window.ttfp?.ready, null, { polling: 50 });
+          assert.equal(await status.count(), 1, 'no frame yet');
+          await page.keyboard.press('p');
+          await page.locator('#paused[open]').waitFor();
+          await status.waitFor({ state: 'detached', timeout: 5000 });
+          await page.locator('#photo[href]').waitFor();
+          assert.equal(await page.evaluate(() => window.ttfp.steps), 0, 'the loop has not run');
+          if (shots) await page.screenshot({ path: join(shots, 'lighting-pause-after.png') });
+          await page.evaluate(() => { window.free = true; });
+          await page.keyboard.press('p');
+          await page.waitForFunction(() => window.ttfp.steps > 0 && !document.querySelector('#paused').open);
+          await context.close();
+        }
+        {
+          // A queue that cannot tell when the first frame is done must not leave the status over the fire.
+          const { page, status, context } = await visit('queue', { init: () => {
+            const { onSubmittedWorkDone } = GPUQueue.prototype;
+            window.told = [];
+            const { error } = console;
+            console.error = (...args) => { window.told.push(args.map(String).join(' ')); error.apply(console, args); };
+            GPUQueue.prototype.onSubmittedWorkDone = function () {
+              GPUQueue.prototype.onSubmittedWorkDone = onSubmittedWorkDone;
+              return Promise.reject(new Error('no word from the queue'));
+            };
+          } });
+          await status.waitFor({ state: 'detached', timeout: 5000 });
+          await page.waitForFunction(() => window.ttfp?.steps > 0);
+          assert.deepEqual(await page.evaluate(() => window.told), ['Error: no word from the queue']);
+          assert.ok(!await page.isVisible('#message'));
+          await context.close();
+        }
         for (const [what, options, why] of [
           ['no WebGPU', { init: () => delete Navigator.prototype.gpu }, /WebGPU is not available/],
           ['no adapter', { init: () => { GPU.prototype.requestAdapter = async () => null; } }, /no graphics adapter/],
           ['no device', { init: () => { GPUAdapter.prototype.requestDevice = async () => { throw new Error('no device today'); }; } }, /no device today/],
+          // The start itself went well, but its picture never comes, in the loop or in the photo of an early pause.
+          ['no picture', { init: () => { GPUCanvasContext.prototype.getCurrentTexture = () => { throw new Error('no picture today'); }; } }, /no picture today/],
+          ['no picture in a pause', { press: 'p', init: () => {
+            const next = window.requestAnimationFrame.bind(window);
+            window.requestAnimationFrame = f => 'started' in (document.body?.dataset ?? {}) ? 0 : next(f);
+            GPUCanvasContext.prototype.getCurrentTexture = () => { throw new Error('no picture today'); };
+          } }, /no picture today/],
           ['a script it cannot read', { script: 'let = = 1;' }, /could not start/],
           ['a script that stops', { script: 'throw new Error("stopped");' }, /could not start/],
         ]) {
-          const { page, status, context } = await visit(what, options);
+          const { press, ...rest } = options, { page, status, context } = await visit(what, rest), thrown = [];
+          page.on('pageerror', e => thrown.push(e.message));
+          if (press) {
+            await page.waitForFunction(() => window.ttfp?.ready, null, { polling: 50 });
+            await page.keyboard.press(press);
+          }
           await page.locator('#message').waitFor({ state: 'visible' });
+          assert.ok(!await page.evaluate(() => document.querySelector('#paused').open), what);
+          if (press) assert.deepEqual(thrown, ['no picture today'], `${what}: the console keeps the error`);
           assert.equal(await status.count(), 0, what);
           assert.match(await page.innerText('#message'), why, what);
           await context.close();
@@ -1145,7 +1196,7 @@ await withChrome({}, async (browser, origin) => {
       // The links wait in Settings and ask the network for nothing until one is chosen. Then the fire stays as it is.
       const links = [
         ['explore', 'Explore TTasks', 'https://ttasks.app/'],
-        ['toad', 'tumbletoad.dev Site in progress', 'https://tumbletoad.dev/'],
+        ['toad', 'tumbletoad.dev', 'https://tumbletoad.dev/'],
         ['source', 'TTFireplace on GitHub', 'https://github.com/tumbletoad/ttfp'],
         ['posts', 'TumbleToad on X', 'https://x.com/tumbletoaddev'],
       ];
@@ -1173,7 +1224,7 @@ await withChrome({}, async (browser, origin) => {
           tops.add(Math.round(b.y));
         }
         assert.equal(tops.size, 1, `${what}: the links wrap`);
-        assert.ok(await page.getByText('Site in progress', { exact: true }).isVisible(), what);
+        assert.equal(await page.locator('#toad').innerText(), 'tumbletoad.dev', what);
         await f.shot(`explore-${width}x${height}`);
         if (width < 400) {
           // Another system's font is wider. The two marks stay side by side, whatever happens to the words.
