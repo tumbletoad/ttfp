@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Exercise the publishing checks without a remote, credentials or a network.
+set -euo pipefail
+scripts=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+export RUNNER_TEMP=$PWD GIT_CONFIG_GLOBAL=/dev/null
+git init -q
+git config user.name Fixture
+git config user.email fixture@example.invalid
+git commit -qm fixture --allow-empty
+git update-ref refs/remotes/origin/main HEAD
+git tag web-v1.9.9
+git tag -a web-v1.10.0 -m fixture
+git tag web-v2.0.0-rc.1
+git tag terminal-v3.0.0
+export GITHUB_SHA
+GITHUB_SHA=$(git rev-parse HEAD)
+
+mkdir staged
+for file in index.html LICENSE-APACHE LICENSE-MIT private; do
+  echo "$file" > "staged/$file"
+done
+stage() {
+  export GITHUB_REF="refs/tags/$1"
+  printf '%s\n%s\n' "$1" "$GITHUB_SHA" > staged/SOURCE.txt
+  (cd staged && sha256sum --text index.html LICENSE-APACHE LICENSE-MIT SOURCE.txt > SHA256SUMS)
+}
+reject() {
+  if bash "$scripts/prepare.sh" staged > log 2>&1 || [[ -e public ]]; then
+    echo "Expected rejection of $1" >&2
+    exit 1
+  fi
+}
+stage web-v1.9.9
+reject "a superseded release"
+export GITHUB_REF=refs/tags/web-v1.10.0
+reject "a valid ZIP for another tag"
+stage web-v1.10.0
+echo damaged >> staged/index.html
+reject "a changed page"
+echo index.html > staged/index.html
+bash "$scripts/prepare.sh" staged
+diff -u <(printf '%s\n' public/fire/{LICENSE-APACHE.txt,LICENSE-MIT.txt,index.html}) <(find public -type f | LC_ALL=C sort)
+
+# The first request sees the old version. Serve the prepared files thereafter.
+sleep() { :; }
+curl() {
+  local url=${!#} type=text/plain
+  [[ $url == https://ttasks.app/fire/* ]] || return 1
+  local file=${url#https://ttasks.app}
+  if [[ $file == /fire/ ]]; then file+=index.html; type=text/html; fi
+  echo "$url" >> requests
+  if [[ ! -e live ]]; then echo stale > live; else cp "public$file" live || return 1; fi
+  echo "200 $type; charset=utf-8"
+}
+(source "$scripts/verify.sh" staged) 2>log || { cat log >&2; exit 1; }
+[[ $(grep -Fxc https://ttasks.app/fire/ requests) == 2 ]]
+: > requests
+echo damaged >> public/fire/LICENSE-MIT.txt
+if (source "$scripts/verify.sh" staged) 2>log; then
+  echo "Accepted a mismatched live license" >&2
+  exit 1
+fi
+[[ $(grep -Fxc https://ttasks.app/fire/LICENSE-MIT.txt requests) == 6 ]]
+echo "Web hosting checks passed."

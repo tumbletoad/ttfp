@@ -93,3 +93,4 @@ writeFileSync(join(dir, 'SHA256SUMS'), sums.join(''));
 const tar = edition === 'terminal' && !windows;
 if (tar) run('tar', '-czf', `${dir}.tar.gz`, '-C', dir, '.');
 appendFileSync(GITHUB_OUTPUT, `name=${name}\npath=${tar ? dir + '.tar.gz' : dir}\nzip=${!tar}\n`);
+if (edition === 'web' && !version.includes('-')) appendFileSync(GITHUB_OUTPUT, 'stable=true\n');

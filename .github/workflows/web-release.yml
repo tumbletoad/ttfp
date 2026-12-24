@@ -15,6 +15,9 @@ jobs:
   stage:
     needs: checks
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      stable: ${{ steps.stage.outputs.stable }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,9 +32,56 @@ jobs:
           npm run build
       - id: stage
         run: node .github/stage.mjs web
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.stage.outputs.name }}
           path: ${{ steps.stage.outputs.path }}
           archive: ${{ steps.stage.outputs.zip }}
           if-no-files-found: error
+
+  deploy:
+    needs: stage
+    if: >-
+      vars.WEB_DEPLOY_ENABLED == 'true' && github.run_attempt == '1' &&
+      needs.stage.outputs.stable == 'true' && needs.stage.outputs.artifact != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: web-production
+      url: https://ttasks.app/fire/
+    concurrency:
+      group: web-production
+      cancel-in-progress: false
+    defaults:
+      run:
+        working-directory: .github/hosting
+    steps:
+      # Fetch the tags after acquiring the production lock.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: .github/hosting
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact }}
+          path: ${{ runner.temp }}/staged
+          digest-mismatch: error
+      - name: Verify the release and select public files
+        run: bash prepare.sh "$RUNNER_TEMP/staged"
+      - name: Install Wrangler
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Deploy static assets
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          : "${CLOUDFLARE_ACCOUNT_ID:?}" "${CLOUDFLARE_API_TOKEN:?}"
+          ./node_modules/.bin/wrangler deploy --message "$GITHUB_REF_NAME"
+      - name: Compare live files with the staged release
+        run: bash verify.sh "$RUNNER_TEMP/staged"
