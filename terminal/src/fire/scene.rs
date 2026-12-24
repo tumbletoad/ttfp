@@ -670,6 +670,8 @@ impl Scene {
         pile.retain(|log| !log.carried);
         let layer = layer(h);
         let reach = EMBER_REACH.max(1.5 * h);
+        // No gas or heat gets farther than this from a hot face.
+        let far = layer.max(reach);
         let inset = INSET.max(h);
         let mut solid = vec![false; nx * ny];
         let mut sources = Vec::new();
@@ -682,13 +684,12 @@ impl Scene {
             .iter()
             .map(|log| log.bounds()[3])
             .fold(BED_TOP, f32::max);
-        let rows = (((top + layer.max(reach)) / h) as usize + 1).min(ny);
+        let rows = (((top + far) / h) as usize + 1).min(ny);
         for j in 0..rows {
             for (i, &(depth, edge)) in beds.iter().enumerate() {
                 let (x, y) = (across(i), (j as f32 + 0.5) * h);
                 let above_bed = y - FLOOR - depth;
-                let logs = pile.iter().map(|log| log.local([x, y]).2 + inset);
-                if above_bed < 0.0 || logs.clone().any(|d| d < 0.0) {
+                if above_bed < 0.0 {
                     solid[j * nx + i] = true;
                     continue;
                 }
@@ -700,13 +701,25 @@ impl Scene {
                 } else {
                     (f32::INFINITY, 0.0, false)
                 };
+                let apart = |log: &Log| log.apart([x, y]) + inset;
+                if bed.0 >= far && pile.iter().all(|log| apart(log) >= far) {
+                    continue;
+                }
                 let (mut first, mut second) = (bed, (f32::INFINITY, 0.0, false));
-                for d in logs {
+                for log in &pile {
+                    if apart(log) >= second.0 {
+                        continue;
+                    }
+                    let d = log.local([x, y]).2 + inset;
                     if d < first.0 {
                         (first, second) = ((d, 1.0, true), first);
                     } else if d < second.0 {
                         second = (d, 1.0, true);
                     }
+                }
+                if first.0 < 0.0 {
+                    solid[j * nx + i] = true;
+                    continue;
                 }
                 let ((first, warm, wood), (second, across, _)) = (first, second);
                 let facing = across * (-second / GAP).exp();
@@ -1461,6 +1474,50 @@ mod tests {
                 .sum();
             let total: f32 = sources.iter().map(|s| s.gas * h * h).sum();
             assert!(from_wood > 0.6 * total, "{ny} rows: {from_wood} of {total}");
+        }
+    }
+
+    /// The wood fills the cells it covers and heats the air beside it as the two nearest faces
+    /// do, wherever the other logs lie.
+    #[test]
+    fn the_nearest_wood_fills_and_heats_a_cell() {
+        let (nx, ny, h) = (240, 160, VIEW / 160.0);
+        for key in 1..=6 {
+            let scene = Scene::plan(key, (nx, ny, 1.0), VIEW, 1.0);
+            let (solid, sources) = scene.ground((nx, ny, h), 0.0);
+            let mut heats = vec![0.0; nx * ny];
+            sources.iter().for_each(|s| heats[s.cell] = s.heat);
+            let (pile, mut beside) = (scene.fuel(0.0), 0);
+            let top = pile.iter().map(|log| log.bounds()[3]).fold(0.0, f32::max);
+            for cell in 0..nx * ny {
+                let x = ((cell % nx) as f32 + 0.5 - 0.5 * nx as f32) * h;
+                let y = ((cell / nx) as f32 + 0.5) * h;
+                let mut apart: Vec<f32> = pile
+                    .iter()
+                    .map(|log| log.local([x, y]).2 + INSET.max(h))
+                    .collect();
+                apart.sort_by(f32::total_cmp);
+                let [first, second, ..] = apart[..] else {
+                    panic!("seed {key}: {} logs", pile.len());
+                };
+                // Only where wood lies, and where the bed is farther than the two.
+                if y < top && y - scene.bed_top(x) > second.max(0.0) {
+                    assert_eq!(solid[cell], first < 0.0, "seed {key} at {x}, {y}");
+                    let hot = WOOD_HEAT + (1.0 - WOOD_HEAT) * (-second / GAP).exp();
+                    let heat = if solid[cell] {
+                        0.0
+                    } else {
+                        (1.0 - first / EMBER_REACH).max(0.0) * hot
+                    };
+                    let is = heats[cell];
+                    assert!(
+                        (is - heat).abs() < 1e-4,
+                        "seed {key} at {x}, {y}: {is}, {heat}"
+                    );
+                    beside += usize::from(heat > 0.0);
+                }
+            }
+            assert!(beside > 100, "seed {key}: {beside}");
         }
     }
 

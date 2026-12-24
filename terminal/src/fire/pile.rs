@@ -328,6 +328,26 @@ impl Log {
         (along, across, outside)
     }
 
+    /// At least how far outside the surface `local` finds a point to lie, meters. It costs far
+    /// less, so whoever looks for the nearest wood can pass over what lies farther.
+    pub(crate) fn apart(&self, [x, y]: [f32; 2]) -> f32 {
+        let (dx, dy) = (x - self.a[0], y - self.a[1]);
+        let thick = (1.0 + GIRTH) * self.radius;
+        if self.end_on {
+            return dx.abs().max(dy.abs()) - thick;
+        }
+        let along = dx * self.axis[0] + dy * self.axis[1];
+        let across = dy * self.axis[0] - dx * self.axis[1];
+        let ends = [along, self.length - along];
+        // Where an end tears, its splinters stick out by less than a radius.
+        let out = -ends[0].min(ends[1]) - self.radius;
+        // Past a cut end that shows, `local` can miss how far over or under it a point lies.
+        if (0..2).any(|end| ends[end] < self.faces[end] * thick) {
+            return out;
+        }
+        out.max(across.abs() - self.bow.abs() * self.radius - thick)
+    }
+
     /// How far an end is cut, torn or burnt back in the mean, in radii.
     fn back(&self, end: usize) -> f32 {
         0.25 * self.tips[end].iter().sum::<f32>()
@@ -1233,6 +1253,37 @@ mod tests {
         }
         assert!(seen[0] > 5000 && seen[1] > 5000, "{seen:?} places");
         assert!(high < seen[1] / 25, "{high} of {seen:?} hang over an end");
+    }
+
+    /// `apart` never passes over a log that `local` would find nearer, whatever has become of
+    /// it. It does pass over most wood that lies well out of reach.
+    #[test]
+    fn a_log_is_no_nearer_than_it_seems_apart() {
+        let (mut far, mut passed) = (0, 0);
+        for key in 1..=8 {
+            for minutes in 0..40 {
+                for log in wood(key, 60.0 * f64::from(minutes)) {
+                    let [left, right, bottom, top] = log.bounds();
+                    for n in 0..800 {
+                        let (i, j) = ((n % 40) as f32 / 39.0, (n / 40) as f32 / 19.0);
+                        let p = [
+                            lerp(left - 0.2, right + 0.2, i),
+                            lerp(bottom - 0.2, top + 0.2, j),
+                        ];
+                        let (apart, outside) = (log.apart(p), log.local(p).2);
+                        assert!(
+                            apart <= outside + 1e-6,
+                            "{key} at {minutes} min: {apart} of {outside} at {p:?} from {log:?}"
+                        );
+                        if outside > 0.1 {
+                            far += 1;
+                            passed += usize::from(apart > 0.03);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(5 * passed > 4 * far, "{passed} of {far}");
     }
 
     /// Where an end has burnt away no wood lies over the embers, and their gas feeds the fire.
