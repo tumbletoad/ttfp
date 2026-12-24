@@ -53,10 +53,10 @@ Use the artifacts of a successful workflow run. Compare the tag and full commit 
 ### Set up once
 
 1. Create a dedicated Cloudflare Worker named `ttfireplace`. Disable `workers.dev` and preview URLs. Leave `WEB_DEPLOY_ENABLED` off during setup.
-2. Have the domain owner attach only `fire.ttasks.app` as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) when ready to launch. Check the Worker content before attaching it. Anything already deployed becomes public there. TTasks manages `ttasks.app` separately.
-3. Restrict tag creation to repository admins. Block updates and deletion of release tags. In GitHub, restrict the `web-production` environment to tags matching `web-v*`. Leave required reviewers off.
-4. In that environment, set the variable `CLOUDFLARE_ACCOUNT_ID` and the secret `CLOUDFLARE_API_TOKEN`. Grant the token [Editor on the existing Worker](https://developers.cloudflare.com/workers/authorization/workers/) only. The workflow needs no zone or DNS permissions.
-5. Confirm that HTTPS works without redirects, injected scripts or challenges. The live check compares every byte. Ask the domain owner to check Real User Monitoring, Zaraz and Rocket Loader, which can change responses for some visitors. If needed, use a [configuration rule](https://developers.cloudflare.com/rules/configuration-rules/settings/) matching `http.host eq "fire.ttasks.app"` to disable them on this host. If [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) is on, consult the domain owner before enabling uploads. It can challenge the runner and applies across the zone.
+2. Leave the Worker detached while it contains the starter page. TTasks manages `ttasks.app` separately.
+3. Restrict tag creation to repository admins. Block updates and deletion of release tags. In GitHub, restrict the `web-production` environment to tags matching `web-v*`. Leave required reviewers off. Create a separate `web-first-verification` environment with no secrets, restricted to the tag `web-v1.0.0`. Require the release operator as reviewer and allow self-review so the operator can start the read-only comparison.
+4. In `web-production`, set both `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` as **secrets**. Grant the token [Editor on the existing Worker](https://developers.cloudflare.com/workers/authorization/workers/) only. The workflow needs no zone or DNS permissions.
+5. The live check compares every byte. Ask the domain owner to check Real User Monitoring, Zaraz and Rocket Loader, which can change responses for some visitors. If needed, use a [configuration rule](https://developers.cloudflare.com/rules/configuration-rules/settings/) matching `http.host eq "fire.ttasks.app"` to disable them on this host. If [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) is on, consult the domain owner before enabling uploads. It can challenge the runner and applies across the zone.
 6. To enable automatic deployment, set the **repository** variable `WEB_DEPLOY_ENABLED` to `true`. Leave it unset or `false` for staging only.
 
 ### Publish an approved version
@@ -68,7 +68,13 @@ git tag -a web-v1.2.3 -m web-v1.2.3
 git push origin refs/tags/web-v1.2.3
 ```
 
-Check that **Stage Web → deploy** succeeded. After checks and staging, the job verifies the newest stable tag and the ZIP contents. It publishes only [the page](https://fire.ttasks.app/), `LICENSE-APACHE.txt` and `LICENSE-MIT.txt`. It compares all three HTTPS responses with the staged files.
+Check that **Stage Web → deploy** succeeded. After checks and staging, the job verifies the newest stable tag and the ZIP contents. It uploads only [the page](https://fire.ttasks.app/), `LICENSE-APACHE.txt` and `LICENSE-MIT.txt`. For releases after 1.0.0 it immediately compares all three HTTPS responses with the staged files.
+
+**First launch only (`web-v1.0.0`).** Keep later releases on hold through these steps.
+
+1. Wait for **deploy** to confirm that the uploaded version has 100% of the Worker's traffic. Compare the printed tag and commit with the approved release. If the check fails, leave the domain detached.
+2. Give the active version ID and commit to the domain owner. After confirming that version is still active, the owner attaches only `fire.ttasks.app` as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). This makes the fireplace public.
+3. Once the owner confirms HTTPS is ready, approve **web-first-verification** under **Review deployments** in the same run. This starts only the live comparison. Confirm **verify-first-launch** passes against the same artifact before announcing the site.
 
 **Reruns skip deployment even when green.** Prereleases and Terminal tags only stage artifacts. Branch pushes, pull requests and tag edits never deploy.
 
