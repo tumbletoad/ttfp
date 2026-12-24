@@ -20,8 +20,8 @@ printf '%s\n%s\n' "$latest" "$commit" | cmp - "$1/SOURCE.txt"
 licenses=(LICENSE-APACHE LICENSE-MIT)
 (cd "$1" && sha256sum --text index.html "${licenses[@]}" SOURCE.txt | diff -u SHA256SUMS -)
 
-mkdir public public/fire
-cp "$1/index.html" public/fire/
+mkdir public
+cp "$1/index.html" public/
 for file in "${licenses[@]}"; do
-  cp "$1/$file" "public/fire/$file.txt"
+  cp "$1/$file" "public/$file.txt"
 done

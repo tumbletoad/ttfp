@@ -4,7 +4,7 @@ set -euo pipefail
 check_site() {
   local file url type status
   for file in index.html LICENSE-APACHE LICENSE-MIT; do
-    url=https://ttasks.app/fire/
+    url=https://fire.ttasks.app/
     type=text/html
     if [[ $file != index.html ]]; then
       url+="$file.txt"
