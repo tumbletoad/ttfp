@@ -107,7 +107,7 @@ Press I to see the heat across the fire. Cold wood is blue. As it heats, it turn
 
 ### Settings
 
-Open **Settings** with H, the sliders tile or a double-click in open air. **Fire** holds the tending, the flames, a Calm, Gentle or Brisk airflow and the wood. A closed group shows what it is set to. **Display** holds the window, brightness and interface size, which leaves the fire as it is. Its **Quality and frame rate** group folds out those two and the meter.
+Open **Settings** with H, the sliders tile or a double-click in open air. **Fire** holds the tending, the flames, a Calm, Gentle or Brisk airflow and the wood. A closed group shows what it is set to. **Display** holds the window, brightness and interface size. The size covers the tiles, hints, readings, meter and settings as one, and leaves the fire as it is. A larger size lays them out as the same zoom in the browser would, and the two multiply. In a small window each part stops growing where it would no longer fit. Its **Quality and frame rate** group folds out those two and the meter.
 
 - **Brightness.** Choose **Dim** for a dark room or **Bright** to see into the shadows. **Normal** restores the original light. The choice carries over to photos and later visits. The controls and heat map stay the same.
 - **Keep the screen on.** While the fire burns in sight, the page asks the browser to keep the display on. Five minutes after the last flame it lets the display sleep. The browser may decline, for example to save the battery, and the page asks again at your next click or key. Safari waits for your first tap or key.

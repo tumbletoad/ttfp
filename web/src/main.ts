@@ -478,10 +478,18 @@ async function start(): Promise<void> {
   let zone = 0;
   /** Where a finger calls the tiles. In a small window they reach far down, and the fire must stay in reach. */
   let brow = 0;
+  /** Whether a mouse is at the top of the window. It holds the tiles for as long as it stays. */
+  let over = false;
+  /** Whether a tap called the tiles. A finger does not leave, so this lapses. */
+  let called = false;
+  const showTools = (): void => {
+    document.body.classList.toggle('tools', !paused.open && (panel.open ? roomy : over || called || tiles.some(t => t.matches(':focus-visible'))));
+  };
   const sizeUi = () => {
     const safe = getComputedStyle(digits);
-    const { tile, gap, inset, rows, roomy: room, panel, probe, flat, bare, strip, bottom, legend, legendTop, sparse, cramped, crowded, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
+    const { ui, tile, gap, inset, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
+    style.setProperty('--ui', String(ui));
     style.setProperty('--tile', tile + 'px');
     style.setProperty('--gap', gap + 'px');
     style.setProperty('--inset', inset + 'px');
@@ -490,12 +498,15 @@ async function start(): Promise<void> {
     bar.classList.toggle('narrow', rows > 2);
     document.body.classList.toggle('roomy', roomy = room);
     document.body.classList.toggle('crowded', crowded);
+    document.body.classList.toggle('beneath', beneath);
     style.setProperty('--panel-scale', String(panel));
     style.setProperty('--probe-scale', String(probe));
     document.body.classList.toggle('flat', flat);
     document.body.classList.toggle('cramped', cramped);
     document.body.classList.toggle('sparse', sparse);
-    const space = { w: innerWidth, h: innerHeight, tiles: bottom }, [across, high] = flat ? FLAT : TALL;
+    document.body.classList.toggle('stacked', lines > 0);
+    document.body.classList.toggle('tiny', lines > 1);
+    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom }, [across, high] = flat ? FLAT : TALL;
     const below = Math.max(0, parseFloat(safe.marginBottom) - 10);
     thermo.layout(bare, { ...space, across: across * probe, high: high * probe, foot: 0, slim: false },
       { ...space, across: strip[0], high: strip[1] + below, foot: 4 + below, slim: true });
@@ -517,18 +528,13 @@ async function start(): Promise<void> {
       t.style.setProperty('--aside', inside - middle + 'px');
       t.style.setProperty('--below', foot - from.offsetTop - t.offsetTop - t.offsetHeight + 'px');
     }
+    // A new size can take the room above open settings, or give it back.
+    showTools();
   };
   sizeUi();
   window.addEventListener('resize', sizeUi);
 
   let idleTimer = 0;
-  /** Whether a mouse is at the top of the window. It holds the tiles for as long as it stays. */
-  let over = false;
-  /** Whether a tap called the tiles. A finger does not leave, so this lapses. */
-  let called = false;
-  const showTools = (): void => {
-    document.body.classList.toggle('tools', !paused.open && (panel.open ? roomy : over || called || tiles.some(t => t.matches(':focus-visible'))));
-  };
   const hideControls = (): void => {
     clearTimeout(idleTimer);
     called = false;

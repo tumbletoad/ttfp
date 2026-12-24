@@ -701,6 +701,81 @@ await withChrome({}, async (browser, origin) => {
         assert.deepEqual(f.errors, []);
         await f.close();
       };
+      // A larger size chosen before keeps the instrument and its keys on a phone, upright and on its side.
+      const phone = async (ui, sideways) => {
+        const sizes = [[390, 844], [844, 390]];
+        if (sideways) sizes.reverse();
+        const f = await open(...sizes[0], { touch: true, store: { meter: true, ui } }), { page } = f;
+        const is = async (what, want) => assert.equal(await state(page), want, `${what} at ${ui}%`);
+        const tile = async (w) => { await page.touchscreen.tap(w / 2, 20); await f.shown('a tap at the top'); await settle(page); await page.tap('#probe'); await f.hidden('a choice'); };
+        const unit = () => page.evaluate(() => document.querySelector('#thermo').classList.contains('fahrenheit'));
+        await tile(sizes[0][0]);
+        // Beside the instrument, which may stand in the middle.
+        await page.touchscreen.tap(sizes[0][0] * .06, sizes[0][1] * .55);
+        for (const [w, h] of [...sizes, sizes[0]]) {
+          const what = `${w}x${h}`;
+          await page.setViewportSize({ width: w, height: h });
+          await settle(page);
+          await is(what, 'instrument fire pinned');
+          await apart(f, `${what} at ${ui}%`);
+          const keys = await page.evaluate(() => [...document.querySelectorAll('#triggers button')].filter(b => b.checkVisibility()).map(b => { const r = b.getBoundingClientRect(); return [r.width, r.height, Math.min(r.left, r.top, innerWidth - r.right, innerHeight - r.bottom)]; }));
+          assert.ok(keys.length === 3 && keys.every(([a, b, edge]) => a >= 44 && b >= 44 && edge >= 0), `${what} at ${ui}%: keys of ${keys}`);
+          const was = await unit();
+          await page.tap('#thermo [data-unit]');
+          assert.equal(await unit(), !was, `${what} at ${ui}%: the unit`);
+          await page.tap('#thermo [data-map]');
+          await is(`${what}, the map`, 'instrument map pinned');
+          await apart(f, `${what} at ${ui}% with the map`);
+          await f.shot(`phone-${what}-${ui}`);
+          await page.tap('#thermo [data-map]');
+          await is(`${what}, the fire`, 'instrument fire pinned');
+          await page.touchscreen.tap(w / 2, 20);
+          await f.shown(what);
+          await clear(f, `${what} at ${ui}% with the tiles`);
+          await f.shot(`phone-${what}-${ui}-tiles`);
+          await page.touchscreen.tap(w / 2, 20);
+          await f.hidden('a second tap');
+        }
+        // Readings alone are a choice, and stay one when the phone turns.
+        await page.tap('#thermo [data-close]');
+        for (const [w, h] of [...sizes].reverse()) {
+          await page.setViewportSize({ width: w, height: h });
+          await settle(page);
+          await is(`${w}x${h}, closed`, 'readings fire pinned');
+        }
+        await tile(sizes[0][0]);
+        await is('the tile brings it back', 'instrument fire pinned');
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
+      // Each larger size chosen in the settings leaves the instrument as large or larger, with its keys in reach.
+      const larger = async () => {
+        const f = await open(480, 700, { touch: true, reduced: true, store: { meter: true, ui: 67 } }), { page } = f;
+        const wide = () => page.evaluate(() => document.querySelector('#thermo-read').getBoundingClientRect().width);
+        await page.keyboard.press('0');
+        for (const [w, h] of [[480, 700], [540, 720]]) {
+          await page.setViewportSize({ width: w, height: h });
+          let was = 0;
+          for (const ui of [67, 100, 125, 150]) {
+            const what = `${w}x${h} at ${ui}%`;
+            await page.keyboard.press('h');
+            await page.tap('#screen');
+            await page.tap(`label:has([name=ui][value="${ui}"])`);
+            await page.keyboard.press('Escape');
+            await clear(f, what);
+            const now = await wide();
+            assert.ok(now >= was - .5, `${what}: the instrument shrinks from ${was} to ${now}`);
+            was = now;
+            for (const map of ['instrument map', 'instrument fire']) {
+              await page.tap('#thermo [data-map]');
+              assert.equal(await state(page), map, what);
+            }
+            await f.shot(`larger-${w}x${h}-${ui}`);
+          }
+        }
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
       // A finger refines the spot it holds, and nothing but another touch of the fire moves it.
       const drag = async () => {
         const f = await open(390, 844, { touch: true }), { page } = f;
@@ -892,9 +967,63 @@ await withChrome({}, async (browser, origin) => {
         }
         return f;
       };
-      const [f, g] = await Promise.all([desk().then(async f => (await drag(), f)), sizes(), finger().then(remote), sight()]);
+      const [f, g] = await Promise.all([desk().then(async f => (await drag(), f)), sizes(), finger().then(remote), sight(), phone(125).then(() => phone(150, true)), larger()]);
       assert.deepEqual(g.errors, []);
       await g.close();
+      return f;
+    },
+    // What stands over the fire has one scale, whatever the window, the chosen size or the browser's zoom.
+    async scale() {
+      const sizes = (page) => page.evaluate(() => {
+        const px = (s, of = 'fontSize') => parseFloat(getComputedStyle(document.querySelector(s))[of]);
+        const tall = s => document.querySelector(s).getBoundingClientRect().height;
+        // The lit part of a digit, and what the meter draws of its canvas.
+        const glance = document.querySelector('#thermo').classList.contains('compact') ? tall('#lcd .figure svg') * 22 / 26 : 0;
+        return { tile: tall('#gear'), hint: px('#held'), key: px('#intent kbd'), name: px('.tip'), glance, meter: tall('#meter') * 22 / 50, map: px('[data-scale]'), reticle: tall('#reticle') };
+      });
+      const show = async (f) => { for (const key of ['t', 'i', '1']) await f.page.keyboard.press(key); await settle(f.page); return sizes(f.page); };
+      const wide = async (ui) => {
+        const f = await open(3780, 1500, { store: { meter: true, ui } }), k = ui / 100, now = await show(f);
+        const want = { tile: 88, hint: 21, key: 17.85, name: 19.5, meter: 33, map: 18.75, reticle: 51 };
+        for (const [part, size] of Object.entries(want)) assert.ok(Math.abs(now[part] - size * k) < 0.5, `${part} is ${now[part]} at ${ui}%`);
+        assert.ok(now.glance >= now.meter, `the reading ${now.glance} is no less than the meter ${now.meter}`);
+        await clear(f, `wide at ${ui}%`);
+        await f.page.mouse.move(1890, 90);
+        await f.shown('the top');
+        await clear(f, `wide at ${ui}% with the tiles`);
+        await f.shot(`scale-wide-${ui}`);
+        return f;
+      };
+      const small = async (...chosen) => {
+        for (const ui of chosen) {
+          const f = await open(1440, 900, { store: { meter: true, ui } });
+          for (const [w, h] of [[1440, 900], [1024, 768], [1280, 600], [844, 390], [600, 800], [390, 844], [320, 480], [320, 320], [480, 320]]) {
+            await f.page.setViewportSize({ width: w, height: h });
+            // A new size puts the tool away, after a moment.
+            await settle(f.page);
+            if (await f.pressed() === '') for (const key of ['t', 'i']) await f.page.keyboard.press(key);
+            if (!(await f.pressed()).includes('move')) await f.page.keyboard.press('1');
+            const what = `${w}x${h} at ${ui}%`;
+            await f.page.mouse.move(w / 2, h * .5);
+            await clear(f, what);
+            assert.ok(await f.page.isVisible('#held'), `${what}: no hint`);
+            const now = await sizes(f.page);
+            assert.ok(now.hint >= 14 && now.key >= 11.5 && now.name >= 13 && now.map >= 12.5, `${what}: ${JSON.stringify(now)}`);
+            assert.ok(now.tile >= 43.9, what);
+            // The reading is the first thing to see, also beside the meter.
+            assert.ok(now.glance >= 0.85 * now.meter, `${what}: ${now.glance} beside ${now.meter}`);
+            const inside = await f.page.evaluate(() => ['#held', '#lcd', '[data-scale]'].every(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }));
+            assert.ok(inside, `${what}: something leaves the window`);
+            if (ui > 100) await f.shot(`scale-${w}x${h}-${ui}`);
+            await f.page.mouse.move(w / 2, 20);
+            await f.shown(what);
+            await clear(f, `${what} with the tiles`);
+          }
+          assert.deepEqual(f.errors, []);
+          await f.close();
+        }
+      };
+      const [f] = await Promise.all([wide(100), wide(150).then(async f => (assert.deepEqual(f.errors, []), await f.close())), small(67, 125), small(100, 150)]);
       return f;
     },
     async layout() {
@@ -923,6 +1052,44 @@ await withChrome({}, async (browser, origin) => {
       return f;
     },
     async settings() {
+      // While a size changes with the settings open, only the tiles in sight can be pressed.
+      const resized = async () => {
+        const f = await open(1280, 720, { reduced: true }), { page } = f, { mouse, keyboard } = page;
+        const ui = size => page.click(`[name=ui][value="${size}"]`);
+        const show = async () => { await mouse.move(200, 600); await keyboard.press('h'); await page.click('#screen'); };
+        const spot = async () => { const b = await page.locator('[data-tool=move]').boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+        const wide = () => page.setViewportSize({ width: 1280, height: 720 }), low = () => page.setViewportSize({ width: 1280, height: 420 });
+        await show();
+        const seen = await spot();
+        for (const [what, away, back] of [['interface size', () => ui(150), () => ui(100)], ['window', low, wide]]) {
+          await away();
+          await f.hidden(`${what}, no room`);
+          await back();
+          await f.shown(`${what}, room again`);
+          await settle(page);
+          await mouse.click(...await spot());
+          assert.equal(await f.pressed(), 'move', `${what}: a tile in sight`);
+          await keyboard.press('Escape');
+          await show();
+          for (const where of ['where it was', 'where it waits']) {
+            await away();
+            await f.hidden(`${what}, no room`);
+            await settle(page);
+            const [x, y] = where === 'where it was' ? seen : await spot();
+            await mouse.click(x, Math.max(2, y));
+            assert.equal(await page.evaluate(() => document.querySelector('#panel').open), false, 'a press beside the settings closes them');
+            assert.equal(await f.pressed(), '', `${what}: a tile out of sight, ${where}`);
+            await show();
+            await back();
+            await f.shown(`${what}, room again`);
+          }
+        }
+        await mouse.click(...await spot());
+        assert.equal(await f.pressed(), 'move', 'a tile in sight after all of it');
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
+      await resized();
       const f = await open(1440, 900, { reduced: true }), { page } = f, { mouse, keyboard } = page;
       assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#bar')).transitionProperty), 'none');
       await mouse.move(700, 100);
