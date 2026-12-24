@@ -1712,9 +1712,9 @@ mod tests {
     /// them the picture shows the wall as it does between them.
     #[test]
     fn a_log_in_front_hides_those_behind_it() {
-        let (width, height) = (640, 270);
         let mut crossed = 0;
-        for key in 1..=4 {
+        // In a small picture a log can share its top pixel with the wall above it.
+        for (key, width, height) in (1..=4).map(|key| (key, 640, 270)).chain([(1, 40, 24)]) {
             let scene = Scene::new(key, (width, height, 1.0), VIEW, 1.0, 0.0);
             let picture: Vec<Surface> = scene.surfaces.pixels().collect();
             for column in 0..width {
