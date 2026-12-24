@@ -56,7 +56,8 @@ Use the artifacts of a successful workflow run. Compare the tag and full commit 
 2. Add a [redirect](https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/) for host `ttasks.app` and path exactly `/fire` to `https://ttasks.app/fire/`. Enable **Preserve query string**. An exact Worker route for `ttasks.app/fire` also handles the bare path but misses `/fire?query`.
 3. Restrict tag creation to repository admins. Block updates and deletion of release tags. In GitHub, restrict the `web-production` environment to tags matching `web-v*`. Leave required reviewers off.
 4. In that environment, set the variable `CLOUDFLARE_ACCOUNT_ID` and the secret `CLOUDFLARE_API_TOKEN`. Grant the token [Editor on the existing Worker](https://developers.cloudflare.com/workers/authorization/workers/) only. The workflow needs no zone or DNS permissions.
-5. To enable automatic deployment, set the **repository** variable `WEB_DEPLOY_ENABLED` to `true`. Leave it unset or `false` for staging only.
+5. The live check compares every byte. Add a Cloudflare [configuration rule](https://developers.cloudflare.com/rules/configuration-rules/settings/) matching `(http.host eq "ttasks.app" and starts_with(http.request.uri.path, "/fire/"))`. Disable Real User Monitoring, Zaraz and Rocket Loader for those requests. Check for other script injection or challenges. If [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) is on, pause setup and consult the domain owner. It can challenge the runner and has no path exemption.
+6. To enable automatic deployment, set the **repository** variable `WEB_DEPLOY_ENABLED` to `true`. Leave it unset or `false` for staging only.
 
 ### Publish an approved version
 
@@ -73,4 +74,9 @@ Check that **Stage Web → deploy** succeeded. After checks and staging, the job
 
 ### Recover
 
-If verification fails, the new version may already be live. Set `WEB_DEPLOY_ENABLED` to `false`. Cancel queued runs and let active deployments finish. In Cloudflare, open **ttfireplace → Deployments** and [roll back](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) to the last good version if needed. Compare `/fire/` with that version’s staged page. To publish again, fix the failure, re-enable deployment and push a fresh, approved higher version.
+If verification fails, the new version may already be live. Set `WEB_DEPLOY_ENABLED` to `false`. Cancel queued runs and let active deployments finish.
+
+- If a previous release worked, open **ttfireplace → Deployments** in Cloudflare and [roll back](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) to that version. Compare `/fire/` with its staged page.
+- If the first release needs to come offline, remove only the `ttasks.app/fire/*` route and the `/fire` redirect. Leave the main site and DNS in place.
+
+To publish again, fix the failure, re-enable deployment and push a fresh, approved higher version.
