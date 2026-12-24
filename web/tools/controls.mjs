@@ -13,12 +13,17 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 await withChrome({}, async (browser, origin) => {
   // Manual tending on bare coals, so only the checks add wood.
-  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false } = {}) {
+  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false, outside } = {}) {
     const context = await browser.newContext({
       viewport: { width, height }, hasTouch: touch, isMobile: touch, reducedMotion: reduced ? 'reduce' : 'no-preference',
       ...(forced && { forcedColors: 'active', colorScheme: 'light' }),
     });
     context.setDefaultTimeout(4000);
+    // Include requests during startup and the first navigation in a new tab without contacting the site.
+    if (outside) await context.route(url => url.origin !== origin, route => {
+      outside.push(route.request());
+      return route.fulfill({ contentType: 'text/html', body: '<title>away</title>' });
+    });
     await context.addInitScript(s => { localStorage['ttfp-web'] ??= s; }, JSON.stringify({ quality: 'low', tending: { autoFeed: false }, ...store }));
     const page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(String(e)));
@@ -1050,6 +1055,72 @@ await withChrome({}, async (browser, origin) => {
         await page.keyboard.press('Escape');
       }
       return f;
+    },
+    async explore() {
+      // The link waits in Settings and asks the network for nothing until it is chosen. Then it leaves the fire as it is.
+      const site = 'https://ttasks.app/', name = 'Explore TTasks';
+      const visit = async (width, height, how, options) => {
+        const asked = [];
+        const f = await open(width, height, { ...options, outside: asked }), { page } = f, { keyboard } = page, what = `${width}x${height}, ${how}`;
+        const link = page.getByRole('link', { name, exact: true });
+        await settle(page);
+        assert.equal(await page.getByText(name).filter({ visible: true }).count(), 0, `${what}: only in Settings`);
+        if (how === 'finger') {
+          await page.touchscreen.tap(width / 2, height * 0.3);
+          await f.shown(what);
+          await settle(page);
+          await page.touchscreen.tap(...await page.locator('#gear').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]));
+        } else await keyboard.press('h');
+        await link.scrollIntoViewIfNeeded();
+        await settle(page);
+        const b = await link.boundingBox(), p = await page.locator('#panel').boundingBox();
+        assert.ok(b.height >= 43.9 && b.width >= 43.9, `${what}: ${b.width}x${b.height}`);
+        assert.ok(b.x >= p.x && b.x + b.width <= p.x + p.width && b.y >= p.y && b.y + b.height <= p.y + p.height + 1, `${what}: the link leaves the panel`);
+        await f.shot(`explore-${width}x${height}`);
+        assert.deepEqual(asked.map(r => r.url()), [], `${what}: nothing before it is chosen`);
+        const opened = page.waitForEvent('popup');
+        if (how === 'finger') await link.tap();
+        else if (how === 'mouse') await link.click();
+        else {
+          if (how === 'remote') {
+            // Down goes from row to row and ends on the link.
+            const seen = new Set();
+            for (let i = 0; i < 20 && await f.focus() !== 'explore'; i++) seen.add(await f.focus()), await keyboard.press('ArrowDown');
+            assert.ok(seen.has('relight'), [...seen].join());
+          } else for (let i = 0; i < 20 && await f.focus() !== 'explore'; i++) await keyboard.press('Tab');
+          assert.equal(await f.focus(), 'explore', what);
+          assert.notEqual(await link.evaluate(e => getComputedStyle(e).outlineStyle), 'none', `${what}: the focus shows`);
+          await f.shot(`explore-${width}x${height}-focus`);
+          await keyboard.press('Enter');
+        }
+        const away = await opened;
+        await away.waitForLoadState();
+        assert.equal(away.url(), site);
+        assert.deepEqual(await away.evaluate(() => [window.opener, document.referrer]), [null, '']);
+        assert.equal((await asked[0].allHeaders()).referer, undefined);
+        await away.close();
+        assert.ok(page.url().startsWith(origin) && await page.evaluate(() => window.ttfp.ready && document.querySelector('#panel').open), `${what}: the fire stays`);
+        // Without a network the page still works and only the new tab fails.
+        await page.context().setOffline(true);
+        await page.bringToFront();
+        await keyboard.press('Escape');
+        await keyboard.press('h');
+        assert.ok(await link.isVisible(), what);
+        await page.click('#keys');
+        const support = page.locator('#shortcuts p').filter({ hasText: 'support@tumbletoad.com' });
+        await support.scrollIntoViewIfNeeded();
+        assert.match(await support.innerText(), /Email support is not available yet/);
+        assert.equal(await page.locator('a[href^="mailto:"]').count(), 0);
+        await f.shot(`support-${width}x${height}`);
+        assert.deepEqual(asked.filter(r => r.isNavigationRequest()).map(r => r.url()), [site], what);
+        assert.deepEqual(f.errors, []);
+        return f;
+      };
+      for (const args of [[1920, 969, 'keyboard'], [1280, 720, 'remote'], [390, 844, 'finger', { touch: true }], [320, 480, 'finger', { touch: true }]]) {
+        const f = await visit(...args);
+        await f.close();
+      }
+      return visit(1366, 657, 'mouse');
     },
     async settings() {
       // While a size changes with the settings open, only the tiles in sight can be pressed.
