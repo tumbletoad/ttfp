@@ -38,7 +38,7 @@ const KEPT = 'ttfp-web-fire';
 const PAGE_VERSION = document.documentElement.dataset.version!;
 /** How long the cue stays after the mouse moves, and the tiles after a tap, ms. */
 const MOUSE_REST = 1200;
-const TOOLS_REST = 5000;
+const TOOLS_REST = 8000;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -492,12 +492,13 @@ async function start(): Promise<void> {
   };
   const sizeUi = () => {
     const safe = getComputedStyle(digits);
-    const { ui, tile, gap, inset, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
+    const { ui, tile, gap, inset, side, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
     style.setProperty('--ui', String(ui));
     style.setProperty('--tile', tile + 'px');
     style.setProperty('--gap', gap + 'px');
     style.setProperty('--inset', inset + 'px');
+    style.setProperty('--side', side + 'px');
     style.setProperty('--rows', String(rows));
     bar.classList.toggle('wrap', rows > 1);
     bar.classList.toggle('narrow', rows > 2);
@@ -616,8 +617,16 @@ async function start(): Promise<void> {
     working = !!hands.armed;
   }, true);
   const use = (tile: HTMLButtonElement, e: MouseEvent): void => {
-    // The click that ends a drag from a tile chose nothing.
-    if (hands.busy || (e.detail && tile.dataset.piece && hands.pulled)) return;
+    // Each click on wood lays a piece. The one that ends a drag from the tile adds no second one.
+    if (e.detail && tile.dataset.piece) {
+      if (!hands.pulled) hands.shortcut(() => {
+        hands.drop(tile.dataset.piece as WoodKind);
+        canvas.focus();
+      });
+      if (touched) wake(true);
+      return;
+    }
+    if (hands.busy) return;
     if (tile === probe) measure(() => thermo.cycle());
     else if (hands.armed === actionOf(tile)) {
       hands.cancel();
@@ -1022,18 +1031,14 @@ async function start(): Promise<void> {
   };
   window.addEventListener('keyup', e => { if (e.key === heldArrow) releaseArrow(); });
   window.addEventListener('blur', releaseArrow);
-  let air = false;
   canvas.addEventListener('click', e => {
-    if (e.pointerType !== 'mouse') {
-      // Let the tap land before revealing any tile underneath it. Another tap dismisses them.
-      // A finger at work must not keep calling them, so with a tool out only the top does.
-      const free = !working && !hands.armed && !hands.lifting && !thermo.on;
-      if (document.body.classList.contains('tools')) hideControls();
-      else if (free || e.clientY < brow) wake(true);
-    }
-    air = (e.detail === 1 || air) && !hands.touchedWood;
+    if (e.pointerType === 'mouse') return;
+    // Let the tap land before revealing any tile underneath it. Another tap dismisses them.
+    // A finger at work must not keep calling them, so with a tool out only the top does.
+    const free = !working && !hands.armed && !hands.lifting && !thermo.on;
+    if (document.body.classList.contains('tools')) hideControls();
+    else if (free || e.clientY < brow) wake(true);
   });
-  canvas.addEventListener('dblclick', () => { if (air && !thermo.on && view === window) openPanel(); });
   const aim = (e: PointerEvent, force: boolean): void => {
     if (force || !thermo.pinned) heldArrow = '';
     const x = (e.clientX - canvas.clientWidth / 2) / canvas.clientHeight, v = e.clientY / canvas.clientHeight;
@@ -1100,6 +1105,8 @@ async function start(): Promise<void> {
   });
   canvas.addEventListener('pointercancel', forget);
 
+  /** Whether a finger went down on the tiles. */
+  let reaching = false;
   const stopStirring = (): void => fire.stopStirring();
   canvas.addEventListener('pointerleave', stopStirring);
   for (const event of ['pointercancel', 'blur', 'keydown', 'wheel']) {
@@ -1113,7 +1120,11 @@ async function start(): Promise<void> {
     stopStirring();
     if (e.pointerType === 'touch') over = false;
     if (e.pointerType === 'mouse' && e.target === canvas) wake();
+    // The tiles must not leave under a finger. After a drag from one they come back for the next piece.
+    if (e.isPrimary) reaching = e.pointerType === 'touch' && bar.contains(e.target as Node);
+    if (reaching) wake(true);
   });
+  window.addEventListener('pointerup', e => { if (reaching && e.isPrimary) wake(true); });
   window.addEventListener('pointermove', (e) => {
     // A stroke or a drag into the top must not drop the tiles in its way.
     useMouse(e.pointerType !== 'touch');

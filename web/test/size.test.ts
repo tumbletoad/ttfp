@@ -15,11 +15,10 @@ const each = (check: (f: ReturnType<typeof fit>, w: number, h: number, at: strin
 const ROW = 12.64;
 
 test('every tile stays at least 44 pixels and fits its rows inside the window', () => {
-  each(({ tile, gap, inset, rows, bottom }, w, h, at) => {
+  each(({ tile, gap, side, rows, bottom }, w, h, at) => {
     assert.ok(tile >= 44, at);
     // Ten tiles centered with Settings in the corner, or a grid of six or four columns that includes it.
-    const side = 2 * Math.max(12, inset);
-    const width = rows === 1 ? ROW * tile + 2 * (tile + 12) + side : (rows === 2 ? 6 * (tile + gap) + 4 : 4 * tile + 3 * gap) + side;
+    const width = rows === 1 ? ROW * tile + 2 * (tile + 12) + side : (rows === 2 ? 6 * (tile + gap) + 4 : 4 * tile + 3 * gap) + 2 * side;
     assert.ok(gap >= 4 - 1e-9, at);
     assert.ok(width <= w + 1e-9, at);
     // Three rows of the smallest tiles take up to half of a window that is small both ways.
@@ -27,10 +26,25 @@ test('every tile stays at least 44 pixels and fits its rows inside the window', 
   });
 });
 
+test('a phone gives its width to the tiles', () => {
+  for (const [w, h] of [[320, 568], [360, 640], [390, 844], [430, 932]]) {
+    const { rows, tile, gap, side } = fit(w, h, 100), at = `${w}x${h}`;
+    assert.equal(rows, 2, at);
+    assert.ok(6 * (tile + gap) + 4 >= 0.95 * w && side >= 6, at);
+    assert.ok(tile >= w / 7, at);
+  }
+  // Turned on its side it has little height, so the tiles stay in one row.
+  for (const [w, h] of [[844, 390], [932, 430]]) {
+    const { rows, tile, bottom } = fit(w, h, 100);
+    assert.ok(rows === 1 && tile >= 52 && bottom < 0.2 * h, `${w}x${h}`);
+  }
+});
+
 test('the settings and the thermometer stay inside the window and clear of the tiles', () => {
   each((f, w, h, at) => {
     assert.ok(f.panel >= 1, at);
-    assert.ok(340 * f.panel + 24 <= Math.max(w, 340 + 24) + 1e-9, at);
+    // Where even its own size is too wide, the settings take the width that is left.
+    if (f.panel > 1) assert.ok(340 * f.panel + 2 * f.side <= w + 1e-9, at);
     // The tiles stay in sight only where the settings fit below them without scrolling.
     if (f.roomy) assert.ok(f.rows === 1 && f.bottom + 12 + 410 * f.panel + 10 <= h + 1e-9, at);
     const [across, high] = f.bare ? f.strip : (f.flat ? FLAT : TALL).map(v => v * f.probe);

@@ -108,7 +108,7 @@ await withChrome({}, async (browser, origin) => {
       await f.shown('entering the top fifth');
       await mouse.move(645, 200);
       await f.hidden('leaving the top fifth');
-      for (const [tile, id] of [['[data-tool=water]', 'water'], ['[data-tool=chop]', 'chop'], ['[data-piece=twig]', 'twig'], ['#probe', 'probe']]) {
+      for (const [tile, id] of [['[data-tool=water]', 'water'], ['[data-tool=chop]', 'chop'], ['[data-tool=move]', 'move'], ['#probe', 'probe']]) {
         await mouse.move(640, 100);
         await settle(page);
         await page.click(tile);
@@ -262,8 +262,11 @@ await withChrome({}, async (browser, origin) => {
       await mouse.up();
       await page.keyboard.press('h');
       await settle(page);
+      const wood = await f.wood();
       await mouse.click(...await middle('[data-piece=split]'));
-      assert.equal(await f.pressed(), 'split', 'the first press beside the settings counts');
+      assert.ok(!await page.evaluate(() => document.querySelector('#panel').open));
+      await settle(page, 60);
+      assert.equal(await f.wood(), wood + 1, 'the first press beside the settings counts');
       await f.shown('a mouse that stays at the top');
 
       const g = await open(1366, 900, { touch: true });
@@ -274,18 +277,99 @@ await withChrome({}, async (browser, origin) => {
       await g.shown('open settings');
       await settle(g.page);
       await g.page.touchscreen.tap(...await g.page.locator('[data-piece=log]').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]));
-      assert.equal(await g.pressed(), 'log');
-      await g.hidden('a finger that chose beside the settings');
+      await settle(g.page, 60);
+      assert.equal(await g.wood(), 1, 'a finger beside the settings drops a log');
+      assert.ok(!await g.page.evaluate(() => document.querySelector('#panel').open) && await g.has('tools'), 'and keeps the tiles');
       await g.page.touchscreen.tap(683, 500);
-      await settle(g.page, 400);
-      assert.ok(!await g.has('tools'), 'placing wood does not call the tiles');
-      assert.equal(await g.pressed(), '');
-      assert.equal(await g.wood(), 1);
+      await g.hidden('a tap below the tiles');
       await g.page.touchscreen.tap(683, 250);
       await g.shown('a tap with empty hands');
       assert.deepEqual(g.errors, []);
       await g.close();
       return f;
+    },
+    // Every click or tap on wood drops one piece, and the tiles wait for the next.
+    async drops() {
+      const middle = async (page, sel) => { const b = await page.locator(sel).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      const opened = page => page.evaluate(() => document.querySelector('#panel').open);
+      const desk = async () => {
+        const f = await open(1280, 800), { page } = f, { mouse, keyboard } = page;
+        await f.embers();
+        await keyboard.press('7');
+        await mouse.move(640, 100);
+        await settle(page);
+        let wood = 0;
+        for (const kind of ['log', 'twig', 'split']) {
+          const at = await middle(page, `[data-piece=${kind}]`);
+          await mouse.click(...at, { clickCount: 3, delay: 20 });
+          await settle(page, 60);
+          assert.equal(await f.wood(), wood += 3, `three quick clicks on ${kind}`);
+          assert.equal(await f.pressed(), '', 'nothing stays in hand');
+        }
+        assert.ok(await f.has('tools'), 'the tiles stay');
+        await keyboard.press('a');
+        await settle(page, 60);
+        assert.equal(await f.wood(), wood += 1, 'A adds another');
+        // The mouse can still place a piece that a key chose.
+        await keyboard.press('4');
+        await mouse.move(500, 300);
+        await mouse.click(500, 300);
+        await settle(page, 100);
+        assert.equal(await f.wood(), wood += 1, 'a press on the hearth');
+        await mouse.dblclick(200, 300);
+        await settle(page);
+        assert.ok(!await opened(page), 'a double-click in open air opens nothing');
+        return f;
+      };
+      const touch = async (w, h) => {
+        const f = await open(w, h, { touch: true }), { page } = f, { touchscreen } = page, what = `${w}x${h}`;
+        await f.embers();
+        await touchscreen.tap(w * 0.5, h * 0.6);
+        await f.shown(what);
+        await settle(page);
+        const log = await middle(page, '[data-piece=log]'), twig = await middle(page, '[data-piece=twig]');
+        for (let i = 0; i < 5; i++) await touchscreen.tap(...log);
+        for (let i = 0; i < 3; i++) await touchscreen.tap(...twig);
+        await settle(page, 60);
+        assert.equal(await f.wood(), 8, `${what}: eight quick taps`);
+        assert.equal(await f.pressed(), '');
+        assert.ok(await f.has('tools'), `${what}: the tiles stay`);
+        await f.shot(`drops-${what}`);
+        // A finger that misses by a few pixels must not send them away.
+        const { x, y, width } = await page.locator('[data-piece=log]').boundingBox();
+        const next = await page.locator('[data-piece=split]').boundingBox();
+        await touchscreen.tap((x + width + next.x) / 2, y + 10);
+        await settle(page, 100);
+        assert.ok(await f.has('tools'), `${what}: a tap between two tiles`);
+        const finger = await hand(page, 'finger');
+        await finger.down(...log);
+        await finger.move(w * 0.5, h * 0.55);
+        await finger.up();
+        await settle(page, 300);
+        assert.equal(await f.wood(), 9, `${what}: a drag from the tile places one`);
+        assert.ok(await f.has('tools'), `${what}: and the tiles wait`);
+        await touchscreen.tap(...log);
+        await settle(page, 60);
+        assert.equal(await f.wood(), 10, `${what}: a tap right after a drag`);
+        // Each use starts the time again.
+        for (let i = 0; i < 2; i++) {
+          await settle(page, 5000);
+          assert.ok(await f.has('tools'), `${what}: still there after 5 s`);
+          await touchscreen.tap(...twig);
+        }
+        await settle(page, 60);
+        assert.equal(await f.wood(), 12);
+        await touchscreen.tap(w * 0.5, h * 0.6);
+        await f.hidden('a tap on the fire');
+        await touchscreen.tap(w * 0.15, h * 0.45);
+        await touchscreen.tap(w * 0.15, h * 0.45);
+        await settle(page);
+        assert.ok(!await opened(page), `${what}: a double tap in open air opens nothing`);
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
+      await Promise.all([touch(390, 844), touch(844, 390)]);
+      return desk();
     },
     // Longer than the tiles stay after a tap.
     async rest() {
@@ -295,7 +379,7 @@ await withChrome({}, async (browser, origin) => {
         await f.shown('entering the top');
         await settle(page);
         await page.hover('[data-tool=water]');
-        await settle(page, 5600);
+        await settle(page, 8600);
         assert.ok(await f.has('tools'), 'a resting mouse holds the tiles');
         await page.mouse.down();
         await page.mouse.up();
@@ -329,7 +413,7 @@ await withChrome({}, async (browser, origin) => {
         const f = await open(390, 844, { touch: true }), { page } = f;
         await page.touchscreen.tap(195, 300);
         await f.shown('a tap');
-        await settle(page, 5600);
+        await settle(page, 8600);
         assert.ok(!await f.has('tools'), 'the tiles leave a finger by themselves');
         return f;
       };
@@ -468,7 +552,7 @@ await withChrome({}, async (browser, origin) => {
       await keyboard.press('Tab');
       assert.equal(await f.focus(), 'log');
       await f.shown('focus on a tile');
-      await settle(page, 5400);
+      await settle(page, 8600);
       assert.ok(await f.has('tools'), 'focus holds the tiles');
       await f.shot('focus');
       await keyboard.press('Tab');
@@ -556,10 +640,11 @@ await withChrome({}, async (browser, origin) => {
       await page.tap('#embers');
       await page.touchscreen.tap(195, 300);
       await settle(page);
-      await page.tap('[data-piece=log]');
-      assert.equal(await f.pressed(), 'log');
+      await page.tap('[data-tool=water]');
+      assert.equal(await f.pressed(), 'water');
       await f.hidden('a choice clears the hearth');
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('#held kbd')].filter(k => k.checkVisibility()).length), 0, 'no key hints on the cue');
+      await page.keyboard.press('4');
       await clear(f, 'phone, holding a log');
       await f.shot('phone-held');
       await page.tap('#lay');
@@ -740,7 +825,7 @@ await withChrome({}, async (browser, origin) => {
           await f.shown(what);
           await clear(f, `${what} at ${ui}% with the tiles`);
           await f.shot(`phone-${what}-${ui}-tiles`);
-          await page.touchscreen.tap(w / 2, 20);
+          await page.touchscreen.tap(w / 2, h * .6);
           await f.hidden('a second tap');
         }
         // Readings alone are a choice, and stay one when the phone turns.
@@ -1035,7 +1120,7 @@ await withChrome({}, async (browser, origin) => {
     },
     async layout() {
       const f = await open(1920, 969, { store: { meter: true } }), { page } = f;
-      for (const [w, h] of [[1920, 969], [1366, 657], [1024, 768], [844, 390], [692, 400], [600, 800], [480, 320], [320, 480], [236, 420]]) {
+      for (const [w, h] of [[1920, 969], [1366, 657], [1024, 768], [844, 390], [692, 400], [600, 800], [390, 844], [480, 320], [320, 480], [236, 420]]) {
         await page.setViewportSize({ width: w, height: h });
         await settle(page, 250);
         await page.mouse.move(w / 2, h - 20);
@@ -1043,6 +1128,7 @@ await withChrome({}, async (browser, origin) => {
         await f.shown(`${w}x${h}`);
         assert.equal(await clear(f, `${w}x${h}`), 11);
         await page.click('#gear');
+        assert.equal(await page.evaluate(() => document.querySelector('#roomier').checkVisibility()), w <= 600, `${w}x${h}: the hint is for small screens`);
         for (const tab of ['#hearth', '#screen', '#keys']) {
           await page.click(tab);
           const over = await page.evaluate(() => {

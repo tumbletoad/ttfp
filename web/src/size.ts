@@ -44,9 +44,11 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const zoom = Math.max(1, size / 100), k = size === 67 ? 2 / 3 : 1, w = width / zoom, h = height / zoom, least = 1 / zoom;
   const rows = w >= 44 * ROW + 136 ? 1 : w >= 316 ? 2 : 3;
   const tile = Math.max(44 * least, rows === 1
-    ? Math.min(88 * k, Math.max(44, w / (ROW + 3.5)), 0.13 * h)
-    : rows === 2 ? Math.min(55 * k, w / 7.33, 0.14 * h) : Math.min(44, (w - 24) / 4.39, 0.1 * h));
-  const gap = Math.min(0.13 * tile, rows === 2 ? (w - 28) / 6 - tile : Infinity);
+    ? Math.min(88 * k, Math.max(44, w / (ROW + 3.5)), Math.max(0.13 * h, Math.min(60 * k, 0.15 * h)))
+    : rows === 2 ? Math.min(64 * k, w / 6.9, 0.14 * h) : Math.min(56 * k, w / 4.7, 0.1 * h));
+  // Wrapped tiles and the settings below them use nearly the whole width of a phone.
+  const edge = rows === 1 ? 12 : Math.max(6, w / 49);
+  const gap = Math.min(0.13 * tile, rows === 2 ? (w - 4 - 2 * edge) / 6 - tile : Infinity);
   // The text over the fire is one and a half times its own size beside the largest tile. It keeps that size where
   // only the row of tiles is short of room, so zoom still enlarges it. The readings fit with it, also beside the spot.
   const ui = Math.max(least, Math.min(1, (w - 16) / STRIPS[1][0], h / 300), Math.min(1.5 * k, w / 570, h / 360));
@@ -56,7 +58,7 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   // Below the tiles the settings need about 410 px at their own size to show without scrolling.
   const below = h - bottom - 22;
   const roomy = rows === 1 && below >= 410;
-  const panel = Math.min(1.5 * k, Math.max(least, Math.min((w - 24) / 340, roomy ? below / 410 : (h - 20) / 280)));
+  const panel = Math.min(1.5 * k, Math.max(least, Math.min((w - 2 * edge) / 340, roomy ? below / 410 : (h - 20) / 280)));
   // The meter's figures use 300 px of its canvas. Where they do not fit beside the tiles
   // at four fifths of their largest size, the meter steps aside while the tiles are down.
   const beside = rows === 1 ? ((w - ROW * tile) / 2 - 8) / 300 : 0;
@@ -86,6 +88,6 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   return {
     rows, roomy, flat, bare, lines, sparse, cramped, crowded, beneath, strip: strip.map(real),
     ui: real(ui), tile: real(tile), gap: real(gap), inset: real(inset), bottom: real(bottom), panel: real(panel),
-    probe: real(probe), legend: real(legend), legendTop: real(legendTop), meter: real(meter),
+    side: rows === 1 ? Math.max(12, real(inset)) : real(edge), probe: real(probe), legend: real(legend), legendTop: real(legendTop), meter: real(meter),
   };
 }
