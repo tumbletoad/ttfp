@@ -290,6 +290,20 @@ await withChrome({}, async (browser, origin) => {
     },
     // Every click or tap on wood drops one piece, and the tiles wait for the next.
     async drops() {
+      // Older pieces can tumble out of the picture, and a twig can snap on impact.
+      // Count distinct arrivals since the previous check, including both halves as one.
+      const arrivals = page => {
+        let next = 0;
+        return async () => {
+          const { logs, nextGrain } = await page.evaluate(() => {
+            dispatchEvent(new Event('pagehide'));
+            return JSON.parse(sessionStorage['ttfp-web-fire']).fire.scene;
+          });
+          const count = new Set(logs.map(l => l.source ?? l.grain).filter(g => g >= next)).size;
+          next = nextGrain;
+          return count;
+        };
+      };
       const middle = async (page, sel) => { const b = await page.locator(sel).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
       const opened = page => page.evaluate(() => document.querySelector('#panel').open);
       const desk = async () => {
@@ -298,24 +312,24 @@ await withChrome({}, async (browser, origin) => {
         await keyboard.press('7');
         await mouse.move(640, 100);
         await settle(page);
-        let wood = 0;
+        const added = arrivals(page);
         for (const kind of ['log', 'twig', 'split']) {
           const at = await middle(page, `[data-piece=${kind}]`);
           await mouse.click(...at, { clickCount: 3, delay: 20 });
           await settle(page, 60);
-          assert.equal(await f.wood(), wood += 3, `three quick clicks on ${kind}`);
+          assert.equal(await added(), 3, `three quick clicks on ${kind}`);
           assert.equal(await f.pressed(), '', 'nothing stays in hand');
         }
         assert.ok(await f.has('tools'), 'the tiles stay');
         await keyboard.press('a');
         await settle(page, 60);
-        assert.equal(await f.wood(), wood += 1, 'A adds another');
+        assert.equal(await added(), 1, 'A adds another');
         // The mouse can still place a piece that a key chose.
         await keyboard.press('4');
         await mouse.move(500, 300);
         await mouse.click(500, 300);
         await settle(page, 100);
-        assert.equal(await f.wood(), wood += 1, 'a press on the hearth');
+        assert.equal(await added(), 1, 'a press on the hearth');
         await mouse.dblclick(200, 300);
         await settle(page);
         assert.ok(!await opened(page), 'a double-click in open air opens nothing');
@@ -331,34 +345,36 @@ await withChrome({}, async (browser, origin) => {
         for (let i = 0; i < 5; i++) await touchscreen.tap(...log);
         for (let i = 0; i < 3; i++) await touchscreen.tap(...twig);
         await settle(page, 60);
-        assert.equal(await f.wood(), 8, `${what}: eight quick taps`);
+        const added = arrivals(page);
+        assert.equal(await added(), 8, `${what}: eight quick taps`);
         assert.equal(await f.pressed(), '');
         assert.ok(await f.has('tools'), `${what}: the tiles stay`);
         await f.shot(`drops-${what}`);
-        // A finger that misses by a few pixels must not send them away.
-        const { x, y, width } = await page.locator('[data-piece=log]').boundingBox();
-        const next = await page.locator('[data-piece=split]').boundingBox();
+        // Chrome directs taps in tiny gaps to the closest button. Aim between groups.
+        const { x, y, width } = await page.locator('#sweep').boundingBox();
+        const next = await page.locator(w < h ? '#probe' : '[data-piece=log]').boundingBox();
         await touchscreen.tap((x + width + next.x) / 2, y + 10);
         await settle(page, 100);
         assert.ok(await f.has('tools'), `${what}: a tap between two tiles`);
+        assert.equal(await added(), 0, `${what}: the gap adds nothing`);
         const finger = await hand(page, 'finger');
         await finger.down(...log);
         await finger.move(w * 0.5, h * 0.55);
         await finger.up();
         await settle(page, 300);
-        assert.equal(await f.wood(), 9, `${what}: a drag from the tile places one`);
+        assert.equal(await added(), 1, `${what}: a drag from the tile places one`);
         assert.ok(await f.has('tools'), `${what}: and the tiles wait`);
         await touchscreen.tap(...log);
         await settle(page, 60);
-        assert.equal(await f.wood(), 10, `${what}: a tap right after a drag`);
+        assert.equal(await added(), 1, `${what}: a tap right after a drag`);
         // Each use starts the time again.
         for (let i = 0; i < 2; i++) {
           await settle(page, 5000);
           assert.ok(await f.has('tools'), `${what}: still there after 5 s`);
           await touchscreen.tap(...twig);
+          await settle(page, 60);
+          assert.equal(await added(), 1, `${what}: one more twig`);
         }
-        await settle(page, 60);
-        assert.equal(await f.wood(), 12);
         await touchscreen.tap(w * 0.5, h * 0.6);
         await f.hidden('a tap on the fire');
         await touchscreen.tap(w * 0.15, h * 0.45);
