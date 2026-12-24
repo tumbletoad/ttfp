@@ -1069,16 +1069,16 @@ mod tests {
 
     /// Above smouldering the flames come in over the low end of the intensity, so its
     /// first percents are a fine control: on a full bed, averaged over seeds, a flame
-    /// shows more of the time at 5% than at 0%, and at 20%, the least a fresh fire
+    /// shows more of the time at 2% than at 0%, and at 20%, the least a fresh fire
     /// draws, nearly all the time.
     #[test]
     fn the_flames_come_in_over_the_low_end() {
-        let windows = [0.0, 0.05, 0.2].map(|i| watch(i, 1.0, 1..5));
+        let windows = [0.0, 0.02, 0.2].map(|i| watch(i, 1.0, 1..5));
         assert_dark(&windows[0], 1.0);
         let [none, few, fifth] = windows.map(|w| shown(&w));
         assert!(
-            none < 0.05 && none < few && few < fifth && fifth > 0.8,
-            "a flame shows {none} of the time at 0%, {few} at 5% and {fifth} at 20%"
+            none < 0.05 && none < few && few < 0.9 && fifth > 0.95,
+            "a flame shows {none} of the time at 0%, {few} at 2% and {fifth} at 20%"
         );
     }
 
@@ -1308,17 +1308,17 @@ mod tests {
         );
     }
 
-    /// At intensity 0 the embers glow about as brightly as under a fire at the
-    /// default intensity, which lights them too.
+    /// At intensity 0 the embers glow about half as brightly as under a fire at the default
+    /// intensity, which lights them too and burns down among them. Over four fires.
     #[test]
     fn smouldering_embers_glow() {
-        let bed = |intensity| {
+        let bed = |seed, intensity| {
             let params = Params {
                 intensity,
                 ..Params::default()
             };
             let (w, h) = (80, 48);
-            let mut fire = Fire::new(4);
+            let mut fire = Fire::new(seed);
             let mut frame = Frame::new(w, h);
             fire.render(&mut frame);
             for _ in 0..180 {
@@ -1330,7 +1330,8 @@ mod tests {
             let pixels = (row(bed.end)..row(bed.start)).flat_map(|y| frame.row(y));
             pixels.flatten().map(|&c| f32::from(c)).sum::<f32>()
         };
-        let (smouldering, burning) = (bed(0.0), bed(Params::default().intensity));
+        let of = |intensity| (1..=4).map(|seed| bed(seed, intensity)).sum::<f32>();
+        let (smouldering, burning) = (of(0.0), of(Params::default().intensity));
         assert!(
             smouldering > 0.5 * burning,
             "the bed shows {smouldering} at intensity 0 and {burning} at the default"
@@ -1635,13 +1636,19 @@ mod tests {
     /// picture and in the flow.
     #[test]
     fn a_resize_keeps_a_log_that_is_on_its_way() {
-        let mut fire = about_to(What::Brought, 3, 0.5);
-        fire.steps(60, &Params::default());
-        let missing = missing(&fire, fire.wood + 1.0);
-        assert!(missing > 20, "the log already lies in the flow");
-        fire.render(&mut Frame::new(160, 100));
-        fire.steps(120, &Params::default());
-        assert_flow_holds_the_wood(&fire);
+        let mut coming = 0;
+        for seed in 2..=5 {
+            let mut fire = about_to(What::Brought, seed, 0.5);
+            fire.steps(60, &Params::default());
+            coming += missing(&fire, fire.wood + 1.0);
+            fire.render(&mut Frame::new(160, 100));
+            fire.steps(120, &Params::default());
+            assert_flow_holds_the_wood(&fire);
+        }
+        assert!(
+            coming > 200,
+            "the logs already lie in the flow: {coming} cells"
+        );
     }
 
     /// A wider window can show a place on the bed whose log is on its way there. The log
@@ -1689,21 +1696,24 @@ mod tests {
     /// While nothing happens to the wood it still burns thinner, and the flow follows it.
     #[test]
     fn the_flow_follows_the_wood_as_it_burns_away() {
-        let mut fire = Fire::new(4);
-        fire.render(&mut Frame::new(120, 80));
         let compact = Params {
             spread: 0.0,
             ..Params::default()
         };
-        fire.steps(0, &compact);
-        while fire.beat.at - fire.wood < 400.0 {
-            fire.burn_on(fire.beat.at + 1.0);
+        let mut stale = 0;
+        for seed in 4..=7 {
+            let mut fire = Fire::new(seed);
+            fire.render(&mut Frame::new(120, 80));
+            fire.steps(0, &compact);
+            while fire.beat.at - fire.wood < 400.0 {
+                fire.burn_on(fire.beat.at + 1.0);
+            }
+            fire.wood += 350.0;
+            stale += missing(&fire, fire.wood);
+            fire.steps(150, &compact);
+            assert_flow_holds_the_wood(&fire);
         }
-        fire.wood += 350.0;
-        let stale = missing(&fire, fire.wood);
-        assert!(stale > 40, "the wood hardly burnt: {stale} cells");
-        fire.steps(150, &compact);
-        assert_flow_holds_the_wood(&fire);
+        assert!(stale > 80, "the wood hardly burnt: {stale} cells");
     }
 
     /// A fire warmed up to watch its wood stops about a second before a log in sight snaps

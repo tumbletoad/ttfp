@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use super::noise::{Noise, Rng};
-use super::pile::{self, Beat, CORNER, Depth, Log};
+use super::pile::{self, Beat, Depth, INSET, Log};
 
 /// Height in the picture of the hearth floor in front of the bed, meters. The floor
 /// is seen at a low angle: each meter of it toward the viewer takes this share of a
@@ -52,10 +52,6 @@ pub(crate) const MARGIN: f32 = 0.15;
 const CHUNK: f32 = 0.042;
 /// They glow in from their edges about this far, meters.
 const COAL_RIM: f32 = 0.004;
-/// The flow sees each log thinner by this much, meters, or by one cell, whichever is
-/// more. Logs that touch in the picture lie at different depths, and air and flame
-/// pass between them.
-const INSET: f32 = 0.005;
 /// Charring wood splits along the grain into strips about this wide around the log, meters.
 /// The rifts between them run deep for about `RIFT` at a time, and wander with the grain
 /// over about `BEND`.
@@ -878,30 +874,41 @@ impl Scene {
     fn wood(&self, n: usize, x: f32, y: f32, along: f32, across: f32, near: &[Near]) -> Surface {
         let log = &self.logs[n];
         if log.end_on {
-            return self.end_grain(n, x, y, along, across, near);
+            let r = log.round(along, across);
+            return self.end_grain(n, r, [x, y], [along, across], near);
         }
         let r = log.girth_at(along);
-        let (end, face, out) = if along < 0.5 * log.length {
-            (along, log.faces[0], -1.0)
+        let (k, end, out) = if along < 0.5 * log.length {
+            (0, along, -1.0)
         } else {
-            (log.length - along, log.faces[1], 1.0)
+            (1, log.length - along, 1.0)
         };
         // A cut end turned to the viewer shows as an oval.
+        let face = log.faces[k];
         let from_middle = end / face.max(1e-6) - r;
         if face > 0.0 && from_middle.hypot(across) < r {
             let aside = out * (1.0 - face * face).sqrt();
             let normal = [aside * log.axis[0], aside * log.axis[1], face];
+            let before = if log.depth == Depth::Front {
+                BEFORE_BED
+            } else {
+                1.0
+            };
             return Surface {
                 normal,
-                ember_light: BEFORE_BED * self.ember_light(x, y, normal[1]),
-                ..self.end_grain(n, x, y, from_middle, across, near)
+                ember_light: before * self.ember_light(x, y, normal[1]),
+                ..self.end_grain(n, r, [x, y], [from_middle, across], near)
             };
         }
         // Around the log the surface turns away from the viewer, and over the rounded
         // edge of a cut end it turns along the axis.
-        let c = CORNER * r;
-        let round = if face > 0.0 { 0.0 } else { (c - end).max(0.0) };
-        let a = (round / c).min(1.0) * out;
+        let c = log.corner(k) * r;
+        let round = if face > 0.0 {
+            0.0
+        } else {
+            (c - log.within(k, along, across, r)).max(0.0)
+        };
+        let a = (round / c.max(1e-6)).min(1.0) * out;
         let b = (across / r).clamp(-1.0, 1.0);
         let flat = (a * a + b * b).min(1.0);
         let up = [-log.axis[1], log.axis[0]];
@@ -1048,11 +1055,18 @@ impl Scene {
     /// The cut end of a log that points at the viewer: charred end grain with faint
     /// growth rings, checks that split it from near the pith out to the bark, and a
     /// rim of bark that glows where the fire is near. `dx` and `dy` lead from the
-    /// middle of the end to the point.
-    fn end_grain(&self, n: usize, x: f32, y: f32, dx: f32, dy: f32, near: &[Near]) -> Surface {
+    /// middle of the end to the point, and `edge` is how far the end reaches that way.
+    fn end_grain(
+        &self,
+        n: usize,
+        edge: f32,
+        [x, y]: [f32; 2],
+        [dx, dy]: [f32; 2],
+        near: &[Near],
+    ) -> Surface {
         let log = &self.logs[n];
         let r = log.radius;
-        let out = (dx.hypot(dy) / r).min(1.0);
+        let out = (dx.hypot(dy) / edge).min(1.0);
         let lane = log.grain;
         let noise = self.bark;
         let draw = |k: i64| noise.lattice(lane, 9000 + k);
@@ -1150,6 +1164,9 @@ pub(crate) fn smooth(x: f32) -> f32 {
 mod tests {
     use super::pile::What;
     use super::*;
+    use crate::fire::Fire;
+    use crate::fire::sparks::Sparks;
+    use crate::frame::{Frame, Glyphs};
 
     const VIEW: f32 = 0.8;
 
@@ -1159,6 +1176,89 @@ mod tests {
             log.a[1] + log.length * log.axis[1],
         ];
         [log.a, b]
+    }
+
+    /// A log that leans on others touches them in the picture, however worn they all are: with
+    /// flame in all the air around, no pixel of it shows between the raised part of the log and
+    /// what lies under it.
+    #[test]
+    fn no_flame_shows_between_a_log_and_what_holds_it_up() {
+        // How many logs lean, and how many hang over flame.
+        let look = |cells: (usize, usize), glyphs: Glyphs, fires: &[(u64, f64)]| {
+            let mut fire = Fire::new(1);
+            let mut frame = Frame::new(0, 0);
+            frame.resize(cells.0, cells.1, glyphs);
+            fire.render(&mut frame);
+            let (w, h) = (frame.width(), frame.height());
+            let fine = glyphs == Glyphs::Sextant;
+            let (mut lean, mut hang) = (0, 0);
+            for &(key, clock) in fires {
+                let scene = Scene::new(key, (w, h, frame.aspect()), VIEW, 1.0, clock);
+                let sim = &mut fire.sim;
+                sim.set_solid(&scene.ground((sim.nx, sim.ny, sim.h), clock).0);
+                for k in 0..sim.air.len() {
+                    let air = sim.air[k] > 0.0;
+                    sim.heat[k] = if air { 1000.0 } else { 0.0 };
+                    sim.soot[k] = if air { 0.05 } else { 0.0 };
+                }
+                // Only the hearth's share of gas: the light of the wood itself would hide it.
+                let hearth = scene.surfaces().pixels().map(|s| Surface {
+                    gas: s.gas,
+                    ..Surface::default()
+                });
+                let hearth = Surfaces::from_pixels(w, &hearth.collect::<Vec<_>>());
+                let (embers, sparks) = (vec![0.0; w], Sparks::new(1));
+                (fire.renderer).render(sim, &hearth, &embers, &sparks, &mut frame, fine);
+                let bright = |i: usize, j: usize| frame.row(j)[i].map(f32::from)[1];
+                let open = (0..w).map(|i| bright(i, h / 2)).fold(0.0, f32::max);
+                let flame = |i: usize, j: usize| bright(i, j) > 0.5 * open;
+                let whole = |log: &&Log| log.torn == [0.0; 2] && !log.end_on && !log.carried;
+                for log in scene.logs.iter().filter(whole) {
+                    let [a, b] = ends(log);
+                    let (foot, high) = if a[1] < b[1] { (a, b) } else { (b, a) };
+                    let seen = high[0].abs() < scene.half_width() - 0.1;
+                    if log.depth == Depth::Back || high[1] - foot[1] < 0.03 || !seen {
+                        continue;
+                    }
+                    let from = if log.depth == Depth::Front { 0.6 } else { 0.35 };
+                    let gaps = (0..w).filter_map(|i| {
+                        let x = (i as f32 + 0.5) * scene.across - scene.half_width();
+                        if !(from..1.0).contains(&((x - foot[0]) / (high[0] - foot[0]))) {
+                            return None;
+                        }
+                        let wood = |j: &usize| {
+                            let y = VIEW - (*j as f32 + 0.5) * scene.pitch;
+                            let (along, across, outside) = log.local([x, y]);
+                            outside + scene.eaten(log, along, across, outside) < 0.0
+                        };
+                        let under = (0..h).rev().find(|j| wood(j) && !flame(i, *j))? + 1;
+                        Some((under..h).take_while(|&j| flame(i, j)).count())
+                    });
+                    lean += 1;
+                    hang += usize::from(gaps.min().is_some_and(|gap| gap > 0));
+                }
+            }
+            (lean, hang)
+        };
+        // Two fires in which logs hung clear of the one below.
+        let hung = [(55, 10.0), (57, 1568.2)].map(|(seed, at)| (Fire::new(seed).hearth, at));
+        let many = |key| [0.0, 1200.0, 2400.0].map(|clock| (key, clock));
+        let many: Vec<_> = (1..=40).flat_map(many).collect();
+        let (mut all, mut lit) = (0, 0);
+        for glyphs in Glyphs::ALL {
+            for cells in [(430, 90), (320, 78)] {
+                let (lean, hang) = look(cells, glyphs, &hung);
+                assert!(
+                    lean >= 6 && hang == 0,
+                    "{glyphs:?} at {cells:?}: {hang} of {lean} hang"
+                );
+            }
+            for cells in [(120, 40), (80, 24)] {
+                let (lean, hang) = look(cells, glyphs, &many);
+                (all, lit) = (all + lean, lit + hang);
+            }
+        }
+        assert!(all > 800 && 200 * lit <= all, "{lit} of {all} hang");
     }
 
     /// A wider window and a wider spread each hold a wider fire with more logs. Every
@@ -1384,6 +1484,96 @@ mod tests {
         }
     }
 
+    /// The fire eats into the outline of charred wood here and there: a little way in from its
+    /// upper edge a log is gone in some places and still there in others.
+    #[test]
+    fn fire_eats_into_the_outline_of_charred_wood() {
+        let (mut gone, mut all, mut turns) = (0, 0, 0);
+        for key in 1..=8 {
+            let (mut scene, logs) = wide(key, Depth::Back);
+            for n in logs {
+                scene.logs[n].charred = 1.0;
+                let log = scene.logs[n];
+                let up = [-log.axis[1], log.axis[0]];
+                let mut last = None;
+                for step in 0..((log.length - 0.2) / 0.003) as usize {
+                    let along = 0.1 + 0.003 * step as f32;
+                    // From its middle to a third of what the fire eats at most in from its edge.
+                    let mut across = 0.0;
+                    let at = |across: f32| {
+                        [0, 1].map(|c| log.a[c] + along * log.axis[c] + across * up[c])
+                    };
+                    while log.local(at(across)).2 < -EATEN / 3.0 {
+                        across += 0.0005;
+                    }
+                    let [x, y] = at(across);
+                    let near = scene.near(x);
+                    let mut without = scene.near(x);
+                    without.retain(|near| near.n != n);
+                    let hidden = scene.surface(x, y, &near) == scene.surface(x, y, &without);
+                    gone += usize::from(hidden);
+                    turns += usize::from(last.is_some_and(|last| last != hidden));
+                    last = Some(hidden);
+                    all += 1;
+                }
+            }
+        }
+        let share = gone as f32 / all as f32;
+        assert!((0.1..0.9).contains(&share), "{share} of the edge is gone");
+        assert!(turns > all / 30, "{turns} turns over {all} points");
+    }
+
+    /// The cracks and the outline of a log run on through both halves when it snaps.
+    #[test]
+    fn a_log_that_snaps_keeps_its_cracks() {
+        let mut seen = 0;
+        for key in 1..=12 {
+            let mut scene = Scene::new(key, (640, 270, 1.0), VIEW, 1.0, 0.0);
+            let snaps = |beat: &Beat| {
+                let after = scene.stack(beat.at + 0.001);
+                let torn = |log: &Log| log.torn[0] > 0.99 && log.length > 0.12;
+                beat.what == What::Snapped && after.iter().any(torn)
+            };
+            let first = scene.next_beat(0.0);
+            let beat = std::iter::successors(Some(first), |b| Some(scene.next_beat(b.at)))
+                .take(64)
+                .find(snaps)
+                .unwrap_or_else(|| panic!("seed {key}: nothing snaps"));
+            let mut tones = |by: f64| {
+                scene.logs = scene.stack(beat.at + by);
+                let torn = |log: &Log| log.torn[0] > 0.99 && log.length > 0.12;
+                let grain = scene.stack(beat.at + 0.001).into_iter().find(torn);
+                let half = grain.expect("found");
+                // The half away from the start of the log, or that part of the whole log.
+                let n = (0..scene.logs.len())
+                    .rfind(|&n| {
+                        let log = &scene.logs[n];
+                        log.grain == half.grain && (log.start > 0.0 || log.torn == [0.0; 2])
+                    })
+                    .expect("the log is there");
+                let log = scene.logs[n];
+                let from = half.start - log.start;
+                let tones: Vec<f32> = (0..400)
+                    .map(|k| {
+                        let along = from + 0.05 + (half.length - 0.09) * (k % 20) as f32 / 20.0;
+                        let across = (0.08 * (k / 20) as f32 - 0.8) * log.girth_at(along);
+                        let near = scene.near(log.a[0] + along * log.axis[0]);
+                        scene.wood(n, 0.0, 0.0, along, across, &near).albedo[0]
+                    })
+                    .collect();
+                let mean = tones.iter().sum::<f32>() / tones.len() as f32;
+                tones.into_iter().map(|t| t - mean).collect::<Vec<_>>()
+            };
+            let (whole, broken) = (tones(-0.001), tones(0.001));
+            let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f32>();
+            let size = (dot(&whole, &whole) * dot(&broken, &broken)).sqrt();
+            let alike = dot(&whole, &broken) / size;
+            assert!(alike > 0.95, "seed {key}: {alike}");
+            seen += 1;
+        }
+        assert_eq!(seen, 12);
+    }
+
     /// The logs behind and before the flames show in the picture and stand out of the way of
     /// the gas. The flames show over the ones behind and not over the ones in front.
     #[test]
@@ -1497,6 +1687,37 @@ mod tests {
             seen += 1;
         }
         assert!(seen > 10, "{seen} logs");
+    }
+
+    /// However the wood falls, burns away and is replaced, the picture holds nothing of where
+    /// it lay before: it is the one these logs make when all of it is drawn at once.
+    #[test]
+    fn wood_leaves_nothing_behind_in_the_picture() {
+        let shape = (160, 80, 1.0);
+        for key in 1..=4 {
+            let mut scene = Scene::new(key, shape, VIEW, 1.0, 0.0);
+            let mut whole = Scene::new(key, shape, VIEW, 1.0, 0.0);
+            let mut beat = scene.next_beat(0.0);
+            for n in 0..8 {
+                for step in 0..10 {
+                    scene.burn_to(beat.at + 0.12 * f64::from(step));
+                    whole.logs = scene.logs.clone();
+                    whole.draw(0..160, 0..80);
+                    let pixels = scene.surfaces.pixels().zip(whole.surfaces.pixels());
+                    for (p, (now, then)) in pixels.enumerate() {
+                        let tone = (now.albedo[1] - then.albedo[1]).abs();
+                        let gas = (now.gas - then.gas).abs();
+                        let heat = (now.heat - then.heat).abs();
+                        let at = (p % 160, p / 160);
+                        assert!(
+                            tone < 0.01 && gas < 0.01 && heat < 8.0,
+                            "seed {key}, event {n}, {at:?}: off by {tone}, {gas}, {heat} K"
+                        );
+                    }
+                }
+                beat = scene.next_beat(beat.at);
+            }
+        }
     }
 
     /// Burning the picture down bit by bit, and drawing only what changed, shows the same
