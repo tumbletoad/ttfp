@@ -179,22 +179,31 @@ impl Log {
         [0, 1].map(|c| self.a[c] + self.length * self.axis[c])
     }
 
-    /// Whether the log would look the same as `other` in a picture that shows no less
-    /// than `fine` meters.
-    pub(crate) fn looks_like(&self, other: &Log, fine: f32) -> bool {
-        let near = |a: f32, b: f32, by: f32| (a - b).abs() <= by;
-        let (b, d) = (self.b(), other.b());
-        self.grain == other.grain
+    /// How unlike `other` the log looks in a picture that shows no less than `fine` meters: up
+    /// to 1 they look the same.
+    pub(crate) fn unlike(&self, other: &Log, fine: f32) -> f32 {
+        let same = self.grain == other.grain
             && self.depth == other.depth
             && self.end_on == other.end_on
-            && self.carried == other.carried
-            && near(self.start, other.start, fine)
-            && near(self.radius, other.radius, fine)
-            && (0..2).all(|c| near(self.a[c], other.a[c], fine) && near(b[c], d[c], fine))
-            && near(self.charred, other.charred, 0.02)
-            && near(self.burnt, other.burnt, 0.02)
-            && near(self.crumbled(), other.crumbled(), 0.05)
-            && (0..2).all(|c| near(self.torn[c], other.torn[c], 0.04))
+            && self.carried == other.carried;
+        if !same {
+            return f32::INFINITY;
+        }
+        let (b, d) = (self.b(), other.b());
+        let off = [
+            (self.start - other.start) / fine,
+            (self.radius - other.radius) / fine,
+            (self.a[0] - other.a[0]) / fine,
+            (self.a[1] - other.a[1]) / fine,
+            (b[0] - d[0]) / fine,
+            (b[1] - d[1]) / fine,
+            (self.charred - other.charred) / 0.02,
+            (self.burnt - other.burnt) / 0.02,
+            (self.crumbled() - other.crumbled()) / 0.05,
+            (self.torn[0] - other.torn[0]) / 0.04,
+            (self.torn[1] - other.torn[1]) / 0.04,
+        ];
+        off.iter().fold(0.0, |most, off| off.abs().max(most))
     }
 
     /// How far what is left of the log has fallen apart among the embers, 0 to 1.
