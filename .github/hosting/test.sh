@@ -44,6 +44,25 @@ echo index.html > staged/index.html
 bash "$scripts/prepare.sh" staged
 diff -u <(printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,index.html}) <(find public -type f | LC_ALL=C sort)
 
+# A successful upload alone does not tell us which version would serve visitors.
+version=11111111-2222-4333-8444-555555555555
+old=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
+echo '{"type":"wrangler-session"}' > upload.jsonl
+printf '{"type":"deploy","worker_name":"ttfireplace","version_id":"%s"}\n' "$version" >> upload.jsonl
+check_active() {
+  echo "$1" > active.json
+  node "$scripts/check-active.mjs" upload.jsonl active.json
+}
+check_active "{\"versions\":[{\"version_id\":\"$version\",\"percentage\":100}]}"
+for state in "{\"versions\":[{\"version_id\":\"$old\",\"percentage\":100}]}" \
+             "{\"versions\":[{\"version_id\":\"$version\",\"percentage\":50},{\"version_id\":\"$old\",\"percentage\":50}]}" \
+             '{"versions":[]}'; do
+  if check_active "$state" > log 2>&1 || ! grep -q 'Leave the domain detached' log; then
+    echo "Expected rejection of $state" >&2
+    exit 1
+  fi
+done
+
 # The first request sees the old version. Serve the prepared files thereafter.
 sleep() { :; }
 curl() {

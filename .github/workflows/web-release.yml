@@ -78,10 +78,37 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Deploy static assets
         env:
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           : "${CLOUDFLARE_ACCOUNT_ID:?}" "${CLOUDFLARE_API_TOKEN:?}"
-          ./node_modules/.bin/wrangler deploy --message "$GITHUB_REF_NAME"
+          WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/upload.jsonl" ./node_modules/.bin/wrangler deploy --message "$GITHUB_REF_NAME"
+          if [[ $GITHUB_REF == refs/tags/web-v1.0.0 ]]; then
+            ./node_modules/.bin/wrangler deployments status --json > "$RUNNER_TEMP/active.json"
+            node check-active.mjs "$RUNNER_TEMP/upload.jsonl" "$RUNNER_TEMP/active.json"
+            cat "$RUNNER_TEMP/staged/SOURCE.txt"
+          fi
       - name: Compare live files with the staged release
+        if: github.ref != 'refs/tags/web-v1.0.0'
         run: bash verify.sh "$RUNNER_TEMP/staged"
+
+  # The first upload replaces the starter before the domain owner connects the hostname.
+  # Only the read-only comparison waits for HTTPS. Later releases verify inside deploy.
+  verify-first-launch:
+    needs: [stage, deploy]
+    if: github.ref == 'refs/tags/web-v1.0.0'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: web-first-verification
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/hosting
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.stage.outputs.artifact }}
+          path: ${{ runner.temp }}/staged
+          digest-mismatch: error
+      - name: Compare live files with the staged release
+        run: bash .github/hosting/verify.sh "$RUNNER_TEMP/staged"
