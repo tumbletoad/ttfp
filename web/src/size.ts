@@ -65,14 +65,13 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   // The hint in the middle takes up to 300 px at its own scale. It goes below the meter only where the two would meet.
   const beneath = 300 * meter + 8 > w / 2 - 150 * ui - 10;
   // The thermometer stands on the bottom edge and takes under a quarter of a tall window. A short one lays it flat.
-  const lies = (w: number, h: number) => h < 560 && w >= 470;
-  // Where it cannot leave the fire, the tiles and its own keys in reach, only the readings show.
-  const lacks = (w: number, h: number) => h < 360 || w < 350 || (h < 560 && !lies(w, h));
-  // A larger size must not take its keys away. Where they would go, it grows only as far as the window itself allows.
-  const bare = lacks(width, height), tight = !bare && lacks(w, h), flat = tight ? lies(width, height) : lies(w, h);
+  // This is the most zoom that leaves the fire, the tiles and its own keys in reach, either way.
+  const upright = Math.min(width / 350, height / 560), most = Math.max(upright, Math.min(width / 470, height / 360));
+  // Without that room only the readings show. A larger size must not take the keys away, so there the zoom stops short.
+  const bare = most < 1, held = Math.min(zoom, most), flat = upright < held;
   const lines = w >= 510 * ui ? 0 : h >= 299 * ui ? 1 : 2, strip = STRIPS[lines].map(v => v * ui);
   const [across, high] = bare ? strip : flat ? FLAT : TALL;
-  const probe = bare ? 1 : Math.max(tight ? least : 1, Math.min(1.5 * k, 0.24 * (tight ? height : k * h) / high, 0.96 * w / across));
+  const probe = bare ? 1 : Math.max(held / zoom, Math.min(1.5 * k, 0.24 * (held < zoom ? height : k * h) / high, 0.96 * w / across));
   // The heat map's colors stand at the left, above the thermometer where the two would touch.
   const foot = h - ((w - across * probe) / 2 < SCALE * ui ? high * probe + 16 : 60);
   const above = withMeter ? 50 * meter : 0;

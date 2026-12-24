@@ -748,6 +748,34 @@ await withChrome({}, async (browser, origin) => {
         assert.deepEqual(f.errors, []);
         await f.close();
       };
+      // Each larger size chosen in the settings leaves the instrument as large or larger, with its keys in reach.
+      const larger = async () => {
+        const f = await open(480, 700, { touch: true, reduced: true, store: { meter: true, ui: 67 } }), { page } = f;
+        const wide = () => page.evaluate(() => document.querySelector('#thermo-read').getBoundingClientRect().width);
+        await page.keyboard.press('0');
+        for (const [w, h] of [[480, 700], [540, 720]]) {
+          await page.setViewportSize({ width: w, height: h });
+          let was = 0;
+          for (const ui of [67, 100, 125, 150]) {
+            const what = `${w}x${h} at ${ui}%`;
+            await page.keyboard.press('h');
+            await page.tap('#screen');
+            await page.tap(`label:has([name=ui][value="${ui}"])`);
+            await page.keyboard.press('Escape');
+            await clear(f, what);
+            const now = await wide();
+            assert.ok(now >= was - .5, `${what}: the instrument shrinks from ${was} to ${now}`);
+            was = now;
+            for (const map of ['instrument map', 'instrument fire']) {
+              await page.tap('#thermo [data-map]');
+              assert.equal(await state(page), map, what);
+            }
+            await f.shot(`larger-${w}x${h}-${ui}`);
+          }
+        }
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
       // A finger refines the spot it holds, and nothing but another touch of the fire moves it.
       const drag = async () => {
         const f = await open(390, 844, { touch: true }), { page } = f;
@@ -939,7 +967,7 @@ await withChrome({}, async (browser, origin) => {
         }
         return f;
       };
-      const [f, g] = await Promise.all([desk().then(async f => (await drag(), f)), sizes(), finger().then(remote), sight(), phone(125).then(() => phone(150, true))]);
+      const [f, g] = await Promise.all([desk().then(async f => (await drag(), f)), sizes(), finger().then(remote), sight(), phone(125).then(() => phone(150, true)), larger()]);
       assert.deepEqual(g.errors, []);
       await g.close();
       return f;

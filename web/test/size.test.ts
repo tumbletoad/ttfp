@@ -125,8 +125,8 @@ test('more zoom never shrinks the tiles, the text or the instrument while the ro
   for (const [w, h] of [...WINDOWS, [1280, 720], [1440, 813], [1100, 700], [2200, 1100]]) {
     if (w < 320 || h < 320) continue;
     let was = fit(w, h, 100), before = 1;
-    for (let z = 1.05; z <= 2; z += 0.05) {
-      const now = fit(w / z, h / z, 100), at = `${w}x${h} at ${z.toFixed(2)}`;
+    for (let step = 1; step <= 20; step++) {
+      const z = 1 + step / 20, now = fit(w / z, h / z, 100), at = `${w}x${h} at ${z.toFixed(2)}`;
       if (now.rows === was.rows) for (const part of ['tile', 'ui'] as const) {
         assert.ok(now[part] * z >= was[part] * before - 1e-9, `${part} of ${at}: ${was[part] * before} to ${now[part] * z}`);
       }
@@ -134,6 +134,28 @@ test('more zoom never shrinks the tiles, the text or the instrument while the ro
       was = now;
       before = z;
     }
+  }
+});
+
+test('a larger size in the settings never shrinks the instrument', () => {
+  // Every shape of window from a small phone to a desktop, where the instrument stands up, lies flat or changes over.
+  for (let w = 350; w <= 2000; w += 15) for (let h = 360; h <= 1200; h += 20) {
+    let was = fit(w, h, 67);
+    for (const size of [100, 125, 150] as const) {
+      const now = fit(w, h, size), at = `${w}x${h} at ${size}%`;
+      assert.equal(now.bare, was.bare, at);
+      if (now.bare) continue;
+      const [across, high] = (now.flat ? FLAT : TALL).map(v => v * now.probe);
+      assert.ok(across + 12 <= w && now.bottom + 8 + high <= h, `${at}: ${across} by ${high} below ${now.bottom}`);
+      if (now.flat === was.flat) assert.ok(now.probe >= was.probe - 1e-9, `${at}: ${was.probe} to ${now.probe}`);
+      // It never stands up again once a smaller size laid it flat.
+      assert.ok(now.flat || !was.flat, at);
+      was = now;
+    }
+  }
+  for (const [w, h] of [[480, 700], [540, 720]]) {
+    const [more, most] = ([125, 150] as const).map(size => fit(w, h, size));
+    assert.ok(!more.flat && !most.flat && more.probe >= 1.25 - 1e-9 && most.probe >= more.probe, `${w}x${h}`);
   }
 });
 
