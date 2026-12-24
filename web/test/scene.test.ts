@@ -14,6 +14,18 @@ function hearth(seed: number, w: number, h: number, spread = 0.9) {
   return new Scene(rng.next(), w, h, spread);
 }
 
+test('a fresh portrait pile shows both ends of each log and stays put through a turn', () => {
+  for (const [w, h] of [[320, 900], [360, 800], [390, 844], [390, 664], [600, 900]]) {
+    for (const seed of [1, 3, 7, 17, 53, 125]) {
+      const scene = hearth(seed, w, h);
+      assert.ok(scene.logs.length);
+      for (const log of scene.logs) assert.equal(inFrame(log, scene.halfWidth), 1);
+      const turned = scene.fit(h, w).fit(w, h);
+      assert.deepEqual(turned.logs.slice(0, scene.logs.length), scene.logs);
+    }
+  }
+});
+
 test('a wider bed needs room for more wood before it changes the starting pile', () => {
   for (const [w, h] of [[412, 785], [360, 668], [390, 664], [960, 600]]) {
     const center = hearth(17, w, h, 0), wide = hearth(17, w, h);

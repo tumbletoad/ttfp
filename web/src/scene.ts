@@ -860,6 +860,13 @@ export class Scene {
       const rng = new Rng(placeSeed(this.key, i, row));
       const lay = (x: number, z: number, span: number, depth: number, radius: number) => {
         if (laid.length >= MAX_LOGS) return;
+        // Frame a new portrait pile without moving existing wood on rotation.
+        if (this.halfWidth < VIEW_HEIGHT / 2) {
+          const edge = 0.94 * this.halfWidth;
+          span = Math.min(span, 2 * edge);
+          const room = edge - span / 2;
+          x = Math.max(-room, Math.min(room, x));
+        }
         const l = wood(rng, 4 * i + row, row === 0, x, z, span, depth, radius);
         const log = this.drop(shape(l, this.keys[2][0]), laid);
         if (log) laid.push(this.make(log));
@@ -870,6 +877,9 @@ export class Scene {
 
     const half = slots(this.bedHalf);
     const slot = Math.min(LOG_SLOT, this.bedHalf / (half + 0.48));
+    // On a phone the two back logs can each be almost as wide as the picture.
+    // Cut them to share the bed instead of stacking them on top of each other.
+    const narrow = !half && this.halfWidth < LOG_SLOT;
     // Short, oblique pieces in the coals leave air between the long ones.
     const core = (i: number) => {
       const { rng, lay } = place(i, 0);
@@ -888,10 +898,10 @@ export class Scene {
     for (let i = -half; i <= half + 1 && laid.length < MAX_LOGS; i++) {
       if (old >= 0.16 && i >= -before && i <= before + 1) continue;
       const { rng, lay } = place(i, 1);
-      const x = (i - 0.5 + rng.uniform(-0.14, 0.14)) * slot;
+      const x = (i - 0.5 + rng.uniform(-0.14, 0.14)) * (narrow ? this.bedHalf : slot);
       if (Math.abs(x) > this.bedHalf) continue;
       for (let trial = 0; trial < 2; trial++) {
-        if (lay(x, rng.uniform(-0.126, -0.102), rng.uniform(0.205, 0.32),
+        if (lay(x, rng.uniform(-0.126, -0.102), narrow ? this.bedHalf * rng.uniform(0.66, 0.84) : rng.uniform(0.205, 0.32),
           rng.uniform(-0.028, 0.028), rng.uniform(0.032, 0.049))) break;
       }
     }
