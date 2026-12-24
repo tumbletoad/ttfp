@@ -5,7 +5,7 @@ import { batch, Cap, Clock, rateCap, Refresh } from '../src/pace';
 test('the default draws at even intervals, including on displays that cannot divide down to 60', () => {
   const frames = 1200;
   for (const [hz, stride] of [
-    [60, 1], [75, 1], [90, 1], [100, 1], [119.88, 2], [120, 2],
+    [60, 1], [72, 1], [75, 1], [90, 1], [100, 1], [119.88, 2], [120, 2],
     [144, 1], [165, 1], [180, 3], [239.76, 4], [240, 4],
   ]) {
     const refresh = new Refresh();

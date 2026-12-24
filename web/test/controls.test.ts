@@ -6,6 +6,17 @@ import { seedOf } from '../src/rng';
 const seed = seedOf(17);
 const saved = { spread: 0, chimney: 1, sparks: 0 };
 
+test('a first visit varies the sparks without ever choosing Off', () => {
+  const query = new URLSearchParams();
+  const amounts = new Set<number>();
+  for (let n = 0; n < 256; n++) {
+    const { sparks } = controls(seedOf(n), query).params;
+    assert.ok(sparks > 0 && sparks <= 1, `seed ${n} gave ${sparks}`);
+    amounts.add(sparks);
+  }
+  assert.ok(amounts.size > 1);
+});
+
 test('a shared seed gives the same draw and width but keeps saved choices for the next fire', () => {
   const link = new URLSearchParams('seed=17&draft=0.27');
   const fire = controls(seed, link, saved);
