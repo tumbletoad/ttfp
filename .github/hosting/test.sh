@@ -45,7 +45,8 @@ echo damaged >> staged/fireplace.jpg
 reject "a changed link preview"
 echo fireplace.jpg > staged/fireplace.jpg
 bash "$scripts/prepare.sh" staged
-diff -u <(printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,fireplace.jpg,index.html}) <(find public -type f | LC_ALL=C sort)
+printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,fireplace.jpg,index.html} |
+  diff -u - <(find public -type f | LC_ALL=C sort)
 
 # A successful upload alone does not tell us which version would serve visitors.
 version=11111111-2222-4333-8444-555555555555
