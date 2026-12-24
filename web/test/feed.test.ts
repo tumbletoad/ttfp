@@ -523,11 +523,15 @@ test('after a late sweep the replacement catches while the last wood still burns
   const f = fire(31, 390, 844, { target: 'small', autoKind: 'log', clearSpent: false });
   f.run(750);
   const [last, top] = f.scene.logs;
+  const before = f.added.length;
   f.hand(f.scene.remove(top.grain, 'hand'));
   f.run(60);
   const flow = (l: Log) => f.wood.material(l.grain).parts.reduce((sum, p) => sum + f.wood.data[4 * p.owner + 1], 0);
-  assert.ok(flow(last) > 0);
-  assert.ok(f.scene.logs.some(l => l.grain !== last.grain && l.source === undefined && flow(l) > 0.002));
+  // The replacement can snap its support on landing. A burning fragment still counts.
+  assert.ok(f.scene.logs.some(l => (l.source ?? l.grain) === (last.source ?? last.grain) && flow(l) > 0));
+  const delivery = f.added[before];
+  assert.ok(delivery && delivery.t >= 750 + 38);
+  assert.ok(f.scene.logs.some(l => l.grain === delivery.log.grain && flow(l) > 0.002));
 });
 
 test('after narrowing the hearth, wood outside the picture does not delay a late replacement', () => {
