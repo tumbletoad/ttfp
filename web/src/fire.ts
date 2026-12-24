@@ -93,6 +93,10 @@ const LULL = 4;
 export type SavedFire = ReturnType<Fire['save']>;
 export type Tending = Pick<Wood, 'autoFeed' | 'target' | 'autoKind' | 'clearSpent' | 'hours'>;
 
+/** Whether one window can round to both sizes at two resolutions. Each side is off by at most half a pixel. */
+const sameShape = (w: number, h: number, w2: number, h2: number): boolean =>
+  (2 * w - 1) * (2 * h2 - 1) <= (2 * w2 + 1) * (2 * h + 1) && (2 * w2 - 1) * (2 * h - 1) <= (2 * w + 1) * (2 * h2 + 1);
+
 export class Fire {
   readonly opening: Opening | 'restored';
   private readonly life: Life;
@@ -349,7 +353,7 @@ export class Fire {
     this.stopStirring();
     // Another shape of window moves the picture under the hand. A new grid or resolution only rounds its shape.
     // Either way, what is in the air lands where it shows.
-    if (Math.abs(w / h - this.scene.width / this.scene.height) > 0.02) this.cease();
+    if (!sameShape(w, h, this.scene.width, this.scene.height)) this.cease();
     if (this.fit(w, h, rows) && this.age) {
       const encoder = this.k.device.createCommandEncoder();
       this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);

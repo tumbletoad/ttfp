@@ -217,6 +217,35 @@ test('a change of grid or resolution keeps the hold and what is in the air', () 
   }
 });
 
+test('a short, wide window keeps the press however its lower resolution rounds', () => {
+  const scales = [1, 0.85, 0.75, 0.6, 0.5];
+  const landings = (tool: Tool, steps: number, sizes: number[][], after: number) => {
+    const fire = hearth(37, sizes[0][0], sizes[0][1]);
+    let landed = 0, met = 0;
+    press(fire, tool, 0, 0.25, steps, 30, n => {
+      const { step, stepUint } = fire.volume.grid;
+      if (stepUint[STEP.tool]) landed++;
+      if (step[STEP.contact]) met++;
+      const next = sizes[1 + n - after];
+      if (n >= after && next) fire.resize(next[0], next[1], 128);
+    });
+    return [landed, met];
+  };
+  for (const [w, h] of [[1920, 399], [1280, 319], [3440, 401], [1919, 203]]) {
+    const at = (s: number) => [Math.round(w * s), Math.round(h * s)];
+    for (const tool of ['water', 'fuel', 'torch'] as const) {
+      for (const [steps, after] of [[1, 0], [40, 14]]) {
+        const plain = landings(tool, steps, [at(0.6)], after);
+        assert.ok(plain[0] > 0);
+        assert.deepEqual(landings(tool, steps, [at(0.6), at(0.5)], after), plain, `${tool} at ${w}×${h}`);
+        assert.deepEqual(landings(tool, steps, [at(0.6), ...scales.map(at)], after), plain, `${tool} at ${w}×${h}`);
+      }
+    }
+  }
+  // A window that really grows taller still ends the press. Only the step already sent lands.
+  assert.equal(landings('water', 1, [[1152, 239], [1152, 260]], 0)[0], 1);
+});
+
 test('another shape of window ends the press, and what was in the air still lands where it shows', () => {
   const fire = hearth(37, 960, 440);
   fire.spray('fuel', -0.02, 0.25);
