@@ -326,6 +326,43 @@ fn gathering(fire: &mut Fire, seconds: f32, params: &Params) -> f32 {
     (low - high) / reach
 }
 
+/// The flames of a fire of `seed` 0.2 m above its bed, a point every centimeter, a few times
+/// a second: at how many points one burns, and at how many of those it is over 0.15 m wide.
+fn broad_flames(seed: u64) -> (usize, usize) {
+    let params = Params::default();
+    let mut fire = Fire::new(seed);
+    fire.render(&mut Frame::new(120, 80));
+    burn(&mut fire, OPENING, &params);
+    let (reach, bed) = fire.extent();
+    let across = (2.0 * reach / 0.01) as usize;
+    let (mut lit, mut broad) = (0, 0);
+    for _ in 0..32 {
+        burn(&mut fire, 0.25, &params);
+        let burns = |i| fire.gas(0.01 * i as f32 - reach, bed.end + 0.2).light > 0.12;
+        let points: Vec<bool> = (0..across).map(burns).collect();
+        for flame in points.split(|&burns| !burns) {
+            lit += flame.len();
+            broad += if flame.len() > 15 { flame.len() } else { 0 };
+        }
+    }
+    (lit, broad)
+}
+
+/// Broad flames part into tongues on their way up. Where nothing parts them, over half of the
+/// flame at this height stands in smooth curtains.
+#[test]
+fn a_broad_flame_parts_into_tongues() {
+    let flames: Vec<(usize, usize)> = std::thread::scope(|s| {
+        let fires: Vec<_> = (1..=16).map(|n| s.spawn(move || broad_flames(n))).collect();
+        fires.into_iter().map(|f| f.join().unwrap()).collect()
+    });
+    let lit: usize = flames.iter().map(|f| f.0).sum();
+    let broad: usize = flames.iter().map(|f| f.1).sum();
+    assert!(lit > 2000, "hardly a flame reaches 0.2 m: {lit} points");
+    let share = broad as f32 / lit as f32;
+    assert!(share < 0.42, "{share} of the flames stand in curtains");
+}
+
 /// A narrow chimney gathers the flames toward the middle: their light rises closer
 /// to it than under a throat as wide as the hearth. One hearth over a few seconds is
 /// one draw of a chaotic flow, and each platform's maths library rounds `exp` and

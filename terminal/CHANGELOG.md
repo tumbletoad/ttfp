@@ -5,6 +5,7 @@
 - Run the CPU fireplace with `ttfp`. The fire uses sextants where available and half blocks elsewhere.
 - The fire rests on more wood. Charred logs lean behind the flames and in front of them, over a deeper bed of embers where low flames come and go.
 - The wood burns down. Over about 45 minutes a log chars, thins, snaps with sparks and a flare, and sinks into the embers. Then a new one is laid. A hotter fire burns its wood faster.
+- Broad flames part into tongues. They lean together, merge and part again, where a wide flame used to stand as one smooth curtain.
 - The embers light the logs from below, so you can make out the wood.
 - Logs crack along their grain, then across it as they burn down, with embers glowing in the cracks. In wide windows the wood no longer looks like scales.
 - The wood lies like a natural pile. No two logs share an outline: they bend, lie turned, burn back at the ends and tear where they snap.

@@ -2,7 +2,7 @@
 //! air of the room moves. Each is smooth noise over time, keyed from the fire's seed.
 
 use super::noise::{Noise, Rng};
-use super::scene::{BED_GAS, Source, burning, burning_length, layer};
+use super::scene::{BED_GAS, BED_TOP, Source, burning, burning_length, layer};
 use super::sim::{DEPTH, DT, Sim};
 use crate::params::Params;
 
@@ -89,6 +89,26 @@ const EDDY_REACH: f32 = 0.5;
 const GUST_STILL: f32 = 0.15;
 const GUST_SWING: f32 = 0.25;
 const GUSTS: [(f64, f64, f32); 3] = [(0.4, 2.5, 1.0), (0.2, 1.0, 0.7), (0.1, 0.4, 0.45)];
+/// The air drawn in from in front and behind does not close on a broad flame as a flat
+/// sheet. It folds in between the tongues, in pockets about this far apart, meters, that
+/// last about this long, seconds. There it mixes in more strongly, by up to this share of
+/// its mean, and into the tongues between them more weakly, down to the least. Pockets that
+/// come and go faster than this drown the puffing of the flames.
+const FOLD_SIZE: f64 = 0.07;
+const FOLD_LIFE: f64 = 1.2;
+const FOLD_SWING: f32 = 2.0;
+const FOLD_LEAST: f32 = 0.6;
+/// The pockets creep along the bed at this speed, m/s, so that over minutes no place has
+/// more of them than another.
+const FOLD_CREEP: f64 = 0.02;
+/// They form over this height above the bed, meters, and rise with the gas. In the flames
+/// it rises at the first of these speeds at the bed, m/s, and at the second faster for each
+/// meter above it: about 1 m/s at 6 cm and 4 at 40.
+const FOLD_FROM: f32 = 0.03;
+const FOLD_RISE: (f32, f32) = (0.4, 9.5);
+/// The pockets are worked out at the bed this often, seconds. Each height shows those that
+/// left the bed when its gas did.
+const FOLD_EVERY: f32 = 0.05;
 /// Restlessness of the air in a still room, and over how many seconds it wanders.
 const STILL_AIR: f32 = 0.15;
 const UNREST_LIFE: f64 = 40.0;
@@ -146,6 +166,7 @@ pub(crate) struct Life {
     eddies: Noise,
     gusts: Noise,
     wander: Noise,
+    folds: Noise,
 }
 
 /// What the slow processes ask of the simulation for one step.
@@ -177,6 +198,7 @@ impl Life {
         // a seed lays, stay as they were.
         let gusts = gust.derived(1);
         let wander = patches.derived(1);
+        let folds = eddies.derived(1);
         Self {
             supply,
             patches,
@@ -189,6 +211,7 @@ impl Life {
             eddies,
             gusts,
             wander,
+            folds,
         }
     }
 
@@ -232,6 +255,37 @@ impl Life {
         }
         for f in &mut sim.inflow {
             *f = (1.0 + swing * *f / total).max(0.1);
+        }
+    }
+
+    /// Writes how strongly the air from in front and behind mixes into the gas of each cell of
+    /// `sim`, as a share of its mean.
+    pub(crate) fn fill_folds(&self, sim: &mut Sim, t: f64) {
+        let (nx, ny, h) = (sim.nx, sim.ny, sim.h);
+        let above = |j: usize| ((j as f32 + 0.5) * h - BED_TOP).max(0.0);
+        // How long ago the gas of a row left the bed.
+        let (start, gain) = FOLD_RISE;
+        let age = |j: usize| (1.0 + above(j) * gain / start).ln() / gain;
+        // The pockets at the bed, from now back to when the gas at the top left it.
+        let count = (age(ny - 1) / FOLD_EVERY) as usize + 2;
+        let mut pockets = vec![0.0; count * nx];
+        let left = f64::from((0.5 - 0.5 * nx as f32) * h) + FOLD_CREEP * t;
+        let (left, step) = (left / FOLD_SIZE, f64::from(h) / FOLD_SIZE);
+        for (n, row) in pockets.chunks_exact_mut(nx).enumerate() {
+            let y = (t - f64::from(n as f32 * FOLD_EVERY)) / FOLD_LIFE;
+            self.folds.lively_row(left, step, y, row);
+            for p in row {
+                *p = (1.0 + FOLD_SWING * *p).max(FOLD_LEAST);
+            }
+        }
+        for (j, row) in sim.folds.chunks_exact_mut(nx).enumerate() {
+            let formed = (above(j) / FOLD_FROM).min(1.0);
+            let at = age(j) / FOLD_EVERY;
+            let (n, f) = (at as usize, at.fract());
+            let (now, before) = pockets[n * nx..(n + 2) * nx].split_at(nx);
+            for ((x, now), before) in row.iter_mut().zip(now).zip(before) {
+                *x = 1.0 + formed * (now + f * (before - now) - 1.0);
+            }
         }
     }
 
@@ -561,6 +615,33 @@ mod tests {
             "burning {lit:?} times of 240"
         );
         assert!(!burn(30.0, 0.0).contains(&true));
+    }
+
+    /// The air folds in all along the bed, each pocket at a place and a time of its own. As
+    /// much comes in at every phase of the pockets' life, so the fire does not pulse to a
+    /// clock, and at every place between two of them, so the tongues stand in no comb.
+    #[test]
+    fn the_air_folds_in_with_no_beat_and_no_comb() {
+        const PHASES: usize = 6;
+        let life = Life::new(&mut Rng::new(1));
+        let (nx, h) = (1600, FOLD_SIZE as f32 / PHASES as f32);
+        let mut sim = Sim::new(nx, 32, h, 0.8);
+        let (mut beat, mut comb) = ([0.0; PHASES], [0.0; PHASES]);
+        for n in 0..3000 {
+            life.fill_folds(&mut sim, n as f64 * FOLD_LIFE / PHASES as f64);
+            for (i, x) in sim.folds[31 * nx..].iter().enumerate() {
+                beat[n % PHASES] += f64::from(*x);
+                comb[i % PHASES] += f64::from(*x);
+            }
+        }
+        for (name, phases) in [("beat", beat), ("comb", comb)] {
+            let least = phases.iter().fold(f64::MAX, |a, &b| a.min(b));
+            let most = phases.iter().fold(0.0, |a: f64, &b| a.max(b));
+            assert!(
+                most < 1.02 * least,
+                "a {name} in the air: {phases:?} by phase"
+            );
+        }
     }
 
     /// The gusts at the opening that a fire of `seed` has at `t` seconds, column by

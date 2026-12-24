@@ -128,6 +128,9 @@ pub(crate) struct Sim {
     /// column, as a share of its mean: the gusts at the opening. The draft, the air the
     /// gas entrains and the air that reaches the wood follow it.
     pub(crate) inflow: Vec<f32>,
+    /// How strongly the air from in front and behind mixes into the gas of each cell, as a
+    /// share of its mean: it folds in between the tongues of a flame.
+    pub(crate) folds: Vec<f32>,
     /// Stream function of the stirring of restless air, at the cell corners,
     /// (nx + 1) by (ny + 1), in m²/s². Its curl is the force, so it adds no divergence.
     pub(crate) eddies: Vec<f32>,
@@ -202,6 +205,7 @@ impl Sim {
             release: vec![0.0; cells],
             embers: vec![0.0; cells],
             inflow: vec![1.0; nx],
+            folds: vec![1.0; cells],
             eddies: vec![0.0; (nx + 1) * (ny + 1)],
             entrainment: ENTRAINMENT,
             expansion: EXPANSION,
@@ -705,7 +709,8 @@ impl Sim {
             for i in 0..nx {
                 let u = 0.5 * (self.u[j * (nx + 1) + i] + self.u[j * (nx + 1) + i + 1]);
                 let v = 0.5 * (self.v[j * nx + i] + self.v[(j + 1) * nx + i]);
-                speed[j * nx + i] = (u * u + v * v).sqrt() * self.inflow[i];
+                let k = j * nx + i;
+                speed[k] = (u * u + v * v).sqrt() * self.inflow[i] * self.folds[k];
             }
         }
         burn_cells(
