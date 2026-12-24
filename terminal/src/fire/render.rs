@@ -1056,94 +1056,98 @@ mod tests {
     /// agree.
     #[test]
     fn flames_meet_the_logs_of_the_hearth() {
-        let mut fire = Fire::new(1);
-        let mut frame = Frame::new(0, 0);
-        frame.resize(120, 40, Glyphs::Sextant);
-        fire.render(&mut frame);
-        let (w, h) = (frame.width(), frame.height());
-        assert_eq!(fire.scene.shape(), (w, h, frame.aspect()));
-        fire.scene.keep_the_fuel();
-        let sim = &mut fire.sim;
-        let (nx, ny, cell) = (sim.nx, sim.ny, sim.h);
-        sim.set_solid(&fire.scene.ground((nx, ny, cell), 0.0).0);
-        for k in 0..nx * ny {
-            let air = sim.air[k] > 0.0;
-            sim.heat[k] = if air { 1000.0 } else { 0.0 };
-            sim.soot[k] = if air { 0.05 } else { 0.0 };
-        }
-        // Only the hearth's share of gas: the light of the wood itself would hide it.
-        let hearth: Vec<Surface> = (fire.scene.surfaces().pixels())
-            .map(|s| Surface {
-                gas: s.gas,
-                ..Surface::default()
-            })
-            .collect();
-        let embers = vec![0.0; w];
-        let sparks = Sparks::new(1);
-        let (renderer, sim) = (&mut fire.renderer, &fire.sim);
-        let surfaces = Surfaces::from_pixels(w, &hearth);
-        renderer.render(sim, &surfaces, &embers, &sparks, &mut frame, true);
-
-        let luma = |x: usize, y: usize| {
-            let [r, g, b] = frame.row(y)[x].map(f32::from);
-            0.2126 * r + 0.7152 * g + 0.0722 * b
-        };
-        // The cell of the flow at the middle of each pixel, as the renderer lays it.
-        let down = ny as f32 * cell / h as f32;
-        let across = down * frame.aspect();
-        let left = 0.5 * nx as f32 * cell - 0.5 * w as f32 * across;
-        let column = |x: usize| ((left + (x as f32 + 0.5) * across) / cell) as usize;
-        let solid = |i: usize, j: usize| sim.air[j * nx + i] == 0.0;
         let mut edges = 0;
-        for y in 0..h {
-            let j = ((h - y) as f32 - 0.5) * down / cell;
-            let j = j as usize;
-            if (j as f32) * cell < crate::fire::scene::BED_TOP + 2.0 * cell || j + 1 >= ny {
-                continue;
+        for seed in 1..=6 {
+            let mut fire = Fire::new(seed);
+            let mut frame = Frame::new(0, 0);
+            frame.resize(120, 40, Glyphs::Sextant);
+            fire.render(&mut frame);
+            let (w, h) = (frame.width(), frame.height());
+            assert_eq!(fire.scene.shape(), (w, h, frame.aspect()));
+            fire.scene.keep_the_fuel();
+            let sim = &mut fire.sim;
+            let (nx, ny, cell) = (sim.nx, sim.ny, sim.h);
+            sim.set_solid(&fire.scene.ground((nx, ny, cell), 0.0).0);
+            for k in 0..nx * ny {
+                let air = sim.air[k] > 0.0;
+                sim.heat[k] = if air { 1000.0 } else { 0.0 };
+                sim.soot[k] = if air { 0.05 } else { 0.0 };
             }
-            for flip in [false, true] {
-                let x_at = |x: usize| if flip { w - 1 - x } else { x };
-                let i_at = |x: usize| column(x_at(x));
-                let step = |i: usize, d: i64| {
-                    let i = if flip { i as i64 - d } else { i as i64 + d };
-                    usize::try_from(i).ok().filter(|&i| i < nx)
-                };
-                // Three cells of air, then two of wood, alike in the rows around.
-                let wood_from = |x: usize| {
-                    let i = i_at(x);
-                    let kinds = [(-3, false), (-2, false), (-1, false), (0, true), (1, true)];
-                    i_at(x - 1) != i
-                        && kinds.iter().all(|&(d, wood)| {
-                            step(i, d).is_some_and(|i| (j - 1..=j + 1).all(|j| solid(i, j) == wood))
-                        })
-                };
-                for x in (1..w).filter(|&x| wood_from(x)) {
-                    let i = i_at(x);
-                    let open_cell = step(i, -3).expect("checked");
-                    let open = (0..x)
-                        .filter(|&a| i_at(a) == open_cell)
-                        .map(|a| luma(x_at(a), y))
-                        .fold(0.0, f32::max);
-                    let gas = |a: usize| hearth[y * w + x_at(a)].gas;
-                    let edge = (0..x).rev().find(|&a| gas(a) >= 1.0);
-                    let edge = edge.filter(|&a| i_at(a) != open_cell);
-                    let edge = edge.map(|a| luma(x_at(a), y));
-                    let edge = edge.unwrap_or_else(|| panic!("no edge before {x},{y}"));
-                    assert!(
-                        edge > 0.95 * open,
-                        "the flame fades at the wood at {x},{y}: {edge} of {open}"
-                    );
-                    for a in (x..w).take_while(|&a| i_at(a) == i) {
-                        let over = luma(x_at(a), y);
+            // Only the hearth's share of gas: the light of the wood itself would hide it.
+            let hearth: Vec<Surface> = (fire.scene.surfaces().pixels())
+                .map(|s| Surface {
+                    gas: s.gas,
+                    ..Surface::default()
+                })
+                .collect();
+            let embers = vec![0.0; w];
+            let sparks = Sparks::new(1);
+            let (renderer, sim) = (&mut fire.renderer, &fire.sim);
+            let surfaces = Surfaces::from_pixels(w, &hearth);
+            renderer.render(sim, &surfaces, &embers, &sparks, &mut frame, true);
+
+            let luma = |x: usize, y: usize| {
+                let [r, g, b] = frame.row(y)[x].map(f32::from);
+                0.2126 * r + 0.7152 * g + 0.0722 * b
+            };
+            // The cell of the flow at the middle of each pixel, as the renderer lays it.
+            let down = ny as f32 * cell / h as f32;
+            let across = down * frame.aspect();
+            let left = 0.5 * nx as f32 * cell - 0.5 * w as f32 * across;
+            let column = |x: usize| ((left + (x as f32 + 0.5) * across) / cell) as usize;
+            let solid = |i: usize, j: usize| sim.air[j * nx + i] == 0.0;
+            for y in 0..h {
+                let j = ((h - y) as f32 - 0.5) * down / cell;
+                let j = j as usize;
+                if (j as f32) * cell < crate::fire::scene::BED_TOP + 2.0 * cell || j + 1 >= ny {
+                    continue;
+                }
+                for flip in [false, true] {
+                    let x_at = |x: usize| if flip { w - 1 - x } else { x };
+                    let i_at = |x: usize| column(x_at(x));
+                    let step = |i: usize, d: i64| {
+                        let i = if flip { i as i64 - d } else { i as i64 + d };
+                        usize::try_from(i).ok().filter(|&i| i < nx)
+                    };
+                    // Three cells of air, then two of wood, alike in the rows around.
+                    let wood_from = |x: usize| {
+                        let i = i_at(x);
+                        let kinds = [(-3, false), (-2, false), (-1, false), (0, true), (1, true)];
+                        i_at(x - 1) != i
+                            && kinds.iter().all(|&(d, wood)| {
+                                step(i, d)
+                                    .is_some_and(|i| (j - 1..=j + 1).all(|j| solid(i, j) == wood))
+                            })
+                    };
+                    for x in (1..w).filter(|&x| wood_from(x)) {
+                        let i = i_at(x);
+                        let open_cell = step(i, -3).expect("checked");
+                        let open = (0..x)
+                            .filter(|&a| i_at(a) == open_cell)
+                            .map(|a| luma(x_at(a), y))
+                            .fold(0.0, f32::max);
+                        let gas = |a: usize| hearth[y * w + x_at(a)].gas;
+                        let edge = (0..x).rev().find(|&a| gas(a) >= 1.0);
+                        let edge = edge.filter(|&a| i_at(a) != open_cell);
+                        let edge = edge.map(|a| luma(x_at(a), y));
+                        let edge =
+                            edge.unwrap_or_else(|| panic!("seed {seed}: no edge before {x},{y}"));
                         assert!(
-                            over < 0.5 * open,
-                            "flame over the wood at {a},{y}: {over} of {open}"
+                            edge > 0.95 * open,
+                            "seed {seed}: the flame fades at the wood at {x},{y}: {edge} of {open}"
                         );
+                        for a in (x..w).take_while(|&a| i_at(a) == i) {
+                            let over = luma(x_at(a), y);
+                            assert!(
+                                over < 0.5 * open,
+                                "seed {seed}: flame over the wood at {a},{y}: {over} of {open}"
+                            );
+                        }
+                        edges += 1;
                     }
-                    edges += 1;
                 }
             }
         }
-        assert!(edges >= 8, "only {edges} edges of wood");
+        assert!(edges >= 48, "only {edges} edges of wood");
     }
 }
