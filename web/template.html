@@ -266,7 +266,7 @@ body:not(.keyless) .row kbd + input { margin-left: 0; }
   #panel :is(#fire, #display) > .choices + details { border-top: 1px solid var(--line); margin-top: 8px; }
   #panel #fire > details + details { margin-top: -8px; }
   /* The links stand in the padding, so the tab still fits a common laptop window without scrolling. */
-  #panel #fire > #links { grid-column: 1 / -1; margin-block: -8px -13px; }
+  #panel :is(#fire, #display) > #links { grid-column: 1 / -1; margin-block: -8px -13px; }
 }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .actions button, #manual-note button { flex: 1 1 130px; padding-inline: 10px; font-weight: 550; border-radius: 9px; }
@@ -306,6 +306,7 @@ kbd {
 }
 .row kbd { margin-left: auto; }
 #panel form > #shortcuts { padding-block: 12px; }
+#shortcuts #links { margin-block: 6px 0; border-top: 1px solid var(--line); }
 #shortcuts summary { min-height: max(36px, 44px / var(--panel-scale, 1)); }
 #shortcuts summary span { margin-left: auto; text-align: right; text-wrap: balance; }
 #shortcuts summary kbd { padding-inline: 3px; }
@@ -826,7 +827,6 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 <dt>Put away or cancel</dt><dd>Same key or <kbd>Esc</kbd></dd>
 <dt>Show the tiles</dt><dd>Move to the top, tap the fire or press <kbd>Tab</kbd></dd>
 </dl>
-<p>Email support is not available yet.<br>support@tumbletoad.com</p>
 </section>
 </form>
 </dialog>

@@ -475,6 +475,7 @@ async function start(): Promise<void> {
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
+  const links = panel.querySelector<HTMLElement>('#links')!;
 
   const tiles = [...tools, probe, gear];
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
@@ -642,6 +643,8 @@ async function start(): Promise<void> {
       tab.tabIndex = i === index ? 0 : -1;
       pages[i].hidden = i !== index;
     });
+    // Keep the links in the active tab's scroll area on short screens.
+    pages[index].append(links);
     if (index === 2) {
       pages[2].querySelector('details[open]')?.removeAttribute('open');
       pages[2].scrollTop = 0;

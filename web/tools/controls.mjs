@@ -1281,12 +1281,21 @@ await withChrome({}, async (browser, origin) => {
         await keyboard.press('Escape');
         await keyboard.press('h');
         assert.equal(await all.filter({ visible: true }).count(), links.length, what);
-        await page.click('#keys');
-        const support = page.locator('#shortcuts p').filter({ hasText: 'support@tumbletoad.com' });
-        await support.scrollIntoViewIfNeeded();
-        assert.match(await support.innerText(), /Email support is not available yet/);
+        assert.doesNotMatch(await page.locator('#panel').textContent(), /support@|email support/i);
         assert.equal(await page.locator('a[href^="mailto:"]').count(), 0);
-        await f.shot(`support-${width}x${height}`);
+        for (const tab of ['screen', 'keys', 'hearth']) {
+          await page.click('#' + tab);
+          const footer = page.getByRole('navigation', { name: 'Links' });
+          await footer.scrollIntoViewIfNeeded();
+          assert.deepEqual(await footer.getByRole('link').evaluateAll(as => as.map(a => a.href)), sites, tab);
+          if (how === 'keyboard' || how === 'remote') {
+            for (let i = 0; i < 20 && await f.focus() !== 'explore'; i++) await keyboard.press(how === 'keyboard' ? 'Tab' : 'ArrowDown');
+            assert.equal(await f.focus(), 'explore', tab);
+            await keyboard.press(how === 'keyboard' ? 'Tab' : 'ArrowRight');
+            assert.equal(await f.focus(), 'toad', tab);
+          }
+          await f.shot(`links-${tab}-${width}x${height}`);
+        }
         assert.deepEqual(went(), sites, what);
         assert.deepEqual(f.errors, []);
         return f;
