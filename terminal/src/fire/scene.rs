@@ -1231,10 +1231,11 @@ mod tests {
                 let mut behind = landed.iter().filter(|log| log.depth == Depth::Back);
                 beat.what == What::Brought && behind.any(new)
             };
-            let mut beat = scene.next_beat(0.0);
-            while !lands_behind(&beat) {
-                beat = scene.next_beat(beat.at);
-            }
+            let first = scene.next_beat(0.0);
+            let beat = std::iter::successors(Some(first), |b| Some(scene.next_beat(b.at)))
+                .take(128)
+                .find(lands_behind)
+                .unwrap_or_else(|| panic!("seed {key}: no rear log in 128 events"));
             scene.burn_to(beat.at - 0.01);
             let before: Vec<Surface> = scene.surfaces.pixels().collect();
             let mut shown = 0;
@@ -1242,7 +1243,7 @@ mod tests {
                 scene.burn_to(beat.at + f64::from(n) / 60.0);
                 for (p, now) in scene.surfaces.pixels().enumerate() {
                     let x = (p % width) as f32 * scene.across - scene.half_width();
-                    let y = (height - p / width) as f32 * scene.pitch;
+                    let y = ((height - p / width) as f32 - 0.5) * scene.pitch;
                     let was = before[p];
                     let gas = (now.gas - was.gas).abs();
                     assert!(gas < 0.05, "seed {key}, step {n}: {gas} of a flame hidden");
