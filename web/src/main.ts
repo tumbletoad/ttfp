@@ -480,8 +480,9 @@ async function start(): Promise<void> {
   let brow = 0;
   const sizeUi = () => {
     const safe = getComputedStyle(digits);
-    const { tile, gap, inset, rows, roomy: room, panel, probe, flat, bare, strip, bottom, legend, legendTop, sparse, cramped, crowded, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
+    const { ui, tile, gap, inset, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
+    style.setProperty('--ui', String(ui));
     style.setProperty('--tile', tile + 'px');
     style.setProperty('--gap', gap + 'px');
     style.setProperty('--inset', inset + 'px');
@@ -490,12 +491,15 @@ async function start(): Promise<void> {
     bar.classList.toggle('narrow', rows > 2);
     document.body.classList.toggle('roomy', roomy = room);
     document.body.classList.toggle('crowded', crowded);
+    document.body.classList.toggle('beneath', beneath);
     style.setProperty('--panel-scale', String(panel));
     style.setProperty('--probe-scale', String(probe));
     document.body.classList.toggle('flat', flat);
     document.body.classList.toggle('cramped', cramped);
     document.body.classList.toggle('sparse', sparse);
-    const space = { w: innerWidth, h: innerHeight, tiles: bottom }, [across, high] = flat ? FLAT : TALL;
+    document.body.classList.toggle('stacked', lines > 0);
+    document.body.classList.toggle('tiny', lines > 1);
+    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom }, [across, high] = flat ? FLAT : TALL;
     const below = Math.max(0, parseFloat(safe.marginBottom) - 10);
     thermo.layout(bare, { ...space, across: across * probe, high: high * probe, foot: 0, slim: false },
       { ...space, across: strip[0], high: strip[1] + below, foot: 4 + below, slim: true });

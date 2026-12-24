@@ -897,6 +897,60 @@ await withChrome({}, async (browser, origin) => {
       await g.close();
       return f;
     },
+    // What stands over the fire has one scale, whatever the window, the chosen size or the browser's zoom.
+    async scale() {
+      const sizes = (page) => page.evaluate(() => {
+        const px = (s, of = 'fontSize') => parseFloat(getComputedStyle(document.querySelector(s))[of]);
+        const tall = s => document.querySelector(s).getBoundingClientRect().height;
+        // The lit part of a digit, and what the meter draws of its canvas.
+        const glance = document.querySelector('#thermo').classList.contains('compact') ? tall('#lcd .figure svg') * 22 / 26 : 0;
+        return { tile: tall('#gear'), hint: px('#held'), key: px('#intent kbd'), name: px('.tip'), glance, meter: tall('#meter') * 22 / 50, map: px('[data-scale]'), reticle: tall('#reticle') };
+      });
+      const show = async (f) => { for (const key of ['t', 'i', '1']) await f.page.keyboard.press(key); await settle(f.page); return sizes(f.page); };
+      const wide = async (ui) => {
+        const f = await open(3780, 1500, { store: { meter: true, ui } }), k = ui / 100, now = await show(f);
+        const want = { tile: 88, hint: 21, key: 17.85, name: 19.5, meter: 33, map: 18.75, reticle: 51 };
+        for (const [part, size] of Object.entries(want)) assert.ok(Math.abs(now[part] - size * k) < 0.5, `${part} is ${now[part]} at ${ui}%`);
+        assert.ok(now.glance >= now.meter, `the reading ${now.glance} is no less than the meter ${now.meter}`);
+        await clear(f, `wide at ${ui}%`);
+        await f.page.mouse.move(1890, 90);
+        await f.shown('the top');
+        await clear(f, `wide at ${ui}% with the tiles`);
+        await f.shot(`scale-wide-${ui}`);
+        return f;
+      };
+      const small = async (...chosen) => {
+        for (const ui of chosen) {
+          const f = await open(1440, 900, { store: { meter: true, ui } });
+          for (const [w, h] of [[1440, 900], [1024, 768], [1280, 600], [844, 390], [600, 800], [390, 844], [320, 480], [320, 320], [480, 320]]) {
+            await f.page.setViewportSize({ width: w, height: h });
+            // A new size puts the tool away, after a moment.
+            await settle(f.page);
+            if (await f.pressed() === '') for (const key of ['t', 'i']) await f.page.keyboard.press(key);
+            if (!(await f.pressed()).includes('move')) await f.page.keyboard.press('1');
+            const what = `${w}x${h} at ${ui}%`;
+            await f.page.mouse.move(w / 2, h * .5);
+            await clear(f, what);
+            assert.ok(await f.page.isVisible('#held'), `${what}: no hint`);
+            const now = await sizes(f.page);
+            assert.ok(now.hint >= 14 && now.key >= 11.5 && now.name >= 13 && now.map >= 12.5, `${what}: ${JSON.stringify(now)}`);
+            assert.ok(now.tile >= 43.9, what);
+            // The reading is the first thing to see, also beside the meter.
+            assert.ok(now.glance >= 0.85 * now.meter, `${what}: ${now.glance} beside ${now.meter}`);
+            const inside = await f.page.evaluate(() => ['#held', '#lcd', '[data-scale]'].every(s => { const r = document.querySelector(s).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }));
+            assert.ok(inside, `${what}: something leaves the window`);
+            if (ui > 100) await f.shot(`scale-${w}x${h}-${ui}`);
+            await f.page.mouse.move(w / 2, 20);
+            await f.shown(what);
+            await clear(f, `${what} with the tiles`);
+          }
+          assert.deepEqual(f.errors, []);
+          await f.close();
+        }
+      };
+      const [f] = await Promise.all([wide(100), wide(150).then(async f => (assert.deepEqual(f.errors, []), await f.close())), small(67, 125), small(100, 150)]);
+      return f;
+    },
     async layout() {
       const f = await open(1920, 969, { store: { meter: true } }), { page } = f;
       for (const [w, h] of [[1920, 969], [1366, 657], [1024, 768], [844, 390], [692, 400], [600, 800], [480, 320], [320, 480], [236, 420]]) {

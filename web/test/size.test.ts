@@ -22,7 +22,8 @@ test('every tile stays at least 44 pixels and fits its rows inside the window', 
     const width = rows === 1 ? ROW * tile + 2 * (tile + 12) + side : (rows === 2 ? 6 * (tile + gap) + 4 : 4 * tile + 3 * gap) + side;
     assert.ok(gap >= 4 - 1e-9, at);
     assert.ok(width <= w + 1e-9, at);
-    assert.ok(bottom < h * (h >= 300 ? 0.37 : 0.75), at);
+    // Three rows of the smallest tiles take up to half of a window that is small both ways.
+    assert.ok(bottom < h * (h >= 420 ? 0.38 : rows < 3 && h >= 300 ? 0.37 : h >= 300 ? 0.5 : 0.75), at);
   });
 });
 
@@ -41,13 +42,13 @@ test('the settings and the thermometer stay inside the window and clear of the t
     if (!f.cramped) assert.ok(f.legendTop > f.bottom, at);
     if ((w - across) / 2 < 80) assert.ok(f.legendTop + f.legend < h - high, at);
     // Its numbers are 13 px high and 200 degrees apart, or twice that.
-    assert.ok(f.legend * (f.sparse ? 400 : 200) / 1400 >= 12.5, at);
+    assert.ok(f.legend * (f.sparse ? 400 : 200) / 1400 >= 12.5 * f.ui, at);
   });
 });
 
 test('the figures leave every spot in sight and do not move back and forth', () => {
   each((f, w, h, at) => {
-    const [across, high] = (f.flat ? FLAT : TALL).map(v => v * f.probe), room = { w, h, tiles: f.bottom };
+    const [across, high] = (f.flat ? FLAT : TALL).map(v => v * f.probe), room = { w, h, ui: f.ui, tiles: f.bottom }, r = 14 * f.ui;
     const stands = [{ ...room, across: f.strip[0], high: f.strip[1], foot: 4, slim: true }];
     if (!f.bare) stands.push({ ...room, across, high, foot: 0, slim: false });
     for (const s of stands) {
@@ -55,7 +56,7 @@ test('the figures leave every spot in sight and do not move back and forth', () 
       for (let x = 0; x <= w; x += w / 24) for (let y = 0; y <= h; y += 2) {
         const now = step(s, x, y, was), left = w / 2 + now.x - s.across / 2, foot = h - now.up - s.foot, top = h - now.up - s.high;
         const spot = `${at}, ${s.slim ? 'readings' : 'instrument'}, ${x.toFixed()},${y}`;
-        assert.ok(x + 14 <= left || x - 14 >= left + s.across || y + 14 <= top || y - 14 >= foot, spot);
+        assert.ok(x + r <= left || x - r >= left + s.across || y + r <= top || y - r >= foot, spot);
         assert.ok(left >= 0 && left + s.across <= w && top >= 0, `${spot} leaves the window`);
         assert.deepEqual(step(s, x, y, now), now, `${spot} holds`);
         if (y && (now.x !== was.x || now.up !== was.up)) {
@@ -73,10 +74,51 @@ test('the figures leave every spot in sight and do not move back and forth', () 
 
 test('the meter fits beside the tiles, or gives way to them', () => {
   each((f, w, _h, at) => {
-    if (!f.crowded) assert.ok(f.rows === 1 && f.meter >= 0.75 && 300 * f.meter + 8 <= (w - ROW * f.tile) / 2 + 1e-9, at);
-    else assert.equal(f.meter, Math.min(1, (w - 8) / 300), at);
+    if (!f.crowded) assert.ok(f.rows === 1 && f.meter >= 0.8 && 300 * f.meter + 8 <= (w - ROW * f.tile) / 2 + 1e-9, at);
+    else assert.ok(f.meter <= f.ui + 1e-9 && 300 * f.meter + 8 <= w + 1e-9, at);
   });
-  assert.ok(!fit(1280, 720, 100).crowded);
+  // The hint in the middle keeps clear of it, or goes below.
+  each((f, w, _h, at) => { if (!f.beneath) assert.ok(300 * f.meter + 8 < w / 2 - 150 * f.ui, at); });
+  assert.ok(!fit(1920, 969, 100).crowded && !fit(1440, 800, 100).beneath && fit(390, 844, 100).beneath);
+});
+
+test('the text over the fire keeps in step with the tiles, the settings and the meter', () => {
+  // A wide display, where nothing is short of room.
+  for (const size of [100, 125, 150] as const) {
+    const f = fit(3780, 1500, size), k = size / 100;
+    assert.deepEqual([f.tile, f.panel, f.meter, f.ui].map(v => +v.toFixed(6)), [88 * k, 1.5 * k, 1.5 * k, 1.5 * k]);
+  }
+  each((f, _w, _h, at) => assert.ok(f.ui >= 1, at));
+});
+
+test('a larger size in the settings does what the zoom of the browser does', () => {
+  // Zoom leaves fewer CSS pixels in the same window, each of them larger.
+  const parts = ['tile', 'gap', 'inset', 'bottom', 'ui', 'panel', 'meter', 'probe', 'legend', 'legendTop'] as const;
+  const modes = ['rows', 'roomy', 'flat', 'bare', 'lines', 'crowded', 'beneath', 'cramped', 'sparse'] as const;
+  for (const [w, h] of [[1024, 768], [1280, 720], [1366, 657], [1440, 800], [1920, 969], [2560, 1300], [3780, 1500]]) {
+    for (const size of [125, 150] as const) {
+      const z = size / 100, by = fit(w / z, h / z, 100), chosen = fit(w, h, size), at = `${w}x${h} at ${size}%`;
+      for (const part of parts) assert.ok(Math.abs(by[part] * z - chosen[part]) < 1e-6, `${part} of ${at}: ${by[part] * z}, ${chosen[part]}`);
+      for (const mode of modes) assert.equal(by[mode], chosen[mode], `${mode} of ${at}`);
+    }
+  }
+  // Both keep enlarging while the window has room.
+  for (const [w, h] of [[1920, 969], [2560, 1300], [3780, 1500]]) {
+    const [one, more, most] = ([100, 125, 150] as const).map(size => fit(w, h, size));
+    assert.ok(more.tile >= 1.24 * one.tile && more.ui >= 1.24 * one.ui, `${w}x${h}`);
+    assert.ok(most.tile > 1.05 * more.tile && most.ui > 1.05 * more.ui, `${w}x${h}`);
+  }
+  // The text goes on growing where the row of tiles already fills the window.
+  for (const [w, h] of [[1024, 768], [1280, 720], [1366, 657], [1440, 800], [390, 844]]) {
+    let was = 0;
+    for (const z of [1, 1.25, 1.5, 2]) {
+      const { ui } = fit(w / z, h / z, 100);
+      // A little is lost where the window itself runs out.
+      assert.ok(ui * z > was * 0.97, `${w}x${h} at ${z}: ${was} to ${ui * z}`);
+      was = ui * z;
+    }
+    assert.ok(was >= 1.3 * fit(w, h, 100).ui, `${w}x${h} at twice the size`);
+  }
 });
 
 test('the size asked for shows in the tiles and the settings where there is room', () => {
