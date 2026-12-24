@@ -701,6 +701,53 @@ await withChrome({}, async (browser, origin) => {
         assert.deepEqual(f.errors, []);
         await f.close();
       };
+      // A larger size chosen before keeps the instrument and its keys on a phone, upright and on its side.
+      const phone = async (ui, sideways) => {
+        const sizes = [[390, 844], [844, 390]];
+        if (sideways) sizes.reverse();
+        const f = await open(...sizes[0], { touch: true, store: { meter: true, ui } }), { page } = f;
+        const is = async (what, want) => assert.equal(await state(page), want, `${what} at ${ui}%`);
+        const tile = async (w) => { await page.touchscreen.tap(w / 2, 20); await f.shown('a tap at the top'); await settle(page); await page.tap('#probe'); await f.hidden('a choice'); };
+        const unit = () => page.evaluate(() => document.querySelector('#thermo').classList.contains('fahrenheit'));
+        await tile(sizes[0][0]);
+        // Beside the instrument, which may stand in the middle.
+        await page.touchscreen.tap(sizes[0][0] * .06, sizes[0][1] * .55);
+        for (const [w, h] of [...sizes, sizes[0]]) {
+          const what = `${w}x${h}`;
+          await page.setViewportSize({ width: w, height: h });
+          await settle(page);
+          await is(what, 'instrument fire pinned');
+          await apart(f, `${what} at ${ui}%`);
+          const keys = await page.evaluate(() => [...document.querySelectorAll('#triggers button')].filter(b => b.checkVisibility()).map(b => { const r = b.getBoundingClientRect(); return [r.width, r.height, Math.min(r.left, r.top, innerWidth - r.right, innerHeight - r.bottom)]; }));
+          assert.ok(keys.length === 3 && keys.every(([a, b, edge]) => a >= 44 && b >= 44 && edge >= 0), `${what} at ${ui}%: keys of ${keys}`);
+          const was = await unit();
+          await page.tap('#thermo [data-unit]');
+          assert.equal(await unit(), !was, `${what} at ${ui}%: the unit`);
+          await page.tap('#thermo [data-map]');
+          await is(`${what}, the map`, 'instrument map pinned');
+          await apart(f, `${what} at ${ui}% with the map`);
+          await f.shot(`phone-${what}-${ui}`);
+          await page.tap('#thermo [data-map]');
+          await is(`${what}, the fire`, 'instrument fire pinned');
+          await page.touchscreen.tap(w / 2, 20);
+          await f.shown(what);
+          await clear(f, `${what} at ${ui}% with the tiles`);
+          await f.shot(`phone-${what}-${ui}-tiles`);
+          await page.touchscreen.tap(w / 2, 20);
+          await f.hidden('a second tap');
+        }
+        // Readings alone are a choice, and stay one when the phone turns.
+        await page.tap('#thermo [data-close]');
+        for (const [w, h] of [...sizes].reverse()) {
+          await page.setViewportSize({ width: w, height: h });
+          await settle(page);
+          await is(`${w}x${h}, closed`, 'readings fire pinned');
+        }
+        await tile(sizes[0][0]);
+        await is('the tile brings it back', 'instrument fire pinned');
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
       // A finger refines the spot it holds, and nothing but another touch of the fire moves it.
       const drag = async () => {
         const f = await open(390, 844, { touch: true }), { page } = f;
@@ -892,7 +939,7 @@ await withChrome({}, async (browser, origin) => {
         }
         return f;
       };
-      const [f, g] = await Promise.all([desk().then(async f => (await drag(), f)), sizes(), finger().then(remote), sight()]);
+      const [f, g] = await Promise.all([desk().then(async f => (await drag(), f)), sizes(), finger().then(remote), sight(), phone(125).then(() => phone(150, true))]);
       assert.deepEqual(g.errors, []);
       await g.close();
       return f;

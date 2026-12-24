@@ -38,16 +38,18 @@ export function step({ w, h, ui, across, high, foot, slim }: Stand, x: number, y
 // window. So nothing here takes a share of the width while there is room: that would undo the zoom. A larger
 // size in the settings does what zoom does: it lays out the smaller window, then enlarges the result. Only
 // there may the parts shrink to 44 real pixels to fit. A smaller size lowers the largest sizes instead.
+// Where the width runs out, each part takes a share of it, margins included. So it then stays as it is
+// under more zoom, and never shrinks.
 export function fit(width: number, height: number, size: UiSize, withMeter = true) {
   const zoom = Math.max(1, size / 100), k = size === 67 ? 2 / 3 : 1, w = width / zoom, h = height / zoom, least = 1 / zoom;
   const rows = w >= 44 * ROW + 136 ? 1 : w >= 316 ? 2 : 3;
   const tile = Math.max(44 * least, rows === 1
-    ? Math.min(88 * k, Math.max(44, (w - 120) / (ROW + 2)), 0.13 * h)
-    : rows === 2 ? Math.min(55 * k, (w - 28) / 6.8, 0.14 * h) : Math.min(44, (w - 24) / 4.39, 0.1 * h));
+    ? Math.min(88 * k, Math.max(44, w / (ROW + 3.5)), 0.13 * h)
+    : rows === 2 ? Math.min(55 * k, w / 7.33, 0.14 * h) : Math.min(44, (w - 24) / 4.39, 0.1 * h));
   const gap = Math.min(0.13 * tile, rows === 2 ? (w - 28) / 6 - tile : Infinity);
   // The text over the fire is one and a half times its own size beside the largest tile. It keeps that size where
   // only the row of tiles is short of room, so zoom still enlarges it. The readings fit with it, also beside the spot.
-  const ui = Math.max(least, Math.min(1, (w - 16) / STRIPS[1][0], h / 300), Math.min(1.5 * k, (w - 100) / STRIPS[0][0], h / 360));
+  const ui = Math.max(least, Math.min(1, (w - 16) / STRIPS[1][0], h / 300), Math.min(1.5 * k, w / 570, h / 360));
   // Give the tiles air at the edges of a large window.
   const inset = rows === 1 && h >= 600 ? Math.min(24, Math.max(12, 0.28 * tile)) : 10;
   const bottom = inset + rows * tile + (rows - 1) * gap;
@@ -59,16 +61,18 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   // at four fifths of their largest size, the meter steps aside while the tiles are down.
   const beside = rows === 1 ? ((w - ROW * tile) / 2 - 8) / 300 : 0;
   const crowded = beside < 1.2 * k;
-  const meter = crowded ? Math.min(ui, (w - 8) / 300) : Math.min(1.5 * k, beside);
+  const meter = crowded ? Math.min(ui, w / 311) : Math.min(1.5 * k, beside);
   // The hint in the middle takes up to 300 px at its own scale. It goes below the meter only where the two would meet.
   const beneath = 300 * meter + 8 > w / 2 - 150 * ui - 10;
   // The thermometer stands on the bottom edge and takes under a quarter of a tall window. A short one lays it flat.
-  const flat = h < 560 && w >= 470;
+  const lies = (w: number, h: number) => h < 560 && w >= 470;
   // Where it cannot leave the fire, the tiles and its own keys in reach, only the readings show.
-  const bare = h < 360 || w < 350 || (h < 560 && !flat);
+  const lacks = (w: number, h: number) => h < 360 || w < 350 || (h < 560 && !lies(w, h));
+  // A larger size must not take its keys away. Where they would go, it grows only as far as the window itself allows.
+  const bare = lacks(width, height), tight = !bare && lacks(w, h), flat = tight ? lies(width, height) : lies(w, h);
   const lines = w >= 510 * ui ? 0 : h >= 299 * ui ? 1 : 2, strip = STRIPS[lines].map(v => v * ui);
   const [across, high] = bare ? strip : flat ? FLAT : TALL;
-  const probe = bare ? 1 : Math.max(1, Math.min(1.5 * k, 0.24 * k * h / high, (w - 16) / across));
+  const probe = bare ? 1 : Math.max(tight ? least : 1, Math.min(1.5 * k, 0.24 * (tight ? height : k * h) / high, 0.96 * w / across));
   // The heat map's colors stand at the left, above the thermometer where the two would touch.
   const foot = h - ((w - across * probe) / 2 < SCALE * ui ? high * probe + 16 : 60);
   const above = withMeter ? 50 * meter : 0;

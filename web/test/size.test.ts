@@ -121,6 +121,38 @@ test('a larger size in the settings does what the zoom of the browser does', () 
   }
 });
 
+test('more zoom never shrinks the tiles, the text or the instrument while the rows stay the same', () => {
+  for (const [w, h] of [...WINDOWS, [1280, 720], [1440, 813], [1100, 700], [2200, 1100]]) {
+    if (w < 320 || h < 320) continue;
+    let was = fit(w, h, 100), before = 1;
+    for (let z = 1.05; z <= 2; z += 0.05) {
+      const now = fit(w / z, h / z, 100), at = `${w}x${h} at ${z.toFixed(2)}`;
+      if (now.rows === was.rows) for (const part of ['tile', 'ui'] as const) {
+        assert.ok(now[part] * z >= was[part] * before - 1e-9, `${part} of ${at}: ${was[part] * before} to ${now[part] * z}`);
+      }
+      if (!now.bare && !was.bare && now.flat === was.flat) assert.ok(now.probe * z >= was.probe * before - 1e-9, at);
+      was = now;
+      before = z;
+    }
+  }
+});
+
+test('a larger size in the settings keeps the instrument and its keys', () => {
+  each((f, w, h, at) => {
+    assert.equal(f.bare, fit(w, h, 100).bare, at);
+    // Each key is 48 px at the instrument's own size.
+    if (!f.bare) assert.ok(48 * f.probe >= 44, at);
+  });
+  for (const [w, h] of [[390, 844], [844, 390], [360, 640], [430, 932], [932, 430], [1024, 480]]) {
+    for (const size of UI_SIZES) {
+      const f = fit(w, h, size), at = `${w}x${h} at ${size}%`;
+      const [across, high] = (f.flat ? FLAT : TALL).map(v => v * f.probe);
+      assert.ok(!f.bare && across + 12 <= w && f.bottom + 8 + high <= h, at);
+      assert.ok(f.probe >= fit(w, h, 100).probe, at);
+    }
+  }
+});
+
 test('the size asked for shows in the tiles and the settings where there is room', () => {
   const [small, normal, large] = ([67, 100, 125] as const).map(size => fit(1920, 969, size));
   assert.ok(small.tile < normal.tile && normal.tile < large.tile);
