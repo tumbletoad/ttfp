@@ -1,6 +1,6 @@
 # Benchmark harness
 
-Measure [TTFireplace](../web/README.md) or [TTFireplace for Terminal](../terminal/README.md) in a real window at an exact size. The harness reports the app’s frames, the frames that reached the display and what they cost. It runs on Node without dependencies. Run its commands from the repository root.
+Measure [TT Fireplace](../web/README.md) or [TTFireplace for Terminal](../terminal/README.md) in a real window at an exact size. The harness reports the app’s frames, the frames that reached the display and what they cost. It runs on Node without dependencies. Run its commands from the repository root.
 
 ## Set up a machine
 

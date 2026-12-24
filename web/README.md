@@ -1,4 +1,4 @@
-# TTFireplace
+# TT Fireplace
 
 Open the fire in a browser with WebGPU. The whole fireplace fits in one file, `index.html`, with no runtime dependencies.
 
@@ -153,7 +153,7 @@ In **Fire**, open **Shape and sparks** to change the fire as it burns.
 
 - **Heated area** sets how far the bed heats the wood. It appears when the window has room for extra wood on each side. Choose **Center**, then **Fresh fire** to start on a narrower bed. Narrowing a live fire leaves the wood in place, and hot ends can keep burning beyond the new edges.
 - **Chimney opening** changes the pull of the air. A narrow opening draws flames up and in. A wide one lets them rise across the hearth.
-- **Sparks** sets how often glowing flecks fly up. Off lets the last ones die away.
+- **Sparks** sets how often glowing flecks fly up. A first visit starts with **Few** or **Many**. Choose **Off** to let the last ones die away.
 
 The seed sets airflow, chimney and sparks, and the panel shows the range each one is in. Choose a range, also the one already shown, to keep it for fresh fires and later visits. **Reset flames, air and sparks** restores Normal flames, a spread of 0.9 and this seed's airflow, chimney and sparks. An address with a seed uses that seed's values and the usual spread, but keeps your Flames. An explicit setting in the address wins at startup. The next fresh fire uses your saved choices again.
 
@@ -161,7 +161,7 @@ The seed sets airflow, chimney and sparks, and the panel shows the range each on
 
 The browser remembers your tending choices, the flames, frame rate, quality, interface size, the meter and whether to keep the screen on.
 
-- **Frame rate.** By default the page draws every frame the browser offers. When the measured refresh rate is close to a multiple of 60 Hz, such as 120 or 240 Hz, it caps at 60 to save work. At 75, 90 or 144 Hz it keeps the even rhythm of the display. **30 fps** draws fewer frames. The solver still steps at 60 Hz and the renderer blends between steps. The panel shows the rate in use. Choose the display's default again to clear your choice.
+- **Frame rate.** By default the page draws every frame the browser offers. At 72, 75, 90 or 144 Hz it follows the display. Near 120, 180, 240 Hz or higher multiples of 60 Hz, it draws at 60 fps to save work while keeping an even rhythm. Choose **30 fps** or **60 fps** to set a limit yourself. The solver still steps at 60 Hz and the renderer blends between steps. The panel shows the rate in use. Choose the display's default again to clear your choice.
 - **Quality.** **Auto** targets a mean GPU time of 70% of the draw period. On battery it targets 25%, so on a laptop or phone the picture may get softer until you plug it in. That share has not been tried on a real battery yet. Only Chromium browsers tell the page about the battery. **Match display** counts a rate below 60 Hz as 60. Where the browser cannot time the GPU, Auto starts at the best level, keeps it and the panel says so. **High**, **Medium** and **Low** fix the level.
 - **What Auto remembers.** It starts one level above the last level it saved. It saves a step down at once, and a better level only after that level has held for a while. So a slower computer does not stutter its way down on every visit, and detail lost to a passing load comes back.
 - **Over bare coals** the moving air shows only in the slow drift of their glow, so it is solved and lit every fourth step, which about halves the GPU time. Auto still lowers the quality when it has to, but does not raise it on that saving alone, because the next log needs it.

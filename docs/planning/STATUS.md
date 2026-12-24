@@ -1,6 +1,6 @@
 # Status
 
-[TTFireplace](../../web/README.md) and [TTFireplace for Terminal](../../terminal/README.md) have separate [checks and artifact staging](../releases.md). Publication of each edition waits for its own owner approval.
+[TT Fireplace](../../web/README.md) and [TTFireplace for Terminal](../../terminal/README.md) have separate [checks and artifact staging](../releases.md). Publication of each edition waits for its own owner approval.
 
 State of each step in [the plan](PLAN.md). Update this file in the pull request that changes a state.
 

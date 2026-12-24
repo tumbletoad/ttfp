@@ -1,4 +1,4 @@
-// TTFireplace fills the browser window with a fire simulated and lit on the GPU.
+// TT Fireplace fills the browser window with a fire simulated and lit on the GPU.
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
@@ -162,6 +162,7 @@ function closePhoto(): void {
 
 function fail(why: string, next?: string): void {
   window.documentPictureInPicture?.window?.close();
+  document.getElementById('lighting')?.remove();
   const m = document.getElementById('message') as HTMLDivElement;
   m.hidden = false;
   const detail = m.querySelector('.why');
@@ -437,6 +438,7 @@ async function start(): Promise<void> {
   const light = (start: SavedFire | Opening = 'stack'): void => {
     cpu?.open('light');
     governor.reset();
+    const first = !fire;
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
     // Keep each pile's time left, even if the other fire had a different timer.
@@ -450,8 +452,10 @@ async function start(): Promise<void> {
     rec?.change({ kind: 'relight', key: [seed[0], seed[1]], opening: fire.opening, params: { ...params }, hours: fire.tending.hours });
     thermo.reset();
     fire.beforeStep = hands.sample;
-    // Open on the dark, like the first shot of a film.
-    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) canvas.animate({ opacity: [0, 1] }, 1000);
+    // Open on the dark, like the first shot of a film. The page was dark long enough before its first fire.
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      canvas.animate({ opacity: [0, 1] }, first ? { duration: 450, easing: 'ease-out' } : 1000);
+    }
     cpu?.close();
   };
   // Anything the device turns down while the fire is laid out stops the page with the
@@ -471,6 +475,7 @@ async function start(): Promise<void> {
   const showStats = panel.querySelector<HTMLInputElement>('[name=meter]')!;
   const tabs = Array.from(panel.querySelectorAll<HTMLButtonElement>('[role=tab]'));
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
+  const links = panel.querySelector<HTMLElement>('#links')!;
 
   const tiles = [...tools, probe, gear];
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
@@ -638,6 +643,8 @@ async function start(): Promise<void> {
       tab.tabIndex = i === index ? 0 : -1;
       pages[i].hidden = i !== index;
     });
+    // Keep the links in the active tab's scroll area on short screens.
+    pages[index].append(links);
     if (index === 2) {
       pages[2].querySelector('details[open]')?.removeAttribute('open');
       pages[2].scrollTop = 0;
@@ -978,8 +985,8 @@ async function start(): Promise<void> {
           return;
         }
         const sibling = dx < 0 ? target.previousElementSibling : target.nextElementSibling;
-        const across = target.parentElement?.matches('header, .actions, #manual-note') &&
-          sibling instanceof HTMLButtonElement && sibling.checkVisibility() ? dx : 0;
+        const across = target.parentElement?.matches('header, .actions, #manual-note, #links') &&
+          sibling?.matches('button, a') && sibling.checkVisibility() ? dx : 0;
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
@@ -1302,12 +1309,6 @@ async function start(): Promise<void> {
         }, console.error);
       }
     }
-    const spans = cpu;
-    if (spans && !drawnOnce) {
-      drawnOnce = true;
-      // Its pipelines are built in the browser's GPU process, so their cost shows here.
-      void device.queue.onSubmittedWorkDone().then(() => spans.startup.push({ name: 'first frame done, since the page opened', ms: performance.now(), parent: null }));
-    }
     const spent = performance.now() - t0;
     jsMs += 0.1 * (spent - jsMs);
     if (i >= 0) rec?.drew(i, steps, spent);
@@ -1339,6 +1340,16 @@ async function start(): Promise<void> {
     else timing?.flush();
   };
 
+  const canvasView = (): GPUTextureView => {
+    try {
+      return context.getCurrentTexture().createView();
+    } catch (e) {
+      // Without a first picture nothing else would say that the start failed.
+      if (!drawnOnce) fail(e instanceof Error ? e.message : String(e));
+      throw e;
+    }
+  };
+
   /** One frame into `target`, or the canvas; `tag` names the frame to the record. */
   const draw = (target?: GPUTextureView, tag = -1, between = false): void => {
     cpu?.open('draw/view');
@@ -1350,7 +1361,7 @@ async function start(): Promise<void> {
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
-    renderer.frame(encoder, target ?? context.getCurrentTexture().createView(), passes, thermo.mapped);
+    renderer.frame(encoder, target ?? canvasView(), passes, thermo.mapped);
     if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
@@ -1358,6 +1369,13 @@ async function start(): Promise<void> {
     device.queue.submit([encoder.finish()]);
     if (thermo.on) thermo.submitted();
     cpu?.close();
+    if (target || drawnOnce) return;
+    // The photo of an early pause can come before the loop's first frame.
+    drawnOnce = true;
+    // Its pipelines are built in the browser's GPU process, so their cost shows here.
+    void device.queue.onSubmittedWorkDone().then(() => {
+      cpu?.startup.push({ name: 'first frame done, since the page opened', ms: performance.now(), parent: null });
+    }).catch(console.error).finally(() => document.getElementById('lighting')?.remove());
   };
 
   keepOn.checked = stored.awake !== false;
@@ -1640,6 +1658,7 @@ async function start(): Promise<void> {
 
 declare const __DEV__: boolean;
 
+document.body.dataset.started = '';
 start().catch((e: unknown) => {
   console.error(e);
   fail(e instanceof Error ? e.message : String(e));

@@ -3,13 +3,13 @@ set -euo pipefail
 
 check_site() {
   local file url type status
-  for file in index.html LICENSE-APACHE LICENSE-MIT; do
+  for file in index.html fireplace.jpg LICENSE-APACHE LICENSE-MIT; do
     url=https://fire.ttasks.app/
-    type=text/html
-    if [[ $file != index.html ]]; then
-      url+="$file.txt"
-      type=text/plain
-    fi
+    case "$file" in
+      index.html) type=text/html ;;
+      fireplace.jpg) url+="$file"; type=image/jpeg ;;
+      *) url+="$file.txt"; type=text/plain ;;
+    esac
     status=$(curl --silent --show-error --max-time 10 --output "$RUNNER_TEMP/live" \
       --write-out '%{http_code} %{content_type}' "$url") || return 1
     if [[ ${status%%;*} != "200 $type" ]] || ! cmp -s "$RUNNER_TEMP/live" "$1/$file"; then

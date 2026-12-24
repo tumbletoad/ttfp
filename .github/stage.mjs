@@ -50,9 +50,23 @@ if (!check) {
 
 let name = `ttfireplace-${tag}`;
 let file;
+const preview = 'web/fireplace.jpg';
 if (edition === 'web') {
   file = 'web/dist/index.html';
   const page = readFileSync(file, 'utf8');
+  // WhatsApp needs the preview metadata early, before the inline app.
+  const head = page.match(/<head>[\s\S]*?<\/head>/)?.[0] ?? '';
+  const tags = new Map(Array.from(head.matchAll(/<meta property="og:([^"]+)" content="([^"]+)">/g),
+    ([, key, value]) => [key, value]));
+  const image = readFileSync(preview);
+  if (Buffer.byteLength(head) >= 300_000 || !tags.get('title') || !tags.get('description') ||
+      tags.get('url') !== 'https://fire.ttasks.app/' ||
+      tags.get('image') !== `https://fire.ttasks.app/${basename(preview)}`) {
+    throw Error('Check the Web link preview metadata in the page head');
+  }
+  if (image.length >= 600_000 || image.length < 2 || image.readUInt16BE(0) !== 0xffd8) {
+    throw Error('Expected a JPEG under 600 KB for the Web link preview');
+  }
   const unstamped = page.replace(/data-version="[^"]*" data-commit="[^"]*"/, 'data-version="__VERSION__" data-commit="__COMMIT__"');
   const hash = createHash('sha256').update(unstamped).digest('hex').slice(0, 16);
   if (!page.includes(`data-version="${tag}+${hash}" data-commit="${commit.slice(0, 12)}"`)) {
@@ -80,6 +94,7 @@ if (check) process.exit(0);
 const dir = join(mkdtempSync(join(tmpdir(), 'ttfireplace-')), name);
 mkdirSync(dir);
 const files = [file, 'LICENSE-APACHE', 'LICENSE-MIT'];
+if (edition === 'web') files.push(preview);
 for (const path of files) copyFileSync(path, join(dir, basename(path)));
 writeFileSync(join(dir, 'SOURCE.txt'), `${tag}\n${commit}\n`);
 const sums = [...files, 'SOURCE.txt'].map((source) => {
