@@ -367,6 +367,7 @@ impl Fire {
         drop(timer);
         let timer = span(Stage::Gusts);
         self.life.fill_gusts(&mut self.sim, t, weather.unrest);
+        self.life.fill_folds(&mut self.sim, t);
         drop(timer);
         let timer = span(Stage::Sources);
         let bed = self
@@ -983,6 +984,50 @@ mod tests {
                 assert!(sim.max_divergence() < 0.05, "{}", sim.max_divergence());
             }
         }
+    }
+
+    /// The pockets of air between the tongues rise with the gas: one low in the flames is high
+    /// in them after about as long as the gas there takes for the same way.
+    #[test]
+    fn the_folds_rise_with_the_gas() {
+        let mut fire = Fire::new(1);
+        fire.render(&mut Frame::new(160, 80));
+        let params = Params::default();
+        fire.step(0.0, &params);
+        fire.steps(STEPS_PER_SECOND * 10, &params);
+        let (nx, h) = (fire.sim.nx, fire.sim.h);
+        let row = |y: f32| ((scene::BED_TOP + y) / h) as usize * nx;
+        let (low, high) = (row(0.05), row(0.35));
+        // The speed of the burning gas every 2 cm between them, and the folds at both.
+        let mut speeds = [(0.0, 0.0f32); 15];
+        let mut folds = Vec::new();
+        for _ in 0..600 {
+            fire.steps(1, &params);
+            for (n, (rise, count)) in speeds.iter_mut().enumerate() {
+                for i in 0..nx {
+                    let x = (i as f32 + 0.5 - 0.5 * nx as f32) * h;
+                    let gas = fire.gas(x, scene::BED_TOP + 0.06 + 0.02 * n as f32);
+                    if gas.light > 0.12 {
+                        *rise += gas.rise;
+                        *count += 1.0;
+                    }
+                }
+            }
+            let of = |k: usize| fire.sim.folds[k..k + nx].to_vec();
+            folds.push((of(low), of(high)));
+        }
+        let gas: f32 = speeds.iter().map(|(rise, count)| 0.02 * count / rise).sum();
+        let apart = |later: usize| -> f32 {
+            let pairs = folds[later..].iter().zip(&folds[..600 - 40]);
+            let cells = pairs.flat_map(|((_, high), (low, _))| high.iter().zip(low));
+            cells.map(|(a, b)| (a - b).powi(2)).sum()
+        };
+        let took = (0..40).min_by(|&a, &b| apart(a).total_cmp(&apart(b)));
+        let took = took.unwrap() as f32 * DT;
+        assert!(
+            (took / gas - 1.0).abs() < 0.35,
+            "the gas takes {gas} s, the folds {took} s"
+        );
     }
 
     /// A fresh fire of `seed` burns in a frame of `size` pixels, a frame every

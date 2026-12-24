@@ -60,7 +60,25 @@ impl Noise {
     pub(crate) fn row(self, x0: f64, dx: f64, y: f64, out: &mut [f32]) {
         let fy = y.floor();
         let (iy, sy) = (fy as i64, fade((y - fy) as f32));
-        let column = |ix: i64| lerp(self.lattice(ix, iy), self.lattice(ix, iy + 1), sy);
+        self.along(x0, dx, out, |ix| {
+            lerp(self.lattice(ix, iy), self.lattice(ix, iy + 1), sy)
+        });
+    }
+
+    /// As `row`, for noise that lives over the time `y`, with each column of the lattice on
+    /// its own clock. In a `row` all of them reach their next value at the same time, so
+    /// what follows the noise would pulse as one.
+    pub(crate) fn lively_row(self, x0: f64, dx: f64, y: f64, out: &mut [f32]) {
+        self.along(x0, dx, out, |ix| {
+            let y = y + f64::from(self.lattice(ix, i64::MIN));
+            let fy = y.floor();
+            let (iy, sy) = (fy as i64, fade((y - fy) as f32));
+            lerp(self.lattice(ix, iy), self.lattice(ix, iy + 1), sy)
+        });
+    }
+
+    /// A row of noise from the value of each `column` of the lattice.
+    fn along(self, x0: f64, dx: f64, out: &mut [f32], column: impl Fn(i64) -> f32) {
         let mut cell = i64::MIN;
         let (mut left, mut right) = (0.0, 0.0);
         for (n, value) in out.iter_mut().enumerate() {

@@ -64,8 +64,9 @@ const RADIATION: f32 = 1500.0;
 /// for each m/s of its speed: a plume entrains through its faces at about a tenth of
 /// its speed, over a bed about 0.2 m deep. The air dilutes the gas and adds its
 /// volume. Without the volume every plume would draw all its air from the sides, and
-/// the sides would pull neighboring flames into one. This is the mean: the fire's
-/// puffing adds its swing, see `side`.
+/// the sides would pull neighboring flames into one. This is the base rate. The fire's
+/// puffing swings it, see `side`, and the gusts and the folds of the air scale it, see
+/// `Sim`. The folds raise it by about a fifth on average.
 const ENTRAINMENT: f32 = 1.5;
 /// Gas this much hotter than the room is half hot gas and half room air, kelvin.
 const PLUME_HEAT: f32 = 100.0;
@@ -128,6 +129,9 @@ pub(crate) struct Sim {
     /// column, as a share of its mean: the gusts at the opening. The draft, the air the
     /// gas entrains and the air that reaches the wood follow it.
     pub(crate) inflow: Vec<f32>,
+    /// How strongly the air from in front and behind mixes into the gas of each cell, as a
+    /// multiple of `ENTRAINMENT`: it folds in between the tongues of a flame.
+    pub(crate) folds: Vec<f32>,
     /// Stream function of the stirring of restless air, at the cell corners,
     /// (nx + 1) by (ny + 1), in m²/s². Its curl is the force, so it adds no divergence.
     pub(crate) eddies: Vec<f32>,
@@ -202,6 +206,7 @@ impl Sim {
             release: vec![0.0; cells],
             embers: vec![0.0; cells],
             inflow: vec![1.0; nx],
+            folds: vec![1.0; cells],
             eddies: vec![0.0; (nx + 1) * (ny + 1)],
             entrainment: ENTRAINMENT,
             expansion: EXPANSION,
@@ -705,7 +710,8 @@ impl Sim {
             for i in 0..nx {
                 let u = 0.5 * (self.u[j * (nx + 1) + i] + self.u[j * (nx + 1) + i + 1]);
                 let v = 0.5 * (self.v[j * nx + i] + self.v[(j + 1) * nx + i]);
-                speed[j * nx + i] = (u * u + v * v).sqrt() * self.inflow[i];
+                let k = j * nx + i;
+                speed[k] = (u * u + v * v).sqrt() * self.inflow[i] * self.folds[k];
             }
         }
         burn_cells(
