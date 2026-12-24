@@ -15,5 +15,6 @@
 - Drawing is spread more evenly while the wood burns down. Only wood that moves is drawn at once. The rest follows a few columns at a time, instead of all in one frame.
 - Drawing the hearth at a new window size takes less work, and so does drawing a log as it falls. The picture stays the same.
 - Fitting the wood into the air flow takes less work. That happens when a log lands or breaks, at a new window size and when you change how wide the fire is. The fire stays the same.
+- Gas no longer rises from the empty air above some cut log ends, and the embers under them no longer show a hard edge.
 - Build from `terminal/` with stable Rust. The command and saved settings stay the same.
 - Benchmark reports identify the terminal version and source commit even when the same commit also has a Web tag.

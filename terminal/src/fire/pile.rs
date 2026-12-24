@@ -85,8 +85,8 @@ const WORN: f32 = 0.9;
 const SPLINTER: f32 = 0.4;
 /// Farther in than this many radii, no end shapes the surface of a log.
 const FROM_END: f32 = 3.0;
-/// More than rounding can put a distance off in the widest hearth, meters.
-const ROUNDING: f32 = 1e-5;
+/// More than rounding can put a distance off, meters, and again for each meter of it.
+const ROUNDING: f32 = 1e-6;
 /// A piece that points at the viewer is out of round by up to this share, as split wood is.
 const SPLIT: f32 = 0.3;
 /// Logs of the row lie turned toward the viewer or away, so that a cut end shows, see
@@ -322,7 +322,10 @@ impl Log {
                 let u = r - end / face;
                 let from_middle = u.hypot(across);
                 let slope = (u / face).hypot(across) / from_middle.max(1e-6);
-                return (along, across, (from_middle - r) / slope.max(1.0));
+                // The slope says too little of a point far over or under a thin oval, which lies
+                // at least as far out as from the side of the log.
+                let outside = ((from_middle - r) / slope.max(1.0)).max(across.abs() - r);
+                return (along, across, outside);
             }
         }
         let ey = across.abs() - r + c;
@@ -385,8 +388,6 @@ pub(crate) struct Hull {
     aside: f32,
     /// How far each end sticks out past where the axis ends, meters.
     past: [f32; 2],
-    /// How far in from each end the face it shows reaches at most, meters.
-    faces: [f32; 2],
 }
 
 impl Hull {
@@ -414,7 +415,6 @@ impl Hull {
             thick,
             aside: log.bow.abs() * log.radius + thick,
             past,
-            faces: log.faces.map(|face| face * thick),
         }
     }
 
@@ -422,21 +422,21 @@ impl Hull {
     pub(crate) fn apart(&self, [x, y]: [f32; 2]) -> f32 {
         let (dx, dy) = (x - self.a[0], y - self.a[1]);
         if self.end_on {
-            return dx.abs().max(dy.abs()) - self.thick - ROUNDING;
+            return rounded(dx.abs().max(dy.abs()) - self.thick);
         }
         let along = dx * self.axis[0] + dy * self.axis[1];
         let across = dy * self.axis[0] - dx * self.axis[1];
         let ends = [along, self.length - along];
         let past = (-ends[0] - self.past[0]).max(-ends[1] - self.past[1]);
-        // No point lies deeper in the wood than its radius.
-        let mut apart = if past > 0.0 { past } else { -self.thick };
-        // Beside a face that shows, `local` can miss how far over or under the log a point
-        // lies. It never misses how far past the end, as it only finds more off the axis.
-        if ends[0] >= self.faces[0] && ends[1] >= self.faces[1] {
-            apart = apart.max(across.abs() - self.aside);
-        }
-        apart - ROUNDING
+        let over = across.abs() - self.aside;
+        // How far in from an end a point lies says nothing of how deep in the wood.
+        rounded(if past > 0.0 { over.max(past) } else { over })
     }
+}
+
+/// A little less than `distance`, by more than rounding can put it off.
+fn rounded(distance: f32) -> f32 {
+    distance - ROUNDING * (1.0 + distance.abs())
 }
 
 /// Share of its radius that a log reaches up or down `out` from an end, which is cut, torn or
@@ -1326,10 +1326,12 @@ mod tests {
                 let logs = stack(key, bed, clock, |_| TOP);
                 for log in logs.into_iter().chain([sliver]) {
                     let ([left, right, bottom, top], hull) = (log.bounds(), Hull::new(&log));
-                    for n in 0..800 {
+                    for n in 0..880 {
                         let (i, j) = ((n % 40) as f32 / 39.0, (n / 40) as f32 / 19.0);
+                        // The last lie as far off as in a window of 1000 columns and one row.
+                        let wide = if n < 800 { 0.2 } else { 400.0 };
                         let p = [
-                            lerp(left - 0.2, right + 0.2, i),
+                            lerp(left - wide, right + wide, i),
                             lerp(bottom - 0.2, top + 0.2, j),
                         ];
                         let (apart, outside) = (hull.apart(p), log.local(p).2);
@@ -1337,7 +1339,7 @@ mod tests {
                             apart <= outside,
                             "{key} at {clock}: {apart} of {outside} at {p:?} from {log:?}"
                         );
-                        if outside > 0.1 {
+                        if outside > 0.1 && n < 800 {
                             far += 1;
                             passed += usize::from(apart > 0.03);
                         }
@@ -1345,7 +1347,41 @@ mod tests {
                 }
             }
         }
-        assert!(2 * passed > far, "{passed} of {far}");
+        assert!(20 * passed > 19 * far, "{passed} of {far}");
+    }
+
+    /// A point that seems near a log is near its wood, also far over or under a cut end that
+    /// shows as a thin oval.
+    #[test]
+    fn a_cut_end_warms_only_what_lies_beside_it() {
+        let mut thin = 0;
+        for key in 1..=12 {
+            for log in wood(key, 300.0 * key as f64) {
+                if log.faces == [0.0; 2] {
+                    continue;
+                }
+                thin += usize::from(log.faces.iter().any(|&face| face > 0.0 && face < 0.15));
+                let [left, right, bottom, top] = log.bounds();
+                let over = |far: f32, n: usize| {
+                    let (i, j) = ((n % 40) as f32 / 39.0, (n / 40) as f32 / 29.0);
+                    let x = lerp(left - far, right + far, i);
+                    [x, lerp(bottom - far, top + far, j)]
+                };
+                let points = (0..1200).map(|n| over(0.0, n));
+                let solid: Vec<[f32; 2]> = points.filter(|&p| log.local(p).2 < 0.0).collect();
+                for p in (0..1200).map(|n| over(0.2, n)) {
+                    let outside = log.local(p).2;
+                    let to = |q: &[f32; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+                    let nearest = solid.iter().map(to).fold(f32::INFINITY, f32::min);
+                    // The points lie up to 2 cm apart.
+                    assert!(
+                        nearest < 2.0 * outside.max(0.0) + 0.02,
+                        "{key}: {nearest} seems {outside} at {p:?} from {log:?}"
+                    );
+                }
+            }
+        }
+        assert!(thin > 5, "{thin}");
     }
 
     /// Where an end has burnt away no wood lies over the embers, and their gas feeds the fire.
