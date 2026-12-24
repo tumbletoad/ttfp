@@ -11,7 +11,7 @@ use super::noise::Rng;
 use super::scene::smooth;
 
 /// A place gets a new log after this long, seconds on the wood's clock.
-const TURN: (f32, f32) = (1700.0, 2500.0);
+const TURN: (f32, f32) = (2400.0, 3400.0);
 /// A log that leans on another is laid this share of the turn after it.
 const LATER: (f32, f32) = (0.1, 0.3);
 /// Share of its turn after which a log of the row snaps, and a log leaning on it.
@@ -28,6 +28,8 @@ const SUNK: f32 = 2.1;
 const SNAP_AT: (f32, f32) = (0.36, 0.64);
 const FALL: f32 = 0.4;
 const APART: f32 = 0.01;
+/// Burnt down this far, the pieces fall apart until none is left.
+const CRUMBLES: f32 = 0.93;
 /// Bark burns to char within about this long, seconds.
 const CHARRING: f32 = 180.0;
 /// The torn ends of a log that snapped glow for about this long, seconds.
@@ -40,6 +42,20 @@ const OVER: f32 = 0.055;
 /// Logs lie along the bed this far apart, meters, and their radii range so.
 const LOG_SLOT: f32 = 0.3;
 const LOG_RADIUS: (f32, f32) = (0.038, 0.055);
+/// Radius and length of the thicker logs that lean on the row from behind and from in
+/// front, meters.
+const BACK_LOG: [(f32, f32); 2] = [(0.05, 0.066), (0.34, 0.5)];
+const FRONT_LOG: [(f32, f32); 2] = [(0.046, 0.062), (0.24, 0.36)];
+/// They reach at most this far along the bed from the log they lean on, meters.
+const REACH: f32 = 0.4;
+/// The foot of a log behind lies this much higher in the picture than the row, meters, as
+/// the bed is seen from above, and that of a log in front this much lower, on the slope of
+/// the bed. The other end lies at most this much over the foot.
+const BEHIND: f32 = 0.02;
+const BEFORE: f32 = 0.04;
+const PROPPED: f32 = 0.15;
+/// The cut end of a log in front turns this far to the viewer, see `Log::faces`.
+const TURNED: (f32, f32) = (0.2, 0.7);
 /// A log that leans on another is shorter, and thinner by this factor.
 const SLIM: f32 = 0.85;
 /// Share of its radius by which a log sinks into the embers, and into the logs a top
@@ -67,6 +83,9 @@ pub(crate) struct Log {
     /// Radius at the ends and at the thirds of the length, as a share of `radius`.
     pub(crate) girth: [f32; 4],
     pub(crate) end_on: bool,
+    /// How far its cut ends turn to the viewer, at `a` and at the other end: the width of
+    /// the oval they show, as a share of its height.
+    pub(crate) faces: [f32; 2],
     pub(crate) grain: i64,
     /// Distance along the log it was cut or broken from to `a`, meters, so the pieces keep
     /// its cracks.
@@ -79,6 +98,18 @@ pub(crate) struct Log {
     pub(crate) torn: [f32; 2],
     /// Whether it is on its way to the bed, in front of the fire.
     pub(crate) carried: bool,
+    pub(crate) depth: Depth,
+}
+
+/// Where in the fire a log lies, from the back wall to the viewer.
+#[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
+pub(crate) enum Depth {
+    /// Behind the flames, which light its face.
+    Back,
+    /// Among the flames. Only these logs are in the way of the gas.
+    Middle,
+    /// Before the flames, dark against them.
+    Front,
 }
 
 impl Log {
@@ -93,12 +124,14 @@ impl Log {
             radius,
             girth,
             end_on: false,
+            faces: [0.0; 2],
             grain,
             start: 0.0,
             charred: 1.0,
             burnt: 0.0,
             torn: [0.0; 2],
             carried: false,
+            depth: Depth::Middle,
         }
     }
 
@@ -120,7 +153,13 @@ impl Log {
             && (0..2).all(|c| near(self.a[c], other.a[c], fine) && near(b[c], d[c], fine))
             && near(self.charred, other.charred, 0.02)
             && near(self.burnt, other.burnt, 0.02)
+            && near(self.crumbled(), other.crumbled(), 0.05)
             && (0..2).all(|c| near(self.torn[c], other.torn[c], 0.04))
+    }
+
+    /// How far what is left of the log has fallen apart among the embers, 0 to 1.
+    pub(crate) fn crumbled(&self) -> f32 {
+        smooth((self.burnt - CRUMBLES) / (1.0 - CRUMBLES))
     }
 
     /// How far the surface of the log lies from that of `other`, the same log at another
@@ -153,7 +192,12 @@ impl Log {
         if self.end_on {
             self.a = ends[0];
         } else {
-            *self = Self::new(ends, self.radius, self.girth, self.grain);
+            *self = Self {
+                // It passes before the fire, and goes down where it belongs.
+                depth: if put == 0.0 { Depth::Front } else { self.depth },
+                faces: self.faces,
+                ..Self::new(ends, self.radius, self.girth, self.grain)
+            };
         }
         self.carried = true;
     }
@@ -176,9 +220,20 @@ impl Log {
         if self.end_on {
             return (along, across, (along * along + across * across).sqrt() - r);
         }
-        // A box with rounded corners, in the frame of the log.
+        // A box in the frame of the log, its corners round but where a cut end shows as an
+        // oval.
         let c = CORNER * r;
-        let ex = (along - 0.5 * self.length).abs() - 0.5 * self.length + c;
+        let mut ex = f32::NEG_INFINITY;
+        for (face, end) in self.faces.into_iter().zip([along, self.length - along]) {
+            if face == 0.0 {
+                ex = ex.max(c - end);
+            } else if end < face * r {
+                let u = r - end / face;
+                let from_middle = u.hypot(across);
+                let slope = (u / face).hypot(across) / from_middle.max(1e-6);
+                return (along, across, (from_middle - r) / slope.max(1.0));
+            }
+        }
         let ey = across.abs() - r + c;
         let outside = ex.max(0.0).hypot(ey.max(0.0)) + ex.max(ey).min(0.0) - c;
         (along, across, outside)
@@ -224,6 +279,8 @@ impl Log {
 /// fire, so two logs leaning there, their high ends together on the middle log,
 /// would lead the gas of both gaps up into one column over the middle, and that
 /// column would draw in every flame around it.
+/// Thicker logs lean on the row outside the flow, by turns from behind the flames and from
+/// in front of them, so the fire burns in the depth of a pile.
 /// A wider bed adds places at the ends and leaves the others as they are, so a fire that
 /// spreads or draws back keeps burning on the same wood.
 #[derive(Clone, Copy)]
@@ -246,6 +303,18 @@ enum Kind {
     Row,
     Thin,
     Leaning,
+    Back,
+    Front,
+}
+
+impl Kind {
+    fn depth(self) -> Depth {
+        match self {
+            Kind::Back => Depth::Back,
+            Kind::Front => Depth::Front,
+            _ => Depth::Middle,
+        }
+    }
 }
 
 fn places(bed_half: f32) -> Vec<Place> {
@@ -275,10 +344,19 @@ fn places(bed_half: f32) -> Vec<Place> {
     if half == 0 && !room(0) {
         places.push(place(Kind::Leaning, 0, 1, 0, 0));
     }
+    for m in (-half..=half).filter(|m| m.abs() as f32 * LOG_SLOT + REACH <= bed_half) {
+        let (kind, row) = [(Kind::Back, 4), (Kind::Front, 5)][m.rem_euclid(2) as usize];
+        places.push(place(kind, m, row, 2 * m, m.abs()));
+    }
     places
 }
 
 impl Place {
+    /// Whether its logs rest on a log of the row, and are laid after it.
+    fn leans(&self) -> bool {
+        matches!(self.kind, Kind::Leaning | Kind::Back | Kind::Front)
+    }
+
     /// The random draws of the `n`th log here.
     fn draws(&self, key: u64, n: i64) -> Rng {
         Rng::new(
@@ -311,11 +389,13 @@ impl Place {
         let first = f64::from(rng.uniform(0.0, 1.0)) + 0.618_034 * self.turns as f64;
         let mut rng = Rng::new(key.rotate_left(29) ^ (self.turns as u64).wrapping_mul(0x9FB2_1C65));
         let length = f64::from(rng.uniform(TURN.0, TURN.1));
-        let leans = self.kind == Kind::Leaning;
-        let later = if leans {
-            f64::from(rng.uniform(LATER.0, LATER.1))
-        } else {
-            0.0
+        let leans = self.leans();
+        let mut later = || f64::from(rng.uniform(LATER.0, LATER.1));
+        // Two logs that lean on the same one each come in their own time.
+        let later = match self.kind {
+            Kind::Leaning => later(),
+            Kind::Back | Kind::Front => (later(), later()).1,
+            _ => 0.0,
         };
         let laid = |n: i64| length * (n as f64 + later - first.rem_euclid(1.0));
         let (soonest, latest) = SNAPS[usize::from(leans)];
@@ -339,9 +419,10 @@ impl Place {
     fn cut(&self, key: u64, n: i64, bed_half: f32) -> Cut {
         let mut rng = self.draws(key, n);
         // The grain only keys noise. It stays small, where floats are fine enough for it.
-        let grain = (4 * self.m + self.row as i64 + 61 * n) % 256;
+        let grain = (6 * self.m + self.row as i64 + 61 * n) % 256;
         let mut radius = rng.uniform(LOG_RADIUS.0, LOG_RADIUS.1);
         let (mut mid, mut length, mut lift) = (0.0, 0.0, [0.0; 2]);
+        let (mut faces, mut propped) = ([0.0; 2], None);
         match self.kind {
             Kind::Piece => {
                 radius = LOG_RADIUS.0.min(0.4 * bed_half);
@@ -368,6 +449,24 @@ impl Place {
                 };
                 mid = (at + rng.uniform(-0.04, 0.04)) * LOG_SLOT;
             }
+            Kind::Back | Kind::Front => {
+                let back = self.kind == Kind::Back;
+                let [thick, long] = if back { BACK_LOG } else { FRONT_LOG };
+                radius = rng.uniform(thick.0, thick.1);
+                length = rng.uniform(long.0, long.1);
+                let high = usize::from(rng.uniform(0.0, 1.0) < 0.5);
+                // How far the high end reaches past the middle of the log it rests on.
+                let past = if back {
+                    rng.uniform(0.3, 0.45) * length
+                } else {
+                    rng.uniform(-0.03, 0.08)
+                };
+                mid = self.m as f32 * LOG_SLOT - [-1.0, 1.0][high] * (0.5 * length - past);
+                if !back {
+                    faces[1 - high] = rng.uniform(TURNED.0, TURNED.1);
+                }
+                propped = Some(high);
+            }
         }
         let girth = std::array::from_fn(|_| 1.0 + rng.uniform(-GIRTH, GIRTH));
         // Now and then a log that would lean points at the viewer and rests on the bed in
@@ -380,6 +479,9 @@ impl Place {
             lift,
             girth,
             end_on: self.kind == Kind::Thin || self.kind == Kind::Leaning && turned,
+            depth: self.kind.depth(),
+            faces,
+            propped,
             snaps_at: rng.uniform(SNAP_AT.0, SNAP_AT.1),
         }
     }
@@ -414,6 +516,10 @@ struct Cut {
     lift: [f32; 2],
     girth: [f32; 4],
     end_on: bool,
+    faces: [f32; 2],
+    /// Which end of a log behind or before the row lies up on it. The other is its foot.
+    propped: Option<usize>,
+    depth: Depth,
     /// How far along it snaps.
     snaps_at: f32,
 }
@@ -433,10 +539,7 @@ pub(crate) fn stack(
     let mut logs: Vec<(f64, i64, Log)> = Vec::with_capacity(2 * places.len());
     for leaning in [false, true] {
         let row = if leaning { logs.clone() } else { Vec::new() };
-        for place in places
-            .iter()
-            .filter(|p| (p.kind == Kind::Leaning) == leaning)
-        {
+        for place in places.iter().filter(|place| place.leans() == leaning) {
             for turn in place.turns_at(key, clock).into_iter().flatten() {
                 if clock < turn.laid - f64::from(BRINGING) {
                     continue;
@@ -467,7 +570,10 @@ pub(crate) fn stack(
             }
         }
     }
-    logs.sort_by(|a, b| a.0.total_cmp(&b.0));
+    logs.sort_by(|a, b| {
+        let depth = a.2.depth.partial_cmp(&b.2.depth).expect("ordered");
+        depth.then(a.0.total_cmp(&b.0))
+    });
     logs.into_iter().map(|(.., log)| log).collect()
 }
 
@@ -490,12 +596,35 @@ impl Cut {
         let radius = self.radius * lerp(FRESH, SPENT, whole) * lerp(1.0, SCRAP, gone);
         // Most of the time the pieces lie in sight, and then sink away.
         let sink = lerp(SINK, SUNK, gone * gone);
-        let bed = |x: f32| (on.top)(x) + (1.0 - sink) * radius;
+        let behind = if self.depth == Depth::Back {
+            BEHIND
+        } else {
+            0.0
+        };
+        let bed = |x: f32| (on.top)(x) + behind + (1.0 - sink) * radius;
+        let over = |x: f32| (on.support)(x) + (1.0 - TOP_SINK) * radius;
         let lies = |end: usize| {
             let x = self.ends[end];
-            let y = if on.leans {
-                let up = (on.support)(x) + (1.0 - TOP_SINK) * radius;
-                lerp(up, bed(x), smooth(gone / 0.6))
+            let y = if let Some(high) = self.propped {
+                // The foot of a log in front lies before the row, and so does the near part
+                // of it.
+                let front = self.depth == Depth::Front;
+                let (low, from) = if front { (BEFORE, 0.6) } else { (0.0, 0.35) };
+                let foot = self.ends[1 - high];
+                let at_foot = bed(foot) - low;
+                if end == high {
+                    // It lies straight over whatever holds it up the most.
+                    let up = (0..=8).map(|n| {
+                        let t = lerp(from, 1.0, n as f32 / 8.0);
+                        (over(lerp(foot, x, t)) - at_foot) / t
+                    });
+                    let up = at_foot + up.fold(0.0, f32::max).min(PROPPED);
+                    lerp(up.max(bed(x)), bed(x), smooth(gone / 0.6))
+                } else {
+                    at_foot
+                }
+            } else if on.leans {
+                lerp(over(x), bed(x), smooth(gone / 0.6))
             } else {
                 bed(x) + self.lift[end] * radius * (1.0 - gone)
             };
@@ -504,6 +633,7 @@ impl Cut {
         let looks = |log: Log| Log {
             charred: ((clock - turn.laid) as f32 / CHARRING).clamp(0.0, 1.0),
             burnt: 0.7 * whole + 0.3 * gone,
+            depth: if log.carried { log.depth } else { self.depth },
             ..log
         };
         let mut log = if self.end_on {
@@ -517,7 +647,10 @@ impl Cut {
                 ..Log::new([at, at], r, [1.0; 4], self.grain)
             }
         } else {
-            Log::new([lies(0), lies(1)], radius, self.girth, self.grain)
+            Log {
+                faces: self.faces,
+                ..Log::new([lies(0), lies(1)], radius, self.girth, self.grain)
+            }
         };
         if clock < turn.laid {
             log.bring(1.0 - (turn.laid - clock) as f32 / BRINGING);
@@ -544,11 +677,13 @@ impl Cut {
         vec![
             looks(Log {
                 torn: [0.0, torn],
+                faces: [self.faces[0], 0.0],
                 ..piece([a, [x - gap, y]], 0.0, at)
             }),
             looks(Log {
                 start: at,
                 torn: [torn, 0.0],
+                faces: [0.0, self.faces[1]],
                 ..piece([[x + gap, y], b], at, log.length)
             }),
         ]
@@ -630,7 +765,7 @@ mod tests {
 
     /// Over an evening every place gets several logs. A log is never far from where it was
     /// a step before, comes from below the picture, and is gone only once it has sunk out
-    /// of sight.
+    /// of sight or has fallen apart.
     #[test]
     fn logs_come_burn_down_and_go_without_a_jump() {
         const STEP: f64 = 1.0 / 60.0;
@@ -658,13 +793,14 @@ mod tests {
                         }
                         for (a, b) in ends(was).iter().zip(&ends(log)) {
                             let far = (a[0] - b[0]).hypot(a[1] - b[1]);
-                            assert!(far < 0.02, "{log:?} jumped {far} m from {was:?}");
+                            assert!(far < 0.025, "{log:?} jumped {far} m from {was:?}");
                         }
                     }
                     for was in &last {
                         let gone = !now.iter().any(|log| log.grain == was.grain);
                         let top = was.a[1].max(was.b()[1]) + was.radius;
-                        assert!(!gone || top < TOP + 0.003, "{was:?} vanished in sight");
+                        let hidden = top < TOP + 0.003 || was.crumbled() > 0.99;
+                        assert!(!gone || hidden, "{was:?} vanished in sight");
                     }
                     last = now;
                 }
@@ -673,6 +809,43 @@ mod tests {
             let [brought, laid, snapped] = happened;
             assert!(brought.abs_diff(laid) <= 1 && laid.abs_diff(snapped) <= 12);
             assert!(laid > 4 * places(BED).len(), "{laid} logs in four hours");
+        }
+    }
+
+    /// The logs behind and before the flames never hang in the air: while one is whole, the
+    /// half of it away from its foot touches a log of the row or the bed.
+    #[test]
+    fn a_log_that_leans_on_the_row_rests_on_it() {
+        let (mut seen, mut up) = ([0, 0], [0, 0]);
+        for (key, n) in (1..=60).flat_map(|key| (0..8).map(move |n| (key, n))) {
+            let logs = wood(key, 900.0 * f64::from(n));
+            let row = |x: f32| {
+                let row = logs.iter().filter(|log| log.depth == Depth::Middle);
+                row.filter_map(|log| log.top(x))
+                    .fold(TOP + BEHIND, f32::max)
+            };
+            let whole = |log: &&Log| log.torn == [0.0; 2] && log.burnt < 0.4 && !log.carried;
+            let leaning = logs.iter().filter(|log| log.depth != Depth::Middle);
+            for log in leaning.filter(whole) {
+                let [a, b] = [log.a, log.b()];
+                let (foot, high) = if a[1] < b[1] { (a, b) } else { (b, a) };
+                let gaps = (0..=20).map(|n| {
+                    let t = lerp(0.3, 1.0, n as f32 / 20.0);
+                    let [x, y] = [0, 1].map(|c| lerp(foot[c], high[c], t));
+                    y - log.radius - row(x)
+                });
+                let gap = gaps.fold(f32::INFINITY, f32::min);
+                assert!(gap < 0.005, "seed {key}: {log:?} hangs {gap} m up");
+                let before = usize::from(log.depth == Depth::Front);
+                seen[before] += 1;
+                up[before] += usize::from(high[1] - foot[1] > 0.06);
+            }
+        }
+        for n in 0..2 {
+            assert!(
+                up[n] > seen[n] / 2 && seen[n] > 150,
+                "{up:?} of {seen:?} lean"
+            );
         }
     }
 

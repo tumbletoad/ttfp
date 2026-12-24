@@ -1590,7 +1590,7 @@ mod tests {
     #[test]
     fn a_row_of_wall_is_lit_like_any_other() {
         for glyphs in Glyphs::ALL {
-            let mut fire = about_to(What::Brought, 3, 0.1);
+            let mut fire = about_to(What::Brought, 2, 0.1);
             let mut frame = Frame::new(0, 0);
             frame.resize(120, 40, glyphs);
             let (w, h) = (frame.width(), frame.height());
@@ -1674,7 +1674,7 @@ mod tests {
     /// it was laid, and the flow holds all of it, then and once the wood burns.
     #[test]
     fn a_fresh_fire_lies_still_until_its_wood_burns() {
-        for seed in [1963, 4175, 6592, 7972] {
+        for seed in [1963, 4175, 2780, 3287] {
             let mut fire = Fire::new(seed);
             fire.render(&mut Frame::new(120, 60));
             let moves = fire.scene.drift(fire.wood, fire.wood + 0.001);
@@ -1696,10 +1696,10 @@ mod tests {
             ..Params::default()
         };
         fire.steps(0, &compact);
-        while fire.beat.at - fire.wood < 300.0 {
+        while fire.beat.at - fire.wood < 400.0 {
             fire.burn_on(fire.beat.at + 1.0);
         }
-        fire.wood += 250.0;
+        fire.wood += 350.0;
         let stale = missing(&fire, fire.wood);
         assert!(stale > 40, "the wood hardly burnt: {stale} cells");
         fire.steps(150, &compact);

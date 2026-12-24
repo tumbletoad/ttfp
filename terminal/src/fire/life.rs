@@ -2,7 +2,7 @@
 //! air of the room moves. Each is smooth noise over time, keyed from the fire's seed.
 
 use super::noise::{Noise, Rng};
-use super::scene::{Source, burning, burning_length, layer};
+use super::scene::{BED_GAS, Source, burning, burning_length, layer};
 use super::sim::{DEPTH, DT, Sim};
 use crate::params::Params;
 
@@ -58,6 +58,15 @@ pub(crate) const EXIT: f32 = 2.0;
 /// Size and time scale of the puffs within a vent.
 const PUFF_SPACING: f64 = 0.04;
 const PUFF_LIFE: f64 = 1.2;
+/// Low flames lick over the embers in the gaps between the tall ones, now here, now there:
+/// this far apart, meters, for about this long, seconds, on this share of the gas of an open
+/// vent. They come up where the noise is over the bias, in full from the ramp on. Wider or
+/// more of them would draw together into tall flames.
+const LICK: f32 = 0.2;
+const LICK_SPACING: f64 = 0.08;
+const LICK_LIFE: f64 = 1.6;
+const LICK_BIAS: f32 = 0.3;
+const LICK_RAMP: f32 = 0.35;
 /// How far the fuel supply of the whole fire wanders, as the log of a factor, and
 /// over how many seconds.
 const SUPPLY_SPREAD: f32 = 0.2;
@@ -307,7 +316,16 @@ impl Life {
             sim.release[s.cell] *= scale;
         }
         let room = |s: &Source| burning(s.x, reach) * s.gas;
-        spread_out(sources, &mut sim.release, EXIT / layer(sim.h), room);
+        let most = EXIT / layer(sim.h);
+        spread_out(sources, &mut sim.release, most, room);
+        for s in sources.iter().filter(|s| s.heat > 0.0) {
+            // Far along the noise from the stretches that burn well.
+            let x = f64::from(s.x) / LICK_SPACING + 1000.0;
+            let lick = smooth_edge((self.patches.at(x, t / LICK_LIFE) - LICK_BIAS) / LICK_RAMP);
+            let gas = LICK * flaming * weather.release * lick * burning(s.x, reach);
+            let gas = gas * (s.gas / BED_GAS).min(1.0);
+            sim.release[s.cell] = sim.release[s.cell].max(gas.min(most));
+        }
         length
     }
 
@@ -491,6 +509,58 @@ mod tests {
             (most - asked / 96.0).abs() <= 1e-4 * most,
             "the wood gives off unevenly: {most}"
         );
+    }
+
+    /// Between the tall flames, embers with no wood near give off a little gas here and there:
+    /// each stretch of them now and then, never most of them at once. The tall flames get no
+    /// more for it, and a smouldering fire has none.
+    #[test]
+    fn low_flames_come_and_go_over_the_embers() {
+        let sources: Vec<Source> = (0..160)
+            .map(|cell| Source {
+                cell,
+                x: (cell as f32 + 0.5) * 0.01 - 0.8,
+                y: 0.1,
+                gas: BED_GAS,
+                heat: 1.0,
+            })
+            .collect();
+        let life = Life::new(&mut Rng::new(1));
+        let mut sim = Sim::new(160, 80, 0.01, 0.8);
+        let mut burn = |t: f64, flaming: f32| {
+            let weather = Weather {
+                release: 1.0,
+                flaming,
+                ..life.weather(t, &Params::default())
+            };
+            let without = {
+                let cold: Vec<Source> =
+                    sources.iter().map(|s| Source { heat: 0.0, ..*s }).collect();
+                life.fill_sources(&mut sim, &cold, t, &weather, 2.0);
+                sim.release.clone()
+            };
+            life.fill_sources(&mut sim, &sources, t, &weather, 2.0);
+            for (with, without) in sim.release.iter().zip(&without) {
+                assert!(with == without || *with <= LICK, "{without} rose to {with}");
+            }
+            let low = sim.release[..160].iter().zip(&without);
+            low.map(|(a, b)| a - b > 0.05).collect::<Vec<bool>>()
+        };
+        // How often each stretch of 0.2 m has a low flame.
+        let mut lit = [0; 8];
+        for n in 0..240 {
+            let low = burn(f64::from(n) * 0.5, 1.0);
+            let burning = low.iter().filter(|&&low| low).count();
+            assert!(burning < 80, "{burning} of 160 cells burn low at once");
+            for (lit, low) in lit.iter_mut().zip(low.chunks(20)) {
+                *lit += usize::from(low.contains(&true));
+            }
+        }
+        assert!(
+            lit.iter().all(|n| (20..220).contains(n)),
+            "burning {lit:?} times of 240"
+        );
+        assert!(!burn(30.0, 0.0).contains(&true));
     }
 
     /// The gusts at the opening that a fire of `seed` has at `t` seconds, column by
