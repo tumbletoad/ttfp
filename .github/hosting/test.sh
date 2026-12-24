@@ -42,26 +42,31 @@ echo damaged >> staged/index.html
 reject "a changed page"
 echo index.html > staged/index.html
 bash "$scripts/prepare.sh" staged
-diff -u <(printf '%s\n' public/fire/{LICENSE-APACHE.txt,LICENSE-MIT.txt,index.html}) <(find public -type f | LC_ALL=C sort)
+diff -u <(printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,index.html}) <(find public -type f | LC_ALL=C sort)
 
 # The first request sees the old version. Serve the prepared files thereafter.
 sleep() { :; }
 curl() {
   local url=${!#} type=text/plain
-  [[ $url == https://ttasks.app/fire/* ]] || return 1
-  local file=${url#https://ttasks.app}
-  if [[ $file == /fire/ ]]; then file+=index.html; type=text/html; fi
+  [[ $url == https://fire.ttasks.app/* ]] || return 1
+  local file=${url#https://fire.ttasks.app}
+  if [[ $file == / ]]; then file+=index.html; type=text/html; fi
   echo "$url" >> requests
   if [[ ! -e live ]]; then echo stale > live; else cp "public$file" live || return 1; fi
   echo "200 $type; charset=utf-8"
 }
 (source "$scripts/verify.sh" staged) 2>log || { cat log >&2; exit 1; }
-[[ $(grep -Fxc https://ttasks.app/fire/ requests) == 2 ]]
+diff -u - requests <<'EXPECTED'
+https://fire.ttasks.app/
+https://fire.ttasks.app/
+https://fire.ttasks.app/LICENSE-APACHE.txt
+https://fire.ttasks.app/LICENSE-MIT.txt
+EXPECTED
 : > requests
-echo damaged >> public/fire/LICENSE-MIT.txt
+echo damaged >> public/LICENSE-MIT.txt
 if (source "$scripts/verify.sh" staged) 2>log; then
   echo "Accepted a mismatched live license" >&2
   exit 1
 fi
-[[ $(grep -Fxc https://ttasks.app/fire/LICENSE-MIT.txt requests) == 6 ]]
+[[ $(grep -Fxc https://fire.ttasks.app/LICENSE-MIT.txt requests) == 6 ]]
 echo "Web hosting checks passed."

@@ -49,7 +49,7 @@ jobs:
     timeout-minutes: 10
     environment:
       name: web-production
-      url: https://ttasks.app/fire/
+      url: https://fire.ttasks.app/
     concurrency:
       group: web-production
       cancel-in-progress: false
