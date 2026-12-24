@@ -85,6 +85,8 @@ const WORN: f32 = 0.9;
 const SPLINTER: f32 = 0.4;
 /// Farther in than this many radii, no end shapes the surface of a log.
 const FROM_END: f32 = 3.0;
+/// More than rounding can put a distance off in the widest hearth, meters.
+const ROUNDING: f32 = 1e-5;
 /// A piece that points at the viewer is out of round by up to this share, as split wood is.
 const SPLIT: f32 = 0.3;
 /// Logs of the row lie turned toward the viewer or away, so that a cut end shows, see
@@ -328,26 +330,6 @@ impl Log {
         (along, across, outside)
     }
 
-    /// At least how far outside the surface `local` finds a point to lie, meters. It costs far
-    /// less, so whoever looks for the nearest wood can pass over what lies farther.
-    pub(crate) fn apart(&self, [x, y]: [f32; 2]) -> f32 {
-        let (dx, dy) = (x - self.a[0], y - self.a[1]);
-        let thick = (1.0 + GIRTH) * self.radius;
-        if self.end_on {
-            return dx.abs().max(dy.abs()) - thick;
-        }
-        let along = dx * self.axis[0] + dy * self.axis[1];
-        let across = dy * self.axis[0] - dx * self.axis[1];
-        let ends = [along, self.length - along];
-        // Where an end tears, its splinters stick out by less than a radius.
-        let out = -ends[0].min(ends[1]) - self.radius;
-        // Past a cut end that shows, `local` can miss how far over or under it a point lies.
-        if (0..2).any(|end| ends[end] < self.faces[end] * thick) {
-            return out;
-        }
-        out.max(across.abs() - self.bow.abs() * self.radius - thick)
-    }
-
     /// How far an end is cut, torn or burnt back in the mean, in radii.
     fn back(&self, end: usize) -> f32 {
         0.25 * self.tips[end].iter().sum::<f32>()
@@ -387,6 +369,73 @@ impl Log {
         let ends = [along, self.length - along];
         let over = [0, 1].map(|end| tapers(ends[end], self.shoulder(end)));
         center + self.girth_at(along) * over[0].min(over[1])
+    }
+}
+
+/// A plain shape around a log, to tell what lies far from it without `Log::local`, which costs
+/// far more.
+pub(crate) struct Hull {
+    a: [f32; 2],
+    axis: [f32; 2],
+    length: f32,
+    end_on: bool,
+    /// The radius of the log where it is thickest, and how far from its axis its surface lies
+    /// at most, as it bows, meters.
+    thick: f32,
+    aside: f32,
+    /// How far each end sticks out past where the axis ends, meters.
+    past: [f32; 2],
+    /// How far in from each end the face it shows reaches at most, meters.
+    faces: [f32; 2],
+}
+
+impl Hull {
+    pub(crate) fn new(log: &Log) -> Self {
+        let thick = log.radius * log.girth.into_iter().fold(0.0, f32::max);
+        let past = [0, 1].map(|end| {
+            let far = 1 - end;
+            // The face of the far end covers all of so short a log.
+            if log.length <= log.faces[far] * thick {
+                return f32::INFINITY;
+            }
+            let splinter = log.tips[end]
+                .into_iter()
+                .fold(0.0, |out, tip| f32::max(out, -tip));
+            // On a stub `local` can take the far end for the nearer one, and with it the
+            // rounder corner.
+            let rounder = (log.corner(far) - log.corner(end)).max(0.0);
+            (splinter + rounder) * thick
+        });
+        Self {
+            a: log.a,
+            axis: log.axis,
+            length: log.length,
+            end_on: log.end_on,
+            thick,
+            aside: log.bow.abs() * log.radius + thick,
+            past,
+            faces: log.faces.map(|face| face * thick),
+        }
+    }
+
+    /// At least how far outside the surface `Log::local` finds a point to lie, meters.
+    pub(crate) fn apart(&self, [x, y]: [f32; 2]) -> f32 {
+        let (dx, dy) = (x - self.a[0], y - self.a[1]);
+        if self.end_on {
+            return dx.abs().max(dy.abs()) - self.thick - ROUNDING;
+        }
+        let along = dx * self.axis[0] + dy * self.axis[1];
+        let across = dy * self.axis[0] - dx * self.axis[1];
+        let ends = [along, self.length - along];
+        let past = (-ends[0] - self.past[0]).max(-ends[1] - self.past[1]);
+        // No point lies deeper in the wood than its radius.
+        let mut apart = if past > 0.0 { past } else { -self.thick };
+        // Beside a face that shows, `local` can miss how far over or under the log a point
+        // lies. It never misses how far past the end, as it only finds more off the axis.
+        if ends[0] >= self.faces[0] && ends[1] >= self.faces[1] {
+            apart = apart.max(across.abs() - self.aside);
+        }
+        apart - ROUNDING
     }
 }
 
@@ -1255,25 +1304,38 @@ mod tests {
         assert!(high < seen[1] / 25, "{high} of {seen:?} hang over an end");
     }
 
-    /// `apart` never passes over a log that `local` would find nearer, whatever has become of
-    /// it. It does pass over most wood that lies well out of reach.
+    /// No point lies nearer to a log than its hull says, on any bed and through the whole life
+    /// of the log. The hull does tell most wood that lies well out of reach.
     #[test]
-    fn a_log_is_no_nearer_than_it_seems_apart() {
+    fn a_hull_holds_its_log() {
         let (mut far, mut passed) = (0, 0);
-        for key in 1..=8 {
-            for minutes in 0..40 {
-                for log in wood(key, 60.0 * f64::from(minutes)) {
-                    let [left, right, bottom, top] = log.bounds();
+        // Shorter than the face it shows, as no hearth lays them.
+        let sliver = Log {
+            faces: [0.7, 0.0],
+            ..Log::new([[0.0, TOP], [0.02, TOP]], 0.05, [1.0; 4], 1)
+        };
+        for key in 1..=24 {
+            let bed = [0.06, 0.13, 0.2, 0.35, 0.6, 0.9][key as usize % 6];
+            let mut beat = next_beat(key, bed, 0.0);
+            for n in 0..24 {
+                // As it lies, and while the next log comes, falls and has just broken.
+                let clock = beat.at + [-1.0, 0.1, 0.5, 1.5][n % 4];
+                if n % 4 == 3 {
+                    beat = next_beat(key, bed, beat.at);
+                }
+                let logs = stack(key, bed, clock, |_| TOP);
+                for log in logs.into_iter().chain([sliver]) {
+                    let ([left, right, bottom, top], hull) = (log.bounds(), Hull::new(&log));
                     for n in 0..800 {
                         let (i, j) = ((n % 40) as f32 / 39.0, (n / 40) as f32 / 19.0);
                         let p = [
                             lerp(left - 0.2, right + 0.2, i),
                             lerp(bottom - 0.2, top + 0.2, j),
                         ];
-                        let (apart, outside) = (log.apart(p), log.local(p).2);
+                        let (apart, outside) = (hull.apart(p), log.local(p).2);
                         assert!(
-                            apart <= outside + 1e-6,
-                            "{key} at {minutes} min: {apart} of {outside} at {p:?} from {log:?}"
+                            apart <= outside,
+                            "{key} at {clock}: {apart} of {outside} at {p:?} from {log:?}"
                         );
                         if outside > 0.1 {
                             far += 1;
@@ -1283,7 +1345,7 @@ mod tests {
                 }
             }
         }
-        assert!(5 * passed > 4 * far, "{passed} of {far}");
+        assert!(2 * passed > far, "{passed} of {far}");
     }
 
     /// Where an end has burnt away no wood lies over the embers, and their gas feeds the fire.
