@@ -82,7 +82,9 @@ Check that **Stage Web → deploy** succeeded. After checks and staging, the job
 
 If verification fails, the new version may already be live. Set `WEB_DEPLOY_ENABLED` to `false`. Cancel queued runs and let active deployments finish.
 
+- If the first run fails before domain attachment, leave the Worker detached. For a fresh attempt, update the first-launch tag in [the workflow](../.github/workflows/web-release.yml), this guide and the `web-first-verification` tag rule to the same higher approved version. Keep the original tag intact.
+- If only **verify-first-launch** fails, check the active version and fix any HTTPS or caching issue. While the original artifact is available, [rerun just that job](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs#re-running-a-specific-job-in-a-workflow) in the same run. Approve the comparison again if prompted. It reuses the staged files without uploading. After it passes, restore `WEB_DEPLOY_ENABLED` for future releases.
 - If a previous release worked, open **ttfireplace → Deployments** in Cloudflare and [roll back](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) to that version. Compare `https://fire.ttasks.app/` with its staged page.
 - If the first release needs to come offline, ask the domain owner to detach only the `fire.ttasks.app` custom domain from `ttfireplace`. Leave `ttasks.app` in place.
 
-If the domain was detached, restore a safe page on the Worker before asking the domain owner to reattach it. Confirm HTTPS again. To publish the fix, re-enable deployment and push a fresh, approved higher version.
+If another upload is needed, re-enable deployment and push the fresh, approved higher version. For a detached Worker, use the first-launch procedure above so the domain owner can check the active version before reconnecting it.
