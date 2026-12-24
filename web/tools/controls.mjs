@@ -13,12 +13,17 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 await withChrome({}, async (browser, origin) => {
   // Manual tending on bare coals, so only the checks add wood.
-  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false } = {}) {
+  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false, outside } = {}) {
     const context = await browser.newContext({
       viewport: { width, height }, hasTouch: touch, isMobile: touch, reducedMotion: reduced ? 'reduce' : 'no-preference',
       ...(forced && { forcedColors: 'active', colorScheme: 'light' }),
     });
     context.setDefaultTimeout(4000);
+    // Include requests during startup and the first navigation in a new tab without contacting the site.
+    if (outside) await context.route(url => url.origin !== origin, route => {
+      outside.push(route.request());
+      return route.fulfill({ contentType: 'text/html', body: '<title>away</title>' });
+    });
     await context.addInitScript(s => { localStorage['ttfp-web'] ??= s; }, JSON.stringify({ quality: 'low', tending: { autoFeed: false }, ...store }));
     const page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(String(e)));
@@ -1055,10 +1060,8 @@ await withChrome({}, async (browser, origin) => {
       // The link waits in Settings and asks the network for nothing until it is chosen. Then it leaves the fire as it is.
       const site = 'https://ttasks.app/', name = 'Explore TTasks';
       const visit = async (width, height, how, options) => {
-        const f = await open(width, height, options), { page } = f, { keyboard } = page, what = `${width}x${height}, ${how}`;
         const asked = [];
-        // The site itself is never reached.
-        await page.context().route(url => !url.href.startsWith(origin), route => (asked.push(route.request()), route.fulfill({ contentType: 'text/html', body: '<title>away</title>' })));
+        const f = await open(width, height, { ...options, outside: asked }), { page } = f, { keyboard } = page, what = `${width}x${height}, ${how}`;
         const link = page.getByRole('link', { name, exact: true });
         await settle(page);
         assert.equal(await page.getByText(name).filter({ visible: true }).count(), 0, `${what}: only in Settings`);
@@ -1103,13 +1106,21 @@ await withChrome({}, async (browser, origin) => {
         await keyboard.press('Escape');
         await keyboard.press('h');
         assert.ok(await link.isVisible(), what);
+        await page.click('#keys');
+        const support = page.locator('#shortcuts p').filter({ hasText: 'support@tumbletoad.com' });
+        await support.scrollIntoViewIfNeeded();
+        assert.match(await support.innerText(), /Email support is not available yet/);
+        assert.equal(await page.locator('a[href^="mailto:"]').count(), 0);
+        await f.shot(`support-${width}x${height}`);
         assert.deepEqual(asked.filter(r => r.isNavigationRequest()).map(r => r.url()), [site], what);
         assert.deepEqual(f.errors, []);
         return f;
       };
-      const [f, ...rest] = await Promise.all([visit(1366, 657, 'mouse'), visit(1920, 969, 'keyboard'), visit(1280, 720, 'remote'), visit(390, 844, 'finger', { touch: true }), visit(320, 480, 'finger', { touch: true })]);
-      for (const g of rest) await g.close();
-      return f;
+      for (const args of [[1920, 969, 'keyboard'], [1280, 720, 'remote'], [390, 844, 'finger', { touch: true }], [320, 480, 'finger', { touch: true }]]) {
+        const f = await visit(...args);
+        await f.close();
+      }
+      return visit(1366, 657, 'mouse');
     },
     async settings() {
       // While a size changes with the settings open, only the tiles in sight can be pressed.
