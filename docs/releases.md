@@ -1,6 +1,6 @@
 # Checks and releases
 
-[TTFireplace](../web/README.md) and [TTFireplace for Terminal](../terminal/README.md) can ship on different days and at different versions. Each tag stages one edition for review. The workflows have read-only repository access. Publishing or deploying a build requires a separate decision by the owner.
+[TTFireplace](../web/README.md) and [TTFireplace for Terminal](../terminal/README.md) can ship on different days and at different versions. Each release tag stages one edition. The workflows have read-only repository access. Once [Web hosting](#host-web-at-fire) is enabled, approval to push a stable Web tag also authorizes deployment. Other publication requires separate owner approval.
 
 ## Required checks
 
@@ -24,7 +24,7 @@ Require these five job names on `main`.
 
 Changes across folders combine their checks. If the base is missing or differs from the first parent, all checks run. Web can narrow the unit tests on a pull request when the dependency graph identifies the affected files. Main and release builds run the full tests for each applicable edition.
 
-CI checks the built page against its package version, fingerprint and source revision. It checks the native binary’s `--version` against its Cargo package. To repeat either check on a clean build, run `node .github/stage.mjs web --check` or `node .github/stage.mjs terminal --check` from the repository root. These checks write no artifacts.
+CI checks the built page against its package version, fingerprint and source revision. It checks the native binary’s `--version` against its Cargo package. To repeat either check on a clean build, run `node .github/stage.mjs web --check` or `node .github/stage.mjs terminal --check` from the repository root. These checks write no artifacts. Run `bash .github/hosting/test.sh` to test the deployment checks offline.
 
 ## Prepare a version
 
@@ -47,3 +47,36 @@ A new tag runs that edition’s full checks first. A clean checkout must match t
 - [Stage Terminal](../.github/workflows/terminal-release.yml) produces one native build per runner. A short headless run verifies the commit recorded in the binary. The name includes the terminal tag and Rust host triple. Extract the Windows ZIP or the Linux or macOS tarball. Run `.\ttfp.exe --version` on Windows or `./ttfp --version` on Linux or macOS. The tarballs preserve executable permissions.
 
 Use the artifacts of a successful workflow run. Compare the tag and full commit in `SOURCE.txt` with the approved revision. Check the extracted files against `SHA256SUMS` before using them. The checksums cover the contents, independent of how Actions packages the download.
+
+## Host Web at /fire/
+
+### Set up once
+
+1. In Cloudflare, create a dedicated Worker named `ttfireplace`. Disable `workers.dev` and preview URLs. Add the [route](https://developers.cloudflare.com/workers/configuration/routing/routes/) `ttasks.app/fire/*` on the existing proxied host. TT Tasks owns the rest of the site.
+2. Add a [redirect](https://developers.cloudflare.com/rules/url-forwarding/single-redirects/settings/) for host `ttasks.app` and path exactly `/fire` to `https://ttasks.app/fire/`. Enable **Preserve query string**. An exact Worker route for `ttasks.app/fire` also handles the bare path but misses `/fire?query`.
+3. Restrict tag creation to repository admins. Block updates and deletion of release tags. In GitHub, restrict the `web-production` environment to tags matching `web-v*`. Leave required reviewers off.
+4. In that environment, set the variable `CLOUDFLARE_ACCOUNT_ID` and the secret `CLOUDFLARE_API_TOKEN`. Grant the token [Editor on the existing Worker](https://developers.cloudflare.com/workers/authorization/workers/) only. The workflow needs no zone or DNS permissions.
+5. The live check compares every byte. Add a Cloudflare [configuration rule](https://developers.cloudflare.com/rules/configuration-rules/settings/) matching `(http.host eq "ttasks.app" and starts_with(http.request.uri.path, "/fire/"))`. Disable Real User Monitoring, Zaraz and Rocket Loader for those requests. Check for other script injection or challenges. If [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) is on, pause setup and consult the domain owner. It can challenge the runner and has no path exemption.
+6. To enable automatic deployment, set the **repository** variable `WEB_DEPLOY_ENABLED` to `true`. Leave it unset or `false` for staging only.
+
+### Publish an approved version
+
+Check out the owner-approved commit on `main`. Push one stable Web tag at a time. Use a higher version than all previous stable Web tags. For example, to publish `1.2.3`, run these commands.
+
+```sh
+git tag -a web-v1.2.3 -m web-v1.2.3
+git push origin refs/tags/web-v1.2.3
+```
+
+Check that **Stage Web → deploy** succeeded. After checks and staging, the job verifies the newest stable tag and the ZIP contents. It publishes only [the page](https://ttasks.app/fire/), `LICENSE-APACHE.txt` and `LICENSE-MIT.txt`. It compares all three HTTPS responses with the staged files.
+
+**Reruns skip deployment even when green.** Prereleases and Terminal tags only stage artifacts. Branch pushes, pull requests and tag edits never deploy.
+
+### Recover
+
+If verification fails, the new version may already be live. Set `WEB_DEPLOY_ENABLED` to `false`. Cancel queued runs and let active deployments finish.
+
+- If a previous release worked, open **ttfireplace → Deployments** in Cloudflare and [roll back](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) to that version. Compare `/fire/` with its staged page.
+- If the first release needs to come offline, remove only the `ttasks.app/fire/*` route and the `/fire` redirect. Leave the main site and DNS in place.
+
+To publish again, fix the failure, re-enable deployment and push a fresh, approved higher version.

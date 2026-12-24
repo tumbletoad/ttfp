@@ -48,4 +48,6 @@ jobs:
         run: npm run build
       - if: steps.scope.outputs.skip_web != 'true'
         working-directory: .
-        run: node .github/stage.mjs web --check
+        run: |
+          node .github/stage.mjs web --check
+          bash .github/hosting/test.sh
