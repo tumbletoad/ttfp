@@ -311,8 +311,8 @@ impl Renderer {
     /// memory from the first pass over it to the last.
     ///
     /// Each surface reflects the fire light and the embers' light that reach it and glows
-    /// by its own heat, and the flames hide it by their cover. In finer pixels, the flames
-    /// do not show where the wood or the bed fills a pixel, and their glow lies over all.
+    /// by its own heat, and the flames hide it by their cover. Neither the flames nor their
+    /// glow show where the bed or the wood among and before them fills a pixel.
     fn paint(&mut self, hearth: &Surfaces, embers: &[f32], w: usize, h: usize) {
         let layout = self.layout.as_ref().expect("prepared");
         let (sharp, soft) = (&layout.sharp, &layout.soft);
@@ -387,15 +387,17 @@ impl Renderer {
                     glow[x] = c * s.glow[x];
                 }
             }
-            if layout.fine {
-                for (cover, gas) in row.cover.iter_mut().zip(s.gas) {
-                    *cover *= gas;
-                }
+            for (cover, gas) in row.cover.iter_mut().zip(s.gas) {
+                *cover *= gas;
             }
             for (c, (light, tint)) in light {
                 if layout.fine {
                     for ((light, halo), gas) in light.iter_mut().zip(&row.halo[c]).zip(s.gas) {
-                        *light = gas * *light + halo;
+                        *light = gas * (*light + halo);
+                    }
+                } else {
+                    for (light, gas) in light.iter_mut().zip(s.gas) {
+                        *light *= gas;
                     }
                 }
                 light_hearth(light, row, &s, c, tint);
@@ -526,8 +528,9 @@ fn reflect(
         let (i_near, i_far) = (most(here[x + 1], 0.0), most(far[x], 0.0));
         let span = most((gx * gx + gy * gy).sqrt(), i_near / LIGHT_SPAN) + 1e-9;
         let toward = most(nx[x] * gx + ny[x] * gy, 0.0) / span;
-        *lit = share_near[x] * NEAR_LIGHT.1 * i_near * (front[x] * nz[x] + toward)
-            + share_far[x] * FAR_LIGHT * i_far * (front[x] * nz[x] + most(ny[x], 0.0));
+        let front = front[x] * nz[x];
+        *lit = share_near[x] * NEAR_LIGHT.1 * i_near * most(front + toward, 0.0)
+            + share_far[x] * FAR_LIGHT * i_far * (front.abs() + most(ny[x], 0.0));
     }
 }
 
@@ -980,6 +983,73 @@ mod tests {
         }
     }
 
+    /// A log lies before the foot of a flame that rises over it. In pixels of any size the log
+    /// hides the flame, its face stays dark and its upper edge catches the light. Only what
+    /// comes back off the room lights the face. The same log behind the flame is lit there.
+    #[test]
+    fn a_log_before_the_flames_is_lit_along_its_edge() {
+        for glyphs in Glyphs::ALL {
+            let n = 32;
+            let mut sim = Sim::new(n, n, crate::fire::VIEW_HEIGHT / n as f32, 0.8);
+            for k in (0..n * n).filter(|k| (12..20).contains(&(k / n))) {
+                sim.heat[k] = 1000.0;
+                sim.soot[k] = 0.05;
+            }
+            let mut frame = Frame::new(0, 0);
+            frame.resize(n, n / 2, glyphs);
+            let (w, h) = (frame.width(), frame.height());
+            // The log fills the rows from 8 to 14 cells up, and the flame goes on over it.
+            let (top, bottom) = (h - 14 * h / n, h - 8 * h / n);
+            let mut draw = |front: f32, far: f32| {
+                let hearth: Vec<Surface> = (0..w * h)
+                    .map(|p| {
+                        let row = (p / w) as f32 + 0.5 - top as f32;
+                        let up = 1.0 - 2.0 * row / (bottom - top) as f32;
+                        if up.abs() >= 1.0 {
+                            return Surface {
+                                gas: 1.0,
+                                ..Surface::default()
+                            };
+                        }
+                        Surface {
+                            albedo: [0.5; 3],
+                            normal: [0.0, up, (1.0 - up * up).sqrt()],
+                            near: 1.0,
+                            far,
+                            front,
+                            gas: 0.0,
+                            ..Surface::default()
+                        }
+                    })
+                    .collect();
+                let hearth = Surfaces::from_pixels(w, &hearth);
+                let (embers, sparks) = (vec![0.0; w], Sparks::new(1));
+                let fine = glyphs == Glyphs::Sextant;
+                let mut renderer = Renderer::new();
+                renderer.render(&sim, &hearth, &embers, &sparks, &mut frame, fine);
+                let luma = |y: usize| {
+                    let [r, g, b] = frame.row(y)[w / 2].map(f32::from);
+                    0.2126 * r + 0.7152 * g + 0.0722 * b
+                };
+                [top - 2, top, (top + bottom) / 2].map(luma)
+            };
+            let [flame, edge, face] = draw(-0.5, 0.0);
+            assert!(
+                edge < 0.3 * flame && face < 0.05 * flame,
+                "{glyphs:?}: an edge of {edge} and a face of {face} by {flame}"
+            );
+            assert!(edge > 2.0 * face + 5.0, "{glyphs:?}: {edge} by {face}");
+            let [.., room] = draw(-0.5, 1.0);
+            assert!(room > face + 2.0, "{glyphs:?}: {room} by {face}");
+            // Behind the flames, but for their own light.
+            let [.., lit] = draw(0.9, 0.0);
+            assert!(
+                lit > 2.0 * face + 5.0,
+                "{glyphs:?}: {lit} behind, {face} before"
+            );
+        }
+    }
+
     /// A real hearth, an even flame in all its air: on each row of the wood the flow
     /// takes for solid, the flames run up to the edge the hearth draws at full strength,
     /// and do not show over the wood. So the hearth's share of gas and the flow's solids
@@ -992,6 +1062,7 @@ mod tests {
         fire.render(&mut frame);
         let (w, h) = (frame.width(), frame.height());
         assert_eq!(fire.scene.shape(), (w, h, frame.aspect()));
+        fire.scene.keep_the_fuel();
         let sim = &mut fire.sim;
         let (nx, ny, cell) = (sim.nx, sim.ny, sim.h);
         sim.set_solid(&fire.scene.ground((nx, ny, cell), 0.0).0);
