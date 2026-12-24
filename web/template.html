@@ -6,9 +6,9 @@
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#000000">
 <title>TT Fireplace</title>
-<meta name="description" content="Add a log, blow on the coals, or just watch the fire burn in your browser.">
+<meta name="description" content="Add a log, blow on the coals or just watch the fire. Best on a big screen.">
 <meta property="og:title" content="TT Fireplace — An Interactive Fireplace">
-<meta property="og:description" content="Add a log, blow on the coals, or just watch the fire burn in your browser.">
+<meta property="og:description" content="Add a log, blow on the coals or just watch the fire. Best on a big screen.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://fire.ttasks.app/">
 <meta property="og:image" content="https://fire.ttasks.app/fireplace.jpg">
@@ -23,10 +23,11 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
 [hidden] { display: none !important; }
 :root {
   --inset: 10px;
+  --side: 12px;
   --top: max(var(--inset), env(safe-area-inset-top));
-  --right: max(12px, var(--inset), env(safe-area-inset-right));
+  --right: max(var(--side), env(safe-area-inset-right));
   --bottom: max(10px, env(safe-area-inset-bottom));
-  --left: max(12px, var(--inset), env(safe-area-inset-left));
+  --left: max(var(--side), env(safe-area-inset-left));
   --cream: #f3ddbd;
   --gold: #ffc386;
   --dim: #c6ab92;
@@ -62,10 +63,13 @@ body.tools :is(#bar, #gear), .carrying #bar {
   opacity: 1; transform: none; transition: transform .3s cubic-bezier(.2, .9, .3, 1), opacity .15s;
 }
 body.tools :is(#bar .tile, #gear) { pointer-events: auto; }
+/* A finger that lands between the tiles meant one of them. It must not reach the fire and send them away. */
+body.tools:not(.mouse, .carrying, .sweeping, .lifting) #bar::before { content: ""; position: absolute; inset: calc(-1 * var(--top)) calc(-1 * var(--gap)) -8px; pointer-events: auto; touch-action: none; }
 body:is(.sweeping, .lifting, .carrying) #gear, body:is(.sweeping, .lifting) #bar { opacity: 0; }
 body:is(.sweeping, .lifting) .tile, .carrying .tile:not(#sweep, .from) { opacity: 0; pointer-events: none; }
 .carrying :is(#sweep, .from) { pointer-events: auto; }
 .tile {
+  -webkit-tap-highlight-color: transparent;
   position: relative; flex: none; width: var(--tile); min-height: var(--tile); gap: 0; border-radius: calc(var(--tile) * .2);
   color: #f6d3a3; background: linear-gradient(165deg, #2c1e15f2, #17100cf2 70%);
   box-shadow: inset 0 0 0 1px #e9a56a4d, inset 0 1.5px 1px -.5px #ffdcae59, 0 2px 8px #0009;
@@ -78,7 +82,8 @@ body:is(.sweeping, .lifting) .tile, .carrying .tile:not(#sweep, .from) { opacity
 }
 [data-tool=water] { color: #a6dbe7; }
 [data-tool=torch] { color: #ff9b69; }
-.tile:hover { background: linear-gradient(165deg, #40291a, #22160f 70%); }
+/* A finger leaves its last tile hovered. */
+.tile:active, :where(.mouse) .tile:hover { background: linear-gradient(165deg, #40291a, #22160f 70%); }
 .tile:is([aria-pressed=true], .target, [aria-expanded=true]) {
   background: radial-gradient(circle at 50% 115%, #9a4d1c, #3f2212 75%);
   box-shadow: inset 0 0 0 2px #ffab5c, inset 0 2px 2px -1px #ffe6c2, 0 0 calc(var(--tile) * .22) #ff8a3a73;
@@ -190,7 +195,10 @@ header {
   background: linear-gradient(#271b14, #1a1411);
 }
 header > svg { width: 25px; height: 28px; color: #ffa866; stroke-width: 1.6; }
-h2 { flex: 1; margin: 0; font: 500 21px/1.1 Georgia, serif; letter-spacing: -.02em; }
+.title { flex: 1; }
+h2 { margin: 0; font: 500 21px/1.1 Georgia, serif; letter-spacing: -.02em; }
+#panel #roomier { display: none; margin: 1px 0 0; line-height: 1.2; }
+@media (max-width: 600px), (max-height: 500px) and (hover: none) { #panel #roomier { display: block; } }
 header button { flex: none; width: 44px; color: #dfc3a6; }
 .close { margin-right: -12px; }
 [role=tablist] { display: flex; flex: none; background: #1a1411; box-shadow: inset 0 -1px var(--line); }
@@ -350,7 +358,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   /* Without this the browser puts text on a plate of its own, which hides the light key of a chosen tile. */
   .tile kbd { forced-color-adjust: none; color: inherit !important; }
   /* Highlight can be translucent, so a chosen tile swaps its two colors. */
-  .tile:hover { outline: 2px solid Highlight; outline-offset: 1px; }
+  :where(.mouse) .tile:hover { outline: 2px solid Highlight; outline-offset: 1px; }
   .tile:is([aria-pressed=true], [aria-expanded=true], .target) { background: ButtonText !important; color: ButtonFace; border: 3px double ButtonFace; }
   .tip, #cue, #held, #tend-said:not(.said) { background: Canvas !important; color: CanvasText; border: 1px solid CanvasText !important; }
   /* The display and the map's colors carry their own high contrast. */
@@ -566,11 +574,11 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M41 6.5 28.5 21.5"/><path d="m22.5 19 9.5 7.5-2.5 4-11-8.500Z"/><path d="M18.5 22Q15 29 7 32.500q3.5 6.5 13 9 6.5-3.5 9.5-11M14 38.500l4-5M20 41.500l3.5-6"/></svg><kbd aria-hidden="true">3</kbd><span class="tip">Remove</span></button>
 </div>
 <div role="group" aria-label="Wood to add">
-<button type="button" class="tile" data-piece="log" aria-pressed="false" aria-keyshortcuts="4" aria-description="Hold on the hearth to place it, or drag it from here.">
+<button type="button" class="tile" data-piece="log" aria-pressed="false" aria-keyshortcuts="4" aria-description="Click or tap to drop one on the fire, or drag it to a spot. Press Enter to aim first.">
 <svg viewBox="0 0 48 48" aria-hidden="true"><ellipse cx="13" cy="29.5" rx="7" ry="8.5" transform="rotate(-14 13 29.5)"/><path d="M10.5 21.3 32 10.500c7-2.5 12 7 7.5 12.500L16.5 37.5"/><path d="M10 28.500c.8-2.6 4.5-2.8 5.5 0s-.5 4.5-2.5 4.5"/><path d="m22.5 23 7.5-4M28.5 24.500l5.5-3"/></svg><kbd aria-hidden="true">4</kbd><span class="tip">Log</span></button>
-<button type="button" class="tile" data-piece="split" aria-pressed="false" aria-keyshortcuts="5" aria-description="Hold on the hearth to place it, or drag it from here.">
+<button type="button" class="tile" data-piece="split" aria-pressed="false" aria-keyshortcuts="5" aria-description="Click or tap to drop one on the fire, or drag it to a spot. Press Enter to aim first.">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 23 30 10l14 8-24 13Z"/><path d="m6 23 5 17q8-2 9-9M11 40l24-13q8-2 9-9"/><path d="m17.5 22 10-5.500M24 24l9-5"/></svg><kbd aria-hidden="true">5</kbd><span class="tip">Split</span></button>
-<button type="button" class="tile" data-piece="twig" aria-pressed="false" aria-keyshortcuts="6" aria-description="Hold on the hearth to place it, or drag it from here.">
+<button type="button" class="tile" data-piece="twig" aria-pressed="false" aria-keyshortcuts="6" aria-description="Click or tap to drop one on the fire, or drag it to a spot. Press Enter to aim first.">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5.5 38.500C14 34.5 19.5 30 25 24.500S36 15 42.5 12"/><path d="M7.5 41.500C16 37.5 22 32.5 27.5 27S37.5 18.5 43 16"/><path d="M19 29.5 15.5 19M17 24l-5.5-1.500M29 21 28.5 9.500M31 26.500l9.5 2.5"/></svg><kbd aria-hidden="true">6</kbd><span class="tip">Twig</span></button>
 </div>
 <div role="group" aria-label="Water and fire">
@@ -622,7 +630,7 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <form method="dialog">
 <header>
 <svg viewBox="0 0 28 30" aria-hidden="true"><path d="M5 22C1 15 11 12 10 5c2 1 4 3 4 5 2-2 3-5 2-8 9 7 11 14 6 20M10 21c-3-4 3-6 4-9 0 3 7 5 4 9"/><path d="m3 24 22 4M3 28l22-4"/></svg>
-<h2 id="heading">Hearth settings</h2>
+<div class="title"><h2 id="heading">Hearth settings</h2><p id="roomier">Best on a big screen.</p></div>
 <button id="pause" type="button" aria-label="Pause for a photo" title="Pause for a photo (P)" aria-keyshortcuts="P"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M17 5v14" stroke-width="3"/></svg></button>
 <button class="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </header>
@@ -781,9 +789,9 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 <details name="help">
 <summary>Add wood<span aria-hidden="true"><kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> <kbd>A</kbd></span></summary>
 <dl>
-<dt>Log, split, twig</dt><dd><kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd></dd>
-<dt>Place it</dt><dd>Press and hold on the hearth, or drag it from its tile</dd>
-<dt>Add the last kind for me</dt><dd><kbd>A</kbd></dd>
+<dt>Drop one on the fire</dt><dd>Click or tap its tile</dd>
+<dt>Choose the spot</dt><dd>Drag it from its tile, or press <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> and aim</dd>
+<dt>Add the last kind again</dt><dd><kbd>A</kbd></dd>
 </dl>
 </details>
 <details name="help">

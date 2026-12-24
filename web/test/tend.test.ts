@@ -346,13 +346,12 @@ test('a swipe stirs each stretch once, including a flick released between steps'
     h.step();
     h.step();
     assert.equal(h.fire.gusts.length, 2);
-    assert.ok(h.hands.touchedWood, 'a swipe consumes the click even in open air');
     const expected = [-0.08, 0.6, 0, 0.6, 0, 0.6, 0.08, 0.65];
     h.fire.gusts.flat().forEach((value, i) => close(value, expected[i]));
   }
 });
 
-test('a drifting double tap in open air leaves both clicks for Settings', () => {
+test('a tap in open air can drift a little without stirring it', () => {
   for (const pointerType of ['touch', 'pen']) {
     const h = hearth(), down = { pointerType, button: 0, buttons: 1 };
     const clientX = h.at(0, 0.6).clientX + (pointerType === 'touch' ? 9 : 5);
@@ -361,7 +360,6 @@ test('a drifting double tap in open air leaves both clicks for Settings', () => 
       h.send(h.window, 'pointermove', 0, 0.6, { ...down, clientX });
       h.step();
       h.send(h.window, 'pointerup', 0, 0.6, { ...down, clientX, buttons: 0 });
-      assert.equal(h.hands.touchedWood, false);
     }
     assert.deepEqual(h.fire.gusts, []);
   }
@@ -403,7 +401,7 @@ test('a hold or a drag on bare coals blows there until it lifts and leaves no sc
     press();
     const held = steps(60);
     assert.ok(held.length > 30 && held.every(x => Math.abs(x + 0.06) < 1e-9));
-    assert.ok(h.hands.touchedWood);
+    assert.ok(h.canvas.hasPointerCapture(1));
     move(0.2);
     assert.ok(steps(5).every(x => Math.abs(x - 0.2) < 1e-9));
     // Off the coals the breath waits. Back on them it goes on.
@@ -454,7 +452,7 @@ test('a bare bed takes one scuff on a completed tap without taking the pointer',
       h.send(h.canvas, 'click', x, 0.151, { pointerType, detail });
     };
     press();
-    assert.ok(!h.hands.busy && !h.hands.touchedWood && !h.canvas.hasPointerCapture(1));
+    assert.ok(!h.hands.busy && !h.canvas.hasPointerCapture(1));
     assert.equal(h.fire.ash.length, 0);
     release(-0.06);
     press();
@@ -1076,6 +1074,29 @@ test('dragging a tile places its own kind, whatever was chosen, and a tap leaves
     assert.equal(h.hands.armed, drag ? undefined : 'water');
     assert.ok(!h.hands.busy);
   }
+});
+
+test('each click on a wood tile lays its own kind and puts any tool away', () => {
+  const h = hearth(), count = h.grains().length;
+  h.hands.select('water');
+  for (const kind of ['log', 'log', 'twig', 'split', 'twig'] as const) {
+    h.hands.drop(kind);
+    assert.equal(h.fire.scene.logs.at(-1)!.kind ?? 'log', kind);
+    assert.ok(!h.hands.armed && !h.hands.busy);
+  }
+  assert.equal(h.grains().length, count + 5);
+  // A choice by key does not take the click for itself, and Add repeats the last kind.
+  h.hands.select('log', true);
+  h.hands.drop('log');
+  assert.ok(!h.hands.armed && h.mark.hidden);
+  h.hands.drop('twig');
+  h.hands.addWood();
+  assert.equal(h.grains().length, count + 8);
+  assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
+  h.fire.scene.fresh = () => undefined;
+  h.hands.drop('log');
+  assert.equal(h.full(), 1);
+  assert.equal(h.grains().length, count + 8);
 });
 
 test('a new piece dropped on Remove or on its own tile goes back', () => {

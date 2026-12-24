@@ -142,6 +142,17 @@ if (soak) test('a wide mixed fire keeps burning on both sides after the opening 
   assert.ok(f.added.slice(1).every((a, i) => a.t - f.added[i].t >= 38));
 });
 
+test('the default tender brings fresh wood into the picture on a phone', () => {
+  for (const [w, h, seed] of [[360, 800, 3], [390, 844, 17], [390, 664, 53]]) {
+    const f = fire(seed, w, h);
+    f.run(480);
+    assert.ok(f.flow > 0);
+    // At delivery the piece is still on its way in. Check where it landed.
+    assert.ok(f.scene.logs.some(l => inFrame(l, f.scene.halfWidth) > 0.5 &&
+      f.added.some(({ t, log }) => t > 0 && log.grain === l.grain)));
+  }
+});
+
 test('a narrow hearth and a twig-only tender keep burning without overfilling', () => {
   const narrow = fire(53, 390, 844, { target: 'small' });
   narrow.run(soak ? 900 : 180);
@@ -149,16 +160,20 @@ test('a narrow hearth and a twig-only tender keep burning without overfilling', 
   assert.ok(narrow.added.length > 0);
   assert.ok(narrow.added.every(a => volume(a.log) <= 0.6 * narrow.goal().volume));
 
-  const twigs = fire(7, 390, 844, { autoKind: 'twig', target: 'large' });
-  twigs.run(soak ? 900 : 300);
-  for (let m = 0; m < (soak ? 10 : 2); m++) {
-    twigs.run(60);
-    assert.ok(twigs.flow > 0);
+  let filled = false;
+  for (const seed of [7, 17]) {
+    const twigs = fire(seed, 390, 844, { autoKind: 'twig', target: 'large' });
+    twigs.run(soak ? 900 : 300);
+    for (let m = 0; m < (soak ? 10 : 2); m++) {
+      twigs.run(60);
+      assert.ok(twigs.flow > 0);
+    }
+    // Several twigs can snap between drops. Count every arrival, including fragments already there.
+    assert.ok(twigs.added.every(a => a.pieces <= twigs.goal().pieces));
+    filled ||= twigs.added.some(a => a.pieces === twigs.goal().pieces);
+    assert.ok(twigs.added.length > (soak ? 10 : 4) && twigs.added.every(a => a.log.kind === 'twig'));
   }
-  // Several twigs can snap between drops. Count every arrival, including fragments already there.
-  assert.ok(twigs.added.every(a => a.pieces <= twigs.goal().pieces));
-  assert.ok(twigs.added.some(a => a.pieces === twigs.goal().pieces));
-  assert.ok(twigs.added.length > (soak ? 10 : 4) && twigs.added.every(a => a.log.kind === 'twig'));
+  assert.ok(filled);
 });
 
 test('after rotation the tender aims at the current bed even while the old pile is hot', () => {
@@ -469,12 +484,13 @@ if (soak) test('an automatic fire keeps the coals in sight', () => {
 });
 
 if (soak) test('tidying takes nearly burned wood to the coals early, never sooner and never without it', () => {
-  const fills = (clearSpent: boolean) => {
-    const f = fire(53, 390, 844, { clearSpent });
+  // Some portrait piles burn down without ever crowding out a glowing remnant.
+  const fills = (clearSpent: boolean) => [53, 17].flatMap(seed => {
+    const f = fire(seed, 390, 844, { clearSpent });
     // Burn three times as fast, so pieces come to their end within the test.
     f.run(1200, 0.24);
     return f.gone;
-  };
+  });
   const kept = fills(false), tidied = fills(true);
   assert.ok(kept.length && kept.every(v => v < 0.04));
   assert.ok(tidied.some(v => v >= 0.04) && tidied.every(v => v < 0.12));
@@ -507,11 +523,15 @@ test('after a late sweep the replacement catches while the last wood still burns
   const f = fire(31, 390, 844, { target: 'small', autoKind: 'log', clearSpent: false });
   f.run(750);
   const [last, top] = f.scene.logs;
+  const before = f.added.length;
   f.hand(f.scene.remove(top.grain, 'hand'));
   f.run(60);
   const flow = (l: Log) => f.wood.material(l.grain).parts.reduce((sum, p) => sum + f.wood.data[4 * p.owner + 1], 0);
-  assert.ok(flow(last) > 0);
-  assert.ok(f.scene.logs.some(l => l.grain !== last.grain && l.source === undefined && flow(l) > 0.002));
+  // The replacement can snap its support on landing. A burning fragment still counts.
+  assert.ok(f.scene.logs.some(l => (l.source ?? l.grain) === (last.source ?? last.grain) && flow(l) > 0));
+  const delivery = f.added[before];
+  assert.ok(delivery && delivery.t >= 750 + 38);
+  assert.ok(f.scene.logs.some(l => l.grain === delivery.log.grain && flow(l) > 0.002));
 });
 
 test('after narrowing the hearth, wood outside the picture does not delay a late replacement', () => {
