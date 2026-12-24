@@ -1,7 +1,7 @@
 {
   "name": "ttfp-web",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "description": "TTFireplace, a wood fire for browsers with WebGPU.",
   "license": "MIT OR Apache-2.0",
   "type": "module",
