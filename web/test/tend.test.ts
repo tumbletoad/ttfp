@@ -234,6 +234,8 @@ function hearth(open = false) {
     sweepSpent(_x: number, _y: number) { return false; },
     strokes: [] as [string, number, number][],
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
+    ceased: 0,
+    cease() { this.ceased++; },
     departed: [] as number[],
     depart(scene: Scene, grain: number) { this.departed.push(grain); this.scene = scene.remove(grain, 'hand'); },
   };

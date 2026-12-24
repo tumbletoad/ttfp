@@ -224,6 +224,11 @@ fn thermal(@builtin(global_invocation_id) id: vec3u) {
   // still breathes with the draft as the underlying coals slowly cool.
   let bank = F[V.gust + V.nx + i];
   THERM[k] += (mix(AMBIENT, fire, lit * bank) - THERM[k]) * V.therm_rate;
+  if (V.touch.z > 0.0) {
+    let d = vec2f(x, height) - V.touch.xy;
+    // The torch heats the spot it rests on faster than the wood behind it can carry the heat away.
+    THERM[k] += 0.12 * exp(-dot(d, d) / 0.00050) * max(1790.0 - THERM[k], 0.0);
+  }
   if (j >= ash_row() && j < ash_row() + V.ny / 4u) {
     // Wood shelters the flakes. A gust can clear them in a second,
     // then the burning coals take several seconds to grow a new skin.

@@ -16,8 +16,22 @@ struct Step {
   keys: array<vec4u, 3>,
   stroke: vec4f,
   steam: f32,
+  // How squarely the tool meets wood or coals.
+  contact: f32,
   // Where a breath lands along the bed, meters, and how hard it blows.
   breath: vec2f,
+  // Half the width of the picture, meters.
+  half: f32,
+  // The tool that sends in this step, where to, and which press it belongs to. `tool` and `aim` are what lands.
+  sent: u32, hand: vec2f,
+  spurt: u32,
+  // How many of the flares burn.
+  burning: u32,
+  // Where runoff boils in the picture, and how much. Where a drop lets go there, the steps it falls and what it is.
+  hiss: vec4f,
+  drip: vec4f,
+  // Fuel that burns on wood or coals: where in the hearth, and how hard.
+  flares: array<vec4f, 6>,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;

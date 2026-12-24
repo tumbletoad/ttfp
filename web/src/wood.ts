@@ -1,6 +1,7 @@
 import { BED_DEPTH, BED_TOP, FLOOR } from './camera';
 import { type AutoKind, choose, gap, type Goal, goal, MIN_FEED_GAP, type Size, wants } from './feed';
 import { DT } from './grid';
+import { Films, type Liquid } from './film';
 import { gasPerMeter, PATCH_LIFE, STEADY } from './life';
 import { STRIKE_SPEED } from './motion';
 import { type Key, lattice, noise, placeSeed, Rng } from './rng';
@@ -51,7 +52,9 @@ const SETTLE = 15;
 const FLARE = 10;
 const CALM = Math.exp(-DT / 3);
 export type Fuel = { dry: Log; parts: Section[]; settled: number };
-export type Tool = 'water' | 'fuel' | 'torch';
+export type Tool = Liquid | 'torch';
+/** What a stream lays on the wood in a step, in cells of a full film, and how far from its center, meters. */
+const STREAM = { water: { amount: 6, reach: 0.085 }, fuel: { amount: 3.4, reach: 0.068 } };
 
 function reserves(fuel: Fuel) {
   const [a, b, c] = fuel.parts;
@@ -96,8 +99,10 @@ class Section {
   kelvin: number;
   // Heat still needed to dry this section, in kg·K on the same round basis as capacity.
   moisture: number;
+  /** From its film: how wet it is, how much fuel coats it and how hard that burns. */
   damp = 0;
   coat = 0;
+  flash = 0;
   /** How fresh the break this wood came from still is, from 1 to 0. */
   fresh = 0;
   x = 0;
@@ -208,7 +213,6 @@ export class Wood {
   pace = 1;
   /** How hot the coals are under a point of the bed, from 0 to 1. */
   bedHeat?: (x: number, z: number) => number;
-  beforeSplit?: (grain: number) => void;
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
   private readonly pairs: { a: Section; b: Section; path: number; toA: number; toB: number }[] = [];
@@ -230,8 +234,15 @@ export class Wood {
   drying?: Section;
   // Kelvin, m³/s, a fresh zero for the GPU's vent weights, and fraction consumed.
   data = new Float32Array(4);
+  /** The water and fuel on the pieces, and where a torch left them glowing. */
+  readonly films: Films;
 
-  constructor(private readonly patches: Key) {}
+  constructor(private readonly patches: Key) {
+    this.films = new Films(patches, grain => {
+      const fuel = this.logs.get(grain);
+      if (fuel) this.soak(fuel);
+    });
+  }
 
   get autoFeed(): boolean {
     return this.automatic;
@@ -295,18 +306,20 @@ export class Wood {
    */
   save() {
     const { nextFeed, cleared, last, lasts, until, coals, ceiling } = this;
-    const fuel = [...this.logs.values()].map(({ dry, settled, parts }) => ({ dry, settled,
-      parts: parts.map(({ capacity, initial, left, kelvin, moisture, damp, coat }) => ({ capacity, initial, left, kelvin, moisture, damp, coat })) }));
+    const fuel = [...this.logs.values()].map(({ dry, settled, parts }) => ({ dry, settled, film: this.films.get(dry.grain)?.save(),
+      parts: parts.map(({ capacity, initial, left, kelvin, moisture }) => ({ capacity, initial, left, kelvin, moisture })) }));
     return { nextFeed, cleared, last, lasts, until: lasts ? until : undefined, coals, ceiling: ceiling < Infinity ? ceiling : undefined, fuel };
   }
 
   /** Takes up a saved ledger. The next layout finds the wood it belongs to. */
   restore({ fuel, ceiling = Infinity, until = Infinity, ...plans }: ReturnType<Wood['save']>): void {
     Object.assign(this, plans, { ceiling, until });
-    for (const { dry, settled, parts } of fuel) {
+    for (const { dry, settled, parts, film } of fuel) {
       const piece = this.add(dry);
       piece.settled = settled;
       piece.parts.forEach((s, i) => Object.assign(s, parts[i]));
+      if (film) this.films.on(dry.grain).restore(film);
+      this.soak(piece);
     }
   }
 
@@ -315,25 +328,46 @@ export class Wood {
     return this.logs.get(grain)!;
   }
 
+  private soak({ dry, parts }: Fuel): void {
+    const film = this.films.get(dry.grain);
+    parts.forEach((s, i) => {
+      s.damp = film?.damp[i] ?? 0;
+      s.coat = film?.coat[i] ?? 0;
+      s.flash = film?.flash[i] ?? 0;
+    });
+  }
+
+  /** Liquid that lands beside the stream or drips from above. Returns how hotly the wood meets water, from 0 to 1. */
+  pour(liquid: Liquid, hit: Hit, amount: number, reach: number): number {
+    const fuel = this.material(hit.log.grain), s = fuel.parts[Math.min(2, Math.floor(3 * hit.u))];
+    this.films.on(hit.log.grain).pour(liquid, hit, amount, reach);
+    this.soak(fuel);
+    if (liquid === 'fuel') return 0;
+    const heat = s.kelvin - 300;
+    s.kelvin -= Math.min(0.19, 0.04 * amount) * heat;
+    return smooth((heat - 73) / 650);
+  }
+
   /** Treat the face the hand can see, feathering across the boundaries of its thirds. */
   spray(tool: Tool, hit: Hit): number {
-    const parts = this.material(hit.log.grain).parts;
+    const piece = this.material(hit.log.grain), { parts } = piece, film = this.films.on(hit.log.grain);
+    const touches = (i: number) => smooth(2 * (1 - Math.abs(3 * hit.u - i - 0.5)));
+    if (tool === 'torch') film.scorch(hit, touches);
+    else film.pour(tool, hit, STREAM[tool].amount, STREAM[tool].reach);
+    this.soak(piece);
     let heat = 0;
     for (let i = 0; i < parts.length; i++) {
       const s = parts[i];
-      const touch = smooth(2 * (1 - Math.abs(3 * hit.u - i - 0.5)));
+      const touch = touches(i);
       if (!touch) continue;
       if (tool === 'water') {
         // A drop can wet two thirds. A graze on the hotter one transfers little heat.
         heat = Math.max(heat, touch * (s.kelvin - 300));
         s.kelvin -= 0.19 * touch * (s.kelvin - 300);
-        s.damp += 0.09 * touch * (1 - s.damp);
-        s.coat *= 1 - 0.45 * touch;
-      } else if (tool === 'fuel') {
-        s.coat += 0.11 * touch * (1 - s.coat);
-      } else {
-        s.damp *= 1 - 0.9 * touch;
+      } else if (tool === 'torch') {
         s.kelvin += 0.95 * touch * Math.max(0, 1150 - s.kelvin);
+        // Lingering drives the gas out of the wood behind the face.
+        s.fresh = Math.max(s.fresh, Math.min(0.5, s.fresh + 0.02 * touch));
       }
     }
     return smooth((heat - 73) / 650);
@@ -347,19 +381,23 @@ export class Wood {
   conditions(): string[] {
     const states: string[] = [];
     for (const s of this.active) {
-      if (s.damp > 0) states[s.owner] = 'wet';
+      if (s.damp > 0.04) states[s.owner] = 'wet';
       else if (s.moisture > 0) states[s.owner] = s.kelvin >= 373 ? 'drying' : 'moist';
       else states[s.owner] = s.flame > 0 ? 'burning' : 'dry';
     }
     return states;
   }
 
-  /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. */
+  /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. The first has the place of its film after its heat. */
   remnant(grain: number): { slot: number; state: Float32Array } | undefined {
     const fuel = this.logs.get(grain);
     if (!fuel) return;
     const at = 4 * fuel.parts[0].owner;
-    return { slot: this.slot(grain), state: this.data.slice(at, at + 12) };
+    const state = this.data.slice(at, at + 12);
+    const film = this.films.get(grain);
+    for (const i of [1, 2, 5, 6, 9, 10]) state[i] = 0;
+    if (film) state[1] = film.index + 1;
+    return { slot: this.slot(grain), state };
   }
 
   /** A cancelled addition can reuse the same grain before another step runs. */
@@ -380,6 +418,7 @@ export class Wood {
       const { left, capacity } = reserves(this.material(grain));
       if (left >= SPENT * capacity) tookFuel = true;
       this.logs.delete(grain);
+      this.films.leave(grain);
       taken = true;
       // Give a deliberate removal the same breathing room as a fresh split.
       this.nextFeed = Math.max(this.nextFeed, seconds + MIN_FEED_GAP);
@@ -470,7 +509,6 @@ export class Wood {
 
   /** Divide each tapered third by volume. Only a section crossing an old boundary mixes heat. */
   private split(parent: Fuel, left: Log, right: Log, cut: number, seconds: number): Fuel {
-    this.beforeSplit?.(parent.dry.grain);
     const a = this.add(half(parent.dry, false, left.grain, cut));
     const b = this.add(half(parent.dry, true, right.grain, cut));
     a.settled = b.settled = seconds + SETTLE;
@@ -491,21 +529,20 @@ export class Wood {
         p.left += f * s.left;
         p.kelvin += f * heat;
         p.moisture += f * s.moisture;
-        p.damp += f * s.capacity * s.damp;
-        p.coat += f * s.capacity * s.coat;
         prior = volume;
       });
     });
     for (const p of parts) {
       p.kelvin /= sectionMass(p);
-      p.damp /= p.capacity;
-      p.coat /= p.capacity;
       // The break lets out the gas that was held behind the char. The wood pays for it.
       p.fresh = 1;
     }
     left.thirds = a.parts.map(sectionMass);
     right.thirds = b.parts.map(sectionMass);
     this.logs.delete(parent.dry.grain);
+    this.films.split(parent.dry.grain, left.grain, right.grain, cut);
+    this.soak(a);
+    this.soak(b);
     return a;
   }
 
@@ -534,6 +571,7 @@ export class Wood {
         spent?.(log.grain);
         this.coals += left;
         this.logs.delete(log.grain);
+        this.films.leave(log.grain);
         return next;
       }
       const loss = Math.max(...this.girth(log, fuel).map((g, j) => (log.girth[j] - g) * (log.ra + (log.rb - log.ra) * j / 3)));
@@ -717,16 +755,19 @@ export class Wood {
     let total = 0;
     // Reach controls the kindling bed. A hot end can keep burning beyond it.
     const caught = smooth(t / 5);
+    for (const [grain, film] of this.films.live) {
+      const piece = this.logs.get(grain);
+      if (!piece) continue;
+      film.step(piece.parts[0].log, piece.parts.map(s => s.kelvin), piece.parts.map(s => 300 + s.base));
+      this.soak(piece);
+    }
+    this.films.tidy();
     for (const s of this.active) {
       // The coating can hasten a warm section's release. The wood still pays for it.
       let flow = 1;
       if (s.damp || s.coat) {
-        const warm = smooth((s.kelvin - 490) / 210);
-        const flash = s.coat * warm * (1 - s.damp);
-        s.kelvin += DT * (2 * flash * Math.max(0, 1090 - s.kelvin) - 1.4 * s.damp * (s.kelvin - 300));
-        flow = (1 - s.damp) * (1 + 1.6 * flash);
-        s.damp = Math.max(0, s.damp - DT * (0.075 + 0.26 * warm));
-        s.coat = Math.max(0, s.coat - DT * (0.05 + 0.55 * warm));
+        s.kelvin += DT * (2 * s.flash * Math.max(0, 1090 - s.kelvin) - 1.4 * s.damp * (s.kelvin - 300));
+        flow = (1 - s.damp) * (1 + 4 * s.flash);
       }
       if (s.fresh) {
         flow *= 1 + FLARE * s.fresh;

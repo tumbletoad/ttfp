@@ -6,7 +6,7 @@ import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT, WALL } from './camera';
 import { type Crumb, type Crumble, landed, MAX_CRUMBS, pose, stands } from './crumble';
 import type { Volume } from './volume';
 import { SURFACE_TAU } from './material';
-import { DEPTH_CELLS, DROPS, DT, type Grid, SPARKS, STEP } from './grid';
+import { DEPTH_CELLS, DT, type Grid, type Particles, SPARKS, SPRAY, STEP, STREAMS } from './grid';
 import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth, type V3 } from './scene';
 import { bind, compile, type Resource, shader } from './pipelines';
@@ -28,7 +28,7 @@ const EXPOSURE: Record<Brightness, number> = { dim: 1.05, normal: 3.5, bright: 7
 const INSET = 0.08;
 /** The width the surface's heat takes the air and gas around it over, meters. */
 const SURFACE_REACH = 0.01;
-const VIEW_FLOATS = 28;
+const VIEW_FLOATS = 32;
 /**
  * At most this many pieces fade at once. The oldest also make room until all fit in a quarter of the canvas,
  * but the newest always stays, so one large piece alone can take more.
@@ -94,6 +94,7 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
   const pyramid = shader(device, 'pyramid');
   const frame = shader(device, 'frame');
   const composite = shader(device, 'composite');
+  const stream = shader(device, 'stream');
   const tone = shader(device, 'tone');
   const compute = (m: GPUShaderModule, entryPoint: string): GPUComputePipelineDescriptor =>
     ({ layout: 'auto', compute: { module: m, entryPoint } });
@@ -126,6 +127,12 @@ async function renderPipelines(device: GPUDevice, format: GPUTextureFormat) {
       layout: 'auto',
       vertex: { module: composite, entryPoint: 'streak_vs' },
       fragment: { module: composite, entryPoint: 'streak_fs', targets: [{ format: lightTarget, blend: { color: streak, alpha: streak } }] },
+      primitive: { topology: 'triangle-strip' },
+    },
+    stream: {
+      layout: 'auto',
+      vertex: { module: stream, entryPoint: 'stream_vs' },
+      fragment: { module: stream, entryPoint: 'stream_fs', targets: [{ format: lightTarget, blend: { color: streak, alpha: streak } }] },
       primitive: { topology: 'triangle-strip' },
     },
     tone: {
@@ -187,9 +194,12 @@ export class Renderer {
   private fades: Fade[] = [];
   /** Solver steps projected, and how far the display stands toward the next. */
   private ticks = 0;
-  private dropsUntil = 0;
+  private spraying = false;
+  /** Whether any wood holds water or fuel or glows from a torch. */
+  film = false;
   private alpha = 1;
   private streakGroup!: GPUBindGroup;
+  private streamGroup!: GPUBindGroup;
   private toneGroup!: GPUBindGroup;
   /** Timestamp writes for a motion or layout pass. */
   timeEvent: ((name: string) => GPUComputePassTimestampWrites | undefined) | undefined;
@@ -275,7 +285,7 @@ export class Renderer {
   }
 
   /** Seed the ash on opening. On resize only the newly visible bed needs embers. */
-  setGrid(grid: Grid, scene: Scene, sparks: GPUBuffer, bed: EmberBed, spread?: number): void {
+  setGrid(grid: Grid, scene: Scene, particles: Particles, bed: EmberBed, spread?: number): void {
     this.clearGlow();
     const d = this.device;
     const previous = this.perGrid;
@@ -298,7 +308,7 @@ export class Renderer {
     const fresh = spread === undefined;
     if (fresh) {
       this.forget();
-      this.dropsUntil = 0;
+      this.spraying = false;
     }
     const reach = fresh ? scene.bedHalf : bedHalf(this.w * VIEW_HEIGHT / this.h, spread);
     const seed = fresh || (this.w * scene.height > this.h * scene.width && reach > scene.halfWidth);
@@ -365,10 +375,10 @@ export class Renderer {
       const l = wanted[i];
       return this.blur(pyramid[l - 1], l, sigma / (h * 2 ** l), owned, l === wanted[i + 1], this.flameMix);
     });
-    this.bindSparks(sparks);
+    this.bindSparks(particles);
     this.thermalGroup = bind(d, this.pipes.thermal, {
       0: this.viewBuf, 1: this.grid.buffer, 5: this.therm, 6: this.auxBlur.out, 7: this.lights[0].out,
-      8: this.linear, 14: this.stops, 19: sparks,
+      8: this.linear, 14: this.stops, 19: particles.sparks,
     });
     this.cur = 0;
   }
@@ -606,7 +616,7 @@ export class Renderer {
     });
     const hearth: Record<number, Resource> = {
       0: this.viewBuf, 1: this.soot, 2: this.therm, 3: flame, 8: this.linear, 9: a,
-      4: this.lights[0].out, 5: this.lights[1].out, 6: this.lights[2].out, 7: this.lights[3].out,
+      4: this.lights[0].out, 5: this.lights[1].out, 6: this.lights[2].out, 7: this.lights[3].out, 22: this.poses.films,
       13: air ?? flame, 16: this.aux, 17: this.stops, 19: this.bedLight,
     };
     this.compositeGroup = bind(d, this.pipes.composite, { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table });
@@ -615,8 +625,10 @@ export class Renderer {
     this.bindGlow();
   }
 
-  private bindSparks(sparks: GPUBuffer): void {
-    this.streakGroup = bind(this.device, this.pipes.streak, { 0: this.viewBuf, 1: this.soot, 5: this.lights[1].out, 8: this.linear, 15: sparks });
+  private bindSparks({ sparks, spray }: Particles): void {
+    const shared = { 0: this.viewBuf, 1: this.soot, 5: this.lights[1].out, 8: this.linear };
+    this.streakGroup = bind(this.device, this.pipes.streak, { ...shared, 15: sparks });
+    this.streamGroup = bind(this.device, this.pipes.stream, { ...shared, 15: spray });
   }
 
   /** Fills the view uniform for the state of the fire now. */
@@ -644,6 +656,10 @@ export class Renderer {
     v[15] = 1 / near.size[0];
     v[16] = 1 / near.size[1];
     this.alpha = alpha;
+    v[28] = g.step[STEP.aim];
+    v[29] = g.step[STEP.aim + 1];
+    v[30] = Number(g.step[STEP.contact] > 0 && g.stepUint[STEP.tool] === 3);
+    u[31] = Number(this.film);
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
     u[18] = u[19] = 0;
@@ -677,7 +693,7 @@ export class Renderer {
     this.cur = volume.current;
     if (heat) {
       this.ticks++;
-      if (g.stepUint[STEP.tool] || g.step[STEP.steam] > 0) this.dropsUntil = this.ticks + Math.ceil(0.5 / DT);
+      this.spraying = volume.spraying;
     }
     if (this.moved && this.projections) this.saveStops(encoder);
     this.projections++;
@@ -801,7 +817,12 @@ export class Renderer {
     rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);
     rp.setBindGroup(0, this.streakGroup);
-    rp.draw(4, SPARKS + (this.ticks < this.dropsUntil ? DROPS : 0));
+    rp.draw(4, SPARKS);
+    if (this.spraying) {
+      rp.setPipeline(this.pipes.stream);
+      rp.setBindGroup(0, this.streamGroup);
+      rp.draw(4, SPRAY + STREAMS);
+    }
     rp.end();
     pass = passes.compute(encoder, 'bloom');
     pass = passes.stage(pass, 'bloom/halve');

@@ -1,4 +1,5 @@
 import { type Log, MAX_LOGS, type Scene } from './scene';
+import { FILM_WORDS } from './film';
 import { bound } from './solid';
 import type { Fuel, Wood } from './wood';
 
@@ -37,6 +38,8 @@ export class Poses {
   scene!: GPUBuffer;
   private bedRadius = 0;
   readonly wood: GPUBuffer;
+  /** The liquid on the pieces, as Films packs it. */
+  readonly films: GPUBuffer;
   readonly transforms: GPUBuffer;
   readonly sweep: GPUBuffer;
   readonly bounds = new Float32Array(4 + 3 * 8 * MAX_LOGS);
@@ -54,6 +57,7 @@ export class Poses {
     const buffer = (size: number) => d.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     // A fracture allocates both children before releasing the parent.
     this.wood = buffer(16 * (1 + 3 * (MAX_LOGS + 1)));
+    this.films = buffer(4 * FILM_WORDS);
     this.transforms = buffer(this.data.byteLength + this.prior.byteLength);
     this.sweep = buffer(this.bounds.byteLength);
   }
@@ -61,6 +65,7 @@ export class Poses {
   destroy(): void {
     this.scene.destroy();
     this.wood.destroy();
+    this.films.destroy();
     this.transforms.destroy();
     this.sweep.destroy();
   }

@@ -373,7 +373,8 @@ test('burnt wood is announced with its glowing state, leaves its last stock in t
   // The picture's fade still reads the piece's slot and glowing wood as it goes.
   const grain = scene.logs[0].grain;
   const slot = wood.slot(grain);
-  const before = { slot, state: wood.data.slice(4 + 12 * slot, 16 + 12 * slot) };
+  // Dry, bare wood: its gas is over, so the fade reads how wet and coated it is in those places.
+  const before = { slot, state: wood.data.slice(4 + 12 * slot, 16 + 12 * slot).map((x, i) => i % 4 === 1 || i % 4 === 2 ? 0 : x) };
   const heard: unknown[] = [];
   const empty = wood.tend(scene, 120, g => heard.push(g, wood.remnant(g)));
   assert.deepEqual(heard, [grain, before]);
