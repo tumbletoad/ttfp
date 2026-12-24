@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { BED_TOP, SLANT } from '../src/camera';
+import { FLIGHT, SPURT } from '../src/flight';
 import { DT, SPRAY, SPRAY_FLOATS, SPRAY_LASTS, STEP, STREAMS } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
 import { seedOf } from '../src/rng';
@@ -59,31 +60,29 @@ test('lingering with the torch draws more gas than a touch, and the wood pays fo
   assert.ok(gas[1] > 1.5 * gas[0]);
 });
 
-test('a coat shows on its own third only, survives a resize and is gone once it dries', () => {
+test('water survives a resize, stays on a piece that fades and is gone once it dries', () => {
   const { wood, scene, hit, parts, step } = lone();
   step();
-  assert.ok(!wood.treated);
+  assert.ok(!wood.films.any);
   for (let n = 0; n < 20; n++) wood.spray('water', hit);
   step();
-  const damp = () => parts.map(p => wood.film[4 * p.owner]);
-  assert.ok(wood.treated);
-  assert.deepEqual(damp(), parts.map(p => Math.fround(p.damp)));
-  assert.ok(damp()[1] > 0.7 && damp()[0] === 0 && damp()[2] === 0);
-  const before = damp();
+  const damp = () => parts.map(p => p.damp), before = damp();
+  assert.ok(before[1] > 0.6);
   wood.layout(scene.fit(2560, 1080));
   assert.deepEqual(damp(), before);
-  const { state } = wood.remnant(hit.log.grain)!;
-  assert.equal(state[4 + 1], before[1], 'a piece that leaves stays wet as it fades');
-  for (let n = 0; n < 30 * 60; n++) step();
-  assert.ok(!wood.treated && damp().every(x => x === 0));
+  const film = wood.films.get(hit.log.grain)!;
+  assert.equal(wood.remnant(hit.log.grain)!.state[1], film.index + 1);
+  for (let n = 0; n < 90 / DT; n++) step();
+  assert.ok(!wood.films.any && damp().every(x => x === 0));
+  assert.equal(wood.remnant(hit.log.grain)!.state[1], 0);
 });
 
 test('the solver learns whether a tool meets wood, coals or only air', () => {
   const fire = hearth(), params = defaults();
   const { step } = fire.volume.grid;
   const contact = (x: number, y: number) => {
-    fire.spray('fuel', x, y);
-    fire.advance(DT, params, 1);
+    fire.spray('fuel', x, y, true);
+    for (let n = 0; n <= FLIGHT.fuel; n++) fire.advance(DT, params, 1);
     return step[STEP.contact];
   };
   assert.equal(contact(0.033, 0.244), 1);
@@ -92,8 +91,8 @@ test('the solver learns whether a tool meets wood, coals or only air', () => {
   for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
   fire.tend(scene);
   assert.ok(contact(0, BED_TOP - 0.05 * SLANT) > 0.9);
-  fire.advance(DT, params, 1);
-  assert.equal(step[STEP.contact], 0, 'a tool that stops lets go at once');
+  for (let n = 0; n < SPURT; n++) fire.advance(DT, params, 1);
+  assert.equal(step[STEP.contact], 0, 'a tap lands and is over');
   assert.equal(step[STEP.half], Math.fround(fire.scene.halfWidth));
 });
 
@@ -107,13 +106,18 @@ test('the spray runs only while a tool works and its drops are in the air', () =
   assert.ok(fire.volume.spraying);
   fire.resize(1440, 900, 192);
   assert.ok(fire.volume.spraying, 'a new grid keeps what is in the air');
-  run(SPRAY_LASTS);
+  run(SPURT + FLIGHT.water + SPRAY_LASTS);
   assert.ok(!fire.volume.spraying);
 });
 
 test('the shader and the page agree on the spray buffer', () => {
   const source = ['jet', 'stream'].map(name => readFileSync(`src/gpu/${name}.wgsl`, 'utf8')).join('');
   const value = (name: string) => Number(source.match(new RegExp(`const ${name}: u32 = (\\d+)u;`))![1]);
+  for (const [tool, steps] of [[1, FLIGHT.water], [2, FLIGHT.fuel], [3, FLIGHT.torch]]) {
+    // select(select(torch, fuel, tool == 2u), water, tool == 1u)
+    const [torch, fuel, water] = /select\(select\((\d+)\.0, (\d+)\.0, tool == 2u\), (\d+)\.0/.exec(source)!.slice(1).map(Number);
+    assert.equal([water, fuel, torch][tool - 1], steps);
+  }
   assert.equal(value('PUFFS') + value('BEADS'), SPRAY);
   assert.equal(3 * value('LINKS'), STREAMS);
   assert.equal(value('RING_AT') + 4 * value('RING') + 8 * SPRAY, SPRAY_FLOATS);

@@ -3,15 +3,19 @@
 
 /** Samples of the hand, one for each step, and where they, then the spray, start in the buffer. */
 const RING: u32 = 32u;
-const RING_AT: u32 = 16u;
+const RING_AT: u32 = 80u;
 const SPRAY_AT: u32 = RING_AT + 4u * RING;
-const PUFFS: u32 = 96u;
-const BEADS: u32 = 480u;
+/** Half of the puffs rise where a stream lands, half from what runs down and drips. */
+const PUFFS: u32 = 192u;
+const BEADS: u32 = 768u;
 const SPRAY: u32 = PUFFS + BEADS;
-/** Where the header keeps the turn of the ring, the last sample and a count to vary the stream by. */
+/** Where the header keeps the turn of the ring, whether the last step sent and a count to vary the stream by. */
 const TURN: u32 = 1u;
-const LAST: u32 = 4u;
+const SENT: u32 = 4u;
 const COUNT: u32 = 8u;
+/** Where each press is aimed, one step ago and now. A second press leaves the first on its way. */
+const AIM_AT: u32 = 16u;
+const PRESSES: u32 = 16u;
 
 /** Where a stream leaves, how it bows on its way and how many times farther off the target is. */
 struct Way { source: vec2f, bow: vec2f, depth: f32 }

@@ -652,6 +652,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     if (ash && canvas.hasPointerCapture(ash.down.pointerId)) canvas.releasePointerCapture(ash.down.pointerId);
     ash = pull = undefined;
     stopSpraying();
+    fire().cease();
     endSweep();
     const held = lifted ?? hand;
     if (held) fire().tend(held.before.resume(fire().scene, held.hit.log.grain), false);
@@ -681,13 +682,13 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     // immediately and spend its dose even if another tool is selected.
     if (taps.length) {
       const { tool, x, y } = taps.shift()!;
-      fire().spray(tool, x, y);
+      fire().spray(tool, x, y, true);
     } else if (stroke && isTool(armed)) {
       const { x, y } = sprayPoint(stroke.path, remaining);
-      fire().spray(armed, x, y);
+      fire().spray(armed, x, y, !stroke.fired);
       stroke.fired = true;
     } else if (heldKey && isTool(armed)) {
-      fire().spray(armed, aim.x, aim.y);
+      fire().spray(armed, aim.x, aim.y, !keyFired);
       keyFired = true;
     }
     sampleHand();

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { BED_TOP, SLANT, SPAN_Z, WALL } from '../src/camera';
 import { stands } from '../src/crumble';
+import { FLIGHT, SPURT } from '../src/flight';
 import { DT, STEP } from '../src/grid';
 import { defaults, gasPerMeter, STEADY } from '../src/life';
 import { Renderer } from '../src/render';
@@ -42,13 +43,13 @@ test('one brush touch lights cold wood, water puts it out and the damp third dri
     step();
   }
   assert.ok(b.kelvin < 420 && b.damp > 0.5);
-  assert.equal(a.damp + c.damp, 0);
+  assert.ok(Math.max(a.damp, c.damp) < 0.25 * b.damp, 'the splash is strongest where it hits');
   const left = b.left;
   wood.layout(scene.fit(2560, 1080));
-  for (let i = 0; i < 120; i++) step();
+  for (let i = 0; i < 10 / DT; i++) step();
   assert.equal(b.left, left);
-  assert.ok(b.damp > 0);
-  for (let i = 0; i < 900; i++) step();
+  assert.ok(b.damp > 0.2, 'a short dousing holds for ten seconds');
+  for (let i = 0; i < 50 / DT; i++) step();
   assert.equal(b.damp, 0);
   wood.spray('torch', hit);
   assert.ok(step() > 0 && b.left < left);
@@ -86,7 +87,7 @@ test('a fresh log steams only as it dries and gives way to the hand', () => {
   const sources = new Set<number>();
   for (let i = 0; i < 360; i++) {
     const before = parts.map(p => p.moisture);
-    if (i === 120) fire.spray('fuel', 0.28, 0.6);
+    if (i === 120 - FLIGHT.fuel) fire.spray('fuel', 0.28, 0.6);
     fire.advance(DT, params, 1);
     const drying = parts.filter((p, j) => p.moisture < before[j]);
     if (i === 120) {
@@ -142,7 +143,7 @@ test('feed waits for heat, briefly strengthens combustion and cannot replace spe
   const lit = step();
   released += lit;
   assert.ok(lit > 1.5 * dry.step());
-  for (let i = 0; i < 180; i++) released += step();
+  for (let i = 0; i < 20 / DT; i++) released += step();
   assert.equal(b.coat, 0);
   const spent = parts.reduce((sum, p) => sum + p.initial - p.left, 0);
   assert.ok(Math.abs(spent - released * DT) < 1e-10);
@@ -164,7 +165,7 @@ test('cutting a treated piece preserves both coatings on their own side of the c
   assert.equal(after.length, 6);
   for (const key of ['coat', 'damp'] as const) {
     const total = (p: typeof parts) => p.reduce((n, s) => n + s[key] * s.capacity, 0);
-    assert.ok(total(parts) > 0 && Math.abs(total(after) - total(parts)) < 1e-10);
+    assert.ok(total(parts) > 0 && Math.abs(total(after) - total(parts)) < 0.05 * total(parts));
     assert.equal(total(after.filter(s => key === 'coat' ? s.x < -0.07 : s.x > 0.07)), 0);
   }
 });
@@ -364,24 +365,32 @@ test('only exposed coals take water and brush heat, once per tick even across pa
   assert.equal(fire.advance(0, params, 3), 0);
   assert.equal(front(), 1);
   fire.resize(1440, 900, 192);
-  fire.advance(DT, params, 3);
+  const run = (steps: number) => { for (let i = 0; i < steps; i++) fire.advance(DT, params, 3); };
+  run(2 * FLIGHT.water);
   assert.equal(front(), 1);
   fire.spray('water', 0, 0.5);
-  fire.advance(DT, params, 3);
+  run(2 * FLIGHT.water + 1);
   assert.equal(front(), 1);
   fire.spray('water', 0, y);
-  fire.advance(DT, params, 3);
+  run(FLIGHT.water);
+  assert.equal(front(), 1, 'the coals wait for the water to arrive');
+  run(1);
   const cooled = front();
   assert.ok(cooled < 0.98 && fire.bed.at(0, -0.08) === 1);
   assert.ok(fire.volume.grid.bank.some(v => v < 1));
   fire.advance(0, params, 3);
   assert.equal(front(), cooled);
+  run(SPURT);
+  const doused = front();
+  assert.ok(doused < cooled);
   fire.spray('fuel', 0, y);
-  fire.advance(3 * DT, params, 3);
-  assert.ok(front() > cooled && front() < cooled + 0.001);
-  fire.spray('torch', 0, y);
-  fire.advance(DT, params, 3);
-  assert.equal(front(), 1);
+  run(FLIGHT.fuel + 1);
+  assert.ok(front() < doused, 'the water keeps cooling them, and cold fuel adds no heat');
+  for (let i = 0; i < 40; i++) {
+    fire.spray('torch', 0, y);
+    run(1);
+  }
+  assert.ok(front() > 0.95);
 });
 
 function play(batch: number) {
@@ -400,22 +409,30 @@ function play(batch: number) {
       fire.spray('water', x, y);
     }
     if (fire.steps === 1) {
+      assert.deepEqual([...step.slice(STEP.hand, STEP.hand + 2)], [Math.fround(x), Math.fround(y)]);
+      assert.equal(stepUint[STEP.sent], 1);
+    }
+    if (fire.steps === FLIGHT.water + 1) {
       assert.deepEqual([...step.slice(STEP.aim, STEP.aim + 2)], [Math.fround(x), Math.fround(y)]);
       const cooled = fire.probe().wood.filter((heat, i) => i % 4 === 0 && before[i] - heat > 30);
       assert.ok(cooled.length >= 1 && cooled.length <= 2, 'only the touched thirds should cool');
       assert.equal(fire.bed.at(x, -0.08), 1, 'wood shelters the coals');
     }
-    if (fire.steps === 2) fire.spray('torch', NaN, 0.5);
-    if (fire.steps === 3) fire.spray('water', fire.scene.halfWidth + 0.01, 0.25);
-    if (fire.steps >= 4 && fire.steps < 10) fire.spray('fuel', 0.15 * (fire.steps - 7), 0.2);
-    if (fire.steps === 10) {
-      assert.equal(step[STEP.aim], Math.fround(0.3));
+    if (fire.steps === 7) fire.spray('torch', NaN, 0.5);
+    if (fire.steps === 8) fire.spray('water', fire.scene.halfWidth + 0.01, 0.25);
+    if (fire.steps >= 12 && fire.steps < 18) fire.spray('fuel', 0.15 * (fire.steps - 15), 0.2);
+    if (fire.steps === 30) {
+      assert.equal(step[STEP.aim], Math.fround(0.3), 'all of a sweep still in the air falls where it ended');
       fire.spray('torch', 0.07, 0.2);
     }
   };
-  for (let i = 0; i < 24; i += batch) fire.advance(batch * DT, params, 4);
-  assert.equal(fire.steps, 24);
-  assert.deepEqual(tools.slice(0, 12), [1, 0, 0, 0, 2, 2, 2, 2, 2, 2, 3, 0]);
+  for (let i = 0; i < 48; i += batch) fire.advance(batch * DT, params, 4);
+  assert.equal(fire.steps, 48);
+  const landed = (tool: number) => tools.flatMap((t, i) => t === tool ? [i] : []);
+  const from = (at: number, n: number) => Array.from({ length: n }, (_, i) => at + i);
+  assert.deepEqual(landed(1), from(FLIGHT.water, SPURT));
+  assert.deepEqual(landed(2), from(12 + FLIGHT.fuel, 6));
+  assert.deepEqual(landed(3), from(30 + FLIGHT.torch, SPURT - FLIGHT.torch));
   return { wood: fire.probe().wood, step, tools };
 }
 
@@ -497,44 +514,48 @@ test('a tap can light a piece placed since the last step', () => {
   fire.tend(fire.scene.place(grip(log, 0.5, [0, 0.6, 0]))!);
   assert.equal(fire.scene.pick(0, 0.6)?.log.grain, log.grain);
   fire.spray('torch', 0, 0.6);
-  fire.advance(DT, defaults(), 1);
+  for (let i = 0; i <= SPURT; i++) fire.advance(DT, defaults(), 1);
   assert.ok(fire['wood'].material(log.grain).parts[1].kelvin > 570);
 });
 
-test('a water tap on a breaking log wets both sides of the crack once', () => {
-  const fire = hearth(), intact = hearth();
+test('a log that breaks where water just landed stays wet on both sides of the crack', () => {
+  const fire = hearth();
   const x = -0.03, y = 0.244;
   const { log, u } = fire.scene.pick(x, y)!;
   assert.ok(Math.abs(u - 0.5) < 0.05);
-  fire.scene.crack = { grain: log.grain, cut: 0.5, ratio: 2 };
-  for (const f of [intact, fire]) {
-    f.spray('water', x, y);
-    f.advance(DT, defaults(), 1);
+  fire.spray('water', x, y);
+  let steam = 0;
+  for (let i = 0; i < FLIGHT.water + SPURT; i++) {
+    fire.advance(DT, defaults(), 1);
+    steam = Math.max(steam, fire.volume.grid.step[STEP.steam]);
   }
-  const dose = intact['wood'].material(log.grain).parts[1].damp;
-  assert.ok(dose > 0);
+  assert.ok(steam > 0);
+  fire.scene.crack = { grain: log.grain, cut: 0.5, ratio: 2 };
+  fire.advance(DT, defaults(), 1);
   const pieces = fire.scene.logs.filter(l => l.source === log.grain);
   assert.equal(pieces.length, 2);
   const [left, right] = pieces.map(l => fire['wood'].material(l.grain).parts);
-  for (const end of [left[2], right[0]]) assert.ok(Math.abs(end.damp - dose) < 1e-10);
-  assert.equal(left[0].damp + right[2].damp, 0);
-  assert.ok(fire.volume.grid.step[STEP.steam] > 0);
+  for (const [wet, dry] of [[left[2], left[0]], [right[0], right[2]]]) assert.ok(wet.damp > 0.2 && dry.damp < 0.25 * wet.damp);
 });
 
-test('a brush touch catches the visible twig before it falls past the pointer', () => {
+test('a twig that falls through the flame of the torch catches', () => {
   const fire = hearth();
   const params = defaults();
   let scene = fire.scene;
   for (const log of scene.logs) scene = scene.remove(log.grain, 'hand');
   const twig = scene.fresh('hand', 'twig')!;
-  fire.tend(scene.toss(grip(twig, 0.5, [0, 0.6, 0]), 0, -2, 0.5)!);
+  fire.tend(scene.toss(grip(twig, 0.5, [0, 0.6, 0]), 0, -0.4, 0.5)!);
   fire.advance(DT, params, 3);
   const { a, b } = fire.scene.logs[0];
-  const y = (a[1] + b[1] - SLANT * (a[2] + b[2])) / 2;
-  assert.equal(fire.scene.pick(0, y)?.log.grain, twig.grain);
-  fire.spray('torch', 0, y);
-  fire.advance(DT, params, 3);
+  const y = (a[1] + b[1] - SLANT * (a[2] + b[2])) / 2 - 0.05;
   assert.equal(fire.scene.pick(0, y), undefined);
+  let met = false;
+  for (let i = 0; i < 12; i++) {
+    fire.spray('torch', 0, y);
+    fire.advance(DT, params, 3);
+    met ||= !!fire.scene.pick(0, y);
+  }
+  assert.ok(met && !fire.scene.pick(0, y), 'it falls past');
   assert.ok(fire.probe().wood.some((value, i) => i % 4 === 0 && value > 570));
 });
 

@@ -24,12 +24,12 @@ struct BedLight { floor: vec3f, pool: f32, room: vec3f, shadow: f32 }
 @group(0) @binding(18) var<storage, read_write> bed_out: array<BedLight>;
 @group(0) @binding(19) var<storage, read> bed: array<BedLight>;
 @group(0) @binding(20) var<storage, read> wood: array<vec4f>;
+/** For each fuel slot the place of its film, counted from one. Then the films, as film.ts packs them. */
+@group(0) @binding(22) var<storage, read> films: array<u32>;
 
 const HAZE: f32 = 0.12;
 const NEAR_LIGHT: f32 = 1.5;
 const FAR_LIGHT: f32 = 1.5;
-/** The heat of a face that only a torch can give it, from the first of it to a full white spot. */
-const TORCHED: vec2f = vec2f(1510.0, 1760.0);
 const FAR_SHARE: vec3f = vec3f(0.38, 0.33, 0.18);
 const LIGHT_SPAN: f32 = 0.05;
 /** How far along the bed the coals read its heat, meters, so neighbours glow out of step. */
@@ -158,8 +158,51 @@ fn flame_deep(g: vec2f, z: f32, open: f32) -> vec4f {
 struct Surf {
   albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, depth: f32,
   floor_light: f32, glow: vec3f, stone: f32, timber: f32, open: f32, stop: f32, ash: f32,
-  /** How wet the wood is here, and how much fuel coats it. */
-  film: vec2f,
+  /** How wet the wood is here, how much fuel coats it, how hot a torch left it and how well its fuel burns. */
+  film: vec4f,
+}
+
+const ALONG: u32 = 32u;
+const AROUND: u32 = 16u;
+const FILM_SLOTS: u32 = 256u;
+const FILM_HEAD: u32 = 16u;
+
+const TRAIL: vec2u = vec2u(0x5bd1e995u, 0x2545f491u);
+fn film_cell(at: u32, i: u32, j: u32) -> vec4f { return unpack4x8unorm(films[at + i * AROUND + j % AROUND]); }
+
+/** The liquid on a piece at a share `u` of its grain, for the pixel at `g` and `depth`. */
+fn film_on(place: u32, u: f32, g: vec2f, depth: f32, bark: f32) -> vec4f {
+  if (place == 0u) { return vec4f(0.0); }
+  let at = FILM_SLOTS + (place - 1u) * (FILM_HEAD + ALONG * AROUND);
+  let head = array(bitcast<vec4f>(vec4u(films[at], films[at + 1u], films[at + 2u], 0u)),
+    bitcast<vec4f>(vec4u(films[at + 4u], films[at + 5u], films[at + 6u], 0u)),
+    bitcast<vec4f>(vec4u(films[at + 7u], films[at + 8u], films[at + 9u], 0u)));
+  let z = WALL + SPAN_Z * depth;
+  let p = vec3f((g.x - 0.5 * f32(V.nx)) * V.cell, g.y * V.cell + SLANT * z, z) - head[0].xyz;
+  let turn = atan2(dot(p, head[2].xyz), dot(p, head[1].xyz)) / 6.2831853;
+  // Trickles wander over the bark.
+  let v = f32(AROUND) * (fract(turn + 1.0) + 0.012 * sin(97.0 * u + 3.0 * bark)) + 15.5;
+  let w = clamp(f32(ALONG) * u - 0.5 + 0.35 * sin(31.0 * turn + 11.0 * u) + 0.20 * sin(71.0 * turn), 0.0, f32(ALONG) - 1.001);
+  let i = u32(w);
+  let j = u32(v);
+  let f = vec2f(fract(w), fract(v));
+  let cells = at + FILM_HEAD;
+  let s = mix(mix(film_cell(cells, i, j), film_cell(cells, i + 1u, j), f.x),
+    mix(film_cell(cells, i, j + 1u), film_cell(cells, i + 1u, j + 1u), f.x), f.y);
+  // Half a full film already wets the bark through. The raised grain dries first, so an edge breaks up along it.
+  let film = smoothstep(vec2f(0.03), vec2f(0.15), s.xy + 0.05 * (bark - 0.4) * step(vec2f(0.004), s.xy));
+  // What the bark cannot hold runs down it in rivulets. Fuel runs at half the speed.
+  let loose = smoothstep(vec2f(0.13, 0.17), vec2f(0.34, 0.38), s.xy);
+  if (max(loose.x, loose.y) <= 0.0) { return vec4f(film, s.zw); }
+  let t = (f32(V.tick % 36000u) + V.alpha) * V.dt * select(1.0, 0.5, loose.y > loose.x);
+  // Each takes a lane of its own. A bead swells it as it slides past, and light catches one side of the round.
+  let lane = (p.x + 0.003 * noise(TRAIL, p.y * 38.0, p.x * 20.0) + 0.0020 * bark) / 0.0125;
+  let own = i32(floor(lane));
+  let bead = smoothstep(-0.2, 0.7, noise(TRAIL, f32(own) + 0.5, p.y * 24.0 + 5.0 * t));
+  let wide = (0.0013 + 0.0021 * bead) * (1.0 + 0.4 * lattice(TRAIL, own, 5));
+  let across = (fract(lane) - 0.5 - 0.3 * lattice(TRAIL, own, 7)) * 0.0125 / max(wide, 0.8 * V.pitch);
+  let glint = exp(-3.0 * (across + 0.35) * (across + 0.35)) * (0.10 + 0.90 * bead) * smoothstep(-0.5, 0.1, lattice(TRAIL, own, 11));
+  return vec4f(film + loose * step(vec2f(0.5), film) * glint, s.zw);
 }
 
 // Where along the grain a wood pixel lies: the section below it and how far toward the next.
@@ -179,16 +222,13 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
   let c = textureLoad(surf_c, p, 0);
   var state = vec3f(0.0);
   var decay = 0.0;
-  var film = vec2f(0.0);
+  var film = vec4f(0.0);
   if (c.y < 0.0) {
     let t = along(b.z);
     let owner = owner_of(c.y);
     let k = 1u + 3u * owner + u32(t.x);
     state = mix(section_state(wood[k]), section_state(wood[k + 1u]), t.y);
-    if (V.film != 0u) {
-      let row = arrayLength(&wood) / 2u + k;
-      film = mix(wood[row].xy, wood[row + 1u].xy, t.y);
-    }
+    if (V.film != 0u) { film = film_on(films[owner], b.z, g, a.a, a.b); }
     // Only a carried pixel holds a correction, so its piece's visit decides how much is left.
     if (c.y > -1.0) {
       let elapsed = V.tick - visits.piece[owner].tick;
@@ -215,7 +255,7 @@ fn ember_color(temp: f32, offset: f32, direct: bool) -> vec3f {
 
 // One pixel of the surface cache, with temperature, fraction consumed and scorch on wood.
 // `decay` is what remains of a carried correction.
-fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32, film: vec2f) -> Surf {
+fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32, film: vec4f) -> Surf {
   var n = b.xyw * 2.0 - 1.0;
   // A negative marker samples the bed, with -1.5 directly below.
   var mark = c.x;
@@ -265,13 +305,21 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32, film
     glow = charred * (soot_color(max(temp, 0.0)) * min(0.8, opening + through)
       + vec3f(0.09, 0.008, 0.0) * warm * albedo * (1.0 - ash));
     albedo = mix(albedo, vec3f(0.69 * a.g / (a.g + 0.054)), ash);
-    // No flame heats a face this far. Only a torch does, and the spot it leaves cools in view.
-    if (face > TORCHED.x) { glow += soot_color(face) * smoothstep(TORCHED.x, TORCHED.y, face) * (0.07 + 0.5 * saturate(0.75 - 3.0 * a.b) + 0.6 * c.z); }
+    // No flame heats a face as far as a torch. The spot it leaves cools in view.
+    if (film.z > 0.0) { glow += soot_color(1180.0 + 610.0 * film.z) * smoothstep(0.02, 0.75, film.z) * (0.07 + 0.5 * saturate(0.75 - 3.0 * a.b) + 0.6 * c.z); }
     // Water darkens the grain and shuts off its glow. Fuel stains it. Both fill the loose ash.
     if (film.x + film.y > 0.0) {
-      albedo *= mix(vec3f(1.0), vec3f(0.24, 0.25, 0.27), film.x) * mix(vec3f(1.0), vec3f(0.62, 0.46, 0.30), film.y);
-      ash *= 1.0 - 0.9 * max(film.x, film.y);
-      glow *= 1.0 - 0.85 * film.x;
+      let wet = min(film.xy, vec2f(1.0));
+      albedo *= mix(vec3f(1.0), vec3f(0.24, 0.25, 0.27), wet.x) * mix(vec3f(1.0), vec3f(0.60, 0.37, 0.17), wet.y);
+      ash *= 1.0 - 0.9 * max(wet.x, wet.y);
+      glow *= 1.0 - 0.9 * wet.x;
+      // Burning fuel hugs the bark before its flames stand clear.
+      if (film.w > 0.0) {
+        let t = (f32(V.tick % 36000u) + V.alpha) * V.dt;
+        let lick = noise(TRAIL, g.x * V.cell * 70.0, g.y * V.cell * 42.0 - 7.0 * t) + 0.6 * noise(TRAIL, g.x * V.cell * 170.0 + 9.0, g.y * V.cell * 90.0 - 11.0 * t);
+        let low = 4.0 * film.w * (1.0 - film.w);
+        glow += wet.y * (film.w * lick * max(lick, 0.0) * vec3f(0.20, 0.050, 0.004) + low * saturate(lick) * vec3f(0.005, 0.012, 0.040));
+      }
     }
   } else if (mark < 0.0) {
     // The lightest parts of each flake have the thickest coat. Peel
@@ -441,7 +489,9 @@ fn remnant(in: Block) -> @location(0) vec4f {
   let t = along(b.z);
   let i = u32(t.x);
   let state = mix(section_state(R.state[i]), section_state(R.state[i + 1u]), t.y);
-  var s = unpack(a, b, c, grid_at(pos), state, R.decay, mix(R.state[i].yz, R.state[i + 1u].yz, t.y));
+  // Its film keeps its place while it fades. The block's pixel says where on the piece this was.
+  let film = film_on(u32(R.state[0].y), b.z, grid_at(vec4f(texel + 0.5, 0.0, 0.0)), a.a, a.b);
+  var s = unpack(a, b, c, grid_at(pos), state, R.decay, film);
   // Air reaches the fresh faces, so the cracks light up before a block goes. Then the glow eats it from its sides.
   let now = R.crumbs[in.index];
   let eaten = (1.0 - now.w) * (0.4 + 0.3 * block.w);
@@ -560,7 +610,7 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     // Keep detail in the split when several bright tongues overlap.
     let reflection = direct * inverseSqrt(1.0 + 36.0 * direct * direct);
     light = mix(light, bounce + vec3f(11.4, 4.6, 0.65) * reflection, s.timber);
-    let gloss = max(s.film.x, 0.8 * s.film.y);
+    let gloss = max(min(s.film.x, 1.0), 0.8 * min(s.film.y, 1.0));
     if (gloss > 0.0) {
       // A wet face mirrors the flames beside it as sharp glints along the grain.
       let mirror = uv + vec2f(0.16 * n.x, 0.10 * n.y + 0.04) * vec2f(f32(V.ny) / f32(V.nx), 1.0);
@@ -568,7 +618,10 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
       // Flames stand above and beside the pile, so only a narrow band of the round throws them back.
       let band = saturate(1.0 - 5.0 * abs(n.y - 0.52 + 0.25 * abs(n.x)));
       let glint = 0.012 + 0.85 * band * band * band;
-      rgb += (1.0 - cover) * gloss * glint * (flame + 0.3 * i_far) * V.tint.rgb;
+      // Rivulets stand proud of the bark and catch the fire from any side.
+      let runs = max(s.film.xy - 1.0, vec2f(0.0));
+      let shine = mix(mix(V.tint.rgb, vec3f(1.0), 0.25 * step(1.0, s.film.x)), vec3f(1.0, 0.36, 0.05), saturate(s.film.y - s.film.x));
+      rgb += (1.0 - cover) * (gloss * glint * (flame + 0.3 * i_far) + max(runs.x, runs.y) * (0.022 + 0.18 * flame + 0.34 * i_far)) * shine;
     }
   }
   if (s.stone > 0.0) {

@@ -157,7 +157,7 @@ export class Volume {
     const totals = k.bind(pipes.totals, { 0: g, 1: f, 2: s });
     const sparks = k.bind(pipes.sparks, { 0: g, 1: f, 2: s, 3: particles.sparks, 4: this.grid.gas, 5: linear });
     const lead = k.bind(pipes.lead, { 2: s, 3: particles.spray });
-    const fly = k.bind(pipes.fly, { 0: g, 1: f, 2: s, 3: particles.spray, 4: this.grid.gas, 5: linear }, SPRAY / 64);
+    const fly = k.bind(pipes.fly, { 0: g, 2: s, 3: particles.spray, 4: this.grid.gas, 5: linear }, SPRAY / 64);
     this.sparks = (encoder, passes) => {
       let pass = passes.compute(encoder, 'sparks');
       pass = passes.stage(pass, 'sparks/sources');
@@ -217,7 +217,7 @@ export class Volume {
   step(encoder: GPUCommandEncoder, passes: Passes, air = true): void {
     const { step, stepUint, stepUniform } = this.grid;
     this.k.device.queue.writeBuffer(stepUniform, 0, step);
-    if (stepUint[STEP.tool] || step[STEP.steam] > 0) this.airborne = SPRAY_LASTS;
+    if (stepUint[STEP.sent] || stepUint[STEP.tool] || step[STEP.steam] || step[STEP.hiss + 2] || step[STEP.drip + 3]) this.airborne = SPRAY_LASTS;
     else if (this.airborne) this.airborne--;
     this.advance[this.current](encoder, passes, air);
     if (air) this.current = 1 - this.current;

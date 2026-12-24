@@ -8,7 +8,7 @@ export const modules = {
   emit: ['camera', 'noise', 'view', 'light', 'emit'],
   pyramid: ['pyramid'],
   frame: ['view', 'frame'],
-  composite: ['camera', 'view', 'light', 'material', 'composite', 'heat-map'],
+  composite: ['camera', 'noise', 'view', 'light', 'material', 'composite', 'heat-map'],
   stream: ['noise', 'view', 'light', 'jet', 'stream'],
   surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
   tone: ['tone'],

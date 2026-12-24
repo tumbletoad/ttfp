@@ -43,6 +43,12 @@ fn sample(age: i32) -> vec4f {
   return vec4f(X[k], X[k + 1u], X[k + 2u], X[k + 3u]);
 }
 
+/** Where the press of a sample is aimed at this moment. */
+fn target_of(s: vec4f) -> vec2f {
+  let k = AIM_AT + 4u * u32(s.w);
+  return mix(vec2f(X[k], X[k + 1u]), vec2f(X[k + 2u], X[k + 3u]), V.alpha);
+}
+
 /** The torch's pipe, from beyond the bottom of the picture up to where its flame leaves. */
 fn pipe(w: Way, aim: vec2f, side: f32, u: f32, shown: f32) -> Piece {
   let d = normalize(aim - w.source);
@@ -58,25 +64,23 @@ fn pipe(w: Way, aim: vec2f, side: f32, u: f32, shown: f32) -> Piece {
 
 fn ribbon(vi: u32, tool: u32, link: u32) -> Piece {
   let steps = flight(tool);
-  // The target follows the hand. Between the two, the stream still flies where it was sent.
   var newest = -1;
   for (var age = 0; age < i32(steps) + 2; age++) {
     if (u32(sample(age).z) == tool) { newest = age; break; }
   }
   if (newest < 0) { return nowhere(); }
-  var aim = sample(newest).xy;
-  let before = sample(newest + 1);
-  if (newest == 0 && u32(before.z) == tool) { aim = mix(before.xy, aim, V.alpha); }
 
   let half = 0.5 * f32(V.w) * V.pitch;
-  let w = way(tool, aim, half);
   let side = 2.0 * f32(vi & 1u) - 1.0;
   var step = link;
   var links = LINKS;
   // Once the hand lets go, the torch's flame shrinks back into its pipe.
   let burning = select(1.0, saturate(1.0 - (f32(newest) + V.alpha - 1.0) / steps), newest > 0);
   if (tool == 3u) {
-    if (link < PIPE) { return pipe(w, aim, side, (f32(link) + f32(vi >> 1u)) / f32(PIPE), min(1.0, 2.0 * burning)); }
+    if (link < PIPE) {
+      let aim = target_of(sample(newest));
+      return pipe(way(tool, aim, half), aim, side, (f32(link) + f32(vi >> 1u)) / f32(PIPE), min(1.0, 2.0 * burning));
+    }
     step -= PIPE;
     links -= PIPE;
   }
@@ -84,16 +88,28 @@ fn ribbon(vi: u32, tool: u32, link: u32) -> Piece {
   let age = t * steps + 1.0 - V.alpha;
   let lo = sample(i32(age));
   let hi = sample(i32(age) + 1);
-  var there = select(0.0, 1.0, u32(lo.z) == tool);
-  var sent = aim;
+  // Both ends of a link must belong to one press. Each press keeps its own target.
+  let head = sample(i32(f32(step) / f32(links) * steps + 1.0 - V.alpha));
+  let tail = sample(i32(f32(step + 1u) / f32(links) * steps + 1.0 - V.alpha));
+  var there = select(0.0, 1.0, u32(head.z) == tool && u32(tail.z) == tool && head.w == tail.w);
+  var mine = head;
   if (tool == 3u && newest > 0) {
     there = 1.0 - smoothstep(burning - 0.25, burning, t);
-  } else if (there > 0.0) { sent = select(lo.xy, mix(lo.xy, hi.xy, fract(age)), u32(hi.z) == tool); }
+    mine = sample(newest);
+  }
+  if (there == 0.0 && u32(head.z) != tool) { return nowhere(); }
+  // The target follows the hand. On its way to it, the stream still flies where it was sent.
+  let aim = target_of(mine);
+  let w = way(tool, aim, half);
+  var sent = aim;
+  if (all(lo.zw == mine.zw)) { sent = select(lo.xy, mix(lo.xy, hi.xy, fract(age)), all(hi.zw == mine.zw)); }
 
   let s = receding(t, w.depth);
   let near = receding(t - 0.01, w.depth);
   let far = receding(t + 0.01, w.depth);
-  let lag = 2.6 * s * (1.0 - s) * (sent - aim);
+  var lag = 2.6 * s * (1.0 - s) * (sent - aim);
+  // A flame this short whips round with its pipe instead of trailing far behind it.
+  if (tool == 3u) { lag *= min(1.0, 0.02 / max(length(lag), 1e-4)); }
   // Material moves with the stream, so the pattern on it does too.
   let spot = X[COUNT] - age;
   var p = along_way(w, aim, s) + lag;
@@ -121,7 +137,7 @@ fn drop(vi: u32, s: u32) -> Piece {
   let speed = length(v);
   let axis = select(vec2f(1.0, 0.0), v / max(speed, 1e-4), speed > 1e-4);
   var radius = max(0.55 * V.pitch, 0.5 * size);
-  var along = radius + select(0.0042, 0.0017, kind == 1.0) * speed;
+  var along = radius + select(0.0042, 0.0018, kind == 1.0) * speed;
   if (kind == 3.0) { along = radius + 0.0075 * speed; }
   if (kind == 4.0) {
     radius = (0.004 + 0.0035 * size) * (1.0 + 2.4 * (1.0 - left));
@@ -130,6 +146,10 @@ fn drop(vi: u32, s: u32) -> Piece {
     let grown = 1.0 - left;
     radius = (0.016 + 0.062 * sqrt(grown)) * (0.55 + 0.45 * size);
     along = radius;
+  } else if (kind == 7.0) {
+    // A petal of the crown widens and thins as it leaves the hit.
+    radius = size * (0.45 + 0.75 * (1.0 - left));
+    along = radius * 1.2 + 0.006 * speed;
   } else if (kind == 6.0) { along = radius * (1.0 + 1.6 * left) + 0.004 * speed; }
   let q = select(2.6, 3.2, kind == 4.0) * (2.0 * vec2f(f32(vi & 1u), f32(vi >> 1u)) - 1.0);
   // Thin what a fast or tiny drop spreads over more of the picture than it covers.
@@ -246,15 +266,28 @@ fn stream_fs(in: Piece) -> @location(0) vec4f {
   let fire = in.state.x;
   let soft = exp(-0.5 * dot(in.q, in.q) * 1.7) * in.state.z;
   if (in.kind.x == 1.0) {
-    // Each one catches the fire at its own angle.
+    // Clear in the middle with a dark rim. The fire behind comes through one side, upside down,
+    // and only a few turn a bright point to the eye.
     let turned = fract(0.618 * in.kind.y);
-    let shine = (0.25 + 0.85 * turned * turned) * mix(vec3f(0.07, 0.12, 0.15), vec3f(0.72, 0.42, 0.18), saturate(fire + 0.5 * turned - 0.25));
-    let core = soft * soft;
-    return smoothstep(0.0, 0.3, left) * vec4f(shine * (0.18 * soft + 0.95 * core), 0.55 * soft);
+    let q = in.q / 1.25;
+    let body = 1.0 - smoothstep(0.45, 1.15, length(q));
+    let rim = smoothstep(0.35, 0.90, length(q));
+    let tint = mix(vec3f(0.05, 0.10, 0.13), vec3f(0.60, 0.25, 0.07), saturate(1.4 * fire + 0.3 * turned));
+    let lens = smoothstep(0.6, -0.9, q.y + 0.4 * q.x) * (0.06 + 0.22 * fire);
+    let glint = bell(length(q - vec2f(-0.30, 0.34)) / 0.30) * (0.16 + 0.80 * smoothstep(0.78, 0.98, turned));
+    return in.state.z * smoothstep(0.0, 0.3, left) * body * vec4f(tint * lens + glint * mix(tint, vec3f(0.70, 0.55, 0.40), 0.5), 0.14 + 0.30 * rim);
   }
-  if (in.kind.x == 2.0) { return soft * smoothstep(0.0, 0.3, left) * vec4f(vec3f(0.05, 0.013, 0.001) + fire * vec3f(0.75, 0.26, 0.03), 0.9); }
+  if (in.kind.x == 7.0) {
+    // Thin glass, torn at the far edge, bright only where it folds.
+    let fold = noise(HAZY, in.q.y * 2.2 + 5.3 * in.kind.y, in.q.x * 0.7 + 3.0 * (1.0 - left));
+    let torn = smoothstep(-0.5, 0.5, fold + 0.9 * left - 0.3 * in.q.x);
+    let shine = mix(vec3f(0.07, 0.12, 0.15), vec3f(0.72, 0.42, 0.18), saturate(0.2 + fire + 0.4 * fold));
+    let fade = left * sqrt(left) * torn * exp(-0.8 * dot(in.q, in.q));
+    return fade * vec4f(shine * (0.07 + 0.16 * bell((fold - 0.12) / 0.17)), 0.20);
+  }
+  if (in.kind.x == 2.0) { return soft * smoothstep(0.0, 0.3, left) * vec4f(vec3f(0.05, 0.013, 0.001) + fire * vec3f(0.48, 0.13, 0.010), 0.9); }
   if (in.kind.x == 3.0) { return vec4f(soft * soot_color(1250.0 + 750.0 * left) * 1.6, 0.0); }
-  if (in.kind.x == 6.0) { return vec4f(soft * left * vec3f(2.3, 0.62, 0.05), 0.0); }
+  if (in.kind.x == 6.0) { return vec4f(soft * left * vec3f(1.5, 0.36, 0.02), 0.0); }
   // Vary the fold by slot and let it turn as the wisp spreads. Ease it out as the air
   // stalls, when the travel axis can reverse in one step.
   var q = in.q;

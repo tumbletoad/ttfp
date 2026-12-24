@@ -195,7 +195,7 @@ export class Renderer {
   /** Solver steps projected, and how far the display stands toward the next. */
   private ticks = 0;
   private spraying = false;
-  /** Whether any wood is wet or coated with fuel. */
+  /** Whether any wood holds water or fuel or glows from a torch. */
   film = false;
   private alpha = 1;
   private streakGroup!: GPUBindGroup;
@@ -616,7 +616,7 @@ export class Renderer {
     });
     const hearth: Record<number, Resource> = {
       0: this.viewBuf, 1: this.soot, 2: this.therm, 3: flame, 8: this.linear, 9: a,
-      4: this.lights[0].out, 5: this.lights[1].out, 6: this.lights[2].out, 7: this.lights[3].out,
+      4: this.lights[0].out, 5: this.lights[1].out, 6: this.lights[2].out, 7: this.lights[3].out, 22: this.poses.films,
       13: air ?? flame, 16: this.aux, 17: this.stops, 19: this.bedLight,
     };
     this.compositeGroup = bind(d, this.pipes.composite, { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table });
@@ -658,7 +658,7 @@ export class Renderer {
     this.alpha = alpha;
     v[28] = g.step[STEP.aim];
     v[29] = g.step[STEP.aim + 1];
-    v[30] = g.step[STEP.contact] > 0 ? g.stepUint[STEP.tool] : 0;
+    v[30] = Number(g.step[STEP.contact] > 0 && g.stepUint[STEP.tool] === 3);
     u[31] = Number(this.film);
 
     this.device.queue.writeBuffer(this.viewBuf, 0, this.view);
