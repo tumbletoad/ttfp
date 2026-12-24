@@ -123,45 +123,158 @@ const EMBERS_LIGHT: f32 = 0.1;
 
 /// What one pixel of the hearth shows, before the flames.
 #[derive(Clone, Copy, Default, PartialEq)]
-pub(crate) struct Surface {
+pub(crate) struct Surface<T = f32> {
     /// Reflectance, linear sRGB.
-    pub(crate) albedo: [f32; 3],
+    pub(crate) albedo: [T; 3],
     /// Unit normal: x to the right, y up, z toward the viewer.
-    pub(crate) normal: [f32; 3],
+    pub(crate) normal: [T; 3],
     /// Share of the fire's near and far light that reaches the surface, and the
     /// share that reaches it head-on where it faces the viewer. Flames stand in front
     /// of the wall, but mostly above and beside the wood.
-    pub(crate) near: f32,
-    pub(crate) far: f32,
-    pub(crate) front: f32,
+    pub(crate) near: T,
+    pub(crate) far: T,
+    pub(crate) front: T,
     /// Emissivity of the surface where it glows, and its temperature relative to the
     /// embers below it, kelvin.
-    pub(crate) glow: f32,
-    pub(crate) heat: f32,
+    pub(crate) glow: T,
+    pub(crate) heat: T,
     /// Share of the light of the embers in its column that reaches the surface.
-    pub(crate) ember_light: f32,
+    pub(crate) ember_light: T,
     /// Share of the pixel in front of the bed and the wood, or within `INSET` of the
     /// wood's edge, where gas can burn: the flow's own solids, drawn as fine as the
     /// picture.
-    pub(crate) gas: f32,
+    pub(crate) gas: T,
+}
+
+/// The wall, but for its color. It faces the viewer, and only the far light reaches it.
+pub(crate) const WALL: Surface = Surface {
+    albedo: [0.0; 3],
+    normal: [0.0, 0.0, 1.0],
+    near: 0.0,
+    far: WALL_LIGHT,
+    front: 1.0,
+    glow: 0.0,
+    heat: 0.0,
+    ember_light: 0.0,
+    gas: 1.0,
+};
+
+/// How many values a surface has.
+const VALUES: usize = 13;
+
+impl<T> Surface<T> {
+    fn values(self) -> [T; VALUES] {
+        let ([r, g, b], [x, y, z]) = (self.albedo, self.normal);
+        let (near, far, front, glow, heat) =
+            (self.near, self.far, self.front, self.glow, self.heat);
+        let (ember, gas) = (self.ember_light, self.gas);
+        [r, g, b, x, y, z, near, far, front, glow, heat, ember, gas]
+    }
+
+    fn of([r, g, b, x, y, z, near, far, front, glow, heat, ember, gas]: [T; VALUES]) -> Self {
+        Self {
+            albedo: [r, g, b],
+            normal: [x, y, z],
+            near,
+            far,
+            front,
+            glow,
+            heat,
+            ember_light: ember,
+            gas,
+        }
+    }
 }
 
 impl Surface {
     pub(crate) fn mix(self, other: Surface, t: f32) -> Surface {
-        let lerp = |a: f32, b: f32| a + (b - a) * t;
-        let lerp3 =
-            |a: [f32; 3], b: [f32; 3]| [lerp(a[0], b[0]), lerp(a[1], b[1]), lerp(a[2], b[2])];
-        Surface {
-            albedo: lerp3(self.albedo, other.albedo),
-            normal: lerp3(self.normal, other.normal),
-            near: lerp(self.near, other.near),
-            far: lerp(self.far, other.far),
-            front: lerp(self.front, other.front),
-            glow: lerp(self.glow, other.glow),
-            heat: lerp(self.heat, other.heat),
-            ember_light: lerp(self.ember_light, other.ember_light),
-            gas: lerp(self.gas, other.gas),
+        let (a, b) = (self.values(), other.values());
+        Surface::of(std::array::from_fn(|n| a[n] + (b[n] - a[n]) * t))
+    }
+}
+
+/// What each pixel of the hearth shows, row 0 at the top. Each row holds one value of all
+/// its pixels, then the next, so the renderer lights several pixels at once.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Surfaces {
+    width: usize,
+    values: Vec<f32>,
+    /// The rows that show only the wall, the same all over but for its color.
+    bare: Vec<bool>,
+}
+
+impl Surfaces {
+    pub(crate) fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            values: vec![0.0; VALUES * width * height],
+            bare: vec![false; height],
         }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.values.is_empty()
+    }
+
+    fn set(&mut self, column: usize, row: usize, surface: Surface) {
+        self.bare[row] = false;
+        for (n, value) in surface.values().into_iter().enumerate() {
+            self.values[(VALUES * row + n) * self.width + column] = value;
+        }
+    }
+
+    /// The surfaces along a row of the picture.
+    pub(crate) fn row(&self, row: usize) -> Surface<&[f32]> {
+        let values = &self.values[VALUES * row * self.width..];
+        Surface::of(std::array::from_fn(|n| {
+            &values[n * self.width..(n + 1) * self.width]
+        }))
+    }
+
+    /// Whether a row shows only the wall: surfaces like `WALL`, each of its own color.
+    pub(crate) fn is_bare(&self, row: usize) -> bool {
+        self.bare[row]
+    }
+
+    /// Finds which of `rows` show only the wall, after they were set.
+    fn find_bare(&mut self, rows: Range<usize>) {
+        for row in rows {
+            let values = self.row(row).values();
+            let mut others = values.iter().zip(WALL.values()).skip(WALL.albedo.len());
+            let bare = others.all(|(all, wall)| all.iter().all(|&v| v == wall));
+            self.bare[row] = bare;
+        }
+    }
+
+    /// Turns into `was` as it changes to `now`, `t` of the way.
+    pub(crate) fn blend(&mut self, was: &Self, now: &Self, t: f32) {
+        self.width = now.width;
+        self.values.clear();
+        let values = was.values.iter().zip(&now.values);
+        self.values.extend(values.map(|(a, b)| a + (b - a) * t));
+        self.bare.clear();
+        let bare = was.bare.iter().zip(&now.bare);
+        self.bare.extend(bare.map(|(was, now)| *was && *now));
+    }
+}
+
+#[cfg(test)]
+impl Surfaces {
+    /// The surfaces of a picture `width` wide, from its top left corner.
+    pub(crate) fn from_pixels(width: usize, pixels: &[Surface]) -> Self {
+        let mut surfaces = Self::new(width, pixels.len() / width);
+        for (p, &surface) in pixels.iter().enumerate() {
+            surfaces.set(p % width, p / width, surface);
+        }
+        surfaces
+    }
+
+    pub(crate) fn pixels(&self) -> impl Iterator<Item = Surface> {
+        let rows = self.values.len() / (VALUES * self.width).max(1);
+        (0..rows * self.width).map(|p| {
+            let row = self.row(p / self.width).values();
+            Surface::of(row.map(|values| values[p % self.width]))
+        })
     }
 }
 
@@ -198,8 +311,7 @@ pub(crate) struct Scene {
     pieces: Noise,
     blocks: Noise,
     bricks: Noise,
-    /// What each pixel shows, row 0 at the top.
-    surfaces: Vec<Surface>,
+    surfaces: Surfaces,
 }
 
 impl Scene {
@@ -216,8 +328,9 @@ impl Scene {
     ) -> Self {
         let mut scene = Self::plan(key, shape, view_height, spread);
         scene.logs = scene.stack(clock);
-        scene.surfaces = vec![Surface::default(); scene.width * scene.height];
+        scene.surfaces = Surfaces::new(scene.width, scene.height);
         scene.draw(0..scene.width, 0..scene.height);
+        scene.surfaces.find_bare(0..scene.height);
         scene
     }
 
@@ -247,7 +360,7 @@ impl Scene {
             pieces: Noise::new(&mut rng),
             blocks: Noise::new(&mut rng),
             bricks: Noise::new(&mut rng),
-            surfaces: Vec::new(),
+            surfaces: Surfaces::default(),
         }
     }
 
@@ -284,7 +397,7 @@ impl Scene {
             let y = (self.height - row) as f32 * self.pitch - 0.5 * self.pitch;
             for column in columns.clone() {
                 let x = (column as f32 + 0.5) * self.across - self.half_width();
-                self.surfaces[row * self.width + column] = self.surface(x, y);
+                self.surfaces.set(column, row, self.surface(x, y));
             }
         }
     }
@@ -322,9 +435,14 @@ impl Scene {
             }
         }
         self.logs = logs;
+        let mut drawn = self.height..0;
         for (column, rows) in rows.into_iter().enumerate() {
+            if !rows.is_empty() {
+                drawn = drawn.start.min(rows.start)..drawn.end.max(rows.end);
+            }
             self.draw(column..column + 1, rows);
         }
+        self.surfaces.find_bare(drawn);
     }
 
     /// The frame the hearth is laid out for: its width and height in pixels, and how
@@ -349,7 +467,7 @@ impl Scene {
         bed_half(2.0 * self.half_width(), spread)
     }
 
-    pub(crate) fn surfaces(&self) -> &[Surface] {
+    pub(crate) fn surfaces(&self) -> &Surfaces {
         &self.surfaces
     }
 
@@ -540,17 +658,7 @@ impl Scene {
         let soot = 1.0 - 0.6 * (-reach).exp();
         let albedo =
             [0, 1, 2].map(|c| soot * (BRICK[c] * tone + (MORTAR[c] - BRICK[c] * tone) * joint));
-        Surface {
-            albedo,
-            normal: [0.0, 0.0, 1.0],
-            near: 0.0,
-            far: WALL_LIGHT,
-            front: 1.0,
-            glow: 0.0,
-            heat: 0.0,
-            ember_light: 0.0,
-            gas: 1.0,
-        }
+        Surface { albedo, ..WALL }
     }
 
     /// The top of the hearth stone in front of the bed. The fire's light reaches it as
@@ -922,8 +1030,8 @@ mod tests {
         let shape = (160, 80, 1.0);
         let mut scene = Scene::new(3, shape, VIEW, 1.0, 0.0);
         let bed = |scene: &Scene| -> Vec<f32> {
-            let lit = |s: &Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
-            scene.surfaces.iter().map(lit).collect()
+            let lit = |s: Surface| s.glow + 4.0 * s.albedo[1] + s.gas;
+            scene.surfaces.pixels().map(lit).collect()
         };
         let start = bed(&scene);
         for n in 1..=2400 {
