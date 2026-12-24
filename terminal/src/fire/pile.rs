@@ -34,8 +34,8 @@ const CRUMBLES: f32 = 0.93;
 const CHARRING: f32 = 180.0;
 /// The torn ends of a log that snapped glow for about this long, seconds.
 const TORN: f32 = 60.0;
-/// A new log comes from in front of the hearth, over this long, seconds, and passes this
-/// far over its place, meters.
+/// A new log comes up from below the picture, over this long, seconds, and passes this far
+/// over its place, meters.
 pub(crate) const BRINGING: f32 = 1.0;
 const OVER: f32 = 0.055;
 
@@ -146,6 +146,7 @@ impl Log {
         let near = |a: f32, b: f32, by: f32| (a - b).abs() <= by;
         let (b, d) = (self.b(), other.b());
         self.grain == other.grain
+            && self.depth == other.depth
             && self.end_on == other.end_on
             && self.carried == other.carried
             && near(self.start, other.start, fine)
@@ -182,7 +183,7 @@ impl Log {
     }
 
     /// Puts the log `done` of the way along its path to where it lies, 0 to 1: up from below
-    /// the picture, level over its place, and down.
+    /// the picture, level over its place, and down. It keeps to its own depth all the way.
     fn bring(&mut self, done: f32) {
         let (a, b) = (self.a, self.b());
         let (lift, put) = (smooth(done / 0.55), smooth((done - 0.6) / 0.4));
@@ -193,8 +194,6 @@ impl Log {
             self.a = ends[0];
         } else {
             *self = Self {
-                // It passes before the fire, and goes down where it belongs.
-                depth: if put == 0.0 { Depth::Front } else { self.depth },
                 faces: self.faces,
                 ..Self::new(ends, self.radius, self.girth, self.grain)
             };
@@ -633,7 +632,7 @@ impl Cut {
         let looks = |log: Log| Log {
             charred: ((clock - turn.laid) as f32 / CHARRING).clamp(0.0, 1.0),
             burnt: 0.7 * whole + 0.3 * gone,
-            depth: if log.carried { log.depth } else { self.depth },
+            depth: self.depth,
             ..log
         };
         let mut log = if self.end_on {
@@ -764,8 +763,8 @@ mod tests {
     }
 
     /// Over an evening every place gets several logs. A log is never far from where it was
-    /// a step before, comes from below the picture, and is gone only once it has sunk out
-    /// of sight or has fallen apart.
+    /// a step before nor at another depth, comes from below the picture, and is gone only
+    /// once it has sunk out of sight or has fallen apart.
     #[test]
     fn logs_come_burn_down_and_go_without_a_jump() {
         const STEP: f64 = 1.0 / 60.0;
@@ -788,6 +787,7 @@ mod tests {
                             assert!(broke || hidden, "{log:?} appeared in sight");
                             continue;
                         };
+                        assert_eq!(was.depth, log.depth, "{log:?} jumped from {was:?}");
                         if was.torn == [0.0; 2] && log.torn != [0.0; 2] {
                             continue;
                         }

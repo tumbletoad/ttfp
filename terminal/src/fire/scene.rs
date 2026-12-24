@@ -480,8 +480,8 @@ impl Scene {
                 *log = *shown;
             }
         }
-        // A log lights and warms what lies near it, down to the bed. One on its way there
-        // passes in front of it all. For each column, the rows to draw again.
+        // A log lights and warms what lies near it, down to the bed. One on its way there is
+        // still cold. For each column, the rows to draw again.
         let mut rows = vec![0..0; self.width];
         let column = |x: f32| (((x + self.half_width()) / self.across) as usize).min(self.width);
         let row = |y: f32| self.height - ((y / self.pitch) as usize).min(self.height);
@@ -711,15 +711,10 @@ impl Scene {
         nearest
     }
 
-    /// The pixel at `(x, y)`: the wall or the floor, then the logs behind the fire, the
-    /// bed, and the logs on it, each covering what is behind by how much of the pixel it
-    /// fills. The logs in front hide the flames too.
+    /// The pixel at `(x, y)`: the wall and the logs behind the fire, or the floor before it,
+    /// then the bed, and the logs on it, each covering what is behind by how much of the
+    /// pixel it fills. The logs in front hide the flames too.
     fn surface(&self, x: f32, y: f32, near: &[Near]) -> Surface {
-        let mut s = if y < self.brink(x) {
-            self.floor(x, y)
-        } else {
-            self.wall(x, y)
-        };
         let fill = |d: f32| (d / self.pitch + 0.5).clamp(0.0, 1.0);
         let lay = |s: Surface, n: usize| {
             let (along, across, outside) = self.logs[n].local([x, y]);
@@ -733,9 +728,12 @@ impl Scene {
         };
         let here = |log: &&Near| log.apart(x, y) < self.pitch;
         let back = |log: &&Near| self.logs[log.n].depth == Depth::Back;
-        for log in near.iter().filter(back).filter(here) {
-            (s, _) = lay(s, log.n);
-        }
+        let mut s = if y < self.brink(x) {
+            self.floor(x, y)
+        } else {
+            let behind = near.iter().filter(back).filter(here);
+            behind.fold(self.wall(x, y), |s, log| lay(s, log.n).0)
+        };
         let bed = fill(self.bed_top(x) - y) * fill(y - self.brink(x)).max(self.spilled(x, y));
         if bed > 0.0 && self.bed_depth(x) > 0.0 {
             s = s.mix(self.bed(x, y, near), bed);
@@ -1050,6 +1048,7 @@ pub(crate) fn smooth(x: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use super::pile::What;
     use super::*;
 
     const VIEW: f32 = 0.8;
@@ -1214,6 +1213,48 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|&n| n > 2000), "{seen:?} pixels of them");
+    }
+
+    /// A new log for behind the flames comes up behind them and the bed: from the step before
+    /// it sets out until it has landed it hides no flame, and nothing of it shows over the
+    /// floor in front.
+    #[test]
+    fn a_log_for_behind_the_flames_comes_up_behind_them() {
+        let (width, height) = (240, 120);
+        let mut seen = 0;
+        for key in 1..=12 {
+            let mut scene = Scene::new(key, (width, height, 1.0), VIEW, 1.0, 0.0);
+            let lands_behind = |beat: &Beat| {
+                let before = scene.stack(beat.at - 0.01);
+                let new = |log: &Log| !before.iter().any(|was| was.grain == log.grain);
+                let landed = scene.stack(beat.at + 1.01);
+                let mut behind = landed.iter().filter(|log| log.depth == Depth::Back);
+                beat.what == What::Brought && behind.any(new)
+            };
+            let mut beat = scene.next_beat(0.0);
+            while !lands_behind(&beat) {
+                beat = scene.next_beat(beat.at);
+            }
+            scene.burn_to(beat.at - 0.01);
+            let before: Vec<Surface> = scene.surfaces.pixels().collect();
+            let mut shown = 0;
+            for n in 1..=66 {
+                scene.burn_to(beat.at + f64::from(n) / 60.0);
+                for (p, now) in scene.surfaces.pixels().enumerate() {
+                    let x = (p % width) as f32 * scene.across - scene.half_width();
+                    let y = (height - p / width) as f32 * scene.pitch;
+                    let was = before[p];
+                    let gas = (now.gas - was.gas).abs();
+                    assert!(gas < 0.05, "seed {key}, step {n}: {gas} of a flame hidden");
+                    let wood = (now.albedo[0] - was.albedo[0]).abs() > 0.02;
+                    let floor = y < scene.brink(x);
+                    assert!(!(wood && floor), "seed {key}, step {n}: wood on the floor");
+                    shown += usize::from(wood);
+                }
+            }
+            seen += usize::from(shown > 0);
+        }
+        assert!(seen > 8, "{seen} logs show on their way");
     }
 
     /// The last of a log goes bit by bit: right before it is taken away nothing of it shows,
