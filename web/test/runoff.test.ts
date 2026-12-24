@@ -3,11 +3,13 @@ import { test } from 'node:test';
 import { BED_TOP, SLANT } from '../src/camera';
 import type { Fire } from '../src/fire';
 import { FLIGHT, SPURT } from '../src/flight';
+import { FILMS } from '../src/film';
 import { DT, STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import { below } from '../src/runoff';
-import { grip, type Log } from '../src/scene';
-import type { Tool } from '../src/wood';
+import { seedOf } from '../src/rng';
+import { grip, Scene, type Log } from '../src/scene';
+import { type Tool, Wood } from '../src/wood';
 import { hearth } from './hearth';
 
 const params = defaults();
@@ -191,4 +193,78 @@ test('a dried hearth keeps no liquid, runoff or flare', () => {
   press(fire, 'fuel', 0.2, 0.244, 12, 120 / DT);
   assert.ok(!fire['wood'].films.any && !fire['runoff'].active);
   assert.equal(stepUint[STEP.burning], 0);
+});
+
+test('a change of grid or resolution keeps the hold and what is in the air', () => {
+  // The liquid lands on the same steps, whatever Auto does meanwhile.
+  const landings = (tool: Tool, steps: number, change?: (fire: Fire) => void) => {
+    const fire = hearth(37, 960, 440), log: string[] = [];
+    press(fire, tool, -0.02, 0.25, steps, 40, n => {
+      const { step, stepUint } = fire.volume.grid, tool = stepUint[STEP.tool];
+      log.push([stepUint[STEP.sent], tool, tool && step[STEP.aim], step[STEP.contact]].join());
+      if (n === 7 || n === 16) change?.(fire);
+    });
+    return { log, wet: [...fire['wood'].films.live.values()].map(f => sum(f.water) + sum(f.fuel)) };
+  };
+  for (const [tool, steps] of [['fuel', 1], ['water', 40], ['fuel', 40], ['torch', 40]] as const) {
+    const plain = landings(tool, steps);
+    let rows = 128;
+    assert.deepEqual(landings(tool, steps, fire => fire.resize(960, 440, rows = 320 - rows)), plain, tool);
+    // A lower level also draws fewer pixels, so the picture's shape rounds a little.
+    let small = false;
+    const { log } = landings(tool, steps, fire => (small = !small) ? fire.resize(643, 295, 96) : fire.resize(960, 440, 128));
+    assert.deepEqual(log, plain.log, tool);
+  }
+});
+
+test('another shape of window ends the press, and what was in the air still lands where it shows', () => {
+  const fire = hearth(37, 960, 440);
+  fire.spray('fuel', -0.02, 0.25);
+  run(fire, 1);
+  fire.spray('fuel', -0.02, 0.25);
+  fire.resize(440, 960, 128);
+  let sent = 0, landed = 0;
+  run(fire, 40, () => {
+    const { step, stepUint } = fire.volume.grid;
+    sent += stepUint[STEP.sent];
+    if (stepUint[STEP.tool]) landed++;
+    if (stepUint[STEP.tool]) assert.equal(step[STEP.aim], Math.fround(-0.02));
+  });
+  assert.equal(sent, 0);
+  assert.equal(landed, 1);
+});
+
+test('wood that loses its film to another piece dries and stops burning at once', () => {
+  const key = seedOf(17);
+  const middle = (log: Log) => ({ log, u: 0.5, point: [0, 1, 2].map(j => (log.a[j] + log.b[j]) / 2 + (j === 2 ? log.ra : 0)) as [number, number, number] });
+  for (const liquid of ['water', 'fuel'] as const) {
+    const scene = new Scene(key, 5120, 900, 1), wood = new Wood(key);
+    wood.layout(scene);
+    const parts = (log: Log) => wood.material(log.grain).parts;
+    const [first, ...rest] = scene.logs.slice(0, FILMS + 1);
+    assert.equal(rest.length, FILMS);
+    const bare = () => {
+      for (const log of scene.logs.filter(l => wood.logs.has(l.grain) && !wood.films.get(l.grain))) {
+        assert.deepEqual(parts(log).map(p => [p.damp, p.coat, p.flash]), [[0, 0, 0], [0, 0, 0], [0, 0, 0]]);
+      }
+    };
+    wood.pour(liquid, middle(first), 4, 0.085);
+    if (liquid === 'fuel') wood.spray('torch', middle(first));
+    assert.ok(parts(first)[1].damp || parts(first)[1].flash);
+    for (const log of rest) wood.pour(liquid, middle(log), 30, 0.085);
+    assert.equal(wood.films.live.size, FILMS);
+    assert.ok(!wood.films.get(first.grain));
+    bare();
+    // A split needs a place more. The driest piece gives way, and only to a part that is wet.
+    const cut = rest.at(-1)!;
+    wood.pour(liquid, middle(rest[0]), 1, 0.085);
+    const [left, right] = [0, 1].map(i => ({ ...cut, grain: 9000 + i }));
+    wood['split'](wood.logs.get(cut.grain)!, left, right, 0.5, 0);
+    assert.equal(wood.films.live.size, FILMS);
+    bare();
+    for (const grain of [left.grain, right.grain]) {
+      const film = wood.films.get(grain);
+      assert.deepEqual(wood.material(grain).parts.map(p => p.damp + p.coat), [0, 1, 2].map(i => film ? film.damp[i] + film.coat[i] : 0));
+    }
+  }
 });

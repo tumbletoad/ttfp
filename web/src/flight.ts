@@ -53,9 +53,4 @@ export class Flight {
   stop(): void {
     this.sending = undefined;
   }
-
-  clear(): void {
-    this.stop();
-    this.ring.fill(undefined);
-  }
 }

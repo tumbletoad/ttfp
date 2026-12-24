@@ -364,7 +364,7 @@ test('only exposed coals take water and brush heat, once per tick even across pa
   fire.spray('water', 0, y);
   assert.equal(fire.advance(0, params, 3), 0);
   assert.equal(front(), 1);
-  fire.resize(1440, 900, 192);
+  fire.resize(1200, 900, 192);
   const run = (steps: number) => { for (let i = 0; i < steps; i++) fire.advance(DT, params, 3); };
   run(2 * FLIGHT.water);
   assert.equal(front(), 1);

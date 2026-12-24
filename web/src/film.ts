@@ -65,7 +65,7 @@ export class Film {
   private readonly rise = new Float64Array(AROUND);
   private readonly facing = new Float64Array(AROUND);
 
-  constructor(private readonly key: Key, grain: number, readonly index: number) {
+  constructor(private readonly key: Key, grain: number, public index = 0) {
     for (let i = 0; i < ALONG; i++) {
       const r = 0.5 + 0.5 * lattice(key, grain, i);
       this.lead[i] = 0.2 + 1.5 * r * r;
@@ -285,8 +285,8 @@ export class Film {
   }
 
   /** The film on the part of the piece between two points of its grain. */
-  part(from: number, to: number, grain: number, index: number): Film {
-    const film = new Film(this.key, grain, index);
+  part(from: number, to: number, grain: number): Film {
+    const film = new Film(this.key, grain);
     for (let i = 0; i < ALONG; i++) {
       const source = Math.min(ALONG - 1, Math.floor((from + (i + 0.5) / ALONG * (to - from)) * ALONG));
       for (const name of ['water', 'fuel', 'fire', 'torched'] as const) {
@@ -340,7 +340,8 @@ export class Films {
   private readonly floats = new Float32Array(this.words.buffer);
   private readonly bytes = new Uint8Array(this.words.buffer);
 
-  constructor(private readonly key: Key) {}
+  /** `lost` hears of a piece whose film gave its place to another. */
+  constructor(private readonly key: Key, private readonly lost: (grain: number) => void) {}
 
   get(grain: number): Film | undefined { return this.live.get(grain); }
 
@@ -351,6 +352,7 @@ export class Films {
     const wet = (f: Film) => f.damp[0] + f.damp[1] + f.damp[2] + f.coat[0] + f.coat[1] + f.coat[2];
     const [grain, film] = [...this.live].reduce((a, b) => wet(b[1]) < wet(a[1]) ? b : a);
     this.live.delete(grain);
+    this.lost(grain);
     return film.index;
   }
 
@@ -365,8 +367,10 @@ export class Films {
     if (!film) return;
     this.live.delete(parent);
     for (const [grain, from, to] of [[left, 0, cut], [right, cut, 1]]) {
-      const part = film.part(from, to, grain, this.free());
-      if (!part.empty) this.live.set(grain, part);
+      const part = film.part(from, to, grain);
+      if (part.empty) continue;
+      part.index = this.free();
+      this.live.set(grain, part);
     }
   }
 

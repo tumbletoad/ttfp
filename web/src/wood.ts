@@ -238,7 +238,10 @@ export class Wood {
   readonly films: Films;
 
   constructor(private readonly patches: Key) {
-    this.films = new Films(patches);
+    this.films = new Films(patches, grain => {
+      const fuel = this.logs.get(grain);
+      if (fuel) this.soak(fuel);
+    });
   }
 
   get autoFeed(): boolean {

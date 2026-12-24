@@ -347,8 +347,9 @@ export class Fire {
   /** A resize can land between solver steps. Light the new grid before its first draw. */
   resize(w: number, h: number, rows: number): void {
     this.stopStirring();
-    this.hand = undefined;
-    this.flight.clear();
+    // Another shape of window moves the picture under the hand. A new grid or resolution only rounds its shape.
+    // Either way, what is in the air lands where it shows.
+    if (Math.abs(w / h - this.scene.width / this.scene.height) > 0.02) this.cease();
     if (this.fit(w, h, rows) && this.age) {
       const encoder = this.k.device.createCommandEncoder();
       this.renderer.project(encoder, this.passes, this.reach(), this.volume, false);
