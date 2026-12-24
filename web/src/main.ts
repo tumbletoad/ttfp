@@ -478,6 +478,13 @@ async function start(): Promise<void> {
   let zone = 0;
   /** Where a finger calls the tiles. In a small window they reach far down, and the fire must stay in reach. */
   let brow = 0;
+  /** Whether a mouse is at the top of the window. It holds the tiles for as long as it stays. */
+  let over = false;
+  /** Whether a tap called the tiles. A finger does not leave, so this lapses. */
+  let called = false;
+  const showTools = (): void => {
+    document.body.classList.toggle('tools', !paused.open && (panel.open ? roomy : over || called || tiles.some(t => t.matches(':focus-visible'))));
+  };
   const sizeUi = () => {
     const safe = getComputedStyle(digits);
     const { ui, tile, gap, inset, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
@@ -521,18 +528,13 @@ async function start(): Promise<void> {
       t.style.setProperty('--aside', inside - middle + 'px');
       t.style.setProperty('--below', foot - from.offsetTop - t.offsetTop - t.offsetHeight + 'px');
     }
+    // A new size can take the room above open settings, or give it back.
+    showTools();
   };
   sizeUi();
   window.addEventListener('resize', sizeUi);
 
   let idleTimer = 0;
-  /** Whether a mouse is at the top of the window. It holds the tiles for as long as it stays. */
-  let over = false;
-  /** Whether a tap called the tiles. A finger does not leave, so this lapses. */
-  let called = false;
-  const showTools = (): void => {
-    document.body.classList.toggle('tools', !paused.open && (panel.open ? roomy : over || called || tiles.some(t => t.matches(':focus-visible'))));
-  };
   const hideControls = (): void => {
     clearTimeout(idleTimer);
     called = false;

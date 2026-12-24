@@ -1024,6 +1024,44 @@ await withChrome({}, async (browser, origin) => {
       return f;
     },
     async settings() {
+      // While a size changes with the settings open, only the tiles in sight can be pressed.
+      const resized = async () => {
+        const f = await open(1280, 720, { reduced: true }), { page } = f, { mouse, keyboard } = page;
+        const ui = size => page.click(`[name=ui][value="${size}"]`);
+        const show = async () => { await mouse.move(200, 600); await keyboard.press('h'); await page.click('#screen'); };
+        const spot = async () => { const b = await page.locator('[data-tool=move]').boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+        const wide = () => page.setViewportSize({ width: 1280, height: 720 }), low = () => page.setViewportSize({ width: 1280, height: 420 });
+        await show();
+        const seen = await spot();
+        for (const [what, away, back] of [['interface size', () => ui(150), () => ui(100)], ['window', low, wide]]) {
+          await away();
+          await f.hidden(`${what}, no room`);
+          await back();
+          await f.shown(`${what}, room again`);
+          await settle(page);
+          await mouse.click(...await spot());
+          assert.equal(await f.pressed(), 'move', `${what}: a tile in sight`);
+          await keyboard.press('Escape');
+          await show();
+          for (const where of ['where it was', 'where it waits']) {
+            await away();
+            await f.hidden(`${what}, no room`);
+            await settle(page);
+            const [x, y] = where === 'where it was' ? seen : await spot();
+            await mouse.click(x, Math.max(2, y));
+            assert.equal(await page.evaluate(() => document.querySelector('#panel').open), false, 'a press beside the settings closes them');
+            assert.equal(await f.pressed(), '', `${what}: a tile out of sight, ${where}`);
+            await show();
+            await back();
+            await f.shown(`${what}, room again`);
+          }
+        }
+        await mouse.click(...await spot());
+        assert.equal(await f.pressed(), 'move', 'a tile in sight after all of it');
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      };
+      await resized();
       const f = await open(1440, 900, { reduced: true }), { page } = f, { mouse, keyboard } = page;
       assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#bar')).transitionProperty), 'none');
       await mouse.move(700, 100);
