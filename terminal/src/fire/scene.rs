@@ -79,6 +79,12 @@ const FIBER: f32 = 0.006;
 /// with what lies within this far of it, meters, which it warms.
 const SHOWS: f32 = 0.2;
 const NEARBY: f32 = 0.12;
+/// A log lies still if since the last picture it changed by no more than this many times what
+/// shows.
+const STILL: f32 = 1.5;
+/// What waits to be drawn again gets its turn within about this long on the wood's clock,
+/// seconds.
+const WAIT: f64 = 0.5;
 /// The warmth of a log does not show from this far, meters.
 const FAR: f32 = 0.3;
 /// Spacing of the growth rings on the cut end of a log, meters.
@@ -379,6 +385,12 @@ pub(crate) struct Scene {
     bark: Noise,
     bricks: Noise,
     surfaces: Surfaces,
+    /// The time on the wood's clock the picture was last burnt down to, the rows of each
+    /// column that show the wood a little out of date since and wait to be drawn, and the
+    /// column whose turn comes next.
+    clock: f64,
+    waiting: Vec<Range<usize>>,
+    turn: usize,
 }
 
 impl Scene {
@@ -396,6 +408,8 @@ impl Scene {
         let mut scene = Self::plan(key, shape, view_height, spread);
         scene.logs = scene.stack(clock);
         scene.surfaces = Surfaces::new(scene.width, scene.height);
+        scene.waiting = vec![0..0; scene.width];
+        scene.clock = clock;
         scene.draw(0..scene.width, 0..scene.height);
         scene.surfaces.find_bare(0..scene.height);
         scene
@@ -428,6 +442,9 @@ impl Scene {
             bark: Noise::new(&mut rng),
             bricks: Noise::new(&mut rng),
             surfaces: Surfaces::default(),
+            clock: 0.0,
+            waiting: Vec::new(),
+            turn: 0,
         }
     }
 
@@ -494,46 +511,73 @@ impl Scene {
     }
 
     /// Burns the wood in the picture down to what it is at `clock`. Only what has changed
-    /// enough to show is drawn again: a log as it moves, and one that lies still now and
-    /// then as it burns thinner.
+    /// enough to show is drawn again. A log that moves is drawn at once. One that lies still
+    /// and burns thinner, and what either lights and warms, change too little for anyone to
+    /// see when. They wait for their turn, a few columns in each picture, so no picture takes
+    /// much longer to draw than the last.
     pub(crate) fn burn_to(&mut self, clock: f64) {
         let fine = SHOWS * self.pitch.min(self.across);
         let mut logs = self.stack(clock);
         for log in &mut logs {
-            if let Some(shown) = self.logs.iter().find(|shown| shown.looks_like(log, fine)) {
+            if let Some(shown) = self
+                .logs
+                .iter()
+                .find(|shown| shown.unlike(log, fine) <= 1.0)
+            {
                 *log = *shown;
             }
         }
-        // A log lights and warms what lies near it, down to the bed. One on its way there is
-        // still cold. For each column, the rows to draw again.
-        let mut rows = vec![0..0; self.width];
-        let column = |x: f32| (((x + self.half_width()) / self.across) as usize).min(self.width);
-        let row = |y: f32| self.height - ((y / self.pitch) as usize).min(self.height);
+        // The rows of each column to draw at once, beside those that wait.
+        let mut now = vec![0..0; self.width];
+        let mut waiting = std::mem::take(&mut self.waiting);
         for (these, those) in [(&self.logs, &logs), (&logs, &self.logs)] {
             for log in these.iter().filter(|log| !those.contains(log)) {
-                let [mut left, mut right, mut bottom, mut top] = log.bounds();
-                if !log.carried {
-                    (left, right, bottom, top) = (left - NEARBY, right + NEARBY, 0.0, top + NEARBY);
+                let bounds = log.bounds();
+                let still = |other: &Log| other.unlike(log, fine) <= STILL;
+                if log.carried || !those.iter().any(still) {
+                    self.cover(&mut now, bounds);
                 }
-                let (first, last) = (row(top).saturating_sub(1), row(bottom));
-                for rows in &mut rows[column(left)..(column(right) + 1).min(self.width)] {
-                    *rows = if rows.start == rows.end {
-                        first..last
-                    } else {
-                        rows.start.min(first)..rows.end.max(last)
-                    };
+                // A log lights and warms what lies near it, down to the bed. One on its way
+                // there is still cold, so nothing of it waits.
+                if !log.carried {
+                    let [left, right, _, top] = bounds;
+                    let near = [left - NEARBY, right + NEARBY, 0.0, top + NEARBY];
+                    self.cover(&mut waiting, near);
                 }
             }
         }
         self.logs = logs;
-        let mut drawn = self.height..0;
-        for (column, rows) in rows.into_iter().enumerate() {
+        let share = (clock - self.clock) / WAIT;
+        let mut turns = (share * self.width as f64).ceil() as usize;
+        self.clock = clock;
+        // Turns go round the columns, so none waits longer for those that change all the time.
+        for column in (self.turn..self.width).chain(0..self.turn) {
+            if turns > 0 && !waiting[column].is_empty() {
+                turns -= 1;
+                self.turn = column + 1;
+                let waits = std::mem::take(&mut waiting[column]);
+                now[column] = both(now[column].clone(), waits);
+            }
+        }
+        let mut drawn = 0..0;
+        for (column, rows) in now.into_iter().enumerate() {
             if !rows.is_empty() {
-                drawn = drawn.start.min(rows.start)..drawn.end.max(rows.end);
+                drawn = both(drawn, rows.clone());
                 self.draw(column..column + 1, rows);
             }
         }
+        self.waiting = waiting;
         self.surfaces.find_bare(drawn);
+    }
+
+    /// Adds the pixels of a box, its left, right, bottom and top, to the `rows` of each column.
+    fn cover(&self, rows: &mut [Range<usize>], [left, right, bottom, top]: [f32; 4]) {
+        let column = |x: f32| (((x + self.half_width()) / self.across) as usize).min(self.width);
+        let row = |y: f32| self.height - ((y / self.pitch) as usize).min(self.height);
+        let across = column(left)..(column(right) + 1).min(self.width);
+        for rows in &mut rows[across] {
+            *rows = both(rows.clone(), row(top).saturating_sub(1)..row(bottom));
+        }
     }
 
     /// The frame the hearth is laid out for: its width and height in pixels, and how
@@ -1123,6 +1167,17 @@ impl Scene {
     }
 }
 
+/// The least range that holds two of them.
+fn both(a: Range<usize>, b: Range<usize>) -> Range<usize> {
+    if a.is_empty() {
+        b
+    } else if b.is_empty() {
+        a
+    } else {
+        a.start.min(b.start)..a.end.max(b.end)
+    }
+}
+
 /// Thickness of the layer of air on a grid of cells `h` meters wide that hot wood and
 /// embers give off gas into, meters: `LAYER`, and at least a cell and a half.
 pub(crate) fn layer(h: f32) -> f32 {
@@ -1689,8 +1744,34 @@ mod tests {
         assert!(seen > 10, "{seen} logs");
     }
 
+    /// Checks the picture against `whole`, the one its logs make when all of it is drawn at
+    /// once. What waits for its turn shows the wood in its place all the same, but how warm it
+    /// is may show late, so that is checked once it has had its turn.
+    fn assert_as_drawn_at_once(scene: &Scene, whole: &mut Scene, when: &str) {
+        let (width, height) = (scene.width, scene.height);
+        whole.logs = scene.logs.clone();
+        whole.draw(0..width, 0..height);
+        let pixels = scene.surfaces.pixels().zip(whole.surfaces.pixels());
+        for (p, (now, then)) in pixels.enumerate() {
+            let tone = (now.albedo[1] - then.albedo[1]).abs();
+            let gas = (now.gas - then.gas).abs();
+            let heat = (now.heat - then.heat).abs();
+            let (x, y) = (p % width, p / width);
+            let waits = scene.waiting[x].contains(&y);
+            let fits = if waits {
+                tone < 0.1 && gas < 0.6
+            } else {
+                tone < 0.01 && gas < 0.01 && heat < 8.0
+            };
+            assert!(
+                fits,
+                "{when}, {x}, {y}, waits {waits}: off by {tone}, {gas}, {heat} K"
+            );
+        }
+    }
+
     /// However the wood falls, burns away and is replaced, the picture holds nothing of where
-    /// it lay before: it is the one these logs make when all of it is drawn at once.
+    /// it lay before.
     #[test]
     fn wood_leaves_nothing_behind_in_the_picture() {
         let shape = (160, 80, 1.0);
@@ -1699,23 +1780,105 @@ mod tests {
             let mut whole = Scene::new(key, shape, VIEW, 1.0, 0.0);
             let mut beat = scene.next_beat(0.0);
             for n in 0..8 {
+                let when = format!("seed {key}, event {n}");
                 for step in 0..10 {
                     scene.burn_to(beat.at + 0.12 * f64::from(step));
-                    whole.logs = scene.logs.clone();
-                    whole.draw(0..160, 0..80);
-                    let pixels = scene.surfaces.pixels().zip(whole.surfaces.pixels());
-                    for (p, (now, then)) in pixels.enumerate() {
-                        let tone = (now.albedo[1] - then.albedo[1]).abs();
-                        let gas = (now.gas - then.gas).abs();
-                        let heat = (now.heat - then.heat).abs();
-                        let at = (p % 160, p / 160);
-                        assert!(
-                            tone < 0.01 && gas < 0.01 && heat < 8.0,
-                            "seed {key}, event {n}, {at:?}: off by {tone}, {gas}, {heat} K"
-                        );
-                    }
+                    assert_as_drawn_at_once(&scene, &mut whole, &when);
                 }
+                // By then all that waited has had its turn.
+                scene.burn_to(scene.clock + WAIT);
+                assert!(scene.waiting.iter().all(Range::is_empty), "{when}");
+                assert_as_drawn_at_once(&scene, &mut whole, &when);
                 beat = scene.next_beat(beat.at);
+            }
+        }
+    }
+
+    /// A log on its way to the hearth shows where it is in every picture, also in the first
+    /// ones, when it has hardly moved since the last.
+    #[test]
+    fn a_log_on_its_way_shows_where_it_is() {
+        let shape = (160, 80, 1.0);
+        for key in 1..=4 {
+            let mut scene = Scene::new(key, shape, VIEW, 1.0, 0.0);
+            let mut whole = Scene::new(key, shape, VIEW, 1.0, 0.0);
+            let mut beats = std::iter::successors(Some(scene.next_beat(0.0)), |beat| {
+                Some(scene.next_beat(beat.at))
+            });
+            let brought = beats.find(|beat| beat.what == What::Brought).unwrap();
+            let mut carried = 0;
+            for n in 0..60 {
+                scene.burn_to(brought.at + f64::from(n) / 60.0);
+                if scene.logs.iter().any(|log| log.carried) {
+                    carried += 1;
+                    let when = format!("seed {key}, picture {n}");
+                    assert_as_drawn_at_once(&scene, &mut whole, &when);
+                }
+            }
+            assert!(carried > 20, "seed {key}: on its way in {carried} pictures");
+        }
+    }
+
+    /// Wood that lies still is drawn again bit by bit, so a wide picture takes no longer now
+    /// and then, and whatever waits gets its turn in time, also while a log falls.
+    #[test]
+    fn still_wood_is_drawn_again_bit_by_bit() {
+        let mut pictures = 0;
+        for (key, width, rate) in [(1, 480, 60), (2, 480, 20), (3, 860, 60)] {
+            let mut scene = Scene::new(key, (width, 60, 1.0), VIEW, 1.0, 0.0);
+            let share = (width as f64 / f64::from(rate) / WAIT).ceil() as usize + 1;
+            let mut waited: f64 = 0.0;
+            let mut beat = scene.next_beat(0.0);
+            for _ in 0..4 {
+                scene.burn_to(beat.at - 1.0);
+                let mut since = vec![beat.at; width];
+                for n in 0..4 * rate {
+                    let clock = beat.at + f64::from(n) / f64::from(rate);
+                    let was = scene.surfaces.clone();
+                    let still = scene.rests(scene.clock) == scene.clock;
+                    scene.burn_to(clock);
+                    for (since, waits) in since.iter_mut().zip(&scene.waiting) {
+                        if waits.is_empty() {
+                            *since = clock;
+                        }
+                        waited = waited.max(clock - *since);
+                    }
+                    if !still || scene.rests(clock) != clock {
+                        continue;
+                    }
+                    let mut changed = vec![false; width];
+                    for (p, (was, now)) in was.pixels().zip(scene.surfaces.pixels()).enumerate() {
+                        changed[p % width] |= was != now;
+                    }
+                    let changed = changed.into_iter().filter(|&c| c).count();
+                    assert!(changed <= share, "seed {key} at {clock}: {changed} columns");
+                    pictures += usize::from(changed > 0);
+                }
+                beat = scene.next_beat(beat.at + 4.0);
+            }
+            assert!(
+                waited <= WAIT + 0.001,
+                "seed {key}: a column waits {waited} s"
+            );
+        }
+        assert!(pictures > 50, "{pictures} pictures draw still wood again");
+    }
+
+    /// A column gets its turn in time even if others change in every picture.
+    #[test]
+    fn no_column_waits_for_those_that_keep_changing() {
+        const WIDTH: usize = 160;
+        for column in [0, WIDTH / 2, WIDTH - 1] {
+            let mut scene = Scene::new(1, (WIDTH, 80, 1.0), VIEW, 1.0, 0.0);
+            scene.waiting[column] = 0..80;
+            let mut pictures = 0;
+            while !scene.waiting[column].is_empty() {
+                assert!(f64::from(pictures) < 60.0 * WAIT, "column {column} waits");
+                for other in (0..WIDTH).filter(|&other| other != column) {
+                    scene.waiting[other] = 0..80;
+                }
+                pictures += 1;
+                scene.burn_to(f64::from(pictures) / 60.0);
             }
         }
     }
