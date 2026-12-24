@@ -91,9 +91,11 @@ const GUST_SWING: f32 = 0.25;
 const GUSTS: [(f64, f64, f32); 3] = [(0.4, 2.5, 1.0), (0.2, 1.0, 0.7), (0.1, 0.4, 0.45)];
 /// The air drawn in from in front and behind does not close on a broad flame as a flat
 /// sheet. It folds in between the tongues, in pockets about this far apart, meters, that
-/// last about this long, seconds. There it mixes in more strongly, by up to this share of
-/// its mean, and into the tongues between them more weakly, down to the least. Pockets that
-/// come and go faster than this drown the puffing of the flames.
+/// last about this long, seconds. There it mixes in more strongly than the base rate, by up
+/// to this share of it, and into the tongues between them more weakly, down to the least
+/// share. That floor cuts off only the weak side, so on average about a fifth more air mixes
+/// in than at the base rate. Pockets that come and go faster than this drown the puffing of
+/// the flames.
 const FOLD_SIZE: f64 = 0.07;
 const FOLD_LIFE: f64 = 1.2;
 const FOLD_SWING: f32 = 2.0;
@@ -259,7 +261,7 @@ impl Life {
     }
 
     /// Writes how strongly the air from in front and behind mixes into the gas of each cell of
-    /// `sim`, as a share of its mean.
+    /// `sim`, as a multiple of the base rate. Where the pockets have formed it averages about 1.2.
     pub(crate) fn fill_folds(&self, sim: &mut Sim, t: f64) {
         let (nx, ny, h) = (sim.nx, sim.ny, sim.h);
         let above = |j: usize| ((j as f32 + 0.5) * h - BED_TOP).max(0.0);
