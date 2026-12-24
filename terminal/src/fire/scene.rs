@@ -1545,6 +1545,28 @@ mod tests {
         }
     }
 
+    /// Gas and heat come only from the air beside the wood and the embers.
+    #[test]
+    fn no_empty_air_feeds_the_fire() {
+        let (nx, ny, h) = (240, 160, VIEW / 160.0);
+        // Piles in which a cut end that hardly shows once fed the air far above it.
+        for (seed, clock) in [(4, 400.0), (48, 1500.0), (79, 900.0)] {
+            let scene = Scene::plan(Fire::new(seed).hearth, (nx, ny, 1.0), VIEW, 0.6);
+            let pile = scene.fuel(clock);
+            let hot = |x: f32, y: f32| {
+                y < scene.bed_top(x) || pile.iter().any(|log| log.local([x, y]).2 < 0.0)
+            };
+            for s in scene.ground((nx, ny, h), clock).1 {
+                let near = (0..64).any(|n| {
+                    let turn = std::f32::consts::TAU * (n % 16) as f32 / 16.0;
+                    let out = 0.5 * LAYER * (1 + n / 16) as f32;
+                    hot(s.x + out * turn.cos(), s.y + out * turn.sin())
+                });
+                assert!(near, "seed {seed}: {} of gas at {}, {}", s.gas, s.x, s.y);
+            }
+        }
+    }
+
     /// A hearth at 3 mm a pixel, and its longer logs at `depth`, seen from the side.
     fn wide(key: u64, depth: Depth) -> (Scene, Vec<usize>) {
         let scene = Scene::new(key, (640, 270, 1.0), VIEW, 1.0, 0.0);
