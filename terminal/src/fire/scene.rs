@@ -227,9 +227,10 @@ impl<T> Surface<T> {
 }
 
 impl Surface {
-    pub(crate) fn mix(self, other: Surface, t: f32) -> Surface {
+    /// This and `share` of another that shows beside it in the pixel.
+    fn beside(self, other: Surface, share: f32) -> Surface {
         let (a, b) = (self.values(), other.values());
-        Surface::of(std::array::from_fn(|n| a[n] + (b[n] - a[n]) * t))
+        Surface::of(std::array::from_fn(|n| a[n] + share * b[n]))
     }
 }
 
@@ -349,6 +350,21 @@ impl Near {
         let [left, right, bottom, top] = self.bounds;
         (left - x).max(x - right).max(bottom - y).max(y - top)
     }
+}
+
+/// What the pixels of one column of the picture share.
+struct Column {
+    /// Place of its middle, meters.
+    x: f32,
+    /// How full the bed is, see `bed_edge`, and its top and its bottom edge in the picture,
+    /// meters.
+    edge: f32,
+    top: f32,
+    brink: f32,
+    /// How much light the soot on the wall leaves.
+    soot: f32,
+    /// The logs that can show or warm anything in it, in their order.
+    near: Vec<Near>,
 }
 
 /// A cell of air next to hot wood or embers.
@@ -486,16 +502,24 @@ impl Scene {
     fn draw(&mut self, columns: Range<usize>, rows: Range<usize>) {
         for column in columns {
             let x = (column as f32 + 0.5) * self.across - self.half_width();
-            let near = self.near(x);
+            let at = self.column(x);
+            // Higher up only the wall shows.
+            let tops = at.near.iter().map(|log| log.bounds[3]);
+            let bare = tops.fold(at.top, f32::max) + self.pitch;
             for row in rows.clone() {
                 let y = (self.height - row) as f32 * self.pitch - 0.5 * self.pitch;
-                self.surfaces.set(column, row, self.surface(x, y, &near));
+                let surface = if y > bare {
+                    self.wall(&at, y)
+                } else {
+                    self.surface(&at, y)
+                };
+                self.surfaces.set(column, row, surface);
             }
         }
     }
 
-    /// The logs that can show or warm anything at `x`, in their order.
-    fn near(&self, x: f32) -> Vec<Near> {
+    /// The column of the picture at `x`.
+    fn column(&self, x: f32) -> Column {
         let logs = self.logs.iter().enumerate();
         let near = logs.map(|(n, log)| Near {
             n,
@@ -506,8 +530,16 @@ impl Scene {
                 -WARMTH * (1.0 - log.crumbled()).ln()
             },
         });
-        near.filter(|near| near.apart(x, near.bounds[2]) < FAR)
-            .collect()
+        let near = near.filter(|near| near.apart(x, near.bounds[2]) < FAR);
+        let reach = (x / self.bed_half.max(0.05)).powi(2);
+        Column {
+            x,
+            edge: self.bed_edge(x),
+            top: self.bed_top(x),
+            brink: self.brink(x),
+            soot: 1.0 - 0.6 * (-reach).exp(),
+            near: near.collect(),
+        }
     }
 
     /// Burns the wood in the picture down to what it is at `clock`. Only what has changed
@@ -732,14 +764,14 @@ impl Scene {
         FLOOR + self.bed_depth(x)
     }
 
-    /// How much of the pixel at `(x, y)` in front of the bed its spilled pieces cover.
+    /// How much of the pixel at `y` in front of the bed its spilled pieces cover.
     /// Each piece of the bed lies out to its own distance, so fewer lie farther out.
-    fn spilled(&self, x: f32, y: f32) -> f32 {
-        let out = (self.brink(x) - y) / (SPILL * self.bed_edge(x)).max(1e-6);
+    fn spilled(&self, at: &Column, y: f32) -> f32 {
+        let out = (at.brink - y) / (SPILL * at.edge).max(1e-6);
         if !(0.0..1.0).contains(&out) {
             return 0.0;
         }
-        let (near, next, key) = self.pieces.cells(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
+        let (near, next, key) = self.pieces.cells(at.x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
         // The key also sets the piece's ash, so its distance takes the key's next digit.
         let lies = (4.0 * (key + 1.0)).fract();
         if lies < out {
@@ -751,9 +783,9 @@ impl Scene {
     /// How hot a point is from the hot faces near it, 0 to 1: the embers, and the
     /// logs other than `own` that lie as deep in the fire. Before and behind the fire
     /// only one side of a log is hot.
-    fn exposure(&self, x: f32, y: f32, own: usize, near: &[Near]) -> f32 {
-        let bed = if self.bed_depth(x) > 0.0 {
-            (y - self.bed_top(x)).max(0.0)
+    fn exposure(&self, at: &Column, y: f32, own: usize) -> f32 {
+        let bed = if at.edge > 0.0 {
+            (y - at.top).max(0.0)
         } else {
             f32::INFINITY
         };
@@ -764,53 +796,48 @@ impl Scene {
             ONE_SIDE
         };
         let warms = |n: usize| n != own && self.logs[n].depth == depth;
-        share * (-self.nearest(x, y, near, warms).min(bed) / WARMTH).exp()
+        share * (-self.nearest(at, y, warms).min(bed) / WARMTH).exp()
     }
 
-    /// How far `(x, y)` is from the nearest log for which `warms`, by its warmth, meters.
-    fn nearest(&self, x: f32, y: f32, near: &[Near], warms: impl Fn(usize) -> bool) -> f32 {
+    /// How far a point is from the nearest log for which `warms`, by its warmth, meters.
+    fn nearest(&self, at: &Column, y: f32, warms: impl Fn(usize) -> bool) -> f32 {
         let mut nearest = f32::INFINITY;
-        for log in near.iter().filter(|log| warms(log.n)) {
-            if log.apart(x, y).max(0.0) + log.colder < nearest {
-                let apart = self.logs[log.n].local([x, y]).2.max(0.0);
+        for log in at.near.iter().filter(|log| warms(log.n)) {
+            if log.apart(at.x, y).max(0.0) + log.colder < nearest {
+                let apart = self.logs[log.n].local([at.x, y]).2.max(0.0);
                 nearest = nearest.min(apart + log.colder);
             }
         }
         nearest
     }
 
-    /// The pixel at `(x, y)`: the wall and the logs behind the fire, or the floor before it,
-    /// then the bed, and the logs on it, each covering what is behind by how much of the
-    /// pixel it fills. The logs in front hide the flames too.
-    fn surface(&self, x: f32, y: f32, near: &[Near]) -> Surface {
+    /// The pixel of a column at `y`: the wall and the logs behind the fire, or the floor
+    /// before it, then the bed, and the logs on it, each covering what is behind by how much of
+    /// the pixel it fills. The logs in front hide the flames too. It is drawn from the front,
+    /// so nothing is drawn that does not show.
+    fn surface(&self, at: &Column, y: f32) -> Surface {
         let fill = |d: f32| (d / self.pitch + 0.5).clamp(0.0, 1.0);
-        let lay = |s: Surface, n: usize| {
-            let (along, across, outside) = self.logs[n].local([x, y]);
-            let outside = outside + self.eaten(&self.logs[n], along, across, outside);
-            let cover = fill(-outside) * (1.0 - self.logs[n].crumbled());
+        // What shows so far, and the share of the pixel it leaves to what is behind.
+        let (mut s, mut left) = (Surface::default(), 1.0);
+        let lay = |s: Surface, left: f32, n: usize| {
+            let log = &self.logs[n];
+            let (along, across, outside) = log.local([at.x, y]);
+            let outside = outside + self.eaten(log, along, across, outside);
+            let cover = left * fill(-outside) * (1.0 - log.crumbled());
             if cover > 0.0 {
-                let wood = self.wood(n, x, y, along, across, near);
-                (s.mix(wood, cover), outside)
+                let wood = self.wood(n, at, y, along, across);
+                (s.beside(wood, cover), left - cover, outside)
             } else {
-                (s, outside)
+                (s, left, outside)
             }
         };
-        let here = |log: &&Near| log.apart(x, y) < self.pitch;
         let back = |log: &&Near| self.logs[log.n].depth == Depth::Back;
-        let mut s = if y < self.brink(x) {
-            self.floor(x, y)
-        } else {
-            let behind = near.iter().filter(back).filter(here);
-            behind.fold(self.wall(x, y), |s, log| lay(s, log.n).0)
-        };
-        let bed = fill(self.bed_top(x) - y) * fill(y - self.brink(x)).max(self.spilled(x, y));
-        if bed > 0.0 && self.bed_depth(x) > 0.0 {
-            s = s.mix(self.bed(x, y, near), bed);
-        }
-        let mut gas = fill(y - self.bed_top(x));
-        for front in near.iter().filter(|log| !back(log)).filter(here) {
+        let logs = at.near.iter().rev();
+        let logs = logs.filter(|log| log.apart(at.x, y) < self.pitch);
+        let mut gas = fill(y - at.top);
+        for front in logs.clone().filter(|log| !back(log)) {
             let outside;
-            (s, outside) = lay(s, front.n);
+            (s, left, outside) = lay(s, left, front.n);
             let log = &self.logs[front.n];
             let inset = if log.depth == Depth::Middle {
                 INSET
@@ -819,24 +846,40 @@ impl Scene {
             };
             gas *= fill(outside + inset).max(log.crumbled());
         }
+        if left > 0.0 && at.edge > 0.0 {
+            let bed = fill(at.top - y) * fill(y - at.brink).max(self.spilled(at, y));
+            if bed > 0.0 {
+                s = s.beside(self.bed(at, y), left * bed);
+                left -= left * bed;
+            }
+        }
+        if left > 0.0 {
+            let last = if y < at.brink {
+                self.floor(at, y)
+            } else {
+                for log in logs.filter(back) {
+                    (s, left, _) = lay(s, left, log.n);
+                }
+                self.wall(at, y)
+            };
+            s = s.beside(last, left);
+        }
         Surface { gas, ..s }
     }
 
     /// Sooted firebrick in a running bond, darkest above the fire.
-    fn wall(&self, x: f32, y: f32) -> Surface {
+    fn wall(&self, at: &Column, y: f32) -> Surface {
         let (bw, bh) = BRICK_SIZE;
         let v = (y - FLOOR) / bh;
         let course = v.floor();
-        let u = x / bw + 0.5 * (course.rem_euclid(2.0));
+        let u = at.x / bw + 0.5 * (course.rem_euclid(2.0));
         let brick = u.floor();
         let (fu, fv) = (u - brick, v - course);
         let edge = (fu.min(1.0 - fu) * bw).min(fv.min(1.0 - fv) * bh);
         let joint = (1.0 - (edge - 0.5 * JOINT) / self.pitch).clamp(0.0, 1.0);
         let tone = 0.8 + 0.2 * self.bricks.lattice(brick as i64, course as i64);
-        let reach = (x / self.bed_half.max(0.05)).powi(2);
-        let soot = 1.0 - 0.6 * (-reach).exp();
         let albedo =
-            [0, 1, 2].map(|c| soot * (BRICK[c] * tone + (MORTAR[c] - BRICK[c] * tone) * joint));
+            [0, 1, 2].map(|c| at.soot * (BRICK[c] * tone + (MORTAR[c] - BRICK[c] * tone) * joint));
         Surface { albedo, ..WALL }
     }
 
@@ -844,9 +887,9 @@ impl Scene {
     /// from a long line of flame `LIGHT_HEIGHT` up, so it fades with the distance d
     /// from the bed as h² / (h² + d²), down to the bottom edge of the frame. The front
     /// of the bed, `FRONT_HEIGHT` tall, lights it by the view factor of a long face.
-    fn floor(&self, x: f32, y: f32) -> Surface {
-        let slab = self.bricks.lattice((x / 0.3).floor() as i64, -7);
-        let d = (self.brink(x) - y).max(0.0) / FORESHORTEN;
+    fn floor(&self, at: &Column, y: f32) -> Surface {
+        let slab = self.bricks.lattice((at.x / 0.3).floor() as i64, -7);
+        let d = (at.brink - y).max(0.0) / FORESHORTEN;
         let lit = LIGHT_HEIGHT * LIGHT_HEIGHT / (LIGHT_HEIGHT * LIGHT_HEIGHT + d * d);
         let seen = 0.5 * (1.0 - d / (d * d + FRONT_HEIGHT * FRONT_HEIGHT).sqrt());
         Surface {
@@ -857,7 +900,7 @@ impl Scene {
             front: 0.5,
             glow: 0.0,
             heat: 0.0,
-            ember_light: EMISSIVITY * seen * self.bed_edge(x),
+            ember_light: EMISSIVITY * seen * at.edge,
             gas: 1.0,
         }
     }
@@ -866,7 +909,8 @@ impl Scene {
     /// the seams between them, under patches of ash. The ash lies thicker away from
     /// the logs, where the embers burn down, and covers the front of the bed. The bed
     /// is seen at a low angle, so its pieces look flat.
-    fn bed(&self, x: f32, y: f32, near: &[Near]) -> Surface {
+    fn bed(&self, at: &Column, y: f32) -> Surface {
+        let x = at.x;
         let (first, next, key) = self.pieces.cells(x / CHUNK, (y - FLOOR) / (0.5 * CHUNK));
         let apart = 0.25 * (next - first) * CHUNK;
         let seam =
@@ -875,10 +919,10 @@ impl Scene {
         let (u, v) = (x / CHUNK, 2.0 * y / CHUNK + 90.0);
         let clear = smooth(1.6 * self.lumps.at(f64::from(u), f64::from(v)) + 0.9);
         let (seam, rim) = (seam * clear, clear * (-apart / COAL_RIM).exp());
-        let near_logs = self.log_exposure(x, y, near);
+        let near_logs = self.log_exposure(at, y);
         let (u, v) = (x / STRETCH.0, y / STRETCH.1 + 40.0);
         let stretch = self.lumps.at(f64::from(u), f64::from(v));
-        let open = 1.0 - smooth((y - self.brink(x) + SPILL) / (3.0 * SPILL));
+        let open = 1.0 - smooth((y - at.brink + SPILL) / (3.0 * SPILL));
         let crust = smooth(4.0 * (key + 0.1 - 0.7 * near_logs)).max(open) * (1.0 - seam);
         Surface {
             albedo: [0, 1, 2].map(|c| CHAR[c] + (ASH[c] - CHAR[c]) * crust),
@@ -891,35 +935,35 @@ impl Scene {
                 + COAL_HEAT * key
                 + STRETCH_HEAT * stretch
                 - ASH_COOL * crust
-                - CHAR_COOL * (1.0 - self.bed_edge(x))
+                - CHAR_COOL * (1.0 - at.edge)
                 - 0.4 * CHAR_COOL * (1.0 - near_logs + open),
             ember_light: 0.0,
             gas: 1.0,
         }
     }
 
-    /// Share of the embers' light that reaches a face of wood at `(x, y)` that turns up by
+    /// Share of the embers' light that reaches a face of wood at `y` that turns up by
     /// `up`, the upward part of its normal: the glowing bed below fills the more of its view
     /// the more it faces down and the lower it lies.
-    fn ember_light(&self, x: f32, y: f32, up: f32) -> f32 {
-        let over = (y - self.bed_top(x)).max(0.0);
-        EMISSIVITY * self.bed_edge(x) * 0.5 * (1.0 - up) * (-over / EMBERS_LIGHT).exp()
+    fn ember_light(at: &Column, y: f32, up: f32) -> f32 {
+        let over = (y - at.top).max(0.0);
+        EMISSIVITY * at.edge * 0.5 * (1.0 - up) * (-over / EMBERS_LIGHT).exp()
     }
 
     /// How near the logs are to a point, 0 to 1, as `exposure` counts it.
-    fn log_exposure(&self, x: f32, y: f32, near: &[Near]) -> f32 {
-        (-self.nearest(x, y, near, |_| true) / WARMTH).exp()
+    fn log_exposure(&self, at: &Column, y: f32) -> f32 {
+        (-self.nearest(at, y, |_| true) / WARMTH).exp()
     }
 
     /// Charred wood: near black, split along the grain and checked across it, grey with ash
     /// where it faces up and the fire has burnt it out, and glowing in the cracks and along
     /// the edges where hot faces are near. A log that points at the viewer shows its
     /// cut end.
-    fn wood(&self, n: usize, x: f32, y: f32, along: f32, across: f32, near: &[Near]) -> Surface {
+    fn wood(&self, n: usize, at: &Column, y: f32, along: f32, across: f32) -> Surface {
         let log = &self.logs[n];
         if log.end_on {
             let r = log.round(along, across);
-            return self.end_grain(n, r, [x, y], [along, across], near);
+            return self.end_grain(n, r, at, y, [along, across]);
         }
         let r = log.girth_at(along);
         let (k, end, out) = if along < 0.5 * log.length {
@@ -940,8 +984,8 @@ impl Scene {
             };
             return Surface {
                 normal,
-                ember_light: before * self.ember_light(x, y, normal[1]),
-                ..self.end_grain(n, r, [x, y], [from_middle, across], near)
+                ember_light: before * Self::ember_light(at, y, normal[1]),
+                ..self.end_grain(n, r, at, y, [from_middle, across])
             };
         }
         // Around the log the surface turns away from the viewer, and over the rounded
@@ -1006,7 +1050,7 @@ impl Scene {
 
         // The underside glows plate by plate where it faces the embers, brightest at
         // the edges, and the cracks glow wherever hot faces are near.
-        let hot = self.exposure(x, y, n, near);
+        let hot = self.exposure(at, y, n);
         let below = smooth(0.5 - 2.0 * b * up[1]);
         // The bark chars from the hot side up, and plate by plate.
         let char = smooth(2.4 * log.charred + below * hot + 0.2 * key + 0.15 * fiber - 0.7);
@@ -1050,7 +1094,7 @@ impl Scene {
             front,
             glow: EMISSIVITY * (crack * deep * char).max(plates).max(skin).max(torn),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot.max(torn).sqrt()),
-            ember_light: embers * self.ember_light(x, y, normal[1]),
+            ember_light: embers * Self::ember_light(at, y, normal[1]),
             gas: 1.0,
         }
     }
@@ -1100,14 +1144,7 @@ impl Scene {
     /// growth rings, checks that split it from near the pith out to the bark, and a
     /// rim of bark that glows where the fire is near. `dx` and `dy` lead from the
     /// middle of the end to the point, and `edge` is how far the end reaches that way.
-    fn end_grain(
-        &self,
-        n: usize,
-        edge: f32,
-        [x, y]: [f32; 2],
-        [dx, dy]: [f32; 2],
-        near: &[Near],
-    ) -> Surface {
+    fn end_grain(&self, n: usize, edge: f32, at: &Column, y: f32, [dx, dy]: [f32; 2]) -> Surface {
         let log = &self.logs[n];
         let r = log.radius;
         let out = (dx.hypot(dy) / edge).min(1.0);
@@ -1139,7 +1176,7 @@ impl Scene {
             check = check.max(open * smooth((from_pith - inner) / (0.3 * r)));
         }
         let bark = smooth((out - 0.8) / 0.12);
-        let hot = self.exposure(x, y, n, near);
+        let hot = self.exposure(at, y, n);
         let key = self.bark.lattice(lane, 9100);
         let char = smooth(2.2 * log.charred + 0.8 * hot + 0.25 * wobble - 0.8);
         let hot = hot.max(HEART * smooth(2.0 * log.burnt - 0.7)) * char;
@@ -1161,7 +1198,7 @@ impl Scene {
                     .max(bark * hot * (0.7 + 0.3 * key))
                     .max(0.15 * hot * hot),
             heat: PIECE_HEAT * key - CHAR_COOL * (1.0 - hot),
-            ember_light: self.ember_light(x, y, dome * dy / len),
+            ember_light: Self::ember_light(at, y, dome * dy / len),
             gas: 1.0,
         }
     }
@@ -1418,8 +1455,7 @@ mod tests {
             let from_wood: f32 = sources
                 .iter()
                 .filter(|s| {
-                    scene.log_exposure(s.x, s.y, &scene.near(s.x))
-                        > (-LAYER.max(1.5 * h) / GAP).exp()
+                    scene.log_exposure(&scene.column(s.x), s.y) > (-LAYER.max(1.5 * h) / GAP).exp()
                 })
                 .map(|s| s.gas * h * h)
                 .sum();
@@ -1446,7 +1482,7 @@ mod tests {
             let along = 0.1 + 0.003 * column as f32;
             let across = (0.003 * row as f32 / AROUND).sin() * log.girth_at(along);
             let [x, y] = [0, 1].map(|c| log.a[c] + along * log.axis[c] + across * up[c]);
-            scene.wood(n, x, y, along, across, &scene.near(x))
+            scene.wood(n, &scene.column(x), y, along, across)
         };
         let columns = ((log.length - 0.2) / 0.003) as i32;
         let row = |row| (0..columns).map(|column| point(row, column)).collect();
@@ -1562,10 +1598,10 @@ mod tests {
                         across += 0.0005;
                     }
                     let [x, y] = at(across);
-                    let near = scene.near(x);
-                    let mut without = scene.near(x);
-                    without.retain(|near| near.n != n);
-                    let hidden = scene.surface(x, y, &near) == scene.surface(x, y, &without);
+                    let mut column = scene.column(x);
+                    let shown = scene.surface(&column, y);
+                    column.near.retain(|near| near.n != n);
+                    let hidden = shown == scene.surface(&column, y);
                     gone += usize::from(hidden);
                     turns += usize::from(last.is_some_and(|last| last != hidden));
                     last = Some(hidden);
@@ -1612,8 +1648,8 @@ mod tests {
                     .map(|k| {
                         let along = from + 0.05 + (half.length - 0.09) * (k % 20) as f32 / 20.0;
                         let across = (0.08 * (k / 20) as f32 - 0.8) * log.girth_at(along);
-                        let near = scene.near(log.a[0] + along * log.axis[0]);
-                        scene.wood(n, 0.0, 0.0, along, across, &near).albedo[0]
+                        let at = scene.column(log.a[0] + along * log.axis[0]);
+                        scene.wood(n, &at, 0.0, along, across).albedo[0]
                     })
                     .collect();
                 let mean = tones.iter().sum::<f32>() / tones.len() as f32;
@@ -1670,6 +1706,43 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|&n| n > 2000), "{seen:?} pixels of them");
+    }
+
+    /// Where logs cross, the one in front shows and nothing of those behind it. Over all of
+    /// them the picture shows the wall as it does between them.
+    #[test]
+    fn a_log_in_front_hides_those_behind_it() {
+        let (width, height) = (640, 270);
+        let mut crossed = 0;
+        for key in 1..=4 {
+            let scene = Scene::new(key, (width, height, 1.0), VIEW, 1.0, 0.0);
+            let picture: Vec<Surface> = scene.surfaces.pixels().collect();
+            for column in 0..width {
+                let x = (column as f32 + 0.5) * scene.across - scene.half_width();
+                let at = scene.column(x);
+                for row in 0..height {
+                    let y = (height - row) as f32 * scene.pitch - 0.5 * scene.pitch;
+                    let shown = picture[row * width + column];
+                    assert!(shown == scene.surface(&at, y), "seed {key} at {x}, {y}");
+                    // The bed hides the feet of the logs behind the fire.
+                    if y < at.top + scene.pitch {
+                        continue;
+                    }
+                    // The logs that reach the pixel, from the back, and how far out of each it
+                    // lies. The fire has eaten into their outlines.
+                    let reach = scene.logs.iter().map(|log| log.local([x, y]).2);
+                    let mut reach = reach.enumerate().filter(|&(_, out)| out < scene.pitch);
+                    let within = |&(_, out): &(usize, f32)| out < -EATEN - scene.pitch;
+                    if let Some((front, _)) = reach.next_back().filter(within) {
+                        let (along, across, _) = scene.logs[front].local([x, y]);
+                        let wood = scene.wood(front, &at, y, along, across);
+                        assert!(shown.albedo == wood.albedo, "seed {key} at {x}, {y}");
+                        crossed += usize::from(reach.any(|log| within(&log)));
+                    }
+                }
+            }
+        }
+        assert!(crossed > 2000, "logs cross in {crossed} pixels");
     }
 
     /// A new log for behind the flames comes up behind them and the bed: from the step before
