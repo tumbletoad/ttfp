@@ -118,10 +118,11 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   th += 50.0 * material.z * DT * max(hot - th, 0.0);
   // Follow the same slanted ray as the picked face. Water clears the
   // plume through its depth. The two warm tools work near the open front.
-  if (S.tool != 0u && abs(x - S.aim.x) < 0.11) {
+  if (S.tool != 0u && abs(x - S.aim.x) < 0.16) {
     let z = WALL + uv.z * SPAN_Z;
-    let offset = vec2f(x, uv.y * VIEW_HEIGHT - SLANT * z) - S.aim;
-    let radius = select(select(0.078, 0.045, S.tool == TORCH), 0.11, S.tool == WATER);
+    let p = vec2f(x, uv.y * VIEW_HEIGHT - SLANT * z);
+    let radius = select(select(0.105, 0.042, S.tool == TORCH), 0.15, S.tool == WATER);
+    let offset = p - select(S.aim, along_jet(p), S.tool == TORCH);
     let rim = 1.0 - dot(offset, offset) / (radius * radius);
     if (rim > 0.0) {
       let weight = rim * rim;
@@ -133,8 +134,8 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
         let fleck = noise_t(key(2u), x * 65.0 + z * 23.0, S.gust0_i, S.gust0_f);
         let dose = weight * smoothstep(-0.09, 0.06, z) * (0.75 + 0.25 * fleck);
         // Feed mixes with the gas and needs heat to catch. Only the brush supplies its own.
-        if (S.tool == TORCH) { th += dose * max(1140.0 - th, 0.0); }
-        let add = select(13.0, 7.0, S.tool == TORCH) * dose;
+        if (S.tool == TORCH) { th += dose * max(1330.0 - th, 0.0); }
+        let add = select(34.0, 9.0, S.tool == TORCH) * dose;
         fu += add * DT * (1.0 - fu);
         release += add;
       }
@@ -156,6 +157,29 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
   let keep = 1.0 - min((1.19 * speed + 0.20) * DT, 0.5);
   let result = clamp(mix(0.945, 1.0, material.w) * keep * vec3f(th, fu, soot), vec3f(0.0), vec3f(1390.0, 1.0, 1.0));
   textureStore(out_a, id, vec4f(result, burned / DT * min(release / 30.0, 1.0)));
+}
+
+/** The nearest point of the torch's jet to `p`. */
+fn along_jet(p: vec2f) -> vec2f {
+  let start = way(TORCH, S.aim, S.half).source;
+  let jet = S.aim - start;
+  return start + jet * clamp(dot(p - start, jet) / dot(jet, jet), 0.35, 1.0);
+}
+
+/** What a stream makes of the air it passes: a jet drives it on, a splash throws it aside. */
+fn driven(v: vec3f, p: vec2f, z: f32) -> vec3f {
+  let at = select(S.aim, along_jet(p), S.tool == TORCH);
+  let offset = p - at;
+  let reach = select(select(0.10, 0.055, S.tool == TORCH), 0.17, S.tool == WATER);
+  let rim = 1.0 - dot(offset, offset) / (reach * reach);
+  if (rim <= 0.0) { return v; }
+  let onward = landing(way(S.tool, S.aim, S.half), S.aim);
+  let front = smoothstep(-0.16, 0.02, z);
+  if (S.tool == TORCH) { return mix(v, vec3f(2.6 * onward, -0.6), 0.75 * rim * front); }
+  let aside = offset / (length(offset) + 0.02);
+  if (S.tool == WATER) { return mix(v, vec3f(0.7 * onward + 1.35 * aside + vec2f(0.0, 0.15), -0.45), 0.5 * rim); }
+  // A cord of fuel only stirs what it falls through.
+  return mix(v, vec3f(0.5 * onward, -0.2), 0.10 * rim * front);
 }
 
 const X3 = vec3i(1, 0, 0);
@@ -210,6 +234,10 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
     let wake = 1.0 - smoothstep(0.0, 0.065, length(offset - nearest));
     let push = delta * min(11.0, 0.32 / length(delta));
     v += vec3f(push * wake * hot, 0.0);
+  }
+  if (S.tool != 0u) {
+    let z = WALL + uv.z * SPAN_Z;
+    v = driven(v, vec2f((uv.x - 0.5) * span().x, uv.y * VIEW_HEIGHT - SLANT * z), z);
   }
   v /= 1.0 + DT * (0.75 + 0.91 * length(v));
   if (id.z == 0u) { v.z = max(0.0, v.z); }

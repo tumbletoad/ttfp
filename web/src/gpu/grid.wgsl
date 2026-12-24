@@ -16,8 +16,11 @@ struct Step {
   keys: array<vec4u, 3>,
   stroke: vec4f,
   steam: f32,
+  // How squarely the tool meets wood or coals, and half the width of the picture, meters.
+  contact: f32,
   // Where a breath lands along the bed, meters, and how hard it blows.
   breath: vec2f,
+  half: f32,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;

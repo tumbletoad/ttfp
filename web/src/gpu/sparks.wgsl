@@ -333,114 +333,6 @@ var<workgroup> lift: vec4f;
 var<workgroup> base: u32;
 var<workgroup> free_scan: array<u32, MOST>;
 
-// Three splashes per tick. The ring takes longer to turn than the longest
-// wisp lives. The last 32 slots carry the incoming strokes (see composite).
-const DROPS: u32 = 128u;
-const SPLASHES: u32 = 96u;
-const DROP_AT: u32 = HEAD + MOST * SLOT;
-const MIST: u32 = 4u;
-var<workgroup> batch: u32;
-
-// Keep the incoming arc attached to the pick as the hand moves. On release
-// the last drops finish their flight. A negative kind marks this tail so a
-// second tap with the same tool starts a fresh arc.
-fn incoming(k: u32, s: u32, kind: f32) {
-  var age = X[k + 4u] + 1.0;
-  if (S.tool == 0u) {
-    X[k + 7u] = select(-abs(kind), 0.0, age >= 8.0);
-  } else {
-    let start = kind != f32(S.tool);
-    // Fill the arc even on a tap. Stagger the two central strands by
-    // half a tick so a gap never opens across both at once.
-    if (start || age >= 8.0) {
-      var r = base ^ ((s + SPLASHES + 1u) * 0x85ebca6bu);
-      age = select(0.0, f32(s % 8u), start) + uniform_in(&r, 0.01, 0.49) + 0.5 * f32((s / 8u) % 2u);
-      X[k + 5u] = uniform_in(&r, -1.0, 1.0);
-      X[k + 6u] = uniform01(&r);
-    }
-    X[k] = S.aim.x;
-    X[k + 1u] = S.aim.y;
-    X[k + 7u] = f32(S.tool);
-  }
-  X[k + 4u] = age;
-}
-
-fn spray(s: u32) {
-  let k = DROP_AT + 8u * s;
-  let slot = X[k + 7u];
-  let drying = S.tool == 0u && S.steam > 0.0 && s < SPLASHES && s % 3u == 0u;
-  if (S.tool == 0u && !drying && slot == 0.0) { return; }
-  if (s >= SPLASHES) {
-    incoming(k, s - SPLASHES, slot);
-    return;
-  }
-  var kind = u32(slot);
-  var p: vec2f;
-  var v: vec2f;
-  var left: f32;
-  if ((drying || S.tool != 0u) && s / 3u == batch) {
-    var r = base ^ ((s + 1u) * 0x85ebca6bu);
-    kind = S.tool;
-    p = S.aim + 0.002 * vec2f(normal01(&r), normal01(&r));
-    v = vec2f(uniform_in(&r, -0.38, 0.60), uniform_in(&r, 0.14, 0.77));
-    var size = uniform_in(&r, 0.00045, 0.0010);
-    var life = uniform_in(&r, 0.10, 0.28);
-    if (drying || (kind == WATER && s % 3u == 0u)) {
-      // The bank cools faster than its glow. Require both at the pick.
-      var steam = S.steam;
-      if (steam < 0.0) {
-        let c = S.aim / G.h + vec2f(0.5 * f32(G.nx), 0.0);
-        steam = -steam * smoothstep(0.0, 0.007, embers_at(c));
-      }
-      if (steam <= 0.0) { X[k + 7u] = 0.0; return; }
-      kind = MIST;
-      size = steam;
-      life = 0.40;
-      v = vec2f(-0.04, 0.32) + 0.44 * v;
-    } else if (kind == WATER) {
-      // Fine spray kicks up higher. Heavy beads fall close to the hit.
-      v *= 1.8 - 1000.0 * size;
-      life *= 0.75;
-    } else if (kind == TORCH) {
-      v *= 0.7;
-      life *= 0.42;
-    } else if (kind == FEED) {
-      v *= 0.65;
-    }
-    X[k + 4u] = size;
-    X[k + 6u] = DT / life;
-    left = 1.0;
-  } else {
-    if (kind == 0u) { return; }
-    p = vec2f(X[k], X[k + 1u]);
-    v = vec2f(X[k + 2u], X[k + 3u]);
-    left = X[k + 5u] - X[k + 6u];
-    if (left <= 0.0 || p.y < 0.0) { X[k + 7u] = 0.0; return; }
-  }
-  let gas = gas_at(p);
-  if (kind == FEED && gas.x > 290.0) {
-    kind = TORCH;
-    // A fresh drop catches with a wider glow in hotter gas.
-    X[k + 4u] += 0.0015 * left * smoothstep(290.0, 760.0, gas.x);
-    X[k + 6u] *= 2.0;
-  }
-  if (kind == MIST) {
-    v = mix(v, vec2f(0.0, 0.42) + 0.56 * gas.yz, 6.0 * DT);
-  } else if (kind == TORCH) {
-    v = mix(v, vec2f(0.0, 0.34) + 0.35 * gas.yz, 6.0 * DT);
-  } else {
-    let gravity = select(5.8, GRAVITY, kind == WATER);
-    v += DT * (0.8 * (gas.yz - v) - vec2f(0.0, gravity));
-  }
-  p += DT * v;
-  X[k] = p.x;
-  X[k + 1u] = p.y;
-  X[k + 2u] = v.x;
-  X[k + 3u] = v.y;
-  X[k + 5u] = left;
-  X[k + 7u] = f32(kind);
-}
-
 @compute @workgroup_size(256)
 fn sparks(@builtin(local_invocation_id) lid: vec3u) {
   let s = lid.x;
@@ -494,11 +386,6 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
     }
     base = pcg(&r);
     X[0] = bitcast<f32>(r);
-    if (S.tool != 0u || S.steam > 0.0) {
-      // The spark trail ends at word 43. Keep the drop cursor in its padding.
-      batch = u32(X[sx(0u, 44u)]);
-      X[sx(0u, 44u)] = f32((batch + 1u) % (SPLASHES / 3u));
-    }
     // Sample by distance swept across exposed embers, using a separate draw.
     let stroke = S.stroke.zw;
     var stir = base;
@@ -552,5 +439,4 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
   if (X[sx(s, 14u)] > 0.5) {
     if (!fly(s)) { X[sx(s, 14u)] = 0.0; }
   }
-  if (s < DROPS) { spray(s); }
 }

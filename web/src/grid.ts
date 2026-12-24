@@ -5,11 +5,17 @@ import { VIEW_HEIGHT } from './camera';
 
 export const DT = 1 / 60;
 export const DEPTH_CELLS = 12;
-// The particle buffer starts with the spark header and trails. Drops have
-// their own short records so a busy fire doesn't take slots from the hand.
 export const SPARKS = 256;
-export const DROPS = 128;
-export const PARTICLE_FLOATS = 16 + SPARKS * 48 + DROPS * 8;
+/** The spark header and trails. */
+export const SPARK_FLOATS = 16 + SPARKS * 48;
+/** What the tools throw, in jet.wgsl: the slots, the links of the three streams, and their buffer with its header. */
+export const SPRAY = 576;
+export const STREAMS = 3 * 40;
+export const SPRAY_FLOATS = 16 + 4 * 32 + 8 * SPRAY;
+/** Steps until the last of the spray has gone once the tools rest. */
+export const SPRAY_LASTS = Math.ceil(1.7 / DT);
+/** The fire's own sparks, and apart from them what the tools throw. */
+export interface Particles { sparks: GPUBuffer; spray: GPUBuffer }
 
 /** Round the time of each flame reading, so fractional steps don't accumulate. */
 export function* sampleSteps(seconds: number, every: number): Generator<number> {
@@ -29,13 +35,13 @@ export function* sampleSteps(seconds: number, every: number): Generator<number> 
 }
 
 /** The Step uniform in grid.wgsl. */
-const STEP_FLOATS = 52;
+const STEP_FLOATS = 56;
 export const STEP = {
   wind0: 0, wind1: 1, chimney: 2, eddyAmp: 3, eddyLeft: 4, eddyStep: 5, eddyTi: 6, eddyTf: 7,
   eddyReach: 8, release: 9, reach: 10, drift: 11, flow: 12, slices: 13, sparks: 14, tool: 15,
   patchTi: 16, patchTf: 17, ventTi: 18, ventTf: 19, puffTi: 20, puffTf: 21, gust0i: 22, gust0f: 23,
   gust1i: 24, gust1f: 25, gust2i: 26, gust2f: 27, wander: 28, gustAmp: 29, aim: 30, keys: 32,
-  stroke: 44, steam: 48, breath: 50,
+  stroke: 44, steam: 48, contact: 49, breath: 50, half: 52,
 } as const;
 
 function layout(nx: number, ny: number) {

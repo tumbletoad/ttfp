@@ -98,6 +98,8 @@ class Section {
   moisture: number;
   damp = 0;
   coat = 0;
+  /** How hard its coat of fuel burns. */
+  flash = 0;
   /** How fresh the break this wood came from still is, from 1 to 0. */
   fresh = 0;
   x = 0;
@@ -230,6 +232,9 @@ export class Wood {
   drying?: Section;
   // Kelvin, m³/s, a fresh zero for the GPU's vent weights, and fraction consumed.
   data = new Float32Array(4);
+  /** Beside each row of `data`: how wet the section is and how much fuel coats it. */
+  film = new Float32Array(4);
+  treated = false;
 
   constructor(private readonly patches: Key) {}
 
@@ -334,6 +339,8 @@ export class Wood {
       } else {
         s.damp *= 1 - 0.9 * touch;
         s.kelvin += 0.95 * touch * Math.max(0, 1150 - s.kelvin);
+        // Lingering drives the gas out of the wood behind the face.
+        s.fresh = Math.max(s.fresh, Math.min(0.5, s.fresh + 0.02 * touch));
       }
     }
     return smooth((heat - 73) / 650);
@@ -354,12 +361,14 @@ export class Wood {
     return states;
   }
 
-  /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. */
+  /** A piece's fuel slot and what shows of its three sections, while it is still in the ledger: kelvin, damp, coat and spent. */
   remnant(grain: number): { slot: number; state: Float32Array } | undefined {
     const fuel = this.logs.get(grain);
     if (!fuel) return;
     const at = 4 * fuel.parts[0].owner;
-    return { slot: this.slot(grain), state: this.data.slice(at, at + 12) };
+    const state = this.data.slice(at, at + 12);
+    fuel.parts.forEach((s, i) => state.set([s.damp, s.coat], 4 * i + 1));
+    return { slot: this.slot(grain), state };
   }
 
   /** A cancelled addition can reuse the same grain before another step runs. */
@@ -426,8 +435,13 @@ export class Wood {
       if (tookFuel || this.cleared || !wants(want.volume - left, want.volume)) this.ceiling = Math.min(this.ceiling, left);
     }
     const size = 4 * (1 + Math.max(0, ...this.active.map(s => s.owner)));
-    if (this.data.length < size) this.data = new Float32Array(size);
-    else this.data.fill(0);
+    if (this.data.length < size) {
+      this.data = new Float32Array(size);
+      this.film = new Float32Array(size);
+    } else {
+      this.data.fill(0);
+      this.film.fill(0);
+    }
     // Only the nearby pile can heat a section, even in a panoramic view.
     const sorted = this.active.slice().sort((a, b) => a.x - b.x);
     const reach = Math.max(0.14 + 2 * Math.max(0, ...sorted.map(s => s.radius)),
@@ -435,6 +449,8 @@ export class Wood {
     for (const s of sorted) {
       this.data[4 * s.owner] = s.kelvin;
       this.data[4 * s.owner + 3] = s.spent;
+      this.film[4 * s.owner] = s.damp;
+      this.film[4 * s.owner + 1] = s.coat;
       s.exposure = 0;
       s.air = 1;
     }
@@ -717,17 +733,26 @@ export class Wood {
     let total = 0;
     // Reach controls the kindling bed. A hot end can keep burning beyond it.
     const caught = smooth(t / 5);
-    for (const s of this.active) {
+    this.treated = false;
+    for (let i = 0; i < this.active.length; i++) {
+      const s = this.active[i];
       // The coating can hasten a warm section's release. The wood still pays for it.
       let flow = 1;
       if (s.damp || s.coat) {
         const warm = smooth((s.kelvin - 490) / 210);
-        const flash = s.coat * warm * (1 - s.damp);
+        const flash = s.flash = s.coat * warm * (1 - s.damp);
         s.kelvin += DT * (2 * flash * Math.max(0, 1090 - s.kelvin) - 1.4 * s.damp * (s.kelvin - 300));
-        flow = (1 - s.damp) * (1 + 1.6 * flash);
-        s.damp = Math.max(0, s.damp - DT * (0.075 + 0.26 * warm));
-        s.coat = Math.max(0, s.coat - DT * (0.05 + 0.55 * warm));
-      }
+        // The fire runs along the coat to the next section.
+        let near = 0;
+        for (const n of [this.active[i - 1], this.active[i + 1]]) if (n?.log === s.log) near = Math.max(near, n.flash);
+        s.kelvin += DT * 9 * near * s.coat * (1 - s.damp) * Math.max(0, 900 - s.kelvin);
+        flow = (1 - s.damp) * (1 + 4 * flash);
+        s.damp = Math.max(0, s.damp - DT * (0.05 + 0.26 * warm));
+        s.coat = Math.max(0, s.coat - DT * (0.05 + 0.45 * warm));
+        this.treated = true;
+      } else s.flash = 0;
+      this.film[4 * s.owner] = s.damp;
+      this.film[4 * s.owner + 1] = s.coat;
       if (s.fresh) {
         flow *= 1 + FLARE * s.fresh;
         s.fresh = s.fresh < 0.01 ? 0 : s.fresh * CALM;

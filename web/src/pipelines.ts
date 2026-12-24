@@ -6,6 +6,7 @@ import fire from './gpu/fire.wgsl';
 import frame from './gpu/frame.wgsl';
 import grid from './gpu/grid.wgsl';
 import heatMap from './gpu/heat-map.wgsl';
+import jet from './gpu/jet.wgsl';
 import light from './gpu/light.wgsl';
 import material from './gpu/material.wgsl';
 import noise from './gpu/noise.wgsl';
@@ -13,6 +14,8 @@ import plume from './gpu/plume.wgsl';
 import pyramid from './gpu/pyramid.wgsl';
 import scene from './gpu/scene.wgsl';
 import sparks from './gpu/sparks.wgsl';
+import spray from './gpu/spray.wgsl';
+import stream from './gpu/stream.wgsl';
 import surfaces from './gpu/surfaces.wgsl';
 import tone from './gpu/tone.wgsl';
 import view from './gpu/view.wgsl';
@@ -20,8 +23,8 @@ import voxel from './gpu/voxel.wgsl';
 import { modules, type Shader } from './shaders';
 
 const source = {
-  camera, carry, composite, emit, fire, frame, grid, 'heat-map': heatMap, light, material,
-  noise, plume, pyramid, scene, sparks, surfaces, tone, view, voxel,
+  camera, carry, composite, emit, fire, frame, grid, 'heat-map': heatMap, jet, light, material,
+  noise, plume, pyramid, scene, sparks, spray, stream, surfaces, tone, view, voxel,
 };
 
 export function shader(device: GPUDevice, name: Shader): GPUShaderModule {

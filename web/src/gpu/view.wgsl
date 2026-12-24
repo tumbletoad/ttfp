@@ -6,6 +6,10 @@ struct View {
   near_dv: f32, preview: vec2u,
   front: vec3f, layer_height: f32,
   tint: vec3f, layer_depth: f32,
+  // Where a tool meets fuel in this step, and which one.
+  touch: vec3f,
+  // Whether any wood is wet or coated.
+  film: u32,
 }
 
 @group(0) @binding(0) var<uniform> V: View;

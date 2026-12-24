@@ -76,7 +76,13 @@ To build a tower, lay each log across two supports and let it settle before you 
 
 ### Water, fuel, blowtorch and air
 
-Choose a tool, hold on the hearth and move to aim. The tool stays selected until you put it away. Water cools the flames and leaves wood damp. Fuel gives a hot patch a short flare. The blowtorch can light cold wood. A piece in front shields the wood behind it.
+Choose a tool, hold on the hearth and move to aim. The tool stays selected until you put it away. A piece in front shields the wood behind it.
+
+- **Water** comes in as a hard stream that bends as you sweep. It throws the flames aside, raises steam from hot wood and coals, and leaves the wood dark, wet and slow to catch for up to 20 seconds.
+- **Fuel** arrives in a slow lob. Over a flame it goes up at once. On cold wood it soaks in and waits. Once one end catches, the fire runs along the fuel and burns off within seconds.
+- The **blowtorch** drives the flames before it and lights cold wood at a touch. Stay on one spot to heat it white, throw sparks and draw more gas from the wood. The spot cools slowly after you let go.
+
+A tap gives a short burst.
 
 Sweep the mouse through a flame to bend it briefly. With a finger or pen, start in open air and swipe through the flame.
 

@@ -1,6 +1,6 @@
 import { EmberBed } from './bed';
 import { BED_DEPTH, BED_TOP, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
-import { DEPTH_CELLS, DT, PARTICLE_FLOATS, STEP } from './grid';
+import { DEPTH_CELLS, DT, type Particles, SPARK_FLOATS, SPRAY_FLOATS, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
@@ -105,7 +105,7 @@ export class Fire {
   private readonly exits: number[] = [];
   beforeStep?: (remaining: number) => void;
   volume: Volume;
-  private readonly sparkBuffer: GPUBuffer;
+  private readonly particles: Particles;
   private spread: number;
   age = 0;
   steps = 0;
@@ -137,8 +137,12 @@ export class Fire {
     this.spread = Math.min(Math.max(params.spread, 0), 1);
     const [nx, ny] = this.gridFits(w, h, rows);
     const device = k.device;
-    this.sparkBuffer = device.createBuffer({ size: 4 * PARTICLE_FLOATS, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(this.sparkBuffer, 0, new Uint32Array([sparksSeed || 1]));
+    const particles = (floats: number) => {
+      const buffer = device.createBuffer({ size: 4 * floats, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(buffer, 0, new Uint32Array([sparksSeed || 1]));
+      return buffer;
+    };
+    this.particles = { sparks: particles(SPARK_FLOATS), spray: particles(SPRAY_FLOATS) };
     this.wood = new Wood(this.life.patches);
     this.wood.bedHeat = (x, z) => this.bed.at(x, z);
     // A hit belongs to the face the hand saw. Divide its dose with the wood.
@@ -147,7 +151,7 @@ export class Fire {
       if (tip?.hit?.log.grain === grain) tip.steam = this.wood.spray(tip.tool, tip.hit);
     };
     this.poses = new Poses(device, this.wood);
-    this.volume = new Volume(k, nx, ny, this.sparkBuffer, this.poses.wood);
+    this.volume = new Volume(k, nx, ny, this.particles, this.poses.wood);
     if (typeof start === 'string') {
       this.opening = start;
       this.scene = new Scene(this.hearth, w, h, this.spread, start);
@@ -161,7 +165,7 @@ export class Fire {
     }
     this.layout();
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
-    renderer.setGrid(this.volume.grid, this.scene, this.sparkBuffer, this.bed);
+    renderer.setGrid(this.volume.grid, this.scene, this.particles, this.bed);
     renderer.setScene(this.scene, this.poses);
   }
 
@@ -174,7 +178,8 @@ export class Fire {
 
   destroy(): void {
     this.volume.destroy();
-    this.sparkBuffer.destroy();
+    this.particles.sparks.destroy();
+    this.particles.spray.destroy();
     this.poses.destroy();
   }
 
@@ -276,7 +281,15 @@ export class Fire {
     this.bed.fit(this.scene.bedHalf);
     this.wood.layout(this.scene, this.holding, this.steps * DT);
     this.poses.update(this.scene, true);
-    this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
+    this.writeWood();
+  }
+
+  private writeWood(): void {
+    const { queue } = this.k.device;
+    const { wood, renderer, poses } = this;
+    queue.writeBuffer(poses.wood, 0, wood.data);
+    if (wood.treated) queue.writeBuffer(poses.wood, poses.wood.size / 2, wood.film);
+    renderer.film = wood.treated;
   }
 
   probe() {
@@ -304,7 +317,7 @@ export class Fire {
       const [nx, ny] = this.gridFits(w, h, rows);
       this.rows = rows;
       if (nx !== old.grid.nx || ny !== old.grid.ny) {
-        this.volume = new Volume(this.k, nx, ny, this.sparkBuffer, this.poses.wood);
+        this.volume = new Volume(this.k, nx, ny, this.particles, this.poses.wood);
       }
     }
     cpu?.open('scene');
@@ -317,7 +330,7 @@ export class Fire {
       this.changed = false;
     }
     cpu?.close();
-    if (old !== this.volume) this.renderer.setGrid(this.volume.grid, before, this.sparkBuffer, this.bed, this.spread);
+    if (old !== this.volume) this.renderer.setGrid(this.volume.grid, before, this.particles, this.bed, this.spread);
     if (redraw) this.renderer.setScene(this.scene, this.poses);
     else if (old !== this.volume) this.renderer.bindFrame();
     else return false;
@@ -397,7 +410,7 @@ export class Fire {
     this.knocks.sort((a, b) => b.sparks - a.sparks).slice(0, KNOCK_SLOTS)
       .forEach((k, i) => slots.set([k.x, k.y, k.sparks], 3 * i));
     this.knocks = [];
-    this.k.device.queue.writeBuffer(this.sparkBuffer, 16, slots);
+    this.k.device.queue.writeBuffer(this.particles.sparks, 16, slots);
   }
 
   /** A contact supplies both ends. A hovering mouse continues from the last step. */
@@ -448,19 +461,23 @@ export class Fire {
     this.tip = undefined;
     su[STEP.tool] = tip ? TOOL[tip.tool] : 0;
     s[STEP.steam] = tip?.steam ?? 0;
+    s[STEP.contact] = Number(!!tip?.hit);
+    s[STEP.half] = this.scene.halfWidth;
     if (tip) {
       s[STEP.aim] = tip.x;
       s[STEP.aim + 1] = tip.y;
       const { hit } = tip;
       if (hit) {
         if (this.scene.logs.some(l => l.grain === hit.log.grain)) s[STEP.steam] = this.wood.spray(tip.tool, hit);
-      } else if (tip.tool !== 'fuel' && Math.abs(tip.x) < this.scene.bedHalf) {
+      } else if (Math.abs(tip.x) < this.scene.bedHalf) {
         const offset = BED_TOP - tip.y;
         const z = Math.max(-0.1, Math.min(0.1, offset / SLANT));
         const contact = 1 - smooth(Math.abs(offset - SLANT * z) / BED_DEPTH);
         // Negative asks the projection to check for exposed, glowing coals.
+        s[STEP.contact] = contact;
         if (contact && tip.tool === 'water') s[STEP.steam] = -smooth((contact * this.bed.at(tip.x, z) - 0.1) / 0.9);
-        if (contact) this.bed.disturb(tip.x, z, (tip.tool === 'water' ? -1.6 : 2) * DT * contact);
+        // Fuel feeds the flames over the coals, not the coals.
+        if (contact && tip.tool !== 'fuel') this.bed.disturb(tip.x, z, (tip.tool === 'water' ? -1.6 : 2) * DT * contact);
       }
     }
     this.breathe(s);
@@ -484,7 +501,7 @@ export class Fire {
     }
     this.dark = s[STEP.flow] > FAINT ? 0 : this.dark + DT;
     if (this.bed.step(this.scene, this.wood)) f.updateBank(this.k.device, this.bed);
-    this.k.device.queue.writeBuffer(this.poses.wood, 0, this.wood.data);
+    this.writeWood();
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));
     const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies, this.gustKey, this.wanderKey];
     for (let i = 0; i < keys.length; i++) {

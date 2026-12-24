@@ -1,4 +1,4 @@
-import { DEPTH_CELLS, Grid } from './grid';
+import { DEPTH_CELLS, Grid, type Particles, SPRAY, SPRAY_LASTS, STEP } from './grid';
 import type { Poses } from './poses';
 import { bind, compile, type Resource, shader } from './pipelines';
 import type { Shader } from './shaders';
@@ -14,10 +14,12 @@ function solverPipelines(device: GPUDevice) {
   const room = compute('fire');
   const gas = compute('plume');
   const hearth = compute('voxel');
+  const spray = compute('spray');
   return compile(device, {
     feed: gas('feed'),
     voxelize: hearth('voxelize'), refresh: hearth('refresh'), columns: hearth('columns'), affected: hearth('affected'),
     sparks: compute('sparks')('sparks'),
+    lead: spray('lead'), fly: spray('fly'),
     eddies: room('eddies'), gusts: room('gusts'), sources: room('sources'), totals: room('totals'),
     predict: gas('predict'), burn: gas('burn'),
     transport: gas('transport'), divergence: gas('divergence'), relax: gas('relax'), project: gas('project'), adopt: gas('adopt'),
@@ -64,9 +66,11 @@ export class Volume {
   private readonly advance: ((encoder: GPUCommandEncoder, passes: Passes, air: boolean) => void)[];
   readonly sparks: (encoder: GPUCommandEncoder, passes: Passes) => void;
   current = 0;
+  /** Steps for which the tools' spray is still in the air. */
+  private airborne = 0;
   bytes: number;
 
-  constructor(private readonly k: Kernels, width: number, height: number, sparkBuffer: GPUBuffer, wood: GPUBuffer) {
+  constructor(private readonly k: Kernels, width: number, height: number, particles: Particles, wood: GPUBuffer) {
     this.grid = new Grid(k.device, width, height);
     this.bytes = this.grid.bytes;
     const nx = width / 2, ny = height / 2, nz = DEPTH_CELLS;
@@ -151,14 +155,20 @@ export class Volume {
 
     const sources = k.bind(pipes.sources, { 0: g, 1: f, 4: this.grid.gas }, width / 4);
     const totals = k.bind(pipes.totals, { 0: g, 1: f, 2: s });
-    const fly = k.bind(pipes.sparks, { 0: g, 1: f, 2: s, 3: sparkBuffer, 4: this.grid.gas, 5: linear });
+    const sparks = k.bind(pipes.sparks, { 0: g, 1: f, 2: s, 3: particles.sparks, 4: this.grid.gas, 5: linear });
+    const lead = k.bind(pipes.lead, { 2: s, 3: particles.spray });
+    const fly = k.bind(pipes.fly, { 0: g, 1: f, 2: s, 3: particles.spray, 4: this.grid.gas, 5: linear }, SPRAY / 64);
     this.sparks = (encoder, passes) => {
       let pass = passes.compute(encoder, 'sparks');
       pass = passes.stage(pass, 'sparks/sources');
       sources(pass);
       totals(pass);
       pass = passes.stage(pass, 'sparks/fly');
-      fly(pass);
+      sparks(pass);
+      if (this.spraying) {
+        lead(pass);
+        fly(pass);
+      }
       pass.end();
     };
   }
@@ -170,6 +180,8 @@ export class Volume {
       slices: this.heat.depthOrArrayLayers, volume: dims(this.heat), flow: dims(this.velocity),
     };
   }
+
+  get spraying(): boolean { return this.airborne > 0; }
 
   get heat(): GPUTexture { return this.gas[this.current]; }
 
@@ -195,6 +207,7 @@ export class Volume {
   }
 
   adopt(pass: GPUComputePassEncoder, prev: Volume): void {
+    this.airborne = prev.airborne;
     for (const [t, src] of [[this.heat, prev.heat], [this.velocity, prev.velocity]]) {
       this.k.bind(this.k.pipes.adopt, { 4: src, 5: this.geometry, 7: t, 9: this.k.linear }, t.width / 8, t.height / 8, t.depthOrArrayLayers)(pass);
     }
@@ -202,7 +215,10 @@ export class Volume {
 
   /** One step of the gusts, and of the gas and its flow unless `air` is false. */
   step(encoder: GPUCommandEncoder, passes: Passes, air = true): void {
-    this.k.device.queue.writeBuffer(this.grid.stepUniform, 0, this.grid.step);
+    const { step, stepUint, stepUniform } = this.grid;
+    this.k.device.queue.writeBuffer(stepUniform, 0, step);
+    if (stepUint[STEP.tool] || step[STEP.steam] > 0) this.airborne = SPRAY_LASTS;
+    else if (this.airborne) this.airborne--;
     this.advance[this.current](encoder, passes, air);
     if (air) this.current = 1 - this.current;
   }

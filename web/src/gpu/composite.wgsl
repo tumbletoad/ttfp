@@ -28,6 +28,8 @@ struct BedLight { floor: vec3f, pool: f32, room: vec3f, shadow: f32 }
 const HAZE: f32 = 0.12;
 const NEAR_LIGHT: f32 = 1.5;
 const FAR_LIGHT: f32 = 1.5;
+/** The heat of a face that only a torch can give it, from the first of it to a full white spot. */
+const TORCHED: vec2f = vec2f(1510.0, 1760.0);
 const FAR_SHARE: vec3f = vec3f(0.38, 0.33, 0.18);
 const LIGHT_SPAN: f32 = 0.05;
 /** How far along the bed the coals read its heat, meters, so neighbours glow out of step. */
@@ -156,6 +158,8 @@ fn flame_deep(g: vec2f, z: f32, open: f32) -> vec4f {
 struct Surf {
   albedo: vec3f, normal: vec3f, front: f32, near: f32, far: f32, depth: f32,
   floor_light: f32, glow: vec3f, stone: f32, timber: f32, open: f32, stop: f32, ash: f32,
+  /** How wet the wood is here, and how much fuel coats it. */
+  film: vec2f,
 }
 
 // Where along the grain a wood pixel lies: the section below it and how far toward the next.
@@ -175,18 +179,23 @@ fn decode(p: vec2i, g: vec2f) -> Surf {
   let c = textureLoad(surf_c, p, 0);
   var state = vec3f(0.0);
   var decay = 0.0;
+  var film = vec2f(0.0);
   if (c.y < 0.0) {
     let t = along(b.z);
     let owner = owner_of(c.y);
     let k = 1u + 3u * owner + u32(t.x);
     state = mix(section_state(wood[k]), section_state(wood[k + 1u]), t.y);
+    if (V.film != 0u) {
+      let row = arrayLength(&wood) / 2u + k;
+      film = mix(wood[row].xy, wood[row + 1u].xy, t.y);
+    }
     // Only a carried pixel holds a correction, so its piece's visit decides how much is left.
     if (c.y > -1.0) {
       let elapsed = V.tick - visits.piece[owner].tick;
       if (elapsed < visits.span) { decay = pow(1.0 - V.therm_rate, f32(elapsed)); }
     }
   }
-  return unpack(a, b, c, g, state, decay);
+  return unpack(a, b, c, g, state, decay, film);
 }
 
 // A carried wood pixel packs its owner and marker as half-float bits into c.y, between -1 and 0.
@@ -206,7 +215,7 @@ fn ember_color(temp: f32, offset: f32, direct: bool) -> vec3f {
 
 // One pixel of the surface cache, with temperature, fraction consumed and scorch on wood.
 // `decay` is what remains of a carried correction.
-fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> Surf {
+fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32, film: vec2f) -> Surf {
   var n = b.xyw * 2.0 - 1.0;
   // A negative marker samples the bed, with -1.5 directly below.
   var mark = c.x;
@@ -247,7 +256,8 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> S
     // As the shell thins, a fissure shows its hot rim as well as the opening.
     let worn = smoothstep(0.25, 0.84, state.y - 0.27 * a.b);
     let warm = smoothstep(600.0, 950.0, state.x);
-    let skin = mix(state.x, therm_at(at) + delta, warm) + heat;
+    let face = therm_at(at) + delta;
+    let skin = mix(state.x, face, warm) + heat;
     let core = (0.60 + 0.30 * c.z) * worn;
     let temp = skin + 0.4 * (state.x - 1100.0) + core * max(state.x - skin, 0.0);
     let opening = mix(c.z, sqrt(0.8 * c.z), worn);
@@ -255,6 +265,14 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> S
     glow = charred * (soot_color(max(temp, 0.0)) * min(0.8, opening + through)
       + vec3f(0.09, 0.008, 0.0) * warm * albedo * (1.0 - ash));
     albedo = mix(albedo, vec3f(0.69 * a.g / (a.g + 0.054)), ash);
+    // No flame heats a face this far. Only a torch does, and the spot it leaves cools in view.
+    if (face > TORCHED.x) { glow += soot_color(face) * smoothstep(TORCHED.x, TORCHED.y, face) * (0.07 + 0.5 * saturate(0.75 - 3.0 * a.b) + 0.6 * c.z); }
+    // Water darkens the grain and shuts off its glow. Fuel stains it. Both fill the loose ash.
+    if (film.x + film.y > 0.0) {
+      albedo *= mix(vec3f(1.0), vec3f(0.24, 0.25, 0.27), film.x) * mix(vec3f(1.0), vec3f(0.62, 0.46, 0.30), film.y);
+      ash *= 1.0 - 0.9 * max(film.x, film.y);
+      glow *= 1.0 - 0.85 * film.x;
+    }
   } else if (mark < 0.0) {
     // The lightest parts of each flake have the thickest coat. Peel
     // from its edges, keeping both the flake and its hot seams in place.
@@ -269,7 +287,7 @@ fn unpack(a: vec4f, b: vec4f, c: vec4f, g: vec2f, state: vec3f, decay: f32) -> S
   }
   n.z = select(sqrt(max(1.0 - dot(n.xy, n.xy), 0.0)), n.z, log_hit);
   return Surf(albedo, n, select(b.z, 0.47, log_hit), near, select(c.y, 1.25, log_hit), a.a,
-    max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit), open, stop, ash);
+    max(mark, 0.0), glow, select(0.0, 1.0, !log_hit && b.y == 1.0 && c.w == 0.0), select(0.0, 1.0, log_hit), open, stop, ash, film);
 }
 
 fn therm_at(g: vec2f) -> f32 { return heat_at(g, vec2u(V.nx, V.ny)); }
@@ -423,7 +441,7 @@ fn remnant(in: Block) -> @location(0) vec4f {
   let t = along(b.z);
   let i = u32(t.x);
   let state = mix(section_state(R.state[i]), section_state(R.state[i + 1u]), t.y);
-  var s = unpack(a, b, c, grid_at(pos), state, R.decay);
+  var s = unpack(a, b, c, grid_at(pos), state, R.decay, mix(R.state[i].yz, R.state[i + 1u].yz, t.y));
   // Air reaches the fresh faces, so the cracks light up before a block goes. Then the glow eats it from its sides.
   let now = R.crumbs[in.index];
   let eaten = (1.0 - now.w) * (0.4 + 0.3 * block.w);
@@ -542,6 +560,16 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
     // Keep detail in the split when several bright tongues overlap.
     let reflection = direct * inverseSqrt(1.0 + 36.0 * direct * direct);
     light = mix(light, bounce + vec3f(11.4, 4.6, 0.65) * reflection, s.timber);
+    let gloss = max(s.film.x, 0.8 * s.film.y);
+    if (gloss > 0.0) {
+      // A wet face mirrors the flames beside it as sharp glints along the grain.
+      let mirror = uv + vec2f(0.16 * n.x, 0.10 * n.y + 0.04) * vec2f(f32(V.ny) / f32(V.nx), 1.0);
+      let flame = max(textureSampleLevel(near_tex, lin, mirror, 0.0).r, 0.0);
+      // Flames stand above and beside the pile, so only a narrow band of the round throws them back.
+      let band = saturate(1.0 - 5.0 * abs(n.y - 0.52 + 0.25 * abs(n.x)));
+      let glint = 0.012 + 0.85 * band * band * band;
+      rgb += (1.0 - cover) * gloss * glint * (flame + 0.3 * i_far) * V.tint.rgb;
+    }
   }
   if (s.stone > 0.0) {
     let z = (FLOOR - y) / SLANT;
@@ -567,16 +595,11 @@ fn hearth(pos: vec4f, s: Surf) -> vec3f {
 const MARKS: u32 = 7u;
 const SLOT: u32 = 48u;
 const HEAD: u32 = 16u;
-const SPARK_COUNT: u32 = 256u;
-const SPLASHES: u32 = 96u;
-const WATER_GLINT = vec4f(0.086, 0.143, 0.183, 0.90);
-const AMBER_GLINT = vec4f(0.23, 0.055, 0.005, 0.98);
 
 struct Streak {
   @builtin(position) pos: vec4f,
   @location(0) local: vec2f,
   @location(1) light: vec4f,
-  @location(2) @interpolate(flat) curl: vec2f,
 }
 
 fn mark(at: u32, p: f32) -> vec4f {
@@ -587,115 +610,8 @@ fn mark(at: u32, p: f32) -> vec4f {
   return mix(lo, hi, p - f32(i));
 }
 
-fn glint(vi: u32, p: vec2f, axis: vec2f, along: f32, radius: f32, light: vec4f) -> Streak {
-  let q = 3.2 * (2.0 * vec2f(f32(vi & 1u), f32(vi >> 1u)) - 1.0);
-  let xy = p / V.pitch + axis * (along * q.x) + vec2f(-axis.y, axis.x) * (radius * q.y);
-  let pos = vec4f(2.0 * xy / vec2f(f32(V.w), f32(V.h)) - vec2f(0.0, 1.0), 0.0, 1.0);
-  return Streak(pos, q, light, vec2f(0.0));
-}
-
-fn incoming(vi: u32, k: u32, s: u32, kind: f32) -> Streak {
-  // The newest splash starts at this step's pick, even at zero blend.
-  let aim = vec2f(SPARKS[k], SPARKS[k + 1u]);
-  let t = min(1.0, (SPARKS[k + 4u] + V.alpha) / 8.0);
-  let scatter = SPARKS[k + 5u];
-  let shine = SPARKS[k + 6u];
-  let loose = s >= 16u;
-  var strength = select(1.0, 0.52, loose) * (0.36 + 0.64 * shine);
-  // The brush is a short blue tongue with a hot moving tip. Water fans
-  // out in fine threads, the heavier amber beads hang closer together.
-  var source = vec2f(-0.174, 0.129);
-  var bow = 0.026;
-  var spread = select(0.003, 0.016, loose);
-  var span = select(0.008, 0.0035, loose);
-  var width = 0.00086;
-  var light = WATER_GLINT;
-  if (kind == 2.0) {
-    source = vec2f(-0.140, 0.155);
-    bow = 0.030;
-    // Keep a continuous dark edge against the flame. Fine glints break
-    // into shorter beads as the stream stretches near the wood.
-    spread = select(0.0015, 0.0045, loose);
-    width = select(0.0031, 0.00115, loose);
-    span = select(0.0105, 0.006 - 0.0026 * smoothstep(0.65, 0.95, t), loose);
-    strength = select(1.0, 0.26 + 0.74 * shine, loose);
-    light = select(vec4f(0.027, 0.006, 0.0005, 1.0), vec4f(0.56, 0.10, 0.01, 1.0), loose);
-  } else if (kind == 3.0) {
-    source = vec2f(-0.066, 0.037);
-    bow = 0.003;
-    spread *= 0.48;
-    span *= 1.0 - 0.52 * t;
-    width = select(0.002, 0.004, loose);
-    light = mix(vec4f(0.008, 0.061, 0.18, 0.28), vec4f(1.5, 0.87, 0.26, 0.0), smoothstep(0.54, 1.0, t));
-  }
-  // Bend each strand back to the exact pick. Stretch along its tangent.
-  let bend = vec2f(spread * scatter, bow + 0.6 * spread * scatter);
-  let p = aim + (1.0 - t) * (source + 4.0 * t * bend);
-  if (kind == 1.0) {
-    // Let the outer strands catch the fire while the centre stays cool.
-    let uv = p / (V.cell * vec2f(f32(V.nx), f32(V.ny))) + vec2f(0.5, 0.0);
-    let lit = smoothstep(0.008, 0.045, light_at(far0, uv));
-    let rim = smoothstep(0.35, 0.95, abs(scatter));
-    let silver = mix(vec3f(0.06, 0.105, 0.17), vec3f(0.19, 0.185, 0.18), rim);
-    light = vec4f(mix(0.55 * WATER_GLINT.rgb, silver, lit), 1.0);
-    // Keep the flame from washing through the middle of the stream.
-    if (!loose) { strength = mix(strength, 1.0, 0.75 * lit); }
-  }
-  let axis = normalize(source + 4.0 * (2.0 * t - 1.0) * bend);
-  let radius = max(0.54, width * (0.66 + 0.6 * shine) / V.pitch);
-  let along = max(radius, span * (0.6 + shine) / V.pitch);
-  let fade = smoothstep(0.10, 0.38, t) * (1.0 - smoothstep(0.96, 1.0, t));
-  return glint(vi, p, axis, along, radius, light * (fade * strength));
-}
-
-// Unlike the tumbling flakes, a splash needs only the last step's travel.
-fn drop(vi: u32, s: u32) -> Streak {
-  let k = HEAD + SPARK_COUNT * SLOT + 8u * s;
-  let kind = SPARKS[k + 7u];
-  var out: Streak;
-  if (kind == 0.0) {
-    out.pos = vec4f(2.0, 2.0, 0.0, 1.0);
-    return out;
-  }
-  if (s >= SPLASHES) { return incoming(vi, k, s - SPLASHES, abs(kind)); }
-  let v = vec2f(SPARKS[k + 2u], SPARKS[k + 3u]);
-  let p = vec2f(SPARKS[k], SPARKS[k + 1u]) - (1.0 - V.alpha) * V.dt * v;
-  // Fade on the same display fraction as the travel, also after release.
-  let left = max(0.0, SPARKS[k + 5u] - V.alpha * SPARKS[k + 6u]);
-  var radius = max(0.52, SPARKS[k + 4u] / V.pitch);
-  let speed = length(v);
-  // Keep the quick water glints short so they don't form spokes at impact.
-  var blur = select(0.0016, 0.0036, kind == 2.0) * speed / V.pitch;
-  var light = WATER_GLINT;
-  if (kind == 2.0) { light = AMBER_GLINT; }
-  if (kind == 3.0) { light = vec4f(1.50, 0.31, 0.014, 0.0) * left; }
-  if (kind == 4.0) {
-    // The mist carries the hot share of the splash in place of a drop radius.
-    let steam = SPARKS[k + 4u];
-    let uv = p / (V.cell * vec2f(f32(V.nx), f32(V.ny))) + vec2f(0.5, 0.0);
-    let lamp = light_at(far0, uv);
-    let scattered = vec3f(0.015, 0.014, 0.013) * (lamp / (0.002 + lamp));
-    blur = 0.027 * speed / V.pitch;
-    radius = (0.004 + 0.0035 * steam) * (1.0 + 2.4 * (1.0 - left)) / V.pitch;
-    light = vec4f(scattered, 0.063) * (steam * 4.0 * left * (1.0 - left));
-  }
-  let axis = select(vec2f(1.0, 0.0), v / max(speed, 0.0001), speed > 0.0001);
-  let along = sqrt(radius * radius + blur * blur);
-  out = glint(vi, p, axis, along, radius, light * (smoothstep(0.0, 0.5, left) * radius / along));
-  if (kind == 4.0) {
-    // Vary the fold by slot and let it turn as the wisp spreads. Ease it
-    // out as the air stalls, when the travel axis can reverse in one step.
-    let turn = 0.43 * f32(s * s) + SPARKS[k + 4u] + 2.4 * (1.0 - left);
-    let pull = smoothstep(0.0, 0.3, speed);
-    out.local.y *= 1.0 + 1.4 * pull;
-    out.curl = pull * vec2f(3.4 * sin(turn), 2.9 * cos(turn));
-  }
-  return out;
-}
-
 @vertex
 fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) -> Streak {
-  if (s >= SPARK_COUNT) { return drop(vi, s - SPARK_COUNT); }
   let at = HEAD + s * SLOT;
   let kind = SPARKS[at + 14u];
   var out: Streak;
@@ -745,10 +661,5 @@ fn streak_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) s: u32) ->
 
 @fragment
 fn streak_fs(in: Streak) -> @location(0) vec4f {
-  var q = in.local;
-  if (any(in.curl != vec2f(0.0))) {
-    // Bend across the flow, flattening the tails inside the quad.
-    q.y -= q.x * (q.x * in.curl.x + in.curl.y) / (1.0 + q.x * q.x);
-  }
-  return in.light * exp(-0.5 * dot(q, q));
+  return in.light * exp(-0.5 * dot(in.local, in.local));
 }

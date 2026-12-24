@@ -456,7 +456,7 @@ test('only dragging against the coals brushes ash, without a spark burst', () =>
     for (let i = 0; i < 60; i++) hold(-0.15);
     const marks: number[] = [];
     fire['k'].device.queue.writeBuffer = (buffer, offset, data) => {
-      if (buffer === fire['sparkBuffer'] && offset === 16) marks.push((data as Float32Array)[2]);
+      if (buffer === fire['particles'].sparks && offset === 16) marks.push((data as Float32Array)[2]);
     };
     for (let i = 1; i <= 60; i++) hold(-0.15 + i * 0.005);
     const count = marks.length;
@@ -483,7 +483,7 @@ test('two sliding landings keep both bursts without an extra ash mark', () => {
   fire.tend(scene);
   const bursts: Float32Array[] = [];
   fire['k'].device.queue.writeBuffer = (buffer, offset, data) => {
-    if (buffer === fire['sparkBuffer'] && offset === 16) bursts.push(data as Float32Array);
+    if (buffer === fire['particles'].sparks && offset === 16) bursts.push(data as Float32Array);
   };
   for (let i = 0; i < 30 && !bursts.length; i++) fire.advance(DT, params, 1);
   assert.equal(bursts.length, 1);

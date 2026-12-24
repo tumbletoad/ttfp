@@ -53,7 +53,8 @@ export class Poses {
   constructor(private readonly d: GPUDevice, private readonly fuel: Wood) {
     const buffer = (size: number) => d.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     // A fracture allocates both children before releasing the parent.
-    this.wood = buffer(16 * (1 + 3 * (MAX_LOGS + 1)));
+    // The second half holds how wet each section is and how much fuel coats it.
+    this.wood = buffer(32 * (1 + 3 * (MAX_LOGS + 1)));
     this.transforms = buffer(this.data.byteLength + this.prior.byteLength);
     this.sweep = buffer(this.bounds.byteLength);
   }

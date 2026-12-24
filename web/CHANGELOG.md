@@ -6,6 +6,7 @@
 - Choose from ten tiles that drop in at the top of the window: move, chop, remove, log, split, twig, water, fuel, blowtorch and thermometer, on the keys 1 to 9 and 0. They replace **Tend the fire** and **Add**, so 1, 2 and 3 no longer choose wood.
 - Drag a log, split or twig from its tile, and drop wood on **Remove** to take it out.
 - Measure with an infrared thermometer that leans toward its aim. Hold a spot and it keeps measuring there while you add wood, spray water or use another tool. Press T for only the readings.
+- Spray water in a stream that parts the flames, raises steam and leaves wood dark and wet. Lob fuel that flares up and carries fire along a log. Hold the blowtorch on a spot until it glows white and throws sparks.
 - Read the heat map against a tall scale in °C or °F.
 - Read the hints, the names of the tiles, the thermometer's readings and the heat map's scale at a size that matches the tiles and the meter, also on a wide display and with the browser's zoom.
 - Find your way in calmer settings, where each closed group shows what it is set to.
