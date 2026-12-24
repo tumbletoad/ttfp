@@ -10,5 +10,5 @@
 - Read the heat map against a tall scale in °C or °F.
 - Resize the controls and readings together, or use browser zoom.
 - See your current choices even when a group in Settings is closed.
-- Pause to save a photo, inspect the heat of a log or switch back to the previous pile.
+- Pause to save a photo. While the fire is running, inspect the heat of a log or switch back to the previous pile.
 - Keep the current pile on reload when only the terminal edition changes. Recordings identify the Web version, the page and the source commit.
