@@ -1,4 +1,4 @@
-// TTFireplace fills the browser window with a fire simulated and lit on the GPU.
+// TT Fireplace fills the browser window with a fire simulated and lit on the GPU.
 // This file starts the GPU, paces the fire to the display, takes the keys and touches,
 // and keeps the frame rate on slower hardware by easing the resolution down.
 

@@ -1,6 +1,6 @@
 # Plan
 
-[TTFireplace](../../web/README.md) is the WebGPU fireplace in `web/`. [TTFireplace for Terminal](../../terminal/README.md) is the CPU edition in `terminal/`. The editions share the [vision](../../VISION.md) and [benchmark harness](../../bench/README.md). See the [status](STATUS.md) and [current release process](../releases.md).
+[TT Fireplace](../../web/README.md) is the WebGPU fireplace in `web/`. [TTFireplace for Terminal](../../terminal/README.md) is the CPU edition in `terminal/`. The editions share the [vision](../../VISION.md) and [benchmark harness](../../bench/README.md). See the [status](STATUS.md) and [current release process](../releases.md).
 
 The Rust decisions and steps below use paths relative to `terminal/`. The Web design is in [group 5](#group-5-the-web).
 

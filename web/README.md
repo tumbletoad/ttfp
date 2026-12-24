@@ -1,4 +1,4 @@
-# TTFireplace
+# TT Fireplace
 
 Open the fire in a browser with WebGPU. The whole fireplace fits in one file, `index.html`, with no runtime dependencies.
 

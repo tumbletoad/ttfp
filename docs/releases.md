@@ -1,6 +1,6 @@
 # Checks and releases
 
-[TTFireplace](../web/README.md) and [TTFireplace for Terminal](../terminal/README.md) can ship on different days and at different versions. Each release tag stages one edition. The workflows have read-only repository access. Once [Web hosting](#host-web) is enabled, approval to push a stable Web tag also authorizes deployment. Other publication requires separate owner approval.
+[TT Fireplace](../web/README.md) and [TTFireplace for Terminal](../terminal/README.md) can ship on different days and at different versions. Each release tag stages one edition. The workflows have read-only repository access. Once [Web hosting](#host-web) is enabled, approval to push a stable Web tag also authorizes deployment. Other publication requires separate owner approval.
 
 ## Required checks
 

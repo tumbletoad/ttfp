@@ -1197,12 +1197,14 @@ await withChrome({}, async (browser, origin) => {
       const links = [
         ['explore', 'Explore TTasks', 'https://ttasks.app/'],
         ['toad', 'tumbletoad.dev', 'https://tumbletoad.dev/'],
-        ['source', 'TTFireplace on GitHub', 'https://github.com/tumbletoad/ttfp'],
+        ['source', 'TT Fireplace on GitHub', 'https://github.com/tumbletoad/ttfp'],
         ['posts', 'TumbleToad on X', 'https://x.com/tumbletoaddev'],
       ];
       const visit = async (width, height, how, options) => {
         const asked = [], went = () => asked.filter(r => r.isNavigationRequest()).map(r => r.url());
         const f = await open(width, height, { ...options, outside: asked }), { page } = f, { keyboard } = page, what = `${width}x${height}, ${how}`;
+        assert.equal(await page.title(), 'TT Fireplace');
+        assert.equal(await page.locator('meta[property="og:title"]').getAttribute('content'), 'TT Fireplace — An Interactive Fireplace');
         const all = page.locator('a[href^="http"]');
         await settle(page);
         assert.equal(await all.filter({ visible: true }).count(), 0, `${what}: only in Settings`);

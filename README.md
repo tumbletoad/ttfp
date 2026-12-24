@@ -1,10 +1,10 @@
-# TTFireplace
+# TT Fireplace
 
-Open a wood fire in your browser. Leave it burning on its own or build a pile, split a log and watch the coals catch. TTFireplace runs on WebGPU and fits in one HTML file.
+Open a wood fire in your browser. Leave it burning on its own or build a pile, split a log and watch the coals catch. TT Fireplace runs on WebGPU and fits in one HTML file.
 
 ## Light the fire
 
-There is no public download yet. To build the page, install Node.js 22 and npm, then run these commands from the repository root.
+[Open TT Fireplace](https://fire.ttasks.app/) in a browser with WebGPU. To build your own offline copy, install Node.js 22 and npm, then run these commands from the repository root.
 
 ```sh
 cd web
