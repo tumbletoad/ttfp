@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use super::noise::{Noise, Rng};
-use super::pile::{self, Beat, Depth, INSET, Log};
+use super::pile::{self, Beat, Depth, Hull, INSET, Log};
 
 /// Height in the picture of the hearth floor in front of the bed, meters. The floor
 /// is seen at a low angle: each meter of it toward the viewer takes this share of a
@@ -668,8 +668,11 @@ impl Scene {
     ) -> (Vec<bool>, Vec<Source>) {
         let mut pile = self.fuel(clock);
         pile.retain(|log| !log.carried);
+        let hulls: Vec<Hull> = pile.iter().map(Hull::new).collect();
         let layer = layer(h);
         let reach = EMBER_REACH.max(1.5 * h);
+        // No gas or heat gets farther than this from a hot face.
+        let far = layer.max(reach);
         let inset = INSET.max(h);
         let mut solid = vec![false; nx * ny];
         let mut sources = Vec::new();
@@ -682,13 +685,12 @@ impl Scene {
             .iter()
             .map(|log| log.bounds()[3])
             .fold(BED_TOP, f32::max);
-        let rows = (((top + layer.max(reach)) / h) as usize + 1).min(ny);
+        let rows = (((top + far) / h) as usize + 1).min(ny);
         for j in 0..rows {
             for (i, &(depth, edge)) in beds.iter().enumerate() {
                 let (x, y) = (across(i), (j as f32 + 0.5) * h);
                 let above_bed = y - FLOOR - depth;
-                let logs = pile.iter().map(|log| log.local([x, y]).2 + inset);
-                if above_bed < 0.0 || logs.clone().any(|d| d < 0.0) {
+                if above_bed < 0.0 {
                     solid[j * nx + i] = true;
                     continue;
                 }
@@ -700,13 +702,25 @@ impl Scene {
                 } else {
                     (f32::INFINITY, 0.0, false)
                 };
+                let apart = |hull: &Hull| hull.apart([x, y]) + inset;
+                if bed.0 >= far && hulls.iter().all(|hull| apart(hull) >= far) {
+                    continue;
+                }
                 let (mut first, mut second) = (bed, (f32::INFINITY, 0.0, false));
-                for d in logs {
+                for (log, hull) in pile.iter().zip(&hulls) {
+                    if apart(hull) >= second.0 {
+                        continue;
+                    }
+                    let d = log.local([x, y]).2 + inset;
                     if d < first.0 {
                         (first, second) = ((d, 1.0, true), first);
                     } else if d < second.0 {
                         second = (d, 1.0, true);
                     }
+                }
+                if first.0 < 0.0 {
+                    solid[j * nx + i] = true;
+                    continue;
                 }
                 let ((first, warm, wood), (second, across, _)) = (first, second);
                 let facing = across * (-second / GAP).exp();
@@ -1256,8 +1270,8 @@ pub(crate) fn smooth(x: f32) -> f32 {
 mod tests {
     use super::pile::What;
     use super::*;
-    use crate::fire::Fire;
     use crate::fire::sparks::Sparks;
+    use crate::fire::{Fire, grid_for};
     use crate::frame::{Frame, Glyphs};
 
     const VIEW: f32 = 0.8;
@@ -1461,6 +1475,73 @@ mod tests {
                 .sum();
             let total: f32 = sources.iter().map(|s| s.gas * h * h).sum();
             assert!(from_wood > 0.6 * total, "{ny} rows: {from_wood} of {total}");
+        }
+    }
+
+    /// Passing over wood out of reach changes nothing: the wood and the bed fill the cells they
+    /// cover, and the two faces nearest to any other cell feed it, as if every log were
+    /// measured.
+    #[test]
+    fn the_two_nearest_faces_feed_a_cell() {
+        // In the first a log is thicker near its end than its mean radius. In the second half a
+        // broken twig sticks out past its end by more than its radius.
+        let hearth = |seed| Fire::new(seed).hearth;
+        let mut layouts = vec![
+            (hearth(43), (120, 80, 1.0), 1.0),
+            (hearth(7921), (4, 160, 1.0), 0.5),
+        ];
+        layouts.extend((1..=5).map(|key| (key, (160, 160, 1.0), 1.0)));
+        for (key, shape, spread) in layouts {
+            let (nx, ny) = grid_for(shape, shape.1);
+            let h = VIEW / ny as f32;
+            let scene = Scene::plan(key, shape, VIEW, spread);
+            let (solid, sources) = scene.ground((nx, ny, h), 0.0);
+            let mut fed = vec![[0.0; 2]; nx * ny];
+            sources.iter().for_each(|s| fed[s.cell] = [s.gas, s.heat]);
+            let (pile, layer) = (scene.fuel(0.0), layer(h));
+            let top = pile.iter().map(|log| log.bounds()[3]).fold(0.0, f32::max);
+            for cell in 0..nx * ny {
+                let x = ((cell % nx) as f32 + 0.5 - 0.5 * nx as f32) * h;
+                let y = ((cell / nx) as f32 + 0.5) * h;
+                if y > top {
+                    break;
+                }
+                let bed = (y - FLOOR - scene.bed_depth(x), scene.bed_edge(x), false);
+                let mut faces = vec![(f32::INFINITY, 0.0, false); 2];
+                faces.extend((bed.1 > 0.0 || bed.0 < 0.0).then_some(bed));
+                for log in &pile {
+                    let (apart, outside) = (Hull::new(log).apart([x, y]), log.local([x, y]).2);
+                    assert!(
+                        apart <= outside,
+                        "{key} {shape:?}: {apart} of {outside} at {x}, {y}"
+                    );
+                    faces.push((outside + INSET.max(h), 1.0, true));
+                }
+                faces.sort_by(|a, b| a.0.total_cmp(&b.0));
+                let ((first, warm, wood), (second, across, _)) = (faces[0], faces[1]);
+                assert_eq!(solid[cell], first < 0.0, "{key} {shape:?} at {x}, {y}");
+                let facing = across * (-second / GAP).exp();
+                let gives = |gas: f32| (gas + GAP_GAS * facing).min(1.0);
+                let (gas, hot) = if wood {
+                    (gives(WOOD_GAS), WOOD_HEAT + (1.0 - WOOD_HEAT) * facing)
+                } else {
+                    (gives(BED_GAS), warm)
+                };
+                let under = pile.iter().any(|log| log.below(x, y));
+                let near =
+                    |far: f32| f32::from(u8::from(first >= 0.0)) * (1.0 - first / far).max(0.0);
+                let gas = if under {
+                    0.0
+                } else {
+                    near(layer) * LAYER / layer * warm * gas
+                };
+                let heat = near(EMBER_REACH.max(1.5 * h)) * hot.min(1.0);
+                let is = fed[cell];
+                assert!(
+                    (is[0] - gas).abs() < 1e-5 && (is[1] - heat).abs() < 1e-5,
+                    "{key} {shape:?} at {x}, {y}: {is:?} is not {gas}, {heat}"
+                );
+            }
         }
     }
 
