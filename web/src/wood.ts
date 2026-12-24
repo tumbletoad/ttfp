@@ -388,7 +388,7 @@ export class Wood {
     return states;
   }
 
-  /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. The first has the place of its film after its heat. */
+  /** A piece's fuel slot and its three sections' rows of `data`, while it is still in the ledger. The first has the place and the serial of its film after its heat. */
   remnant(grain: number): { slot: number; state: Float32Array } | undefined {
     const fuel = this.logs.get(grain);
     if (!fuel) return;
@@ -396,7 +396,10 @@ export class Wood {
     const state = this.data.slice(at, at + 12);
     const film = this.films.get(grain);
     for (const i of [1, 2, 5, 6, 9, 10]) state[i] = 0;
-    if (film) state[1] = film.index + 1;
+    if (film) {
+      state[1] = film.index + 1;
+      state[2] = film.serial;
+    }
     return { slot: this.slot(grain), state };
   }
 

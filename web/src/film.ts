@@ -65,7 +65,11 @@ export class Film {
   private readonly rise = new Float64Array(AROUND);
   private readonly facing = new Float64Array(AROUND);
 
-  constructor(private readonly key: Key, grain: number, public index = 0) {
+  /** Its place on the GPU, and a number that no other film there has. */
+  index = 0;
+  serial = 0;
+
+  constructor(private readonly key: Key, grain: number) {
     for (let i = 0; i < ALONG; i++) {
       const r = 0.5 + 0.5 * lattice(key, grain, i);
       this.lead[i] = 0.2 + 1.5 * r * r;
@@ -308,12 +312,13 @@ export class Film {
     this.sum();
   }
 
-  /** For composite.wgsl: where the piece lies and its cells, a byte each for water, fuel, torch and fire. */
+  /** For composite.wgsl: whose place this is, where the piece lies and its cells, a byte each for water, fuel, torch and fire. */
   pack(floats: Float32Array, bytes: Uint8Array, at: number): void {
     if (this.log) {
       floats.set(this.log.a, at);
       for (let k = 0; k < 6; k++) floats[at + 4 + k] = this.basis[3 + k];
     }
+    floats[at + 3] = this.serial;
     for (let c = 0, b = 4 * (at + HEAD); c < CELLS; c++, b += 4) {
       bytes[b] = 127.5 * this.water[c];
       bytes[b + 1] = 127.5 * this.fuel[c];
@@ -340,6 +345,8 @@ export class Films {
   private readonly floats = new Float32Array(this.words.buffer);
   private readonly bytes = new Uint8Array(this.words.buffer);
 
+  private serial = 0;
+
   /** `lost` hears of a piece whose film gave its place to another. */
   constructor(private readonly key: Key, private readonly lost: (grain: number) => void) {}
 
@@ -358,8 +365,14 @@ export class Films {
 
   on(grain: number): Film {
     let film = this.live.get(grain);
-    if (!film) this.live.set(grain, film = new Film(this.key, grain, this.free()));
+    if (!film) this.place(grain, film = new Film(this.key, grain));
     return film;
+  }
+
+  private place(grain: number, film: Film): void {
+    film.index = this.free();
+    film.serial = ++this.serial;
+    this.live.set(grain, film);
   }
 
   split(parent: number, left: number, right: number, cut: number): void {
@@ -368,13 +381,11 @@ export class Films {
     this.live.delete(parent);
     for (const [grain, from, to] of [[left, 0, cut], [right, cut, 1]]) {
       const part = film.part(from, to, grain);
-      if (part.empty) continue;
-      part.index = this.free();
-      this.live.set(grain, part);
+      if (!part.empty) this.place(grain, part);
     }
   }
 
-  /** Keep the film for the picture of a piece that fades. */
+  /** Keep the film for the picture of a piece that fades, until another needs its place. */
   leave(grain: number): void {
     const film = this.live.get(grain);
     if (!film) return;

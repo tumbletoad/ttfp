@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { BED_TOP, SLANT } from '../src/camera';
 import type { Fire } from '../src/fire';
 import { FLIGHT, SPURT } from '../src/flight';
-import { FILMS } from '../src/film';
+import { FILM_WORDS, FILMS } from '../src/film';
 import { DT, STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import { below } from '../src/runoff';
@@ -263,9 +263,11 @@ test('another shape of window ends the press, and what was in the air still land
   assert.equal(landed, 1);
 });
 
+/** The middle of a log, on the side that faces the window. */
+const middle = (log: Log) => ({ log, u: 0.5, point: [0, 1, 2].map(j => (log.a[j] + log.b[j]) / 2 + (j === 2 ? log.ra : 0)) as [number, number, number] });
+
 test('wood that loses its film to another piece dries and stops burning at once', () => {
   const key = seedOf(17);
-  const middle = (log: Log) => ({ log, u: 0.5, point: [0, 1, 2].map(j => (log.a[j] + log.b[j]) / 2 + (j === 2 ? log.ra : 0)) as [number, number, number] });
   for (const liquid of ['water', 'fuel'] as const) {
     const scene = new Scene(key, 5120, 900, 1), wood = new Wood(key);
     wood.layout(scene);
@@ -295,5 +297,35 @@ test('wood that loses its film to another piece dries and stops burning at once'
       const film = wood.films.get(grain);
       assert.deepEqual(wood.material(grain).parts.map(p => p.damp + p.coat), [0, 1, 2].map(i => film ? film.damp[i] + film.coat[i] : 0));
     }
+  }
+});
+
+test('a piece that fades keeps its film until another piece needs the place, and never shows that one', () => {
+  const key = seedOf(17), size = (FILM_WORDS - 256) / FILMS;
+  for (const how of ['pour', 'torch', 'split'] as const) {
+    let scene = new Scene(key, 5120, 900, 1);
+    const wood = new Wood(key);
+    wood.layout(scene);
+    const [first, second, cut, ...rest] = scene.logs.slice(0, FILMS + 1);
+    for (const log of [first, second, cut]) wood.pour('water', middle(log), 30, 0.085);
+    const pack = () => wood.films.pack(grain => wood.slot(grain));
+    pack();
+    const left = [first, second].map(log => wood.remnant(log.grain)!.state);
+    // What composite.wgsl asks before it draws the film of a piece that fades.
+    const shown = () => {
+      pack();
+      const floats = new Float32Array(wood.films.words.buffer);
+      return left.map(state => floats[256 + (state[1] - 1) * size + 3] === state[2]);
+    };
+    for (const log of [first, second]) wood.layout(scene = scene.remove(log.grain, 'hand'));
+    assert.deepEqual(shown(), [true, true]);
+    // The last free places go first.
+    for (const log of rest.slice(0, FILMS - 3)) wood.pour('fuel', middle(log), 30, 0.085);
+    assert.deepEqual(shown(), [true, true]);
+    if (how === 'pour') wood.pour('fuel', middle(rest.at(-1)!), 30, 0.085);
+    else if (how === 'torch') wood.spray('torch', middle(rest.at(-1)!));
+    else wood['split'](wood.logs.get(cut.grain)!, { ...cut, grain: 9000 }, { ...cut, grain: 9001 }, 0.5, 0);
+    assert.equal(wood.films.live.size, FILMS - 1);
+    assert.deepEqual(shown(), [false, true], how);
   }
 });

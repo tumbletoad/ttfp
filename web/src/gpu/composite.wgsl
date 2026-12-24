@@ -170,6 +170,13 @@ const FILM_HEAD: u32 = 16u;
 const TRAIL: vec2u = vec2u(0x5bd1e995u, 0x2545f491u);
 fn film_cell(at: u32, i: u32, j: u32) -> vec4f { return unpack4x8unorm(films[at + i * AROUND + j % AROUND]); }
 
+/** The place of a film that a fading piece left there, or 0 once another piece has it. */
+fn film_left(left: vec2f) -> u32 {
+  let place = u32(left.x);
+  if (place == 0u || bitcast<f32>(films[FILM_SLOTS + (place - 1u) * (FILM_HEAD + ALONG * AROUND) + 3u]) != left.y) { return 0u; }
+  return place;
+}
+
 /** The liquid on a piece at a share `u` of its grain, for the pixel at `g` and `depth`. */
 fn film_on(place: u32, u: f32, g: vec2f, depth: f32, bark: f32) -> vec4f {
   if (place == 0u) { return vec4f(0.0); }
@@ -489,8 +496,8 @@ fn remnant(in: Block) -> @location(0) vec4f {
   let t = along(b.z);
   let i = u32(t.x);
   let state = mix(section_state(R.state[i]), section_state(R.state[i + 1u]), t.y);
-  // Its film keeps its place while it fades. The block's pixel says where on the piece this was.
-  let film = film_on(u32(R.state[0].y), b.z, grid_at(vec4f(texel + 0.5, 0.0, 0.0)), a.a, a.b);
+  // Its film stays while it fades, unless another piece took the place. The block's pixel says where on the piece this was.
+  let film = film_on(film_left(R.state[0].yz), b.z, grid_at(vec4f(texel + 0.5, 0.0, 0.0)), a.a, a.b);
   var s = unpack(a, b, c, grid_at(pos), state, R.decay, film);
   // Air reaches the fresh faces, so the cracks light up before a block goes. Then the glow eats it from its sides.
   let now = R.crumbs[in.index];
