@@ -56,7 +56,7 @@ Use the artifacts of a successful workflow run. Compare the tag and full commit 
 2. Have the domain owner attach only `fire.ttasks.app` as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) when ready to launch. Check the Worker content before attaching it. Anything already deployed becomes public there. TTasks manages `ttasks.app` separately.
 3. Restrict tag creation to repository admins. Block updates and deletion of release tags. In GitHub, restrict the `web-production` environment to tags matching `web-v*`. Leave required reviewers off.
 4. In that environment, set the variable `CLOUDFLARE_ACCOUNT_ID` and the secret `CLOUDFLARE_API_TOKEN`. Grant the token [Editor on the existing Worker](https://developers.cloudflare.com/workers/authorization/workers/) only. The workflow needs no zone or DNS permissions.
-5. The live check compares every byte. Ask the domain owner to check for injected scripts, analytics, redirects or challenges on `fire.ttasks.app`. Confirm that HTTPS works before enabling uploads.
+5. Confirm that HTTPS works without redirects, injected scripts or challenges. The live check compares every byte. Ask the domain owner to check Real User Monitoring, Zaraz and Rocket Loader, which can change responses for some visitors. If needed, use a [configuration rule](https://developers.cloudflare.com/rules/configuration-rules/settings/) matching `http.host eq "fire.ttasks.app"` to disable them on this host. If [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/) is on, consult the domain owner before enabling uploads. It can challenge the runner and applies across the zone.
 6. To enable automatic deployment, set the **repository** variable `WEB_DEPLOY_ENABLED` to `true`. Leave it unset or `false` for staging only.
 
 ### Publish an approved version
@@ -79,4 +79,4 @@ If verification fails, the new version may already be live. Set `WEB_DEPLOY_ENAB
 - If a previous release worked, open **ttfireplace → Deployments** in Cloudflare and [roll back](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/) to that version. Compare `https://fire.ttasks.app/` with its staged page.
 - If the first release needs to come offline, ask the domain owner to detach only the `fire.ttasks.app` custom domain from `ttfireplace`. Leave `ttasks.app` in place.
 
-To publish again, fix the failure, re-enable deployment and push a fresh, approved higher version.
+If the domain was detached, restore a safe page on the Worker before asking the domain owner to reattach it. Confirm HTTPS again. To publish the fix, re-enable deployment and push a fresh, approved higher version.
