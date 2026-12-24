@@ -608,6 +608,16 @@ async function start(): Promise<void> {
     step();
     if (!panel.open) canvas.focus();
   };
+  // A double tap can bring a tile under the finger halfway through the gesture.
+  // Ignore only that second tap. Repeated presses on visible wood must all count.
+  let reveal: MouseEvent | undefined;
+  window.addEventListener('click', e => {
+    const first = reveal;
+    reveal = undefined;
+    if (first && e.detail && e.pointerType !== 'mouse' && e.timeStamp - first.timeStamp < 350 &&
+        Math.hypot(e.clientX - first.clientX, e.clientY - first.clientY) < 16 &&
+        tiles.some(tile => tile.contains(e.target as Node))) e.stopPropagation();
+  }, true);
   let touched = false;
   /** Whether the last press began with a tool in hand. The press itself can put it away. */
   let working = false;
@@ -1037,7 +1047,10 @@ async function start(): Promise<void> {
     // A finger at work must not keep calling them, so with a tool out only the top does.
     const free = !working && !hands.armed && !hands.lifting && !thermo.on;
     if (document.body.classList.contains('tools')) hideControls();
-    else if (free || e.clientY < brow) wake(true);
+    else if (free || e.clientY < brow) {
+      reveal = e;
+      wake(true);
+    }
   });
   const aim = (e: PointerEvent, force: boolean): void => {
     if (force || !thermo.pinned) heldArrow = '';

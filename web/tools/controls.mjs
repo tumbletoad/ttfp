@@ -381,6 +381,23 @@ await withChrome({}, async (browser, origin) => {
         await touchscreen.tap(w * 0.15, h * 0.45);
         await settle(page);
         assert.ok(!await opened(page), `${what}: a double tap in open air opens nothing`);
+        // Without the slide, the second tap hits a tile that was hidden on the first.
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        for (const point of [log, await middle(page, '#gear')]) {
+          await touchscreen.tap(...point);
+          await touchscreen.tap(...point);
+          await settle(page, 80);
+          assert.ok(!await opened(page), `${what}: a double tap over a hidden gear opens nothing`);
+          assert.equal(await added(), 0, `${what}: a double tap over hidden wood adds nothing`);
+          await f.shown('the first tap reveals the tiles');
+          await touchscreen.tap(...point);
+          if (point === log) {
+            await settle(page, 60);
+            assert.equal(await added(), 1, `${what}: the next tap adds wood`);
+            await touchscreen.tap(w * 0.5, h * 0.6);
+            await f.hidden('dismiss before testing the gear');
+          } else assert.ok(await opened(page), `${what}: the next tap opens Settings`);
+        }
         assert.deepEqual(f.errors, []);
         await f.close();
       };

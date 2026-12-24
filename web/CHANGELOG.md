@@ -3,7 +3,7 @@
 ## 1.0.2 (unreleased)
 
 - Tap or click **Log**, **Split** or **Twig** to drop one piece each time. Drag from the tile to place it yourself.
-- On phones, the tiles are larger and stay open for eight seconds after each use. Open Settings with the sliders or H. Double taps and double-clicks leave the fire in view.
+- On phones, the tiles are larger and stay open for eight seconds after you add wood. Open Settings with the sliders or H. Double taps and double-clicks on the fire leave Settings closed.
 - A fresh portrait fire starts with the ends of the logs in view. Turning the screen keeps the wood where you left it.
 
 ## 1.0.1 (2026-12-24)
