@@ -10,7 +10,7 @@
 use std::ops::Range;
 
 use super::noise::{Noise, Rng};
-use super::pile::{self, Beat, Depth, Log};
+use super::pile::{self, Beat, Depth, INSET, Log};
 
 /// Height in the picture of the hearth floor in front of the bed, meters. The floor
 /// is seen at a low angle: each meter of it toward the viewer takes this share of a
@@ -52,10 +52,6 @@ pub(crate) const MARGIN: f32 = 0.15;
 const CHUNK: f32 = 0.042;
 /// They glow in from their edges about this far, meters.
 const COAL_RIM: f32 = 0.004;
-/// The flow sees each log thinner by this much, meters, or by one cell, whichever is
-/// more. Logs that touch in the picture lie at different depths, and air and flame
-/// pass between them.
-const INSET: f32 = 0.005;
 /// Charring wood splits along the grain into strips about this wide around the log, meters.
 /// The rifts between them run deep for about `RIFT` at a time, and wander with the grain
 /// over about `BEND`.
@@ -1168,6 +1164,9 @@ pub(crate) fn smooth(x: f32) -> f32 {
 mod tests {
     use super::pile::What;
     use super::*;
+    use crate::fire::Fire;
+    use crate::fire::sparks::Sparks;
+    use crate::frame::{Frame, Glyphs};
 
     const VIEW: f32 = 0.8;
 
@@ -1177,6 +1176,89 @@ mod tests {
             log.a[1] + log.length * log.axis[1],
         ];
         [log.a, b]
+    }
+
+    /// A log that leans on others touches them in the picture, however worn they all are: with
+    /// flame in all the air around, no pixel of it shows between the raised part of the log and
+    /// what lies under it.
+    #[test]
+    fn no_flame_shows_between_a_log_and_what_holds_it_up() {
+        // How many logs lean, and how many hang over flame.
+        let look = |cells: (usize, usize), glyphs: Glyphs, fires: &[(u64, f64)]| {
+            let mut fire = Fire::new(1);
+            let mut frame = Frame::new(0, 0);
+            frame.resize(cells.0, cells.1, glyphs);
+            fire.render(&mut frame);
+            let (w, h) = (frame.width(), frame.height());
+            let fine = glyphs == Glyphs::Sextant;
+            let (mut lean, mut hang) = (0, 0);
+            for &(key, clock) in fires {
+                let scene = Scene::new(key, (w, h, frame.aspect()), VIEW, 1.0, clock);
+                let sim = &mut fire.sim;
+                sim.set_solid(&scene.ground((sim.nx, sim.ny, sim.h), clock).0);
+                for k in 0..sim.air.len() {
+                    let air = sim.air[k] > 0.0;
+                    sim.heat[k] = if air { 1000.0 } else { 0.0 };
+                    sim.soot[k] = if air { 0.05 } else { 0.0 };
+                }
+                // Only the hearth's share of gas: the light of the wood itself would hide it.
+                let hearth = scene.surfaces().pixels().map(|s| Surface {
+                    gas: s.gas,
+                    ..Surface::default()
+                });
+                let hearth = Surfaces::from_pixels(w, &hearth.collect::<Vec<_>>());
+                let (embers, sparks) = (vec![0.0; w], Sparks::new(1));
+                (fire.renderer).render(sim, &hearth, &embers, &sparks, &mut frame, fine);
+                let bright = |i: usize, j: usize| frame.row(j)[i].map(f32::from)[1];
+                let open = (0..w).map(|i| bright(i, h / 2)).fold(0.0, f32::max);
+                let flame = |i: usize, j: usize| bright(i, j) > 0.5 * open;
+                let whole = |log: &&Log| log.torn == [0.0; 2] && !log.end_on && !log.carried;
+                for log in scene.logs.iter().filter(whole) {
+                    let [a, b] = ends(log);
+                    let (foot, high) = if a[1] < b[1] { (a, b) } else { (b, a) };
+                    let seen = high[0].abs() < scene.half_width() - 0.1;
+                    if log.depth == Depth::Back || high[1] - foot[1] < 0.03 || !seen {
+                        continue;
+                    }
+                    let from = if log.depth == Depth::Front { 0.6 } else { 0.35 };
+                    let gaps = (0..w).filter_map(|i| {
+                        let x = (i as f32 + 0.5) * scene.across - scene.half_width();
+                        if !(from..1.0).contains(&((x - foot[0]) / (high[0] - foot[0]))) {
+                            return None;
+                        }
+                        let wood = |j: &usize| {
+                            let y = VIEW - (*j as f32 + 0.5) * scene.pitch;
+                            let (along, across, outside) = log.local([x, y]);
+                            outside + scene.eaten(log, along, across, outside) < 0.0
+                        };
+                        let under = (0..h).rev().find(|j| wood(j) && !flame(i, *j))? + 1;
+                        Some((under..h).take_while(|&j| flame(i, j)).count())
+                    });
+                    lean += 1;
+                    hang += usize::from(gaps.min().is_some_and(|gap| gap > 0));
+                }
+            }
+            (lean, hang)
+        };
+        // Two fires in which logs hung clear of the one below.
+        let hung = [(55, 10.0), (57, 1568.2)].map(|(seed, at)| (Fire::new(seed).hearth, at));
+        let many = |key| [0.0, 1200.0, 2400.0].map(|clock| (key, clock));
+        let many: Vec<_> = (1..=40).flat_map(many).collect();
+        let (mut all, mut lit) = (0, 0);
+        for glyphs in Glyphs::ALL {
+            for cells in [(430, 90), (320, 78)] {
+                let (lean, hang) = look(cells, glyphs, &hung);
+                assert!(
+                    lean >= 6 && hang == 0,
+                    "{glyphs:?} at {cells:?}: {hang} of {lean} hang"
+                );
+            }
+            for cells in [(120, 40), (80, 24)] {
+                let (lean, hang) = look(cells, glyphs, &many);
+                (all, lit) = (all + lean, lit + hang);
+            }
+        }
+        assert!(all > 800 && 200 * lit <= all, "{lit} of {all} hang");
     }
 
     /// A wider window and a wider spread each hold a wider fire with more logs. Every
@@ -1628,7 +1710,7 @@ mod tests {
                         let heat = (now.heat - then.heat).abs();
                         let at = (p % 160, p / 160);
                         assert!(
-                            tone < 0.01 && gas < 0.01 && heat < 12.0,
+                            tone < 0.01 && gas < 0.01 && heat < 8.0,
                             "seed {key}, event {n}, {at:?}: off by {tone}, {gas}, {heat} K"
                         );
                     }

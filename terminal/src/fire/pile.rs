@@ -60,10 +60,14 @@ const PROPPED: f32 = 0.15;
 const TURNED: (f32, f32) = (0.2, 0.7);
 /// A log that leans on another is shorter, and thinner by this factor.
 const SLIM: f32 = 0.85;
-/// Share of its radius by which a log sinks into the embers, and into the logs a top
-/// log rests on, as seen from the front.
+/// Share of its radius by which a log sinks into the embers.
 const SINK: f32 = 0.3;
-const TOP_SINK: f32 = 0.1;
+/// The outline of a log that leans overlaps that of the log it lies on by this much, meters,
+/// and by as much more as flames lap over either, so no light shows between what fire has
+/// left of the two.
+const OVERLAP: f32 = 0.01;
+/// A log less than this high over the embers holds up less and less, meters.
+const DOWN: f32 = 0.03;
 /// The underside of a log that lies on the bed is at least this share of its radius down in
 /// the embers, all along.
 const DEEP: f32 = 0.1;
@@ -91,6 +95,11 @@ const NEARER: f32 = 0.22;
 /// Share of the leaning logs that lie pointing at the viewer instead, their cut end
 /// facing out of the fire.
 const END_ON: f32 = 0.35;
+
+/// The flow sees each log thinner by this much, meters, or by one cell, whichever is more,
+/// and flames lap this far over the edges of one among them. Logs that touch in the picture
+/// lie at different depths, and air and flame pass between them.
+pub(crate) const INSET: f32 = 0.005;
 
 /// A log seen from the front: a cylinder lying in the plane of the picture, from `a`
 /// along `axis` for `length`, less what its `tips` have lost, `radius` thick give or take its
@@ -326,29 +335,41 @@ impl Log {
         (from..=self.length - to).contains(&along) && y < self.a[1] + along * self.axis[1]
     }
 
+    /// How far in from an end the log is as high as it gets there, meters: past the round of
+    /// a face that shows, or past where the end is cut, torn or burnt back to, see `tapers`.
+    fn shoulder(&self, end: usize) -> f32 {
+        let back = 2.0 * self.back(end).max(0.0);
+        let face = self.faces[end];
+        self.radius * if face > 0.0 { face } else { back }
+    }
+
     /// Height of the upper surface of a log lying in the picture at `x`, if the log
     /// spans `x`.
-    pub(crate) fn top(&self, x: f32) -> Option<f32> {
-        let b = self.a[0] + self.axis[0] * self.length;
-        if x < self.a[0].min(b) || x > self.a[0].max(b) {
-            return None;
-        }
-        let t = ((x - self.a[0]) / (self.axis[0] * self.length)).clamp(0.0, 1.0);
-        let along = t * self.length;
-        let center = self.a[1] + t * self.axis[1] * self.length + self.bowed(along);
-        let r = self.girth_at(along);
-        // It slopes down through where an end is cut, torn or burnt back to in the mean, so
-        // whatever lies there comes down bit by bit.
-        let over = (0..2).map(|end| {
-            let out = [along, self.length - along][end] / r;
-            let back = self.back(end);
-            if self.faces[end] > 0.0 || out >= 2.0 * back {
-                1.0
-            } else {
-                out / back - 1.0
-            }
-        });
-        Some(center + r * over.fold(1.0, f32::min))
+    #[cfg(test)]
+    fn top(&self, x: f32) -> Option<f32> {
+        let along = (x - self.a[0]) / self.axis[0];
+        let spans = (0.0..=self.length).contains(&along);
+        spans.then(|| self.top_at(along))
+    }
+
+    /// Height of the upper surface `along` the axis from `a`, on what is left of the log.
+    fn top_at(&self, along: f32) -> f32 {
+        let center = self.a[1] + along * self.axis[1] + self.bowed(along);
+        let ends = [along, self.length - along];
+        let over = [0, 1].map(|end| tapers(ends[end], self.shoulder(end)));
+        center + self.girth_at(along) * over[0].min(over[1])
+    }
+}
+
+/// Share of its radius that a log reaches up or down `out` from an end, which is cut, torn or
+/// burnt back to half of `shoulder` in the mean. It slopes through there, so whatever lies on
+/// it comes down bit by bit.
+fn tapers(out: f32, shoulder: f32) -> f32 {
+    let out = out.max(0.0);
+    if out < shoulder {
+        2.0 * out / shoulder - 1.0
+    } else {
+        1.0
     }
 }
 
@@ -539,7 +560,7 @@ impl Place {
                 length = LOG_SLOT * rng.uniform(0.49, 0.61) - radius;
                 let at = match self.out {
                     0 => 0.22 * rng.uniform(-1.0, 1.0).signum(),
-                    out => self.m.signum() as f32 * (out as f32 + 0.4),
+                    out => self.m.signum() as f32 * (out as f32 + 0.34),
                 };
                 mid = (at + rng.uniform(-0.04, 0.04)) * LOG_SLOT;
                 propped = Some(usize::from(at < 0.0));
@@ -687,18 +708,14 @@ pub(crate) fn stack(
                 }
                 // A leaning log rests on the logs of the row that lay there before it. One
                 // farther out may touch it, at another depth, but never lifts it.
-                let carried_by = |x: f32| {
-                    row.iter()
-                        .filter(|(laid, m, log)| {
-                            *laid < turn.laid && m.abs() <= place.out && !log.carried
-                        })
-                        .filter_map(|(.., log)| log.top(x))
-                        .fold(full_top(x), f32::max)
-                };
+                let holds = row.iter().filter(|(laid, m, log)| {
+                    *laid < turn.laid && m.abs() <= place.out && !log.carried
+                });
+                let holds: Vec<&Log> = holds.map(|(.., log)| log).collect();
                 let cut = place.cut(key, turn.n, bed_half);
                 let lies = Lies {
                     top: &full_top,
-                    support: &carried_by,
+                    holds: &holds,
                 };
                 let burnt = cut.burnt(turn, clock, &lies);
                 let m = if place.kind == Kind::Row {
@@ -717,10 +734,10 @@ pub(crate) fn stack(
     logs.into_iter().map(|(.., log)| log).collect()
 }
 
-/// What a log lies on: the bed, and for one that leans, whatever holds it up.
+/// What a log lies on: the bed, and for one that leans, the logs that may hold it up.
 struct Lies<'a> {
     top: &'a dyn Fn(f32) -> f32,
-    support: &'a dyn Fn(f32) -> f32,
+    holds: &'a [&'a Log],
 }
 
 impl Cut {
@@ -750,7 +767,6 @@ impl Cut {
             std::array::from_fn(|k| (sawn[k] + whole * worn[k]).min(most[n]))
         });
         let bed = |x: f32| (on.top)(x) + behind + (1.0 - sink) * radius;
-        let over = |x: f32| (on.support)(x) + (1.0 - TOP_SINK) * radius;
         let lies = || {
             let lying =
                 [0, 1].map(|end| bed(self.ends[end]) + self.lift[end] * radius * (1.0 - gone));
@@ -769,11 +785,33 @@ impl Cut {
                 (0.0, stands, (stands + 0.2).max(0.35))
             };
             let foot = lying[1 - up] - before;
-            let reaches = 1.0 - back(up);
-            let rises = (0..=8).map(|n| {
-                let t = lerp(from, reaches, n as f32 / 8.0);
-                let bowed = 4.0 * t * (1.0 - t) * self.bow * radius;
-                (over(lerp(x[0], x[1], t)) - bowed - foot) / (t - stands)
+            let shoulder = 2.0 * back(up);
+            let among = self.depth == Depth::Middle;
+            let laps = INSET * if among { 2.0 } else { 1.0 };
+            // It lies on another log over the stretch where both are at their full height, or
+            // between the shoulders of the two where they only just meet. That stretch moves
+            // with the wood, and nothing holds it up at its tip, near its foot or from down in
+            // the embers, so whatever gives way lets it down bit by bit.
+            let along = |at: f32| (at - x[0]) / (x[1] - x[0]);
+            let rises = on.holds.iter().map(|log| {
+                let ends = [log.a[0], log.b()[0]];
+                let full = [0, 1].map(|end| {
+                    let inward = [1.0, -1.0][end] * log.shoulder(end);
+                    along(ends[end] + inward)
+                });
+                let (start, stop) = (full[1 - up].max(from + 0.1), full[up].min(1.0 - shoulder));
+                let rises = [0.0, 0.5, 1.0].map(|n| {
+                    let at = lerp(x[0], x[1], lerp(start, stop, n)).clamp(ends[0], ends[1]);
+                    let t = along(at);
+                    let top = log.top_at((at - log.a[0]) / log.axis[0]);
+                    let girth = wander(self.girth, [1.0 - t, t][up]);
+                    let bowed = 4.0 * t * (1.0 - t) * self.bow * radius;
+                    let under = radius * girth * tapers(1.0 - t, shoulder) - bowed;
+                    let holds = ((top - (on.top)(at)) / DOWN).min((t - from) / 0.1);
+                    let holds = smooth(holds.min((1.0 - t) / 0.05));
+                    holds * (top + under - OVERLAP - laps - foot) / (t - stands)
+                });
+                rises.into_iter().fold(0.0, f32::max)
             });
             let falls = smooth(gone / 0.6);
             let rise = rises.fold(0.0, f32::max).min(PROPPED);
@@ -1015,6 +1053,40 @@ mod tests {
         }
     }
 
+    /// A log goes down with what it lies on, and never drops at once: neither when a crack opens
+    /// under it and the halves part, nor when the wood below has worn away or has sunk, which
+    /// takes minutes.
+    #[test]
+    fn a_log_follows_what_gives_way_under_it() {
+        let whole = |log: &&Log| log.torn == [0.0; 2] && !log.end_on && !log.carried;
+        // Fires in which a log dropped at once, in some of them away from any crack.
+        for key in [11, 17, 27, 32, 38, 50, 53, 63, 107, 210] {
+            let (mut clock, mut last) = (0.0, wood(key, 0.0));
+            while clock < 5400.0 {
+                let rests = rests(key, BED, clock) == clock;
+                let (step, most) = if rests && next_beat(key, BED, clock).at > clock + 1.0 {
+                    (1.0, 0.003)
+                } else {
+                    (1.0 / 60.0, 0.01)
+                };
+                clock += step;
+                let now = wood(key, clock);
+                for log in now.iter().filter(whole) {
+                    let same = |was: &&Log| was.grain == log.grain && was.start == log.start;
+                    let Some(was) = last.iter().filter(whole).find(same) else {
+                        continue;
+                    };
+                    let [a, b] = [log.a[1] - was.a[1], log.b()[1] - was.b()[1]].map(f32::abs);
+                    assert!(
+                        a.max(b) < most,
+                        "seed {key}: {a} and {b} m in {step} s at {clock}: {log:?}"
+                    );
+                }
+                last = now;
+            }
+        }
+    }
+
     /// The logs behind and before the flames never hang in the air: while one is whole, the
     /// half of it away from its foot touches a log of the row or the bed.
     #[test]
@@ -1100,7 +1172,7 @@ mod tests {
                 seen[usize::from(!lies)] += 1;
             }
         }
-        assert!(seen[0] > 20 && seen[1] > 400, "{seen:?} lie and lean");
+        assert!(seen[0] > 20 && seen[1] > 550, "{seen:?} lie and lean");
     }
 
     /// The logs of the row lie in the embers, and so does the only one on a narrow bed: however
