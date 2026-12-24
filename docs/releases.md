@@ -41,9 +41,9 @@ In `web/`, `npm version 1.2.3 --no-git-tag-version` updates both version files f
 
 ## Inspect the staged files
 
-A new tag runs that edition’s full checks first. A clean checkout must match the tag, the triggering revision and a commit in the history of `main`. [The staging script](../.github/stage.mjs) checks the version against the built file and copies only the deliverable, both licenses, `SOURCE.txt` and `SHA256SUMS`.
+A new tag runs that edition’s full checks first. A clean checkout must match the tag, the triggering revision and a commit in the history of `main`. [The staging script](../.github/stage.mjs) checks the version against the built file and includes both licenses, `SOURCE.txt` and `SHA256SUMS` with each edition.
 
-- [Stage Web](../.github/workflows/web-release.yml) produces a ZIP named for the Web tag. Extract it and open `index.html` in a browser with WebGPU. The page carries the Web version, content fingerprint and source revision.
+- [Stage Web](../.github/workflows/web-release.yml) produces a ZIP named for the Web tag. Extract it and open `index.html` in a browser with WebGPU. The page carries the Web version, content fingerprint and source revision. Only link previews use `fireplace.jpg`. The HTML still works by itself.
 - [Stage Terminal](../.github/workflows/terminal-release.yml) produces one native build per runner. A short headless run verifies the commit recorded in the binary. The name includes the terminal tag and Rust host triple. Extract the Windows ZIP or the Linux or macOS tarball. Run `.\ttfp.exe --version` on Windows or `./ttfp --version` on Linux or macOS. The tarballs preserve executable permissions.
 
 Use the artifacts of a successful workflow run. Compare the tag and full commit in `SOURCE.txt` with the approved revision. Check the extracted files against `SHA256SUMS` before using them. The checksums cover the contents, independent of how Actions packages the download.
@@ -68,7 +68,7 @@ git tag -a web-v1.2.3 -m web-v1.2.3
 git push origin refs/tags/web-v1.2.3
 ```
 
-Check that **Stage Web → deploy** succeeded. After checks and staging, the job verifies the newest stable tag and the ZIP contents. It uploads only [the page](https://fire.ttasks.app/), `LICENSE-APACHE.txt` and `LICENSE-MIT.txt`. For releases after 1.0.0 it immediately compares all three HTTPS responses with the staged files.
+Check that **Stage Web → deploy** succeeded. After checks and staging, the job verifies the newest stable tag and the ZIP contents. It uploads only [the page](https://fire.ttasks.app/), `fireplace.jpg`, `LICENSE-APACHE.txt` and `LICENSE-MIT.txt`. For releases after 1.0.0 it immediately compares each HTTPS response with the staged file.
 
 **First launch only (`web-v1.0.0`).** Keep later releases on hold through these steps.
 

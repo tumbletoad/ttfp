@@ -19,13 +19,13 @@ export GITHUB_SHA
 GITHUB_SHA=$(git rev-parse HEAD)
 
 mkdir staged
-for file in index.html LICENSE-APACHE LICENSE-MIT private; do
+for file in index.html fireplace.jpg LICENSE-APACHE LICENSE-MIT private; do
   echo "$file" > "staged/$file"
 done
 stage() {
   export GITHUB_REF="refs/tags/$1"
   printf '%s\n%s\n' "$1" "$GITHUB_SHA" > staged/SOURCE.txt
-  (cd staged && sha256sum --text index.html LICENSE-APACHE LICENSE-MIT SOURCE.txt > SHA256SUMS)
+  (cd staged && sha256sum --text index.html LICENSE-APACHE LICENSE-MIT fireplace.jpg SOURCE.txt > SHA256SUMS)
 }
 reject() {
   if bash "$scripts/prepare.sh" staged > log 2>&1 || [[ -e public ]]; then
@@ -41,8 +41,11 @@ stage web-v1.10.0
 echo damaged >> staged/index.html
 reject "a changed page"
 echo index.html > staged/index.html
+echo damaged >> staged/fireplace.jpg
+reject "a changed link preview"
+echo fireplace.jpg > staged/fireplace.jpg
 bash "$scripts/prepare.sh" staged
-diff -u <(printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,index.html}) <(find public -type f | LC_ALL=C sort)
+diff -u <(printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,fireplace.jpg,index.html}) <(find public -type f | LC_ALL=C sort)
 
 # A successful upload alone does not tell us which version would serve visitors.
 version=11111111-2222-4333-8444-555555555555
@@ -70,6 +73,7 @@ curl() {
   [[ $url == https://fire.ttasks.app/* ]] || return 1
   local file=${url#https://fire.ttasks.app}
   if [[ $file == / ]]; then file+=index.html; type=text/html; fi
+  if [[ $file == /fireplace.jpg ]]; then type=${preview_type:-image/jpeg}; fi
   echo "$url" >> requests
   if [[ ! -e live ]]; then echo stale > live; else cp "public$file" live || return 1; fi
   echo "200 $type; charset=utf-8"
@@ -78,9 +82,14 @@ curl() {
 diff -u - requests <<'EXPECTED'
 https://fire.ttasks.app/
 https://fire.ttasks.app/
+https://fire.ttasks.app/fireplace.jpg
 https://fire.ttasks.app/LICENSE-APACHE.txt
 https://fire.ttasks.app/LICENSE-MIT.txt
 EXPECTED
+if (preview_type=text/html; source "$scripts/verify.sh" staged) 2>log; then
+  echo "Accepted HTML instead of a preview image" >&2
+  exit 1
+fi
 : > requests
 echo damaged >> public/LICENSE-MIT.txt
 if (source "$scripts/verify.sh" staged) 2>log; then

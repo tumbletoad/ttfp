@@ -18,10 +18,10 @@ if [[ $(git rev-parse --verify "$GITHUB_REF^{commit}") != "$commit" ||
 fi
 printf '%s\n%s\n' "$latest" "$commit" | cmp - "$1/SOURCE.txt"
 licenses=(LICENSE-APACHE LICENSE-MIT)
-(cd "$1" && sha256sum --text index.html "${licenses[@]}" SOURCE.txt | diff -u SHA256SUMS -)
+(cd "$1" && sha256sum --text index.html "${licenses[@]}" fireplace.jpg SOURCE.txt | diff -u SHA256SUMS -)
 
 mkdir public
-cp "$1/index.html" public/
+cp "$1/index.html" "$1/fireplace.jpg" public/
 for file in "${licenses[@]}"; do
   cp "$1/$file" "public/$file.txt"
 done
