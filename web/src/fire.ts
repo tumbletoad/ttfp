@@ -262,7 +262,7 @@ export class Fire {
 
   /** Take a piece from the picture in the pose last drawn, before it leaves the scene. A spent one falls apart into the coals. */
   private fade(grain: number, spent?: { supports: Log[]; onBed: boolean; holds: number[]; pressed: boolean }): void {
-    const log = this.shown?.get(grain) ?? this.poses.logs.find(l => l.grain === grain);
+    const log = this.poses.drawn(grain);
     const left = this.wood.remnant(grain);
     if (!log || !left) return;
     const crumbs = spent && crumble(log, (x, z) => this.scene.bedBase(x, z), spent.holds, spent.pressed);
@@ -617,7 +617,7 @@ export class Fire {
       // A bed that could not widen under a hand does so now.
       const { width, height, spread, bedHalf } = this.scene;
       if (!this.holding && (spread !== aim || this.scene.reach(aim) > bedHalf)) this.fit(width, height, this.rows, aim);
-      this.stepOnce(params, aim);
+      this.stepOnce(params, aim, remaining === 1);
     }
     return steps;
   }
@@ -627,7 +627,8 @@ export class Fire {
     return this.clock.alpha;
   }
 
-  private stepOnce(params: Params, aim: number): void {
+  /** The `last` step a display's frame asks for is the one it shows. */
+  private stepOnce(params: Params, aim: number, last: boolean): void {
     // A grip can be previewed and cancelled without ever moving the support.
     if (this.changed && this.poses.picked !== undefined && (this.holding || this.exits.includes(this.poses.picked))) {
       const lifted = this.scene.logs.find(l => l.grain === this.poses.picked);
@@ -669,12 +670,14 @@ export class Fire {
 
     cpu?.open('encode');
     const encoder = this.k.device.createCommandEncoder();
-    if (moving && this.poses.update(this.scene)) {
+    // Drawing the wood costs the most of a step, so a slow frame that catches up draws it once.
+    // A piece about to leave fades from the pixels drawn here.
+    if ((moving || this.poses.behind) && this.poses.update(this.scene, false, last || !!this.exits.length)) {
       this.renderer.disturb(this.handMotion ? 'hand' : 'fire');
       if (this.poses.bounds[0]) this.volume.move(encoder);
-      this.renderer.move(encoder, this.scene, this.poses);
+      if (!this.poses.behind) this.renderer.move(encoder, this.scene, this.poses);
     }
-    if (!this.holding) this.poses.picked = undefined;
+    if (!this.holding && !this.poses.behind) this.poses.picked = undefined;
     this.poses.tick = this.steps + 1;
     this.throwKnocks();
     const air = !this.resting || this.steps % LULL === 0;

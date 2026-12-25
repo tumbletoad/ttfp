@@ -2,6 +2,7 @@
 // steps. One to four steps at a time, each on a fresh page with the same seed,
 // must leave the projection and the picture the same to the bit.
 // Check a fresh fire, a change of spread and a warm grid transfer between steps.
+// Falling wood is drawn once per frame, so there only the gas must match.
 // Builds the page first, then runs it in headless Chrome with WebGPU and never opens a
 // window.
 //
@@ -22,6 +23,7 @@ const cases = [
   { name: 'a fresh fire', size: [1280, 720], query: '', script: [steps] },
   { name: 'spread 0.9 to 0.8, 128 rows', size: [960, 360], query: '&grid=128&spread=0.9', script: [steps, { spread: 0.8 }, 42] },
   { name: 'hot wood, 192 rows to 128', size: [720, 450], query: '&grid=192', script: [481, { grid: 128 }, 30] },
+  { name: 'falling logs', size: [720, 450], query: '&grid=192', script: [12, 'a', 24, 'a', 24, 'a', 12], only: ['gas'] },
 ];
 
 let failed = false;
@@ -38,6 +40,8 @@ await withChrome({ flags: ['--ignore-gpu-blocklist'] }, async (browser, origin) 
             if (typeof s === 'number') {
               await t.batched(s, k);
               if (t.steps !== step + s) throw Error(`expected step ${step + s}, reached ${t.steps}`);
+            } else if (typeof s === 'string') {
+              dispatchEvent(new KeyboardEvent('keydown', { key: s }));
             } else if ('grid' in s) {
               t.grid(s.grid);
               const { grid, volume, flow, solver } = t.size;
@@ -68,7 +72,7 @@ await withChrome({ flags: ['--ignore-gpu-blocklist'] }, async (browser, origin) 
     const [first, ...rest] = runs;
     const steps = c.script.filter((s) => typeof s === 'number').reduce((a, b) => a + b, 0);
     for (const r of rest) {
-      const differ = Object.keys(first.fields).filter((k) => first.fields[k] !== r.fields[k]);
+      const differ = (c.only ?? Object.keys(first.fields)).filter((k) => first.fields[k] !== r.fields[k]);
       const verdict = differ.length ? `differ in ${differ.join(', ')}` : 'the same to the bit';
       console.log(`${c.name}, ${steps} steps, ${r.per} at a time against 1 at a time: ${verdict}`);
       if (differ.length) failed = true;
