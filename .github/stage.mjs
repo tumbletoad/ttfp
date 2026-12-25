@@ -48,6 +48,24 @@ if (!check) {
   git('merge-base', '--is-ancestor', commit, 'refs/remotes/origin/main');
 }
 
+// Keep one set of notes per edition. Development builds can still be undated.
+if (version !== '0.0.0' && !version.includes('-')) {
+  const path = `${edition}/CHANGELOG.md`;
+  const sections = readFileSync(path, 'utf8').split(/^## /m).slice(1);
+  const entries = sections.filter(s => s.startsWith(version + ' '));
+  const [heading, ...lines] = (entries[0] ?? '').trim().split(/\r?\n/);
+  const date = heading.slice(version.length + 1);
+  const day = /^\((\d{4}-\d{2}-\d{2})\)$/.exec(date)?.[1];
+  const dated = day && new Date(day).toJSON()?.startsWith(day);
+  const draft = check && date === '(unreleased)';
+  if (entries.length !== 1 || !(dated || draft) || !lines.some(line => /^- \S/.test(line))) {
+    throw Error(`Expected one section in ${path} with notes under "## ${version} (YYYY-MM-DD)"`);
+  }
+  if (!check && process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## ${tag} ${date}\n\n${lines.join('\n').trim()}\n`);
+  }
+}
+
 let name = `ttfireplace-${tag}`;
 let file;
 const preview = 'web/fireplace.jpg';
