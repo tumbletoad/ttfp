@@ -34,9 +34,12 @@ const LEVELS: { scale: number; rows: number }[] = [
   { scale: 0.6, rows: 192 },
   { scale: 0.5, rows: 128 },
 ];
-const STORE = 'ttfp-web';
-const KEPT = 'ttfp-web-fire';
 const PAGE_VERSION = document.documentElement.dataset.version!;
+const preview = document.documentElement.hasAttribute('data-preview');
+const STORE = preview ? 'ttfp-web-preview' : 'ttfp-web';
+const KEPT = STORE + '-fire';
+const RETRY = STORE + '-retry';
+const preferences = (): Storage => preview ? sessionStorage : localStorage;
 /** How long the cue stays after the mouse moves, and the tiles after a tap, ms. */
 const MOUSE_REST = 1200;
 const TOOLS_REST = 8000;
@@ -94,7 +97,7 @@ const QUALITY_LEVEL: Record<Exclude<Quality, 'auto'>, number> = { high: 0, mediu
 
 function load(): Stored {
   try {
-    const all = JSON.parse(localStorage.getItem(STORE) ?? '{}') as Record<string, unknown>;
+    const all = JSON.parse(preferences().getItem(STORE) ?? '{}') as Record<string, unknown>;
     const stored = Object.fromEntries(STORED.filter((k) => k in all).map((k) => [k, all[k]])) as Stored;
     if (!QUALITIES.some(q => q === stored.quality)) delete stored.quality;
     if (!BRIGHTNESS.some(b => b === stored.brightness)) delete stored.brightness;
@@ -117,7 +120,8 @@ function load(): Stored {
  */
 function save(change: Stored, current = load()): boolean {
   try {
-    localStorage.setItem(STORE, JSON.stringify({ ...current, ...change }));
+    preferences().setItem(STORE, JSON.stringify({ ...current, ...change }));
+    if (preview && change.lossId) sessionStorage.setItem(RETRY, PAGE_VERSION);
     return true;
   } catch {
     return false;
@@ -182,6 +186,18 @@ function randomSeed(): Key {
 }
 
 async function start(): Promise<void> {
+  // Only an automatic graphics retry carries the preview across a reload.
+  // Dropping its loss count could leave a failing device reloading forever.
+  if (preview) {
+    try {
+      const retry = sessionStorage.getItem(RETRY) === PAGE_VERSION;
+      sessionStorage.removeItem(RETRY);
+      if (!retry) {
+        sessionStorage.removeItem(STORE);
+        sessionStorage.removeItem(KEPT);
+      }
+    } catch { /* The fire also runs without storage. */ }
+  }
   if (!('gpu' in navigator)) {
     fail('WebGPU is not available here.', 'Try the latest Chrome, Edge or Safari. If you opened a website, use its HTTPS address.');
     return;

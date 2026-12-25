@@ -20,7 +20,7 @@ const preview = head
   .replace('<title>TT Fireplace</title>', '<meta name="robots" content="noindex">\n<title>TT Fireplace Preview</title>')
   .replace('property="og:title" content="TT Fireplace', 'property="og:title" content="TT Fireplace Preview')
   .replaceAll('https://fire.ttasks.app/', 'https://tumbletoad.github.io/ttfp/')
-  .replace(stamp[0], 'data-version="__VERSION__" data-commit="__COMMIT__"') + page.slice(start);
+  .replace(stamp[0], 'data-preview data-version="__VERSION__" data-commit="__COMMIT__"') + page.slice(start);
 
 // As in web/build.mjs, unrelated commits must not invalidate saved piles.
 const hash = createHash('sha256').update(preview).digest('hex').slice(0, 16);
