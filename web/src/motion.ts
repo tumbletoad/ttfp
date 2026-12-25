@@ -173,6 +173,12 @@ interface Contact {
 const contactPool: Contact[] = [];
 let contactCount = 0;
 
+function releaseContact(c: Partial<Contact>) {
+  c.a = undefined;
+  c.b = undefined;
+  c.p = undefined;
+}
+
 function allocContact(): Contact {
   let c = contactPool[contactCount];
   if (!c) {
@@ -453,6 +459,7 @@ function pairNarrow(a: Body, b: Body, dt: number, margin: number) {
   // Across a gap, wake a sleeper only for an impact this step. Adding
   // gravity's approach to the contact margin can wake it every time it rests.
   if (hgap > Math.max(0.0007, c.impact * dt) && !far) {
+    releaseContact(c);
     contactCount--;
     return;
   }
@@ -873,10 +880,7 @@ function move(scene: Scene, pile: Body[], dt: number, hand: Grip | undefined, tr
   }
   // Release body/patch references held in the scratch pool before returning.
   for (let ci = 0; ci < contactCount; ci++) {
-    const c = contactPool[ci];
-    c.a = undefined as unknown as Body;
-    c.b = undefined;
-    c.p = undefined as unknown as Patch;
+    releaseContact(contactPool[ci]);
   }
   contactCount = 0;
 }

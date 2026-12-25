@@ -6,7 +6,7 @@ import { Life } from '../src/life';
 import { axes, Poses } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Log, MAX_LOGS, Scene, timber } from '../src/scene';
-import { crook, endRing, endRingInto, extreme, pose, rim, rimInto, shape, touch, touchInto, touchOut } from '../src/solid';
+import { crook, endRingInto, extreme, pose, rim, rimInto, shape, touch, touchInto } from '../src/solid';
 import { Wood } from '../src/wood';
 
 function hearth(seed = 17) {
@@ -553,7 +553,7 @@ test('a tumbling beam keeps both cut faces and its pitch speed through vertical'
   }
 });
 
-test('scratch geometry queries match the allocating helpers across cuts, bows and bevels', () => {
+test('rim and end-ring supports follow the cuts and taper across scratch reuse', () => {
   const { scene } = hearth(41);
   const k = key(scene);
   const pieces = [
@@ -566,30 +566,42 @@ test('scratch geometry queries match the allocating helpers across cuts, bows an
   for (const p of pieces) {
     for (const [side, up] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.4], [-0.4, 0.9], [0.5, -0.8]]) {
       for (const sec of [p.bark, p.flat, ...p.caps]) {
-        const expected = rim(p, side, up, sec);
+        // Find the farthest point on the clipped circle without using cached corner coordinates.
+        const u = p.c * side + p.s * up, v = p.c * up - p.s * side;
+        const length = Math.hypot(u, v);
+        const x = u / length, y = v / length;
+        const score = (q: { x: number; y: number }) => u * q.x + v * q.y;
+        const best = length && x <= sec.split && 0.95 * y - 0.32 * x <= sec.bevel
+          ? { x, y } : sec.corners.reduce((a, b) => score(a) >= score(b) ? a : b);
         rimInto(p, side, up, sec, rOut);
-        assert.equal(rOut.side, expected.side);
-        assert.equal(rOut.up, expected.up);
+        assert.ok(Math.abs(rOut.side - sec.radius * (p.c * best.x - p.s * best.y)) < 1e-12);
+        assert.ok(Math.abs(rOut.up - sec.radius * (p.s * best.x + p.c * best.y)) < 1e-12);
         for (const index of [0, 3]) {
-          const ringExp = endRing(p, index, p.radii[index], expected);
-          endRingInto(p, index, p.radii[index], rOut.side, rOut.up, eOut);
-          assert.equal(eOut.s, ringExp.s);
-          assert.equal(eOut.r, ringExp.r);
+          const r = p.radii[index], slope = (p.radii[index === 0 ? 1 : 2] - r) / (p.length / 3);
+          const fraction = 0.16 + 0.55 * Math.max(0, Math.hypot(rOut.side, rOut.up) - 0.78);
+          const inset = fraction * Math.min(0.35 * p.length, r / (1 - fraction * slope));
+          endRingInto(p, index, r, rOut.side, rOut.up, eOut);
+          assert.ok(Math.abs(eOut.s - (index === 0 ? p.start + inset : p.end - inset)) < 1e-12);
+          assert.ok(Math.abs(eOut.r - (r + slope * inset)) < 1e-12);
         }
       }
     }
   }
-  for (let i = 0; i < pieces.length; i++) {
-    for (let j = 0; j < pieces.length; j++) {
-      if (i === j) continue;
-      for (const margin of [0.001, 0.003, 0.05]) {
-        const expected = touch(pieces[i], pieces[j], margin);
-        const hit = touchInto(pieces[i], pieces[j], margin, touchOut);
-        assert.equal(hit, expected !== undefined);
-        if (expected) {
-          assert.deepEqual({ ...touchOut }, expected);
-        }
-      }
+});
+
+test('a contact scratch record survives alternating hits and misses at the margin', () => {
+  const { scene } = hearth(41);
+  const k = key(scene), first = beam(scene, 0, 0.3);
+  const a = shape({ ...first, roll: first.roll! + Math.PI }, k);
+  const hit = { x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, gap: 0 };
+  // Along the uncut sides the distance is the centre separation minus the two bark radii.
+  for (const gap of [0.002, 0.004, -0.001, 0.008, 0.001]) {
+    const z = 2 * a.radii[0] * a.bark.radius + gap;
+    const b = shape(beam(scene, 0, 0.3, z), k);
+    assert.equal(touchInto(a, b, 0.003, hit), gap < 0.003);
+    if (gap < 0.003) {
+      assert.ok(Math.abs(hit.gap - gap) < 1e-6);
+      assert.ok(hit.nz > 0.999);
     }
   }
 });

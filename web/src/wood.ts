@@ -545,7 +545,7 @@ export class Wood {
       a.exposure = Math.max(1, a.exposure);
     }
     this.pairCount = count;
-    // Clear unused tail slots only when the pile shrinks so stale sections aren't retained.
+    // Keep up to 64 spare pairs for small fluctuations in contact count.
     if (pairs.length > count + 64) pairs.length = count;
   }
 

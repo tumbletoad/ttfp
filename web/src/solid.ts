@@ -161,11 +161,6 @@ export function endRingInto(p: Piece, index: number, r: number, edgeSide: number
   out.r = r + slope * inset;
 }
 
-export function endRing(p: Piece, index: number, r: number, edge: { side: number; up: number }) {
-  endRingInto(p, index, r, edge.side, edge.up, ringOut);
-  return { s: ringOut.s, r: ringOut.r };
-}
-
 const exOut = { x: 0, y: 0, z: 0, s: 0, h: 0, w: 0 };
 const capRim = { side: 0, up: 0 };
 
