@@ -1,6 +1,6 @@
 # TT Fireplace changelog
 
-## 1.1.0 (unreleased)
+## 1.1.0 (2026-12-25)
 
 - Hear wood settle, sparks pop and water hiss on hot logs. Sound starts on at 50% volume unless you saved another setting. Some browsers wait for a tap, click or key press. Tap the speaker or press **V** to mute the fire or hear it again.
 - Adjust **Volume** in **Settings → Fire**. On touch screens you can scroll over the slider without changing the sound.
@@ -10,6 +10,7 @@
 - On touch screens, use the menu button to reach the tools while measuring. Tap **×** beside the minimized readings to turn the thermometer off.
 - After zooming in on Settings, pinch on the fire to zoom back out. With **Remove** selected, a tap now removes wood when you lift your finger.
 - A fresh portrait fire starts with the ends of the logs in view. Turning the screen keeps the wood where you left it.
+- When logs shift and settle, the fireplace skips unnecessary collision checks and avoids redrawing moving logs between frames.
 - Select the version number in Settings to read the Web release notes on GitHub. When an update is ready, a dot appears on Settings. Refresh when you want to start a new fire.
 
 ## 1.0.1 (2026-12-24)
