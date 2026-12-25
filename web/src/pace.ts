@@ -38,12 +38,16 @@ export class Clock {
   }
 }
 
+const BURST = 8;
+const FAST_MS = 1000 / 120;
+
 /** Include callbacks the cap skips. Keep the fastest measured rate so a run of
  * missed callbacks cannot loosen the GPU budget. */
 export class Refresh {
   private last?: number;
   private gaps: number[] = [];
   private fast = 0;
+  private burstStart = 0;
   private saw120 = false;
   period = 1000 / 60;
   fps?: '60' | 'uncapped';
@@ -52,16 +56,7 @@ export class Refresh {
     if (this.last !== undefined && now > this.last) {
       const gap = now - this.last;
       this.gaps.push(gap);
-      // A touch can double the rate for less than a quarter of a noisy window.
-      // Eight consecutive 120 Hz intervals distinguish a burst from isolated
-      // early callbacks. Only use this hint for the default cap, never GPU time.
-      if (!this.saw120) {
-        this.fast = Math.abs(gap - 1000 / 120) <= 0.2 ? this.fast + 1 : 0;
-        if (this.fast === 8) {
-          this.saw120 = true;
-          this.chooseCap();
-        }
-      }
+      if (!this.saw120) this.checkBurst(this.last, now);
     }
     this.last = now;
     const n = this.gaps.length;
@@ -82,6 +77,20 @@ export class Refresh {
     this.period = Math.min(this.period, elapsed / frames);
     this.gaps.length = 0;
     this.chooseCap();
+  }
+
+  // A touch can double the rate for less than a quarter of a noisy window.
+  // Allow 1 ms of rounding per gap, but only 1 ms across the entire burst.
+  // Only use the hint for the default cap, never the measured GPU budget.
+  private checkBurst(last: number, now: number): void {
+    if (!this.fast) this.burstStart = last;
+    this.fast = Math.abs(now - last - FAST_MS) <= 1 ? this.fast + 1 : 0;
+    if (this.fast < BURST) return;
+    this.fast = 0;
+    if (Math.abs(now - this.burstStart - BURST * FAST_MS) <= 1) {
+      this.saw120 = true;
+      this.chooseCap();
+    }
   }
 
   private chooseCap(): void {

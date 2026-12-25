@@ -56,6 +56,18 @@ test('short touch boosts settle at 60 fps even across measurement windows', () =
   }
 });
 
+test('a short boost tolerates millisecond rounding without mistaking 110 or 130 Hz for 120', () => {
+  for (const hz of [110, 119.88, 120, 130]) {
+    const refresh = new Refresh();
+    for (let k = 0; k <= 60; k++) refresh.tick(k * 1000 / 60);
+    for (let k = 1; k <= 12; k++) {
+      const t = 1000 + k * 1000 / hz;
+      refresh.tick(hz === 120 || hz === 119.88 ? Math.round(t) : t);
+    }
+    assert.equal(refresh.fps, hz === 110 || hz === 130 ? 'uncapped' : '60', hz + ' Hz');
+  }
+});
+
 test('isolated short gaps and non-divisible rates do not keep the touch cap', () => {
   for (const hz of [60, 72, 75, 90, 144]) {
     const refresh = new Refresh();
