@@ -8,6 +8,7 @@
 - **Move**, **Chop** and **Remove** stay selected while you work through the pile. The pointer shows the tool in hand. Press its tile again or use Escape to put it away.
 - On phones, the tiles are larger and stay open for eight seconds after you add wood. Open Settings with the sliders or H. Double taps and double-clicks on the fire leave Settings closed.
 - On touch screens, use the menu button to reach the tools while measuring. Tap **×** beside the minimized readings to turn the thermometer off.
+- After zooming in on Settings, pinch on the fire to zoom back out. With **Remove** selected, a tap now removes wood when you lift your finger.
 - A fresh portrait fire starts with the ends of the logs in view. Turning the screen keeps the wood where you left it.
 - Select the version number in Settings to read the Web release notes on GitHub. When an update is ready, a dot appears on Settings. Refresh when you want to start a new fire.
 

@@ -499,8 +499,8 @@ export class Renderer {
     if (!f.crumble || stands(f.crumble, f.slot, (Math.floor(x) + 0.5 - this.w / 2) * pitch, (this.h - Math.floor(y) - 0.5) * pitch, (now - f.born) * DT)) return f.saved;
   }
 
-  /** Take the topmost spent piece under the press. */
-  sweepSpent(scene: Scene, x: number, y: number): boolean {
+  /** The topmost spent piece under a press, as the call that takes it. Once it has faded by itself that takes nothing. */
+  spent(scene: Scene, x: number, y: number): (() => boolean) | undefined {
     for (let i = this.fades.length - 1; i >= 0; i--) {
       const f = this.fades[i];
       const saved = this.spentAt(f, (x + scene.halfWidth) / scene.pitch, (VIEW_HEIGHT - y) / scene.pitch);
@@ -511,11 +511,14 @@ export class Renderer {
       const live = scene.pickSaved(x, y, this.poses.logs.map(l => this.poses.shown?.get(l.grain) ?? l));
       const depth = (z: number) => Math.round(255 * Math.max(0, Math.min(1, (z - WALL) / SPAN_Z)));
       if (live && depth(live.point[2]) > depth(old.point[2]) + 1) continue;
-      this.drop(f);
-      this.fades.splice(i, 1);
-      return true;
+      return () => {
+        const at = this.fades.indexOf(f);
+        if (at < 0) return false;
+        this.drop(f);
+        this.fades.splice(at, 1);
+        return true;
+      };
     }
-    return false;
   }
 
   /** Finish a spent piece in place when the hand takes its support or the pile drops beneath it. */

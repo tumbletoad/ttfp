@@ -634,6 +634,11 @@ async function start(): Promise<void> {
   };
   sizeUi();
   window.addEventListener('resize', sizeUi);
+  // The settings let two fingers zoom the page. Once zoomed, the fire has to let them zoom back.
+  const lens = window.visualViewport;
+  const zoom = (): void => { document.body.classList.toggle('zoomed', !!lens && lens.scale > 1.01); };
+  zoom();
+  lens?.addEventListener('resize', zoom);
 
   let idleTimer = 0;
   const hideControls = (): void => {

@@ -269,10 +269,18 @@ export class Fire {
     this.renderer.fade(this.scene, log, left.slot, left.state, crumbs ? lasts(crumbs) : LEAVE_FADE, spent?.supports, spent?.onBed, crumbs);
   }
 
+  /** A spent piece under a press, as the call that sweeps it away. */
+  spent(x: number, y: number): (() => boolean) | undefined {
+    const take = this.renderer.spent(this.scene, x, y);
+    return take && (() => {
+      const swept = take();
+      if (swept) this.sound?.brush(x, 0.4);
+      return swept;
+    });
+  }
+
   sweepSpent(x: number, y: number): boolean {
-    const swept = this.renderer.sweepSpent(this.scene, x, y);
-    if (swept) this.sound?.brush(x, 0.4);
-    return swept;
+    return this.spent(x, y)?.() ?? false;
   }
 
   chop(hit: Hit): 'short' | 'full' | undefined {
