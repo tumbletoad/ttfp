@@ -228,7 +228,7 @@ export class Fire {
       const log = scene.logs.find(l => l.grain === picked);
       if (log) this.sound.brush((log.a[0] + log.b[0]) / 2, 0.3);
     }
-    if (picked !== undefined) this.poses.picked = picked;
+    if (picked !== undefined) this.poses.pick(picked);
     if (!holding) this.handMotion = true;
     if (scene.logs.length < this.scene.logs.length) {
       const live = new Set(scene.logs.map(l => l.grain));

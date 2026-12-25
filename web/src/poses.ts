@@ -62,8 +62,7 @@ export class Poses {
   tick = 0;
   /** The picture still shows poses from an earlier tick. */
   behind = false;
-  /** Wood moved by hand still carries its heat. Every redraw reads that again, so none may be left out. */
-  carried = false;
+  private readonly handled = new WeakSet<Fuel>();
   private readonly prior = new Float32Array(16 * MAX_LOGS);
   refit = 0;
 
@@ -82,6 +81,14 @@ export class Poses {
     this.films.destroy();
     this.transforms.destroy();
     this.sweep.destroy();
+  }
+
+  pick(grain: number): void {
+    this.picked = grain;
+    // Keep this piece exact through refits and after release. Carried heat expires
+    // on a draw, so its lifetime cannot decide which poses the gas sees each tick.
+    const id = this.fuel.material(grain);
+    if (id) this.handled.add(id);
   }
 
   /** Draw between ticks. The physical poses and obstacle sweep stay on the fixed clock. */
@@ -145,7 +152,7 @@ export class Poses {
       let slot = this.slots.get(next.grain);
       // Settling wood creeps by less than anyone can see. Treat a piece as asleep until it has moved far enough
       // from the pose on the GPU, so that slow steps still add up.
-      const l = slot && slot.now !== next && this.stays(slot, next, slack) ? slot.now : next;
+      const l = slack && slot && slot.now !== next && this.stays(slot, next, slack) ? slot.now : next;
       if (slot && !this.behind) slot.before = slot.now;
       if (slot && slot.before !== slot.now) {
         visible.push(slot.before);
@@ -224,8 +231,7 @@ export class Poses {
 
   /** Whether every point of `l` is within `slack` of the pose already on the GPU. */
   private stays(slot: Slot, l: Log, slack: number): boolean {
-    // The first tick of a pickup starts the piece's memory of its heat, even in the same place.
-    if (this.carried || this.picked !== undefined) return false;
+    if (this.handled.has(slot.id)) return false;
     return this.fuel.material(l.grain) === slot.id && sameShape(slot.rest, l) && drift(slot.now, l) <= slack;
   }
 

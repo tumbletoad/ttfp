@@ -40,7 +40,7 @@ function hearth(pieces: number) {
   const slots = new Map<number, Piece>();
   const pose = (grain: number) => ({ grain }) as unknown as Log;
   const poses = {
-    scene: {}, transforms: {}, logs: [] as Log[], tick: 0, shown: undefined as Map<number, Log> | undefined, picked: undefined as number | undefined, carried: false,
+    scene: {}, transforms: {}, logs: [] as Log[], tick: 0, shown: undefined as Map<number, Log> | undefined, picked: undefined as number | undefined,
     material: (l: Log) => slots.get(l.grain)!,
     remember() {}, uploadPrior() {},
   };
@@ -128,19 +128,6 @@ test('the first lift can show the old heat before a fixed step starts its memory
   h.preview(1);
   assert.deepEqual(h.step([1], 1), [1]);
   assert.deepEqual(h.row(1), { tick: h.tick(), mode: 3, fade: 0, bank: 0 });
-});
-
-test('the poses know while any piece carries heat', () => {
-  const h = hearth(2);
-  h.step([0]);
-  assert.ok(!h.poses.carried);
-  h.step([0], 0);
-  assert.ok(h.poses.carried);
-  h.wait(SPAN - 2);
-  h.step([1]);
-  assert.ok(h.poses.carried);
-  h.step([1]);
-  assert.ok(!h.poses.carried);
 });
 
 test('a new grid keeps carried heat but a fresh fire frees it until the next pickup', () => {
