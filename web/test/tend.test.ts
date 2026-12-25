@@ -241,7 +241,7 @@ function hearth(open = false, covered?: (at: { x: number; y: number }) => boolea
   };
   let full = 0;
   const hands = tending(canvas as unknown as HTMLCanvasElement, bin as unknown as HTMLElement,
-    Object.values(tiles) as unknown as HTMLElement[], () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, covered);
+    Object.values(tiles) as unknown as HTMLElement[], () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, covered && (() => covered));
   const at = (x: number, y: number) => ({
     clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,

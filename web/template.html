@@ -511,12 +511,11 @@ body.flat #thermo:not(.compact) #lcd > :is(span:nth-of-type(2), .figure:nth-of-t
 body.flat #thermo:not(.compact) #triggers { height: auto; padding: 0; gap: 5px; }
 body.flat #triggers button { width: 48px; height: 48px; }
 body.flat #triggers [data-map] { width: 53px; }
-/* With another tool in hand, and while it works, the instrument lets a press through to the fire. */
-/* What it hides, a press cannot reach. Only a drag that began on the fire passes over it. */
-body:is(.carrying, .sweeping) #thermo-read, .compact #thermo-read, body:is(.carrying, .sweeping, .lifting) #triggers { pointer-events: none; }
+/* Tap through the bare readings to measure. With a tool in hand, protect what the figures hide. */
+body:is(.carrying, .sweeping, .lifting) :is(#thermo-read, #triggers), body:not(.aiming) .compact #thermo-read { pointer-events: none; }
 #triggers button { pointer-events: auto; }
 body:is(.carrying, .sweeping, .lifting) #triggers button { pointer-events: none; }
-body.carrying #thermo-read { opacity: .45; }
+body:is(.carrying, .lifting) #thermo-read { opacity: .45; }
 /* Off the edge the shell closes below. */
 .lifted #thermo-read::before { bottom: -10px; border-radius: 44px; }
 .lifted #thermo-read::after { display: none; }

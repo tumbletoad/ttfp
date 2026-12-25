@@ -241,7 +241,7 @@ function sprayPoint(path: Point[], remaining: number): Point {
 
 /** `bin` takes the wood dropped on it. Each of `stock` hands out its `data-piece` when dragged. */
 export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iterable<HTMLElement>, fire: () => Fire, enabled: () => boolean,
-  changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void, covered: (at: Point) => boolean = () => false) {
+  changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void, cover: () => (at: Point) => boolean = () => () => false) {
   let hand: Hand | undefined;
   let lifted: { before: Scene; hit: Hit; placing?: boolean; dropping?: number } | undefined;
   let sweep: PointerEvent | undefined;
@@ -287,7 +287,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     return false;
   };
   /** No tool works on wood behind the thermometer. */
-  const seen = (at: Point) => covered(at) ? undefined : pickWood(fire(), at, 0);
+  const seen = (at: Point) => cover()(at) ? undefined : pickWood(fire(), at, 0);
   function aimAtWood(action: 'move' | 'chop') {
     const f = fire();
     const target = (at: Point) => {
@@ -358,7 +358,8 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   // Sample the stroke even when the browser sends only its endpoints. Pick
   // against one pile so a single crossing doesn't drill through every layer.
   function erase(at: Point, from?: Point, path?: PointerEvent[]) {
-    if (!from && fire().sweepSpent(at.x, at.y)) return 'spent';
+    const covered = cover();
+    if (!from && !covered(at) && fire().sweepSpent(at.x, at.y)) return 'spent';
     const { scene, shown } = fire();
     const grains = new Set<number>();
     const pick = (x: number, y: number) => {

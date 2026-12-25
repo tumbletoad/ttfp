@@ -461,7 +461,16 @@ async function start(): Promise<void> {
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
-  }, at => thermo.hides(at.x / VIEW_HEIGHT, 1 - at.y / VIEW_HEIGHT));
+  }, () => {
+    // Sample the moving strip once per stroke segment.
+    if (!thermo.on || !thermo.slim) return at => thermo.hides(at.x / VIEW_HEIGHT, 1 - at.y / VIEW_HEIGHT);
+    const box = document.getElementById('lcd')!.getBoundingClientRect();
+    const unit = innerHeight / VIEW_HEIGHT, mid = innerWidth / 2, bottom = innerHeight;
+    return at => {
+      const x = mid + at.x * unit, y = bottom - at.y * unit;
+      return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    };
+  });
 
   const light = (start: SavedFire | Opening = 'stack'): void => {
     cpu?.open('light');
@@ -680,7 +689,7 @@ async function start(): Promise<void> {
   let working = false;
   window.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return;
-    touched = e.pointerType === 'touch';
+    touched = e.pointerType !== 'mouse';
     working = !!hands.armed;
     // Chrome can retarget a gap to a nearby tile, then move the click inside it.
     // Use the finger's original position so a gap never adds wood or changes the sound.
@@ -1205,19 +1214,19 @@ async function start(): Promise<void> {
   window.addEventListener('pointerdown', (e) => {
     // Keep the cancel button under the pointer until the click lands.
     if (!intent.contains(e.target as Node)) setRemote(false);
-    useMouse(e.pointerType !== 'touch');
+    useMouse(e.pointerType === 'mouse');
     stopStirring();
-    if (e.pointerType === 'touch') over = false;
+    if (e.pointerType !== 'mouse') over = false;
     if (e.pointerType === 'mouse' && e.target === canvas) wake();
     // The tiles must not leave under a finger. After a drag from one they come back for the next piece.
-    if (e.isPrimary) reaching = e.pointerType === 'touch' && bar.contains(e.target as Node);
+    if (e.isPrimary) reaching = e.pointerType !== 'mouse' && bar.contains(e.target as Node);
     if (reaching) wake(true);
   });
   window.addEventListener('pointerup', e => { if (reaching && e.isPrimary) wake(true); });
   window.addEventListener('pointermove', (e) => {
     // A stroke or a drag into the top must not drop the tiles in its way.
-    useMouse(e.pointerType !== 'touch');
-    if (e.pointerType !== 'touch') {
+    useMouse(e.pointerType === 'mouse');
+    if (e.pointerType === 'mouse') {
       over = e.clientY < zone && (over || !(hands.busy || e.buttons));
       wake();
     }
@@ -1226,7 +1235,7 @@ async function start(): Promise<void> {
     const { x, y } = hands.picture(e);
     fire.stir(x, y);
   });
-  document.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') leave(); });
+  document.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') leave(); });
   document.addEventListener('visibilitychange', leave);
   window.addEventListener('blur', leave);
 

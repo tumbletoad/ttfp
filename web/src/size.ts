@@ -81,12 +81,14 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const upright = Math.min(width / 350, height / 560), most = Math.max(upright, Math.min(width / 470, height / 360));
   // Without that room only the readings show. A larger size must not take the keys away, so there the zoom stops short.
   const bare = most < 1, held = Math.min(zoom, most), flat = upright < held;
-  const lines = w >= 560 * ui ? 0 : h >= 299 * ui ? 1 : 2, strip = STRIPS[lines].map(v => v * ui);
+  // Raised readings must clear the tool label even when the meter pushes it down.
+  const above = withMeter ? 50 * meter : 0;
+  const room = h - (beneath ? above : 0);
+  const lines = w >= 560 * ui ? 0 : room >= 299 * ui ? 1 : 2, strip = STRIPS[lines].map(v => v * ui);
   const [across, high] = bare ? strip : flat ? FLAT : TALL;
   const probe = bare ? 1 : Math.max(held / zoom, Math.min(1.5 * k, 0.24 * (held < zoom ? height : k * h) / high, 0.96 * w / across));
   // The heat map's colors stand at the left, above the thermometer where the two would touch.
   const foot = h - ((w - across * probe) / 2 < SCALE * ui ? high * probe + 16 : 60);
-  const above = withMeter ? 50 * meter : 0;
   // Where the tiles leave no room above it either, they cover the colors while they are down.
   const cramped = foot - Math.max(bottom, above) < 110 * ui;
   const head = Math.max(cramped ? 0 : bottom, above) + 24 * ui;

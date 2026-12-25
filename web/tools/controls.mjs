@@ -951,6 +951,38 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       await f.hidden('a stroke');
       return f;
     },
+    async digits() {
+      const check = async (w, h, ui) => {
+        const f = await open(w, h, { touch: true, reduced: true, store: { ui } }), { page } = f;
+        await f.embers();
+        await f.call();
+        await page.tap('[data-piece=twig]');
+        await settle(page, 1900);
+        const at = await f.middle(), wood = await f.wood();
+        await page.tap('#probe');
+        await page.touchscreen.tap(w * .28, h * .4);
+        if (await page.locator('[data-close]').isVisible()) await page.tap('[data-close]');
+        await f.call();
+        await page.tap('[data-tool=sweep]');
+        await settle(page, 250);
+        const box = await page.locator('#lcd').boundingBox();
+        assert.ok(at[0] > box.x && at[0] < box.x + box.width && at[1] > box.y && at[1] < box.y + box.height, 'twig behind compact readings');
+        await page.touchscreen.tap(...at);
+        assert.match(await f.pressed(), /sweep/);
+        // Counting the wood dispatches pagehide, which puts the tool away.
+        assert.equal(await f.wood(), wood, 'tapping the readings must not remove wood');
+        await page.tap('#off');
+        await f.call();
+        await page.tap('[data-tool=sweep]');
+        await page.touchscreen.tap(...at);
+        await settle(page, 100);
+        assert.ok(await f.wood() < wood, 'the same tap removes wood with the readings off');
+        assert.deepEqual(f.errors, []);
+        return f;
+      };
+      await (await check(320, 480, 150)).close();
+      return check(568, 320, 125);
+    },
     // The instrument hides what is behind it, so nothing can be removed there unseen.
     async glass() {
       const f = await open(390, 844, { touch: true, reduced: true }), { page } = f, { touchscreen } = page;
