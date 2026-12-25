@@ -1,8 +1,8 @@
 export const UI_SIZES = [67, 100, 125, 150] as const;
 export type UiSize = (typeof UI_SIZES)[number];
 
-/** The ten tiles and their gaps in one row, in tiles, as the page's styles lay them out. */
-const ROW = 12.64;
+/** Eleven tiles, seven gaps and three spaces between groups in one row. */
+const ROW = 11 + 7 * 0.11 + 3 * 0.29;
 
 /** The thermometer's width and height above the bottom edge, upright and flat. */
 export const TALL = [264, 227] as const, FLAT = [398, 125] as const;
@@ -48,17 +48,19 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
     : rows === 2 ? Math.min(64 * k, w / 6.9, 0.14 * h) : Math.min(56 * k, w / 4.7, 0.1 * h));
   // Wrapped tiles and the settings below them use nearly the whole width of a phone.
   const edge = rows === 1 ? 12 : Math.max(6, w / 49);
-  const gap = Math.min(0.13 * tile, rows === 2 ? (w - 4 - 2 * edge) / 6 - tile : Infinity);
+  const gap = Math.min((rows === 1 ? 0.11 : 0.13) * tile, rows === 2 ? (w - 4 - 2 * edge) / 6 - tile : Infinity);
   // The text over the fire is one and a half times its own size beside the largest tile. It keeps that size where
   // only the row of tiles is short of room, so zoom still enlarges it. The readings fit with it, also beside the spot.
   const ui = Math.max(least, Math.min(1, (w - 16) / STRIPS[1][0], h / 300), Math.min(1.5 * k, w / 570, h / 360));
   // Give the tiles air at the edges of a large window.
   const inset = rows === 1 && h >= 600 ? Math.min(24, Math.max(12, 0.28 * tile)) : 10;
   const bottom = inset + rows * tile + (rows - 1) * gap;
-  // Below the tiles the settings need about 410 px at their own size to show without scrolling.
+  // The Fire tab has eight rows of controls. Each keeps at least 44 screen pixels
+  // even where the type is smaller. At large sizes allow for the whole panel scaling.
   const below = h - bottom - 22;
   const roomy = rows === 1 && below >= 410;
-  const panel = Math.min(1.5 * k, Math.max(least, Math.min((w - 2 * edge) / 340, roomy ? below / 410 : (h - 20) / 280)));
+  const tall = Math.max(1, Math.min(below / 434, (below - 8 * 44) / 172));
+  const panel = Math.min(1.5 * k, Math.max(least, Math.min((w - 2 * edge) / 340, roomy ? tall : (h - 20) / 280)));
   // The meter's figures use 300 px of its canvas. Where they do not fit beside the tiles
   // at four fifths of their largest size, the meter steps aside while the tiles are down.
   const beside = rows === 1 ? ((w - ROW * tile) / 2 - 8) / 300 : 0;

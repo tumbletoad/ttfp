@@ -31,9 +31,9 @@ You can also open `dist/index.html` from disk in a browser with WebGPU. It works
 
 ## Tend the fire
 
-Move the pointer to the top of the window or tap the hearth, and ten tiles drop in. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. After a touch they stay for eight seconds, and each use starts that time again. On a phone the wood, water, fuel and blowtorch take the lower row, closest to your thumb.
+Move the pointer to the top of the window or tap the hearth to show the tiles. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. After a touch they stay for eight seconds, and each use starts that time again. On a phone the wood, water, fuel and blowtorch take the lower row, closest to your thumb.
 
-Press **Log**, **Split** or **Twig** and one piece drops on the fire. Press again for the next. Any other tile, or a number key, chooses its tool, and the same press puts it away. The page lists its controls under **Settings → Shortcuts**.
+Press **Log**, **Split** or **Twig** and one piece drops on the fire. Press again for the next. Choose a tool with its tile or number key and press again to put it away. The page lists its controls under **Settings → Shortcuts**.
 
 | Key | Action |
 |---|---|
@@ -51,11 +51,18 @@ Press **Log**, **Split** or **Twig** and one piece drops on the fire. Press agai
 | H, ? | Open or close Settings, or open the shortcuts |
 | S, O | Full screen or small window, where the browser offers them |
 | M | Toggle the meter |
+| V | Turn sound on or off, including in the small window |
 | P | Pause for a photo or resume. While paused, press **.** for the next frame |
 | Tab | Reach the tiles, then **Settings**. The arrows move between tiles |
 | Escape | Close Settings, cancel a placement or a drag, stop sweeping, put away a tool, then the thermometer |
 
 The keys, except I and U, also act while Settings is open.
+
+### Sound
+
+The fire starts quiet. Tap the speaker or press **V** to hear it. Adjust **Volume** in **Settings → Fire**. Zero mutes the fire and the speaker restores the last volume. The page remembers both choices when the browser allows it. On a return visit, sound waits for a tap, click or key press.
+
+Listen as a twig lands on the coals, a log rolls against another or water strikes hot wood. The sound follows the fire into the small window. It falls silent when you pause or hide the window showing the fire.
 
 ### Wood
 
@@ -213,6 +220,8 @@ Use `?still=1` and keep the view and grid fixed for `flameTop(seconds, every)`. 
 Serve `dist/index.html` over HTTPS on any static host. You can put it at any path. It needs no special headers.
 
 ## Check and measure
+
+The build embeds `sound.mp3` in the page. It holds short clips generated with OpenAI Sound, edited and packed into a single mono recording. Web Audio decodes it on first use. The mixer in `src/sound.ts` places the clips in stereo from the burning wood, air, collisions and tool contacts. While sound is on, `src/bursts.ts` also reads the spark counts and positions asynchronously. The fire keeps stepping if a read is late.
 
 Run `npm run build` first. The tools that open the page use headless Chrome or Edge, with no visible window.
 

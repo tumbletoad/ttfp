@@ -413,6 +413,30 @@ fn sparks(@builtin(local_invocation_id) lid: vec3u) {
   let n = free_scan[s] - select(0u, 1u, free);
   let lone = workgroupUniformLoad(&singles);
   let group = lone + workgroupUniformLoad(&grouped);
+  // Hear only sparks that find a free slot, after the gas has tested each knock.
+  // Keep the strongest pop apart from the quieter groups. Never draw from the fire's generator here.
+  if (s == 0u && S.listen != 0u) {
+    let at = sx(MOST, 0u);
+    if (S.listen == 2u) {
+      X[at] = 0.0;
+      X[at + 2u] = 0.0;
+    }
+    let room = free_scan[MOST - 1u];
+    if (group > lone && room > lone) {
+      X[at] += f32(min(group, room) - lone);
+      X[at + 1u] = group_at.x;
+    }
+    var before = group;
+    for (var k = 0u; k < THROWS && before < room; k++) {
+      let end = min(group + ends[k], room);
+      let count = f32(end - before);
+      if (count > X[at + 2u]) {
+        X[at + 2u] = count;
+        X[at + 3u] = spots[k].x;
+      }
+      before = end;
+    }
+  }
   if (free && n < group + ends[THROWS - 1u]) {
     var r = base ^ (n * 0x9E3779B9u + 0x7F4A7C15u);
     _ = pcg(&r);

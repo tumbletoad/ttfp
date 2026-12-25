@@ -1,0 +1,303 @@
+import type { EmberBed } from './bed';
+import { Bursts } from './bursts';
+import type { Spurt } from './flight';
+import { STEP } from './grid';
+import type { Landing, Scene } from './scene';
+import type { Tool, Wood } from './wood';
+
+declare const __SOUND__: string;
+
+/** One mono MP3, decoded once and only after a gesture. All times here are seconds in that recording. */
+export function decode(context: AudioContext): Promise<AudioBuffer> {
+  const data = atob(__SOUND__);
+  const bytes = new Uint8Array(data.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = data.charCodeAt(i);
+  return context.decodeAudioData(bytes.buffer);
+}
+
+const beds = {
+  embers: [0, 5.45], hearth: [5.45, 5.35], fire: [10.8, 6.8], flames: [17.6, 5.4], wind: [23, 2.6],
+  stoked: [0, 10.8], flare: [17.6, 5.4],
+  water: [25.6, 2.56], fuel: [28.16, 2.32], torch: [30.48, 2.45], hiss: [33.15, 1.65],
+};
+type Bed = keyof typeof beds;
+const steam = [32.93, 2.38];
+const brushes = [[35.31, 0.61], [35.92, 0.61], [36.53, 0.81]];
+const chops = [[37.34, 0.51], [37.85, 0.45]];
+const knocks = [[38.3, 0.31], [38.61, 0.25], [38.86, 0.31], [39.17, 0.29], [39.46, 0.32]];
+const snaps = [
+  [39.78, 0.166], [39.946, 0.16], [40.106, 0.16], [40.266, 0.152], [40.418, 0.184],
+  [42.306, 0.152], [42.458, 0.163], [42.621, 0.17],
+];
+const scatter = [40.602, 0.394], pop = [40.996, 0.21];
+const lighter = [41.206, 0.224], glug = [41.43, 0.54], splash = [41.97, 0.336];
+
+const random = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
+// Adjacent impacts can come just a few milliseconds apart, especially when two logs roll in.
+function pick(clips: number[][], last?: number[], first = 0, end = clips.length): number[] {
+  const skip = last ? clips.indexOf(last, first) : -1;
+  const avoid = skip >= first && skip < end;
+  const index = Math.floor(random(first, avoid ? end - 1 : end));
+  return clips[avoid && index >= skip ? index + 1 : index];
+}
+const unit = (value: number) => Math.min(1, Math.max(0, value));
+const rise = [0, 0.383, 0.707, 0.924, 1];
+const fall = rise.slice().reverse();
+
+interface Layer {
+  level: GainNode;
+  place: StereoPannerNode;
+  next: number;
+  overlap: number;
+  volume: number;
+  pan: number;
+}
+
+/** One live pile. Continuous sounds follow the fixed steps. The audio clock spaces individual impacts. */
+export class Mix {
+  private readonly master: GainNode;
+  private readonly bus: DynamicsCompressorNode;
+  private readonly layers: Partial<Record<Bed, Layer>> = {};
+  private readonly playing = new Set<AudioBufferSourceNode>();
+  private half = 1;
+  readonly bursts = new Bursts((x, group, pop) => {
+    if (pop) this.crack(x, unit(0.2 + pop * 0.08));
+    else if (group >= 2 && Math.random() < 0.06 + 0.04 * Math.min(5, group)) {
+      this.crack(x, random(0.05, 0.11) * Math.min(5, group));
+    }
+  });
+  private lastBrush = -1;
+  private lastHit = -1;
+  private lastKnock?: number[];
+  private lastChop?: number[];
+  private lastSnap?: number[];
+  private readonly landings = new Map<number, { time: number; energy: number; bounced: boolean }>();
+  private nextSnap = 0;
+  private readonly lastSpray = { water: -1, fuel: -1 };
+  private lastSteam = -1;
+  private lastLight = -1;
+  private lastStep = -1;
+  private swish = 0;
+  private stoked = 0;
+  private roar = 0;
+
+  constructor(private readonly context: AudioContext, private readonly buffer: AudioBuffer, volume: number) {
+    this.master = context.createGain();
+    this.master.gain.value = 0;
+    this.master.connect(context.destination);
+    this.bus = context.createDynamicsCompressor();
+    this.bus.threshold.value = -10;
+    this.bus.knee.value = 6;
+    this.bus.ratio.value = 8;
+    this.bus.attack.value = 0.002;
+    this.bus.release.value = 0.16;
+    this.bus.connect(this.master);
+    this.volume(volume);
+  }
+
+  volume(percent: number): void {
+    this.master.gain.setTargetAtTime(0.9 * (percent / 100) ** 1.5, this.context.currentTime, 0.022);
+  }
+
+  stop(): void {
+    this.bursts.stop();
+    const now = this.context.currentTime;
+    this.master.gain.setTargetAtTime(0, now, 0.006);
+    for (const voice of this.playing) voice.stop(now + 0.045);
+  }
+
+  private pan(x: number): number {
+    return Math.max(-0.74, Math.min(0.74, 0.74 * x / this.half));
+  }
+
+  private play(to: AudioNode, at: number, start: number, length: number, rate: number, attack: number, release: number): void {
+    const clip = this.context.createBufferSource();
+    clip.buffer = this.buffer;
+    clip.playbackRate.value = rate;
+    const gain = this.context.createGain();
+    gain.gain.setValueCurveAtTime(rise, at, attack);
+    gain.gain.setValueCurveAtTime(fall, at + length - release, release);
+    clip.connect(gain).connect(to);
+    this.playing.add(clip);
+    clip.onended = () => {
+      this.playing.delete(clip);
+      clip.disconnect();
+      gain.disconnect();
+    };
+    clip.start(at, start);
+    clip.stop(at + length);
+  }
+
+  private hit([start, duration]: number[], x: number, volume: number, rate = random(0.91, 1.1)): void {
+    if (volume < 0.004 || this.playing.size >= 24) return;
+    const gain = this.context.createGain();
+    gain.gain.value = volume;
+    const place = this.context.createStereoPanner();
+    place.pan.value = this.pan(x);
+    gain.connect(place).connect(this.bus);
+    this.play(gain, this.context.currentTime, start, (duration - 0.018) / rate, rate, 0.003, 0.02);
+  }
+
+  /** Fade between different stretches of the source. Never loop a whole sequence of cracks. */
+  private layer(name: Bed, volume: number, x: number, ease: number): void {
+    const now = this.context.currentTime;
+    let layer = this.layers[name];
+    if (!layer) {
+      if (volume < 0.002) return;
+      const level = this.context.createGain(), place = this.context.createStereoPanner();
+      level.gain.value = 0;
+      place.pan.value = this.pan(x);
+      if (name === 'stoked') {
+        const filter = this.context.createBiquadFilter();
+        filter.type = 'highpass';
+        filter.frequency.value = 440;
+        level.connect(filter).connect(place);
+      } else level.connect(place);
+      place.connect(this.bus);
+      layer = this.layers[name] = { level, place, next: 0, overlap: 0, volume: 0, pan: place.pan.value };
+    }
+    const { level, place, next, overlap } = layer;
+    if (volume < 0.002) volume = 0;
+    if (volume !== layer.volume) {
+      level.gain.setTargetAtTime(volume, now, ease);
+      layer.volume = volume;
+    }
+    if (!volume) return;
+    const pan = this.pan(x);
+    if (layer.pan !== pan) {
+      place.pan.setTargetAtTime(pan, now, ease);
+      layer.pan = pan;
+    }
+    if (next > now + 0.18) return;
+    const [start, duration] = beds[name];
+    const rate = name === 'flare' ? random(1.22, 1.52) : name === 'torch' ? random(0.97, 1.03) : random(0.86, 1.12);
+    const long = duration > 4;
+    const span = duration * (long ? random(0.4, 0.78) : random(0.55, 0.86));
+    const from = start + random(0.025, duration - span - 0.025);
+    const length = span / rate;
+    const fade = Math.min(0.85, (long ? 0.12 : 0.17) * duration);
+    const at = Math.max(now, next);
+    this.play(level, at, from, length, rate, Math.max(0.01, next + overlap - at), fade);
+    layer.next = at + length - fade;
+    layer.overlap = fade;
+  }
+
+  brush(x: number, power: number, settling = false): void {
+    const now = this.context.currentTime;
+    if (now - this.lastBrush < (settling ? 0.54 : 0.22) || power < 0.05) return;
+    this.lastBrush = now;
+    const level = settling ? 0.02 + 0.05 * unit(power) : 0.04 + 0.34 * unit(power);
+    this.hit(power > 0.7 && !settling ? brushes[2] : brushes[Math.floor(Math.random() * 2)], x, level);
+  }
+
+  chop(x: number, mass: number): void {
+    this.lastChop = pick(chops, this.lastChop);
+    this.lastKnock = pick(knocks, this.lastKnock);
+    this.hit(this.lastChop, x, 0.95, random(0.95, 1.12) - 0.19 * unit(mass));
+    this.hit(this.lastKnock, x, 0.39, random(0.72, 0.89));
+    this.lastHit = this.context.currentTime;
+  }
+
+  tap(x: number): void {
+    this.lastKnock = pick(knocks, this.lastKnock, 0, 3);
+    this.hit(this.lastKnock, x, random(0.18, 0.28), random(1.05, 1.3));
+    this.lastHit = this.context.currentTime;
+  }
+
+  private crack(x: number, power: number): void {
+    const now = this.context.currentTime;
+    if (now < this.nextSnap && power < 0.66) return;
+    this.nextSnap = now + random(0.18, 0.82);
+    const lift = 1 + 0.65 * this.roar * unit((power - 0.55) / 0.35);
+    const level = (0.09 + 0.3 * power) * lift * (now - this.lastHit < 0.12 ? 0.56 : 1);
+    this.lastSnap = power > 0.88 ? pop : power > 0.64 ? scatter : pick(snaps, this.lastSnap);
+    this.hit(this.lastSnap, x, level, random(0.78, 1.28));
+  }
+
+  strike({ grain, x, z, energy, mass, speed, on }: Landing): void {
+    const now = this.context.currentTime;
+    // Let the first hit ring out over that log's little rebounds. Another piece can land immediately.
+    for (const [id, hit] of this.landings) if (now - hit.time > 0.72) this.landings.delete(id);
+    const last = this.landings.get(grain);
+    const rebound = last && energy < Math.max(0.03, last.energy);
+    if (rebound) {
+      const gap = now - last.time;
+      last.time = now;
+      if (last.bounced || gap < 0.09 || speed < 0.24 || energy < 0.03 * last.energy) return;
+      last.bounced = true;
+    } else this.landings.set(grain, { time: now, energy, bounced: false });
+    const gap = now - this.lastHit;
+    this.lastHit = now;
+    const weight = Math.sqrt(unit(mass));
+    const distance = 0.85 + unit(0.5 + 2.5 * z) * 0.3;
+    const strike = Math.min(0.9, 0.05 + 0.94 * energy ** 0.3) * (0.23 + 0.77 * unit(speed / 0.8));
+    const level = strike * distance * (rebound ? 0.24 : 0.78 + 0.35 * unit(gap / 0.2));
+    this.lastKnock = pick(knocks, this.lastKnock, weight > 0.65 ? 2 : 0, weight > 0.45 ? 5 : 3);
+    this.hit(this.lastKnock, x, level * (on === 'coals' ? 0.86 : 1), random(1.17, 1.33) - weight * 0.54);
+    if (on === 'coals' && !rebound) this.brush(x, 0.4 * level, true);
+  }
+
+  land(tool: Tool, x: number, contact: number, heat: number): void {
+    if (!contact || tool === 'torch') return;
+    const now = this.context.currentTime;
+    if (now - this.lastSpray[tool] > 0.22) this.hit(tool === 'fuel' ? glug : splash, x, contact * 0.34);
+    this.lastSpray[tool] = now;
+    if (tool === 'water' && heat > 0.08 && now - this.lastSteam > 0.82) {
+      this.lastSteam = now;
+      this.hit(steam, x, 0.68 * Math.sqrt(heat));
+    }
+  }
+
+  step(s: Float32Array, scene: Scene, wood: Wood, bed: EmberBed, sending: Spurt | undefined,
+    contact: number, flare: number, dark: number): void {
+    this.half = s[STEP.half];
+    const now = this.context.currentTime;
+    if (sending?.sent === 1 && sending.tool === 'torch' && now - this.lastLight > 0.17) {
+      this.lastLight = now;
+      this.hit(lighter, sending.x, 0.48);
+    }
+    this.swish = Math.max(this.swish * 0.82, unit(9 * Math.hypot(s[STEP.stroke + 2], s[STEP.stroke + 3])));
+    const blow = s[STEP.breath + 1], at = s[STEP.breath];
+    this.stoked *= 0.986;
+    if (blow) this.stoked = Math.max(this.stoked, blow * unit((bed.at(at, 0) - 0.06) / 0.7));
+    if (now - this.lastStep < 0.03 && sending?.sent !== 1) return;
+    this.lastStep = now;
+
+    // Locate the fire by the gas each third of a log is actually giving off.
+    let total = 0, moment = 0, square = 0;
+    for (const { grain } of scene.logs) {
+      for (const part of wood.material(grain).parts) {
+        const flow = wood.data[4 * part.owner + 1];
+        total += flow;
+        moment += flow * part.x;
+        square += flow * part.x * part.x;
+      }
+    }
+    const x = total > 0 ? moment / total : 0;
+    const reach = 0.6 * s[STEP.reach];
+    const spread = total ? Math.sqrt(Math.max(0, square / total - x * x)) : 0.65 * reach;
+    const glow = (bed.at(-reach, 0) + bed.at(0, 0) + bed.at(reach, 0)) / 3 * Math.exp(-dark / 9);
+    // At a given setting a narrow hearth releases less gas. Follow the flux across the picture.
+    const flux = s[STEP.flow] / this.half;
+    const burn = 1.15 * flux / (1 + flux);
+    const fire = Math.sqrt(burn);
+    const wind = s[STEP.wind0] + s[STEP.wind1];
+    const gust = Math.tanh(1.25 * Math.abs(wind) + 2.4 * s[STEP.gustAmp] * s[STEP.eddyAmp]);
+    this.roar = burn * (0.7 + 0.3 * gust);
+    const crackle = 0.067 * glow + 0.45 * fire;
+    this.layer('embers', 0.72 * crackle, x - 1.45 * spread, 0.13);
+    this.layer('hearth', 0.72 * crackle, x + 1.45 * spread, 0.13);
+    this.layer('fire', burn * (0.41 + 0.48 * gust), x + 0.25 * spread, 0.14);
+    this.layer('flames', fire * (0.08 + 0.49 * gust + 0.11 * s[STEP.chimney]), x + 0.35 * wind, 0.09);
+    this.layer('flare', 0.58 * flare, s[STEP.flares], 0.06);
+    this.layer('wind', 0.24 * blow + 0.14 * this.swish, blow ? at : s[STEP.stroke], 0.065);
+    this.layer('stoked', 0.42 * this.stoked, at, 0.12);
+    const target = sending?.x ?? 0;
+    this.layer('water', sending?.tool === 'water' ? 0.23 + 0.2 * contact : 0, target, 0.032);
+    this.layer('fuel', sending?.tool === 'fuel' ? 0.15 + 0.15 * contact : 0, target, 0.055);
+    this.layer('torch', sending?.tool === 'torch' ? 0.49 + 0.13 * contact : 0, target, 0.024);
+    // Dry timber also raises a plume. Only liquid hitting heat should give a sharp hiss.
+    const runoff = s[STEP.hiss + 2];
+    this.layer('hiss', 0.46 * runoff + 0.045 * s[STEP.steam], runoff ? s[STEP.hiss] : s[STEP.aim], 0.085);
+  }
+}

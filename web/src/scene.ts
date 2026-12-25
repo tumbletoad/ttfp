@@ -153,6 +153,9 @@ type Placement = 'hand' | 'tender' | 'add' | { slide: boolean; depth: boolean };
 export type Hit = { log: Log; u: number; point: V3 };
 /** Sparks thrown at one point of the picture, meters. */
 export type Knock = { x: number; y: number; sparks: number };
+export type Landing = {
+  grain: number; x: number; z: number; mass: number; speed: number; energy: number; on: 'wood' | 'coals' | 'stone';
+};
 
 /** The share of the log's axis inside the picture's four edges. */
 export function inFrame({ a, b }: Pick<Log, 'a' | 'b'>, halfWidth: number): number {
@@ -259,6 +262,8 @@ export class Scene {
   readonly logs: Log[];
   /** Bursts this scene threw since the fire last took them. A copy starts with none. */
   readonly knocks: Knock[] = [];
+  /** Strongest new contact, including kindling too light to throw sparks. */
+  impact?: Landing;
   /** Only the strongest slip on coals can brush ash in a step. */
   scrape?: { x: number; z: number; power: number };
 
@@ -697,6 +702,7 @@ export class Scene {
 
   /** One fixed physics tick. Sleeping bodies retain both their object identity and their last bearing forces. */
   advance(dt: number, exits?: number[]): boolean {
+    this.impact = undefined;
     this.scrape = undefined;
     if (!this.pile.some(p => p.awake)) return false;
     simulate(this, this.pile, dt, this.hand);

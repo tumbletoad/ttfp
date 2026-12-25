@@ -346,6 +346,15 @@ function record(scene: Scene, c: Contact, dt: number) {
   const fy = (p.normal * n.y + p.across * u.y + p.along * v.y) / dt;
   const slip = Math.sqrt(speed(a, b, u) ** 2 + speed(a, b, v) ** 2);
   if (p.normal > 0) {
+    // The part of the closing energy spent here, capped by the impulse the solver accepted.
+    // Gravity alone adds only 4 cm/s between contacts. Leave resting pressure silent.
+    if (impact > 0.08 && p.gap <= impact * dt + SKIN) {
+      const energy = 0.5 * impact * Math.min(p.normal, n.mass * impact);
+      if (energy > (scene.impact?.energy ?? 0.00008)) {
+        const on = b ? 'wood' : p.y - p.gap > FLOOR ? 'coals' : 'stone';
+        scene.impact = { grain: a.log.grain, x: p.x, z: p.z, mass: a.mass, speed: impact, energy, on };
+      }
+    }
     // Keep the strongest sliding contact above the stone. A rolling foot can be still.
     if (!b && p.y - p.gap > FLOOR && slip > 0.04 && fy * slip > (scene.scrape?.power ?? 0.25)) {
       scene.scrape = { x: p.x, z: p.z, power: fy * slip };

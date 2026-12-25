@@ -20,6 +20,7 @@ import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
 import { canWidenPile, type Opening, type WoodKind } from './scene';
 import { Thermometer } from './thermo';
+import { Speaker, type SoundSettings } from './speaker';
 import { Timber } from './timber';
 import { INSIDE, type Method, type Passes, type Report, Timing } from './timing';
 
@@ -64,7 +65,7 @@ function chosen<T extends string>(key: string, all: readonly T[]): T | undefined
 }
 
 /** Keep the tending choices and display settings between fires. */
-interface Stored extends Partial<Params> {
+interface Stored extends Partial<Params>, SoundSettings {
   level?: number;
   /** The level Auto last settled at. */
   settled?: number;
@@ -82,7 +83,7 @@ interface Stored extends Partial<Params> {
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'brightness', 'meter', 'awake', 'ui', 'tending', ...KNOBS, 'losses', 'lossId'] as const;
+const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'brightness', 'meter', 'awake', 'ui', 'tending', 'sound', 'volume', ...KNOBS, 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -322,12 +323,15 @@ async function start(): Promise<void> {
   };
 
   let lost = false;
+  let sound: Speaker | undefined;
+  const speaker = document.querySelector<HTMLButtonElement>('#speaker')!;
   const probe = document.querySelector<HTMLButtonElement>('#probe')!;
   const thermo = new Thermometer(device, document.querySelector('#thermo')!, document.querySelector('#thermo-said')!,
     on => probe.setAttribute('aria-pressed', String(on)));
   device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
   device.lost.then((info) => {
     lost = true;
+    sound?.close();
     thermo.toggle(false);
     console.error(`WebGPU device lost: ${info.reason} ${info.message}`);
     rec?.change({ kind: 'error', message: `device lost: ${info.reason} ${info.message}` });
@@ -441,6 +445,7 @@ async function start(): Promise<void> {
     const first = !fire;
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
+    sound?.update(true);
     // Keep each pile's time left, even if the other fire had a different timer.
     if (typeof start !== 'string') hours.value = String(start.wood.lasts);
     fire.tending = supply();
@@ -477,7 +482,8 @@ async function start(): Promise<void> {
   const pages = panel.querySelectorAll<HTMLElement>('[role=tabpanel]');
   const links = panel.querySelector<HTMLElement>('#links')!;
 
-  const tiles = [...tools, probe, gear];
+  const toolbar = [...tools, probe, speaker];
+  const tiles = [...toolbar, gear];
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   let roomy = false;
   let zone = 0;
@@ -594,8 +600,8 @@ async function start(): Promise<void> {
     name(false);
   }));
   // Tab stops at the tiles once. The arrows move between them from there.
-  bar.addEventListener('focusin', e => { for (const t of [...tools, probe]) t.tabIndex = t === e.target ? 0 : -1; });
-  for (const t of [...tools, probe]) t.tabIndex = t === pieces[0] ? 0 : -1;
+  bar.addEventListener('focusin', e => { for (const t of toolbar) t.tabIndex = t === e.target ? 0 : -1; });
+  for (const t of toolbar) t.tabIndex = t === pieces[0] ? 0 : -1;
   const choose = (action: Action, keyboard: boolean) => {
     if (hands.busy) return;
     panel.close();
@@ -619,14 +625,28 @@ async function start(): Promise<void> {
         tiles.some(tile => tile.contains(e.target as Node))) e.stopPropagation();
   }, true);
   let touched = false;
+  let between = false;
   /** Whether the last press began with a tool in hand. The press itself can put it away. */
   let working = false;
   window.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return;
     touched = e.pointerType === 'touch';
     working = !!hands.armed;
+    // Chrome can retarget a gap to a nearby tile, then move the click inside it.
+    // Use the finger's original position so a gap never adds wood or changes the sound.
+    between = touched && bar.contains(e.target as Node) && document.elementFromPoint(e.clientX, e.clientY) === bar;
+    if (between) {
+      e.stopPropagation();
+      wake(true);
+    }
   }, true);
   const use = (tile: HTMLButtonElement, e: MouseEvent): void => {
+    if (between && e.detail) return;
+    if (tile === speaker) {
+      sound?.toggle();
+      if (touched) wake(true);
+      return;
+    }
     // Each click on wood lays a piece. The one that ends a drag from the tile adds no second one.
     if (e.detail && tile.dataset.piece) {
       if (!hands.pulled) hands.shortcut(() => {
@@ -645,7 +665,7 @@ async function start(): Promise<void> {
     // A finger needs the hearth clear. The cue above it names the choice.
     if (e.detail && touched) hideControls();
   };
-  for (const tile of [...tools, probe]) tile.addEventListener('click', e => use(tile, e));
+  for (const tile of toolbar) tile.addEventListener('click', e => use(tile, e));
   intent.addEventListener('click', () => {
     hands.cancel();
     canvas.focus();
@@ -906,6 +926,10 @@ async function start(): Promise<void> {
       typed = true;
       showKeys();
     }
+    if (key === 'v') {
+      if (!e.repeat) sound?.toggle();
+      return;
+    }
     if (view !== window) {
       if (key === 'o' && !e.repeat) view.close();
       return;
@@ -1009,7 +1033,7 @@ async function start(): Promise<void> {
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step) return;
         const rows = Array.from(panel.querySelectorAll<HTMLElement>(
-          'header button, [aria-selected=true], summary, input:checked, input[type=checkbox], section :is(button, a)'
+          'header button, [aria-selected=true], summary, input:checked, input[type=checkbox], input[type=range], section :is(button, a)'
         )).filter(el => el.checkVisibility());
         const i = input ? rows.findIndex(row => row instanceof HTMLInputElement && row.name === target.name) : rows.indexOf(target);
         if (i < 0 || !rows[i + step]) return;
@@ -1200,6 +1224,7 @@ async function start(): Promise<void> {
     } catch (e) {
       // A window this device cannot hold a grid for stops the fire with the message.
       lost = true;
+      sound?.close();
       const why = e instanceof Error ? e.message : String(e);
       fail(why);
       rec?.change({ kind: 'error', message: why });
@@ -1230,6 +1255,8 @@ async function start(): Promise<void> {
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
+  sound = new Speaker(speaker, stored, save, mix => { fire.sound = mix; },
+    () => running && !lost && !paused.open && !view.document.hidden);
   // What the meter shows: frames a second, and this side's milliseconds per frame.
   meterAt = performance.now() + 250;
   let meterFrames = 0;
@@ -1247,6 +1274,7 @@ async function start(): Promise<void> {
     view.cancelAnimationFrame(nextFrame);
     view = where;
     view.document.body.prepend(canvas);
+    sound?.update();
     small.checked = view !== window;
     document.body.classList.toggle('afloat', small.checked);
     refresh = new Refresh();
@@ -1268,7 +1296,12 @@ async function start(): Promise<void> {
     pip.document.body.className = 'controls';
     pip.document.head.append(document.querySelector('style')!.cloneNode(true));
     pip.addEventListener('resize', resized);
-    pip.addEventListener('keydown', e => { if (e.key.toLowerCase() === 'o' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) pip.close(); });
+    sound?.listen(pip);
+    pip.addEventListener('keydown', e => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.toLowerCase() === 'o') pip.close();
+      if (e.key.toLowerCase() === 'v') sound?.toggle();
+    });
     pip.addEventListener('pagehide', () => show(window));
     show(pip);
     home.focus();
@@ -1438,6 +1471,7 @@ async function start(): Promise<void> {
     fire.stopStirring();
     canvas.focus();
     paused.showModal();
+    sound?.update();
     showTools();
     view.cancelAnimationFrame(nextFrame);
     keepAwake();
@@ -1481,6 +1515,7 @@ async function start(): Promise<void> {
     clearTimeout(settle);
     closePhoto();
     if (!running || lost) return;
+    sound?.update();
     resetClock();
     keepAwake();
     schedule();
@@ -1531,6 +1566,7 @@ async function start(): Promise<void> {
     stop(): void {
       hands.stopSpraying();
       running = false;
+      sound?.update();
     },
     set(p: Partial<Params>): void {
       for (const k of KNOBS) if (p[k] !== undefined) params[k] = p[k];
