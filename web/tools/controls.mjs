@@ -822,7 +822,10 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         assert.equal(await f.pressed(), 'speaker');
         const attempts = () => page.evaluate(() => window.tries);
         if (mobile) {
+          // A first touch after the toolbar cue fades must still be able to mute.
+          await page.evaluate(() => document.body.classList.remove('controls'));
           const mute = await page.locator('#first-mute').boundingBox();
+          assert.ok(mute, 'startup mute stays available while waiting for permission');
           const meter = await page.locator('#meter').boundingBox();
           assert.ok(mute.height >= 44 && (mute.x >= meter.x + meter.width * 300 / 380 || mute.y >= meter.y + meter.height));
           const finger = await hand(page, 'finger');
@@ -912,6 +915,13 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         await finger.move(sx - 55, sy);
         await finger.up();
         assert.deepEqual(await state(), before, 'a cancelled drag cannot unmute');
+        if (!sound) {
+          const track = await input.boundingBox();
+          await finger.down(sx, sy);
+          await finger.move(track.x + 1, sy);
+          await finger.up();
+          assert.deepEqual(await state(), before, 'swiping straight back to zero stays muted');
+        }
         await page.touchscreen.tap(sx, sy);
         assert.ok(Number(await input.inputValue()) > 70, 'the thumb follows the tap');
         // A new choice to play is saved only once the device can play it.

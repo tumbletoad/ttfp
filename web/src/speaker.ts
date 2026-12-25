@@ -93,8 +93,9 @@ export class Speaker {
       const touch = this.slide;
       if (!touch || touch.id !== e.pointerId) return;
       this.slide = undefined;
-      if (e.type === 'pointerup' && !touch.cancelled) this.adjust(touch.value);
-      else this.show();
+      if (e.type !== 'pointerup' || touch.cancelled) return this.show();
+      // Dragging back to the original level may fire no input after show() restored it.
+      this.adjust(touch.dragging ? input.valueAsNumber : touch.value);
     };
     window.addEventListener('pointerup', finish, true);
     window.addEventListener('pointercancel', finish, true);

@@ -104,7 +104,7 @@ body:is(.sweeping, .lifting) .tile, .carrying .tile:not(#sweep, .from) { opacity
   font: inherit; font-size: calc(14px * var(--ui)); color: var(--cream); background: #19110ce8;
 }
 #first-mute { display: none; top: var(--top); right: var(--right); gap: 6px; }
-body.keyless.controls:not(.tools, .measuring, .aiming, .carrying, .sweeping, .lifting, :has(dialog[open])) #first-mute,
+body.keyless:not(.tools, .measuring, .aiming, .carrying, .sweeping, .lifting, :has(dialog[open])) #first-mute,
 #first-mute.pressed { display: flex; }
 body.keyless.crowded:has(#first-mute:not([hidden])) #meter:not([hidden]) ~ :is(#cue, #first-mute) { top: calc(var(--meter-bottom) + 4px); }
 #sound-said { inset: auto var(--right) var(--bottom) var(--left); margin-inline: auto; width: fit-content; padding-block: 10px; }
