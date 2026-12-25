@@ -8,6 +8,9 @@ on:
       preview:
         type: boolean
         default: false
+    outputs:
+      artifact:
+        value: ${{ jobs.web.outputs.artifact }}
 
 permissions:
   contents: read
@@ -19,6 +22,8 @@ concurrency:
 jobs:
   web:
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.preview.outputs.name }}
     defaults:
       run:
         working-directory: web
@@ -39,11 +44,11 @@ jobs:
           node-version: 22
       - if: *build
         run: npm ci
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm run check
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm run check:wgsl -- --offline
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm test
         env:
           WEB_TEST_BASE: ${{ github.event.pull_request.base.sha }}
@@ -52,13 +57,18 @@ jobs:
       - if: *build
         working-directory: .
         run: node .github/stage.mjs web --check
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         working-directory: .
         run: bash .github/hosting/test.sh
       - if: *build
+        id: preview
         working-directory: .
-        run: node .github/hosting/preview.mjs "$RUNNER_TEMP/preview"
+        # A full rerun creates a new artifact. Retrying just deploy reuses this one.
+        run: |
+          node .github/hosting/preview.mjs "$RUNNER_TEMP/preview"
+          echo "name=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
       - if: inputs.preview
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
+          name: ${{ steps.preview.outputs.name }}
           path: ${{ runner.temp }}/preview

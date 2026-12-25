@@ -12,7 +12,7 @@ Require these five job names on `main`.
 - `check (windows-latest)`
 - `msrv`
 
-[Web](../.github/workflows/web.yml) and [CI](../.github/workflows/ci.yml) both run for every pull request, merge group and push to `main`. On `main`, [Web preview](../.github/workflows/web-preview.yml) calls Web and always builds the page, even when the change skips the Web tests. [Path selection](../.github/scope.sh) runs after checkout and skips only steps inside a job.
+[Web](../.github/workflows/web.yml) and [CI](../.github/workflows/ci.yml) both run for every pull request, merge group and push to `main`. [Path selection](../.github/scope.sh) runs after checkout and skips only steps inside a job. On `main`, [Web preview](../.github/workflows/web-preview.yml) always runs the full Web checks before publishing, even for a change outside `web/`.
 
 | What changed | Checks that run |
 |---|---|
@@ -30,7 +30,9 @@ CI checks the built page against its package version, fingerprint and source rev
 
 Open [TT Fireplace Preview](https://tumbletoad.github.io/ttfp/) without signing in. The preview has its own saved settings and pile. Reload after a merge to try the latest build. The browser tab says **TT Fireplace Preview**.
 
-Each push to `main` builds the offline page. After Web checks pass, the workflow uploads a copy with preview metadata, the link image and both licenses. A separate job checks that the commit is still at the tip of `main`, deploys to GitHub Pages and checks the revision served over HTTPS. If it fails, inspect **Web preview** in Actions. Rerun the workflow for the current tip to retry.
+Each push to `main` builds the offline page. After Web checks pass, the workflow uploads a copy with preview metadata, the link image and both licenses. A separate job checks that the commit is still at the tip of `main`, deploys to GitHub Pages and checks the revision served over HTTPS. An older build skips publication when a newer commit has landed.
+
+If publication fails, open **Web preview** for the current tip in Actions. Choose **Re-run failed jobs** to retry deployment with the same artifact. After one day, the artifact expires. Choose **Re-run all jobs** to rebuild it.
 
 In **Settings → Pages**, set the source to **GitHub Actions**. Restrict the `github-pages` environment to the `main` branch. Only the deployment job needs Pages write access and an identity token. The preview uses no Cloudflare credentials or release tags.
 
