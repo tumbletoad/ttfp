@@ -1365,53 +1365,97 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
     async zoom() {
       const f = await open(390, 664, { touch: true, reduced: true }), { page } = f;
       const cdp = await page.context().newCDPSession(page);
-      const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
       const lens = () => page.evaluate(() => { const { scale, offsetLeft, offsetTop } = visualViewport; return { scale, x: offsetLeft, y: offsetTop }; });
-      const press = id => page.evaluate(s => document.querySelector(s).click(), id);
-      const pinch = async (from, to) => {
-        // One finger always lands first.
-        await touch('touchStart', [195 - from, 330]);
-        await touch('touchStart', [195 - from, 330], [195 + from, 330]);
+      // DevTools multiplies by the zoom. These are places on the screen.
+      const touch = async (type, ...at) => {
+        const { scale } = await lens();
+        await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x: x / scale, y: y / scale, id })) });
+      };
+      await page.evaluate(() => {
+        window.downs = [];
+        window.clicks = 0;
+        addEventListener('pointerdown', e => downs.push(e.target), true);
+        addEventListener('click', () => clicks++, true);
+      });
+      const press = s => page.evaluate(s => document.querySelector(s).click(), s);
+      const middle = s => page.evaluate(s => {
+        const { left, top, width, height } = document.querySelector(s).getBoundingClientRect(), { scale, offsetLeft, offsetTop } = visualViewport;
+        return [(left + width / 2 - offsetLeft) * scale, (top + height / 2 - offsetTop) * scale];
+      }, s);
+      /** Two fingers move until they are `to` times as far apart. One always lands first. */
+      const pinch = async (a, b, to) => {
+        const on = (p, k) => p.map((v, i) => { const mid = (a[i] + b[i]) / 2; return mid + (v - mid) * k; });
+        await touch('touchStart', a);
+        await touch('touchStart', a, b);
         for (let i = 1; i <= 15; i++) {
-          const d = from + (to - from) * i / 15;
-          await touch('touchMove', [195 - d, 330], [195 + d, 330]);
+          const k = 1 + (to - 1) * i / 15;
+          await touch('touchMove', on(a, k), on(b, k));
           await settle(page, 16);
         }
         await touch('touchEnd');
         await settle(page);
-        return lens();
+        return (await lens()).scale;
       };
       const drag = async (from, to) => {
-        const finger = await hand(page, 'finger');
-        await finger.down(195, from);
-        await finger.move(195, to);
-        await finger.up();
+        await touch('touchStart', from);
+        for (let i = 1; i <= 12; i++) {
+          await touch('touchMove', from.map((v, k) => v + (to[k] - v) * i / 12));
+          await settle(page, 16);
+        }
+        const during = await page.evaluate(() => document.body.className);
+        await touch('touchEnd');
         await settle(page);
-        return lens();
+        return during;
       };
+      const left = [20, 330], right = [370, 330];
       const zoomed = async () => {
         await press('#gear');
-        for (let i = 0; i < 4 && (await lens()).scale < 1.8; i++) await pinch(40, 80);
-        assert.ok((await lens()).scale > 1.5, 'the settings zoom');
+        for (let i = 0; i < 6 && (await lens()).scale < 2; i++) await pinch([150, 200], [240, 200], 3);
+        assert.ok((await lens()).scale >= 2, 'the settings zoom');
         await press('#embers');
         await settle(page);
       };
-      assert.equal((await pinch(40, 120)).scale, 1, 'the fire at its own size keeps two fingers');
+      /** Chrome ends a pinch when the fingers come close, so it can take several. */
+      const back = async what => {
+        for (let i = 0; i < 6 && (await lens()).scale > 1; i++) await pinch(left, right, .3);
+        assert.equal((await lens()).scale, 1, `two fingers zoom back ${what}`);
+        assert.equal(await f.has('zoomed'), false);
+      };
+      assert.equal(await pinch([150, 330], [240, 330], 2), 1, 'the fire at its own size keeps two fingers');
       await zoomed();
-      const from = await lens();
-      assert.notEqual((await drag(200, 420)).y, from.y, 'a finger looks around');
-      assert.equal((await pinch(150, 30)).scale, 1, 'two zoom back');
-      // A tool keeps its finger, and two still zoom back. So does the thermometer.
-      for (const [name, take] of [['water', '[data-tool=water]'], ['the thermometer', '#probe']]) {
+      await drag([195, 420], [195, 200]);
+      const { y } = await lens();
+      await drag([195, 200], [195, 420]);
+      assert.ok((await lens()).y < y, 'a finger looks around');
+      await back('with empty hands');
+      // A tool keeps its finger, and so does the thermometer.
+      for (const [name, take] of [['Remove', '[data-tool=sweep]'], ['the thermometer', '#probe']]) {
         await zoomed();
         await press(take);
         await settle(page);
-        const held = await lens();
-        assert.deepEqual(await drag(300, 420), held, `${name} keeps its finger`);
-        assert.equal((await pinch(150, 30)).scale, 1, `two zoom back from ${name}`);
-        assert.equal(await page.evaluate(() => document.body.matches('.zoomed, .sweeping, .carrying')), false, `${name} rests`);
+        const held = await lens(), during = await drag([195, 300], [195, 420]);
+        assert.deepEqual(await lens(), held, `${name} keeps its finger`);
+        if (name === 'Remove') assert.match(during, /\bsweeping\b/, 'zoomed, Remove works');
+        await back(`with ${name}`);
         await page.keyboard.press('Escape');
       }
+      // On the tiles and the instrument two fingers only zoom, whatever lies below them.
+      for (const [call, a, b] of [[async () => page.touchscreen.tap(195, 330), '[data-piece=log]', '[data-tool=fuel]'], [() => press('#probe'), '[data-unit]', '[data-close]']]) {
+        await call();
+        await settle(page);
+        await cdp.send('Emulation.setPageScaleFactor', { pageScaleFactor: 2 });
+        await page.evaluate(s => document.querySelector(s).scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }), a);
+        await settle(page);
+        const look = () => page.evaluate(() => [document.querySelector('#thermo').className, document.querySelector('#thermo').hidden, document.querySelectorAll('.tile[aria-pressed=true]').length].join());
+        const was = await look(), from = await middle(a), to = await middle(b);
+        await page.evaluate(() => { downs.length = clicks = 0; });
+        assert.ok(await pinch(from, to, .3) < 2, `two fingers on ${a} zoom`);
+        assert.deepEqual(await page.evaluate(([a, b]) => [a, b].map((s, i) => !!downs[i]?.closest(s)), [a, b]), [true, true], `the fingers land on ${a} and ${b}`);
+        assert.equal(await page.evaluate(() => clicks), 0, `${a} is not pressed`);
+        assert.equal(await look(), was, `${a} does nothing`);
+        await back(`after ${a}`);
+      }
+      assert.equal(await f.wood(), 0, 'no wood falls');
       return f;
     },
     // The instrument hides what is behind it, so nothing can be removed there unseen.
