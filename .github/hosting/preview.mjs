@@ -27,5 +27,6 @@ const hash = createHash('sha256').update(preview).digest('hex').slice(0, 16);
 const stamped = preview.replace('__VERSION__', `${stamp[1]}+${hash}`).replace('__COMMIT__', stamp[2]);
 mkdirSync(dir);
 writeFileSync(join(dir, 'index.html'), stamped);
+writeFileSync(join(dir, 'version.txt'), `${stamp[1]}+${hash}\n${stamp[2]}\n`);
 copyFileSync('web/fireplace.jpg', join(dir, 'fireplace.jpg'));
 for (const name of ['LICENSE-APACHE', 'LICENSE-MIT']) copyFileSync(name, join(dir, name + '.txt'));

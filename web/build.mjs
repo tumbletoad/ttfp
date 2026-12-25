@@ -21,7 +21,7 @@ const readable = dev || args.has('--readable');
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
 if (typeof version !== 'string' || !/^[0-9A-Za-z.+-]+$/.test(version)) throw Error('Invalid Web version');
 
-// Only recordings need the repository revision. A terminal tag or an edit
+// The preview and recordings show the repository revision. A terminal tag or an edit
 // outside web/ must not change which pile the browser can restore.
 function revision() {
   const git = (...args) => spawnSync('git', args, { encoding: 'utf8', windowsHide: true });

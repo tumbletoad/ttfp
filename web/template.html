@@ -92,6 +92,10 @@ body:is(.sweeping, .lifting) .tile, .carrying .tile:not(#sweep, .from) { opacity
 /* A red lamp on its tile says the thermometer is on. With another tool in hand only the lamp stays lit. */
 #probe::before { content: ""; position: absolute; left: 13%; top: 15%; width: max(6px, calc(var(--tile) * .09)); aspect-ratio: 1; border-radius: 50%; background: #ff3a22; box-shadow: 0 0 6px #ff3a22; opacity: 0; }
 #probe[aria-pressed=true]::before { opacity: 1; }
+#gear.update::before {
+  content: ""; position: absolute; left: 10%; top: 10%; width: 8px; aspect-ratio: 1;
+  border-radius: 50%; background: var(--gold); box-shadow: 0 0 6px #ff923b;
+}
 #speaker[aria-pressed=true] .quiet, #speaker[aria-pressed=false] .loud { display: none; }
 .aiming #probe[aria-pressed=true] { background: linear-gradient(165deg, #3a2017f2, #1e110cf2 70%); box-shadow: inset 0 0 0 1.5px #b3492f, inset 0 1.5px 1px -.5px #ffdcae59, 0 2px 8px #0009; }
 #sweep.target { background: radial-gradient(circle at 50% 115%, #d0572c, #5c2413 75%); }
@@ -194,14 +198,27 @@ body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
 }
 #panel form > * { padding-inline: 20px; }
 header {
-  display: flex; align-items: center; gap: 11px; min-height: 48px; padding-top: 8px; border-radius: 13px 13px 0 0;
+  display: flex; flex: none; align-items: center; gap: 11px; min-height: 48px; padding-block: 8px 4px; border-radius: 13px 13px 0 0;
   background: linear-gradient(#271b14, #1a1411);
 }
 header > svg { width: 25px; height: 28px; color: #ffa866; stroke-width: 1.6; }
 .title { flex: 1; }
 h2 { margin: 0; font: 500 21px/1.1 Georgia, serif; letter-spacing: -.02em; }
-#panel #roomier { display: none; margin: 1px 0 0; line-height: 1.2; }
+#panel .title p { margin: 2px 0 0; line-height: 1.2; }
+#edition { color: #e5b789; overflow-wrap: anywhere; }
+#panel #roomier { display: none; }
 @media (max-width: 600px), (max-height: 500px) and (hover: none) { #panel #roomier { display: block; } }
+@container (max-width: 330px) { header > svg { display: none; } }
+#update {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, 1fr); align-items: center; gap: 6px;
+  padding: 8px; margin-bottom: 12px; border-radius: 10px; background: #362317;
+}
+#update > div { grid-column: 1 / -1; margin-inline: 5px; }
+#update strong { color: var(--gold); font-weight: 600; }
+#update #restart { margin-top: 2px; }
+#update button { padding: 0 6px; min-height: 44px; border-radius: 7px; }
+#refresh { background: #713e1d; color: #ffecd4; }
+#update button:hover { background: #84491f; }
 header button { flex: none; width: 44px; color: #dfc3a6; }
 .close { margin-right: -12px; }
 [role=tablist] { display: flex; flex: none; background: #1a1411; box-shadow: inset 0 -1px var(--line); }
@@ -228,7 +245,7 @@ header button { flex: none; width: 44px; color: #dfc3a6; }
     linear-gradient(transparent, #080604) center bottom / 100% 13px no-repeat #1a1411;
 }
 .name { font-weight: 500; margin: 14px 0 7px; }
-.name:first-child { margin-top: 0; }
+.name:first-child, #update[hidden] + .name { margin-top: 0; }
 #volume { display: flex; grid-column: 1 / -1; align-items: center; gap: 14px; margin: 8px 0 0; font-weight: 500; }
 #volume input { flex: 1; min-width: 0; height: max(32px, 44px / var(--panel-scale, 1)); margin: 0; accent-color: var(--gold); cursor: pointer; }
 #volume span { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
@@ -361,6 +378,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   /* The system replaces colors but not gradients, and the fire behind stays dark. Give each control its own ground. */
   .choices label, header, #relight { background: none !important; }
   .tile { background: ButtonFace !important; color: ButtonText; border: 1px solid ButtonBorder; transition: none; }
+  #gear.update::before { border: 2px solid ButtonText; }
   /* Without this the browser puts text on a plate of its own, which hides the light key of a chosen tile. */
   .tile kbd { forced-color-adjust: none; color: inherit !important; }
   /* Highlight can be translucent, so a chosen tile swaps its two colors. */
@@ -641,7 +659,7 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <form method="dialog">
 <header>
 <svg viewBox="0 0 28 30" aria-hidden="true"><path d="M5 22C1 15 11 12 10 5c2 1 4 3 4 5 2-2 3-5 2-8 9 7 11 14 6 20M10 21c-3-4 3-6 4-9 0 3 7 5 4 9"/><path d="m3 24 22 4M3 28l22-4"/></svg>
-<div class="title"><h2 id="heading">Hearth settings</h2><p id="roomier">Best on a big screen.</p></div>
+<div class="title"><h2 id="heading">Hearth settings</h2><p id="edition"></p><p id="roomier">Best on a big screen.</p></div>
 <button id="pause" type="button" aria-label="Pause for a photo" title="Pause for a photo (P)" aria-keyshortcuts="P"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14M17 5v14" stroke-width="3"/></svg></button>
 <button class="close" aria-label="Close settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
 </header>
@@ -651,6 +669,11 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <button type="button" role="tab" id="keys" aria-controls="shortcuts" aria-selected="false" tabindex="-1" aria-keyshortcuts="?">Shortcuts</button>
 </div>
 <section id="fire" role="tabpanel" aria-labelledby="hearth">
+<div id="update" hidden>
+<div><strong id="available"></strong><p id="restart">Refresh starts a new fire.</p></div>
+<button id="refresh" type="button" aria-describedby="available restart">Refresh</button>
+<button id="later" type="button">Later</button>
+</div>
 <div class="name" id="tending">Tending</div>
 <div class="choices" role="radiogroup" aria-labelledby="tending">
 <label><input type="radio" name="feed" value="auto" checked>Automatic</label>

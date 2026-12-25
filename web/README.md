@@ -29,6 +29,10 @@ npm run serve          # builds, then serves http://localhost:8080/
 
 You can also open `dist/index.html` from disk in a browser with WebGPU. It works offline.
 
+Find the version under **Hearth settings**. [Preview](https://tumbletoad.github.io/ttfp/) also shows a short commit ID. A dot on Settings means an update is ready. Choose **Refresh** to load it or **Later** to keep watching. Refreshing starts a new fire and resets settings on Preview.
+
+While visible, the hosted page checks a small `version.txt` on its own site every 15 minutes, or every two minutes on Preview. A downloaded copy makes no update requests.
+
 ## Tend the fire
 
 Move the pointer to the top of the window or tap the hearth to show the tiles. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. After a touch they stay for eight seconds, and each use starts that time again. On a phone the wood, water, fuel and blowtorch take the lower row, closest to your thumb.

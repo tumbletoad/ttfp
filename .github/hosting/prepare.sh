@@ -22,6 +22,7 @@ licenses=(LICENSE-APACHE LICENSE-MIT)
 
 mkdir public
 cp "$1/index.html" "$1/fireplace.jpg" public/
+cp "$1/SOURCE.txt" public/version.txt
 for file in "${licenses[@]}"; do
   cp "$1/$file" "public/$file.txt"
 done

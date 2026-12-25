@@ -45,7 +45,8 @@ echo damaged >> staged/fireplace.jpg
 reject "a changed link preview"
 echo fireplace.jpg > staged/fireplace.jpg
 bash "$scripts/prepare.sh" staged
-printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,fireplace.jpg,index.html} |
+cmp staged/SOURCE.txt public/version.txt
+printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,fireplace.jpg,index.html,version.txt} |
   diff -u - <(find public -type f | LC_ALL=C sort)
 
 # Main gets its own tab title, link preview and content fingerprint. Keep
@@ -72,6 +73,7 @@ grep -Fq 'data-preview data-version=' preview/index.html
 diff -u <(tail -1 web/dist/index.html) <(tail -1 preview/index.html)
 hash=$(sed 's/data-version="[^"]*" data-commit="[^"]*"/data-version="__VERSION__" data-commit="__COMMIT__"/' preview/index.html | sha256sum)
 grep -Fq "web-v1.10.0+${hash:0:16}" preview/index.html
+printf 'web-v1.10.0+%s\nabc123456789\n' "${hash:0:16}" | cmp - preview/version.txt
 grep -Fq '<title>TT Fireplace</title>' web/dist/index.html
 if grep -Fq 'data-preview' web/dist/index.html; then exit 1; fi
 if node "$scripts/preview.mjs" web/dist 2>log; then
@@ -115,6 +117,7 @@ diff -u - requests <<'EXPECTED'
 https://fire.ttasks.app/
 https://fire.ttasks.app/
 https://fire.ttasks.app/fireplace.jpg
+https://fire.ttasks.app/version.txt
 https://fire.ttasks.app/LICENSE-APACHE.txt
 https://fire.ttasks.app/LICENSE-MIT.txt
 EXPECTED
@@ -123,6 +126,12 @@ if (preview_type=text/html; source "$scripts/verify.sh" staged) 2>log; then
   exit 1
 fi
 : > requests
+echo stale > public/version.txt
+if (source "$scripts/verify.sh" staged) 2>log; then
+  echo "Accepted a stale version notice" >&2
+  exit 1
+fi
+cp staged/SOURCE.txt public/version.txt
 echo damaged >> public/LICENSE-MIT.txt
 if (source "$scripts/verify.sh" staged) 2>log; then
   echo "Accepted a mismatched live license" >&2

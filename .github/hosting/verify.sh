@@ -3,11 +3,12 @@ set -euo pipefail
 
 check_site() {
   local file url type status
-  for file in index.html fireplace.jpg LICENSE-APACHE LICENSE-MIT; do
+  for file in index.html fireplace.jpg SOURCE.txt LICENSE-APACHE LICENSE-MIT; do
     url=https://fire.ttasks.app/
     case "$file" in
       index.html) type=text/html ;;
       fireplace.jpg) url+="$file"; type=image/jpeg ;;
+      SOURCE.txt) url+="version.txt"; type=text/plain ;;
       *) url+="$file.txt"; type=text/plain ;;
     esac
     status=$(curl --silent --show-error --max-time 10 --output "$RUNNER_TEMP/live" \
