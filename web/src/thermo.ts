@@ -175,6 +175,8 @@ export class Thermometer {
     }
     this.at = { x, up };
     this.root.classList.toggle('lifted', up > 0);
+    // The tool's label then goes to the very top, in the meter's place.
+    this.root.classList.toggle('under', up > 0 && !!s.label && s.h - up - s.high < s.label);
     // What reaches the tiles waits until they are gone, and what reaches the scale takes its place.
     this.root.classList.toggle('tucked', s.h - up - s.high < s.tiles + 8);
     this.root.classList.toggle('tight', up > 0 && (s.w - s.across) / 2 + x < 70 * s.ui);

@@ -190,7 +190,11 @@ body.tools :is(#held, #tend-said:not(.said)) { top: calc(var(--bar-bottom) + 10p
 body.tools:has(.named) :is(#held, #tend-said:not(.said)) { top: calc(var(--bar-bottom) + 16px + 26px * var(--ui)); }
 /* Where the meter has no room beside the tiles, they take its place while they are down. A narrow window has none beside the hint either. */
 body.beneath:not(.tools) #meter:not([hidden]) ~ :is(#held, #tend-said:not(.said)) { top: calc(var(--meter-bottom) + 6px); }
+/* Raised, the thermometer or its readings come up to the hint. It then goes to the very top, in the meter's place. */
+body:has(#thermo.under:not([hidden])):not(.tools) #meter ~ :is(#held, #tend-said:not(.said)) { top: max(4px, env(safe-area-inset-top)); }
+body.low:not(.beside, .tools):has(#thermo.under.compact:not([hidden])) #held { right: calc(var(--right) + 100px); max-width: calc(100vw - var(--left) - var(--right) - 100px); }
 #meter { transition: opacity .15s; }
+body.beneath:has(#thermo.under:not([hidden])):has(#held:not([hidden]), #tend-said:not(.said)):not(.tools) #meter { opacity: 0; }
 body.crowded:is(.tools, .carrying, :has(#panel[open])) #meter { opacity: 0; }
 
 #panel {

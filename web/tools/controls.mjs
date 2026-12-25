@@ -1154,6 +1154,71 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       for (let i = 1; i < sizes.length; i += 3) for (const f of await Promise.all(sizes.slice(i, i + 3).map(s => pass(...s)))) await f.close();
       return pass(...sizes[0]);
     },
+    // A spot low in the window raises the thermometer. A tool's label then still has a place of its own.
+    async label() {
+      const sizes = [[568, 240], [568, 320], [480, 260], [390, 844], [320, 568], [844, 390], [932, 430], [1148, 700], [1600, 900]];
+      const pass = async (ui, meter) => {
+        const f = await open(568, 320, { touch: true, reduced: true, store: { ui, meter } }), { page } = f;
+        await page.keyboard.press('h');
+        await page.tap('#embers');
+        await f.call();
+        await page.tap('#probe');
+        // Only the readings fit here, and a finger reaches past them.
+        await page.touchscreen.tap(284, 301);
+        const read = () => page.evaluate(() => { const t = document.querySelector('#thermo'); return { look: t.className, spot: t.style.getPropertyValue('--x') + t.style.getPropertyValue('--v') }; });
+        const { look, spot } = await read();
+        assert.match(look, /pinned/);
+        // A new window size puts the tool away.
+        const take = async what => {
+          if (await f.pressed() !== 'sweep') {
+            await f.call();
+            await page.tap('[data-tool=sweep]');
+          }
+          await f.hidden(what);
+        };
+        let raised = 0;
+        for (const bare of [false, true]) {
+          if (bare) await page.tap('#thermo [data-close]');
+          for (const [w, h] of sizes) {
+            await page.setViewportSize({ width: w, height: h });
+            await settle(page, 60);
+            const what = `${w}x${h} at ${ui}%${meter ? ' with the meter' : ''}${bare ? ', readings' : ''}`;
+            await take(what);
+            assert.equal(await clear(f, what), 0, what);
+            assert.ok(await page.locator('#held').isVisible(), `${what}: the label shows`);
+            const now = await read();
+            assert.equal(now.spot, spot, `${what}: the pin stays`);
+            assert.match(now.look, /pinned/, what);
+            if (now.look.includes('lifted')) raised++;
+            await f.shot(`label-${w}x${h}-${ui}${meter ? '-meter' : ''}${bare ? '-readings' : ''}`);
+          }
+          // Back to a window with room for the instrument and its key.
+          await page.setViewportSize({ width: 844, height: 390 });
+          await settle(page);
+        }
+        assert.ok(raised >= 12, `only ${raised} raised at ${ui}%`);
+        // A mouse has no menu button, and the label is a hint then.
+        await take('a mouse');
+        await page.mouse.move(422, 250);
+        await page.mouse.move(424, 252);
+        await clear(f, `a mouse at ${ui}%`);
+        assert.ok(await page.locator('#held').isVisible(), 'the hint shows');
+        await page.keyboard.press('Escape');
+        await settle(page);
+        if (meter) assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#meter')).opacity), '1', 'the meter comes back');
+        await page.touchscreen.tap(422, 200);
+        await page.tap('#off');
+        assert.ok(await page.evaluate(() => document.querySelector('#thermo').hidden));
+        return f;
+      };
+      const all = [[100, true], [125, true], [150, true], [100, false], [150, false]];
+      const [last, ...rest] = [...await Promise.all(all.slice(0, 3).map(a => pass(...a))), ...await Promise.all(all.slice(3).map(a => pass(...a)))];
+      for (const f of rest) {
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      }
+      return last;
+    },
     // Calling the tiles or sending them away never uses the tool in hand.
     async tray() {
       const f = await open(390, 844, { touch: true, reduced: true, store: { ui: 100 } }), { page } = f, { touchscreen } = page;

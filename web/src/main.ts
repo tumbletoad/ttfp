@@ -12,7 +12,7 @@ import { Kernels } from './volume';
 import type { Params } from './life';
 import { Meter } from './meter';
 import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
-import { FLAT, TALL, UI_SIZES, type UiSize, fit, hits } from './size';
+import { FLAT, LABEL, TALL, UI_SIZES, type UiSize, fit, hits } from './size';
 import { cpu } from './profile';
 import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder, summary } from './record';
@@ -578,7 +578,8 @@ async function start(): Promise<void> {
     document.body.classList.toggle('sparse', sparse);
     document.body.classList.toggle('stacked', lines > 0);
     document.body.classList.toggle('tiny', lines > 1);
-    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom }, [across, high] = flat ? FLAT : TALL;
+    const label = (beneath && meter.shown ? 50 * scale + 6 : inset) + LABEL + 2;
+    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom, label }, [across, high] = flat ? FLAT : TALL;
     const below = Math.max(0, parseFloat(safe.marginBottom) - 10);
     // The meter's figures use the first 300 px of its canvas. In a narrow window the menu goes below them.
     const lower = meter.shown && 300 * scale + 8 > innerWidth - side - 48 * ui;
