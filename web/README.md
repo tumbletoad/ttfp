@@ -29,7 +29,7 @@ npm run serve          # builds, then serves http://localhost:8080/
 
 You can also open `dist/index.html` from disk in a browser with WebGPU. It works offline.
 
-Find the version under **Hearth settings**. [Preview](https://tumbletoad.github.io/ttfp/) also shows a short commit ID. A dot on Settings means an update is ready. Choose **Refresh** to load it or **Later** to keep watching. Refreshing starts a new fire and resets settings on Preview.
+Select the version under **Hearth settings** to open the [Web release notes](CHANGELOG.md) on GitHub in a new tab. [Preview](https://tumbletoad.github.io/ttfp/) also shows a short commit ID. A dot on Settings means an update is ready. Choose **Refresh** to load it or **Later** to keep watching. Refreshing starts a new fire and resets settings on Preview.
 
 While visible, the hosted page checks a small `version.txt` on its own site every 15 minutes, or every two minutes on Preview. A downloaded copy makes no update requests.
 
