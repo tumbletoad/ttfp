@@ -25,7 +25,7 @@ export function hearth(seed = 17, w = 1440, h = 900, start?: SavedFire | Opening
     device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
     setScene(_scene: Scene, poses: unknown) { Object.assign(this, { poses }); },
     ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,
-    sweepSpent: Renderer.prototype.sweepSpent, spentAt: Renderer.prototype['spentAt'], landed: Renderer.prototype.landed, drop: Renderer.prototype['drop'], alpha: 0,
+    spent: Renderer.prototype.spent, spentAt: Renderer.prototype['spentAt'], landed: Renderer.prototype.landed, drop: Renderer.prototype['drop'], alpha: 0,
   } as unknown as Renderer;
   const passes = { compute: () => pass, stage: () => pass } as unknown as Passes;
   return new Fire(kernels, renderer, passes, seedOf(seed), 128, defaults(), start);

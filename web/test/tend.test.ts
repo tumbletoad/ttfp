@@ -231,7 +231,8 @@ function hearth(open = false, covered?: (at: { x: number; y: number }) => boolea
     blow(x: number) { this.breaths.push(x); },
     gusts: [] as number[][],
     stir(x: number, y: number, from: { x: number; y: number }) { this.gusts.push([from.x, from.y, x, y]); },
-    sweepSpent(_x: number, _y: number) { return false; },
+    spent(_x: number, _y: number): (() => boolean) | undefined { return undefined; },
+    sweepSpent(x: number, y: number) { return this.spent(x, y)?.() ?? false; },
     strokes: [] as [string, number, number][],
     spray(tool: string, x: number, y: number) { this.strokes.push([tool, x, y]); },
     ceased: 0,
@@ -1502,7 +1503,7 @@ test('quick add, a drag from a tile and cursor placement report when the hearth 
 test('a shaky press on a spent piece leaves the wood behind it alone', () => {
   for (const pointerType of ['mouse', 'pen', 'touch']) {
     const h = hearth(), before = h.grains();
-    h.fire.sweepSpent = () => true;
+    h.fire.spent = () => () => true;
     h.hands.select('sweep');
     const dx = pointerType === 'touch' ? 0.006 : 0.003;
     h.send(h.canvas, 'pointerdown', -0.18, 0.235, { pointerType, button: 0, buttons: 1 });
@@ -1513,11 +1514,43 @@ test('a shaky press on a spent piece leaves the wood behind it alone', () => {
   }
 });
 
+test('a finger takes only the spent piece it went down on, once it is alone', () => {
+  const at = [0.033, 0.244] as const, finger = { pointerType: 'touch', button: 0, buttons: 1 }, second = { ...finger, pointerId: 2, isPrimary: false };
+  for (const use of ['tap', 'wobble', 'faded', 'drag', 'quick drag', 'second', 'pointercancel', 'covered']) {
+    const h = hearth(false, use === 'covered' ? () => true : undefined), before = h.grains();
+    let there = true, taken = 0;
+    h.fire.spent = () => there ? () => { if (there) taken++; const was = there; there = false; return was; } : undefined;
+    h.hands.select('sweep');
+    h.send(h.canvas, 'pointerdown', ...at, finger);
+    assert.equal(taken, 0, `${use}: landing takes nothing`);
+    if (use === 'wobble') h.send(h.window, 'pointermove', at[0] + 0.012, at[1], finger, 120);
+    if (use === 'faded') there = false;
+    if (use === 'drag') {
+      h.send(h.window, 'pointermove', 0.59, 0.27, finger, 120);
+      assert.equal(taken, 1, 'a drag does not wait for release');
+    }
+    if (use === 'second') {
+      h.send(h.window, 'pointerdown', -0.6, 0.7, second);
+      h.send(h.canvas, 'pointerdown', -0.6, 0.7, second);
+      h.send(h.window, 'pointermove', at[0] + 0.1, at[1], finger, 120);
+    }
+    const dragged = use.endsWith('drag');
+    h.send(h.window, use === 'pointercancel' ? use : 'pointerup', dragged ? 0.59 : at[0], dragged ? 0.27 : at[1], { ...finger, buttons: 0 }, 50);
+    assert.equal(taken, Number(dragged || use === 'tap' || use === 'wobble'), use);
+    if (dragged) assert.ok(h.grains().length < before.length, 'the drag clears live wood');
+    else {
+      assert.deepEqual(h.grains(), before, `${use}: the wood behind stays`);
+    }
+    assert.ok(!h.hands.busy && !h.canvas.captured.size);
+    assert.equal(h.hands.armed, 'sweep');
+  }
+});
+
 test('a spent piece takes the first press and the rest of the sweep still clears live wood', () => {
   const h = hearth(), before = h.grains();
   const crossed = h.fire.scene.pick(0.033, 0.244)!.log.grain;
   let presses = 0;
-  h.fire.sweepSpent = () => { presses++; return true; };
+  h.fire.spent = () => () => { presses++; return true; };
   h.press(-0.18, 0.235, 1, 4);
   assert.deepEqual(h.grains(), before);
   h.send(h.window, 'pointerup', 0.033, 0.244, { button: 1, buttons: 0 });

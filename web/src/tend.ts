@@ -251,6 +251,8 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   /** The path of a finger that has not swept anything yet. */
   let waiting: PointerEvent[] | undefined;
   let spentStart = false;
+  /** Takes the spent piece that finger went down on. */
+  let takeSpent: (() => boolean) | undefined;
   let stroke: { down: PointerEvent; path: Point[]; fired: boolean; wait: number } | undefined;
   const taps: (Point & { tool: Tool })[] = [];
   let kind: WoodKind = 'log';
@@ -581,7 +583,8 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       const { x, y } = picture(e);
       if (e.pointerType === 'touch') {
         waiting = [e];
-        spentStart = !cover()({ x, y }) && fire().sweepSpent(x, y);
+        takeSpent = cover()({ x, y }) ? undefined : fire().spent(x, y);
+        spentStart = !!takeSpent;
       } else {
         const hit = erase({ x, y });
         if (!hit && wheel) return;
@@ -665,7 +668,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   function endSweep() {
     if (sweep) {
       const { pointerId } = sweep;
-      sweep = waiting = undefined;
+      sweep = waiting = takeSpent = undefined;
       if (canvas.hasPointerCapture(pointerId)) canvas.releasePointerCapture(pointerId);
       document.body.classList.remove('sweeping');
     }
@@ -1053,12 +1056,16 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
         const path = [...waiting ?? [], ...e.getCoalescedEvents?.() ?? []];
         if (waiting && !up && e.timeStamp - sweep.timeStamp < LANDING) waiting = [...path, e];
         else {
+          if (waiting) takeSpent?.();
           erase(picture(e), picture(sweep), waiting && spentStart ? path.slice(1) : path);
           spentStart = false;
           sweep = e;
           waiting = undefined;
         }
-      } else if (up && waiting && !spentStart) erase(picture(sweep));
+      } else if (up && waiting) {
+        if (takeSpent) takeSpent();
+        else erase(picture(sweep));
+      }
       if (up) {
         if (armed === 'sweep') aim = picture(e);
         endSweep();

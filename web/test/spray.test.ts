@@ -269,8 +269,16 @@ test('a press takes a spent piece only where it still stands, also when its supp
   fire.tend(fire.scene.remove(0, 'hand'));
   assert.ok(fade.whole && !fire.sweepSpent(x, y));
   renderer['ticks']--;
-  assert.ok(fire.sweepSpent(x, y));
-  assert.ok(!fire.sweepSpent(x, y) && !renderer['fades'].length);
+  let brushes = 0;
+  Object.assign(fire, { sound: { brush() { brushes++; } } });
+  // Finding it neither takes nor sounds it.
+  const take = fire.spent(x, y)!, late = fire.spent(x, y)!;
+  assert.deepEqual([renderer['fades'].length, brushes], [1, 0]);
+  assert.ok(take());
+  assert.deepEqual([renderer['fades'].length, brushes], [0, 1]);
+  // Gone, it is not taken twice.
+  assert.ok(!late() && !fire.sweepSpent(x, y));
+  assert.equal(brushes, 1);
 });
 
 for (const cause of ['sweep', 'add', 'burnout']) test(`a support falls after ${cause} under a crumbling log`, () => {
@@ -311,16 +319,16 @@ test('a nearer log hides spent wood unless both faces reach the front of the dep
     assert.equal(saved >= WALL + SPAN_Z, clamped);
     renderer.fade(scene, poses.logs[0], slot, state, 10, []);
     poses.logs = [at(live, 0.18)];
-    assert.equal(renderer.sweepSpent(scene, 0, 0.4), clamped);
+    assert.equal(renderer.spent(scene, 0, 0.4)?.() ?? false, clamped);
     poses.logs = [];
-    assert.equal(renderer.sweepSpent(scene, 0, 0.4), !clamped);
+    assert.equal(renderer.spent(scene, 0, 0.4)?.() ?? false, !clamped);
   }
 
   // Moving away cannot uncover a part of the spent piece that was never copied.
   poses.logs = [at(hit.log, 0), at(live, 0.18)];
   renderer.fade(scene, poses.logs[0], slot, state, 10, []);
   poses.logs = [];
-  assert.ok(!renderer.sweepSpent(scene, 0, 0.4));
+  assert.ok(!renderer.spent(scene, 0, 0.4));
 });
 
 test('taking the last wood in view pauses the tender, whatever the window or a cancelled piece does next', () => {
