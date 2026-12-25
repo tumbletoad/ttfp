@@ -12,6 +12,7 @@ import { type Dab, Flight } from './flight';
 import { type Liquid } from './film';
 import { douse, Runoff, shown } from './runoff';
 import { Poses } from './poses';
+import type { Mix } from './sound';
 import { cpu } from './profile';
 import type { Passes } from './timing';
 import { Kernels, Volume } from './volume';
@@ -113,6 +114,7 @@ export class Fire {
   private handMotion = false;
   private readonly exits: number[] = [];
   beforeStep?: (remaining: number) => void;
+  sound?: Mix;
   volume: Volume;
   private readonly particles: Particles;
   private spread: number;
@@ -149,7 +151,7 @@ export class Fire {
     const [nx, ny] = this.gridFits(w, h, rows);
     const device = k.device;
     const particles = (floats: number) => {
-      const buffer = device.createBuffer({ size: 4 * floats, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      const buffer = device.createBuffer({ size: 4 * floats, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
       device.queue.writeBuffer(buffer, 0, new Uint32Array([sparksSeed || 1]));
       return buffer;
     };
@@ -222,11 +224,18 @@ export class Fire {
 
   /** Accept the last proposal before the next fixed step. */
   tend(scene: Scene, holding = false, picked?: number): void {
+    if (this.sound && picked !== undefined && picked !== this.poses.picked) {
+      const log = scene.logs.find(l => l.grain === picked);
+      if (log) this.sound.brush((log.a[0] + log.b[0]) / 2, 0.3);
+    }
     if (picked !== undefined) this.poses.picked = picked;
     if (!holding) this.handMotion = true;
     if (scene.logs.length < this.scene.logs.length) {
       const live = new Set(scene.logs.map(l => l.grain));
-      for (const log of this.scene.logs) if (!live.has(log.grain)) this.renderer.disturb(log);
+      for (const log of this.scene.logs) if (!live.has(log.grain)) {
+        this.renderer.disturb(log);
+        this.sound?.brush((log.a[0] + log.b[0]) / 2, 0.6);
+      }
     }
     this.knocks.push(...scene.knocks.splice(0));
     if (this.holding && !holding) this.wood.release(scene, this.steps * DT);
@@ -244,8 +253,11 @@ export class Fire {
   }
 
   /** Move only the wood by one step, so a hand can let go before the next one. */
-  settle(): void {
-    this.scene.advance(DT, this.exits);
+  settle(): boolean {
+    const moving = this.scene.advance(DT, this.exits);
+    if (this.scene.impact) this.sound?.strike(this.scene.impact);
+    if (this.scene.scrape) this.sound?.brush(this.scene.scrape.x, 0.1 * this.scene.scrape.power, true);
+    return moving;
   }
 
   /** Take a piece from the picture in the pose last drawn, before it leaves the scene. A spent one falls apart into the coals. */
@@ -258,13 +270,16 @@ export class Fire {
   }
 
   sweepSpent(x: number, y: number): boolean {
-    return this.renderer.sweepSpent(this.scene, x, y);
+    const swept = this.renderer.sweepSpent(this.scene, x, y);
+    if (swept) this.sound?.brush(x, 0.4);
+    return swept;
   }
 
   chop(hit: Hit): 'short' | 'full' | undefined {
     const seconds = this.steps * DT;
     const next = this.wood.chop(this.scene, hit, seconds);
     if (typeof next === 'string') return next;
+    this.sound?.chop(hit.point[0], this.scene.mass(hit.log));
     this.tend(next);
   }
 
@@ -418,6 +433,8 @@ export class Fire {
   }
 
   tap(x: number, y: number, surface: 'wood' | 'ash' = 'wood'): void {
+    if (surface === 'wood') this.sound?.tap(x);
+    else this.sound?.brush(x, 0.45);
     // A negative count scuffs the powder without throwing sparks, even in hot gas.
     this.knocks.push({ x, y, sparks: surface === 'ash' ? -18 : TAP_SPARKS });
   }
@@ -521,8 +538,13 @@ export class Fire {
     su[STEP.tool] = s[STEP.steam] = s[STEP.contact] = 0;
     s[STEP.half] = this.scene.halfWidth;
     // Two tools can land at once just after a change. The wood takes both, and the air follows the new one.
-    for (const { tool, x, y } of landing) {
+    let sprayContact = 0;
+    for (const stream of landing) {
+      const { tool, x, y } = stream;
       const { contact, steam } = this.land(tool, x, y, reach);
+      // A previous press can still be landing while the nozzle sends the next stream.
+      if (stream === sending) sprayContact = contact;
+      this.sound?.land(tool, x, contact, steam);
       su[STEP.tool] = TOOL[tool];
       s[STEP.aim] = x;
       s[STEP.aim + 1] = y;
@@ -573,8 +595,10 @@ export class Fire {
       s[STEP.stroke + 2] = s[STEP.stroke + 3] = 0;
     }
     if (p?.once) this.stroke = undefined;
+    this.sound?.step(s, this.scene, this.wood, this.bed, sending, sprayContact, flares[0]?.amount ?? 0, this.dark);
     const stirred = this.scene.logs.length || landing.length || sending || this.runoff.active || this.breath.force || s[STEP.stroke + 2] || s[STEP.stroke + 3];
     this.calm = stirred ? 0 : this.calm + DT;
+    su[STEP.listen] = this.sound?.bursts.listen(this.resting ? 0 : params.sparks) ?? 0;
   }
 
   /** Whether no wood stands in front of a point. */
@@ -612,7 +636,7 @@ export class Fire {
         this.renderer.disturb(lifted);
       }
     }
-    let moving = this.scene.advance(DT, this.exits) || this.changed;
+    let moving = this.settle() || this.changed;
     // Once the pile rests, a later collapse belongs to the fire.
     if (!moving) this.handMotion = false;
     this.wood.pace = gasPerMeter(params.burn) / gasPerMeter(STEADY);
@@ -657,7 +681,9 @@ export class Fire {
     this.volume.step(encoder, this.passes, air);
     this.renderer.project(encoder, this.passes, this.reach(), this.volume, true, air);
     this.volume.sparks(encoder, this.passes);
+    const reading = this.sound?.bursts.copy(this.k.device, encoder, this.particles.sparks);
     this.k.device.queue.submit([encoder.finish()]);
+    reading?.submitted();
     cpu?.close();
     if (this.exits.length) this.leave();
 

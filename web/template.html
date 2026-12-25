@@ -56,7 +56,7 @@ button, .row, .choices label { display: flex; justify-content: center; align-ite
 
 /* The tiles hang above the window until the pointer nears the top, a tap or the keyboard calls them. */
 #bar, #gear { position: fixed; top: var(--top); z-index: 1; opacity: 0; pointer-events: none; transform: translateY(calc(-60% - var(--top))); transition: transform .22s ease-in, opacity .18s; }
-#bar { left: var(--left); right: var(--right); width: max-content; margin-inline: auto; display: flex; gap: calc(var(--tile) * .62); }
+#bar { left: var(--left); right: var(--right); width: max-content; margin-inline: auto; display: flex; gap: calc(var(--tile) * .29); }
 #bar > div { display: flex; gap: var(--gap); }
 #gear { right: var(--right); }
 body.tools :is(#bar, #gear), .carrying #bar {
@@ -92,6 +92,7 @@ body:is(.sweeping, .lifting) .tile, .carrying .tile:not(#sweep, .from) { opacity
 /* A red lamp on its tile says the thermometer is on. With another tool in hand only the lamp stays lit. */
 #probe::before { content: ""; position: absolute; left: 13%; top: 15%; width: max(6px, calc(var(--tile) * .09)); aspect-ratio: 1; border-radius: 50%; background: #ff3a22; box-shadow: 0 0 6px #ff3a22; opacity: 0; }
 #probe[aria-pressed=true]::before { opacity: 1; }
+#speaker[aria-pressed=true] .quiet, #speaker[aria-pressed=false] .loud { display: none; }
 .aiming #probe[aria-pressed=true] { background: linear-gradient(165deg, #3a2017f2, #1e110cf2 70%); box-shadow: inset 0 0 0 1.5px #b3492f, inset 0 1.5px 1px -.5px #ffdcae59, 0 2px 8px #0009; }
 #sweep.target { background: radial-gradient(circle at 50% 115%, #d0572c, #5c2413 75%); }
 .tip {
@@ -112,9 +113,11 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 #bar.wrap [data-tool=fuel] { grid-column: 6; }
 #bar.wrap [data-tool=torch] { grid-column: 7; }
 #bar.wrap #probe { grid-area: 1 / 6; }
+#bar.wrap #speaker { grid-area: 1 / 5; }
 #bar.narrow { grid-template-columns: repeat(4, var(--tile)); }
 #bar.narrow :is([data-tool=water], [data-tool=fuel], [data-tool=torch]) { grid-area: 3 / auto; }
 #bar.narrow #probe { grid-area: 2 / 4; }
+#bar.narrow #speaker { grid-area: 3 / 4; }
 #bar.wrap ~ #gear { right: calc((100vw - var(--left) - var(--right) - 6 * var(--tile) - 6 * var(--gap) - 4px) / 2 + var(--right)); }
 #bar.narrow ~ #gear { right: calc((100vw - var(--left) - var(--right) - 4 * var(--tile) - 3 * var(--gap)) / 2 + var(--right)); }
 
@@ -226,6 +229,9 @@ header button { flex: none; width: 44px; color: #dfc3a6; }
 }
 .name { font-weight: 500; margin: 14px 0 7px; }
 .name:first-child { margin-top: 0; }
+#volume { display: flex; grid-column: 1 / -1; align-items: center; gap: 14px; margin: 8px 0 0; font-weight: 500; }
+#volume input { flex: 1; min-width: 0; height: max(32px, 44px / var(--panel-scale, 1)); margin: 0; accent-color: var(--gold); cursor: pointer; }
+#volume span { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
 .choices { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: #0f0b09; box-shadow: 0 0 0 1px var(--line); }
 .choices label { position: relative; flex: 1; color: #d6c6b6; font-size: 13px; gap: 5px; border-radius: 7px; }
 #panel details { border-bottom: 1px solid var(--line); }
@@ -318,7 +324,7 @@ kbd {
 #panel form > #shortcuts { padding-block: 12px; }
 #shortcuts #links { margin-block: 6px 0; border-top: 1px solid var(--line); }
 #shortcuts summary { min-height: max(36px, 44px / var(--panel-scale, 1)); }
-#shortcuts summary span { margin-left: auto; text-align: right; text-wrap: balance; }
+#shortcuts summary span { margin-left: auto; padding-block: 4px; text-align: right; text-wrap: balance; }
 #shortcuts summary kbd { padding-inline: 3px; }
 #shortcuts summary::after {
   content: ""; flex: none; width: 5px; height: 5px; margin: 0 4px 3px 2px;
@@ -589,8 +595,12 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <button type="button" class="tile" data-tool="torch" aria-pressed="false" aria-keyshortcuts="9 B">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M22 42C12.5 40 9.5 32 13 25c1-2.2 2.2-3.8 2.5-6.5 2.8 1.5 4 3.8 4 6.5 4.5-4 6-10.5 4-18 8.5 5 14.5 13.5 14.5 21.5 0 7-4.5 12.5-11.5 13.5"/><path d="M24 42c-4-1.5-5-5.5-2.5-9 1.2-1.7 2.5-3 2.8-5.5 4 3.5 7 10.5 2.2 14.5"/><path d="M9.5 7v8M5.5 11h8"/></svg><kbd aria-hidden="true">9</kbd><span class="tip">Blowtorch</span></button>
 </div>
+<div role="group" aria-label="Thermometer and sound">
 <button type="button" class="tile" id="probe" aria-pressed="false" aria-keyshortcuts="0">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M15 27.500V11a5.5 5.5 0 0 1 11 0v16.500a8.5 8.5 0 1 1-11 0Z"/><path d="M20.5 17v14"/><circle cx="20.5" cy="34" r="3"/><path d="M32 10h8M32 17h5M32 24h8"/></svg><kbd aria-hidden="true">0</kbd><span class="tip">Thermometer</span></button>
+<button type="button" class="tile" id="speaker" aria-label="Sound" aria-pressed="false" aria-keyshortcuts="V">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 17h8L24 8v32l-10-9H6Z"/><path class="loud" d="M31 17a10 10 0 0 1 0 14M36 11a18 18 0 0 1 0 26"/><path class="quiet" d="m31 19 10 10m0-10L31 29"/></svg><kbd aria-hidden="true">V</kbd><span class="tip">Turn sound on</span></button>
+</div>
 </div>
 <button id="gear" class="tile" type="button" aria-keyshortcuts="H" aria-haspopup="dialog" aria-expanded="false">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M6 16h10M25 16h17M6 32h17M32 32h10"/><circle cx="20.5" cy="16" r="4.5"/><circle cx="27.5" cy="32" r="4.5"/></svg><kbd aria-hidden="true">H</kbd><span class="tip">Settings</span></button>
@@ -599,6 +609,7 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <button id="lay" type="button" aria-keyshortcuts="A">Add for me<kbd aria-hidden="true">A</kbd></button>
 </div>
 <p id="tend-said" class="said" role="status"></p>
+<p id="sound-said" class="said" role="status"></p>
 <i id="aim" hidden aria-hidden="true"></i>
 <i id="cut" hidden aria-hidden="true"></i>
 <div id="thermo" hidden>
@@ -662,6 +673,7 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <label><input type="radio" name="draft" value="0.5"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M4 16c10 0 14-7 23-7 4 0 6 1 11 .5M10 21c8 0 13-7 20-7h4M16 7l4-1m11 13 4-1"/></svg>Gentle</label>
 <label><input type="radio" name="draft" value="0.9"><svg viewBox="0 0 46 28" aria-hidden="true"><path d="M5 11c11 0 16-8 26-7M3 17c15 0 18-9 30-8 5 .4 9-1 9-4M7 23c11-1 16-9 27-9h3M27 21l6-2m6-10 3-1"/></svg>Brisk</label>
 </div>
+<label id="volume">Volume<input type="range" name="volume" min="0" max="100" value="0"><span aria-hidden="true">Off</span></label>
 <details id="supply" name="fire">
 <summary>Wood and timer<span class="sum" id="recipe"></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></summary>
 <div class="group">
@@ -818,11 +830,12 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 </dl>
 </details>
 <details name="help">
-<summary>Fire and display<span aria-hidden="true"><kbd>R</kbd> <kbd>H</kbd> <kbd>?</kbd> <kbd class="full">S</kbd> <kbd class="small">O</kbd> <kbd>M</kbd> <kbd>P</kbd></span></summary>
+<summary>Fire and display<span aria-hidden="true"><kbd>R</kbd> <kbd>H</kbd> <kbd>V</kbd> <kbd>?</kbd> <kbd class="full">S</kbd> <kbd class="small">O</kbd> <kbd>M</kbd> <kbd>P</kbd></span></summary>
 <dl>
 <dt>Start fresh</dt><dd><kbd>R</kbd></dd>
 <dt>Previous pile</dt><dd><kbd>Shift</kbd> + <kbd>R</kbd></dd>
 <dt>Settings</dt><dd><kbd>H</kbd></dd>
+<dt>Sound on or off</dt><dd><kbd>V</kbd> or the speaker. Set volume in Fire settings.</dd>
 <dt>Shortcuts</dt><dd><kbd>?</kbd></dd>
 <dt class="full">Full screen</dt><dd class="full"><kbd>S</kbd></dd>
 <dt class="small">Small window</dt><dd class="small"><kbd>O</kbd></dd>

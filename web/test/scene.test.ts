@@ -14,6 +14,19 @@ function hearth(seed: number, w: number, h: number, spread = 0.9) {
   return new Scene(rng.next(), w, h, spread);
 }
 
+test('a twig makes contact on bare coals even when it throws no sparks', () => {
+  const bare = new Scene([17, 1], 1440, 900, 0.9, 'embers');
+  const twig = bare.fresh('hand', 'twig')!;
+  const dropped = bare.add(twig)!;
+  assert.equal(dropped.impact, undefined);
+  for (let i = 0; i < 30 && !dropped.impact; i++) dropped.advance(DT);
+  const landing = dropped.impact;
+  assert.ok(landing && landing.on === 'coals' && landing.energy > 0 && landing.speed > 0);
+  assert.equal(dropped.knocks.length, 0);
+  for (let i = 0; i < 120; i++) dropped.advance(DT);
+  assert.equal(dropped.impact, undefined, 'resting weight is silent');
+});
+
 test('a fresh portrait pile shows both ends of each log and stays put through a turn', () => {
   for (const [w, h] of [[320, 900], [360, 800], [390, 844], [390, 664], [600, 900]]) {
     for (const seed of [1, 3, 7, 17, 53, 125]) {

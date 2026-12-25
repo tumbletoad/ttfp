@@ -27,6 +27,8 @@ struct Step {
   spurt: u32,
   // How many of the flares burn.
   burning: u32,
+  // Accumulate spark bursts for sound. 2 starts a fresh interval.
+  listen: u32,
   // Where runoff boils in the picture, and how much. Where a drop lets go there, the steps it falls and what it is.
   hiss: vec4f,
   drip: vec4f,

@@ -13,9 +13,9 @@ import { opt, withChrome } from './chrome.mjs';
 const shots = opt('shots'), only = opt('only');
 if (shots) mkdirSync(shots, { recursive: true });
 
-await withChrome({}, async (browser, origin) => {
+await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
   // Manual tending on bare coals, so only the checks add wood.
-  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false, outside } = {}) {
+  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false, outside, init } = {}) {
     const context = await browser.newContext({
       viewport: { width, height }, hasTouch: touch, isMobile: touch, reducedMotion: reduced ? 'reduce' : 'no-preference',
       ...(forced && { forcedColors: 'active', colorScheme: 'light' }),
@@ -27,6 +27,7 @@ await withChrome({}, async (browser, origin) => {
       return route.fulfill({ contentType: 'text/html', body: '<title>away</title>' });
     });
     await context.addInitScript(s => { localStorage['ttfp-web'] ??= s; }, JSON.stringify({ quality: 'low', tending: { autoFeed: false }, ...store }));
+    if (init) await context.addInitScript(init);
     const page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
@@ -352,11 +353,12 @@ await withChrome({}, async (browser, origin) => {
         await f.shot(`drops-${what}`);
         // Chrome directs taps in tiny gaps to the closest button. Aim between groups.
         const { x, y, width } = await page.locator('#sweep').boundingBox();
-        const next = await page.locator(w < h ? '#probe' : '[data-piece=log]').boundingBox();
+        const next = await page.locator(w < h ? '#speaker' : '[data-piece=log]').boundingBox();
         await touchscreen.tap((x + width + next.x) / 2, y + 10);
         await settle(page, 100);
         assert.ok(await f.has('tools'), `${what}: a tap between two tiles`);
         assert.equal(await added(), 0, `${what}: the gap adds nothing`);
+        assert.equal(await f.pressed(), '', `${what}: the gap changes no setting`);
         const finger = await hand(page, 'finger');
         await finger.down(...log);
         await finger.move(w * 0.5, h * 0.55);
@@ -612,6 +614,8 @@ await withChrome({}, async (browser, origin) => {
       await keyboard.press('ArrowRight');
       assert.equal(await f.focus(), 'split');
       for (let i = 0; i < 6; i++) await keyboard.press('ArrowRight');
+      assert.equal(await f.focus(), 'speaker');
+      await keyboard.press('ArrowRight');
       assert.equal(await f.focus(), 'gear');
       await keyboard.press('ArrowRight');
       assert.equal(await f.focus(), 'move');
@@ -641,12 +645,106 @@ await withChrome({}, async (browser, origin) => {
       assert.equal(await f.pressed(), '');
       return f;
     },
+    async sound() {
+      const f = await open(390, 844, { touch: true, init: () => {
+        // Look at the actual mix before the device, with no sound leaving the test.
+        const connect = AudioNode.prototype.connect;
+        AudioNode.prototype.connect = function (node, ...ports) {
+          if (node !== this.context.destination) return connect.call(this, node, ...ports);
+          const meter = window.mixMeter = this.context.createAnalyser();
+          const mute = this.context.createGain();
+          mute.gain.value = 0;
+          connect.call(this, meter);
+          connect.call(meter, mute);
+          connect.call(mute, node);
+          return node;
+        };
+        window.devices = [];
+        window.AudioContext = class extends AudioContext {
+          constructor(...args) { super(...args); window.devices.push(this); }
+        };
+      } });
+      const { page } = f, { keyboard } = page;
+      const devices = () => page.evaluate(() => window.devices.length);
+      const quiet = () => page.waitForFunction(() => window.devices[0].state === 'suspended');
+      const hear = () => page.waitForFunction(() => {
+        if (window.mixMeter?.context.state !== 'running') return false;
+        const data = new Float32Array(window.mixMeter.fftSize);
+        window.mixMeter.getFloatTimeDomainData(data);
+        return data.some(x => Math.abs(x) > 0.0001);
+      });
+      assert.equal(await devices(), 0);
+      await page.touchscreen.tap(195, 300);
+      await f.shown('a tap');
+      await page.tap('#speaker');
+      await hear();
+      assert.equal(await f.pressed(), 'speaker');
+      await page.evaluate(async () => {
+        const device = window.devices[0];
+        window.beforeInterruption = window.mixMeter;
+        const changed = new Promise(resolve => device.addEventListener('statechange', resolve, { once: true }));
+        await device.suspend();
+        await changed;
+        // A call can keep the device busy even after the page is visible again.
+        device.resume = async () => {
+          window.refused = true;
+          throw new DOMException('Interrupted', 'InvalidStateError');
+        };
+      });
+      await quiet();
+      await page.touchscreen.tap(195, 300);
+      assert.ok(await page.evaluate(() => window.refused));
+      assert.equal(await f.pressed(), 'speaker', 'a refused resume should preserve the sound choice');
+      await page.evaluate(() => { delete window.devices[0].resume; });
+      await keyboard.press('Shift');
+      await hear();
+      assert.ok(await page.evaluate(() => window.mixMeter !== window.beforeInterruption), 'resume from the current pile');
+      await keyboard.press('h');
+      await page.focus('[name=volume]');
+      await keyboard.press('Home');
+      await quiet();
+      assert.equal(await f.pressed(), '');
+      await keyboard.press('End');
+      await hear();
+      await keyboard.press('ArrowLeft');
+      assert.equal(await page.inputValue('[name=volume]'), '99');
+      await keyboard.press('Escape');
+      await keyboard.press('p');
+      await quiet();
+      await keyboard.press('.');
+      await quiet();
+      await keyboard.press('p');
+      await hear();
+      await keyboard.press('r');
+      await hear();
+      assert.equal(await devices(), 1);
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      assert.equal(await devices(), 0, 'a saved preference still needs a gesture');
+      await keyboard.press('h');
+      await hear();
+      assert.equal(await page.inputValue('[name=volume]'), '99');
+      await keyboard.press('v');
+      await quiet();
+      await keyboard.press('v');
+      await hear();
+      await page.evaluate(() => window.ttfp.stop());
+      await quiet();
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await page.evaluate(() => { window.AudioContext = undefined; });
+      await keyboard.press('v');
+      assert.equal(await f.pressed(), '');
+      assert.equal(await page.textContent('#sound-said'), 'Sound unavailable');
+      await page.waitForFunction(n => window.ttfp.steps > n, await page.evaluate(() => window.ttfp.steps));
+      return f;
+    },
     async touch() {
       const f = await open(390, 844, { touch: true, store: { meter: true } }), { page } = f;
       assert.ok(await f.has('controls'), 'the cue greets a finger');
       await page.touchscreen.tap(195, 300);
       await f.shown('a tap');
-      assert.equal(await clear(f, 'phone'), 11);
+      assert.equal(await clear(f, 'phone'), 12);
       const rows = () => page.evaluate(() => {
         const rows = {};
         for (const t of document.querySelectorAll('.tile')) {
@@ -655,7 +753,7 @@ await withChrome({}, async (browser, origin) => {
         }
         return Object.keys(rows).sort((a, b) => a - b).map(k => rows[k].sort((a, b) => a[0] - b[0]).map(t => t[1]).join(' '));
       });
-      assert.deepEqual(await rows(), ['move chop sweep probe gear', 'log split twig water fuel torch'], 'what you add most is nearest the hand');
+      assert.deepEqual(await rows(), ['move chop sweep speaker probe gear', 'log split twig water fuel torch'], 'what you add most is nearest the hand');
       await f.shot('phone-toolbar');
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.tile kbd')].filter(k => k.checkVisibility()).length), 0, 'no key hints');
       await page.touchscreen.tap(195, 400);
@@ -1159,7 +1257,7 @@ await withChrome({}, async (browser, origin) => {
         await page.mouse.move(w / 2, h - 20);
         await page.mouse.move(w / 2, 30);
         await f.shown(`${w}x${h}`);
-        assert.equal(await clear(f, `${w}x${h}`), 11);
+        assert.equal(await clear(f, `${w}x${h}`), 12);
         await page.click('#gear');
         assert.equal(await page.evaluate(() => document.querySelector('#roomier').checkVisibility()), w <= 600, `${w}x${h}: the hint is for small screens`);
         for (const tab of ['#hearth', '#screen', '#keys']) {

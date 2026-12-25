@@ -49,7 +49,7 @@ const out = await build({
   minify: !readable,
   write: false,
   legalComments: 'none',
-  define: { __DEV__: String(dev) },
+  define: { __DEV__: String(dev), __SOUND__: JSON.stringify(readFileSync('sound.mp3', 'base64')) },
   plugins: [wgsl],
 });
 

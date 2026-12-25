@@ -17,7 +17,7 @@ const ROW = 12.64;
 test('every tile stays at least 44 pixels and fits its rows inside the window', () => {
   each(({ tile, gap, side, rows, bottom }, w, h, at) => {
     assert.ok(tile >= 44, at);
-    // Ten tiles centered with Settings in the corner, or a grid of six or four columns that includes it.
+    // Eleven tiles centered with Settings in the corner, or a grid of six or four columns that includes it.
     const row = rows === 1 ? ROW * tile + 2 * (tile + 12) : rows === 2 ? 6 * (tile + gap) + 4 : 4 * tile + 3 * gap;
     assert.ok(gap >= 4 - 1e-9, at);
     assert.ok(row + 2 * side <= w + 1e-9, at);
