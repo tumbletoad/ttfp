@@ -50,6 +50,8 @@ export class Poses {
   shown?: ReadonlyMap<number, Log>;
   picked?: number;
   tick = 0;
+  /** The picture still shows poses from an earlier tick. */
+  behind = false;
   private readonly prior = new Float32Array(16 * MAX_LOGS);
   refit = 0;
 
@@ -100,9 +102,14 @@ export class Poses {
     return true;
   }
 
-  update(scene: Scene, layout = false): boolean {
+  /**
+   * Moves the pieces to `scene`, and returns whether the gas or the picture has to follow.
+   * Without `draw` the picture may fall `behind` by the pieces that only moved, until a later tick draws them.
+   */
+  update(scene: Scene, layout = false, draw = true): boolean {
     const logs = scene.logs;
-    let restored: Log[] | undefined;
+    // Poses only the picture has to clear or fill.
+    const visible: Log[] = [];
     this.bounds[1] = 0;
     this.refit = 0;
     const inventory = logs.length !== this.slots.size || logs.some(l => !this.slots.has(l.grain));
@@ -111,6 +118,7 @@ export class Poses {
       const live = new Set(logs.map(l => l.grain));
       for (const l of this.logs) if (!live.has(l.grain)) {
         this.capsule(l);
+        if (this.behind) visible.push(this.material(l).before);
         this.slots.delete(l.grain);
       }
       free = [];
@@ -121,12 +129,16 @@ export class Poses {
     }
     for (const l of logs) {
       let slot = this.slots.get(l.grain);
-      if (slot) slot.before = slot.now;
+      if (slot && !this.behind) slot.before = slot.now;
+      if (slot && slot.before !== slot.now) {
+        visible.push(slot.before);
+        if (slot.now === l) visible.push(l);
+      }
       if (slot?.now !== l) {
         if (slot) this.capsule(slot.now);
         this.capsule(l);
       } else if (this.shown?.has(l.grain)) {
-        (restored ??= []).push(l);
+        visible.push(l);
       } else if (slot.index < logs.length) continue;
 
       const id = this.fuel.material(l.grain);
@@ -134,7 +146,7 @@ export class Poses {
       if (!slot || slot.index >= logs.length || !same) {
         const index = slot && slot.index < logs.length ? slot.index : free!.pop()!;
         const rest = slot && same ? slot.rest : unrolled(l);
-        const before = slot?.id === id ? slot.now : l;
+        const before = slot?.id === id ? slot.before : l;
         slot = { id, owner: this.fuel.slot(l.grain), before, rest, now: l, index, basis: new Float64Array(9) };
         axes(slot.basis, rest);
         this.slots.set(l.grain, slot);
@@ -165,11 +177,15 @@ export class Poses {
     // The gas visits only physical footprints. The picture also clears the last preview.
     if (layout) this.bounds[1] = 0;
     this.bounds[0] = this.bounds[1];
-    if (!layout && this.shown) {
-      for (const l of this.shown.values()) this.capsule(l);
-      if (restored) for (const l of restored) this.capsule(l);
+    if (!draw && !layout && !inventory && !this.refit && !this.shown) this.behind ||= this.bounds[1] > 0;
+    else {
+      this.behind = false;
+      if (!layout) {
+        if (this.shown) for (const l of this.shown.values()) this.capsule(l);
+        for (const l of visible) this.capsule(l);
+      }
+      this.shown = undefined;
     }
-    this.shown = undefined;
     if (!layout && !this.bounds[1]) return false;
     if (logs.length) this.d.queue.writeBuffer(this.transforms, 0, this.data, 0, 16 * logs.length);
     this.d.queue.writeBuffer(this.sweep, 0, this.bounds, 0, 4 + 8 * Math.max(this.bounds[1], this.refit));
@@ -187,6 +203,12 @@ export class Poses {
     b.set(l.a, i);
     b[i + 3] = bound(l);
     b.set(l.b, i + 4);
+  }
+
+  /** A piece in the pose the picture shows. */
+  drawn(grain: number): Log | undefined {
+    const slot = this.slots.get(grain);
+    return this.shown?.get(grain) ?? (this.behind ? slot?.before : slot?.now);
   }
 
   material(l: Log) {
