@@ -164,7 +164,7 @@ export class Speaker {
     const requested = this.enabled;
     this.close();
     if (!requested) return;
-    this.save({ sound: false });
+    // A temporary device or decoding failure is not a request to mute future visits.
     this.announce('Sound unavailable');
   }
 
