@@ -21,6 +21,7 @@ import { type Key, seedOf } from './rng';
 import { canWidenPile, type Opening, type WoodKind } from './scene';
 import { Thermometer } from './thermo';
 import { Speaker, type SoundSettings } from './speaker';
+import { checkStutter } from './stutter';
 import { Timber } from './timber';
 import { INSIDE, type Method, type Passes, type Report, Timing } from './timing';
 import { updates } from './updates';
@@ -1826,6 +1827,15 @@ async function start(): Promise<void> {
     },
   };
   (window as unknown as { ttfp: typeof hooks }).ttfp = hooks;
+
+  if (preview && query.get('stutter') === '1') {
+    // This callback follows the loop's first one. Wait for that picture too, since its pipelines are built then.
+    requestAnimationFrame(() => void device.queue.onSubmittedWorkDone().then(() => checkStutter(hooks.record, () => lost, () => {
+      hands.cancel();
+      hideControls();
+      canvas.focus();
+    })).catch(console.error));
+  }
 }
 
 declare const __DEV__: boolean;

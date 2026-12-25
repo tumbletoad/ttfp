@@ -200,6 +200,7 @@ URL parameters, all optional:
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
+| `stutter=1` | on Preview only: checks for stutter for 30 seconds; see [Check for stutter on a phone](#check-for-stutter-on-a-phone) |
 
 `grid` or `scale` turns off the automatic quality steps.
 
@@ -266,3 +267,25 @@ With `profile` in the address, `record` times each stage of the step and the fra
 - Serve the page cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`) so its clock steps 5 µs, not 100. `clock.stepMs` says which.
 
 `tools/profile-check.mjs` checks the profiler: it alternates plain runs and runs under `profile`, and for each number of solver steps compares each pass with the sum of its stages over the fully timed frames, as spans and as own times, and the frame's `gpuMs` on both sides. A number of steps that only one side has is named, not compared.
+
+### Check for stutter on a phone
+
+Preview can time its own frames on the phone. The result stays on the page and is not stored or sent.
+
+1. Open [Preview with `stutter=1`](https://tumbletoad.github.io/ttfp/?stutter=1). The first check starts by itself.
+2. Tend the fire or leave it alone for 30 seconds. Keep the page in front, and note when you add wood or use a tool.
+3. If a tool or the thermometer is in hand, put it away.
+4. Tap **Show stutter check** at the bottom left and take a screenshot.
+5. Close the result. When the fire stutters later on, tap **Check again**. **Hide** removes the check until you reload.
+
+A reload lights a fresh fire on Preview. **Check again** measures the fire you have.
+
+A gap is the time between two drawn frames. It is long when it lasts more than 30 ms, or 45 ms at 30 fps, and the browser took over 1.75 times its usual wait to offer a frame in it. Long gaps up to a second apart form a cluster. The result shows the cluster with the most gaps first, then those with the longest gaps, at most three in all. For each it gives the drawn frame before the longest gap and the nearest change of quality level, canvas size, frame rate or fire within a second. Level 0 is the best.
+
+Keep these limits in mind:
+
+- The facts show what happened around a gap, not what caused it. The check does not know when you add wood or use a tool.
+- A fire that is slow all the time has few long gaps. Look at the median.
+- A short burst can leave the median and the p95 as they were. Look at the clusters.
+- **JavaScript** covers the step and the draw of a frame, not other work of the page or the browser.
+- The check adds a little work of its own to each frame. Time in a hidden tab is left out.
