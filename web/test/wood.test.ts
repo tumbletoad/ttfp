@@ -1178,3 +1178,32 @@ test('the opening span holds a new piece but splits on a fast throw of that same
     }
   }
 });
+
+test('shrinking a hot pile drops removed thermal pairs and preserves upward radiation asymmetry', () => {
+  const { wood, pile, log } = freshWood(0.035);
+  wood.bedHeat = () => 0;
+  // Build a vertical stack (below, middle, above) and a side neighbour at equal air gap.
+  const mid = grip({ ...log, grain: pile.nextGrain }, 0.5, [0, log.a[1] + 0.14, 0]);
+  let scene = pile.place(mid)!;
+  const above = grip({ ...log, grain: scene.nextGrain }, 0.5, [0, mid.a[1] + 0.14, 0]);
+  scene = scene.place(above)!;
+  const side = grip({ ...log, grain: scene.nextGrain }, 0.5, [0, mid.a[1], 0.14]);
+  scene = scene.place(side)!;
+  wood.layout(scene);
+  for (const p of wood.material(mid.grain).parts) { p.kelvin = 1100; p.moisture = 0; }
+  for (const g of [log.grain, above.grain, side.grain]) {
+    for (const p of wood.material(g).parts) { p.kelvin = 300; p.moisture = 0; }
+  }
+  for (let i = 0; i < 60; i++) wood.step(10 + i * DT, 0.6, reference, 0);
+  const kAbove = wood.material(above.grain).parts[1].kelvin;
+  const kBelow = wood.material(log.grain).parts[1].kelvin;
+  const kSide = wood.material(side.grain).parts[1].kelvin;
+  assert.ok(kAbove > kBelow + 5 && kAbove > kSide + 5, `above=${kAbove} below=${kBelow} side=${kSide}`);
+
+  // Remove the hot middle log and verify pooled thermal pairs do not keep heating the remaining cold pieces.
+  const shrunk = scene.remove(mid.grain, 'hand');
+  wood.layout(shrunk);
+  const before = wood.material(above.grain).parts[1].kelvin;
+  for (let i = 0; i < 60; i++) wood.step(11 + i * DT, 0.6, reference, 0);
+  assert.ok(wood.material(above.grain).parts[1].kelvin < before);
+});

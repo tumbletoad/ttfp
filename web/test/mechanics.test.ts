@@ -6,7 +6,7 @@ import { Life } from '../src/life';
 import { axes, Poses } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Log, MAX_LOGS, Scene, timber } from '../src/scene';
-import { crook, extreme, pose, rim, shape, touch } from '../src/solid';
+import { crook, endRing, endRingInto, extreme, pose, rim, rimInto, shape, touch, touchInto, touchOut } from '../src/solid';
 import { Wood } from '../src/wood';
 
 function hearth(seed = 17) {
@@ -551,4 +551,69 @@ test('a tumbling beam keeps both cut faces and its pitch speed through vertical'
     axes(after, refit);
     assert.ok(after.every((x, i) => Math.abs(x - frame[i]) < 0.01));
   }
+});
+
+test('scratch geometry queries match the allocating helpers across cuts, bows and bevels', () => {
+  const { scene } = hearth(41);
+  const k = key(scene);
+  const pieces = [
+    shape(beam(scene, 0, 0.3), k),
+    shape({ ...beam(scene, 0.02, 0.36, 0.01), cuts: 2, roll: 1.3 }, k),
+    shape(grip(scene.fresh('hand', 'twig')!, 0.5, [0.01, 0.34, -0.01], 0.6, 0.25), k),
+    shape(grip(scene.fresh('hand', 'split')!, 0.5, [-0.02, 0.38, 0.02], -0.4, -0.3), k),
+  ];
+  const rOut = { side: 0, up: 0 }, eOut = { s: 0, r: 0 };
+  for (const p of pieces) {
+    for (const [side, up] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.4], [-0.4, 0.9], [0.5, -0.8]]) {
+      for (const sec of [p.bark, p.flat, ...p.caps]) {
+        const expected = rim(p, side, up, sec);
+        rimInto(p, side, up, sec, rOut);
+        assert.equal(rOut.side, expected.side);
+        assert.equal(rOut.up, expected.up);
+        for (const index of [0, 3]) {
+          const ringExp = endRing(p, index, p.radii[index], expected);
+          endRingInto(p, index, p.radii[index], rOut.side, rOut.up, eOut);
+          assert.equal(eOut.s, ringExp.s);
+          assert.equal(eOut.r, ringExp.r);
+        }
+      }
+    }
+  }
+  for (let i = 0; i < pieces.length; i++) {
+    for (let j = 0; j < pieces.length; j++) {
+      if (i === j) continue;
+      for (const margin of [0.001, 0.003, 0.05]) {
+        const expected = touch(pieces[i], pieces[j], margin);
+        const hit = touchInto(pieces[i], pieces[j], margin, touchOut);
+        assert.equal(hit, expected !== undefined);
+        if (expected) {
+          assert.deepEqual({ ...touchOut }, expected);
+        }
+      }
+    }
+  }
+});
+
+test('depth-separated and bowed piles keep every contact through wake propagation and settling', () => {
+  let { scene } = hearth(19);
+  for (const z of [-0.075, 0.075]) {
+    scene = sleep(scene.place(beam(scene, 0, 0.24, z))!);
+  }
+  // Drop a bowed twig across both rails and a heavy log onto one rail so sleepers wake through the chain.
+  const twig = grip(scene.fresh('hand', 'twig')!, 0.5, [0, 0.34, 0], Math.PI / 2);
+  scene = sleep(scene.place(twig)!);
+  const drop = beam(scene, 0.02, 0.44, 0.075);
+  scene = sleep(scene.place(drop)!);
+  const k = key(scene);
+  for (let i = 0; i < scene.logs.length; i++) {
+    for (let j = i + 1; j < scene.logs.length; j++) {
+      const gap = touch(shape(scene.logs[i], k), shape(scene.logs[j], k))?.gap ?? 0;
+      assert.ok(gap > -0.003, `excessive overlap ${gap} between ${i} and ${j}`);
+    }
+  }
+  const loads = scene.loads();
+  const weight = loads.reduce((sum, l) => sum + 9.81 * l.mass, 0);
+  const bedSupport = loads.reduce((sum, l) =>
+    sum + l.contacts.reduce((s, c) => s + (c.other === undefined ? c.force : 0), 0), 0);
+  assert.ok(bedSupport > 0.85 * weight && bedSupport < 1.15 * weight);
 });

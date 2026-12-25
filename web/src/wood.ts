@@ -204,6 +204,10 @@ function fracture({ dry, parts }: Fuel, load: Load | Strike) {
   return { ratio, cut };
 }
 
+function pairWeight(gap: number, along: boolean, up: boolean): number {
+  return 0.82 * Math.max(along ? 0.78 : 0, Math.exp(-gap / (up ? 0.095 : 0.045)));
+}
+
 export class Wood {
   private automatic = true;
   target: Size = 'medium';
@@ -215,7 +219,10 @@ export class Wood {
   bedHeat?: (x: number, z: number) => number;
   private readonly logs = new Map<number, Fuel>();
   private readonly active: Section[] = [];
+  private readonly sorted: Section[] = [];
+  private readonly liveGrains = new Set<number>();
   private readonly pairs: { a: Section; b: Section; path: number; toA: number; toB: number }[] = [];
+  private pairCount = 0;
   private preview?: Log;
   private nextFeed = 0;
   /** The visitor emptied what they see of the hearth. Nothing comes until they add wood or switch automatic on again. */
@@ -415,7 +422,10 @@ export class Wood {
   layout(scene: Scene, holding = false, seconds = 0): void {
     this.active.length = 0;
     // Natural entries and retirements already changed the ledger in tend.
-    const live = new Set(scene.logs.map(l => l.grain));
+    const live = this.liveGrains;
+    live.clear();
+    const sceneLogs = scene.logs;
+    for (let i = 0; i < sceneLogs.length; i++) live.add(sceneLogs[i].grain);
     let taken = false, tookFuel = false;
     for (const grain of this.logs.keys()) if (!holding && !live.has(grain)) {
       const { left, capacity } = reserves(this.material(grain));
@@ -426,7 +436,11 @@ export class Wood {
       // Give a deliberate removal the same breathing room as a fresh split.
       this.nextFeed = Math.max(this.nextFeed, seconds + MIN_FEED_GAP);
     }
-    for (const log of scene.logs) {
+    let maxOwner = 0, maxRadius = 0, maxSpan = 0;
+    for (let li = 0; li < sceneLogs.length; li++) {
+      const log = sceneLogs[li];
+      const span = Math.abs(log.a[0] - log.b[0]) / 3 + 1e-6;
+      if (span > maxSpan) maxSpan = span;
       let fuel = this.logs.get(log.grain);
       const opening = !fuel && seconds === 0 && log.grain < FIRST_FRESH;
       if (!fuel) {
@@ -441,24 +455,30 @@ export class Wood {
       // The ledger uses round volumes. All thirds lose the same fraction to the axe.
       if (!parts[0].volume) {
         const ratio = scene.mass(log, 1, 1) / kilograms(1, 1);
-        for (const s of parts) {
+        for (let i = 0; i < 3; i++) {
+          const s = parts[i];
           s.volume = ratio * s.capacity / STOCK;
           // A 40 mm radius round has a ten-second time constant. Thin and split faces warm faster.
           s.warm = -Math.expm1(-DT * 0.02 * s.area / (10 * s.volume));
         }
       }
-      parts.forEach((s, i) => {
+      const dx = log.b[0] - log.a[0], dy = log.b[1] - log.a[1], dz = log.b[2] - log.a[2];
+      for (let i = 0; i < 3; i++) {
+        const s = parts[i];
         s.log = log;
-        s.radius = (radius(log, i) + radius(log, i + 1)) / 2;
+        const r = (radius(log, i) + radius(log, i + 1)) / 2;
+        s.radius = r;
+        if (r > maxRadius) maxRadius = r;
+        if (s.owner > maxOwner) maxOwner = s.owner;
         const u = (i + 0.5) / 3;
-        s.x = log.a[0] + u * (log.b[0] - log.a[0]);
-        s.y = log.a[1] + u * (log.b[1] - log.a[1]);
-        s.z = log.a[2] + u * (log.b[2] - log.a[2]);
+        s.x = log.a[0] + u * dx;
+        s.y = log.a[1] + u * dy;
+        s.z = log.a[2] + u * dz;
         const bed = scene.bedBase(s.x, s.z);
-        s.bed = smooth((bed - FLOOR) / (0.5 * BED_DEPTH)) * Math.exp(-Math.max(0, s.y - s.radius - bed) / 0.055);
+        s.bed = smooth((bed - FLOOR) / (0.5 * BED_DEPTH)) * Math.exp(-Math.max(0, s.y - r - bed) / 0.055);
         if (opening) s.kelvin += 270 * s.bed;
         this.active.push(s);
-      });
+      }
     }
     if (taken && !scene.woodInView()) this.cleared = true;
     if (taken && live.size) {
@@ -467,34 +487,42 @@ export class Wood {
       // If even a full-size delivery is due, sweeping spent wood costs only the usual pause.
       if (tookFuel || this.cleared || !wants(want.volume - left, want.volume)) this.ceiling = Math.min(this.ceiling, left);
     }
-    const size = 4 * (1 + Math.max(0, ...this.active.map(s => s.owner)));
+    const size = 4 * (1 + maxOwner);
     if (this.data.length < size) this.data = new Float32Array(size);
     else this.data.fill(0);
     // Only the nearby pile can heat a section, even in a panoramic view.
-    const sorted = this.active.slice().sort((a, b) => a.x - b.x);
-    const reach = Math.max(0.14 + 2 * Math.max(0, ...sorted.map(s => s.radius)),
-      ...scene.logs.map(l => Math.abs(l.a[0] - l.b[0]) / 3 + 1e-6));
-    for (const s of sorted) {
+    const nActive = this.active.length;
+    const sorted = this.sorted;
+    sorted.length = nActive;
+    for (let i = 0; i < nActive; i++) sorted[i] = this.active[i];
+    sorted.sort((a, b) => a.x - b.x);
+    const reach = Math.max(0.14 + 2 * maxRadius, maxSpan);
+    for (let i = 0; i < nActive; i++) {
+      const s = sorted[i];
       this.data[4 * s.owner] = s.kelvin;
       this.data[4 * s.owner + 3] = s.spent;
       s.exposure = 0;
       s.air = 1;
     }
-    this.pairs.length = 0;
-    const weight = (gap: number, along: boolean, up: boolean) =>
-      0.82 * Math.max(along ? 0.78 : 0, Math.exp(-gap / (up ? 0.095 : 0.045)));
-    for (let i = 0; i < sorted.length; i++) {
+    let count = 0;
+    const pairs = this.pairs;
+    for (let i = 0; i < nActive; i++) {
       const a = sorted[i];
-      for (let j = i + 1; j < sorted.length && sorted[j].x <= a.x + reach; j++) {
+      const limitX = a.x + reach;
+      const aLog = ((a.owner - 1) / 3) | 0;
+      for (let j = i + 1; j < nActive && sorted[j].x <= limitX; j++) {
         const b = sorted[j];
         const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
         const d2 = dx * dx + dy * dy + dz * dz;
-        const same = Math.floor((a.owner - 1) / 3) === Math.floor((b.owner - 1) / 3);
+        const same = aLog === (((b.owner - 1) / 3) | 0);
         const along = same && Math.abs(a.owner - b.owner) === 1;
-        const gap = Math.max(0, Math.sqrt(d2) - (a.radius + b.radius));
+        const sumR = a.radius + b.radius;
+        const cut = 0.140001 + sumR;
+        if (!along && d2 >= cut * cut) continue;
+        const gap = Math.max(0, Math.sqrt(d2) - sumR);
         if (gap >= 0.14 && !along) continue;
         // One symmetric path in both directions. Along the grain only adjacent thirds touch.
-        const r = Math.min(a.radius, b.radius);
+        const r = a.radius < b.radius ? a.radius : b.radius;
         const path = same && !along ? 0 : Math.min(1, r * r / d2);
         // A neighbour screens about r²/(4d²) of the air around a face.
         if (!same) {
@@ -503,11 +531,22 @@ export class Wood {
         }
         a.exposure += path;
         b.exposure += path;
-        this.pairs.push({ a, b, path,
-          toA: weight(gap, along, a.y > b.y + 0.04), toB: weight(gap, along, b.y > a.y + 0.04) });
+        const upA = a.y > b.y + 0.04, upB = b.y > a.y + 0.04;
+        const toA = pairWeight(gap, along, upA);
+        const toB = upA === upB ? toA : pairWeight(gap, along, upB);
+        let entry = pairs[count];
+        if (entry) {
+          entry.a = a; entry.b = b; entry.path = path; entry.toA = toA; entry.toB = toB;
+        } else {
+          pairs.push({ a, b, path, toA, toB });
+        }
+        count++;
       }
       a.exposure = Math.max(1, a.exposure);
     }
+    this.pairCount = count;
+    // Clear unused tail slots only when the pile shrinks so stale sections aren't retained.
+    if (pairs.length > count + 64) pairs.length = count;
   }
 
   /** Divide each tapered third by volume. Only a section crossing an old boundary mixes heat. */
@@ -800,7 +839,8 @@ export class Wood {
       s.share = kilograms(s.volume, s.left / s.capacity) / s.exposure;
     }
     // Exchange stored heat once per pair. Flames and externally heated faces also supply heat.
-    for (const { a, b, path, toA, toB } of this.pairs) {
+    for (let i = 0; i < this.pairCount; i++) {
+      const { a, b, path, toA, toB } = this.pairs[i];
       const heat = path * Math.min(a.share, b.share) * (b.kelvin - a.kelvin);
       a.heat += heat;
       b.heat -= heat;
