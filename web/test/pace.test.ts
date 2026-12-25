@@ -28,6 +28,59 @@ test('a steady display gets its cap within a quarter second', () => {
   assert.equal(refresh.fps, '60');
 });
 
+test('short touch boosts settle at 60 fps even across measurement windows', () => {
+  for (let offset = 0; offset < 72; offset++) {
+    const refresh = new Refresh();
+    const cap = rateCap('60', true)!;
+    let t = 0;
+    refresh.tick(0);
+    const tick = (hz: number) => {
+      t += 1000 / hz;
+      const now = Math.round(t * 10) / 10;
+      refresh.tick(now);
+      return refresh.fps === '60' && cap.take(now);
+    };
+    for (let i = 0; i < 120 + offset; i++) tick(60);
+    assert.equal(refresh.fps, 'uncapped');
+    for (let burst = 0; burst < 4; burst++) {
+      let drawn = 0;
+      for (let i = 0; i < 12; i++) {
+        if (tick(120)) drawn++;
+        if (i >= 7 || burst) assert.equal(refresh.fps, '60');
+      }
+      if (burst) assert.equal(drawn, 6);
+      for (let i = 0; i < 90; i++) assert.ok(tick(60));
+    }
+    // The short burst alone must not halve the budget for an explicit Match display.
+    assert.ok(refresh.period > 14);
+  }
+});
+
+test('a short boost tolerates millisecond rounding without mistaking 110 or 130 Hz for 120', () => {
+  for (const hz of [110, 119.88, 120, 130]) {
+    const refresh = new Refresh();
+    for (let k = 0; k <= 60; k++) refresh.tick(k * 1000 / 60);
+    for (let k = 1; k <= 12; k++) {
+      const t = 1000 + k * 1000 / hz;
+      refresh.tick(hz === 120 || hz === 119.88 ? Math.round(t) : t);
+    }
+    assert.equal(refresh.fps, hz === 110 || hz === 130 ? 'uncapped' : '60', hz + ' Hz');
+  }
+});
+
+test('isolated short gaps and non-divisible rates do not keep the touch cap', () => {
+  for (const hz of [60, 72, 75, 90, 144]) {
+    const refresh = new Refresh();
+    let t = 0;
+    refresh.tick(0);
+    for (let i = 0; i < 240; i++) {
+      t += 1000 / (i < (hz === 60 ? 2 : 12) ? 120 : hz);
+      refresh.tick(t);
+    }
+    assert.equal(refresh.fps, 'uncapped', hz + ' Hz');
+  }
+});
+
 test('uneven timestamps preserve the refresh rate with and without skipped callbacks', () => {
   for (const hz of [75, 120, 144, 165, 180, 240]) {
     for (const skip of [0, 3, 13]) {
