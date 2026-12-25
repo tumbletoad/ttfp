@@ -9,7 +9,8 @@ import { basename, join } from 'node:path';
 const run = (command, ...args) => execFileSync(command, args, { encoding: 'utf8', windowsHide: true }).trim();
 const git = (...args) => run('git', ...args);
 const edition = process.argv[2];
-const check = process.argv[3] === '--check';
+const preflight = process.argv[3] === '--check-release';
+const check = preflight || process.argv[3] === '--check';
 const { GITHUB_REF, GITHUB_SHA, GITHUB_OUTPUT } = process.env;
 const windows = process.platform === 'win32';
 
@@ -34,7 +35,8 @@ const tag = `${edition}-v${version}`;
 const number = '(0|[1-9][0-9]*)';
 const release = new RegExp(`^${number}[.]${number}[.]${number}(-(alpha|beta|rc)[.]${number})?$`);
 if (typeof version !== 'string' || !release.test(version)) throw Error(`Invalid version for ${edition}`);
-if (!check && (version === '0.0.0' || GITHUB_REF !== `refs/tags/${tag}`)) {
+if (version === '0.0.0' && (!check || preflight)) throw Error('Choose a release version before tagging');
+if (!check && GITHUB_REF !== `refs/tags/${tag}`) {
   throw Error(`Expected a release version and its exact tag (${tag})`);
 }
 
@@ -57,9 +59,9 @@ if (version !== '0.0.0' && !version.includes('-')) {
   const date = heading.slice(version.length + 1);
   const day = /^\((\d{4}-\d{2}-\d{2})\)$/.exec(date)?.[1];
   const dated = day && new Date(day).toJSON()?.startsWith(day);
-  const draft = check && date === '(unreleased)';
-  if (entries.length !== 1 || !(dated || draft) || !lines.some(line => /^- \S/.test(line))) {
-    throw Error(`Expected one section in ${path} with notes under "## ${version} (YYYY-MM-DD)"`);
+  const draft = check && !preflight && date === '(unreleased)';
+  if (entries.length !== 1 || !(dated || draft) || !lines.some(line => /^[-*+] +\S/.test(line))) {
+    throw Error(`Expected one section in ${path} with at least one bullet under "## ${version} (YYYY-MM-DD)"`);
   }
   if (!check && process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## ${tag} ${date}\n\n${lines.join('\n').trim()}\n`);
