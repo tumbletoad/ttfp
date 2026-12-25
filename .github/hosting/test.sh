@@ -48,6 +48,35 @@ bash "$scripts/prepare.sh" staged
 printf '%s\n' public/{LICENSE-APACHE.txt,LICENSE-MIT.txt,fireplace.jpg,index.html} |
   diff -u - <(find public -type f | LC_ALL=C sort)
 
+# Main gets its own tab title, link preview and content fingerprint. Keep
+# the app bytes untouched and unrelated files out of the Pages artifact.
+mkdir -p web/dist
+cp staged/LICENSE-* .
+cp staged/fireplace.jpg web/
+cp staged/private web/dist/
+cat > web/dist/index.html <<'HTML'
+<html data-version="web-v1.10.0+1234567890abcdef" data-commit="abc123456789">
+<head><title>TT Fireplace</title>
+<meta property="og:title" content="TT Fireplace">
+<meta property="og:url" content="https://fire.ttasks.app/">
+<meta property="og:image" content="https://fire.ttasks.app/fireplace.jpg">
+<style></style></head><body>https://fire.ttasks.app/</body></html>
+HTML
+node "$scripts/preview.mjs" preview
+diff -u <(cd public && ls -1) <(cd preview && ls -1A)
+grep -Fq '<title>TT Fireplace Preview</title>' preview/index.html
+grep -Fq 'name="robots" content="noindex"' preview/index.html
+grep -Fq 'property="og:image" content="https://tumbletoad.github.io/ttfp/fireplace.jpg"' preview/index.html
+grep -Fq 'data-commit="abc123456789"' preview/index.html
+diff -u <(tail -1 web/dist/index.html) <(tail -1 preview/index.html)
+hash=$(sed 's/data-version="[^"]*" data-commit="[^"]*"/data-version="__VERSION__" data-commit="__COMMIT__"/' preview/index.html | sha256sum)
+grep -Fq "web-v1.10.0+${hash:0:16}" preview/index.html
+grep -Fq '<title>TT Fireplace</title>' web/dist/index.html
+if node "$scripts/preview.mjs" web/dist 2>log; then
+  echo "Accepted a nonempty Pages directory" >&2
+  exit 1
+fi
+
 # A successful upload alone does not tell us which version would serve visitors.
 version=11111111-2222-4333-8444-555555555555
 old=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee
