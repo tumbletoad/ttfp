@@ -3,10 +3,10 @@ import { test } from 'node:test';
 import { FLOOR, SLANT } from '../src/camera';
 import { DT } from '../src/grid';
 import { Life } from '../src/life';
-import { axes, Poses } from '../src/poses';
+import { axes, drift, Poses } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Log, MAX_LOGS, Scene, timber } from '../src/scene';
-import { crook, endRingInto, extreme, pose, rim, rimInto, shape, touch, touchInto } from '../src/solid';
+import { bound, crook, endRingInto, extreme, pose, rim, rimInto, shape, touch, touchInto } from '../src/solid';
 import { Wood } from '../src/wood';
 
 function hearth(seed = 17) {
@@ -413,6 +413,8 @@ test('the full pile clears the last picture without adding previews to the gas s
   assert.equal(sweep[1], 2);
   assert.equal(poses.shown, undefined);
 
+  // Carried heat keeps pieces that hardly move in the redraw too.
+  poses.carried = true;
   for (const log of scene.logs) scene = scene.nudge(log.grain, 0.5, 0.014);
   poses.preview(scene.glide(DT, 0.5)!);
   assert.equal(sweep[0], 0);
@@ -531,7 +533,7 @@ function watch(wood: Wood) {
   return { poses, gpu, row, covers };
 }
 
-test('a settling pile puts the same poses on the GPU when it leaves out the pieces that stay put', () => {
+test('a settling pile keeps the poses on the GPU within a sixteenth of a pixel', () => {
   const rng = new Rng(seedOf(17)), wood = new Wood(new Life(rng).patches);
   let scene = new Scene(rng.next(), 1440, 900, 0.9);
   const some = watch(wood), all = watch(wood);
@@ -539,6 +541,16 @@ test('a settling pile puts the same poses on the GPU when it leaves out the piec
   all.poses.carried = true;
   wood.layout(scene);
   for (const { poses } of [some, all]) poses.update(scene, true);
+  // Both uploads take the fitted mesh to the same place. Look at the widest points around both ends.
+  const near = (l: Log, slack: number) => {
+    const { rest, basis: f } = some.poses.material(l), rows = [some.row(l.grain), all.row(l.grain)];
+    for (const end of [rest.a, rest.b]) for (let i = 0; i < 8; i++) {
+      const y = bound(rest) * Math.cos(i * Math.PI / 4), z = bound(rest) * Math.sin(i * Math.PI / 4);
+      const p = end.map((v, k) => v + y * f[3 + k] + z * f[6 + k]);
+      const [u, v] = rows.map(m => m[15] ? [0, 1, 2].map(k => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]) : p);
+      assert.ok(Math.hypot(u[0] - v[0], u[1] - v[1], u[2] - v[2]) < slack + 1e-6);
+    }
+  };
   const drawn = new Map(scene.logs.map(l => [l.grain, { log: l, row: some.row(l.grain) }]));
   for (const l of scene.logs.slice(0, 2)) scene = scene.nudge(l.grain, 0.5, 0.014);
   let quiet = 0;
@@ -553,8 +565,8 @@ test('a settling pile puts the same poses on the GPU when it leaves out the piec
     const follow = some.poses.update(scene, false, draw);
     assert.ok(all.poses.update(scene, false, draw) || !follow);
     if (!follow && all.poses.bounds[1]) quiet++;
-    assert.deepEqual(some.gpu.transforms, all.gpu.transforms);
     assert.deepEqual(some.gpu.scene, all.gpu.scene);
+    for (const l of scene.logs) near(l, scene.pitch / 16);
     if (follow) assert.ok(some.gpu.sweep[1] <= all.gpu.sweep[1]);
     if (some.poses.behind) continue;
     // Whatever changed since the last picture is cleared from there and drawn here.
@@ -572,6 +584,48 @@ test('a settling pile puts the same poses on the GPU when it leaves out the piec
     }
   }
   assert.ok(quiet > 10);
+  // A new layout takes every pose as it is.
+  for (const { poses } of [some, all]) poses.update(scene, true);
+  for (const l of scene.logs) near(l, 0);
+});
+
+test('slow wood is drawn again once some point of it has moved a sixteenth of a pixel', () => {
+  const rng = new Rng(seedOf(17)), wood = new Wood(new Life(rng).patches);
+  const scene = new Scene(rng.next(), 1440, 900, 0.9);
+  const { poses, gpu, covers } = watch(wood);
+  wood.layout(scene);
+  poses.update(scene, true);
+  const limit = scene.pitch / 16, { grain } = scene.logs[0];
+  const change = (to: Partial<Log>, layout = false) => {
+    scene.logs[0] = { ...scene.logs[0], ...to };
+    return poses.update(scene, layout);
+  };
+  const creep = (d: number): Partial<Log> => {
+    const { a, b } = scene.logs[0];
+    return { a: [a[0] + d, a[1], a[2]], b: [b[0] + d, b[1], b[2]] };
+  };
+  const from = poses.drawn(grain)!;
+  assert.ok(!change(creep(0.6 * limit)));
+  assert.equal(poses.drawn(grain), from);
+  assert.ok(change(creep(0.6 * limit)));
+  assert.equal(poses.drawn(grain), scene.logs[0]);
+  assert.deepEqual([...gpu.sweep.slice(0, 2)], [2, 2]);
+  assert.ok(covers(from) && covers(scene.logs[0]));
+
+  const turn = limit / bound(from);
+  assert.ok(!change({ roll: (scene.logs[0].roll ?? 0) + 0.2 * turn }));
+  assert.ok(change({ roll: scene.logs[0].roll! + 2 * turn }));
+
+  // The heading of a piece on end can turn around while both ends stay put.
+  const { a, b } = scene.logs[0], length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  assert.ok(change({ a: [0, 0.3, 0], b: [limit / 8, 0.3 + length, 0] }));
+  const upright = scene.logs[0];
+  assert.ok(change({ b: [-limit / 8, 0.3 + length, 0] }));
+  assert.ok(drift(upright, scene.logs[0]) > bound(upright));
+
+  assert.ok(!change(creep(0.6 * limit)));
+  change({}, true);
+  assert.equal(poses.drawn(grain), scene.logs[0]);
 });
 
 test('a pose that repeats still counts after a pickup, a preview, a late picture or a new shape', () => {
@@ -585,8 +639,6 @@ test('a pose that repeats still counts after a pickup, a preview, a late picture
     scene.logs[0] = { ...scene.logs[0], ...change };
     return poses.update(scene, false, draw);
   };
-  // The fitted pose needs no transform. The first new one gets its own.
-  again();
   assert.ok(!again());
 
   poses.picked = grain;

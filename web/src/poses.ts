@@ -5,6 +5,8 @@ import type { Fuel, Wood } from './wood';
 
 type Slot = { id: Fuel; owner: number; before: Log; rest: Log; now: Log; index: number; basis: Float64Array };
 
+const was = new Float64Array(9), is = new Float64Array(9);
+
 export function axes(f: Float64Array, l: Log): void {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
   const span = Math.hypot(x, z), length = Math.hypot(span, y);
@@ -25,6 +27,14 @@ function unrolled(l: Log): Log {
   const span = Math.hypot(l.b[0] - l.a[0], l.b[2] - l.a[2]);
   if (span < 0.001) return { ...l, roll: 0, a: [0, 0, 0], b: [span || 1e-9, l.b[1] - l.a[1], 0] };
   return l.roll ? { ...l, roll: 0 } : l;
+}
+
+/** At least as far as any point of a piece moves between two poses of the same shape. */
+export function drift(from: Log, to: Log): number {
+  axes(was, from);
+  axes(is, to);
+  const gap = (a: ArrayLike<number>, b: ArrayLike<number>, i = 0) => Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]);
+  return Math.max(gap(from.a, to.a), gap(from.b, to.b)) + bound(to) * (gap(was, is, 3) + gap(was, is, 6));
 }
 
 function sameShape(a: Log, b: Log): boolean {
@@ -55,7 +65,6 @@ export class Poses {
   /** Wood moved by hand still carries its heat. Every redraw reads that again, so none may be left out. */
   carried = false;
   private readonly prior = new Float32Array(16 * MAX_LOGS);
-  private readonly pair = new Float32Array(32);
   refit = 0;
 
   constructor(private readonly d: GPUDevice, private readonly fuel: Wood) {
@@ -130,10 +139,13 @@ export class Poses {
       }
       this.logs.length = logs.length;
     }
+    // The previews leave out the same distance. A new layout takes every pose as it is.
+    const slack = layout ? 0 : scene.pitch / 16;
     for (const next of logs) {
       let slot = this.slots.get(next.grain);
-      // An awake piece gets a new pose every tick, even where it stays put. Treat it as asleep until it moves.
-      const l = slot && slot.now !== next && this.repeats(slot, next) ? slot.now : next;
+      // Settling wood creeps by less than anyone can see. Treat a piece as asleep until it has moved far enough
+      // from the pose on the GPU, so that slow steps still add up.
+      const l = slot && slot.now !== next && this.stays(slot, next, slack) ? slot.now : next;
       if (slot && !this.behind) slot.before = slot.now;
       if (slot && slot.before !== slot.now) {
         visible.push(slot.before);
@@ -210,16 +222,11 @@ export class Poses {
     b.set(l.b, i + 4);
   }
 
-  /** Whether `l` would put the same numbers on the GPU as the pose already there. */
-  private repeats(slot: Slot, l: Log): boolean {
+  /** Whether every point of `l` is within `slack` of the pose already on the GPU. */
+  private stays(slot: Slot, l: Log, slack: number): boolean {
     // The first tick of a pickup starts the piece's memory of its heat, even in the same place.
     if (this.carried || this.picked !== undefined) return false;
-    if (this.fuel.material(l.grain) !== slot.id || !sameShape(slot.rest, l)) return false;
-    const m = this.pair;
-    this.transform(slot, slot.now, m, 0);
-    this.transform(slot, l, m, 16);
-    for (let i = 0; i < 16; i++) if (!Object.is(m[i], m[16 + i])) return false;
-    return true;
+    return this.fuel.material(l.grain) === slot.id && sameShape(slot.rest, l) && drift(slot.now, l) <= slack;
   }
 
   /** A piece in the pose the picture shows. */
@@ -247,8 +254,9 @@ export class Poses {
     this.d.queue.writeBuffer(this.transforms, this.data.byteLength, this.prior, 0, 16 * this.logs.length);
   }
 
-  private transform(slot: Slot, now = slot.now, m = this.data, i = 16 * slot.index): void {
-    const { rest, basis: a } = slot;
+  private transform(slot: Slot, now = slot.now, m = this.data): void {
+    const { rest, index, basis: a } = slot;
+    const i = 16 * index;
     m.fill(0, i, i + 16);
     if (rest === now) return;
     const b = this.basis;
