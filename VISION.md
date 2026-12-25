@@ -1,58 +1,59 @@
-# Vision
+# TT Fireplace vision
 
-This is the experience TTFP is building toward, not a claim that every part exists today.
+Light a wood fire in your browser and leave it burning for the evening. Or pull up a chair. Turn a log, blow on the coals, or lay a twig across a gap and wait for it to catch.
 
-## The promise
+The fire should be calm enough to keep at the edge of your sight for hours and interesting enough to make you put down your book. When realism and spectacle pull apart, choose the fire you could sit beside.
 
-TTFP is a fireplace for your terminal. You start it, it fills the window, and you leave it burning while you do something else.
+[TT Fireplace on the Web](web/README.md) is the flagship. [TTFireplace for Terminal](terminal/README.md) brings the same hearth to a terminal window. The guides describe what you can do today. This is how we want the fire to feel.
 
-It is made for a cold evening and for the Christmas days. A terminal window in the corner of the screen becomes a hearth. There is nothing to read and nothing to do. The fire moves, the embers glow, and the room on your screen is a little warmer.
+## How the fire changes
+
+A fresh fire catches in several places across the wood. The first flames come quickly. Heat takes longer to build. As the wood burns away, a log loses its support, settles against its neighbour and opens a path for air.
+
+On the Web you see the log shift, hear it land and watch the flames lean into the gap. Come back ten minutes later and the shape of the pile tells you what happened while you were away.
+
+The rhythm comes from the simulation itself. Hot gas rises, draws air in from the sides and rolls into eddies. A draft can bring several flames together for a moment. They part, and a different tongue rises highest. Watch for an evening and you should never be able to spot a loop.
 
 ## What you see
 
-A dark hearth that fills the window from edge to edge, with no border around it. Charred logs lie across a bed of embers along the bottom of the window. Flames rise from many places along the bed: the gaps between the logs, the log ends, and the hottest embers. By default they span the window's full width, also on an ultrawide screen. There is no single central flame. In front of the bed the hearth floor runs toward you, down to the bottom edge, and catches the glow less and less the farther it lies from the fire. Above the flames the light fades into the dark, and sparks rise through it.
+**Wood and coals.** Charred logs lie across a bed of embers. You can make out the grain at a broken end and the bright seams under a crust of ash. The glow brightens slowly as the fire draws air. Solid wood parts the flames. Through a gap you can see another flame burning farther back.
 
-**The flames.** Each source burns as its own group of tongues. Neighbouring tongues lean together, merge for a moment, and part again, and the sources take turns being the tallest. They are brightest low down, where they leave the wood, in a yellow that is almost white. Higher up they turn orange, then a deep red where they thin out. The tips tear off, drift up, and vanish. Flames are partly transparent. You see the logs and the dark through the thin parts. Close to the wood there is sometimes a thin blue edge.
+**Flames.** The brightest yellow is close to white where a flame leaves the wood. Sometimes there is a thin blue edge. Higher up the flame thins to orange and deep red. You see the log through it. The tip curls, tears away and vanishes into a faint haze.
 
-**The embers.** They glow orange and red under a crust of dark ash. Bright veins run through the cracks. The glow breathes slowly with the draft, brighter when the fire pulls air and dimmer when it rests.
+**Sparks.** A spark leaves the wood fast, tumbles in the rising air and cools from yellow through orange to red. Most fade close to the fire. A few climb high. Once in a while a log pops and throws a handful at once.
 
-**The logs.** They are black where they have charred, with a cracked surface and edges that glow. The flames light the logs from above. The logs are solid. Flames go around them, not through them.
+**Light.** The fire is the only source of light. Its glow moves over the logs, catches the hearth floor in front of them and barely reaches the back wall. The corners fall away into darkness. The contrast makes the coals look hot. Even a sudden flare leaves the rest of the room dark.
 
-**The sparks.** A few at a time, they keep rising from the fire, and they are a pleasure to follow with the eye. A spark leaves the fire fast, rides and curls with the moving air, flickers as it tumbles, cools from yellow-white through orange to a deep red, and goes out. Some climb high, most die young. Now and then a log pops and throws a handful at once.
+## What you hear on the Web
 
-**The light.** The fire is the only source of light. It lights the logs, the hearth floor, and faintly the back wall, and that light moves with the flames. It falls off with distance from the fire, without a hard edge anywhere, into darkness where it no longer reaches. The fire looks bright because its surroundings are dark, so that darkness is part of the picture and stays. A black band or frame around the scene is not.
+In a gentle fire you can pick out a fine crackle, a dry snap and the soft rush of air through the wood. Leave space between them. A pop that sends up sparks should feel like a small surprise.
 
-**The smoke.** A faint warm haze above the flames, at the edge of what you notice. No gray clouds.
+The sound follows the same fire you see. Coals can glow almost silently. A rising draft gives the flames a fuller voice that falls away as the air settles. A twig ticks against a log. A heavy piece lands with a dull knock, then comes to rest. Water patters on cold wood and hisses where it finds heat. You should be able to close your eyes and tell what just happened.
 
-## How it moves
+Judge the sound against quiet hearths, fire pits and campfires. Listen through the long stretches between events, on phone speakers as well as headphones. A repeating tick can wear out its welcome in a minute. Make the fire easy to mute and just as satisfying to watch in silence.
 
-The fire follows physics. Hot gas rises, pulls air in from the sides, rolls into vortices, and breaks up. That gives the flames their rhythm: a slow puffing at the base, tongues that lean and split, and tips that detach. The rhythm comes out of the simulation, never from a clock laid over it. No animation is recorded and nothing loops. Two moments of the fire are never the same, and two runs are never the same.
+## Tending the fire
 
-The fire also changes over minutes. It settles, a log shifts and it flares up, then it calms down. You can leave it for an evening and it stays a fire that someone is tending, not a clip on repeat.
+Left alone, the fire should look as though someone is quietly looking after it. Automatic tending gives fresh wood time to catch and lets the fire settle between additions. Take over and you decide whether to build it up, nurse the last coals or let it go out.
 
-The motion is calm. This is a fire in a hearth, not an explosion and not a candle. Nothing flashes across the whole window. You can keep it at the edge of your sight for hours.
+On the Web, the pleasure of a tool is seeing what changes after you put it down. A split exposes fresh wood. Water runs down the grain and leaves a wet patch that takes time to dry. Fuel clings, drips and catches where it meets heat. A torch heats the spot you aim at. A breath can bring a glow back under the ash.
 
-## What it should feel like
+Hold the thermometer on a damp log and watch the reading as it dries. Put the instrument away and the same fire is still there.
 
-**Real before spectacular.** It looks like a fire that someone watched closely, not like a fire effect. Rare events stay rare. Where realism and drama pull apart, realism wins.
+## Make room for the hearth
 
-**Nothing but the fire.** No border, no title, no status line, no text. A key opens the settings, larger and framed in brick like a small fireplace of their own, and they fade when you leave them.
+One scene fills the window. It suits a cold evening or Christmas morning without needing decorations. Keep the clock, meters, instructions and links out of the resting view. Bring the controls within reach when you need them and let them slip away when you’re done.
 
-**It fits any window.** The fire uses every character cell of the window and follows each resize at once. In a small pane it is a single flame on a few embers. In a full-screen window it is a wide hearth with more logs, from the left edge to the right. The flames keep their natural proportions. A wider window gets a wider fire, never a stretched one.
+Give a wide monitor or television a broad bed of wood with several places for flames to rise. Give a phone a centred pile with room above it for sparks. Keep the wood in proportion and the fire in view when the screen turns.
 
-**A few controls that matter.** You can change how much fire there is, from smouldering wood with a rare flame to a roaring fire, how wide it spreads, how restless the air is, how wide the chimney draws, and how many sparks fly. It burns wood. Each control changes the physics, so every setting still looks like a real fire. The defaults are the fire most people want, and your own settings stay for the next evening. One key lights a fresh fire with new random settings across the full width.
+If you can pick up a tool with one thumb, you should be able to put it away with that same thumb. The same goes for a mouse, a keyboard or a remote.
 
-**An opening.** Every fresh fire, at start and after that key, opens like the first shot of a film. The flames catch across the wood within a few seconds, while the heat builds more slowly from smouldering embers to its setting. From then on the fire stays at its settings.
+Motion matters most when the fire is busy. A pile settling under its own weight should feel as smooth as moving a single log by hand. On a smaller machine, give up a little fine detail first. Keep the timing of the flames, the response under your fingers and the sound of each landing together.
 
-**Light on the machine.** One small file with nothing to install beside it. It starts at once and uses little of one processor core. A fireplace that makes the laptop fan spin has failed.
+## Two ways to keep a fire
 
-**At home in every terminal.** It works in the common terminals on Windows, macOS, and Linux, over SSH, and inside tmux. It uses full color where the terminal has it, and it still looks like a fire where the terminal has less.
+**Web.** Open a link and the fire should get going promptly. Keep the whole WebGPU fireplace, including its sounds, in a single file you can save and open offline. It should be light enough to leave running for hours without the fan drowning out the crackle.
 
-**Overengineered where you can see it.** The effort goes into the physics of the fire and the quality of its light. The rest of the program stays small and plain.
+**Terminal.** Run `ttfp` in a spare pane or give it the whole window. This fire is silent, runs on the CPU and answers to the keyboard. Spend the available character cells and colours on the shape of the wood, the glow of the coals and the movement of the flame. In a tiny pane a few bright embers and one good tongue of fire can be enough. Keep it light on the machine and on a remote connection.
 
-## What it is not
-
-- It is not a screensaver collection. There is one scene, the hearth.
-- It has no sound, because a terminal has none.
-- It has no decorations by default. The fire suits Christmas without a tree or stockings. Anything playful is opt-in and never changes the default fire.
-- It is not a dashboard. By default it shows no clock, no system load, and no messages. A small meter in red segment digits is opt-in: one line in a top corner with the power the machine draws, which is the real heat the fireplace gives off, and if you ask for it a second line in the other corner with the frame rate and TTFP's own load.
+The two editions can grow and ship independently. One question matters for both. When you look up from what you were doing, does it feel as if the fire has been burning there the whole time?
