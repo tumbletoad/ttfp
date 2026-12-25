@@ -503,7 +503,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       if (heldKey && armed === 'sweep' && (aim.x !== from.x || aim.y !== from.y)) erase(aim, from);
     } else if (e.key === 'Enter' || e.key === ' ') {
       if (!e.repeat && !heldKey) {
+        // After pointer use, show where the next key will act before changing the pile.
+        const reveal = mark.hidden && (armed === 'move' || armed === 'chop' || armed === 'sweep');
         showAim();
+        if (reveal) return true;
         if (isPiece(armed)) addWood(aim);
         else if (armed === 'move') move();
         else if (armed === 'chop') chop();
@@ -1024,7 +1027,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
         erase(picture(e), picture(sweep), e.getCoalescedEvents?.());
         sweep = e;
       }
-      if (e.type === 'pointerup') endSweep();
+      if (e.type === 'pointerup') {
+        if (armed === 'sweep') aim = picture(e);
+        endSweep();
+      }
       return;
     }
     if (hand) {

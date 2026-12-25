@@ -124,6 +124,13 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       await keyboard.press('a');
       await settle(page, 1500);
       const at = await f.middle(), symbols = new Set();
+      // Remove must not act on the old log target after a click elsewhere.
+      await keyboard.press('1');
+      await keyboard.press('3');
+      await mouse.click(150, 210);
+      await keyboard.press('Enter');
+      assert.ok(await page.isVisible('#aim'));
+      assert.equal(await f.wood(), 1);
       for (const tool of ['move', 'chop', 'sweep']) {
         await mouse.move(640, 40);
         await f.shown(tool);

@@ -578,6 +578,26 @@ test('wood laid for you leaves the chosen kind in hand for the next piece', () =
   assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
 });
 
+test('switching back to keys reveals a hidden wood target before acting', () => {
+  for (const action of ['move', 'chop', 'sweep'] as const) for (const key of ['Enter', ' ']) {
+    const h = hearth(), count = h.grains().length;
+    h.hands.select('move', true);
+    h.hands.select(action);
+    assert.ok(h.mark.hidden);
+    h.key(key);
+    h.key(key, { repeat: true });
+    h.up(key);
+    assert.ok(!h.mark.hidden && !h.hands.busy);
+    assert.equal(h.fire.chops.length, 0);
+    assert.equal(h.grains().length, count);
+    h.key(key);
+    h.up(key);
+    if (action === 'chop') assert.equal(h.fire.chops.length, 1);
+    else if (action === 'move') assert.ok(h.hands.lifting);
+    else assert.equal(h.grains().length, count - 1);
+  }
+});
+
 test('a keyboard sweep takes only the visible piece per press and follows the arrows until release', () => {
   const h = hearth();
   h.hands.select('sweep', true);

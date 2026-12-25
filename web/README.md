@@ -83,7 +83,7 @@ Fresh wood has to dry and heat up before it flames. A twig catches quickly, a sp
 - **Chop.** Choose **Chop** and slide along a log. The gold line shows the cut and stops short of either end. Release to chop, or use the arrows and press Enter. Escape cancels. The two pieces keep the heat and fuel from their part of the log. You can move them separately or chop a long piece again.
 - **Remove.** Middle-click a piece, or drop it on the **Remove** tile, which stays in sight while you drag. Passing over the tile does nothing. Drag with the middle button, or choose **Remove** and drag, to clear a path. A log that you drag, drop or throw more than halfway out of the picture fades away. One that slides on the hearth can go until less than a third remains in view.
 
-**Move**, **Chop** and **Remove** stay selected after each use. The pointer shows the tool beside the spot it will act on. Choose another tool, press the same tile or key again, or press Escape to put it away. On a touch screen you can also tap **×** beside the tool name.
+**Move**, **Chop** and **Remove** stay selected after each use. The pointer shows the tool beside the spot it will act on. When switching back to the keyboard, press Enter or Space to reveal a hidden sight before using the tool. Choose another tool, press the same tile or key again, or press Escape to put it away. On a touch screen you can also tap **×** beside the tool name.
 
 Escape cancels a drag and restores the pile, except for wood that already left the picture. Letting go where you started does the same if you have not used the wheel. Escape also stops a sweep, but what you swept away stays out.
 
