@@ -26,12 +26,22 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
 
   const offer = document.getElementById('update')!;
   const period = (preview ? 2 : 15) * 60_000;
-  let last = Date.now(), dismissed = '', shown = '';
+  const dismissed = new Set<string>();
+  let last = Date.now(), shown = '';
   let pending: { id: string; title: string } | undefined;
+  function hideOffer() {
+    if (offer.contains(document.activeElement)) {
+      document.querySelector<HTMLElement>('[role=tab][aria-selected=true]')!.focus();
+    }
+    offer.hidden = true;
+  }
   function mark(next?: typeof pending) {
     pending = next;
     if (next) gear.setAttribute('aria-label', 'Settings · Update available');
-    else gear.removeAttribute('aria-label');
+    else {
+      gear.removeAttribute('aria-label');
+      hideOffer();
+    }
     gear.classList.toggle('update', !!next);
   }
   async function check() {
@@ -46,7 +56,7 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
       const title = updateFor(current, preview, text);
       // The second line is the repository revision. It can change without a new Web build.
       const id = text.split('\n')[0];
-      mark(title && id !== dismissed ? { id, title } : undefined);
+      mark(title && !dismissed.has(id) ? { id, title } : undefined);
     } catch { /* Offline or between deployments. Keep the current fire running. */ }
   }
   window.setInterval(check, period);
@@ -54,10 +64,9 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
 
   document.getElementById('refresh')!.addEventListener('click', () => location.reload());
   document.getElementById('later')!.addEventListener('click', () => {
-    dismissed = shown;
+    dismissed.add(shown);
     if (pending?.id === shown) mark();
-    offer.hidden = true;
-    document.querySelector<HTMLElement>('[role=tab][aria-selected=true]')!.focus();
+    else hideOffer();
   });
   if (preview) document.getElementById('restart')!.textContent = 'Refresh resets the fire and settings.';
   return page => {

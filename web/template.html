@@ -378,6 +378,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   /* The system replaces colors but not gradients, and the fire behind stays dark. Give each control its own ground. */
   .choices label, header, #relight { background: none !important; }
   .tile { background: ButtonFace !important; color: ButtonText; border: 1px solid ButtonBorder; transition: none; }
+  #gear.update::before { border: 2px solid ButtonText; }
   /* Without this the browser puts text on a plate of its own, which hides the light key of a chosen tile. */
   .tile kbd { forced-color-adjust: none; color: inherit !important; }
   /* Highlight can be translucent, so a chosen tile swaps its two colors. */
