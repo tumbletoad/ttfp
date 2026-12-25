@@ -203,6 +203,14 @@ async function start(): Promise<void> {
     fail('WebGPU is not available here.', 'Try the latest Chrome, Edge or Safari. If you opened a website, use its HTTPS address.');
     return;
   }
+  // V can itself unlock audio while the graphics device is still starting up.
+  let toggleAtStart = false;
+  const earlyKey = (e: KeyboardEvent) => {
+    if (e.key.toLowerCase() === 'v' && !e.repeat && !e.isComposing && !e.defaultPrevented && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      toggleAtStart = !toggleAtStart;
+    }
+  };
+  window.addEventListener('keydown', earlyKey);
   const adapter = await navigator.gpu.requestAdapter();
   if (!adapter) {
     fail('WebGPU found no graphics adapter.', 'Update your browser. On a computer, check that graphics acceleration is on and your graphics driver is up to date.');
@@ -1277,6 +1285,8 @@ async function start(): Promise<void> {
   let running = !query.has('still');
   sound = new Speaker(speaker, stored, save, mix => { fire.sound = mix; },
     () => running && !lost && !paused.open && !view.document.hidden);
+  window.removeEventListener('keydown', earlyKey);
+  if (toggleAtStart) sound.toggle();
   // What the meter shows: frames a second, and this side's milliseconds per frame.
   meterAt = performance.now() + 250;
   let meterFrames = 0;
@@ -1452,7 +1462,10 @@ async function start(): Promise<void> {
     // Its pipelines are built in the browser's GPU process, so their cost shows here.
     void device.queue.onSubmittedWorkDone().then(() => {
       cpu?.startup.push({ name: 'first frame done, since the page opened', ms: performance.now(), parent: null });
-    }).catch(console.error).finally(() => document.getElementById('lighting')?.remove());
+    }).catch(console.error).finally(() => {
+      document.getElementById('lighting')?.remove();
+      sound?.start();
+    });
   };
 
   keepOn.checked = stored.awake !== false;

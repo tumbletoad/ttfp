@@ -64,7 +64,9 @@ The keys, except I and U, also act while Settings is open.
 
 ### Sound
 
-The fire starts quiet. Tap the speaker or press **V** to hear it. Adjust **Volume** in **Settings → Fire**. Zero mutes the fire and the speaker restores the last volume. The page remembers both choices when the browser allows it. On a return visit, sound waits for a tap, click or key press.
+Sound starts on at 50% volume. Some browsers wait for a tap, click or key press before playing. To keep the fire quiet, tap **Mute** when it first appears on a touch screen, choose the speaker or press **V**. The speaker and **V** also turn sound back on.
+
+Set **Volume** in **Settings → Fire**. On a touch screen, tap the slider or drag it sideways and lift your finger to set the level. Swiping up or down scrolls the panel. Zero mutes the fire. Turning sound back on restores your last volume. The page remembers both choices when the browser allows it. A preview starts fresh on reload.
 
 Listen as a twig lands on the coals, a log rolls against another or water strikes hot wood. The sound follows the fire into the small window. It falls silent when you pause or hide the window showing the fire.
 
@@ -225,7 +227,7 @@ Serve `dist/index.html` over HTTPS on any static host. You can put it at any pat
 
 ## Check and measure
 
-The build embeds `sound.mp3` in the page. It holds short clips generated with OpenAI Sound, edited and packed into a single mono recording. Web Audio decodes it on first use. The mixer in `src/sound.ts` places the clips in stereo from the burning wood, air, collisions and tool contacts. While sound is on, `src/bursts.ts` also reads the spark counts and positions asynchronously. The fire keeps stepping if a read is late.
+The build embeds `sound.mp3` in the page. It holds short clips generated with OpenAI Sound, edited and packed into a single mono recording. Web Audio decodes it after the first frame, once the browser allows playback. The mixer in `src/sound.ts` places the clips in stereo from the burning wood, air, collisions and tool contacts. While sound is on, `src/bursts.ts` also reads the spark counts and positions asynchronously. The fire keeps stepping if a read is late.
 
 Run `npm run build` first. The tools that open the page use headless Chrome or Edge, with no visible window.
 
