@@ -1,13 +1,13 @@
 // The preview's stutter check, which only `?stutter=1` starts. It records the page's own loop
-// once and shows the long gaps between drawn frames, with what the record holds around them.
+// and shows the long gaps between drawn frames, with what the record holds around them.
 
 import { spread } from './profile';
 import type { RecordFrame, Recording } from './record';
 
 const SECONDS = 30;
-/** Long gaps no further apart than this form a cluster. A change this close to a gap is named with it. Both in ms. */
+/** Long gaps no further apart than this form a cluster. A change this close to one is named with it. Both in ms. */
 const NEAR = 1000;
-/** The most gaps the result describes. */
+/** The most clusters the result describes. */
 const MOST = 3;
 
 /** The time between two drawn frames, from `at`, in ms after the record's first frame. */
@@ -16,7 +16,15 @@ interface Gap {
   ms: number;
   /** The drawn frame that began it. */
   before: RecordFrame;
-  /** The nearest change, in ms from the gap: negative before it, 0 during it. */
+}
+
+/** Long gaps close together, or one on its own: from the start of the first to the end of the last. */
+interface Cluster {
+  gaps: number;
+  at: number;
+  ms: number;
+  longest: Gap;
+  /** The nearest change, in ms from the cluster: negative before it, 0 during it. */
   change?: { text: string; away: number };
 }
 
@@ -30,7 +38,7 @@ export function stutters({ build, seconds, duration, start, end, frames, events,
   const levelsAt: number[] = [];
   /** Indices of the first frame after the page was hidden and after it was shown again. */
   const hidden: [number, number][] = [];
-  let state = start, from: number | undefined;
+  let state = start, from = start.visibility === 'hidden' ? 0 : undefined;
   for (const e of events) {
     if (e.kind === 'relight') changes.push({ t: e.t, text: 'Fresh fire' });
     if (e.kind !== 'state') continue;
@@ -48,56 +56,63 @@ export function stutters({ build, seconds, duration, start, end, frames, events,
   }
   if (from !== undefined) hidden.push([from, Infinity]);
 
-  const gaps: Gap[] = [];
+  // A gap is long if the browser offered a frame late in it. The frame rate limit skips frames
+  // that come on time, and a steadily slow page sets its own usual wait. A late offer can still
+  // leave the picture on time, so the gap itself has a least length too. At 60 Hz, 30 ms is
+  // under two refreshes, and the 45 ms for a limit of 30 fps is under three.
+  const waits = frames.map((f, i) => i ? f.t - frames[i - 1].t : 0);
+  const usual = stats(waits.slice(1))?.p50Ms ?? 0;
+  const least = (i: number): number =>
+    events.reduce((fps, e) => e.kind === 'state' && e.frame <= i ? e.fps : fps, start.fps) === '30' ? 45 : 30;
+  const gaps: number[] = [], runs: Gap[][] = [];
   let hiddenMs = 0, last = -1;
   frames.forEach((f, i) => {
     if (!f.drawn) return;
-    if (last >= 0) {
-      const before = frames[last], ms = f.t - before.t;
-      // A hidden page gets no frames, so its gap is no stutter.
-      if (hidden.some(([a, b]) => a <= i && b > last)) hiddenMs += ms;
-      else gaps.push({ at: before.t, ms, before });
-    }
+    const before = frames[last], since = last;
     last = i;
-  });
-  const gapMs = stats(gaps.map(g => g.ms));
-  // Frames skipped to hold 30 or 60 fps leave shorter gaps than this. So does one missed
-  // refresh at 60 Hz. A steadily slow page is judged by its own pace.
-  const limit = Math.max(45, 1.75 * (gapMs?.p50Ms ?? 0));
-  const long = gaps.filter(g => g.ms > limit);
-
-  let cluster: Gap[] = [], run: Gap[] = [];
-  for (const g of long) {
-    const prior = run.at(-1);
-    if (prior && g.at - prior.at - prior.ms > NEAR) run = [];
-    run.push(g);
-    if (run.length > cluster.length) cluster = run;
-  }
-
-  const worst = [...gaps].sort((a, b) => b.ms - a.ms).slice(0, Math.min(MOST, Math.max(1, long.length)));
-  for (const g of worst) {
-    for (const { t, text } of changes) {
-      const away = t < g.at ? t - g.at : Math.max(0, t - g.at - g.ms);
-      if (Math.abs(away) <= Math.min(NEAR, Math.abs(g.change?.away ?? Infinity))) g.change = { text, away };
+    if (!before) return;
+    const at = before.t, ms = f.t - at;
+    // A hidden page gets no frames, so its gap is no stutter.
+    if (hidden.some(([a, b]) => a <= i && b > since)) {
+      hiddenMs += ms;
+      return;
     }
-  }
+    gaps.push(ms);
+    if (Math.max(...waits.slice(since + 1, i + 1)) <= 1.75 * usual || ms <= least(since)) return;
+    const run = runs.at(-1), prior = run?.at(-1);
+    if (run && prior && at - prior.at - prior.ms <= NEAR) run.push({ at, ms, before });
+    else runs.push([{ at, ms, before }]);
+  });
+
+  const clusters = runs.map((run): Cluster => {
+    const { at } = run[0], ms = run.at(-1)!.at + run.at(-1)!.ms - at;
+    const cluster: Cluster = { gaps: run.length, at, ms, longest: run.reduce((a, b) => b.ms > a.ms ? b : a) };
+    for (const { t, text } of changes) {
+      const away = t < at ? t - at : Math.max(0, t - at - ms);
+      if (Math.abs(away) < Math.abs(cluster.change?.away ?? NEAR + 1)) cluster.change = { text, away };
+    }
+    return cluster;
+  }).sort((a, b) => b.longest.ms - a.longest.ms);
+  // Many short gaps in a row can look worse than one long one, so the largest cluster leads.
+  const most = Math.max(...clusters.map(c => c.gaps));
+  clusters.unshift(...clusters.splice(clusters.findIndex(c => c.gaps === most), 1));
 
   const drawn = frames.filter(f => f.drawn);
   return {
     version: build.version, seconds, duration, hiddenMs,
-    ended: events.some(e => e.kind === 'pause') ? 'paused' : hidden.some(([a]) => a >= frames.length) ? 'hidden' : undefined,
+    // A frame can still come after the page is hidden, but none after the last one hidden.
+    ended: events.some(e => e.kind === 'pause') ? 'paused' : hidden.some(([, b]) => b >= frames.length) ? 'hidden' : undefined,
     fps: end.fps, quality: end.quality, levels: [start.level, end.level], levelsAt, canvas: [pixels(start.canvas), pixels(end.canvas)],
     drawn: drawn.length, skipped: frames.length - drawn.length, gpuTimed: drawn.filter(f => f.gpuMs !== null).length, errors: errors.length,
-    gapMs, cpuMs: timed(drawn.map(f => f.cpuMs)), gpuMs: timed(drawn.map(f => f.gpuMs)),
-    limit, long: long.length, worst,
-    cluster: cluster.length > 1 ? { gaps: cluster.length, at: cluster[0].at, ms: cluster.at(-1)!.at + cluster.at(-1)!.ms - cluster[0].at } : undefined,
+    gapMs: stats(gaps), cpuMs: timed(drawn.map(f => f.cpuMs)), gpuMs: timed(drawn.map(f => f.gpuMs)),
+    long: runs.flat().length, times: clusters.length, clusters: clusters.slice(0, MOST),
   };
 }
 
 const CSS = `
-#stutter { position: fixed; left: var(--left); bottom: var(--bottom); z-index: 1; font-size: 12px; color: var(--dim); text-shadow: 0 0 3px #000; pointer-events: none; }
-#stutter button { padding: 0 12px; border: 1px solid #e9a56a4d; border-radius: 12px; color: var(--cream); background: #19110c; font-size: 14px; pointer-events: auto; }
-body:is(.measuring, .carrying, .sweeping, .lifting) #stutter { display: none; }
+#stutter { position: fixed; left: var(--left); bottom: var(--bottom); z-index: 1; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); text-shadow: 0 0 3px #000; pointer-events: none; }
+#stutter button { padding: 0 12px; border: 1px solid #e9a56a4d; border-radius: 12px; color: var(--cream); background: #19110c; font-size: 13px; pointer-events: auto; }
+body:is(.measuring, .aiming, .carrying, .sweeping, .lifting) #stutter, canvas:first-child[hidden] ~ #stutter { display: none; }
 #stutters {
   box-sizing: border-box; width: min(360px, 100vw - 2 * max(var(--left), var(--right))); max-width: none; max-height: calc(100dvh - 2 * max(var(--top), var(--bottom)));
   margin: auto; padding: 2px 12px 10px; overflow: auto; border: 1px solid #8a5f3e; border-radius: 14px;
@@ -106,6 +121,7 @@ body:is(.measuring, .carrying, .sweeping, .lifting) #stutter { display: none; }
 #stutters > div { display: flex; justify-content: space-between; align-items: center; }
 #stutters button { padding: 0 12px; color: var(--gold); font-weight: 600; }
 #stutters p { margin: 0 0 6px; overflow-wrap: anywhere; }
+#stutters p:last-child { margin: 0; font-size: 11px; }
 #stutters table { width: 100%; margin-bottom: 6px; border-collapse: collapse; text-align: right; }
 #stutters :is(th, td) { padding: 1px 0; }
 #stutters th { font-weight: 500; color: var(--dim); }
@@ -118,6 +134,14 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, ...inside: (Node
   return e;
 }
 
+function button(label: string, press: () => void): HTMLButtonElement {
+  const b = element('button', label);
+  b.type = 'button';
+  b.addEventListener('click', press);
+  return b;
+}
+
+/** The result in words. What tells most about a stutter comes first, for a small screen. */
 function lines(s: ReturnType<typeof stutters>): HTMLElement[] {
   const one = (ms: number): string => ms.toFixed(1), sec = (ms: number): string => (ms / 1000).toFixed(1);
   const cost = (ms: number | null): string => ms === null ? 'not measured' : `${one(ms)} ms`;
@@ -126,65 +150,77 @@ function lines(s: ReturnType<typeof stutters>): HTMLElement[] {
     if (!of) cells[0].colSpan = 3;
     return element('tr', element('th', name), ...cells);
   };
-  const [first, final] = s.levels, [before, after] = s.canvas;
-  const text = [
-    s.version,
-    `${sec(s.duration)} of ${s.seconds} s measured` + (s.ended ? `, then ${s.ended}` : '') + (s.hiddenMs ? `, with ${sec(s.hiddenMs)} s hidden and left out` : '') +
-      `. Canvas ${before}` + (after === before ? '.' : ` to ${after}.`),
-    `Quality ${s.quality}, ${s.fps === 'uncapped' ? 'Match display' : `${s.fps} fps`}. Level ${first}` +
-      (s.levelsAt.length ? ` to ${final}, changed at ${s.levelsAt.map(sec).join(', ')} s.` : ', unchanged.'),
-    `${s.drawn} frames drawn, ${s.skipped} skipped to hold the frame rate, ${s.gpuTimed} timed on the GPU.` +
-      (s.errors ? ` Graphics errors: ${s.errors}.` : ''),
-  ].map(t => element('p', t));
+  const clusters = s.clusters.map(({ gaps, at, ms, longest: { at: then, ms: gap, before: f }, change }) => element('p',
+    element('b', (gaps > 1 ? `${gaps} gaps within ${sec(ms)} s from ${sec(at)} s, longest ` : 'One gap, ') + `${one(gap)} ms at ${sec(then)} s. `),
+    `Frame before that: ${f.steps} ${f.steps === 1 ? 'step' : 'steps'}, JavaScript ${cost(f.cpuMs)}, GPU ${cost(f.gpuMs)}. ` +
+      (!change ? `No recorded change within ${NEAR / 1000} s.` : `${change.text} ` +
+        (change.away ? `${sec(Math.abs(change.away))} s ${change.away < 0 ? 'earlier' : 'later'}.` : 'in that time.'))));
   const table = element('table', element('tr', ...['ms', 'Median', 'p95', 'Worst'].map(t => element('th', t))),
     row('Between frames', s.gapMs), row('JavaScript', s.cpuMs), row('GPU', s.gpuMs));
-  if (!s.gapMs) return [...text, table, element('p', 'Too few frames to look for stutter.')];
-
-  const found = `Gaps over ${s.limit.toFixed(0)} ms: ${s.long}.` +
-    (s.cluster ? ` Largest cluster: ${s.cluster.gaps} within ${sec(s.cluster.ms)} s, from ${sec(s.cluster.at)} s.` : s.long > 1 ? ' No cluster.' : '');
-  const worst = s.worst.map(({ at, ms, before: f, change }) => element('p',
-    element('b', `${one(ms)} ms at ${sec(at)} s. `),
-    `Frame before it: ${f.steps} ${f.steps === 1 ? 'step' : 'steps'}, JavaScript ${cost(f.cpuMs)}, GPU ${cost(f.gpuMs)}. ` +
-      (!change ? `No recorded change within ${NEAR / 1000} s.` : change.away ? `${change.text}, ${sec(Math.abs(change.away))} s ${change.away < 0 ? 'before' : 'after'} it.` : `${change.text} during it.`)));
-  return [...text, table, element('p', found), ...worst];
+  const [first, final] = s.levels, [before, after] = s.canvas;
+  return [
+    element('p', !s.gapMs ? 'Too few frames to look for stutter.' : s.long ? `Long gaps: ${s.long}. Separate times: ${s.times}.` : 'No long gaps.'),
+    ...clusters,
+    table,
+    ...[
+      `Quality ${s.quality}, ${s.fps === 'uncapped' ? 'Match display' : `${s.fps} fps`}. Level ${first}` +
+        (s.levelsAt.length ? ` to ${final}, changed at ${s.levelsAt.map(sec).join(', ')} s.` : ', unchanged.'),
+      `${sec(s.duration)} of ${s.seconds} s measured` + (s.ended ? `, then ${s.ended}` : '') + (s.hiddenMs ? `, with ${sec(s.hiddenMs)} s hidden and left out` : '') +
+        `. Canvas ${before}` + (after === before ? '.' : ` to ${after}.`),
+      `${s.drawn} frames drawn, ${s.skipped} skipped to hold the frame rate, ${s.gpuTimed} timed on the GPU.` +
+        (s.errors ? ` Graphics errors: ${s.errors}.` : ''),
+      s.version,
+    ].map(t => element('p', t)),
+  ];
 }
 
-/**
- * Records the loop once and leaves a button that opens the result. `lost` says whether the
- * fire stopped for good, and `settle` puts tools away so a dialog can open.
- */
-export async function checkStutter(record: (seconds: number) => Promise<Recording>, lost: () => boolean, settle: () => void): Promise<void> {
-  document.head.append(element('style', CSS));
-  const note = element('div', `Checking for stutter for ${SECONDS} s`);
-  note.id = 'stutter';
-  note.setAttribute('role', 'status');
-  document.body.append(note);
-  const recording = await record(SECONDS).catch(() => undefined);
-  if (lost()) return note.remove();
-  if (!recording) {
-    note.textContent = 'The stutter check could not start. Reload to try again.';
-    return;
-  }
-
-  const dialog = element('dialog'), close = element('button', 'Close'), show = element('button', 'Show stutter check');
-  dialog.id = 'stutters';
-  dialog.setAttribute('aria-label', 'Stutter check');
-  dialog.append(element('div', element('h2', 'Stutter check'), close), ...lines(stutters(recording)));
-  // A tap on the text leaves the focus on the page, whose keys work on the fire.
-  const keep = (e: Event): void => e.stopPropagation();
-  close.type = show.type = 'button';
-  close.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => {
-    window.removeEventListener('keydown', keep, true);
-    dialog.remove();
-  });
-  show.addEventListener('click', () => {
-    settle();
-    note.remove();
+/** Opens a result over the fire until it is closed. */
+function show(result: ReturnType<typeof stutters>): Promise<void> {
+  return new Promise(closed => {
+    const dialog: HTMLDialogElement = element('dialog', element('div', element('h2', 'Stutter check'), button('Close', () => dialog.close())), ...lines(result));
+    // A tap on the text leaves the focus on the page, whose keys work on the fire.
+    const keep = (e: Event): void => e.stopPropagation();
+    dialog.id = 'stutters';
+    dialog.setAttribute('aria-label', 'Stutter check');
+    dialog.addEventListener('close', () => {
+      window.removeEventListener('keydown', keep, true);
+      dialog.remove();
+      closed();
+    });
     document.body.append(dialog);
     window.addEventListener('keydown', keep, true);
     dialog.showModal();
   });
-  // The page never opens the result by itself: a finger may be at work in the fire.
-  note.replaceChildren(show);
+}
+
+/**
+ * Records the loop once, then again each time someone asks, until they hide the check. `lost`
+ * says whether the fire stopped for good, and `settle` puts tools away and focuses the fire.
+ */
+export async function checkStutter(record: (seconds: number) => Promise<Recording>, lost: () => boolean, settle: () => void): Promise<void> {
+  const style = element('style', CSS), note = element('div');
+  note.id = 'stutter';
+  note.setAttribute('role', 'status');
+  document.head.append(style);
+  document.body.append(note);
+  const ask = (said: string, ...labels: string[]): Promise<string> => new Promise(answer => {
+    note.replaceChildren(said, ...labels.map(label => button(label, () => {
+      settle();
+      note.replaceChildren();
+      answer(label);
+    })));
+  });
+  for (let again = true; again;) {
+    note.textContent = `Checking for stutter for ${SECONDS} s`;
+    const result = await record(SECONDS).then(stutters, () => undefined);
+    if (lost()) break;
+    if (result) {
+      // The result never opens by itself: a finger may be at work in the fire.
+      await ask('', 'Show stutter check');
+      await show(result);
+    }
+    again = await ask(result ? '' : 'The check could not start.', 'Check again', 'Hide') === 'Check again';
+  }
+  note.remove();
+  style.remove();
 }

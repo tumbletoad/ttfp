@@ -272,13 +272,20 @@ With `profile` in the address, `record` times each stage of the step and the fra
 
 Preview can time its own frames on the phone. The result stays on the page and is not stored or sent.
 
-1. Open [Preview with `stutter=1`](https://tumbletoad.github.io/ttfp/?stutter=1).
-2. Tend the fire or leave it alone for 30 seconds. Keep the page in front.
-3. If the thermometer is out, put it away.
+1. Open [Preview with `stutter=1`](https://tumbletoad.github.io/ttfp/?stutter=1). The first check starts by itself.
+2. Tend the fire or leave it alone for 30 seconds. Keep the page in front, and note when you add wood or use a tool.
+3. If a tool or the thermometer is in hand, put it away.
 4. Tap **Show stutter check** at the bottom left and take a screenshot.
+5. Close the result. When the fire stutters later on, tap **Check again**. **Hide** removes the check until you reload.
 
-Reload the page to try again. Preview then lights a fresh fire, so each check covers the first 30 seconds after the first picture.
+A reload lights a fresh fire on Preview. **Check again** measures the fire you have.
 
-A long gap is more than 45 ms between two drawn frames, or 1.75 times the median gap if that is more. Frames skipped to hold the frame rate do not make a gap that long. One missed refresh at 60 Hz does not either, so look for those in the p95. Time in a hidden tab is left out. Long gaps up to one second apart form a cluster.
+A gap is the time between two drawn frames. It is long when it lasts more than 30 ms, or 45 ms at 30 fps, and the browser took over 1.75 times its usual wait to offer a frame in it. Long gaps up to a second apart form a cluster. The result shows the cluster with the most gaps first, then those with the longest gaps, at most three in all. For each it gives the drawn frame before the longest gap and the nearest change of quality level, canvas size, frame rate or fire within a second. Level 0 is the best.
 
-The result describes up to three of the longest gaps. For each it gives the times of the drawn frame before it and the nearest change of quality level, canvas size, frame rate or fire within a second. Level 0 is the best. These facts show what happened around a gap, not what caused it.
+Keep these limits in mind:
+
+- The facts show what happened around a gap, not what caused it. The check does not know when you add wood or use a tool.
+- A fire that is slow all the time has few long gaps. Look at the median.
+- A short burst can leave the median and the p95 as they were. Look at the clusters.
+- **JavaScript** covers the step and the draw of a frame, not other work of the page or the browser.
+- The check adds a little work of its own to each frame. Time in a hidden tab is left out.
