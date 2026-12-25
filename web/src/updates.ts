@@ -25,13 +25,14 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
   if (path !== site && path !== site + 'index.html') return () => {};
 
   const offer = document.getElementById('update')!;
-  const tip = gear.querySelector<HTMLElement>('.tip')!;
   const period = (preview ? 2 : 15) * 60_000;
-  let last = Date.now(), dismissed = '', pending = '';
-  function mark(build: string) {
-    pending = build;
-    tip.textContent = build ? 'Settings · Update' : 'Settings';
-    gear.classList.toggle('update', !!build);
+  let last = Date.now(), dismissed = '', shown = '';
+  let pending: { id: string; title: string } | undefined;
+  function mark(next?: typeof pending) {
+    pending = next;
+    if (next) gear.setAttribute('aria-label', 'Settings · Update available');
+    else gear.removeAttribute('aria-label');
+    gear.classList.toggle('update', !!next);
   }
   async function check() {
     if (document.hidden || Date.now() - last < period) return;
@@ -42,7 +43,10 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
       });
       if (!response.ok) return;
       const text = await response.text();
-      mark(text !== dismissed && updateFor(current, preview, text) ? text : '');
+      const title = updateFor(current, preview, text);
+      // The second line is the repository revision. It can change without a new Web build.
+      const id = text.split('\n')[0];
+      mark(title && id !== dismissed ? { id, title } : undefined);
     } catch { /* Offline or between deployments. Keep the current fire running. */ }
   }
   window.setInterval(check, period);
@@ -50,8 +54,8 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
 
   document.getElementById('refresh')!.addEventListener('click', () => location.reload());
   document.getElementById('later')!.addEventListener('click', () => {
-    dismissed = pending;
-    mark('');
+    dismissed = shown;
+    if (pending?.id === shown) mark();
     offer.hidden = true;
     document.querySelector<HTMLElement>('[role=tab][aria-selected=true]')!.focus();
   });
@@ -59,7 +63,8 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
   return page => {
     offer.hidden = !pending;
     if (!pending) return;
-    document.getElementById('available')!.textContent = updateFor(current, preview, pending)!;
+    shown = pending.id;
+    document.getElementById('available')!.textContent = pending.title;
     page.prepend(offer);
   };
 }

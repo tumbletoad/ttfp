@@ -198,7 +198,7 @@ body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
 }
 #panel form > * { padding-inline: 20px; }
 header {
-  display: flex; align-items: center; gap: 11px; min-height: 48px; padding-top: 8px; border-radius: 13px 13px 0 0;
+  display: flex; flex: none; align-items: center; gap: 11px; min-height: 48px; padding-block: 8px 4px; border-radius: 13px 13px 0 0;
   background: linear-gradient(#271b14, #1a1411);
 }
 header > svg { width: 25px; height: 28px; color: #ffa866; stroke-width: 1.6; }
@@ -210,13 +210,13 @@ h2 { margin: 0; font: 500 21px/1.1 Georgia, serif; letter-spacing: -.02em; }
 @media (max-width: 600px), (max-height: 500px) and (hover: none) { #panel #roomier { display: block; } }
 @container (max-width: 330px) { header > svg { display: none; } }
 #update {
-  grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, 1fr); align-items: center; gap: 6px;
   padding: 8px; margin-bottom: 12px; border-radius: 10px; background: #362317;
 }
-#update > div { flex: 1 1 150px; margin-inline: 5px; }
+#update > div { grid-column: 1 / -1; margin-inline: 5px; }
 #update strong { color: var(--gold); font-weight: 600; }
 #update #restart { margin-top: 2px; }
-#update button { flex: 1 0 auto; padding: 0 10px; min-height: 44px; border-radius: 7px; }
+#update button { padding: 0 6px; min-height: 44px; border-radius: 7px; }
 #refresh { background: #713e1d; color: #ffecd4; }
 #update button:hover { background: #84491f; }
 header button { flex: none; width: 44px; color: #dfc3a6; }
@@ -245,7 +245,7 @@ header button { flex: none; width: 44px; color: #dfc3a6; }
     linear-gradient(transparent, #080604) center bottom / 100% 13px no-repeat #1a1411;
 }
 .name { font-weight: 500; margin: 14px 0 7px; }
-.name:first-child { margin-top: 0; }
+.name:first-child, #update[hidden] + .name { margin-top: 0; }
 #volume { display: flex; grid-column: 1 / -1; align-items: center; gap: 14px; margin: 8px 0 0; font-weight: 500; }
 #volume input { flex: 1; min-width: 0; height: max(32px, 44px / var(--panel-scale, 1)); margin: 0; accent-color: var(--gold); cursor: pointer; }
 #volume span { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); }
