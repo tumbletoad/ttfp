@@ -38,9 +38,10 @@ In **Settings → Pages**, set the source to **GitHub Actions**. Restrict the `g
 
 ## Prepare a version
 
-1. Choose the edition and update its manifest, lockfile and changelog in one pull request. Move the relevant entries from **Unreleased** to a dated version heading. Keep the other edition’s version unchanged.
+1. Choose the edition and update its manifest, lockfile and changelog in one pull request. Keep the other edition’s version unchanged.
 2. Use three numbers such as `1.2.3`. A prerelease can end in `-alpha.1`, `-beta.1` or `-rc.1`. The development placeholder `0.0.0` cannot be staged.
-3. After the checks pass and the change lands, confirm the exact commit on `main` and the edition with the owner. Only create a tag with approval. Use a fresh tag for each version.
+3. After the checks pass and the change lands, build the chosen edition from a clean checkout of `main`. Run `node .github/stage.mjs web --check-release` or `node .github/stage.mjs terminal --check-release` from the repository root. This checks the build and patch notes before you create the tag.
+4. Confirm the exact commit on `main` and the edition with the owner. Only create a tag with approval. Use a fresh tag for each version.
 
 | Edition | Version files | Changelog | Example tag |
 |---|---|---|---|
@@ -48,6 +49,12 @@ In **Settings → Pages**, set the source to **GitHub Actions**. Restrict the `g
 | Terminal | [Cargo.toml](../terminal/Cargo.toml) and [Cargo.lock](../terminal/Cargo.lock) | [Terminal](../terminal/CHANGELOG.md) | `terminal-v0.4.0` |
 
 In `web/`, `npm version 1.2.3 --no-git-tag-version` updates both version files for the example above. In `terminal/`, edit the package version and run `cargo check` to refresh the lockfile. Review the diff before committing.
+
+### Patch notes
+
+Keep a short list of changes people will notice at the top of the edition’s changelog. Group related fixes into a single bullet. Use a heading such as `## 1.2.3 (unreleased)` while testing. Before tagging a full release, replace `unreleased` with the release date in `YYYY-MM-DD` format.
+
+Staging a stable tag requires one dated section for that version with at least one bullet. The release workflow shows the same notes in its job summary.
 
 ## Inspect the staged files
 
