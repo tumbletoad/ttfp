@@ -13,7 +13,8 @@ import { opt, withChrome } from './chrome.mjs';
 const shots = opt('shots'), only = opt('only');
 if (shots) mkdirSync(shots, { recursive: true });
 
-await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
+// A phone's two fingers zoom the page. Chrome on a computer needs to be told.
+await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'] }, async (browser, origin) => {
   // Manual tending on bare coals, so only the checks add wood.
   async function open(width, height, { touch = false, store = {}, reduced = false, forced = false, outside, init, preview = false } = {}) {
     const context = await browser.newContext({
@@ -1359,6 +1360,59 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       };
       await (await check(320, 480, 150)).close();
       return check(568, 320, 125);
+    },
+    // Zoom in on the settings and close them. The fire that is left in sight lets a finger look around and two zoom back.
+    async zoom() {
+      const f = await open(390, 664, { touch: true, reduced: true }), { page } = f;
+      const cdp = await page.context().newCDPSession(page);
+      const touch = (type, ...at) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y], id) => ({ x, y, id })) });
+      const lens = () => page.evaluate(() => { const { scale, offsetLeft, offsetTop } = visualViewport; return { scale, x: offsetLeft, y: offsetTop }; });
+      const press = id => page.evaluate(s => document.querySelector(s).click(), id);
+      const pinch = async (from, to) => {
+        // One finger always lands first.
+        await touch('touchStart', [195 - from, 330]);
+        await touch('touchStart', [195 - from, 330], [195 + from, 330]);
+        for (let i = 1; i <= 15; i++) {
+          const d = from + (to - from) * i / 15;
+          await touch('touchMove', [195 - d, 330], [195 + d, 330]);
+          await settle(page, 16);
+        }
+        await touch('touchEnd');
+        await settle(page);
+        return lens();
+      };
+      const drag = async (from, to) => {
+        const finger = await hand(page, 'finger');
+        await finger.down(195, from);
+        await finger.move(195, to);
+        await finger.up();
+        await settle(page);
+        return lens();
+      };
+      const zoomed = async () => {
+        await press('#gear');
+        for (let i = 0; i < 4 && (await lens()).scale < 1.8; i++) await pinch(40, 80);
+        assert.ok((await lens()).scale > 1.5, 'the settings zoom');
+        await press('#embers');
+        await settle(page);
+      };
+      assert.equal((await pinch(40, 120)).scale, 1, 'the fire at its own size keeps two fingers');
+      await zoomed();
+      const from = await lens();
+      assert.notEqual((await drag(200, 420)).y, from.y, 'a finger looks around');
+      assert.equal((await pinch(150, 30)).scale, 1, 'two zoom back');
+      // A tool keeps its finger, and two still zoom back. So does the thermometer.
+      for (const [name, take] of [['water', '[data-tool=water]'], ['the thermometer', '#probe']]) {
+        await zoomed();
+        await press(take);
+        await settle(page);
+        const held = await lens();
+        assert.deepEqual(await drag(300, 420), held, `${name} keeps its finger`);
+        assert.equal((await pinch(150, 30)).scale, 1, `two zoom back from ${name}`);
+        assert.equal(await page.evaluate(() => document.body.matches('.zoomed, .sweeping, .carrying')), false, `${name} rests`);
+        await page.keyboard.press('Escape');
+      }
+      return f;
     },
     // The instrument hides what is behind it, so nothing can be removed there unseen.
     async glass() {

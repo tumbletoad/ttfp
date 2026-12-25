@@ -570,6 +570,10 @@ body.beside:not(.mouse, .remote) .compact #thermo-read { right: calc(50px * var(
 body.beside #off { right: auto; left: calc(100% + 6px); bottom: calc(50% - 22px); }
 body:not(.mouse, .remote) .compact #off { display: flex; pointer-events: auto; }
 body:is(.carrying, .sweeping, .lifting) .compact #off { display: none; }
+/* Settings let two fingers zoom the page, which leaves little but the fire in sight. So two fingers then zoom anywhere,
+   and with empty hands one finger looks around. A tool, the thermometer and a dragged tile keep that finger. */
+body.zoomed > canvas:first-child, body.zoomed :is(#thermo-read, [data-piece]), body.zoomed.tools:not(.mouse, .carrying, .sweeping, .lifting) #bar::before { touch-action: pinch-zoom; }
+body.zoomed:not(.aiming, .measuring, .carrying, .sweeping, .lifting) > canvas:first-child { touch-action: manipulation; }
 /* Without room for that, it stands next to the menu button. The readings it belongs to are moved and scaled. */
 body.low.measuring { --brow: calc(var(--top) - 5px); --foot: var(--bottom); }
 body.low.tiny { --foot: max(4px, env(safe-area-inset-bottom)); }
