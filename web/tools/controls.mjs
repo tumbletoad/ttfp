@@ -118,6 +118,53 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
   };
 
   const checks = {
+    async repeat() {
+      const f = await open(1280, 800, { reduced: true }), { page } = f, { mouse, keyboard } = page;
+      await f.embers();
+      await keyboard.press('a');
+      await settle(page, 1500);
+      const at = await f.middle(), symbols = new Set();
+      for (const tool of ['move', 'chop', 'sweep']) {
+        await mouse.move(640, 40);
+        await f.shown(tool);
+        await page.click(`[data-tool=${tool}]`);
+        await mouse.move(...at);
+        await f.hidden(tool);
+        await settle(page, 80);
+        const [cursor, shown, width] = await page.evaluate(async () => {
+          const aim = document.querySelector('#aim');
+          const cursor = getComputedStyle(document.querySelector('canvas')).cursor;
+          const style = aim.hidden ? cursor : getComputedStyle(aim, '::after').backgroundImage;
+          const image = new Image();
+          image.src = style.match(/url\("([^"]+)"\)/)?.[1] ?? '';
+          await image.decode();
+          return [cursor, image.src, image.naturalWidth];
+        });
+        assert.ok(shown.startsWith('data:image/svg+xml,') && width === 32, tool);
+        symbols.add(shown);
+        if (tool === 'chop') {
+          assert.equal(cursor, 'none');
+          assert.ok(await page.isVisible('#cut'));
+        } else assert.match(cursor, /6 6, crosshair/);
+        await f.shot('repeat-' + tool);
+        await mouse.click(...at);
+        if (tool === 'move') {
+          await page.waitForSelector('body.lifting');
+          await mouse.click(...at);
+          await page.waitForSelector('body.lifting', { state: 'detached' });
+          await settle(page, 500);
+          assert.match(await page.textContent('#intent'), /Pick up wood/);
+        }
+        assert.equal(await f.pressed(), tool);
+        await mouse.click(640, 300);
+        assert.equal(await f.pressed(), tool, 'a miss keeps the tool');
+      }
+      assert.equal(symbols.size, 3);
+      await keyboard.press('Escape');
+      assert.equal(await f.pressed(), '');
+      assert.ok(!await f.has('wood-tool'));
+      return f;
+    },
     async preview() {
       const f = await open(390, 844, { touch: true, preview: true, store: { meter: true, brightness: 'dim', ui: 125 } });
       const { page } = f;
@@ -1125,6 +1172,9 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       await choose('chop');
       await touchscreen.tap(...at);
       await settle(page, 60);
+      assert.equal(await f.pressed(), 'chop');
+      await page.tap('#intent');
+      assert.equal(await f.pressed(), '', 'a finger can put the axe away');
       assert.equal(await f.wood(), 2, 'a tap chops');
       await settle(page, 800);
       await choose('sweep');
@@ -1135,6 +1185,9 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       await finger.move(370, at[1]);
       await finger.up();
       await settle(page, 60);
+      assert.equal(await f.pressed(), 'sweep');
+      await choose('sweep');
+      assert.equal(await f.pressed(), '', 'tapping the same tile puts the broom away');
       assert.equal(await f.wood(), 0, 'a stroke below the tiles sweeps');
       await f.hidden('a stroke');
       return f;

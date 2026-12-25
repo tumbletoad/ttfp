@@ -444,6 +444,22 @@ async function start(): Promise<void> {
   const pieces = bar.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = Array.from(bar.querySelectorAll<HTMLButtonElement>('[data-piece], [data-tool]'));
   const actionOf = (tile: HTMLElement) => (tile.dataset.piece ?? tile.dataset.tool) as Action;
+  // Use the tile drawing for both the native pointer and the arrow-key sight.
+  // The small cross marks the exact hit, clear of the tool and the cut line.
+  const cursors = new Map<Action, string>();
+  for (const tile of tools) {
+    const action = actionOf(tile);
+    if (action !== 'move' && action !== 'chop' && action !== 'sweep') continue;
+    const paths = tile.querySelector('svg')!.innerHTML;
+    const image = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="none" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 6h8M6 2v8" stroke="#1b1009" stroke-width="4"/>
+      <path d="M2 6h8M6 2v8" stroke="white" stroke-width="2"/>
+      <g transform="translate(9 9) scale(.5)">
+        <g stroke="#1b1009" stroke-width="7">${paths}</g>
+        <g stroke="#ffdfa5" stroke-width="3.5">${paths}</g>
+      </g></svg>`;
+    cursors.set(action, `url("data:image/svg+xml,${encodeURIComponent(image)}")`);
+  }
   // Each tile lists its number and any letter.
   const toolKeys = new Map(tools.flatMap(b => b.getAttribute('aria-keyshortcuts')!.toLowerCase().split(' ').map(key => [key, actionOf(b)] as const)));
   let notice = 0;
@@ -459,6 +475,9 @@ async function start(): Promise<void> {
       return;
     }
     for (const b of tools) b.setAttribute('aria-pressed', String(actionOf(b) === action));
+    const cursor = action && cursors.get(action);
+    document.body.classList.toggle('wood-tool', !!cursor);
+    document.body.style.setProperty('--wood-cursor', cursor ?? '');
     held.hidden = !action;
     lay.hidden = action !== kind;
     const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
