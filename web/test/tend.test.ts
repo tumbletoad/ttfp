@@ -292,7 +292,7 @@ test('a chop waits for release and takes only the front piece at the last aim', 
     assert.ok(!h.mark.hidden && !h.cut.hidden);
     h.send(h.window, end, 0, 0.24, { ...down, buttons: 0 });
     assert.ok(!h.hands.busy && h.cut.hidden);
-    assert.equal(h.hands.armed, end === 'pointerup' ? 'chop' : undefined);
+    assert.equal(h.hands.armed, 'chop');
   }
   assert.equal(h.fire.chops.length, 1);
   assert.equal(h.fire.chops[0].log.grain, hit.log.grain);
@@ -1181,6 +1181,8 @@ test('a spray follows one pointer and spends a dose only on a simulation step', 
     h.hands.select(tool);
     h.send(h.canvas, 'pointerdown', 0.033, 0.244, { button: 0, buttons: 1, pointerType });
     h.hands.between();
+    // A finger first gives a second one time to land.
+    for (let i = 0; i < (pointerType === 'touch' ? 6 : 0); i++) h.step();
     assert.equal(h.fire.strokes.length, 0);
     h.step();
     h.send(h.window, 'pointermove', -0.15, 0.5, { buttons: 1, pointerType });
@@ -1397,6 +1399,68 @@ test('while the tiles are down a tap only closes them, and a hold or a stroke wo
   }
 });
 
+test('two fingers never use the tool in hand, whichever lands first and however they leave', () => {
+  const log = [0.033, 0.244] as const, bare = [-0.6, 0.7] as const;
+  for (const tool of ['sweep', 'chop', 'water', 'fuel', 'torch'] as const) for (const tiles of [false, true]) {
+    for (const [a, b] of [[log, bare], [bare, log], [log, log]]) for (const end of ['pointerup', 'pointercancel']) {
+      const h = hearth(), before = h.grains(), page = document.body.classList;
+      const one = { pointerType: 'touch', button: 0, buttons: 1 }, two = { ...one, pointerId: 2, isPrimary: false };
+      const press = (at: readonly [number, number], finger: object) => {
+        h.send(h.window, 'pointerdown', ...at, finger);
+        h.send(h.canvas, 'pointerdown', ...at, finger);
+      };
+      h.hands.select(tool);
+      if (tiles) page.add('tools');
+      press(a, one);
+      // The first finger can start to drift before the second one lands.
+      h.send(h.window, 'pointermove', a[0] + 0.004, a[1], one, 20);
+      if (tool === 'sweep') h.send(h.window, 'pointermove', a[0] + 0.03, a[1], one, 20);
+      h.step();
+      press(b, two);
+      for (let i = 1; i <= 20; i++) {
+        h.send(h.window, 'pointermove', a[0] + i / 100, a[1], one);
+        h.send(h.window, 'pointermove', b[0] - i / 100, b[1], two);
+        h.step();
+      }
+      h.send(h.window, end, ...a, { ...one, buttons: 0 });
+      h.send(h.window, end, ...b, { ...two, buttons: 0 });
+      h.step();
+      const what = `${tool} ${tiles} ${a} ${end}`;
+      assert.deepEqual(h.grains(), before, what);
+      assert.deepEqual([h.fire.chops.length, h.fire.strokes.length], [0, 0], what);
+      assert.ok(!h.hands.busy && !h.canvas.captured.size && h.mark.hidden && h.cut.hidden, what);
+      // The tool is still there for the next tap.
+      assert.equal(h.hands.armed, tool, what);
+      page.remove('tools');
+      press(log, one);
+      h.send(h.window, 'pointerup', ...log, { ...one, buttons: 0 }, 40);
+      h.step();
+      assert.equal(before.length - h.grains().length + h.fire.chops.length + h.fire.strokes.length, 1, what);
+    }
+  }
+});
+
+test('one finger removes the piece it taps, or all wood along a drag', () => {
+  const finger = { pointerType: 'touch', button: 0, buttons: 1 };
+  for (const use of ['tap', 'drag', 'cancel']) {
+    const h = hearth(), before = h.grains(), grain = h.fire.scene.pick(0.033, 0.244)!.log.grain;
+    h.hands.select('sweep');
+    h.send(h.canvas, 'pointerdown', 0.033, 0.244, finger);
+    if (use === 'drag') {
+      h.send(h.window, 'pointermove', 0.3, 0.25, finger, 40);
+      assert.deepEqual(h.grains(), before);
+      h.send(h.window, 'pointermove', 0.59, 0.27, finger, 80);
+      // It does not wait for the finger to lift.
+      assert.ok(!h.grains().includes(grain) && h.grains().length <= before.length - 2);
+    }
+    h.send(h.window, use === 'cancel' ? 'pointercancel' : 'pointerup', use === 'drag' ? 0.59 : 0.033, 0.25, { ...finger, buttons: 0 }, 60);
+    if (use === 'tap') assert.deepEqual(h.grains(), before.filter(g => g !== grain));
+    if (use === 'cancel') assert.deepEqual(h.grains(), before);
+    assert.equal(h.hands.armed, 'sweep');
+    assert.ok(!h.hands.busy && !h.canvas.captured.size);
+  }
+});
+
 test('no tool takes wood that something covers', () => {
   const at = { x: 0.033, y: 0.244 }, near = (p: { x: number; y: number }) => Math.abs(p.x - at.x) < 0.1 && Math.abs(p.y - at.y) < 0.1;
   for (const covered of [undefined, near]) {
@@ -1470,7 +1534,8 @@ test('a quick sweep crosses visible wood even between events and never allocates
     h.send(h.canvas, 'pointerdown', -0.18, 0.235, { pointerType, button, buttons });
     assert.ok(h.hands.busy && h.canvas.captured.has(1));
     h.send(h.window, 'pointermove', 0.59, 0.27, { pointerId: 2, pointerType, buttons });
-    assert.equal(h.grains().length, before.length - 1);
+    // A mouse takes the first piece at once.
+    assert.equal(h.grains().length, before.length - button);
     h.send(h.window, 'pointerup', 0.59, 0.27, { pointerType, button, buttons: 0 });
     assert.ok(!h.grains().includes(other));
     assert.ok(h.grains().length <= before.length - 3 && h.grains().length > 0);
