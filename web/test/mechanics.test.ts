@@ -6,7 +6,7 @@ import { Life } from '../src/life';
 import { axes, Poses } from '../src/poses';
 import { Rng, seedOf } from '../src/rng';
 import { grip, type Log, MAX_LOGS, Scene, timber } from '../src/scene';
-import { crook, extreme, pose, rim, shape, touch } from '../src/solid';
+import { crook, endRingInto, extreme, pose, rim, rimInto, shape, touch, touchInto } from '../src/solid';
 import { Wood } from '../src/wood';
 
 function hearth(seed = 17) {
@@ -551,4 +551,81 @@ test('a tumbling beam keeps both cut faces and its pitch speed through vertical'
     axes(after, refit);
     assert.ok(after.every((x, i) => Math.abs(x - frame[i]) < 0.01));
   }
+});
+
+test('rim and end-ring supports follow the cuts and taper across scratch reuse', () => {
+  const { scene } = hearth(41);
+  const k = key(scene);
+  const pieces = [
+    shape(beam(scene, 0, 0.3), k),
+    shape({ ...beam(scene, 0.02, 0.36, 0.01), cuts: 2, roll: 1.3 }, k),
+    shape(grip(scene.fresh('hand', 'twig')!, 0.5, [0.01, 0.34, -0.01], 0.6, 0.25), k),
+    shape(grip(scene.fresh('hand', 'split')!, 0.5, [-0.02, 0.38, 0.02], -0.4, -0.3), k),
+  ];
+  const rOut = { side: 0, up: 0 }, eOut = { s: 0, r: 0 };
+  for (const p of pieces) {
+    for (const [side, up] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.4], [-0.4, 0.9], [0.5, -0.8]]) {
+      for (const sec of [p.bark, p.flat, ...p.caps]) {
+        // Find the farthest point on the clipped circle without using cached corner coordinates.
+        const u = p.c * side + p.s * up, v = p.c * up - p.s * side;
+        const length = Math.hypot(u, v);
+        const x = u / length, y = v / length;
+        const score = (q: { x: number; y: number }) => u * q.x + v * q.y;
+        const best = length && x <= sec.split && 0.95 * y - 0.32 * x <= sec.bevel
+          ? { x, y } : sec.corners.reduce((a, b) => score(a) >= score(b) ? a : b);
+        rimInto(p, side, up, sec, rOut);
+        assert.ok(Math.abs(rOut.side - sec.radius * (p.c * best.x - p.s * best.y)) < 1e-12);
+        assert.ok(Math.abs(rOut.up - sec.radius * (p.s * best.x + p.c * best.y)) < 1e-12);
+        for (const index of [0, 3]) {
+          const r = p.radii[index], slope = (p.radii[index === 0 ? 1 : 2] - r) / (p.length / 3);
+          const fraction = 0.16 + 0.55 * Math.max(0, Math.hypot(rOut.side, rOut.up) - 0.78);
+          const inset = fraction * Math.min(0.35 * p.length, r / (1 - fraction * slope));
+          endRingInto(p, index, r, rOut.side, rOut.up, eOut);
+          assert.ok(Math.abs(eOut.s - (index === 0 ? p.start + inset : p.end - inset)) < 1e-12);
+          assert.ok(Math.abs(eOut.r - (r + slope * inset)) < 1e-12);
+        }
+      }
+    }
+  }
+});
+
+test('a contact scratch record survives alternating hits and misses at the margin', () => {
+  const { scene } = hearth(41);
+  const k = key(scene), first = beam(scene, 0, 0.3);
+  const a = shape({ ...first, roll: first.roll! + Math.PI }, k);
+  const hit = { x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, gap: 0 };
+  // Along the uncut sides the distance is the centre separation minus the two bark radii.
+  for (const gap of [0.002, 0.004, -0.001, 0.008, 0.001]) {
+    const z = 2 * a.radii[0] * a.bark.radius + gap;
+    const b = shape(beam(scene, 0, 0.3, z), k);
+    assert.equal(touchInto(a, b, 0.003, hit), gap < 0.003);
+    if (gap < 0.003) {
+      assert.ok(Math.abs(hit.gap - gap) < 1e-6);
+      assert.ok(hit.nz > 0.999);
+    }
+  }
+});
+
+test('depth-separated and bowed piles keep every contact through wake propagation and settling', () => {
+  let { scene } = hearth(19);
+  for (const z of [-0.075, 0.075]) {
+    scene = sleep(scene.place(beam(scene, 0, 0.24, z))!);
+  }
+  // Drop a bowed twig across both rails and a heavy log onto one rail so sleepers wake through the chain.
+  const twig = grip(scene.fresh('hand', 'twig')!, 0.5, [0, 0.34, 0], Math.PI / 2);
+  scene = sleep(scene.place(twig)!);
+  const drop = beam(scene, 0.02, 0.44, 0.075);
+  scene = sleep(scene.place(drop)!);
+  const k = key(scene);
+  for (let i = 0; i < scene.logs.length; i++) {
+    for (let j = i + 1; j < scene.logs.length; j++) {
+      const gap = touch(shape(scene.logs[i], k), shape(scene.logs[j], k))?.gap ?? 0;
+      assert.ok(gap > -0.003, `excessive overlap ${gap} between ${i} and ${j}`);
+    }
+  }
+  const loads = scene.loads();
+  const weight = loads.reduce((sum, l) => sum + 9.81 * l.mass, 0);
+  const bedSupport = loads.reduce((sum, l) =>
+    sum + l.contacts.reduce((s, c) => s + (c.other === undefined ? c.force : 0), 0), 0);
+  assert.ok(bedSupport > 0.85 * weight && bedSupport < 1.15 * weight);
 });
