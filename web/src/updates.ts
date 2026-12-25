@@ -27,7 +27,7 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
   const offer = document.getElementById('update')!;
   const period = (preview ? 2 : 15) * 60_000;
   const dismissed = new Set<string>();
-  let last = Date.now(), shown = '';
+  let due = Date.now() + period, timer = 0, shown = '';
   let pending: { id: string; title: string } | undefined;
   function hideOffer() {
     if (offer.contains(document.activeElement)) {
@@ -45,8 +45,6 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
     gear.classList.toggle('update', !!next);
   }
   async function check() {
-    if (document.hidden || Date.now() - last < period) return;
-    last = Date.now();
     try {
       const response = await fetch('./version.txt', {
         cache: 'no-store', credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(6000),
@@ -59,8 +57,19 @@ export function updates(gear: HTMLButtonElement, current: string, preview: boole
       mark(title && !dismissed.has(id) ? { id, title } : undefined);
     } catch { /* Offline or between deployments. Keep the current fire running. */ }
   }
-  window.setInterval(check, period);
-  document.addEventListener('visibilitychange', check);
+  // An early tick needs only the remaining delay. A hidden tab can wait until it returns.
+  function schedule() {
+    clearTimeout(timer);
+    if (document.hidden) return;
+    const now = Date.now();
+    if (now >= due) {
+      due = now + period;
+      void check();
+    }
+    timer = window.setTimeout(schedule, Math.min(period, due - now));
+  }
+  schedule();
+  document.addEventListener('visibilitychange', schedule);
 
   document.getElementById('refresh')!.addEventListener('click', () => location.reload());
   document.getElementById('later')!.addEventListener('click', () => {
