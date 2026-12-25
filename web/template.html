@@ -232,9 +232,11 @@ header > svg { width: 25px; height: 28px; color: #ffa866; stroke-width: 1.6; }
 .title { flex: 1; }
 h2 { margin: 0; font: 500 21px/1.1 Georgia, serif; letter-spacing: -.02em; }
 #panel .title p { margin: 2px 0 0; line-height: 1.2; }
-#edition { position: relative; display: inline-block; color: #e5b789; overflow-wrap: anywhere; text-underline-offset: 3px; text-decoration-color: #e5b78980; }
+#edition {
+  display: inline-block; min-width: 36px; margin: -6px -4px; padding: 6px 4px; overflow-wrap: anywhere;
+  color: #e5b789; text-underline-offset: 3px; text-decoration-color: #e5b78980;
+}
 #edition:is(:hover, :focus-visible) { color: var(--gold); text-decoration-color: currentColor; }
-#edition::after { content: ""; position: absolute; inset: -5px -4px; }
 #panel #roomier { display: none; }
 @media (max-width: 600px), (max-height: 500px) and (hover: none) { #panel #roomier { display: block; } }
 @container (max-width: 330px) { header > svg { display: none; } }
