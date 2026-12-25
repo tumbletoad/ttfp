@@ -23,6 +23,7 @@ import { Thermometer } from './thermo';
 import { Speaker, type SoundSettings } from './speaker';
 import { Timber } from './timber';
 import { INSIDE, type Method, type Passes, type Report, Timing } from './timing';
+import { updates } from './updates';
 
 /** Render scales and grid rows the governor steps through, best first. */
 const LEVELS: { scale: number; rows: number }[] = [
@@ -490,6 +491,7 @@ async function start(): Promise<void> {
 
   // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
+  const showUpdate = updates(gear, PAGE_VERSION, preview);
   const fpsChoice = choices.namedItem('fps') as RadioNodeList;
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const brightnessChoice = choices.namedItem('brightness') as RadioNodeList;
@@ -701,6 +703,7 @@ async function start(): Promise<void> {
     });
     // Keep the links in the active tab's scroll area on short screens.
     pages[index].append(links);
+    showUpdate(pages[index]);
     if (index === 2) {
       pages[2].querySelector('details[open]')?.removeAttribute('open');
       pages[2].scrollTop = 0;
@@ -1045,7 +1048,7 @@ async function start(): Promise<void> {
           return;
         }
         const sibling = dx < 0 ? target.previousElementSibling : target.nextElementSibling;
-        const across = target.parentElement?.matches('header, .actions, #manual-note, #links') &&
+        const across = target.parentElement?.matches('header, .actions, #manual-note, #links, #update') &&
           sibling?.matches('button, a') && sibling.checkVisibility() ? dx : 0;
         const step = input && target.type === 'radio' && key === 'enter' ? 1 : dy || across;
         if (!step) return;

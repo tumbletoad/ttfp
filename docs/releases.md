@@ -30,7 +30,9 @@ CI checks the built page against its package version, fingerprint and source rev
 
 Open [TT Fireplace Preview](https://tumbletoad.github.io/ttfp/) without signing in. Each new visit or reload starts with the default settings and a fresh fire. Switching tabs keeps the current fire unless the browser discards the tab. If the graphics device restarts, the page keeps the settings and pile through its recovery attempt. The regular site and the offline file still remember settings between visits.
 
-Each push to `main` builds the offline page. After Web checks pass, the workflow uploads a copy with preview metadata, the link image and both licenses. A separate job checks that the commit is still at the tip of `main`, deploys to GitHub Pages and checks the revision served over HTTPS. An older build skips publication when a newer commit has landed.
+Each push to `main` builds the offline page. After Web checks pass, the workflow uploads a copy with preview metadata, `version.txt`, the link image and both licenses. A separate job checks that the commit is still at the tip of `main`, deploys to GitHub Pages and checks the revision and version file served over HTTPS. An older build skips publication when a newer commit has landed.
+
+On Preview, the version file contains the Web version with its content fingerprint and the short commit ID. Only a change to the Web build prompts a refresh. On the release site, the version file is a copy of the verified `SOURCE.txt`. Only a newer stable version prompts a refresh.
 
 If publication fails, open **Web preview** for the current tip in Actions. Choose **Re-run failed jobs** to retry deployment with the same artifact. After one day, the artifact expires. Choose **Re-run all jobs** to rebuild it.
 
@@ -85,7 +87,7 @@ git tag -a web-v1.2.3 -m web-v1.2.3
 git push origin refs/tags/web-v1.2.3
 ```
 
-Check that **Stage Web → deploy** succeeded. After checks and staging, the job verifies the newest stable tag and the ZIP contents. It uploads only [the page](https://fire.ttasks.app/), `fireplace.jpg`, `LICENSE-APACHE.txt` and `LICENSE-MIT.txt`. For releases after 1.0.0 it immediately compares each HTTPS response with the staged file.
+Check that **Stage Web → deploy** succeeded. After checks and staging, the job verifies the newest stable tag and the ZIP contents. It uploads only [the page](https://fire.ttasks.app/), `version.txt`, `fireplace.jpg`, `LICENSE-APACHE.txt` and `LICENSE-MIT.txt`. For releases after 1.0.0 it immediately compares each HTTPS response with the staged file.
 
 **First launch only (`web-v1.0.0`).** Keep later releases on hold through these steps.
 

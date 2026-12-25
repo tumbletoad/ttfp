@@ -50,8 +50,11 @@ jobs:
         if: steps.tip.outputs.current == 'true'
         run: |
           for attempt in {1..6}; do
-            if curl -fsS --max-time 20 "https://tumbletoad.github.io/ttfp/?v=$GITHUB_SHA" -o page &&
-               grep -Fq "data-commit=\"${GITHUB_SHA:0:12}\"" page; then exit 0; fi
+            site=https://tumbletoad.github.io/ttfp
+            if curl -fsS --max-time 20 "$site/?v=$GITHUB_SHA" -o page &&
+               curl -fsS --max-time 20 "$site/version.txt?v=$GITHUB_SHA" -o version &&
+               grep -Fxq "${GITHUB_SHA:0:12}" version &&
+               grep -Fq "data-version=\"$(head -1 version)\" data-commit=\"${GITHUB_SHA:0:12}\"" page; then exit 0; fi
             sleep 5
           done
           echo "Preview did not serve $GITHUB_SHA" >&2
