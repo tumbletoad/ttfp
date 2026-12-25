@@ -1,7 +1,7 @@
 {
   "name": "ttfp-web",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "TT Fireplace, a wood fire for browsers with WebGPU.",
   "license": "MIT OR Apache-2.0",
   "type": "module",

@@ -1905,8 +1905,11 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         const f = await open(width, height, { ...options, outside: asked }), { page } = f, { keyboard } = page, what = `${width}x${height}, ${how}`;
         assert.equal(await page.title(), 'TT Fireplace');
         assert.equal(await page.locator('meta[property="og:title"]').getAttribute('content'), 'TT Fireplace — An Interactive Fireplace');
-        const all = page.locator('a[href^="http"]');
+        const all = page.locator('#links a[href^="http"]');
+        const edition = page.locator('#edition');
+        const notes = 'https://github.com/tumbletoad/ttfp/blob/main/web/CHANGELOG.md';
         await settle(page);
+        assert.ok(!await edition.isVisible());
         assert.equal(await all.filter({ visible: true }).count(), 0, `${what}: only in Settings`);
         if (how === 'finger') {
           await page.touchscreen.tap(width / 2, height * 0.3);
@@ -1946,6 +1949,26 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
           await all.first().scrollIntoViewIfNeeded();
         }
         assert.deepEqual(asked.map(r => r.url()), [], `${what}: nothing before one is chosen`);
+        const version = await page.evaluate(() => document.documentElement.dataset.version.split('+')[0].slice(4));
+        assert.equal(await edition.innerText(), version);
+        const reading = page.waitForEvent('popup');
+        if (how === 'finger') await edition.tap();
+        else if (how === 'mouse') await edition.click();
+        else {
+          for (let i = 0; i < 5 && await f.focus() !== 'edition'; i++) await keyboard.press(how === 'remote' ? 'ArrowUp' : 'Shift+Tab');
+          assert.equal(await f.focus(), 'edition');
+          await keyboard.press('Enter');
+        }
+        const tab = await reading;
+        await tab.waitForLoadState();
+        assert.equal(tab.url(), notes);
+        assert.deepEqual(await tab.evaluate(() => [window.opener, document.referrer]), [null, '']);
+        await tab.close();
+        await page.bringToFront();
+        assert.ok(await page.evaluate(() => window.ttfp.ready && document.querySelector('#panel').open));
+        assert.deepEqual(went(), [notes]);
+        asked.length = 0;
+        await page.locator('#hearth').focus();
         const seen = [];
         for (const [id, name, site] of links) {
           const link = page.locator('#' + id), opened = page.waitForEvent('popup');
@@ -1985,6 +2008,8 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         assert.equal(await page.locator('a[href^="mailto:"]').count(), 0);
         for (const tab of ['screen', 'keys', 'hearth']) {
           await page.click('#' + tab);
+          assert.ok(await edition.isVisible());
+          assert.equal(await edition.getAttribute('href'), notes);
           const footer = page.getByRole('navigation', { name: 'Links' });
           await footer.scrollIntoViewIfNeeded();
           assert.deepEqual(await footer.getByRole('link').evaluateAll(as => as.map(a => a.href)), sites, tab);
