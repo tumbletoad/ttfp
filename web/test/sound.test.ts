@@ -10,8 +10,10 @@ import { hearth } from './hearth';
 
 // Record starts against a controllable audio clock. tools/controls.mjs checks actual playback.
 function listen() {
-  const starts: { offset: number; rate: number }[] = [];
-  const node = { connect: (to: unknown) => to };
+  const starts: { offset: number; rate: number; level: number }[] = [];
+  type Output = { gain?: { value?: number } };
+  const outputs = new WeakMap<object, Output>();
+  const node = { connect(to: Output) { outputs.set(this, to); return to; } };
   const clock = {
     currentTime: 1,
     createGain: () => ({ ...node, gain: { setTargetAtTime() {}, setValueCurveAtTime() {} } }),
@@ -20,7 +22,10 @@ function listen() {
     createBufferSource() {
       const playbackRate = { value: 1 };
       return { ...node, playbackRate, stop() {}, start(_time: number, offset: number) {
-        starts.push({ offset, rate: playbackRate.value });
+        // Follow the voice through its fade to the first level set by the mixer.
+        let out = outputs.get(this);
+        while (out && out.gain?.value === undefined) out = outputs.get(out);
+        starts.push({ offset, rate: playbackRate.value, level: out?.gain?.value ?? 0 });
       } };
     },
   };
@@ -57,6 +62,37 @@ test('the first hot contact can hiss even if the stream hit cold wood first', ()
   assert.equal(starts.length, 3, 'a simultaneous fuel hit has its own splash and no steam');
 });
 
+test('a fuel pour starts with one soft contact, even on hot wood', () => {
+  const { mix, starts, clock } = listen();
+  mix.land('water', 0, 1, 0);
+  for (let i = 0; i < 60; i++) {
+    mix.land('fuel', 0, 1, 1);
+    clock.currentTime += DT;
+  }
+  assert.equal(starts.length, 2);
+  assert.ok(starts[1].level > 0 && starts[1].level < starts[0].level / 2);
+  clock.currentTime += 0.5;
+  mix.land('fuel', 0, 1, 1);
+  assert.equal(starts.length, 3, 'a new pour can be heard');
+});
+
+test('a spark burst after a lull can be heard without ticking for every spark', t => {
+  t.mock.method(Math, 'random', () => 0.95); // Skip every optional snap.
+  const { mix, starts, clock } = listen();
+  const burst = mix.bursts['heard'];
+  clock.currentTime += 3;
+  burst(0.25, 1, 0);
+  assert.equal(starts.length, 0);
+  burst(0.25, 2, 0);
+  assert.equal(starts.length, 1);
+  clock.currentTime += 0.1;
+  burst(0.25, 4, 0);
+  assert.equal(starts.length, 1, 'one accent for a close cluster');
+  clock.currentTime += 3;
+  burst(-0.2, 2, 0);
+  assert.equal(starts.length, 2, 'the next distinct burst sounds too');
+});
+
 test('a stream in flight can splash without boosting the next press into open air', () => {
   const liquids = ['water', 'fuel'] as const;
   for (const first of liquids) for (const second of liquids) {
@@ -80,6 +116,20 @@ test('a stream in flight can splash without boosting the next press into open ai
   }
 });
 
+test('two logs landing together give one strong knock and a softer second one', () => {
+  const { mix, starts, clock } = listen();
+  const log: Landing = { grain: 1, x: -0.5, z: 0, mass: 1, energy: 0.4, speed: 1.2, on: 'wood' };
+  mix.strike(log);
+  clock.currentTime += 0.05;
+  mix.strike({ ...log, grain: 2 });
+  clock.currentTime += 0.5;
+  mix.strike({ ...log, grain: 3 });
+  assert.equal(starts.length, 3);
+  assert.ok(starts.every(s => s.rate >= 0.85 && s.rate <= 1.05), 'heavy logs stay near the recorded pitch');
+  assert.ok(starts[1].level > 0 && starts[1].level < 0.7 * starts[0].level);
+  assert.equal(starts[2].level, starts[0].level, 'a separate landing has its full weight');
+});
+
 test('a log gets one light rebound while new pieces can land in quick succession', () => {
   const { mix, starts, clock } = listen();
   const log: Landing = { grain: 1, x: -0.5, z: 0, mass: 1, energy: 0.4, speed: 1.2, on: 'wood' };
@@ -89,6 +139,7 @@ test('a log gets one light rebound while new pieces can land in quick succession
     mix.strike({ ...log, energy: 0.12 });
   }
   assert.equal(starts.length, 2);
+  assert.ok(starts[1].level < starts[0].level / 4, 'the rebound sits behind the first impact');
   for (let grain = 2; grain < 12; grain++) {
     clock.currentTime += 0.03;
     mix.strike({ ...log, grain, mass: 0.02 });
