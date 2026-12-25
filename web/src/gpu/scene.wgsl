@@ -191,19 +191,39 @@ fn log_bound(l: Log) -> f32 {
   return 1.09 * max(l.ra, l.rb) * max(max(l.girth.x, l.girth.y), max(l.girth.z, l.girth.w)) + bow;
 }
 
-// PCG hash for the wood and coals.
+// PCG hash for the wood and coals, in its two steps.
 fn coal_hash(v: u32) -> u32 {
-  let s = v * 747796405u + 2891336453u;
+  return coal_mix(coal_state(v));
+}
+
+fn coal_state(v: u32) -> u32 {
+  return v * 747796405u + 2891336453u;
+}
+
+fn coal_mix(s: u32) -> u32 {
   let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
   return (w >> 22u) ^ w;
 }
 
+// The first step only multiplies and adds, so the next cell differs by a constant.
+// These are 0x9e3779b9 and 0x85ebca6b times its multiplier, modulo 2^32.
+const CELL_X: u32 = 0xde500ecdu;
+const CELL_Y: u32 = 0x1fd3daa7u;
+
+fn cell_state(seed: u32, x: i32, y: i32) -> u32 {
+  return coal_state(seed) + u32(x) * CELL_X + u32(y) * CELL_Y;
+}
+
 fn cell_hash(seed: u32, x: i32, y: i32) -> u32 {
-  return coal_hash(seed + u32(x) * 0x9e3779b9u + u32(y) * 0x85ebca6bu);
+  return coal_mix(cell_state(seed, x, y));
+}
+
+fn unit_mix(s: u32) -> f32 {
+  return f32(coal_mix(s)) * (1.0 / 4294967296.0);
 }
 
 fn fhash(seed: u32, x: i32, y: i32) -> f32 {
-  return f32(cell_hash(seed, x, y)) * (1.0 / 4294967296.0);
+  return unit_mix(cell_state(seed, x, y));
 }
 
 // Value and slope in lattice units.
@@ -211,10 +231,11 @@ fn grain_sample(seed: u32, p: vec2f) -> vec3f {
   let i = vec2i(floor(p));
   let f = p - floor(p);
   let u = f * f * (3.0 - 2.0 * f);
-  let a = fhash(seed, i.x, i.y);
-  let b = fhash(seed, i.x + 1, i.y);
-  let c = fhash(seed, i.x, i.y + 1);
-  let d = fhash(seed, i.x + 1, i.y + 1);
+  let s = cell_state(seed, i.x, i.y);
+  let a = unit_mix(s);
+  let b = unit_mix(s + CELL_X);
+  let c = unit_mix(s + CELL_Y);
+  let d = unit_mix(s + CELL_X + CELL_Y);
   let lo = mix(a, b, u.x);
   let hi = mix(c, d, u.x);
   let slope = vec2f(mix(b - a, d - c, u.y), hi - lo);
