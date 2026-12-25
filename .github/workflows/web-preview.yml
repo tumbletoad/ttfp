@@ -1,0 +1,58 @@
+name: Web preview
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    if: ${{ !github.event.deleted }}
+    uses: ./.github/workflows/web.yml
+    with:
+      preview: ${{ github.repository == 'tumbletoad/ttfp' }}
+
+  deploy:
+    if: github.repository == 'tumbletoad/ttfp' && needs.checks.outputs.artifact != ''
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    concurrency:
+      group: web-preview
+      queue: max
+    steps:
+      # Builds can finish out of order. Check the tip inside the deployment lock.
+      - id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [[ $tip == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo "Skipped publishing $GITHUB_SHA because main is now at $tip." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+      - id: pages
+        if: steps.tip.outputs.current == 'true'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ needs.checks.outputs.artifact }}
+      - name: Check the published revision
+        if: steps.tip.outputs.current == 'true'
+        run: |
+          for attempt in {1..6}; do
+            if curl -fsS --max-time 20 "https://tumbletoad.github.io/ttfp/?v=$GITHUB_SHA" -o page &&
+               grep -Fq "data-commit=\"${GITHUB_SHA:0:12}\"" page; then exit 0; fi
+            sleep 5
+          done
+          echo "Preview did not serve $GITHUB_SHA" >&2
+          exit 1

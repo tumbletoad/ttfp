@@ -3,9 +3,14 @@ name: Web
 on:
   pull_request:
   merge_group:
-  push:
-    branches: [main]
-  workflow_call:
+  workflow_call: # Main previews and Web releases both use this check.
+    inputs:
+      preview:
+        type: boolean
+        default: false
+    outputs:
+      artifact:
+        value: ${{ jobs.web.outputs.artifact }}
 
 permissions:
   contents: read
@@ -17,6 +22,8 @@ concurrency:
 jobs:
   web:
     runs-on: ubuntu-latest
+    outputs:
+      artifact: ${{ steps.preview.outputs.name }}
     defaults:
       run:
         working-directory: web
@@ -24,30 +31,44 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+          persist-credentials: false
       - name: Select checks
         id: scope
         working-directory: .
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: bash .github/scope.sh
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: &build inputs.preview || steps.scope.outputs.skip_web != 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm ci
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm run check
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm run check:wgsl -- --offline
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm test
         env:
           WEB_TEST_BASE: ${{ github.event.pull_request.base.sha }}
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         run: npm run build
-      - if: steps.scope.outputs.skip_web != 'true'
+      - if: *build
         working-directory: .
+        run: node .github/stage.mjs web --check
+      - if: *build
+        working-directory: .
+        run: bash .github/hosting/test.sh
+      - if: *build
+        id: preview
+        working-directory: .
+        # A full rerun creates a new artifact. Retrying just deploy reuses this one.
         run: |
-          node .github/stage.mjs web --check
-          bash .github/hosting/test.sh
+          node .github/hosting/preview.mjs "$RUNNER_TEMP/preview"
+          echo "name=github-pages-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - if: inputs.preview
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          name: ${{ steps.preview.outputs.name }}
+          path: ${{ runner.temp }}/preview

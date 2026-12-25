@@ -1,6 +1,6 @@
 # Checks and releases
 
-[TT Fireplace](../web/README.md) and [TTFireplace for Terminal](../terminal/README.md) can ship on different days and at different versions. Each release tag stages one edition. The workflows have read-only repository access. Once [Web hosting](#host-web) is enabled, approval to push a stable Web tag also authorizes deployment. Other publication requires separate owner approval.
+[TT Fireplace](../web/README.md) and [TTFireplace for Terminal](../terminal/README.md) can ship on different days and at different versions. Each release tag stages one edition. The [public preview](#preview-main) follows `main` automatically. Once [Web hosting](#host-web) is enabled, approval to push a stable Web tag also authorizes deployment to production. Other publication requires separate owner approval.
 
 ## Required checks
 
@@ -12,7 +12,7 @@ Require these five job names on `main`.
 - `check (windows-latest)`
 - `msrv`
 
-[Web](../.github/workflows/web.yml) and [CI](../.github/workflows/ci.yml) both run for every pull request, merge group and push to `main`. All five jobs report a result. [Path selection](../.github/scope.sh) runs after checkout and skips only steps inside a job.
+[Web](../.github/workflows/web.yml) and [CI](../.github/workflows/ci.yml) both run for every pull request, merge group and push to `main`. [Path selection](../.github/scope.sh) runs after checkout and skips only steps inside a job. On `main`, [Web preview](../.github/workflows/web-preview.yml) always runs the full Web checks before publishing, even for a change outside `web/`.
 
 | What changed | Checks that run |
 |---|---|
@@ -25,6 +25,16 @@ Require these five job names on `main`.
 Changes across folders combine their checks. If the base is missing or differs from the first parent, all checks run. Web can narrow the unit tests on a pull request when the dependency graph identifies the affected files. Main and release builds run the full tests for each applicable edition.
 
 CI checks the built page against its package version, fingerprint and source revision. It checks the native binary’s `--version` against its Cargo package. To repeat either check on a clean build, run `node .github/stage.mjs web --check` or `node .github/stage.mjs terminal --check` from the repository root. These checks write no artifacts. Run `bash .github/hosting/test.sh` to test the deployment checks offline.
+
+## Preview main
+
+Open [TT Fireplace Preview](https://tumbletoad.github.io/ttfp/) without signing in. Each new visit or reload starts with the default settings and a fresh fire. Switching tabs keeps the current fire unless the browser discards the tab. If the graphics device restarts, the page keeps the settings and pile through its recovery attempt. The regular site and the offline file still remember settings between visits.
+
+Each push to `main` builds the offline page. After Web checks pass, the workflow uploads a copy with preview metadata, the link image and both licenses. A separate job checks that the commit is still at the tip of `main`, deploys to GitHub Pages and checks the revision served over HTTPS. An older build skips publication when a newer commit has landed.
+
+If publication fails, open **Web preview** for the current tip in Actions. Choose **Re-run failed jobs** to retry deployment with the same artifact. After one day, the artifact expires. Choose **Re-run all jobs** to rebuild it.
+
+In **Settings → Pages**, set the source to **GitHub Actions**. Restrict the `github-pages` environment to the `main` branch. Only the deployment job needs Pages write access and an identity token. The preview uses no Cloudflare credentials or release tags.
 
 ## Prepare a version
 
@@ -76,7 +86,7 @@ Check that **Stage Web → deploy** succeeded. After checks and staging, the job
 2. Give the active version ID and commit to the domain owner. After confirming that version is still active, the owner attaches only `fire.ttasks.app` as a [custom domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/). This makes the fireplace public.
 3. Once the owner confirms HTTPS is ready, approve **web-first-verification** under **Review deployments** in the same run. This starts only the live comparison. Confirm **verify-first-launch** passes against the same artifact before announcing the site.
 
-**Reruns skip deployment even when green.** Prereleases and Terminal tags only stage artifacts. Branch pushes, pull requests and tag edits never deploy.
+**Reruns skip production deployment even when green.** Prereleases and Terminal tags only stage artifacts. Branch pushes, pull requests and tag edits never deploy to production.
 
 ### Recover
 

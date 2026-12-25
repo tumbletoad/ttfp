@@ -15,12 +15,16 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
   // Manual tending on bare coals, so only the checks add wood.
-  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false, outside, init } = {}) {
+  async function open(width, height, { touch = false, store = {}, reduced = false, forced = false, outside, init, preview = false } = {}) {
     const context = await browser.newContext({
       viewport: { width, height }, hasTouch: touch, isMobile: touch, reducedMotion: reduced ? 'reduce' : 'no-preference',
       ...(forced && { forcedColors: 'active', colorScheme: 'light' }),
     });
     context.setDefaultTimeout(4000);
+    if (preview) await context.route(origin + '/', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace('<html ', '<html data-preview ') });
+    });
     // Include requests during startup and the first navigation in a new tab without contacting the site.
     if (outside) await context.route(url => url.origin !== origin, route => {
       outside.push(route.request());
@@ -99,6 +103,35 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
   };
 
   const checks = {
+    async preview() {
+      const f = await open(390, 844, { touch: true, preview: true, store: { meter: true, brightness: 'dim', ui: 125 } });
+      const { page } = f;
+      const defaults = async () => {
+        await page.keyboard.press('h');
+        const values = await page.evaluate(() => ['feed', 'brightness', 'quality', 'ui'].map(
+          name => document.querySelector(`[name=${name}]:checked`).value,
+        ));
+        assert.deepEqual(values, ['auto', 'normal', 'auto', '100']);
+        assert.ok(!await page.isChecked('[name=meter]'));
+      };
+      const logs = () => page.evaluate(() => {
+        dispatchEvent(new Event('pagehide'));
+        return JSON.parse(sessionStorage['ttfp-web-preview-fire']).fire.scene.logs.length;
+      });
+      const saved = await page.evaluate(() => localStorage['ttfp-web']);
+      await defaults();
+      await page.click('[name=feed][value=manual]');
+      await page.click('#embers');
+      await page.keyboard.press('m');
+      assert.equal(await logs(), 0);
+      assert.equal(await page.evaluate(() => JSON.parse(sessionStorage['ttfp-web-preview']).meter), true);
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await defaults();
+      assert.ok(await logs() > 0, 'a preview reload starts a fresh pile');
+      assert.equal(await page.evaluate(() => localStorage['ttfp-web']), saved);
+      return f;
+    },
     async mouse() {
       const f = await open(1280, 800), { page } = f, { mouse, keyboard } = page;
       await f.embers();
