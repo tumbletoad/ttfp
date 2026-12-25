@@ -52,7 +52,10 @@ export class Poses {
   tick = 0;
   /** The picture still shows poses from an earlier tick. */
   behind = false;
+  /** Wood moved by hand still carries its heat. Every redraw reads that again, so none may be left out. */
+  carried = false;
   private readonly prior = new Float32Array(16 * MAX_LOGS);
+  private readonly pair = new Float32Array(32);
   refit = 0;
 
   constructor(private readonly d: GPUDevice, private readonly fuel: Wood) {
@@ -127,8 +130,10 @@ export class Poses {
       }
       this.logs.length = logs.length;
     }
-    for (const l of logs) {
-      let slot = this.slots.get(l.grain);
+    for (const next of logs) {
+      let slot = this.slots.get(next.grain);
+      // An awake piece gets a new pose every tick, even where it stays put. Treat it as asleep until it moves.
+      const l = slot && slot.now !== next && this.repeats(slot, next) ? slot.now : next;
       if (slot && !this.behind) slot.before = slot.now;
       if (slot && slot.before !== slot.now) {
         visible.push(slot.before);
@@ -205,6 +210,18 @@ export class Poses {
     b.set(l.b, i + 4);
   }
 
+  /** Whether `l` would put the same numbers on the GPU as the pose already there. */
+  private repeats(slot: Slot, l: Log): boolean {
+    // The first tick of a pickup starts the piece's memory of its heat, even in the same place.
+    if (this.carried || this.picked !== undefined) return false;
+    if (this.fuel.material(l.grain) !== slot.id || !sameShape(slot.rest, l)) return false;
+    const m = this.pair;
+    this.transform(slot, slot.now, m, 0);
+    this.transform(slot, l, m, 16);
+    for (let i = 0; i < 16; i++) if (!Object.is(m[i], m[16 + i])) return false;
+    return true;
+  }
+
   /** A piece in the pose the picture shows. */
   drawn(grain: number): Log | undefined {
     const slot = this.slots.get(grain);
@@ -230,9 +247,8 @@ export class Poses {
     this.d.queue.writeBuffer(this.transforms, this.data.byteLength, this.prior, 0, 16 * this.logs.length);
   }
 
-  private transform(slot: Slot, now = slot.now, m = this.data): void {
-    const { rest, index, basis: a } = slot;
-    const i = 16 * index;
+  private transform(slot: Slot, now = slot.now, m = this.data, i = 16 * slot.index): void {
+    const { rest, basis: a } = slot;
     m.fill(0, i, i + 16);
     if (rest === now) return;
     const b = this.basis;

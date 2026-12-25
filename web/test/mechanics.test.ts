@@ -504,6 +504,125 @@ test('a picture that waits for the last tick clears the pieces from where it las
   assert.equal(sweep[1], 2);
 });
 
+// The poses of a pile and what they last put on the GPU.
+function watch(wood: Wood) {
+  Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8 } });
+  const gpu = { transforms: new Float32Array(16 * MAX_LOGS), scene: new Float32Array(), sweep: new Float32Array(2) };
+  const d = {
+    createBuffer: ({ size }: { size: number }) => ({ getMappedRange: () => new ArrayBuffer(size), unmap() {}, destroy() {} }),
+    queue: { writeBuffer(buffer: GPUBuffer, offset: number, data: Float32Array, start = 0, count = data.length) {
+      const part = data.slice(start, start + count);
+      if (buffer === poses.transforms) gpu.transforms.set(part, offset / 4);
+      if (buffer === poses.scene) gpu.scene = part;
+      if (buffer === poses.sweep) gpu.sweep = part;
+    } },
+  };
+  const poses = new Poses(d as unknown as GPUDevice, wood);
+  const row = (grain: number) => {
+    const i = 16 * poses.logs.findIndex(l => l.grain === grain);
+    return gpu.transforms.slice(i, i + 16);
+  };
+  const covers = (l: Log) => {
+    for (let i = 4; i < 4 + 8 * gpu.sweep[1]; i += 8) {
+      if (l.a.every((x, k) => gpu.sweep[i + k] === Math.fround(x))) return true;
+    }
+    return false;
+  };
+  return { poses, gpu, row, covers };
+}
+
+test('a settling pile puts the same poses on the GPU when it leaves out the pieces that stay put', () => {
+  const rng = new Rng(seedOf(17)), wood = new Wood(new Life(rng).patches);
+  let scene = new Scene(rng.next(), 1440, 900, 0.9);
+  const some = watch(wood), all = watch(wood);
+  // Carried heat keeps every awake piece in the redraw.
+  all.poses.carried = true;
+  wood.layout(scene);
+  for (const { poses } of [some, all]) poses.update(scene, true);
+  const drawn = new Map(scene.logs.map(l => [l.grain, { log: l, row: some.row(l.grain) }]));
+  for (const l of scene.logs.slice(0, 2)) scene = scene.nudge(l.grain, 0.5, 0.014);
+  let quiet = 0;
+  for (let tick = 0; tick < 150; tick++) {
+    // Every third tick each piece gets a new pose in the same place.
+    if (tick % 3 === 1) scene.logs.forEach((l, i) => { scene.logs[i] = { ...l }; });
+    else scene.advance(DT);
+    if (tick === 50) scene = scene.remove(scene.logs[1].grain, 'hand');
+    if (tick === 90) scene = scene.erode({ ...scene.logs[0], girth: [0.92, 0.92, 0.92, 0.92] }, 0.5);
+    wood.layout(scene);
+    const draw = tick % 2 === 1;
+    const follow = some.poses.update(scene, false, draw);
+    assert.ok(all.poses.update(scene, false, draw) || !follow);
+    if (!follow && all.poses.bounds[1]) quiet++;
+    assert.deepEqual(some.gpu.transforms, all.gpu.transforms);
+    assert.deepEqual(some.gpu.scene, all.gpu.scene);
+    if (follow) assert.ok(some.gpu.sweep[1] <= all.gpu.sweep[1]);
+    if (some.poses.behind) continue;
+    // Whatever changed since the last picture is cleared from there and drawn here.
+    for (const [grain, was] of drawn) if (!scene.logs.some(l => l.grain === grain)) {
+      assert.ok(some.covers(was.log));
+      drawn.delete(grain);
+    }
+    for (const { grain } of scene.logs) {
+      const was = drawn.get(grain), row = some.row(grain), log = some.poses.drawn(grain)!;
+      if (!was || row.some((x, i) => x !== was.row[i])) {
+        assert.ok(some.covers(log));
+        if (was) assert.ok(some.covers(was.log));
+      }
+      drawn.set(grain, { log, row });
+    }
+  }
+  assert.ok(quiet > 10);
+});
+
+test('a pose that repeats still counts after a pickup, a preview, a late picture or a new shape', () => {
+  const rng = new Rng(seedOf(17)), wood = new Wood(new Life(rng).patches);
+  const scene = new Scene(rng.next(), 1440, 900, 0.9);
+  const { poses, gpu, row, covers } = watch(wood);
+  wood.layout(scene);
+  poses.update(scene, true);
+  const { grain } = scene.logs[0];
+  const again = (change: Partial<Log> = {}, draw = true) => {
+    scene.logs[0] = { ...scene.logs[0], ...change };
+    return poses.update(scene, false, draw);
+  };
+  // The fitted pose needs no transform. The first new one gets its own.
+  again();
+  assert.ok(!again());
+
+  poses.picked = grain;
+  assert.ok(again());
+  poses.picked = undefined;
+  assert.ok(!again());
+  poses.carried = true;
+  assert.ok(again());
+  poses.carried = false;
+  assert.ok(!again());
+
+  const rest = row(grain);
+  poses.preview(new Map([[grain, grip(scene.logs[0], 0.5, [0, 0.7, 0])]]));
+  assert.notDeepEqual(row(grain), rest);
+  assert.ok(again());
+  assert.deepEqual(row(grain), rest);
+  assert.deepEqual([...gpu.sweep.slice(0, 2)], [0, 2]);
+  assert.ok(!again());
+
+  const from = poses.drawn(grain)!;
+  const raised = ([x, y, z]: Log['a']): Log['a'] => [x, y + 0.1, z];
+  assert.ok(again({ a: raised(from.a), b: raised(from.b) }, false));
+  assert.ok(poses.behind);
+  assert.ok(again());
+  assert.ok(!poses.behind);
+  assert.deepEqual([...gpu.sweep.slice(0, 2)], [0, 2]);
+  assert.ok(covers(from) && covers(scene.logs[0]));
+  assert.equal(poses.material(from).before, from);
+  // The move is over, so nothing trails it.
+  assert.ok(!again());
+  assert.equal(poses.material(from).before, poses.material(from).now);
+
+  assert.ok(again({ girth: [0.9, 0.9, 0.9, 0.9] }));
+  assert.equal(poses.refit, 1);
+});
+
 test('the uploaded transform turns the seeded grain once, including after a mesh refit', () => {
   const { scene, wood } = hearth();
   Object.assign(globalThis, { GPUBufferUsage: { STORAGE: 128, COPY_DST: 8 } });

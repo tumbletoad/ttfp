@@ -105,7 +105,7 @@ export class Material {
       u[j + 3] = visit?.bank ?? 0;
       poses.remember(old, visit?.home, v.subarray(j + 4, j + 8));
     }
-    this.painted = showing || this.visits.size > 0;
+    this.painted = poses.carried = showing || this.visits.size > 0;
     if (showing || changes) poses.uploadPrior();
     this.d.queue.writeBuffer(this.table, 0, u);
     if (!changes) return;
