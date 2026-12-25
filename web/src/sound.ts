@@ -16,11 +16,13 @@ export function decode(context: AudioContext): Promise<AudioBuffer> {
 }
 
 const beds = {
-  embers: [0, 5.45], hearth: [5.45, 5.35], fire: [10.8, 6.8], flames: [17.6, 5.4], wind: [23, 2.6],
-  stoked: [0, 10.8], flare: [17.6, 5.4],
+  embers: [0, 4.6], hearth: [4.6, 4.6], fire: [10.8, 6.8], flames: [17.6, 5.4], wind: [23, 2.6],
+  stoked: [0, 9.2], flare: [17.6, 5.4],
   water: [25.6, 2.56], fuel: [28.16, 2.32], torch: [30.48, 2.45], hiss: [33.15, 1.65],
 };
 type Bed = keyof typeof beds;
+// Tiny dry wood sounds occupy their own strip after the two sides of the fire.
+const ticks = Array.from({ length: 16 }, (_, i) => [9.2 + i * 0.1, 0.1]);
 const steam = [32.93, 2.38];
 const brushes = [[35.31, 0.61], [35.92, 0.61], [36.53, 0.81]];
 const chops = [[37.34, 0.51], [37.85, 0.45]];
@@ -40,6 +42,8 @@ function pick(clips: number[][], last?: number[], first = 0, end = clips.length)
   const index = Math.floor(random(first, avoid ? end - 1 : end));
   return clips[avoid && index >= skip ? index + 1 : index];
 }
+// An exponential wait gives independent gaps. Faster burning uses up the wait sooner.
+const tickWait = () => -Math.log1p(-Math.random());
 const unit = (value: number) => Math.min(1, Math.max(0, value));
 const rise = [0, 0.383, 0.707, 0.924, 1];
 const fall = rise.slice().reverse();
@@ -77,6 +81,9 @@ export class Mix {
   private lastSnap?: number[];
   private readonly landings = new Map<number, { time: number; energy: number; bounced: boolean }>();
   private nextSnap = 0;
+  private lastTick?: number[];
+  private untilTick = tickWait();
+  private lastTickAt = -1;
   private readonly lastSpray = { water: -1, fuel: -1 };
   private lastSteam = -1;
   private lastLight = -1;
@@ -173,8 +180,10 @@ export class Mix {
     }
     if (next > now + 0.18) return;
     const [start, duration] = beds[name];
-    const rate = name === 'flare' ? random(1.22, 1.52) : name === 'torch' ? random(0.97, 1.03) : random(0.86, 1.12);
+    // The steady fire keeps its pitch through a crossfade. Draft changes its weight and position.
     const long = duration > 4;
+    const rate = name === 'flare' ? random(1.22, 1.52) : long ? 1
+      : name === 'torch' ? random(0.97, 1.03) : random(0.86, 1.12);
     const span = duration * (long ? random(0.4, 0.78) : random(0.55, 0.86));
     const from = start + random(0.025, duration - span - 0.025);
     const length = span / rate;
@@ -266,14 +275,24 @@ export class Mix {
     this.stoked *= 0.986;
     if (blow) this.stoked = Math.max(this.stoked, blow * unit((bed.at(at, 0) - 0.06) / 0.7));
     if (now - this.lastStep < 0.03 && sending?.sent !== 1) return;
+    const elapsed = this.lastStep < 0 ? 0 : Math.min(0.1, now - this.lastStep);
     this.lastStep = now;
 
-    // Locate the fire by the gas each third of a log is actually giving off.
+    // At a given setting a narrow hearth releases less gas. Follow the flux across the picture.
+    const flux = s[STEP.flow] / this.half;
+    const burn = 1.15 * flux / (1 + flux);
+    const fire = Math.sqrt(burn);
+    this.untilTick -= elapsed * 6.4 * fire;
+    let tick: number | undefined;
+
+    // The gas from each third sets the center and spread. Pick one burning third for a tick,
+    // weighted by the same flow, while walking the logs.
     let total = 0, moment = 0, square = 0;
     for (const { grain } of scene.logs) {
       for (const part of wood.material(grain).parts) {
         const flow = wood.data[4 * part.owner + 1];
         total += flow;
+        if (this.untilTick < 0 && flow && Math.random() * total < flow) tick = part.x;
         moment += flow * part.x;
         square += flow * part.x * part.x;
       }
@@ -282,13 +301,17 @@ export class Mix {
     const reach = 0.6 * s[STEP.reach];
     const spread = total ? Math.sqrt(Math.max(0, square / total - x * x)) : 0.65 * reach;
     const glow = (bed.at(-reach, 0) + bed.at(0, 0) + bed.at(reach, 0)) / 3 * Math.exp(-dark / 9);
-    // At a given setting a narrow hearth releases less gas. Follow the flux across the picture.
-    const flux = s[STEP.flow] / this.half;
-    const burn = 1.15 * flux / (1 + flux);
-    const fire = Math.sqrt(burn);
     const wind = s[STEP.wind0] + s[STEP.wind1];
     const gust = Math.tanh(1.25 * Math.abs(wind) + 2.4 * s[STEP.gustAmp] * s[STEP.eddyAmp]);
     const crackle = 0.075 * glow + 0.54 * fire;
+    if (tick !== undefined) {
+      this.untilTick = tickWait();
+      this.lastTick = pick(ticks, this.lastTick);
+      // Let the first crack carry. Close followers are the fine texture underneath it.
+      const strength = Math.min(1.25, 0.13 + 2 * (now - this.lastTickAt));
+      this.lastTickAt = now;
+      this.hit(this.lastTick, tick, fire * (0.13 + strength * Math.random() ** 1.5), 1);
+    }
     this.layer('embers', crackle, x - 1.45 * spread, 0.13);
     this.layer('hearth', crackle, x + 1.45 * spread, 0.13);
     this.layer('fire', burn * (0.07 + 0.28 * gust), x + 0.25 * spread, 0.14);

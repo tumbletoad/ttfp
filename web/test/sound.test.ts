@@ -10,8 +10,8 @@ import { hearth } from './hearth';
 
 // Record starts against a controllable audio clock. tools/controls.mjs checks actual playback.
 function listen() {
-  const starts: { offset: number; rate: number; level: number }[] = [];
-  type Output = { gain?: { value?: number } };
+  const starts: { offset: number; rate: number; level: number; pan: number }[] = [];
+  type Output = { gain?: { value?: number }; pan?: { value?: number } };
   const outputs = new WeakMap<object, Output>();
   const node = { connect(to: Output) { outputs.set(this, to); return to; } };
   const clock = {
@@ -25,7 +25,8 @@ function listen() {
         // Follow the voice through its fade to the first level set by the mixer.
         let out = outputs.get(this);
         while (out && out.gain?.value === undefined) out = outputs.get(out);
-        starts.push({ offset, rate: playbackRate.value, level: out?.gain?.value ?? 0 });
+        const pan = out && outputs.get(out)?.pan?.value;
+        starts.push({ offset, rate: playbackRate.value, level: out?.gain?.value ?? 0, pan: pan ?? 0 });
       } };
     },
   };
@@ -44,6 +45,38 @@ test('air and draft alone cannot play a fire on an empty, cold bed', () => {
   s[STEP.flow] = 0.5;
   step();
   assert.ok(starts.length > 0);
+});
+
+test('the fire keeps its pitch across fades and the little cracks follow the burn', t => {
+  t.mock.method(Math, 'random', () => 0.7);
+  const fire = hearth(), wood = fire['wood'];
+  const [left, right] = wood.material(fire.scene.logs[0].grain).parts;
+  left.x = -0.5;
+  right.x = 0.5;
+  const s = fire.volume.grid.step;
+  s[STEP.half] = s[STEP.wind0] = 1;
+  function play(flow: number, share: number) {
+    const { mix, starts, clock } = listen();
+    const tick = (s: { offset: number }) => s.offset >= 9.2 && s.offset < 10.8;
+    s[STEP.flow] = flow;
+    wood.data[4 * left.owner + 1] = flow * share;
+    wood.data[4 * right.owner + 1] = flow * (1 - share);
+    for (let i = 0; i < 80; i++) {
+      mix.step(s, fire.scene, wood, fire.bed, undefined, 0, 0, 0);
+      if (!i) assert.ok(!starts.some(tick), 'the first step has no elapsed burn time');
+      clock.currentTime += 0.05;
+    }
+    const bed = starts.filter(s => s.offset < 23 && !tick(s));
+    assert.ok(bed.length >= 8, 'kept playing after the initial four voices');
+    assert.ok(bed.every(s => s.rate === 1), 'crossfades must not bend the steady fire');
+    return starts.filter(tick);
+  }
+  const low = play(0.06, 0.85), high = play(1.5, 0.15);
+  assert.ok(high.length > low.length && low.length > 0);
+  assert.ok(high[1].level < high[0].level, 'close followers stay softer');
+  // Each tick comes from a burning section, farther to the side than the weighted center.
+  assert.ok(low.every(s => s.pan < -0.3) && high.every(s => s.pan > 0.3));
+  for (let i = 1; i < high.length; i++) assert.notEqual(high[i].offset, high[i - 1].offset);
 });
 
 test('the first hot contact can hiss even if the stream hit cold wood first', () => {
