@@ -5,6 +5,7 @@
 - Tap the speaker or press **V** to hear the fire crackle. Listen for little pops as sparks fly, the soft knock of settling wood and the hiss of water on hot logs. Set the volume in **Settings → Fire**.
 - Tap or click **Log**, **Split** or **Twig** to drop one piece each time. Drag from the tile to place it yourself.
 - On phones, the tiles are larger and stay open for eight seconds after you add wood. Open Settings with the sliders or H. Double taps and double-clicks on the fire leave Settings closed.
+- On touch screens, use the menu button to reach the tools while measuring. Tap **×** beside the minimized readings to turn the thermometer off.
 - A fresh portrait fire starts with the ends of the logs in view. Turning the screen keeps the wood where you left it.
 - Check your version in Settings. When an update is ready, a dot appears on Settings. Refresh when you want to start a new fire.
 
