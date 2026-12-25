@@ -103,7 +103,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
   const clear = async ({ page }, what) => {
     await settle(page);
     await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))));
-    const boxes = await page.evaluate(() => [...document.querySelectorAll('.tile, .knob, #meter:not([hidden]), #held:not([hidden]), #thermo:not([hidden]) #thermo-read, [data-scale]:not([hidden])')]
+    const boxes = await page.evaluate(() => [...document.querySelectorAll('.tile, .knob, #meter:not([hidden]), #held:not([hidden]), #tend-said:not(.said), #thermo:not([hidden]) #thermo-read, [data-scale]:not([hidden])')]
       .filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
       .map(e => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { id: e.dataset.tool ?? e.dataset.piece ?? (e.id || 'scale'), tile: e.matches('.tile'), press: e.matches('.tile, .knob'), left, top, right: e.id === 'meter' ? left + (right - left) * 300 / 380 : e.id || e.matches('.tile') ? right : right + 42, bottom }; }));
     const size = page.viewportSize();
@@ -1212,6 +1212,70 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         return f;
       };
       const all = [[100, true], [125, true], [150, true], [100, false], [150, false]];
+      const [last, ...rest] = [...await Promise.all(all.slice(0, 3).map(a => pass(...a))), ...await Promise.all(all.slice(3).map(a => pass(...a)))];
+      for (const f of rest) {
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      }
+      return last;
+    },
+    // A chop that fails says so in the tool's label, which stays clear of the raised figures and keeps its ×.
+    async failure() {
+      const pass = async (w, h, ui, meter, notch) => {
+        const f = await open(w, h, { touch: true, reduced: true, store: { ui, meter } }), { page } = f, { touchscreen } = page;
+        const what = `${w}x${h} at ${ui}%${meter ? '' : ' without the meter'}${notch ? ' with a notch' : ''}`;
+        if (notch) {
+          await (await page.context().newCDPSession(page)).send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 47, bottom: 34 } });
+          await page.evaluate(() => window.dispatchEvent(new Event('resize')));
+          assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#meter')).top), '47px', what);
+        }
+        await f.embers();
+        await page.keyboard.press('6');
+        await page.keyboard.press('Enter');
+        await settle(page, 1200);
+        await page.keyboard.press('Escape');
+        const take = async tool => {
+          if ((await f.pressed()).includes(tool)) return;
+          if (!await f.has('tools')) await f.call();
+          await page.tap(`[data-tool=${tool}]`);
+          await f.hidden(tool);
+        };
+        // The bare readings hold a spot at the bottom, as far up as they go.
+        await page.keyboard.press('t');
+        // While the tiles are in sight a tap only sends them away.
+        if (await f.has('tools')) await touchscreen.tap(w / 2, h * .55);
+        await f.hidden(what);
+        await touchscreen.tap(w / 2, h - (notch ? 50 : 16));
+        const look = await page.evaluate(() => document.querySelector('#thermo').className);
+        assert.ok(/compact/.test(look) && /lifted/.test(look) && /pinned/.test(look), `${what}: ${look}`);
+        await take('chop');
+        await clear(f, `${what}, chop`);
+        const label = () => page.evaluate(() => [document.querySelector('#intent span').textContent, document.querySelector('#tend-said').textContent]);
+        // The first blow halves the twig. A half is too short.
+        for (let i = 0; i < 3 && !(await label())[1].includes('too short'); i++) {
+          const at = await f.middle();
+          await take('chop');
+          await touchscreen.tap(...at);
+          await settle(page, 60);
+        }
+        assert.equal((await label())[1], 'That piece is too short to chop.', what);
+        await clear(f, `${what}, too short`);
+        assert.equal((await label())[0], 'Too short to chop', what);
+        await f.shot(`failure-${w}x${h}-${ui}${meter ? '-meter' : ''}${notch ? '-notch' : ''}`);
+        for (const s of ['#intent', '#off']) assert.ok(await page.evaluate(s => {
+          const { x, y, width, height } = document.querySelector(s).getBoundingClientRect();
+          return !!document.elementFromPoint(x + width / 2, y + height / 2)?.closest(s);
+        }, s), `${what}: ${s} is in reach`);
+        assert.match(await f.pressed(), /chop/, what);
+        await settle(page, 2400);
+        assert.deepEqual(await label(), ['Chop a log', ''], `${what}: the label comes back`);
+        await page.tap('#intent');
+        assert.doesNotMatch(await f.pressed(), /chop/, what);
+        await page.tap('#off');
+        assert.ok(await page.evaluate(() => document.querySelector('#thermo').hidden), what);
+        return f;
+      };
+      const all = [[480, 340, 100, true], [320, 320, 100, true], [844, 390, 100, true], [320, 320, 150, false], [360, 560, 150, false], [320, 440, 125, false], [320, 568, 150, true, true]];
       const [last, ...rest] = [...await Promise.all(all.slice(0, 3).map(a => pass(...a))), ...await Promise.all(all.slice(3).map(a => pass(...a)))];
       for (const f of rest) {
         assert.deepEqual(f.errors, []);

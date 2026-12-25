@@ -171,7 +171,7 @@ body.measuring:not(.mouse, .remote) #cue { opacity: 0; }
 #held kbd { margin: 0; padding: .28em .5em; font-size: .85em; }
 #intent kbd { display: none; }
 /* Keep clear of the menu button. */
-body:not(.mouse, .remote, .tools) #held { max-width: calc(100vw - 2 * (max(var(--left), var(--right)) + 50px * var(--ui))); }
+body:not(.mouse, .remote, .tools) :is(#held, #tend-said:not(.said)) { max-width: calc(100vw - 2 * (max(var(--left), var(--right)) + 50px * var(--ui))); }
 /* Next to a visible tile the cue says nothing new. Without one a mouse could never catch it, so there it only
    names the keys. The keyboard can still focus its buttons. */
 .mouse:not(.remote) #held { pointer-events: none; transition: opacity .15s; }
@@ -182,9 +182,8 @@ body:not(.mouse, .remote, .tools) #held { max-width: calc(100vw - 2 * (max(var(-
 .mouse:not(.remote) #held:not(:focus-within) button { color: inherit; box-shadow: none; }
 .mouse:not(.remote) #intent svg { display: none; }
 .mouse:not(.remote) #intent kbd { display: inline-block; }
-.mouse.tools:not(.remote) #held:not(:focus-within) { opacity: 0; }
-#tend-said:not(.said) { box-sizing: border-box; padding: 12px; pointer-events: none; }
-#held:not([hidden]) ~ #tend-said:not(.said) { margin-top: calc(52px * var(--ui) + 6px); }
+.mouse.tools:not(.remote) #held:not(:focus-within, .failed) { opacity: 0; }
+#tend-said:not(.said) { box-sizing: border-box; display: grid; align-items: center; min-height: 46px; padding: 0 1em; text-align: center; pointer-events: none; }
 body.tools :is(#held, #tend-said:not(.said)) { top: calc(var(--bar-bottom) + 10px); }
 /* Leave a line for the name of a tile. */
 body.tools:has(.named) :is(#held, #tend-said:not(.said)) { top: calc(var(--bar-bottom) + 16px + 26px * var(--ui)); }
@@ -192,7 +191,13 @@ body.tools:has(.named) :is(#held, #tend-said:not(.said)) { top: calc(var(--bar-b
 body.beneath:not(.tools) #meter:not([hidden]) ~ :is(#held, #tend-said:not(.said)) { top: calc(var(--meter-bottom) + 6px); }
 /* Raised, the thermometer or its readings come up to the hint. It then goes to the very top, in the meter's place. */
 body:has(#thermo.under:not([hidden])):not(.tools) #meter ~ :is(#held, #tend-said:not(.said)) { top: max(4px, env(safe-area-inset-top)); }
-body.low:not(.beside, .tools):has(#thermo.under.compact:not([hidden])) #held { right: calc(var(--right) + 100px); max-width: calc(100vw - var(--left) - var(--right) - 100px); }
+/* There it has the height of one button. Longer words wrap inside it, a little smaller where the window is narrow. */
+body:has(#thermo.lifted:not([hidden])):not(.tools) :is(#held, #tend-said:not(.said)) { flex-wrap: nowrap; line-height: 1.15; }
+body.stacked:has(#thermo.lifted:not([hidden])):not(.tools) :is(#held.failed, #held:has(#lay:not([hidden])), #tend-said:not(.said)) { font-size: min(14px * var(--ui), 17px); }
+body.stacked:has(#thermo.lifted:not([hidden])):not(.tools) #held button { padding-inline: .6em; gap: 6px; }
+body.stacked:has(#thermo.lifted:not([hidden])):not(.tools) #lay kbd { display: none; }
+/* Next to the menu button × needs room as well. */
+body.low:not(.beside, .tools):has(#thermo.compact:not([hidden])) :is(#held, #tend-said:not(.said)) { right: calc(var(--right) + 100px); max-width: calc(100vw - var(--left) - var(--right) - 100px); }
 #meter { transition: opacity .15s; }
 body.beneath:has(#thermo.under:not([hidden])):has(#held:not([hidden]), #tend-said:not(.said)):not(.tools) #meter { opacity: 0; }
 body.crowded:is(.tools, .carrying, :has(#panel[open])) #meter { opacity: 0; }
