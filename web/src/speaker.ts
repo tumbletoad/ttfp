@@ -120,7 +120,10 @@ export class Speaker {
     if (!this.enabled || !this.active() || !context) return this.quiet();
     clearTimeout(this.suspend);
     if (context.state !== 'running') {
-      void context.resume().catch(() => this.failed(context));
+      // A call can temporarily hold the device. Retry on the next gesture or return to the page.
+      void context.resume().catch(() => {
+        if (context.state === 'closed') this.failed(context);
+      });
       return;
     }
     if (!this.recording) return;

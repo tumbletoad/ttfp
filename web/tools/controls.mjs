@@ -685,8 +685,17 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         const changed = new Promise(resolve => device.addEventListener('statechange', resolve, { once: true }));
         await device.suspend();
         await changed;
+        // A call can keep the device busy even after the page is visible again.
+        device.resume = async () => {
+          window.refused = true;
+          throw new DOMException('Interrupted', 'InvalidStateError');
+        };
       });
       await quiet();
+      await page.touchscreen.tap(195, 300);
+      assert.ok(await page.evaluate(() => window.refused));
+      assert.equal(await f.pressed(), 'speaker', 'a refused resume should preserve the sound choice');
+      await page.evaluate(() => { delete window.devices[0].resume; });
       await keyboard.press('Shift');
       await hear();
       assert.ok(await page.evaluate(() => window.mixMeter !== window.beforeInterruption), 'resume from the current pile');
