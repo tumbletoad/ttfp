@@ -786,6 +786,23 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       await quiet();
       await keyboard.press('v');
       await hear();
+      // A transient failure must leave the last successful choice intact.
+      await page.addInitScript(() => {
+        if (sessionStorage.failedOnce) return;
+        sessionStorage.failedOnce = 'yes';
+        AudioContext.prototype.decodeAudioData = async () => { throw new DOMException('Decode failed', 'EncodingError'); };
+      });
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await keyboard.press('Shift');
+      await page.waitForSelector('#sound-said:visible');
+      assert.equal(await f.pressed(), '');
+      assert.equal(await page.evaluate(() => JSON.parse(localStorage['ttfp-web']).sound), true);
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await keyboard.press('Shift');
+      await hear();
+      assert.equal(await page.inputValue('[name=volume]'), '99');
       await page.evaluate(() => window.ttfp.stop());
       await quiet();
       await keyboard.press('v');
