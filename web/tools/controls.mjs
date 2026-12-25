@@ -30,7 +30,8 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       outside.push(route.request());
       return route.fulfill({ contentType: 'text/html', body: '<title>away</title>' });
     });
-    await context.addInitScript(s => { localStorage['ttfp-web'] ??= s; }, JSON.stringify({ quality: 'low', tending: { autoFeed: false }, ...store }));
+    // Keep sound out of unrelated tool and layout checks. Omit the preference to try a fresh visit.
+    await context.addInitScript(s => { localStorage['ttfp-web'] ??= s; }, JSON.stringify({ quality: 'low', tending: { autoFeed: false }, sound: false, ...store }));
     if (init) await context.addInitScript(init);
     const page = await context.newPage(), errors = [];
     page.on('pageerror', e => errors.push(String(e)));
@@ -81,6 +82,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         await settle(page, 60);
       },
       up: () => cdp ? touch('touchEnd') : page.mouse.up(),
+      cancel: () => touch('touchCancel'),
     };
   };
   const settle = (page, ms = 350) => page.waitForTimeout(ms);
@@ -107,6 +109,8 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       const f = await open(390, 844, { touch: true, preview: true, store: { meter: true, brightness: 'dim', ui: 125 } });
       const { page } = f;
       const defaults = async () => {
+        assert.equal(await f.pressed(), 'speaker');
+        assert.equal(await page.inputValue('[name=volume]'), '50');
         await page.keyboard.press('h');
         const values = await page.evaluate(() => ['feed', 'brightness', 'quality', 'ui'].map(
           name => document.querySelector(`[name=${name}]:checked`).value,
@@ -120,6 +124,8 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       });
       const saved = await page.evaluate(() => localStorage['ttfp-web']);
       await defaults();
+      await page.keyboard.press('v');
+      assert.equal(await f.pressed(), '');
       await page.click('[name=feed][value=manual]');
       await page.click('#embers');
       await page.keyboard.press('m');
@@ -679,7 +685,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       return f;
     },
     async sound() {
-      const f = await open(390, 844, { touch: true, init: () => {
+      const f = await open(390, 844, { touch: true, store: { sound: undefined }, init: () => {
         // Look at the actual mix before the device, with no sound leaving the test.
         const connect = AudioNode.prototype.connect;
         AudioNode.prototype.connect = function (node, ...ports) {
@@ -706,9 +712,14 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         window.mixMeter.getFloatTimeDomainData(data);
         return data.some(x => Math.abs(x) > 0.0001);
       });
-      assert.equal(await devices(), 0);
+      assert.equal(await f.pressed(), 'speaker');
+      assert.equal(await page.inputValue('[name=volume]'), '50');
       await page.touchscreen.tap(195, 300);
       await f.shown('a tap');
+      await hear();
+      await page.tap('#speaker');
+      await quiet();
+      assert.equal(await f.pressed(), '');
       await page.tap('#speaker');
       await hear();
       assert.equal(await f.pressed(), 'speaker');
@@ -753,7 +764,8 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       assert.equal(await devices(), 1);
       await page.reload();
       await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
-      assert.equal(await devices(), 0, 'a saved preference still needs a gesture');
+      assert.equal(await f.pressed(), 'speaker');
+      assert.equal(await page.inputValue('[name=volume]'), '99');
       await keyboard.press('h');
       await hear();
       assert.equal(await page.inputValue('[name=volume]'), '99');
@@ -763,14 +775,173 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       await hear();
       await page.evaluate(() => window.ttfp.stop());
       await quiet();
+      await keyboard.press('v');
       await page.reload();
       await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await page.touchscreen.tap(195, 300);
+      await f.shown('a tap after reloading muted');
+      assert.equal(await devices(), 0);
       await page.evaluate(() => { window.AudioContext = undefined; });
-      await keyboard.press('v');
+      await page.tap('#speaker');
       assert.equal(await f.pressed(), '');
       assert.equal(await page.textContent('#sound-said'), 'Sound unavailable');
+      assert.ok((await page.locator('#sound-said').boundingBox()).height > 16);
+      assert.deepEqual(await page.evaluate(() => {
+        const { sound, volume } = JSON.parse(localStorage['ttfp-web']);
+        return [sound, volume];
+      }), [false, 99]);
       await page.waitForFunction(n => window.ttfp.steps > n, await page.evaluate(() => window.ttfp.steps));
       return f;
+    },
+    async activation() {
+      // Make permission deterministic even on a browser that normally allows autoplay.
+      const blocked = () => {
+        window.tries = [];
+        window.AudioContext = class extends AudioContext {
+          get state() { return super.state === 'closed' ? 'closed' : 'suspended'; }
+          async resume() {
+            window.tries.push('resume');
+            throw new DOMException('Denied', 'NotAllowedError');
+          }
+          decodeAudioData(...args) {
+            window.tries.push('decode');
+            return super.decodeAudioData(...args);
+          }
+        };
+        addEventListener('pointerdown', e => {
+          if (e.target instanceof HTMLCanvasElement) window.tries.push('fire');
+        });
+      };
+      for (const press of ['v', 'speaker', 'touch']) {
+        const mobile = press === 'touch';
+        const f = await open(mobile ? 320 : 1280, mobile ? 568 : 720, {
+          touch: mobile, store: { sound: undefined, volume: 37, meter: true }, init: blocked,
+        });
+        const { page } = f;
+        await page.waitForSelector('#speaker[data-waiting]', { state: 'attached' });
+        assert.equal(await f.pressed(), 'speaker');
+        const attempts = () => page.evaluate(() => window.tries);
+        if (mobile) {
+          // A first touch after the toolbar cue fades must still be able to mute.
+          await page.evaluate(() => document.body.classList.remove('controls'));
+          const mute = await page.locator('#first-mute').boundingBox();
+          assert.ok(mute, 'startup mute stays available while waiting for permission');
+          const meter = await page.locator('#meter').boundingBox();
+          assert.ok(mute.height >= 44 && (mute.x >= meter.x + meter.width * 300 / 380 || mute.y >= meter.y + meter.height));
+          const finger = await hand(page, 'finger');
+          await finger.down(mute.x + mute.width / 2, mute.y + mute.height / 2);
+          await finger.cancel();
+          assert.equal(await f.pressed(), 'speaker');
+          await finger.down(mute.x + mute.width / 2, mute.y + mute.height / 2);
+          // The cue's idle timer expires while the finger is still on Mute.
+          await page.evaluate(() => document.body.classList.remove('controls'));
+          assert.deepEqual(await attempts(), []);
+          await finger.up();
+        } else if (press === 'v') await page.keyboard.press('v');
+        else {
+          await page.mouse.move(640, 20);
+          await page.click('#speaker');
+        }
+        await page.keyboard.press('Shift');
+        assert.equal(await f.pressed(), '');
+        assert.deepEqual(await attempts(), [], 'mute without starting playback or using the fire');
+        assert.equal(await page.evaluate(() => JSON.parse(localStorage['ttfp-web']).sound), false);
+        if (press === 'v') {
+          // Hold V from the lighting screen into the fire. Key repeat must not turn it back on.
+          await page.evaluate(() => localStorage.removeItem('ttfp-web'));
+          await page.addInitScript(() => {
+            const request = GPU.prototype.requestAdapter;
+            GPU.prototype.requestAdapter = async function (...args) {
+              await new Promise(resolve => { window.release = resolve; });
+              return request.apply(this, args);
+            };
+          });
+          await page.reload();
+          await page.waitForFunction(() => !!window.release);
+          await page.keyboard.down('v');
+          await page.keyboard.down('v');
+          await page.evaluate(() => window.release());
+          await page.locator('#lighting').waitFor({ state: 'detached', timeout: 30000 });
+          await page.keyboard.down('v');
+          await page.keyboard.up('v');
+          assert.equal(await f.pressed(), '');
+          assert.deepEqual(await attempts(), []);
+        }
+        if (mobile) {
+          await page.keyboard.press('v');
+          await page.waitForSelector('#sound-said:visible');
+          assert.equal(await f.pressed(), '');
+          assert.deepEqual(await attempts(), ['resume']);
+          assert.equal(await page.evaluate(() => JSON.parse(localStorage['ttfp-web']).sound), false);
+          return f;
+        }
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      }
+    },
+    async volume() {
+      for (const [width, height, sound] of [[320, 568, false], [667, 331, true]]) {
+        const f = await open(width, height, { touch: true, store: { sound, volume: 40 } });
+        const { page } = f;
+        await page.keyboard.press('h');
+        const input = page.locator('#volume input');
+        await settle(page);
+        const finger = await hand(page, 'finger');
+        const state = () => page.evaluate(() => {
+          const { volume, sound } = JSON.parse(localStorage['ttfp-web']);
+          return [volume, sound, document.querySelector('#volume input').valueAsNumber, document.querySelector('#speaker').ariaPressed];
+        });
+        const point = async () => {
+          if (width > height) await input.evaluate(n => n.scrollIntoView({ block: 'center' }));
+          const r = await input.boundingBox();
+          return [r.x + r.width * 0.8, r.y + r.height / 2];
+        };
+        const before = [40, sound, sound ? 40 : 0, String(sound)];
+        const [x, y] = await point();
+        const top = () => page.locator('#fire').evaluate(el => el.scrollTop);
+        const start = await top();
+        await finger.down(x, y);
+        assert.deepEqual(await state(), before, 'a pending tap makes no change');
+        await finger.move(x, y - 90);
+        await finger.up();
+        assert.ok(await top() > start, 'a vertical gesture scrolls the panel');
+        assert.deepEqual(await state(), before);
+        const [sx, sy] = await point();
+        await finger.down(sx, sy);
+        await finger.cancel();
+        assert.deepEqual(await state(), before, 'a cancelled tap leaves the old level alone');
+        await finger.down(sx, sy);
+        await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+        await finger.move(sx - 55, sy);
+        await finger.up();
+        assert.deepEqual(await state(), before, 'a cancelled drag cannot unmute');
+        if (!sound) {
+          const track = await input.boundingBox();
+          await finger.down(sx, sy);
+          await finger.move(track.x + 1, sy);
+          await finger.up();
+          assert.deepEqual(await state(), before, 'swiping straight back to zero stays muted');
+        }
+        await page.touchscreen.tap(sx, sy);
+        assert.ok(Number(await input.inputValue()) > 70, 'the thumb follows the tap');
+        // A new choice to play is saved only once the device can play it.
+        await page.waitForFunction(() => JSON.parse(localStorage['ttfp-web']).sound);
+        const [loud, on] = await state();
+        assert.ok(loud > 70 && on);
+        await finger.down(sx, sy);
+        await finger.move(sx - 55, sy);
+        await finger.up();
+        const [soft] = await state();
+        assert.ok(soft < loud - 15 && soft > 0);
+        await finger.down(sx, sy);
+        await page.setViewportSize({ width: height, height: width });
+        await settle(page);
+        await finger.up();
+        assert.deepEqual(await state(), [soft, true, soft, 'true']);
+        if (sound) return f;
+        assert.deepEqual(f.errors, []);
+        await f.close();
+      }
     },
     async touch() {
       const f = await open(390, 844, { touch: true, store: { meter: true } }), { page } = f;

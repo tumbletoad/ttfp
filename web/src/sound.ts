@@ -7,7 +7,7 @@ import type { Tool, Wood } from './wood';
 
 declare const __SOUND__: string;
 
-/** One mono MP3, decoded once and only after a gesture. All times here are seconds in that recording. */
+/** One mono MP3, decoded once the device runs. All times here are seconds in that recording. */
 export function decode(context: AudioContext): Promise<AudioBuffer> {
   const data = atob(__SOUND__);
   const bytes = new Uint8Array(data.length);
