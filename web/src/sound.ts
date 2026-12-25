@@ -62,8 +62,12 @@ export class Mix {
   private half = 1;
   readonly bursts = new Bursts((x, group, pop) => {
     if (pop) this.crack(x, unit(0.2 + pop * 0.08));
-    else if (group >= 2 && Math.random() < 0.06 + 0.04 * Math.min(5, group)) {
-      this.crack(x, random(0.05, 0.11) * Math.min(5, group));
+    else if (group >= 2) {
+      // Let the first burst after a lull stand out without sounding every group in a shower.
+      const size = Math.min(5, group);
+      if (this.context.currentTime > this.nextSnap + 1.8 || Math.random() < 0.06 + 0.04 * size) {
+        this.crack(x, random(0.05, 0.11) * size);
+      }
     }
   });
   private lastBrush = -1;
@@ -79,7 +83,6 @@ export class Mix {
   private lastStep = -1;
   private swish = 0;
   private stoked = 0;
-  private roar = 0;
 
   constructor(private readonly context: AudioContext, private readonly buffer: AudioBuffer, volume: number) {
     this.master = context.createGain();
@@ -208,8 +211,7 @@ export class Mix {
     const now = this.context.currentTime;
     if (now < this.nextSnap && power < 0.66) return;
     this.nextSnap = now + random(0.18, 0.82);
-    const lift = 1 + 0.65 * this.roar * unit((power - 0.55) / 0.35);
-    const level = (0.09 + 0.3 * power) * lift * (now - this.lastHit < 0.12 ? 0.56 : 1);
+    const level = (0.28 + 0.21 * power) * (now - this.lastHit < 0.12 ? 0.56 : 1);
     this.lastSnap = power > 0.88 ? pop : power > 0.64 ? scatter : pick(snaps, this.lastSnap);
     this.hit(this.lastSnap, x, level, random(0.78, 1.28));
   }
@@ -231,20 +233,23 @@ export class Mix {
     const weight = Math.sqrt(unit(mass));
     const distance = 0.85 + unit(0.5 + 2.5 * z) * 0.3;
     const strike = Math.min(0.9, 0.05 + 0.94 * energy ** 0.3) * (0.23 + 0.77 * unit(speed / 0.8));
-    const level = strike * distance * (rebound ? 0.24 : 0.78 + 0.35 * unit(gap / 0.2));
+    const level = strike * distance * (rebound ? 0.12 : 0.24 + 0.38 * unit(gap / 0.2));
     this.lastKnock = pick(knocks, this.lastKnock, weight > 0.65 ? 2 : 0, weight > 0.45 ? 5 : 3);
-    this.hit(this.lastKnock, x, level * (on === 'coals' ? 0.86 : 1), random(1.17, 1.33) - weight * 0.54);
+    this.hit(this.lastKnock, x, level * (on === 'coals' ? 0.78 : 1), random(1.11, 1.22) - weight * 0.24);
     if (on === 'coals' && !rebound) this.brush(x, 0.4 * level, true);
   }
 
   land(tool: Tool, x: number, contact: number, heat: number): void {
     if (!contact || tool === 'torch') return;
     const now = this.context.currentTime;
-    if (now - this.lastSpray[tool] > 0.22) this.hit(tool === 'fuel' ? glug : splash, x, contact * 0.34);
+    if (now - this.lastSpray[tool] > 0.22) {
+      if (tool === 'fuel') this.hit(glug, x, contact * 0.12);
+      else this.hit(splash, x, contact * 0.25);
+    }
     this.lastSpray[tool] = now;
     if (tool === 'water' && heat > 0.08 && now - this.lastSteam > 0.82) {
       this.lastSteam = now;
-      this.hit(steam, x, 0.68 * Math.sqrt(heat));
+      this.hit(steam, x, 0.43 * Math.sqrt(heat));
     }
   }
 
@@ -254,7 +259,7 @@ export class Mix {
     const now = this.context.currentTime;
     if (sending?.sent === 1 && sending.tool === 'torch' && now - this.lastLight > 0.17) {
       this.lastLight = now;
-      this.hit(lighter, sending.x, 0.48);
+      this.hit(lighter, sending.x, 0.34);
     }
     this.swish = Math.max(this.swish * 0.82, unit(9 * Math.hypot(s[STEP.stroke + 2], s[STEP.stroke + 3])));
     const blow = s[STEP.breath + 1], at = s[STEP.breath];
@@ -283,21 +288,20 @@ export class Mix {
     const fire = Math.sqrt(burn);
     const wind = s[STEP.wind0] + s[STEP.wind1];
     const gust = Math.tanh(1.25 * Math.abs(wind) + 2.4 * s[STEP.gustAmp] * s[STEP.eddyAmp]);
-    this.roar = burn * (0.7 + 0.3 * gust);
-    const crackle = 0.067 * glow + 0.45 * fire;
-    this.layer('embers', 0.72 * crackle, x - 1.45 * spread, 0.13);
-    this.layer('hearth', 0.72 * crackle, x + 1.45 * spread, 0.13);
-    this.layer('fire', burn * (0.41 + 0.48 * gust), x + 0.25 * spread, 0.14);
-    this.layer('flames', fire * (0.08 + 0.49 * gust + 0.11 * s[STEP.chimney]), x + 0.35 * wind, 0.09);
-    this.layer('flare', 0.58 * flare, s[STEP.flares], 0.06);
+    const crackle = 0.075 * glow + 0.54 * fire;
+    this.layer('embers', crackle, x - 1.45 * spread, 0.13);
+    this.layer('hearth', crackle, x + 1.45 * spread, 0.13);
+    this.layer('fire', burn * (0.07 + 0.28 * gust), x + 0.25 * spread, 0.14);
+    this.layer('flames', fire * (0.04 + 0.34 * gust + 0.07 * s[STEP.chimney]), x + 0.35 * wind, 0.09);
+    this.layer('flare', 0.31 * flare, s[STEP.flares], 0.06);
     this.layer('wind', 0.24 * blow + 0.14 * this.swish, blow ? at : s[STEP.stroke], 0.065);
     this.layer('stoked', 0.42 * this.stoked, at, 0.12);
     const target = sending?.x ?? 0;
-    this.layer('water', sending?.tool === 'water' ? 0.23 + 0.2 * contact : 0, target, 0.032);
-    this.layer('fuel', sending?.tool === 'fuel' ? 0.15 + 0.15 * contact : 0, target, 0.055);
-    this.layer('torch', sending?.tool === 'torch' ? 0.49 + 0.13 * contact : 0, target, 0.024);
+    this.layer('water', sending?.tool === 'water' ? 0.16 + 0.12 * contact : 0, target, 0.032);
+    this.layer('fuel', sending?.tool === 'fuel' ? 0.11 + 0.09 * contact : 0, target, 0.055);
+    this.layer('torch', sending?.tool === 'torch' ? 0.32 + 0.08 * contact : 0, target, 0.024);
     // Dry timber also raises a plume. Only liquid hitting heat should give a sharp hiss.
     const runoff = s[STEP.hiss + 2];
-    this.layer('hiss', 0.46 * runoff + 0.045 * s[STEP.steam], runoff ? s[STEP.hiss] : s[STEP.aim], 0.085);
+    this.layer('hiss', 0.30 * runoff + 0.045 * s[STEP.steam], runoff ? s[STEP.hiss] : s[STEP.aim], 0.085);
   }
 }

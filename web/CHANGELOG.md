@@ -2,7 +2,7 @@
 
 ## 1.0.2 (unreleased)
 
-- Tap the speaker or press **V** to hear the fire, from quiet coals to a roaring draft. Hear wood settle, sparks pop and water hiss on hot logs. Set the volume in **Settings → Fire**.
+- Tap the speaker or press **V** to hear the fire crackle. Listen for little pops as sparks fly, the soft knock of settling wood and the hiss of water on hot logs. Set the volume in **Settings → Fire**.
 - Tap or click **Log**, **Split** or **Twig** to drop one piece each time. Drag from the tile to place it yourself.
 - On phones, the tiles are larger and stay open for eight seconds after you add wood. Open Settings with the sliders or H. Double taps and double-clicks on the fire leave Settings closed.
 - A fresh portrait fire starts with the ends of the logs in view. Turning the screen keeps the wood where you left it.
