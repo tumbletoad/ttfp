@@ -200,6 +200,7 @@ URL parameters, all optional:
 | `budget=MS` | most GPU milliseconds per frame under Auto, to keep a laptop cool; no effect where the browser cannot time the GPU |
 | `timing` | GPU timestamp queries, where the browser has them |
 | `profile`, `profile=split` | times every stage of the step and the frame, on the GPU and the CPU, for `record`; see below |
+| `stutter=1` | on Preview only: checks for stutter for 30 seconds; see [Check for stutter on a phone](#check-for-stutter-on-a-phone) |
 
 `grid` or `scale` turns off the automatic quality steps.
 
@@ -266,3 +267,18 @@ With `profile` in the address, `record` times each stage of the step and the fra
 - Serve the page cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`, `Cross-Origin-Embedder-Policy: require-corp`) so its clock steps 5 µs, not 100. `clock.stepMs` says which.
 
 `tools/profile-check.mjs` checks the profiler: it alternates plain runs and runs under `profile`, and for each number of solver steps compares each pass with the sum of its stages over the fully timed frames, as spans and as own times, and the frame's `gpuMs` on both sides. A number of steps that only one side has is named, not compared.
+
+### Check for stutter on a phone
+
+Preview can time its own frames on the phone. The result stays on the page and is not stored or sent.
+
+1. Open [Preview with `stutter=1`](https://tumbletoad.github.io/ttfp/?stutter=1).
+2. Tend the fire or leave it alone for 30 seconds. Keep the page in front.
+3. If the thermometer is out, put it away.
+4. Tap **Show stutter check** at the bottom left and take a screenshot.
+
+Reload the page to try again. Preview then lights a fresh fire, so each check covers the first 30 seconds after the first picture.
+
+A long gap is more than 45 ms between two drawn frames, or 1.75 times the median gap if that is more. Frames skipped to hold the frame rate do not make a gap that long. One missed refresh at 60 Hz does not either, so look for those in the p95. Time in a hidden tab is left out. Long gaps up to one second apart form a cluster.
+
+The result describes up to three of the longest gaps. For each it gives the times of the drawn frame before it and the nearest change of quality level, canvas size, frame rate or fire within a second. Level 0 is the best. These facts show what happened around a gap, not what caused it.
