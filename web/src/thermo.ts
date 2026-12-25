@@ -144,6 +144,7 @@ export class Thermometer {
     root.querySelector('[data-unit]')!.addEventListener('click', () => this.switchUnit());
     root.querySelector('[data-map]')!.addEventListener('click', () => this.map());
     root.querySelector('[data-close]')!.addEventListener('click', () => this.shrink());
+    root.querySelector('[data-off]')!.addEventListener('click', () => this.toggle(false));
   }
 
   /** Whether only the readings show, by choice or for want of room. */
@@ -180,15 +181,15 @@ export class Thermometer {
   }
 
   /** Whether the instrument stands in front of this spot. */
-  private behind(x: number, v: number): boolean {
-    if (this.slim || !this.stands) return false;
+  hides(x: number, v: number): boolean {
+    if (!this.on || this.slim || !this.stands) return false;
     const { h, across, high } = this.stands.instrument, up = (1 - v) * h - this.at.up;
     return up > 0 && up < high && Math.abs(x * h - this.at.x) < across / 2;
   }
 
   /** Aim by a mouse on the move. The instrument stays where it is, so its keys hold still for the pointer. */
   follow(x: number, v: number): void {
-    if (this.pinned || this.behind(x, v)) return;
+    if (this.pinned || this.hides(x, v)) return;
     this.point(x, v);
     if (this.slim) this.place();
   }

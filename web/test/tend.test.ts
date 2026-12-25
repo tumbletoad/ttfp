@@ -199,7 +199,7 @@ class Element extends EventTarget {
   blur() {}
 }
 
-function hearth(open = false) {
+function hearth(open = false, covered?: (at: { x: number; y: number }) => boolean) {
   const canvas = new Element(), bin = new Element();
   const tiles = { log: new Element(), split: new Element(), twig: new Element() };
   for (const [piece, tile] of Object.entries(tiles)) tile.dataset.piece = piece;
@@ -241,7 +241,7 @@ function hearth(open = false) {
   };
   let full = 0;
   const hands = tending(canvas as unknown as HTMLCanvasElement, bin as unknown as HTMLElement,
-    Object.values(tiles) as unknown as HTMLElement[], () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; });
+    Object.values(tiles) as unknown as HTMLElement[], () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, covered);
   const at = (x: number, y: number) => ({
     clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
@@ -1313,6 +1313,49 @@ test('a middle press cannot sweep away wood while placing a piece or aiming a to
     assert.deepEqual(h.grains(), before);
     assert.ok(!h.hands.busy);
   }
+});
+
+test('while the tiles are down a tap only closes them, and a hold or a stroke works', () => {
+  const down = { pointerType: 'touch', button: 0, buttons: 1 }, up = { ...down, buttons: 0 };
+  for (const use of ['tap', 'hold', 'stroke', 'cancel']) {
+    const h = hearth(), page = document.body.classList;
+    h.hands.select('water');
+    page.add('tools');
+    h.send(h.canvas, 'pointerdown', 0, 0.3, down);
+    if (use === 'stroke') h.send(h.window, 'pointermove', 0.2, 0.3, down);
+    for (let i = 0; i < (use === 'hold' ? 40 : 3); i++) h.step();
+    h.send(h.window, use === 'cancel' ? 'pointercancel' : 'pointerup', use === 'stroke' ? 0.2 : 0, 0.3, up);
+    for (let i = 0; i < 40; i++) h.step();
+    assert.equal(h.fire.strokes.length > 0, use === 'hold' || use === 'stroke', use);
+    assert.ok(!h.hands.busy);
+    // Without them a tap sprays at once.
+    page.remove('tools');
+    const before = h.fire.strokes.length;
+    h.send(h.canvas, 'pointerdown', 0, 0.3, down);
+    h.send(h.window, 'pointerup', 0, 0.3, up);
+    h.step();
+    assert.equal(h.fire.strokes.length, before + 1, use);
+  }
+});
+
+test('no tool takes wood that something covers', () => {
+  const at = { x: 0.033, y: 0.244 }, near = (p: { x: number; y: number }) => Math.abs(p.x - at.x) < 0.1 && Math.abs(p.y - at.y) < 0.1;
+  for (const covered of [undefined, near]) {
+    const h = hearth(false, covered), behind = h.fire.scene.pick(at.x, at.y)!.log.grain;
+    // A stroke that starts and ends in the open passes behind the cover.
+    h.hands.select('sweep');
+    h.send(h.canvas, 'pointerdown', at.x, 0.7, { button: 0, buttons: 1 });
+    h.send(h.window, 'pointermove', at.x, at.y, { buttons: 1 });
+    h.send(h.window, 'pointerup', at.x, at.y, { buttons: 0 });
+    assert.equal(h.grains().includes(behind), !!covered);
+  }
+  const h = hearth(false, near);
+  h.hands.select('chop');
+  h.press(at.x, 0.7, 0, 1);
+  h.send(h.window, 'pointermove', at.x, at.y, { buttons: 1 });
+  assert.ok(h.cut.hidden);
+  h.send(h.window, 'pointerup', at.x, at.y, { buttons: 0 });
+  assert.equal(h.fire.chops.length, 0);
 });
 
 test('quick add, a drag from a tile and cursor placement report when the hearth has no room', () => {

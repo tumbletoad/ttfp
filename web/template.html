@@ -76,6 +76,16 @@ body:is(.sweeping, .lifting) .tile, .carrying .tile:not(#sweep, .from) { opacity
   transition: background .12s, box-shadow .12s;
 }
 .tile svg { width: 64%; height: 64%; stroke-width: 2.4; pointer-events: none; }
+/* What a finger needs while its taps belong to the thermometer or a tool: the way back to the tiles and out. */
+.knob {
+  display: none; width: calc(44px * var(--ui)); min-height: calc(44px * var(--ui)); border-radius: calc(12px * var(--ui));
+  color: #f6d3a3; background: linear-gradient(165deg, #2c1e15f2, #17100cf2 70%); box-shadow: inset 0 0 0 1px #e9a56a4d, inset 0 1.5px 1px -.5px #ffdcae59, 0 2px 8px #0009;
+}
+.knob:active { background: linear-gradient(165deg, #40291a, #22160f 70%); }
+.knob svg { width: 55%; height: 55%; stroke-width: 2; pointer-events: none; }
+#menu { position: fixed; top: var(--top); right: var(--right); z-index: 1; }
+body.below #menu { top: calc(var(--meter-bottom) + 6px); }
+body:is(.measuring, .aiming):not(.mouse, .remote, .tools, .carrying, .sweeping, .lifting, :has(dialog[open])) #menu { display: flex; }
 .tile kbd {
   position: absolute; top: 11%; right: 13%; margin: 0; padding: 0; min-width: 0; border: 0; background: none;
   color: #c69d78; font-size: max(10px, calc(var(--tile) * .17)); font-weight: 600;
@@ -133,6 +143,7 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 }
 #cue svg { width: calc(34px * var(--ui)); height: calc(12px * var(--ui)); stroke-width: 2; filter: drop-shadow(0 1px 2px #000); }
 body.controls:not(.tools, .aiming, .carrying, .sweeping) #cue { opacity: .75; }
+body.measuring:not(.mouse, .remote) #cue { opacity: 0; }
 
 #held, #tend-said:not(.said) {
   position: fixed; top: var(--top); left: var(--left); right: var(--right); width: max-content; max-width: calc(100vw - var(--left) - var(--right)); margin: 0 auto; z-index: 1;
@@ -146,6 +157,8 @@ body.controls:not(.tools, .aiming, .carrying, .sweeping) #cue { opacity: .75; }
 #intent svg { width: 1em; }
 #held kbd { margin: 0; padding: .28em .5em; font-size: .85em; }
 #intent kbd { display: none; }
+/* Keep clear of the menu button. */
+body:not(.mouse, .remote, .tools) #held { max-width: calc(100vw - 2 * (max(var(--left), var(--right)) + 50px * var(--ui))); }
 /* Next to a visible tile the cue says nothing new. Without one a mouse could never catch it, so there it only
    names the keys. The keyboard can still focus its buttons. */
 .mouse:not(.remote) #held { pointer-events: none; transition: opacity .15s; }
@@ -384,6 +397,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   /* Highlight can be translucent, so a chosen tile swaps its two colors. */
   :where(.mouse) .tile:hover { outline: 2px solid Highlight; outline-offset: 1px; }
   .tile:is([aria-pressed=true], [aria-expanded=true], .target) { background: ButtonText !important; color: ButtonFace; border: 3px double ButtonFace; }
+  .knob { background: ButtonFace !important; color: ButtonText; border: 1px solid ButtonBorder; }
   .tip, #cue, #held, #tend-said:not(.said) { background: Canvas !important; color: CanvasText; border: 1px solid CanvasText !important; }
   /* The display and the map's colors carry their own high contrast. */
   #lcd, [data-scale], #reticle { forced-color-adjust: none; }
@@ -426,7 +440,7 @@ body.controls:not(.carrying, .aiming, .sweeping, .lifting):has(#thermo.pinned) c
 /* An infrared thermometer seen from behind: a large display in graphite, in an orange shell. It leans toward its aim. */
 #thermo-read {
   position: fixed; left: 50%; bottom: 11px; box-sizing: border-box; width: 246px; height: 206px; margin-left: -123px; padding: 13px 14px 0;
-  display: flex; flex-direction: column; gap: 9px; border-radius: 34px 34px 30px 30px / 30px 30px 40px 40px; pointer-events: auto;
+  display: flex; flex-direction: column; gap: 9px; border-radius: 34px 34px 30px 30px / 30px 30px 40px 40px; pointer-events: auto; touch-action: none;
   transform-origin: 50% 100%; transform-style: preserve-3d;
   transform: scale(var(--probe-scale)) perspective(760px) rotateY(calc(var(--yaw, 0) * -13deg)) rotateX(calc(var(--pitch, 0) * 8deg));
   translate: var(--shift, 0px) calc(-1 * var(--lift, 0px)); transition: transform .32s cubic-bezier(.2, .75, .3, 1), translate .32s cubic-bezier(.2, .75, .3, 1), opacity .15s;
@@ -498,7 +512,8 @@ body.flat #thermo:not(.compact) #triggers { height: auto; padding: 0; gap: 5px; 
 body.flat #triggers button { width: 48px; height: 48px; }
 body.flat #triggers [data-map] { width: 53px; }
 /* With another tool in hand, and while it works, the instrument lets a press through to the fire. */
-body:is(.aiming, .carrying, .sweeping, .lifting) #thermo-read, .compact #thermo-read, body:is(.carrying, .sweeping, .lifting) #triggers { pointer-events: none; }
+/* What it hides, a press cannot reach. Only a drag that began on the fire passes over it. */
+body:is(.carrying, .sweeping) #thermo-read, .compact #thermo-read, body:is(.carrying, .sweeping, .lifting) #triggers { pointer-events: none; }
 #triggers button { pointer-events: auto; }
 body:is(.carrying, .sweeping, .lifting) #triggers button { pointer-events: none; }
 body.carrying #thermo-read { opacity: .45; }
@@ -513,6 +528,23 @@ body.tools .tucked #thermo-read { opacity: 0; visibility: hidden; }
   width: max-content; height: auto; left: 0; right: 0; margin: 0 auto; padding: 0; bottom: var(--bottom); border-radius: 12px; background: none; box-shadow: none; transform: scale(var(--ui)); transition: translate .18s, opacity .15s;
 }
 .compact #thermo-read::before, .compact #thermo-read::after, .compact #triggers { display: none; }
+#off { position: absolute; right: 0; bottom: calc(100% + 6px); width: 44px; min-height: 44px; border-radius: 12px; }
+body.beside:not(.mouse, .remote) .compact #thermo-read { right: calc(50px * var(--ui)); }
+/* Raised in a low window the readings come up to the menu button. */
+.lifted #off { right: calc(50% - 22px); }
+body.beside #off { right: auto; left: calc(100% + 6px); bottom: calc(50% - 22px); }
+body:not(.mouse, .remote) .compact #off { display: flex; pointer-events: auto; }
+body:is(.carrying, .sweeping, .lifting) .compact #off { display: none; }
+/* Without room for that, it stands next to the menu button. The readings it belongs to are moved and scaled. */
+body.low.measuring { --brow: calc(var(--top) - 5px); --foot: var(--bottom); }
+body.low.tiny { --foot: max(4px, env(safe-area-inset-bottom)); }
+body.low.measuring #menu { top: var(--brow); width: 44px; min-height: 44px; border-radius: 12px; }
+body.low:not(.beside) .compact #off {
+  left: calc(50% + (50vw - var(--right) - 94px - var(--shift, 0px)) / var(--ui)); right: auto;
+  width: calc(44px / var(--ui)); min-height: calc(44px / var(--ui));
+  bottom: calc((100dvh - var(--brow) - 44px - var(--foot) - var(--lift, 0px)) / var(--ui));
+}
+body.low.measuring:not(.mouse, .remote) #meter { opacity: 0; }
 .compact #lcd {
   grid-template-columns: 84px auto auto minmax(82px, auto); gap: 2px 12px; align-content: center; transform: none; padding: 5px 16px; border-radius: 12px;
   background: #0b0302b3; box-shadow: none; text-shadow: 0 0 6px #ff2a1466;
@@ -626,6 +658,7 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <button id="intent" type="button"><span></span><span class="said"> — cancel</span><kbd aria-hidden="true">Esc</kbd><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
 <button id="lay" type="button" aria-keyshortcuts="A">Add for me<kbd aria-hidden="true">A</kbd></button>
 </div>
+<button id="menu" class="knob" type="button" tabindex="-1" aria-label="Show the tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.500h16M4 12h16M4 17.500h16"/></svg></button>
 <p id="tend-said" class="said" role="status"></p>
 <p id="sound-said" class="said" role="status"></p>
 <i id="aim" hidden aria-hidden="true"></i>
@@ -645,8 +678,9 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <div id="triggers">
 <button type="button" data-unit aria-keyshortcuts="U"><span aria-hidden="true">°C</span><span aria-hidden="true">°F</span></button>
 <button type="button" data-map aria-pressed="false" aria-keyshortcuts="I" aria-label="Heat map"><svg viewBox="0 0 32 28" aria-hidden="true"><path d="M3 8V3h6M23 3h6v5M29 20v5h-6M9 25H3v-5"/><path d="M11 8c-3 4 3 7 0 12M16 8c-3 4 3 7 0 12M21 8c-3 4 3 7 0 12"/></svg></button>
-<button type="button" data-close aria-label="Put the thermometer aside and keep the readings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+<button type="button" data-close aria-label="Put the thermometer aside and keep the readings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8.500l7 7 7-7"/></svg></button>
 </div>
+<button id="off" class="knob" type="button" data-off aria-label="Turn the thermometer off"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
 </section>
 </div>
 <p id="thermo-said" class="said" aria-live="polite"></p>
@@ -844,12 +878,12 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 <summary>Thermometer<span aria-hidden="true"><kbd>0</kbd> <kbd>T</kbd> <kbd>I</kbd> <kbd>U</kbd></span></summary>
 <dl>
 <dt>Digits, heat map, off</dt><dd><kbd>0</kbd> each time</dd>
-<dt>Only the readings</dt><dd><kbd>T</kbd> instead, or ×. <kbd>0</kbd> brings it back</dd>
+<dt>Only the readings</dt><dd><kbd>T</kbd> instead. <kbd>0</kbd> brings it back</dd>
 <dt>Aim</dt><dd>Pointer or arrow keys</dd>
 <dt>Hold or release</dt><dd>Tap the fire or press <kbd>Enter</kbd></dd>
 <dt>Switch °C and °F</dt><dd><kbd>U</kbd></dd>
 <dt>Heat map</dt><dd><kbd>I</kbd></dd>
-<dt>Turn off</dt><dd><kbd>Esc</kbd></dd>
+<dt>Turn off</dt><dd><kbd>Esc</kbd>, or × beside the readings on a touch screen</dd>
 </dl>
 </details>
 <details name="help">
@@ -871,7 +905,7 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 <dt>Aim by keys</dt><dd>Arrows, hold <kbd>Shift</kbd> for larger steps</dd>
 <dt>Place or use</dt><dd><kbd>Enter</kbd> or <kbd>Space</kbd>. Hold to spray or sweep</dd>
 <dt>Put away or cancel</dt><dd>Same key or <kbd>Esc</kbd></dd>
-<dt>Show the tiles</dt><dd>Move to the top, tap the fire or press <kbd>Tab</kbd></dd>
+<dt>Show the tiles</dt><dd>Move to the top, tap the fire or the menu button, or press <kbd>Tab</kbd></dd>
 </dl>
 </section>
 </form>
