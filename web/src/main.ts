@@ -12,7 +12,7 @@ import { Kernels } from './volume';
 import type { Params } from './life';
 import { Meter } from './meter';
 import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
-import { FLAT, TALL, UI_SIZES, type UiSize, fit, hits } from './size';
+import { FLAT, LABEL, TALL, UI_SIZES, type UiSize, fit, hits } from './size';
 import { cpu } from './profile';
 import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder, summary } from './record';
@@ -440,6 +440,14 @@ async function start(): Promise<void> {
   const held = document.querySelector<HTMLElement>('#held')!;
   const lay = held.querySelector<HTMLButtonElement>('#lay')!;
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
+  const cueText = intent.querySelector('span')!;
+  let cue = '';
+  /** The tool's label makes room for a problem and keeps its ×. A button that has the focus only goes out of sight. */
+  const showCue = (problem?: string): void => {
+    cueText.textContent = problem ?? cue;
+    held.classList.toggle('failed', !!problem);
+    lay.classList.toggle('said', !!problem);
+  };
   const said = document.querySelector('#tend-said')!;
   const pieces = bar.querySelectorAll<HTMLButtonElement>('[data-piece]');
   const tools = Array.from(bar.querySelectorAll<HTMLButtonElement>('[data-piece], [data-tool]'));
@@ -465,12 +473,15 @@ async function start(): Promise<void> {
   let notice = 0;
   const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, pieces, () => fire, () => !panel.open && (!thermo.on || !!hands.armed || hands.busy) && view === window, (action, kind, problem) => {
     clearTimeout(notice);
-    said.classList.toggle('said', !problem);
+    // Without a tool in hand the whole message shows by itself.
+    said.classList.toggle('said', !problem || !held.hidden);
     if (problem) {
+      showCue(problem === 'short' ? 'Too short to chop' : 'Hearth full');
       said.textContent = problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.';
       notice = window.setTimeout(() => {
         said.textContent = '';
         said.classList.add('said');
+        showCue();
       }, 2400);
       return;
     }
@@ -480,10 +491,10 @@ async function start(): Promise<void> {
     document.body.style.setProperty('--wood-cursor', cursor ?? '');
     held.hidden = !action;
     lay.hidden = action !== kind;
-    const cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
+    cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Remove wood' :
       action === 'chop' ? 'Chop a log' : action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
-    intent.querySelector('span')!.textContent = cue;
+    showCue();
     said.textContent = action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
@@ -578,7 +589,10 @@ async function start(): Promise<void> {
     document.body.classList.toggle('sparse', sparse);
     document.body.classList.toggle('stacked', lines > 0);
     document.body.classList.toggle('tiny', lines > 1);
-    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom }, [across, high] = flat ? FLAT : TALL;
+    // A notch pushes down everything at the top.
+    const notch = parseFloat(safe.top), top = Math.max(inset, notch), figures = notch + 50 * scale;
+    const label = (beneath && meter.shown ? figures + 6 : top) + LABEL + 2;
+    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom, label }, [across, high] = flat ? FLAT : TALL;
     const below = Math.max(0, parseFloat(safe.marginBottom) - 10);
     // The meter's figures use the first 300 px of its canvas. In a narrow window the menu goes below them.
     const lower = meter.shown && 300 * scale + 8 > innerWidth - side - 48 * ui;
@@ -586,7 +600,7 @@ async function start(): Promise<void> {
     // Beside or above the readings a finger finds the key that puts them away.
     const finger = !document.body.classList.contains('mouse'), key = OFF * ui, beside = strip[0] + key + 12 <= innerWidth;
     document.body.classList.toggle('beside', beside);
-    let menu = finger ? { wide: side + key, low: (lower ? 50 * scale : inset) + 52 * ui } : undefined;
+    let menu = finger ? { wide: side + key, low: (lower ? figures : top) + 52 * ui } : undefined;
     const instrument = { ...space, across: across * probe, high: high * probe, foot: 0, slim: false, menu };
     const readings = { ...space, across: strip[0] + (finger && beside ? key : 0), high: strip[1] + below + (finger && !beside ? key : 0), foot: 4 + below, slim: true, menu };
     // Where they cannot make room for the menu, the meter does, and the menu takes its least size.
@@ -594,7 +608,7 @@ async function start(): Promise<void> {
     const low = !bare && hits(instrument) || hits(readings);
     document.body.classList.toggle('low', low);
     if (low) {
-      menu = { wide: side + (beside ? 1 : 2) * OFF, low: inset + 40 };
+      menu = { wide: side + (beside ? 1 : 2) * OFF, low: top + 40 };
       if (!beside) readings.high -= key;
     }
     thermo.layout(bare, { ...instrument, menu }, { ...readings, menu });

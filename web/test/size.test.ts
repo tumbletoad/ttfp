@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FLAT, TALL, UI_SIZES, fit, hits, step } from '../src/size';
+import { FLAT, LABEL, TALL, UI_SIZES, fit, hits, step } from '../src/size';
 
 // Windows in CSS pixels, from a narrow phone to a wide display, and laptops at 150% zoom.
 const WINDOWS = [
@@ -95,6 +95,19 @@ test('raised readings keep clear of the menu button', () => {
     if (h - now.up - s.high < menu.low && !hits(s)) assert.ok(w / 2 + now.x + across / 2 <= w - menu.wide && now.x >= 6 - (w - across) / 2, `${w}x${h}`);
     assert.equal(hits({ ...s, menu: undefined }), false, 'a mouse has no menu button');
   }
+});
+
+test('raised figures leave the tool its label at the top', () => {
+  each((f, w, h, at) => {
+    const [across, high] = f.flat ? FLAT : TALL;
+    for (const s of [
+      ...(f.bare ? [] : [{ across: across * f.probe, high: high * f.probe, foot: 0, slim: false }]),
+      { across: f.strip[0], high: f.strip[1], foot: 4, slim: true },
+    ]) {
+      const { up } = step({ w, h, ui: f.ui, tiles: f.bottom, ...s }, w / 2, h * 0.95, { x: 0, up: 0 });
+      if (up) assert.ok(h - up - s.high >= LABEL + 4, `${at}: ${h - up - s.high}`);
+    }
+  });
 });
 
 test('the meter fits beside the tiles, or gives way to them', () => {
