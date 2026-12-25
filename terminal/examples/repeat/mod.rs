@@ -217,7 +217,7 @@ fn rhythm_and_memory(swings: &[Vec<f32>], lit: &[bool]) -> (Option<f32>, Option<
             weights += var;
         }
     }
-    let share = |a: f64, b: f64| (b > 0.0).then(|| (a / b) as f32);
+    let share = |a: f64, b: f64| if b > 0.0 { Some((a / b) as f32) } else { None };
     (share(peaks, bands), share(memories, weights))
 }
 
