@@ -39,7 +39,7 @@ jobs:
           if [[ $tip == "$GITHUB_SHA" ]]; then
             echo 'current=true' >> "$GITHUB_OUTPUT"
           else
-            echo "Skipping $GITHUB_SHA because main is now at $tip."
+            echo "Skipped publishing $GITHUB_SHA because main is now at $tip." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
       - id: pages
         if: steps.tip.outputs.current == 'true'

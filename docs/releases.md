@@ -28,7 +28,7 @@ CI checks the built page against its package version, fingerprint and source rev
 
 ## Preview main
 
-Open [TT Fireplace Preview](https://tumbletoad.github.io/ttfp/) without signing in. Each new visit or reload starts with the default settings and a fresh fire. Switching tabs keeps the current fire. If the graphics device restarts, the page keeps the settings and pile through its recovery attempt. The regular site and the offline file still remember settings between visits.
+Open [TT Fireplace Preview](https://tumbletoad.github.io/ttfp/) without signing in. Each new visit or reload starts with the default settings and a fresh fire. Switching tabs keeps the current fire unless the browser discards the tab. If the graphics device restarts, the page keeps the settings and pile through its recovery attempt. The regular site and the offline file still remember settings between visits.
 
 Each push to `main` builds the offline page. After Web checks pass, the workflow uploads a copy with preview metadata, the link image and both licenses. A separate job checks that the commit is still at the tip of `main`, deploys to GitHub Pages and checks the revision served over HTTPS. An older build skips publication when a newer commit has landed.
 

@@ -274,7 +274,8 @@ async function start(): Promise<void> {
   const help = document.getElementById('untimed')!;
   help.hidden = !limited && timing !== undefined;
   if (limited) {
-    help.textContent = 'A graphics problem limits quality for this visit. You can still choose a setting for later visits.' +
+    help.textContent = 'A graphics problem limits quality for this visit.' +
+      (preview ? '' : ' You can still choose a setting for later visits.') +
       (timing ? '' : ' Auto keeps the current quality on this device.');
   }
   help.closest('details')!.open = !help.hidden;
