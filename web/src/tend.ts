@@ -420,8 +420,8 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     const hit = seen(aim);
     if (!hit) return;
     const problem = fire().chop(hit);
-    select();
-    if (problem) changed?.(undefined, kind, problem);
+    showTarget();
+    changed?.(armed, kind, problem);
   }
   function carry() {
     if (!lifted || lifted.dropping !== undefined) return;
@@ -457,9 +457,11 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     const next = scene.place(log, { slide: false, depth: true });
     if (!next) return cancel();
     fire().tend(next, false, grain);
+    if (lifted.placing) mark.hidden = true;
     lifted = undefined;
     document.body.classList.remove('lifting');
-    select();
+    if (!mark.hidden) showTarget();
+    changed?.(armed, kind);
   }
   // A released grip still owes the last notch a held step. A new press or key takes that step at once.
   function finishGrip() {
@@ -501,7 +503,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       if (heldKey && armed === 'sweep' && (aim.x !== from.x || aim.y !== from.y)) erase(aim, from);
     } else if (e.key === 'Enter' || e.key === ' ') {
       if (!e.repeat && !heldKey) {
+        // After pointer use, show where the next key will act before changing the pile.
+        const reveal = mark.hidden && (armed === 'move' || armed === 'chop' || armed === 'sweep');
         showAim();
+        if (reveal) return true;
         if (isPiece(armed)) addWood(aim);
         else if (armed === 'move') move();
         else if (armed === 'chop') chop();
@@ -527,7 +532,6 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     releaseKey();
     // On a remote without chords, offer another aim. A second OK must not dig deeper.
     if (sweepExit) sweepExit.focus();
-    else if (armed === 'sweep') select();
     else if (!keyFired && isTool(armed)) taps.push({ tool: armed, ...aim });
   }
   window.addEventListener('keyup', e => keyUp(e.key));
@@ -574,7 +578,6 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       spentStart = hit === 'spent';
       sweep = e;
       latest = undefined;
-      select();
       document.body.classList.add('sweeping');
       capture(canvas, e.pointerId);
       return;
@@ -627,7 +630,6 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     if (!hand) return;
     const { down, tile } = hand;
     hand = latest = undefined;
-    if (armed === 'move' && !lifted) select();
     const el = tile ?? canvas;
     if (el.hasPointerCapture(down.pointerId)) el.releasePointerCapture(down.pointerId);
     // Escape gives the pointer's tile keyboard focus styling until it loses focus.
@@ -994,7 +996,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
         if (e.type === 'pointerup') {
           stopStroke();
           if (clearance(e) < 0) cancel();
-          else chop();
+          else {
+            chop();
+            if (e.pointerType !== 'mouse') mark.hidden = cut.hidden = true;
+          }
         }
         return;
       }
@@ -1022,7 +1027,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
         erase(picture(e), picture(sweep), e.getCoalescedEvents?.());
         sweep = e;
       }
-      if (e.type === 'pointerup') endSweep();
+      if (e.type === 'pointerup') {
+        if (armed === 'sweep') aim = picture(e);
+        endSweep();
+      }
       return;
     }
     if (hand) {

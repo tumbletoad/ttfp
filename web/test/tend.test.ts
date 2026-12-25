@@ -291,11 +291,27 @@ test('a chop waits for release and takes only the front piece at the last aim', 
     assert.equal(h.fire.chops.length, 0);
     assert.ok(!h.mark.hidden && !h.cut.hidden);
     h.send(h.window, end, 0, 0.24, { ...down, buttons: 0 });
-    assert.ok(!h.hands.busy && !h.hands.armed && h.cut.hidden);
+    assert.ok(!h.hands.busy && h.cut.hidden);
+    assert.equal(h.hands.armed, end === 'pointerup' ? 'chop' : undefined);
   }
   assert.equal(h.fire.chops.length, 1);
   assert.equal(h.fire.chops[0].log.grain, hit.log.grain);
   assert.equal(h.fire.gusts.length, 0);
+});
+
+test('one tool choice works on two distinct logs without a trip back to the tiles', () => {
+  for (const pointerType of ['mouse', 'touch']) for (const tool of ['sweep', 'chop'] as const) {
+    const h = hearth(), count = h.grains().length;
+    h.hands.select(tool);
+    for (const x of [0, 0.32]) {
+      h.send(h.canvas, 'pointerdown', x, 0.24, { pointerType, button: 0, buttons: 1 });
+      h.send(h.window, 'pointerup', x, 0.24, { pointerType, button: 0, buttons: 0 });
+      assert.equal(h.hands.armed, tool);
+      assert.ok(!h.hands.busy);
+    }
+    if (tool === 'sweep') assert.equal(h.grains().length, count - 2);
+    else assert.equal(new Set(h.fire.chops.map(hit => hit.log.grain)).size, 2);
+  }
 });
 
 test('a keyboard chop takes one blow and leaves the selected wood unchanged', () => {
@@ -306,7 +322,11 @@ test('a keyboard chop takes one blow and leaves the selected wood unchanged', ()
   h.key('Enter', { repeat: true });
   h.up('Enter');
   assert.equal(h.fire.chops.length, 1);
-  assert.ok(!h.hands.armed && h.mark.hidden);
+  assert.equal(h.hands.armed, 'chop');
+  assert.ok(!h.mark.hidden);
+  h.key('Enter');
+  h.up('Enter');
+  assert.equal(h.fire.chops.length, 2);
   h.hands.addWood();
   assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
 });
@@ -558,6 +578,26 @@ test('wood laid for you leaves the chosen kind in hand for the next piece', () =
   assert.equal(h.fire.scene.logs.at(-1)!.kind, 'twig');
 });
 
+test('switching back to keys reveals a hidden wood target before acting', () => {
+  for (const action of ['move', 'chop', 'sweep'] as const) for (const key of ['Enter', ' ']) {
+    const h = hearth(), count = h.grains().length;
+    h.hands.select('move', true);
+    h.hands.select(action);
+    assert.ok(h.mark.hidden);
+    h.key(key);
+    h.key(key, { repeat: true });
+    h.up(key);
+    assert.ok(!h.mark.hidden && !h.hands.busy);
+    assert.equal(h.fire.chops.length, 0);
+    assert.equal(h.grains().length, count);
+    h.key(key);
+    h.up(key);
+    if (action === 'chop') assert.equal(h.fire.chops.length, 1);
+    else if (action === 'move') assert.ok(h.hands.lifting);
+    else assert.equal(h.grains().length, count - 1);
+  }
+});
+
 test('a keyboard sweep takes only the visible piece per press and follows the arrows until release', () => {
   const h = hearth();
   h.hands.select('sweep', true);
@@ -570,7 +610,8 @@ test('a keyboard sweep takes only the visible piece per press and follows the ar
   for (let i = 0; i < 15; i++) h.key('ArrowLeft', { shiftKey: true });
   assert.ok(h.grains().length < count - 1);
   h.up(' ');
-  assert.ok(h.mark.hidden && !h.hands.armed && !h.hands.busy);
+  assert.ok(!h.mark.hidden && !h.hands.busy);
+  assert.equal(h.hands.armed, 'sweep');
 });
 
 test('a remote Sweep tap offers another aim and a second OK safely returns to its tile', () => {
@@ -631,7 +672,8 @@ test('Move lifts the same log, follows the arrow keys and puts it down on a seco
   for (let i = 0; i < 5; i++) h.key('ArrowRight', { shiftKey: true });
   h.key(' ');
   for (let i = 0; i < 50; i++) h.step();
-  assert.ok(!h.hands.lifting && !h.hands.busy && !h.hands.armed);
+  assert.ok(!h.hands.lifting && !h.hands.busy && !h.mark.hidden);
+  assert.equal(h.hands.armed, 'move');
   const moved = h.fire.scene.logs.find(l => l.grain === log.grain)!;
   assert.ok((moved.a[0] + moved.b[0]) / 2 > x + 0.15);
   assert.equal(h.tended.at(-1)?.holding, false);
@@ -654,7 +696,8 @@ test('a drag with Move selected still carries the original log and never lifts t
       for (let i = 0; i < 10; i++) h.step();
       h.send(h.window, 'pointerup', 0.32, 0.24, { ...down, buttons: 0 });
       h.send(h.canvas, 'click', 0.32, 0.24, { pointerType, detail: 1 });
-      assert.ok(!h.hands.busy && !h.hands.armed);
+      assert.ok(!h.hands.busy);
+      assert.equal(h.hands.armed, armed ? 'move' : undefined);
       assert.equal(h.tended.at(-1)?.picked, source.grain);
       return h.fire.scene.pack();
     }
@@ -680,14 +723,26 @@ test('Move takes two separate taps, and cancellation can still restore a piece i
     assert.ok(h.hands.busy);
     if (cancel) h.hands.cancel();
     else for (let i = 0; i < 50; i++) h.step();
-    assert.ok(!h.hands.armed && !h.hands.busy);
+    assert.ok(!h.hands.busy);
+    assert.equal(h.hands.armed, cancel ? undefined : 'move');
     const moved = h.fire.scene.logs.find(l => l.grain === log.grain)!;
     if (cancel) assert.deepEqual(moved.a, log.a);
-    else assert.ok((moved.a[0] + moved.b[0]) / 2 < -0.3);
+    else {
+      assert.ok((moved.a[0] + moved.b[0]) / 2 < -0.3);
+      const other = h.fire.scene.pick(0.32, 0.24)!;
+      assert.notEqual(other.log.grain, log.grain);
+      tap(0.32, 0.24);
+      assert.ok(h.hands.lifting);
+      tap(0.45, 0.5);
+      for (let i = 0; i < 50; i++) h.step();
+      assert.equal(h.tended.at(-1)?.picked, other.log.grain);
+      assert.equal(h.hands.armed, 'move');
+      assert.ok(!h.hands.busy);
+    }
   }
 });
 
-test('repeating OK or sweeping with arrows ends a remote sweep on release', () => {
+test('repeating OK or sweeping with arrows stops the stroke but keeps Remove selected', () => {
   for (const key of ['Enter', 'ArrowRight']) {
     const h = hearth();
     const exit = { focus() { assert.fail('held sweep offered another tap'); } } as HTMLElement;
@@ -695,7 +750,8 @@ test('repeating OK or sweeping with arrows ends a remote sweep on release', () =
     h.hands.key({ key: 'Enter', target: h.canvas } as unknown as KeyboardEvent, exit);
     h.key(key, { repeat: key === 'Enter' });
     h.up('Enter');
-    assert.ok(!h.hands.armed && !h.hands.busy);
+    assert.equal(h.hands.armed, 'sweep');
+    assert.ok(!h.hands.busy);
   }
 });
 
@@ -823,6 +879,8 @@ test('a finger reaches the displayed twig between steps but a sweep must actuall
   h.down(40);
   h.send(h.window, 'pointerup', 0.06, h.y(40), { pointerType: 'touch', buttons: 0 });
   assert.equal(h.tended.length, 0);
+  assert.equal(h.hands.armed, 'sweep');
+  h.hands.cancel();
   h.down(40);
   h.send(h.window, 'pointerup', 0, h.y(40), { pointerType: 'touch', buttons: 0 });
   assert.equal(h.tended.at(-1)?.picked, twig.grain);
@@ -1256,7 +1314,8 @@ test('finishing a pointer sweep between ticks keeps the preceding keyboard tap',
   h.hands.select('sweep', true);
   h.press(0.033, 0.244, 0, 1);
   h.send(h.window, 'pointerup', 0.033, 0.244, { buttons: 0 });
-  assert.ok(!h.hands.busy && !h.hands.armed && !h.canvas.captured.size);
+  assert.ok(!h.hands.busy && !h.canvas.captured.size);
+  assert.equal(h.hands.armed, 'sweep');
   h.step();
   h.step();
   assert.deepEqual(h.fire.strokes, [['water', 0, 0.24]]);
@@ -1417,7 +1476,8 @@ test('a quick sweep crosses visible wood even between events and never allocates
     assert.ok(h.grains().length <= before.length - 3 && h.grains().length > 0);
     assert.equal(h.fire.scene.fresh()!.grain, grain);
     assert.ok(h.tended.every(t => !t.holding));
-    assert.ok(!h.hands.busy && !h.hands.armed && !h.canvas.captured.size);
+    assert.ok(!h.hands.busy && !h.canvas.captured.size);
+    assert.equal(h.hands.armed, pointerType === 'touch' ? 'sweep' : undefined);
   }
 });
 
