@@ -14,12 +14,13 @@ const REACH = 16, SLACK = 12;
 /** The room the heat map's scale takes at the left. */
 const SCALE = 84;
 
-/** The window, the scale of its text, and what stands in it: its width and height above the bottom edge, and the gap below it. */
-export interface Stand { w: number; h: number; ui: number; across: number; high: number; foot: number; slim: boolean; tiles: number }
+/** The window, the scale of its text, and what stands in it: its width and height above the bottom edge, and the gap below it.
+ *  A finger also has the menu button at the top right: how far it reaches in and down. */
+export interface Stand { w: number; h: number; ui: number; across: number; high: number; foot: number; slim: boolean; tiles: number; menu?: { wide: number; low: number } }
 
 /** Where the instrument or the bare readings leave the spot at x, y in sight: how far to the right of the middle
  *  and above the usual place. An instrument steps aside where the window has the width. Everything else goes up. */
-export function step({ w, h, ui, across, high, foot, slim }: Stand, x: number, y: number, from: { x: number; up: number }): { x: number; up: number } {
+export function step({ w, h, ui, across, high, foot, slim, menu }: Stand, x: number, y: number, from: { x: number; up: number }): { x: number; up: number } {
   const reach = REACH * ui, need = reach + (from.x || from.up ? SLACK : 0);
   if (y < h - high - need || Math.abs(x - w / 2) > across / 2 + need) return { x: 0, up: 0 };
   // The scale of the heat map stands at the left.
@@ -28,8 +29,15 @@ export function step({ w, h, ui, across, high, foot, slim }: Stand, x: number, y
     const left = edge >= SCALE * ui && (from.x ? from.x < 0 : x > w / 2);
     return { x: left ? -far : far, up: 0 };
   }
-  const side = (w - across) / 2;
-  return { x: side < SCALE * ui ? Math.max(0, side - 6) : 0, up: high - foot + 2 * reach + SLACK };
+  const side = (w - across) / 2, up = high - foot + 2 * reach + SLACK;
+  const aside = side < SCALE * ui ? Math.max(0, side - 6) : 0;
+  // Next to the menu button, as far to the left as that takes.
+  return { x: menu && h - up - high < menu.low ? Math.max(6 - side, Math.min(aside, side - menu.wide)) : aside, up };
+}
+
+/** Whether what stands in the window, once raised, cannot stand next to the menu button either. */
+export function hits({ w, h, ui, across, high, foot, menu }: Stand): boolean {
+  return !!menu && h - 2 * high + foot - 2 * REACH * ui - SLACK < menu.low && across + menu.wide + 6 > w;
 }
 
 // Keep 44 px hit targets even in a short or zoomed window. In one row the tiles sit in the
@@ -73,12 +81,14 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const upright = Math.min(width / 350, height / 560), most = Math.max(upright, Math.min(width / 470, height / 360));
   // Without that room only the readings show. A larger size must not take the keys away, so there the zoom stops short.
   const bare = most < 1, held = Math.min(zoom, most), flat = upright < held;
-  const lines = w >= 510 * ui ? 0 : h >= 299 * ui ? 1 : 2, strip = STRIPS[lines].map(v => v * ui);
+  // Raised readings must clear the tool label even when the meter pushes it down.
+  const above = withMeter ? 50 * meter : 0;
+  const room = h - (beneath ? above : 0);
+  const lines = w >= 560 * ui ? 0 : room >= 299 * ui ? 1 : 2, strip = STRIPS[lines].map(v => v * ui);
   const [across, high] = bare ? strip : flat ? FLAT : TALL;
   const probe = bare ? 1 : Math.max(held / zoom, Math.min(1.5 * k, 0.24 * (held < zoom ? height : k * h) / high, 0.96 * w / across));
   // The heat map's colors stand at the left, above the thermometer where the two would touch.
   const foot = h - ((w - across * probe) / 2 < SCALE * ui ? high * probe + 16 : 60);
-  const above = withMeter ? 50 * meter : 0;
   // Where the tiles leave no room above it either, they cover the colors while they are down.
   const cramped = foot - Math.max(bottom, above) < 110 * ui;
   const head = Math.max(cramped ? 0 : bottom, above) + 24 * ui;

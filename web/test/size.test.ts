@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FLAT, TALL, UI_SIZES, fit, step } from '../src/size';
+import { FLAT, TALL, UI_SIZES, fit, hits, step } from '../src/size';
 
 // Windows in CSS pixels, from a narrow phone to a wide display, and laptops at 150% zoom.
 const WINDOWS = [
@@ -84,6 +84,17 @@ test('the figures leave every spot in sight and do not move back and forth', () 
       assert.ok(moves <= 25, at);
     }
   });
+});
+
+test('raised readings keep clear of the menu button', () => {
+  for (let w = 300; w <= 1000; w += 20) for (const h of [256, 320, 390]) {
+    const across = Math.min(480, w - 60), menu = { wide: 60, low: 60 };
+    const s = { w, h, ui: 1, across, high: 96, foot: 4, slim: true, tiles: 60, menu }, now = step(s, w / 2, h - 20, { x: 0, up: 0 });
+    assert.ok(now.up > 0);
+    // What finds no room there asks the meter for its own.
+    if (h - now.up - s.high < menu.low && !hits(s)) assert.ok(w / 2 + now.x + across / 2 <= w - menu.wide && now.x >= 6 - (w - across) / 2, `${w}x${h}`);
+    assert.equal(hits({ ...s, menu: undefined }), false, 'a mouse has no menu button');
+  }
 });
 
 test('the meter fits beside the tiles, or gives way to them', () => {

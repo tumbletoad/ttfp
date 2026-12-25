@@ -44,6 +44,12 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
     return {
       page, errors, has,
       shown: (what) => until(what, 'tools', true),
+      /** A finger calls the tiles with a tap on the fire, or with the menu button where that tap does something else. */
+      async call() {
+        if (await page.locator('#menu').isVisible()) await page.tap('#menu');
+        else await page.touchscreen.tap(page.viewportSize().width / 2, 20);
+        await until('a finger calls the tiles', 'tools', true);
+      },
       hidden: (what) => until(what, 'tools', false),
       pressed: () => page.evaluate(() => [...document.querySelectorAll('.tile[aria-pressed=true]')].map(t => t.dataset.tool ?? t.dataset.piece ?? t.id).join()),
       focus: () => page.evaluate(() => { const e = document.activeElement; return e.dataset.tool ?? e.dataset.piece ?? (e.id || e.tagName); }),
@@ -51,6 +57,13 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       wood: () => page.evaluate(() => {
         dispatchEvent(new Event('pagehide'));
         return JSON.parse(sessionStorage['ttfp-web-fire']).fire.scene.logs.length;
+      }),
+      /** Where the middle of the first piece shows. */
+      middle: () => page.evaluate(() => {
+        dispatchEvent(new Event('pagehide'));
+        const [{ a, b }] = JSON.parse(sessionStorage['ttfp-web-fire']).fire.scene.logs, unit = innerHeight / 0.9;
+        const [x, y, z] = a.map((v, i) => (v + b[i]) / 2);
+        return [innerWidth / 2 + x * unit, innerHeight - (y - 0.48 * z) * unit];
       }),
       async embers() {
         await page.keyboard.press('h');
@@ -90,13 +103,13 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
   const clear = async ({ page }, what) => {
     await settle(page);
     await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))));
-    const boxes = await page.evaluate(() => [...document.querySelectorAll('.tile, #meter:not([hidden]), #held:not([hidden]), #thermo:not([hidden]) #thermo-read, [data-scale]:not([hidden])')]
+    const boxes = await page.evaluate(() => [...document.querySelectorAll('.tile, .knob, #meter:not([hidden]), #held:not([hidden]), #thermo:not([hidden]) #thermo-read, [data-scale]:not([hidden])')]
       .filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-      .map(e => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { id: e.dataset.tool ?? e.dataset.piece ?? (e.id || 'scale'), tile: e.matches('.tile'), left, top, right: e.id === 'meter' ? left + (right - left) * 300 / 380 : e.id || e.matches('.tile') ? right : right + 42, bottom }; }));
+      .map(e => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { id: e.dataset.tool ?? e.dataset.piece ?? (e.id || 'scale'), tile: e.matches('.tile'), press: e.matches('.tile, .knob'), left, top, right: e.id === 'meter' ? left + (right - left) * 300 / 380 : e.id || e.matches('.tile') ? right : right + 42, bottom }; }));
     const size = page.viewportSize();
     for (const [i, a] of boxes.entries()) {
       assert.ok(a.left >= -0.5 && a.top >= -0.5 && a.right <= size.width + 0.5 && a.bottom <= size.height + 0.5, `${what}: ${a.id} leaves the window`);
-      if (a.tile) assert.ok(a.right - a.left >= 43.9 && a.bottom - a.top >= 43.9, `${what}: ${a.id} is small`);
+      if (a.press) assert.ok(a.right - a.left >= 43.9 && a.bottom - a.top >= 43.9, `${what}: ${a.id} is small`);
       for (const b of boxes.slice(i + 1)) {
         assert.ok(a.right <= b.left + 0.5 || b.right <= a.left + 0.5 || a.bottom <= b.top + 0.5 || b.bottom <= a.top + 0.5, `${what}: ${a.id} covers ${b.id}`);
       }
@@ -992,10 +1005,191 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       await page.touchscreen.tap(195, 300);
       await settle(page);
       await page.tap('#probe');
-      await page.touchscreen.tap(195, 60);
-      await f.shown('a tap at the top with the thermometer out');
+      await f.call();
       await clear(f, 'phone with the thermometer');
       await f.shot('phone-thermometer');
+      return f;
+    },
+    // With the thermometer or a tool out a tap on the fire no longer brings the tiles. A finger still finds the way back.
+    async escape() {
+      const pass = async (w, h, ui) => {
+        const f = await open(w, h, { touch: true, reduced: true, store: { ui, meter: true } }), { page } = f, what = `${w}x${h} at ${ui}%`;
+        await page.keyboard.press('h');
+        await page.tap('#embers');
+        const out = () => page.evaluate(() => document.querySelector('#thermo').hidden), menu = page.locator('#menu'), off = page.locator('#off');
+        const spot = [w * .5, h * .45], read = () => page.evaluate(() => document.querySelector('#thermo').className);
+        /** A menu that is not in sight fails here. A tap by hand lets the check see what lies on top of it. */
+        const press = async (at) => { const b = await at.boundingBox(); assert.ok(b, `${what}: nothing to press`); await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
+        const tiles = async () => { await press(menu); await f.shown(`${what}: the menu`); await settle(page, 400); };
+        assert.ok(!await menu.isVisible() && !await off.isVisible(), 'the fire alone shows no buttons');
+        await page.touchscreen.tap(...spot);
+        await f.shown(what);
+        await page.tap('#probe');
+        await f.hidden('a choice');
+        const close = page.locator('#thermo [data-close]');
+        if (await close.isVisible()) {
+          await clear(f, `${what}, the instrument`);
+          await close.tap();
+        }
+        for (const view of ['fire', 'map']) {
+          for (const pinned of [false, true]) {
+            const where = `${what}, ${view}${pinned ? ' pinned' : ''}`;
+            if ((await read()).includes('pinned') !== pinned) await page.touchscreen.tap(...spot);
+            assert.equal((await read()).includes('pinned'), pinned, where);
+            assert.equal(await clear(f, where), 0, where);
+            await f.shot(`escape-${w}x${h}-${ui}-${view}${pinned ? '-pinned' : ''}`);
+            // Again on the same place at once, as an impatient finger does.
+            await press(menu);
+            const { x, y, width, height } = await page.locator('#gear').boundingBox();
+            await page.touchscreen.tap(x + width / 2, y + height / 2);
+            await settle(page, 60);
+            if (await page.evaluate(() => document.querySelector('#panel').open)) await page.tap('.close');
+            else await page.tap('#gear').then(() => page.tap('.close'));
+            assert.equal((await read()).includes('pinned'), pinned, `${where}: the menu and Settings leave the pin alone`);
+            if (await f.has('tools')) await page.touchscreen.tap(...spot);
+          }
+          if (view === 'map') break;
+          await page.touchscreen.tap(...spot);
+          await page.keyboard.press('i');
+        }
+        // A tool, then wood, with the spot still held.
+        await page.touchscreen.tap(...spot);
+        if (!(await read()).includes('pinned')) await page.touchscreen.tap(...spot);
+        await tiles();
+        await page.tap('[data-tool=water]');
+        await clear(f, `${what}, with water`);
+        await tiles();
+        await page.tap('[data-tool=water]');
+        await tiles();
+        await page.tap('[data-piece=log]');
+        await settle(page, 60);
+        assert.equal(await f.wood(), 1, `${what}: a log while the thermometer measures`);
+        await page.touchscreen.tap(...spot);
+        await f.hidden('a tap below the tiles');
+        await page.setViewportSize({ width: h, height: w });
+        await clear(f, `${what}, turned`);
+        await page.setViewportSize({ width: w, height: h });
+        await settle(page);
+        await press(off);
+        assert.ok(await out(), `${what}: × turns it off`);
+        assert.ok(!await menu.isVisible(), 'nothing stays over the fire');
+        await settle(page, 400);
+        await page.touchscreen.tap(...spot);
+        await f.shown(`${what}: a tap on the fire works again`);
+        assert.deepEqual(f.errors, []);
+        return f;
+      };
+      const sizes = [[390, 844, 100], [320, 568, 100], [844, 390, 100], [390, 844, 150], [568, 320, 125], [360, 640, 67], [820, 1180, 100]];
+      for (let i = 1; i < sizes.length; i += 3) for (const f of await Promise.all(sizes.slice(i, i + 3).map(s => pass(...s)))) await f.close();
+      return pass(...sizes[0]);
+    },
+    // Calling the tiles or sending them away never uses the tool in hand.
+    async tray() {
+      const f = await open(390, 844, { touch: true, reduced: true, store: { ui: 100 } }), { page } = f, { touchscreen } = page;
+      await page.keyboard.press('h');
+      await page.tap('#embers');
+      await touchscreen.tap(195, 300);
+      await page.tap('[data-piece=log]');
+      await settle(page, 1500);
+      const at = await f.middle();
+      const choose = async tool => { if (!await f.has('tools')) await f.call(); await settle(page, 60); await page.tap(`[data-tool=${tool}]`); await f.hidden(tool); };
+      for (const tool of ['chop', 'sweep']) {
+        await choose(tool);
+        await f.call();
+        await settle(page, 60);
+        await touchscreen.tap(...at);
+        await f.hidden(`a tap with ${tool} below the tiles`);
+        await settle(page, 60);
+        // Reading the wood puts the tool away.
+        assert.equal(await f.pressed(), tool, `${tool} stays in hand`);
+        assert.equal(await f.wood(), 1, `${tool} waits`);
+      }
+      // The next tap works at once, and so does a stroke or a hold with the tiles still down.
+      await choose('chop');
+      await touchscreen.tap(...at);
+      await settle(page, 60);
+      assert.equal(await f.wood(), 2, 'a tap chops');
+      await settle(page, 800);
+      await choose('sweep');
+      await f.call();
+      await settle(page, 60);
+      const finger = await hand(page, 'finger');
+      await finger.down(20, at[1]);
+      await finger.move(370, at[1]);
+      await finger.up();
+      await settle(page, 60);
+      assert.equal(await f.wood(), 0, 'a stroke below the tiles sweeps');
+      await f.hidden('a stroke');
+      return f;
+    },
+    async digits() {
+      const check = async (w, h, ui) => {
+        const f = await open(w, h, { touch: true, reduced: true, store: { ui } }), { page } = f;
+        await f.embers();
+        await f.call();
+        await page.tap('[data-piece=twig]');
+        await settle(page, 1900);
+        const at = await f.middle(), wood = await f.wood();
+        await page.tap('#probe');
+        await page.touchscreen.tap(w * .28, h * .4);
+        if (await page.locator('[data-close]').isVisible()) await page.tap('[data-close]');
+        await f.call();
+        await page.tap('[data-tool=sweep]');
+        await settle(page, 250);
+        const box = await page.locator('#lcd').boundingBox();
+        assert.ok(at[0] > box.x && at[0] < box.x + box.width && at[1] > box.y && at[1] < box.y + box.height, 'twig behind compact readings');
+        await page.touchscreen.tap(...at);
+        assert.match(await f.pressed(), /sweep/);
+        // Counting the wood dispatches pagehide, which puts the tool away.
+        assert.equal(await f.wood(), wood, 'tapping the readings must not remove wood');
+        await page.tap('#off');
+        await f.call();
+        await page.tap('[data-tool=sweep]');
+        await page.touchscreen.tap(...at);
+        await settle(page, 100);
+        assert.ok(await f.wood() < wood, 'the same tap removes wood with the readings off');
+        assert.deepEqual(f.errors, []);
+        return f;
+      };
+      await (await check(320, 480, 150)).close();
+      return check(568, 320, 125);
+    },
+    // The instrument hides what is behind it, so nothing can be removed there unseen.
+    async glass() {
+      const f = await open(390, 844, { touch: true, reduced: true }), { page } = f, { touchscreen } = page;
+      await page.keyboard.press('h');
+      await page.tap('#embers');
+      await touchscreen.tap(195, 300);
+      // A twig is short and low enough to vanish behind the instrument.
+      await page.tap('[data-piece=twig]');
+      await settle(page, 1500);
+      const at = await f.middle(), wood = await f.wood();
+      await page.tap('#probe');
+      const box = await page.locator('#thermo-read').boundingBox();
+      assert.ok(at[1] > box.y + 20 && at[0] > box.x + 20 && at[0] < box.x + box.width - 20, 'the twig lies behind the instrument');
+      for (const pinned of [false, true]) for (const tool of ['sweep', 'chop', 'move']) {
+        if (pinned && !await page.evaluate(() => document.querySelector('#thermo').matches('.pinned'))) await touchscreen.tap(195, 398);
+        await f.call();
+        await settle(page, 60);
+        await page.tap(`[data-tool=${tool}]`);
+        await touchscreen.tap(...at);
+        assert.match(await f.pressed(), new RegExp(tool), `${tool} stays in hand`);
+        const finger = await hand(page, 'finger');
+        await finger.down(at[0], box.y - 40);
+        await finger.move(...at);
+        await finger.up();
+        await settle(page, 60);
+        assert.equal(await f.wood(), wood, `${tool} behind the instrument`);
+        if (await page.locator('#intent').isVisible()) await page.tap('#intent');
+      }
+      await page.tap('#thermo [data-close]');
+      const now = await f.middle();
+      await f.call();
+      await settle(page, 60);
+      await page.tap('[data-tool=sweep]');
+      await touchscreen.tap(...now);
+      await settle(page, 60);
+      assert.ok(await f.wood() < wood, 'with the instrument aside the twig can go');
       return f;
     },
     // The thermometer keeps its aim, its pin and its view while everything else goes on.
@@ -1072,9 +1266,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         await mouse.move(900, 520, { steps: 5 });
         await holds('spraying');
         await mouse.up();
-        // The body of the instrument is no obstacle for a tool.
         const face = await page.locator('#lcd').boundingBox();
-        assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y).tagName, [face.x + 60, face.y + 60]), 'CANVAS');
         await f.shot('thermo-pinned-water');
         for (const [key, name] of [['8', 'fuel'], ['9', 'torch'], ['2', 'chop'], ['3', 'sweep'], ['1', 'move']]) {
           await keyboard.press(key);
@@ -1109,7 +1301,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
       const finger = async () => {
         const f = await open(390, 844, { touch: true, reduced: true, store: { meter: true } }), { page } = f;
         const is = async (what, want) => assert.equal(await state(page), want, what);
-        const tile = async () => { await page.touchscreen.tap(195, 60); await f.shown('a tap at the top'); await settle(page, 60); await page.tap('#probe'); };
+        const tile = async () => { await f.call(); await settle(page, 60); await page.tap('#probe'); };
         await tile();
         await page.touchscreen.tap(100, 400);
         await is('a tap', 'instrument fire pinned');
@@ -1134,9 +1326,9 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         if (sideways) sizes.reverse();
         const f = await open(...sizes[0], { touch: true, store: { meter: true, ui } }), { page } = f;
         const is = async (what, want) => assert.equal(await state(page), want, `${what} at ${ui}%`);
-        const tile = async (w) => { await page.touchscreen.tap(w / 2, 20); await f.shown('a tap at the top'); await settle(page); await page.tap('#probe'); await f.hidden('a choice'); };
+        const tile = async () => { await f.call(); await settle(page); await page.tap('#probe'); await f.hidden('a choice'); };
         const unit = () => page.evaluate(() => document.querySelector('#thermo').classList.contains('fahrenheit'));
-        await tile(sizes[0][0]);
+        await tile();
         // Beside the instrument, which may stand in the middle.
         await page.touchscreen.tap(sizes[0][0] * .06, sizes[0][1] * .55);
         for (const [w, h] of [...sizes, sizes[0]]) {
@@ -1156,8 +1348,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
           await f.shot(`phone-${what}-${ui}`);
           await page.tap('#thermo [data-map]');
           await is(`${what}, the fire`, 'instrument fire pinned');
-          await page.touchscreen.tap(w / 2, 20);
-          await f.shown(what);
+          await f.call();
           await clear(f, `${what} at ${ui}% with the tiles`);
           await f.shot(`phone-${what}-${ui}-tiles`);
           await page.touchscreen.tap(w / 2, h * .6);
@@ -1170,7 +1361,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
           await settle(page);
           await is(`${w}x${h}, closed`, 'readings fire pinned');
         }
-        await tile(sizes[0][0]);
+        await tile();
         await is('the tile brings it back', 'instrument fire pinned');
         assert.deepEqual(f.errors, []);
         await f.close();
@@ -1251,10 +1442,22 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
         await touch('touchCancel');
         await at(230, 520);
         await is('a second finger', 'instrument fire pinned');
-        // A trembling tap is a tap. A drag in the strip that calls the tiles is not for the thermometer.
-        await slide([195, 60], [230, 90]);
+        // The second finger can land on a key of the instrument.
+        const key = await page.locator('#thermo [data-map]').boundingBox(), on = [key.x + key.width / 2, key.y + key.height / 2];
+        await slide([230, 520], [120, 400]);
+        await touch('touchStart', [120, 400], on);
+        await touch('touchMove', [150, 380], on);
+        await touch('touchEnd', on);
         await touch('touchEnd');
         await at(230, 520);
+        await is('a second finger on a key', 'instrument fire pinned');
+        // With the tiles down a tap only sends them away.
+        await f.call();
+        await page.touchscreen.tap(120, 400);
+        await f.hidden('a tap below the tiles');
+        await at(230, 520);
+        await is('that tap', 'instrument fire pinned');
+        // A trembling tap is a tap.
         await touch('touchStart', [230, 520]);
         await touch('touchMove', [234, 523]);
         await touch('touchEnd');
@@ -1314,8 +1517,7 @@ await withChrome({ flags: ['--mute-audio'] }, async (browser, origin) => {
           await page.setViewportSize({ width: w, height: h });
           await settle(page);
           for (const want of ['readings fire', 'readings map', 'off']) {
-            await page.touchscreen.tap(w / 2, 20);
-            await f.shown(`${w}x${h}, ${want}`);
+            await f.call();
             await clear(f, `${w}x${h}, ${want} with the tiles`);
             await page.tap('#probe');
             await is(`${w}x${h}`, want);

@@ -3,7 +3,7 @@
 // and keeps the frame rate on slower hardware by easing the resolution down.
 
 import { awake } from './awake';
-import { BED_SURFACE, BED_TOP } from './camera';
+import { BED_SURFACE, BED_TOP, VIEW_HEIGHT } from './camera';
 import { controls, fresh, KNOBS } from './controls';
 import { Fire, type SavedFire, type Tending } from './fire';
 import { Governor, recoveryLevel } from './govern';
@@ -12,7 +12,7 @@ import { Kernels } from './volume';
 import type { Params } from './life';
 import { Meter } from './meter';
 import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
-import { FLAT, TALL, UI_SIZES, type UiSize, fit } from './size';
+import { FLAT, TALL, UI_SIZES, type UiSize, fit, hits } from './size';
 import { cpu } from './profile';
 import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder, summary } from './record';
@@ -44,6 +44,8 @@ const preferences = (): Storage => preview ? sessionStorage : localStorage;
 /** How long the cue stays after the mouse moves, and the tiles after a tap, ms. */
 const MOUSE_REST = 1200;
 const TOOLS_REST = 8000;
+/** The menu button, or the key beside the bare readings, and its gap, at the text's own size. */
+const OFF = 50;
 
 const query = new URLSearchParams(location.search);
 const canvas = document.querySelector('canvas') as HTMLCanvasElement;
@@ -353,7 +355,10 @@ async function start(): Promise<void> {
   const speaker = document.querySelector<HTMLButtonElement>('#speaker')!;
   const probe = document.querySelector<HTMLButtonElement>('#probe')!;
   const thermo = new Thermometer(device, document.querySelector('#thermo')!, document.querySelector('#thermo-said')!,
-    on => probe.setAttribute('aria-pressed', String(on)));
+    on => {
+      probe.setAttribute('aria-pressed', String(on));
+      document.body.classList.toggle('measuring', on);
+    });
   device.addEventListener('uncapturederror', (e) => rec?.change({ kind: 'error', message: (e as GPUUncapturedErrorEvent).error.message }));
   device.lost.then((info) => {
     lost = true;
@@ -464,7 +469,17 @@ async function start(): Promise<void> {
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
+  }, () => {
+    // Sample the moving strip once per stroke segment.
+    if (!thermo.on || !thermo.slim) return at => thermo.hides(at.x / VIEW_HEIGHT, 1 - at.y / VIEW_HEIGHT);
+    const box = document.getElementById('lcd')!.getBoundingClientRect();
+    const unit = innerHeight / VIEW_HEIGHT, mid = innerWidth / 2, bottom = innerHeight;
+    return at => {
+      const x = mid + at.x * unit, y = bottom - at.y * unit;
+      return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+    };
   });
+
   const light = (start: SavedFire | Opening = 'stack'): void => {
     cpu?.open('light');
     governor.reset();
@@ -500,6 +515,7 @@ async function start(): Promise<void> {
   // ---- Tending and display ----
   const gear = document.querySelector<HTMLButtonElement>('#gear')!;
   const showUpdate = updates(gear, PAGE_VERSION, preview);
+  const menu = document.querySelector<HTMLButtonElement>('#menu')!;
   const fpsChoice = choices.namedItem('fps') as RadioNodeList;
   const qualityChoice = choices.namedItem('quality') as RadioNodeList;
   const brightnessChoice = choices.namedItem('brightness') as RadioNodeList;
@@ -514,8 +530,6 @@ async function start(): Promise<void> {
   let uiSize = UI_SIZES.find(s => s === stored.ui) ?? 100;
   let roomy = false;
   let zone = 0;
-  /** Where a finger calls the tiles. In a small window they reach far down, and the fire must stay in reach. */
-  let brow = 0;
   /** Whether a mouse is at the top of the window. It holds the tiles for as long as it stays. */
   let over = false;
   /** Whether a tap called the tiles. A finger does not leave, so this lapses. */
@@ -547,8 +561,24 @@ async function start(): Promise<void> {
     document.body.classList.toggle('tiny', lines > 1);
     const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom }, [across, high] = flat ? FLAT : TALL;
     const below = Math.max(0, parseFloat(safe.marginBottom) - 10);
-    thermo.layout(bare, { ...space, across: across * probe, high: high * probe, foot: 0, slim: false },
-      { ...space, across: strip[0], high: strip[1] + below, foot: 4 + below, slim: true });
+    // The meter's figures use the first 300 px of its canvas. In a narrow window the menu goes below them.
+    const lower = meter.shown && 300 * scale + 8 > innerWidth - side - 48 * ui;
+    document.body.classList.toggle('below', lower);
+    // Beside or above the readings a finger finds the key that puts them away.
+    const finger = !document.body.classList.contains('mouse'), key = OFF * ui, beside = strip[0] + key + 12 <= innerWidth;
+    document.body.classList.toggle('beside', beside);
+    let menu = finger ? { wide: side + key, low: (lower ? 50 * scale : inset) + 52 * ui } : undefined;
+    const instrument = { ...space, across: across * probe, high: high * probe, foot: 0, slim: false, menu };
+    const readings = { ...space, across: strip[0] + (finger && beside ? key : 0), high: strip[1] + below + (finger && !beside ? key : 0), foot: 4 + below, slim: true, menu };
+    // Where they cannot make room for the menu, the meter does, and the menu takes its least size.
+    // The key above the readings goes next to it.
+    const low = !bare && hits(instrument) || hits(readings);
+    document.body.classList.toggle('low', low);
+    if (low) {
+      menu = { wide: side + (beside ? 1 : 2) * OFF, low: inset + 40 };
+      if (!beside) readings.high -= key;
+    }
+    thermo.layout(bare, { ...instrument, menu }, { ...readings, menu });
     if (thermo.slim && document.activeElement?.closest('#triggers')) canvas.focus();
     style.setProperty('--legend', legend + 'px');
     style.setProperty('--legend-top', legendTop + 'px');
@@ -557,7 +587,6 @@ async function start(): Promise<void> {
     // The tiles drop in over the top fifth, or a little past themselves in a short window.
     const foot = bar.offsetTop + bar.offsetHeight;
     zone = Math.max(innerHeight / 5, foot + 12);
-    brow = Math.min(zone, innerHeight / 3);
     // Names hang below the last row, so they cover no tile, and stay inside the window.
     for (const t of tiles) {
       const from = t === gear ? { offsetLeft: 0, offsetTop: 0 } : bar;
@@ -581,7 +610,11 @@ async function start(): Promise<void> {
     showTools();
   };
   // A mouse calls the tiles by moving up, so its cue only tells. A finger or a remote needs one to press.
-  const useMouse = (on: boolean): void => { document.body.classList.toggle('mouse', on); };
+  const useMouse = (on: boolean): void => {
+    if (on === document.body.classList.contains('mouse')) return;
+    document.body.classList.toggle('mouse', on);
+    sizeUi();
+  };
   useMouse(matchMedia('(hover: hover)').matches);
   const touchOnly = matchMedia('(hover: none) and (pointer: coarse)');
   let typed = false;
@@ -651,13 +684,20 @@ async function start(): Promise<void> {
         Math.hypot(e.clientX - first.clientX, e.clientY - first.clientY) < 16 &&
         tiles.some(tile => tile.contains(e.target as Node))) e.stopPropagation();
   }, true);
+  // With the thermometer or a tool in hand a tap on the fire works there, so a finger gets a button for the tiles.
+  menu.addEventListener('click', e => {
+    reveal = e;
+    wake(true);
+    if (e.detail) canvas.focus();
+    else tiles.find(t => !t.tabIndex)!.focus();
+  });
   let touched = false;
   let between = false;
   /** Whether the last press began with a tool in hand. The press itself can put it away. */
   let working = false;
   window.addEventListener('pointerdown', e => {
     if (!e.isPrimary) return;
-    touched = e.pointerType === 'touch';
+    touched = e.pointerType !== 'mouse';
     working = !!hands.armed;
     // Chrome can retarget a gap to a nearby tile, then move the click inside it.
     // Use the finger's original position so a gap never adds wood or changes the sound.
@@ -936,7 +976,7 @@ async function start(): Promise<void> {
     }
     showForm();
   });
-  const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#thermo button'));
+  const probeButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('#triggers button'));
   // Give a mouse's Enter back to the pin. The close button takes itself away.
   for (const b of probeButtons) b.addEventListener('click', e => { if (e.detail || thermo.slim) canvas.focus(); });
   let remote = false;
@@ -1095,11 +1135,10 @@ async function start(): Promise<void> {
   window.addEventListener('blur', releaseArrow);
   canvas.addEventListener('click', e => {
     if (e.pointerType === 'mouse') return;
-    // Let the tap land before revealing any tile underneath it. Another tap dismisses them.
-    // A finger at work must not keep calling them, so with a tool out only the top does.
-    const free = !working && !hands.armed && !hands.lifting && !thermo.on;
+    // Let the tap land before revealing any tile underneath it. Another tap only dismisses them.
+    // With a tool or the thermometer out every tap works there. The menu button calls the tiles then.
     if (document.body.classList.contains('tools')) hideControls();
-    else if (free || e.clientY < brow) {
+    else if (!tray && !working && !hands.armed && !hands.lifting && !thermo.on) {
       reveal = e;
       wake(true);
     }
@@ -1110,10 +1149,10 @@ async function start(): Promise<void> {
     if (force) thermo.aim(x, v, true);
     else thermo.follow(x, v);
   };
-  /** A finger that calls the tiles or sends them away aims at nothing. */
-  let calling = false;
+  /** Whether a finger went down on the fire while the tiles were in sight. Its tap only sends them away. */
+  let tray = false;
   /** A finger on the fire. A tap holds or releases the spot. A drag takes it along and holds it. */
-  let finger: { left: number; top: number; drag: boolean; x: number; v: number; pinned: boolean } | undefined;
+  let finger: { left: number; top: number; drag: boolean; x: number; v: number; pinned: boolean; tray: boolean } | undefined;
   /** The system or a second finger made something else of it. */
   const forget = (): void => {
     if (finger && thermo.on) {
@@ -1124,15 +1163,13 @@ async function start(): Promise<void> {
   };
   canvas.addEventListener('pointerdown', e => {
     if (e.isPrimary) finger = undefined;
-    else forget();
+    if (e.isPrimary) tray = e.pointerType !== 'mouse' && document.body.classList.contains('tools');
     if (!thermo.on || e.button !== 0 || !e.isPrimary) return;
     // A press with a tool belongs to the tool, also when it puts the tool away.
-    calling = e.pointerType !== 'mouse' && (e.clientY < brow || document.body.classList.contains('tools'));
-    if (working || hands.busy) return aim(e, false);
-    if (calling) return;
+    if (working || hands.busy) return tray ? undefined : aim(e, false);
     if (e.pointerType !== 'mouse') {
-      finger = { left: e.clientX, top: e.clientY, drag: false, x: thermo.x, v: thermo.v, pinned: thermo.pinned };
-      return aim(e, false);
+      finger = { left: e.clientX, top: e.clientY, drag: false, x: thermo.x, v: thermo.v, pinned: thermo.pinned, tray };
+      return tray ? undefined : aim(e, false);
     }
     aim(e, true);
     thermo.pin();
@@ -1150,7 +1187,7 @@ async function start(): Promise<void> {
       aim(e, false);
     }
     else if (working || hands.busy) {
-      if (e.buttons && !calling) aim(e, false);
+      if (e.buttons && !tray) aim(e, false);
     } else if (finger) {
       finger.drag ||= Math.hypot(e.clientX - finger.left, e.clientY - finger.top) > 8;
       if (!finger.drag) return;
@@ -1161,7 +1198,7 @@ async function start(): Promise<void> {
   });
   canvas.addEventListener('pointerup', e => {
     if (!finger || !e.isPrimary) return;
-    if (thermo.on && !finger.drag) {
+    if (thermo.on && !finger.drag && !finger.tray) {
       aim(e, true);
       thermo.pin();
     }
@@ -1169,6 +1206,10 @@ async function start(): Promise<void> {
     finger = undefined;
   });
   canvas.addEventListener('pointercancel', forget);
+  // The second finger can land on a button too.
+  window.addEventListener('pointerdown', e => { if (!e.isPrimary) forget(); }, true);
+  // A drag goes on to work below the tiles, so they make room.
+  window.addEventListener('pointerup', e => { if (tray && e.isPrimary && e.target === canvas) hideControls(); });
 
   /** Whether a finger went down on the tiles. */
   let reaching = false;
@@ -1181,19 +1222,19 @@ async function start(): Promise<void> {
   window.addEventListener('pointerdown', (e) => {
     // Keep the cancel button under the pointer until the click lands.
     if (!intent.contains(e.target as Node)) setRemote(false);
-    useMouse(e.pointerType !== 'touch');
+    useMouse(e.pointerType === 'mouse');
     stopStirring();
-    if (e.pointerType === 'touch') over = false;
+    if (e.pointerType !== 'mouse') over = false;
     if (e.pointerType === 'mouse' && e.target === canvas) wake();
     // The tiles must not leave under a finger. After a drag from one they come back for the next piece.
-    if (e.isPrimary) reaching = e.pointerType === 'touch' && bar.contains(e.target as Node);
+    if (e.isPrimary) reaching = e.pointerType !== 'mouse' && bar.contains(e.target as Node);
     if (reaching) wake(true);
   });
   window.addEventListener('pointerup', e => { if (reaching && e.isPrimary) wake(true); });
   window.addEventListener('pointermove', (e) => {
     // A stroke or a drag into the top must not drop the tiles in its way.
-    useMouse(e.pointerType !== 'touch');
-    if (e.pointerType !== 'touch') {
+    useMouse(e.pointerType === 'mouse');
+    if (e.pointerType === 'mouse') {
       over = e.clientY < zone && (over || !(hands.busy || e.buttons));
       wake();
     }
@@ -1202,7 +1243,7 @@ async function start(): Promise<void> {
     const { x, y } = hands.picture(e);
     fire.stir(x, y);
   });
-  document.addEventListener('pointerleave', e => { if (e.pointerType !== 'touch') leave(); });
+  document.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') leave(); });
   document.addEventListener('visibilitychange', leave);
   window.addEventListener('blur', leave);
 

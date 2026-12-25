@@ -139,7 +139,7 @@ function face() {
     addEventListener() {}, setAttribute(k: string, v: string) { this.attributes[k] = v; },
     style: { setProperty(this: void, _k: string, _v: string) {} } });
   const cells = Array.from({ length: 5 }, el), lit = [el(), el()], numbers = Array.from({ length: 7 }, el);
-  const parts: Record<string, ReturnType<typeof el>> = { '[data-scale]': el(), '[data-map]': el(), '[data-unit]': el(), '[data-close]': el() };
+  const parts: Record<string, ReturnType<typeof el>> = { '[data-scale]': el(), '[data-map]': el(), '[data-unit]': el(), '[data-close]': el(), '[data-off]': el() };
   const root = {
     querySelectorAll: (s: string) => ({ '[data-cell]': cells, '[data-lit]': lit, '[data-scale] span': numbers })[s] ?? [],
     querySelector: (s: string) => parts[s],

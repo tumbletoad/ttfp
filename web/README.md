@@ -35,7 +35,7 @@ While visible, the hosted page checks a small `version.txt` on its own site ever
 
 ## Tend the fire
 
-Move the pointer to the top of the window or tap the hearth to show the tiles. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. After a touch they stay for eight seconds, and each use starts that time again. On a phone the wood, water, fuel and blowtorch take the lower row, closest to your thumb.
+Move the pointer to the top of the window or tap the hearth to show the tiles. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. After a touch they stay for eight seconds, and each use starts that time again. With the thermometer or a tool out, a tap on the hearth works there. Then a menu button at the top right brings the tiles. On a phone the wood, water, fuel and blowtorch take the lower row, closest to your thumb.
 
 Press **Log**, **Split** or **Twig** and one piece drops on the fire. Press again for the next. Choose a tool with its tile or number key and press again to put it away. The page lists its controls under **Settings → Shortcuts**.
 
@@ -113,7 +113,7 @@ Choose the **Thermometer** tile or press 0. Again shows the heat map, and once m
 
 Hold a spot and you can use the other tools as always. The thermometer keeps measuring there. On your way to a button, the aim goes back to where the mouse last held still.
 
-The keys on the instrument switch °C and °F, toggle the heat map, and put the instrument aside with ×. The readings then stay at the bottom of the window. T goes straight to them, and 0 brings the instrument back with the same view and spot.
+The keys on the instrument switch °C and °F, toggle the heat map, and put the instrument aside with the arrow. The readings then stay at the bottom of the window. On a touch screen × next to them turns the thermometer off. T goes straight to them, and 0 brings the instrument back with the same view and spot.
 
 Where the spot would lie behind them, the instrument or the readings move aside or up. The spot stays where it is. A window without room for the instrument, such as 320 by 480, shows only the readings. The tile still goes round digits, heat map and off.
 

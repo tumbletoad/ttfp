@@ -6,6 +6,7 @@
 - Adjust **Volume** in **Settings → Fire**. On touch screens you can scroll over the slider without changing the sound.
 - Tap or click **Log**, **Split** or **Twig** to drop one piece each time. Drag from the tile to place it yourself.
 - On phones, the tiles are larger and stay open for eight seconds after you add wood. Open Settings with the sliders or H. Double taps and double-clicks on the fire leave Settings closed.
+- On touch screens, use the menu button to reach the tools while measuring. Tap **×** beside the minimized readings to turn the thermometer off.
 - A fresh portrait fire starts with the ends of the logs in view. Turning the screen keeps the wood where you left it.
 - Check your version in Settings. When an update is ready, a dot appears on Settings. Refresh when you want to start a new fire.
 
