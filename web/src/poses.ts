@@ -5,6 +5,8 @@ import type { Fuel, Wood } from './wood';
 
 type Slot = { id: Fuel; owner: number; before: Log; rest: Log; now: Log; index: number; basis: Float64Array };
 
+const was = new Float64Array(9), is = new Float64Array(9);
+
 export function axes(f: Float64Array, l: Log): void {
   const x = l.b[0] - l.a[0], y = l.b[1] - l.a[1], z = l.b[2] - l.a[2];
   const span = Math.hypot(x, z), length = Math.hypot(span, y);
@@ -25,6 +27,14 @@ function unrolled(l: Log): Log {
   const span = Math.hypot(l.b[0] - l.a[0], l.b[2] - l.a[2]);
   if (span < 0.001) return { ...l, roll: 0, a: [0, 0, 0], b: [span || 1e-9, l.b[1] - l.a[1], 0] };
   return l.roll ? { ...l, roll: 0 } : l;
+}
+
+/** At least as far as any point of a piece moves between two poses of the same shape. */
+export function drift(from: Log, to: Log): number {
+  axes(was, from);
+  axes(is, to);
+  const gap = (a: ArrayLike<number>, b: ArrayLike<number>, i = 0) => Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]);
+  return Math.max(gap(from.a, to.a), gap(from.b, to.b)) + bound(to) * (gap(was, is, 3) + gap(was, is, 6));
 }
 
 function sameShape(a: Log, b: Log): boolean {
@@ -52,6 +62,7 @@ export class Poses {
   tick = 0;
   /** The picture still shows poses from an earlier tick. */
   behind = false;
+  private readonly handled = new WeakSet<Fuel>();
   private readonly prior = new Float32Array(16 * MAX_LOGS);
   refit = 0;
 
@@ -70,6 +81,14 @@ export class Poses {
     this.films.destroy();
     this.transforms.destroy();
     this.sweep.destroy();
+  }
+
+  pick(grain: number): void {
+    this.picked = grain;
+    // Keep this piece exact through refits and after release. Carried heat expires
+    // on a draw, so its lifetime cannot decide which poses the gas sees each tick.
+    const id = this.fuel.material(grain);
+    if (id) this.handled.add(id);
   }
 
   /** Draw between ticks. The physical poses and obstacle sweep stay on the fixed clock. */
@@ -127,8 +146,13 @@ export class Poses {
       }
       this.logs.length = logs.length;
     }
-    for (const l of logs) {
-      let slot = this.slots.get(l.grain);
+    // The previews leave out the same distance. A new layout takes every pose as it is.
+    const slack = layout ? 0 : scene.pitch / 16;
+    for (const next of logs) {
+      let slot = this.slots.get(next.grain);
+      // Settling wood creeps by less than anyone can see. Treat a piece as asleep until it has moved far enough
+      // from the pose on the GPU, so that slow steps still add up.
+      const l = slack && slot && slot.now !== next && this.stays(slot, next, slack) ? slot.now : next;
       if (slot && !this.behind) slot.before = slot.now;
       if (slot && slot.before !== slot.now) {
         visible.push(slot.before);
@@ -203,6 +227,12 @@ export class Poses {
     b.set(l.a, i);
     b[i + 3] = bound(l);
     b.set(l.b, i + 4);
+  }
+
+  /** Whether every point of `l` is within `slack` of the pose already on the GPU. */
+  private stays(slot: Slot, l: Log, slack: number): boolean {
+    if (this.handled.has(slot.id)) return false;
+    return this.fuel.material(l.grain) === slot.id && sameShape(slot.rest, l) && drift(slot.now, l) <= slack;
   }
 
   /** A piece in the pose the picture shows. */
