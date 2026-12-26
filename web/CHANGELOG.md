@@ -1,5 +1,10 @@
 # TT Fireplace changelog
 
+## 1.1.1 (2026-12-26)
+
+- On phones that briefly switch from 60 to 120 Hz when you touch the screen, the fireplace now detects the switch sooner. This helps keep the fire moving smoothly with the default frame rate setting.
+- Drawing the wood grain takes less GPU time, and the fireplace redraws logs less often as they settle.
+
 ## 1.1.0 (2026-12-25)
 
 - Hear wood settle, sparks pop and water hiss on hot logs. Sound starts on at 50% volume unless you saved another setting. Some browsers wait for a tap, click or key press. Tap the speaker or press **V** to mute the fire or hear it again.
