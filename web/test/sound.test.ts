@@ -10,8 +10,8 @@ import { hearth } from './hearth';
 
 // Record starts against a controllable audio clock. tools/controls.mjs checks actual playback.
 function listen() {
-  const starts: { offset: number; rate: number; level: number; pan: number; current: () => number }[] = [];
-  type Output = { gain?: { value?: number }; pan?: { value?: number } };
+  const starts: { offset: number; rate: number; level: number; pan: number; shelved: boolean; current: () => number }[] = [];
+  type Output = { type?: string; gain?: { value?: number }; pan?: { value?: number } };
   const outputs = new WeakMap<object, Output>();
   const node = { connect(to: Output) { outputs.set(this, to); return to; } };
   const clock = {
@@ -28,13 +28,18 @@ function listen() {
     createBufferSource() {
       const playbackRate = { value: 1 };
       return { ...node, playbackRate, stop() {}, start(_time: number, offset: number) {
-        // Follow the voice through its fade to the first level set by the mixer.
-        let out = outputs.get(this);
-        while (out && out.gain?.value === undefined) out = outputs.get(out);
-        let place = out && outputs.get(out);
-        while (place && !place.pan) place = outputs.get(place);
+        const path: Output[] = [];
+        for (let next = outputs.get(this); next; next = outputs.get(next)) {
+          assert.ok(!path.includes(next), 'cycle in audio routing');
+          path.push(next);
+        }
+        // The fade has a curve. The first explicit gain is the voice's level.
+        const out = path.find(n => n.gain?.value !== undefined);
+        const place = path.find(n => n.pan);
+        const shelved = path.some(n => n.type === 'highshelf' && (n.gain?.value ?? 0) < 0);
         const current = () => out?.gain?.value ?? 0;
-        starts.push({ offset, rate: playbackRate.value, level: current(), get pan() { return place?.pan?.value ?? 0; }, current });
+        starts.push({ offset, rate: playbackRate.value, level: current(), shelved, current,
+          get pan() { return place?.pan?.value ?? 0; } });
       } };
     },
   };
@@ -77,6 +82,7 @@ test('the fire keeps its pitch across fades and the little cracks follow the bur
     const bed = starts.filter(s => s.offset < 23 && !tick(s));
     assert.ok(bed.length >= 8, 'kept playing after the initial four voices');
     assert.ok(bed.every(s => s.rate === 1), 'crossfades must not bend the steady fire');
+    assert.ok(bed.every(s => s.shelved), 'the treble cut reaches all steady fire layers');
     return starts.filter(tick);
   }
   const low = play(0.06, 0.85), high = play(1.5, 0.15);
@@ -85,6 +91,7 @@ test('the fire keeps its pitch across fades and the little cracks follow the bur
   // Each tick comes from a burning section, farther to the side than the weighted center.
   assert.ok(low.every(s => s.pan < -0.3) && high.every(s => s.pan > 0.3));
   assert.ok(high.every(s => s.rate === 1), 'the small cracks keep their recorded pitch');
+  assert.ok(high.every(s => !s.shelved), 'individual cracks bypass the treble cut');
   for (let i = 0; i < high.length; i++) {
     assert.ok(!high.slice(Math.max(0, i - 8), i).some(s => s.offset === high[i].offset));
   }
@@ -103,6 +110,7 @@ test('a gust lifts both sides of the fire and recedes without pumping a held too
   step(0);
   const sides = starts.filter(s => s.offset < 9.2);
   const water = starts.find(s => s.offset >= 25.6 && s.offset < 28.16)!;
+  assert.ok(!water.shelved, 'the fire filter leaves the stream alone');
   assert.equal(sides.length, 2);
   step(0.35);
   assert.ok(sides.every(s => s.current() > s.level));
@@ -231,6 +239,7 @@ test('a spark burst after a lull can be heard without ticking for every spark', 
   clock.currentTime += 3;
   burst(-0.2, 2, 0);
   assert.equal(starts.length, 2, 'the next distinct burst sounds too');
+  assert.ok(starts.every(s => !s.shelved), 'spark bursts keep their sharp attack');
 });
 
 test('a stream in flight can splash without boosting the next press into open air', () => {
