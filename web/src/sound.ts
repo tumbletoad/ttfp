@@ -49,7 +49,42 @@ const unit = (value: number) => Math.min(1, Math.max(0, value));
 const rise = [0, 0.383, 0.707, 0.924, 1];
 const fall = rise.slice().reverse();
 
+// Differences between adjacent samples pick out fine, bright sounds over the low rush.
+// A restarted pile can reuse the same recording and its envelope.
+const binsPerSecond = 160;
+const textures = new WeakMap<AudioBuffer, Float32Array<ArrayBuffer>>();
+
+function texture(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
+  const cached = textures.get(buffer);
+  if (cached) return cached;
+  const samples = buffer.getChannelData(0);
+  const bins = new Float32Array(Math.round((beds.hearth[0] + beds.hearth[1]) * binsPerSecond));
+  const size = buffer.sampleRate / binsPerSecond;
+  for (const [start, duration] of [beds.embers, beds.hearth]) {
+    const first = Math.round(start * binsPerSecond);
+    const stop = Math.round((start + duration) * binsPerSecond);
+    let at = Math.round(start * buffer.sampleRate), last = samples[at], mean = 0, tail = 0;
+    for (let i = first; i < stop; i++) {
+      const end = Math.round((i + 1) * size);
+      let sum = 0;
+      for (; at < end; at++) {
+        const sample = samples[at];
+        sum += (sample - last) ** 2;
+        last = sample;
+      }
+      const energy = sum / size;
+      if (i === first) mean = energy;
+      mean += (energy - mean) / (0.08 * binsPerSecond);
+      const lift = unit((energy / (mean + 1e-12) - 1.26) / 0.55);
+      bins[i] = tail = Math.max(lift * lift, 0.66 * tail);
+    }
+  }
+  textures.set(buffer, bins);
+  return bins;
+}
+
 interface Layer {
+  detail?: { high: BiquadFilterNode; level: GainNode };
   level: GainNode;
   place: StereoPannerNode;
   next: number;
@@ -63,6 +98,7 @@ export class Mix {
   private readonly master: GainNode;
   private readonly bus: DynamicsCompressorNode;
   private readonly background: BiquadFilterNode;
+  private readonly texture: Float32Array<ArrayBuffer>;
   private readonly layers: Partial<Record<Bed, Layer>> = {};
   private readonly playing = new Set<AudioBufferSourceNode>();
   private half = 1;
@@ -93,6 +129,7 @@ export class Mix {
   private lastSteam = -1;
   private lastLight = -1;
   private lastStep = -1;
+  private meanWind = 0;
   private burningNow = 0;
   private burningMean = 0;
   private burningMoment = 0;
@@ -100,6 +137,7 @@ export class Mix {
   private stoked = 0;
 
   constructor(private readonly context: AudioContext, private readonly buffer: AudioBuffer, volume: number) {
+    this.texture = texture(buffer);
     this.master = context.createGain();
     this.master.gain.value = 0;
     this.master.connect(context.destination);
@@ -134,7 +172,8 @@ export class Mix {
     return Math.max(-0.74, Math.min(0.74, 0.74 * x / this.half));
   }
 
-  private play(to: AudioNode, at: number, start: number, length: number, rate: number, attack: number, release: number): void {
+  private play(to: AudioNode, at: number, start: number, length: number, rate: number,
+    attack: number, release: number, detail?: BiquadFilterNode): void {
     const clip = this.context.createBufferSource();
     clip.buffer = this.buffer;
     clip.playbackRate.value = rate;
@@ -142,11 +181,21 @@ export class Mix {
     gain.gain.setValueCurveAtTime(rise, at, attack);
     gain.gain.setValueCurveAtTime(fall, at + length - release, release);
     clip.connect(gain).connect(to);
+    let accent: GainNode | undefined;
+    if (detail) {
+      // The unbroken sound and the short bright details share one fade and stereo position.
+      const first = Math.floor(start * binsPerSecond);
+      const curve = this.texture.subarray(first, Math.ceil((start + length) * binsPerSecond));
+      accent = this.context.createGain();
+      accent.gain.setValueCurveAtTime(curve, at, length);
+      gain.connect(accent).connect(detail);
+    }
     this.playing.add(clip);
     clip.onended = () => {
       this.playing.delete(clip);
       clip.disconnect();
       gain.disconnect();
+      accent?.disconnect();
     };
     clip.start(at, start);
     clip.stop(at + length);
@@ -164,7 +213,7 @@ export class Mix {
   }
 
   /** Fade between different stretches of the source. Never loop a whole sequence of cracks. */
-  private layer(name: Bed, volume: number, x: number, ease: number): void {
+  private layer(name: Bed, volume: number, x: number, ease: number, detail?: number): void {
     const now = this.context.currentTime;
     let layer = this.layers[name];
     if (!layer) {
@@ -181,8 +230,18 @@ export class Mix {
       const steady = name === 'embers' || name === 'hearth' || name === 'fire' || name === 'flames';
       place.connect(steady ? this.background : this.bus);
       layer = this.layers[name] = { level, place, next: 0, overlap: 0, volume: 0, pan: place.pan.value };
+      if (detail !== undefined) {
+        const high = this.context.createBiquadFilter();
+        high.type = 'highpass';
+        high.frequency.value = 2000;
+        const extra = this.context.createGain();
+        extra.gain.value = detail;
+        high.connect(extra).connect(level);
+        layer.detail = { high, level: extra };
+      }
     }
     const { level, place, next, overlap } = layer;
+    if (layer.detail) layer.detail.level.gain.setTargetAtTime(detail ?? 0, now, 0.09);
     if (volume < 0.002) volume = 0;
     if (volume !== layer.volume) {
       level.gain.setTargetAtTime(volume, now, ease);
@@ -205,7 +264,7 @@ export class Mix {
     const length = span / rate;
     const fade = Math.min(0.85, (long ? 0.12 : 0.17) * duration);
     const at = Math.max(now, next);
-    this.play(level, at, from, length, rate, Math.max(0.01, next + overlap - at), fade);
+    this.play(level, at, from, length, rate, Math.max(0.01, next + overlap - at), fade, layer.detail?.high);
     layer.next = at + length - fade;
     layer.overlap = fade;
   }
@@ -369,7 +428,7 @@ export class Mix {
 
     // Pick a new crack by gas flow. Its smaller fractures stay on that same third
     // only while it is still in the pile and burning.
-    let total = 0, moment = 0, square = 0;
+    let total = 0, moment = 0, square = 0, lit = 0;
     for (const { grain } of scene.logs) {
       for (const part of wood.material(grain).parts) {
         const flow = wood.data[4 * part.owner + 1];
@@ -377,6 +436,7 @@ export class Mix {
         if (flow && (fresh ? Math.random() * total < flow : follow && part === this.cracking)) source = part;
         moment += flow * part.x;
         square += flow * part.x * part.x;
+        lit += flow * part.flame;
       }
     }
     const x = total > 0 ? moment / total : 0;
@@ -385,12 +445,23 @@ export class Mix {
     const glow = (bed.at(-reach, 0) + bed.at(0, 0) + bed.at(reach, 0)) / 3 * Math.exp(-dark / 9);
     const wind = s[STEP.wind0] + s[STEP.wind1];
     const draft = s[STEP.gustAmp] * s[STEP.eddyAmp];
-    const gust = Math.tanh(1.25 * Math.abs(wind) + 2.4 * draft);
-    const air = Math.tanh(4.5 * Math.abs(wind) + draft);
+    const speed = Math.abs(wind);
+    const gust = Math.tanh(1.25 * speed + 2.4 * draft);
+    const air = Math.tanh(4.5 * speed + draft);
     const crackle = 0.075 * glow + fire * (0.26 + 0.49 * air);
+
+    // Ease the broad rush most on a small flame. Bare coals keep their sound.
+    const quiet = fire / (0.03 + fire) / (1 + 6 * burn);
+    this.background.gain.setTargetAtTime(-7.5 - 9 * quiet, now, 0.13);
+    // Moving air lifts fine detail as a gust builds or fades, then settles under steady wind.
+    const local = total ? lit / total : 0;
+    if (this.lastStep < 0) this.meanWind = speed;
+    this.meanWind += (1 - Math.exp(-elapsed / 0.45)) * (speed - this.meanWind);
+    const change = Math.tanh(14 * (speed - this.meanWind));
+    const detail = quiet * (3.85 + 1.4 * local + 1.6 * change ** 2);
     if (source) this.tick(source, fire, age, tail);
-    this.layer('embers', crackle, x - 1.45 * spread, 0.13);
-    this.layer('hearth', crackle, x + 1.45 * spread, 0.13);
+    this.layer('embers', crackle, x - 1.45 * spread, 0.13, detail);
+    this.layer('hearth', crackle, x + 1.45 * spread, 0.13, detail);
     this.layer('fire', burn * (0.05 + 0.4 * gust), x + 0.25 * spread, 0.14);
     this.layer('flames', fire * (0.035 + 0.4 * gust + 0.055 * s[STEP.chimney]), x + 0.35 * wind, 0.09);
     this.flare(s, burning, elapsed);

@@ -9,18 +9,36 @@ import { Mix } from '../src/sound';
 import { hearth } from './hearth';
 
 // Record starts against a controllable audio clock. tools/controls.mjs checks actual playback.
-function listen() {
-  const starts: { offset: number; rate: number; level: number; pan: number; shelved: boolean; current: () => number }[] = [];
-  type Output = { type?: string; gain?: { value?: number }; pan?: { value?: number } };
-  const outputs = new WeakMap<object, Output>();
-  const node = { connect(to: Output) { outputs.set(this, to); return to; } };
+function listen(sampleRate = 8000, samples = new Float32Array(Math.round(sampleRate * 9.2))) {
+  type Parameter = { value?: number; curve?: Float32Array };
+  type Output = { type?: string; gain?: Parameter; pan?: Parameter };
+  const starts: {
+    offset: number; rate: number; level: number; pan: number; shelved: boolean; current: () => number;
+    detail?: { gain: Parameter; curve: Float32Array }; shelf?: Parameter;
+  }[] = [];
+  const outputs = new WeakMap<object, Output[]>();
+  const node = { connect(to: Output) {
+    if (to) outputs.set(this, [...(outputs.get(this) ?? []), to]);
+    return to;
+  } };
+  function routes(from: object, path: Output[] = []): Output[][] {
+    const next = outputs.get(from);
+    if (!next) return [path];
+    return next.flatMap(to => {
+      assert.ok(!path.includes(to), 'cycle in audio routing');
+      return routes(to, [...path, to]);
+    });
+  }
   const clock = {
     currentTime: 1,
     createGain: () => ({ ...node, gain: {
-      value: undefined as number | undefined,
-      setTargetAtTime(value: number) { this.value = value; }, setValueCurveAtTime() {},
+      value: undefined as number | undefined, curve: undefined as Float32Array | undefined,
+      setTargetAtTime(value: number) { this.value = value; },
+      setValueCurveAtTime(curve: Float32Array) { this.curve = curve; },
     } }),
-    createBiquadFilter: () => ({ ...node, frequency: {}, gain: {} }),
+    createBiquadFilter: () => ({ ...node, frequency: {}, gain: {
+      value: 0, setTargetAtTime(value: number) { this.value = value; },
+    } }),
     createStereoPanner: () => ({ ...node, pan: {
       value: 0, setTargetAtTime(value: number) { this.value = value; },
     } }),
@@ -28,22 +46,27 @@ function listen() {
     createBufferSource() {
       const playbackRate = { value: 1 };
       return { ...node, playbackRate, stop() {}, start(_time: number, offset: number) {
-        const path: Output[] = [];
-        for (let next = outputs.get(this); next; next = outputs.get(next)) {
-          assert.ok(!path.includes(next), 'cycle in audio routing');
-          path.push(next);
-        }
+        const [path, extra] = routes(this);
         // The fade has a curve. The first explicit gain is the voice's level.
         const out = path.find(n => n.gain?.value !== undefined);
         const place = path.find(n => n.pan);
-        const shelved = path.some(n => n.type === 'highshelf' && (n.gain?.value ?? 0) < 0);
+        const shelf = path.find(n => n.type === 'highshelf')?.gain;
+        const shelved = (shelf?.value ?? 0) < 0;
         const current = () => out?.gain?.value ?? 0;
-        starts.push({ offset, rate: playbackRate.value, level: current(), shelved, current,
+        let detail;
+        if (extra) {
+          const high = extra.findIndex(n => n.type === 'highpass');
+          assert.ok(high > 0 && extra.includes(out!) && extra.includes(place!), 'detail shares level and position');
+          assert.equal(extra.find(n => n.type === 'highshelf')?.gain, shelf);
+          detail = { gain: extra[high + 1].gain!, curve: extra[high - 1].gain!.curve! };
+        }
+        starts.push({ offset, rate: playbackRate.value, level: current(), shelved, current, detail, shelf,
           get pan() { return place?.pan?.value ?? 0; } });
       } };
     },
   };
-  return { clock, starts, mix: new Mix(clock as unknown as AudioContext, {} as AudioBuffer, 65) };
+  const buffer = { sampleRate, getChannelData: () => samples } as AudioBuffer;
+  return { clock, starts, mix: new Mix(clock as unknown as AudioContext, buffer, 65) };
 }
 
 test('air and draft alone cannot play a fire on an empty, cold bed', () => {
@@ -117,6 +140,46 @@ test('a gust lifts both sides of the fire and recedes without pumping a held too
   assert.equal(water.current(), water.level);
   step(0);
   assert.ok(sides.every(s => s.current() === s.level));
+});
+
+test('quiet fire brings out the recorded detail on each side as wood burns and gusts pass', t => {
+  t.mock.method(Math, 'random', () => 0.5);
+  const rate = 44100;
+  const samples = new Float32Array(Math.round(9.2 * rate));
+  // One short rustle in the first recording. Each voice starts partway through its own strip.
+  for (let i = Math.round(2.3 * rate); i < 2.32 * rate; i++) samples[i] = i % 2 ? 0.2 : -0.2;
+  const { mix, starts, clock } = listen(rate, samples);
+  const fire = hearth(), wood = fire['wood'], s = fire.volume.grid.step;
+  const [part] = wood.material(fire.scene.logs[0].grain).parts;
+  s[STEP.half] = 1;
+  const step = (flow: number, flame: number, wind: number) => {
+    s[STEP.flow] = wood.data[4 * part.owner + 1] = flow;
+    part.flame = flame;
+    s[STEP.wind0] = wind;
+    mix.step(s, fire.scene, wood, fire.bed, undefined, 0, 0, 0);
+    clock.currentTime += 0.05;
+  };
+  step(0.04, 0.2, 0);
+  const sides = starts.filter(s => s.detail);
+  assert.equal(sides.length, 2);
+  const [left, right] = sides.map(s => s.detail!);
+  assert.ok(left.curve.some(v => v > 0) && left.curve.some(v => v === 0));
+  assert.ok(right.curve.every(v => v === 0), 'no borrowed detail from the other side');
+  assert.ok(Math.abs(left.curve.findIndex(v => v > 0) / left.curve.length - 0.5) < 0.02);
+  const quiet = sides[0].shelf!.value!, low = left.gain.value!;
+  step(0.04, 0.8, 0);
+  const hot = left.gain.value!;
+  assert.ok(hot > low && low > 0);
+  step(0.04, 0.8, 0.3);
+  const gust = left.gain.value!;
+  assert.ok(gust > hot && right.gain.value === gust);
+  for (let i = 0; i < 40; i++) step(0.04, 0.8, 0.3);
+  assert.ok(left.gain.value! < gust, 'steady wind lets the extra detail recede');
+  step(1, 0.8, 0.3);
+  assert.ok(sides[0].shelf!.value! > quiet, 'the broad rush returns on a fuller fire');
+  step(0, 0, 0.3);
+  assert.equal(left.gain.value, 0, 'bare coals have no wood detail');
+  assert.ok(starts.every(s => !!s.detail === (s.offset < 9.2)), 'only the two sides use the envelope');
 });
 
 test('small fractures follow the same burning wood and stop when it goes out', t => {
