@@ -150,6 +150,33 @@ test('small fractures follow the same burning wood and stop when it goes out', t
   assert.ok(crack(1100) > crack(650));
 });
 
+test('rapid wood cracks soften close followers and recover after a gap', t => {
+  t.mock.method(Math, 'random', () => 0.3);
+  const fire = hearth(), wood = fire['wood'], s = fire.volume.grid.step;
+  const [part] = wood.material(fire.scene.logs[0].grain).parts;
+  part.kelvin = 1100;
+  part.flame = 0.8;
+  s[STEP.half] = s[STEP.flow] = wood.data[4 * part.owner + 1] = 1;
+
+  function play(...extra: number[]) {
+    const { mix, starts, clock } = listen();
+    // The same crack at 1.2 s, with or without two more ticks before the follower at 1.3 s.
+    for (const time of [1, 1.1, 1.2, ...extra, 1.3, 1.334, 1.47]) {
+      clock.currentTime = time;
+      mix.step(s, fire.scene, wood, fire.bed, undefined, 0, 0, 0);
+    }
+    const ticks = starts.filter(s => s.offset >= 9.2 && s.offset < 10.8);
+    assert.equal(ticks.length, 4 + extra.length);
+    return ticks.slice(-3).map(s => s.level);
+  }
+
+  const [single, next, rested] = play();
+  const [late, attack, recovered] = play(1.233, 1.267);
+  assert.ok(late > 0 && late < single / 2, 'a crowded follower stays audible but recedes');
+  assert.equal(attack, next, 'a new crack cuts through the group');
+  assert.equal(recovered, rested, 'the follower returns to full strength after a gap');
+});
+
 test('the first hot contact can hiss even if the stream hit cold wood first', () => {
   const { mix, starts, clock } = listen();
   mix.land('water', 0, 0, 1);
