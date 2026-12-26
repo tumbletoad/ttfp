@@ -1,5 +1,11 @@
 # TT Fireplace changelog
 
+## 1.2.0 (2026-12-26)
+
+- The steady rush of the flames is softer and rises and falls with the fire and the draft. You can hear more of the wood crackling, even with a single log burning.
+- Small crackles follow the burning wood as it moves. They repeat less often, with quieter gaps and less rattle when several logs crack at once.
+- Fresh fuel makes a brief whoosh where it catches fire. On cold coals, the whoosh waits until the fuel lights.
+
 ## 1.1.1 (2026-12-26)
 
 - On phones that briefly switch from 60 to 120 Hz when you touch the screen, the fireplace now detects the switch sooner. This helps keep the fire moving smoothly with the default frame rate setting.
