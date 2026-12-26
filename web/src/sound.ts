@@ -75,7 +75,7 @@ function texture(buffer: AudioBuffer): Float32Array<ArrayBuffer> {
       const energy = sum / size;
       if (i === first) mean = energy;
       mean += (energy - mean) / (0.08 * binsPerSecond);
-      const lift = unit((energy / (mean + 1e-12) - 1.26) / 0.55);
+      const lift = unit((energy / (mean + 1e-12) - 1.34) / 0.53);
       bins[i] = tail = Math.max(lift * lift, 0.66 * tail);
     }
   }
@@ -458,7 +458,7 @@ export class Mix {
     if (this.lastStep < 0) this.meanWind = speed;
     this.meanWind += (1 - Math.exp(-elapsed / 0.45)) * (speed - this.meanWind);
     const change = Math.tanh(14 * (speed - this.meanWind));
-    const detail = quiet * (3.85 + 1.4 * local + 1.6 * change ** 2);
+    const detail = quiet * (2.1 + 5 * local + 2 * change ** 2);
     if (source) this.tick(source, fire, age, tail);
     this.layer('embers', crackle, x - 1.45 * spread, 0.13, detail);
     this.layer('hearth', crackle, x + 1.45 * spread, 0.13, detail);
