@@ -21,7 +21,9 @@ function listen() {
       setTargetAtTime(value: number) { this.value = value; }, setValueCurveAtTime() {},
     } }),
     createBiquadFilter: () => ({ ...node, frequency: {}, gain: {} }),
-    createStereoPanner: () => ({ ...node, pan: { setTargetAtTime() {} } }),
+    createStereoPanner: () => ({ ...node, pan: {
+      value: 0, setTargetAtTime(value: number) { this.value = value; },
+    } }),
     createDynamicsCompressor: () => ({ ...node, threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} }),
     createBufferSource() {
       const playbackRate = { value: 1 };
@@ -29,9 +31,10 @@ function listen() {
         // Follow the voice through its fade to the first level set by the mixer.
         let out = outputs.get(this);
         while (out && out.gain?.value === undefined) out = outputs.get(out);
-        const pan = out && outputs.get(out)?.pan?.value;
+        let place = out && outputs.get(out);
+        while (place && !place.pan) place = outputs.get(place);
         const current = () => out?.gain?.value ?? 0;
-        starts.push({ offset, rate: playbackRate.value, level: current(), pan: pan ?? 0, current });
+        starts.push({ offset, rate: playbackRate.value, level: current(), get pan() { return place?.pan?.value ?? 0; }, current });
       } };
     },
   };
@@ -167,6 +170,50 @@ test('a fuel pour starts with one soft contact, even on hot wood', () => {
   clock.currentTime += 0.5;
   mix.land('fuel', 0, 1, 1);
   assert.equal(starts.length, 3, 'a new pour can be heard');
+});
+
+test('a fuel surge follows new patches, settles and ignores stale slots', () => {
+  const fire = hearth(17, 960, 540, 'embers'), s = fire.volume.grid.step;
+  const { mix, starts, clock } = listen();
+  s[STEP.half] = 1;
+  function step(...positions: number[]) {
+    positions.forEach((x, i) => s.set([x, 0, 0, 1], STEP.flares + 4 * i));
+    mix.step(s, fire.scene, fire['wood'], fire.bed, undefined, 0, positions.length, 90);
+    clock.currentTime += 0.04;
+  }
+  step(-0.5);
+  const [roar] = starts, steady = roar.level;
+  assert.ok(steady > 0 && roar.pan < 0);
+  step(-0.5);
+  assert.equal(roar.current(), steady, 'enabling sound over an existing flare has no attack');
+  step(-0.5, 0.5, 0.5);
+  assert.ok(roar.current() > 2 * steady && roar.pan > 0.3, 'the first patch has not changed');
+  for (let i = 0; i < 30; i++) {
+    if (i % 2) step(-0.5, 0.5, 0.5);
+    else step(0.5, 0.5, -0.5);
+  }
+  assert.equal(roar.current(), steady, 'reordering the patches does not keep the surge going');
+  step();
+  assert.equal(roar.current(), 0, 'old positions still in the buffer are silent');
+});
+
+test('fuel poured on cold coals waits for a flame before it roars', () => {
+  const fire = hearth(17, 960, 540, 'embers'), params = { ...defaults(), sparks: 0 };
+  fire.tending = { ...fire.tending, autoFeed: false };
+  const bed = fire.bed.save();
+  fire.bed.restore({ ...bed, heat: bed.heat.fill(0), outside: 0, undisturbed: false });
+  const { mix, starts, clock } = listen();
+  fire.sound = mix;
+  const step = (tool: 'fuel' | 'torch') => {
+    fire.spray(tool, -0.3, BED_TOP);
+    fire.advance(DT, params, 1);
+    clock.currentTime += DT;
+  };
+  const roaring = () => starts.some(s => s.offset >= 17.6 && s.offset < 23);
+  for (let i = 0; i < 120; i++) step('fuel');
+  assert.ok(starts.some(s => s.offset === 41.43) && !roaring());
+  for (let i = 0; i < 60 && !roaring(); i++) step('torch');
+  assert.ok(roaring() && fire.volume.grid.stepUint[STEP.burning] > 0);
 });
 
 test('a spark burst after a lull can be heard without ticking for every spark', t => {

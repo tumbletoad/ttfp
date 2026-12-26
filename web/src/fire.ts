@@ -603,7 +603,7 @@ export class Fire {
       s[STEP.stroke + 2] = s[STEP.stroke + 3] = 0;
     }
     if (p?.once) this.stroke = undefined;
-    this.sound?.step(s, this.scene, this.wood, this.bed, sending, sprayContact, flares[0]?.amount ?? 0, this.dark);
+    this.sound?.step(s, this.scene, this.wood, this.bed, sending, sprayContact, su[STEP.burning], this.dark);
     const stirred = this.scene.logs.length || landing.length || sending || this.runoff.active || this.breath.force || s[STEP.stroke + 2] || s[STEP.stroke + 3];
     this.calm = stirred ? 0 : this.calm + DT;
     su[STEP.listen] = this.sound?.bursts.listen(this.resting ? 0 : params.sparks) ?? 0;
