@@ -3,7 +3,7 @@ import { Bursts } from './bursts';
 import type { Spurt } from './flight';
 import { STEP } from './grid';
 import type { Landing, Scene } from './scene';
-import type { Tool, Wood } from './wood';
+import type { Fuel, Tool, Wood } from './wood';
 
 declare const __SOUND__: string;
 
@@ -21,6 +21,7 @@ const beds = {
   water: [25.6, 2.56], fuel: [28.16, 2.32], torch: [30.48, 2.45], hiss: [33.15, 1.65],
 };
 type Bed = keyof typeof beds;
+type Section = Fuel['parts'][number];
 // Tiny dry wood sounds occupy their own strip after the two sides of the fire.
 const ticks = Array.from({ length: 16 }, (_, i) => [9.2 + i * 0.1, 0.1]);
 const steam = [32.93, 2.38];
@@ -61,6 +62,7 @@ interface Layer {
 export class Mix {
   private readonly master: GainNode;
   private readonly bus: DynamicsCompressorNode;
+  private readonly background: BiquadFilterNode;
   private readonly layers: Partial<Record<Bed, Layer>> = {};
   private readonly playing = new Set<AudioBufferSourceNode>();
   private half = 1;
@@ -81,7 +83,9 @@ export class Mix {
   private lastSnap?: number[];
   private readonly landings = new Map<number, { time: number; energy: number; bounced: boolean }>();
   private nextSnap = 0;
-  private lastTick?: number[];
+  private readonly chips = ticks.slice();
+  private availableChips = ticks.length;
+  private cracking?: Section;
   private untilTick = tickWait();
   private lastTickAt = -1;
   private readonly lastSpray = { water: -1, fuel: -1 };
@@ -102,6 +106,12 @@ export class Mix {
     this.bus.attack.value = 0.002;
     this.bus.release.value = 0.16;
     this.bus.connect(this.master);
+    // Soften the steady rush without dulling small fractures, spark bursts or tools.
+    this.background = context.createBiquadFilter();
+    this.background.type = 'highshelf';
+    this.background.frequency.value = 350;
+    this.background.gain.value = -7.5;
+    this.background.connect(this.bus);
     this.volume(volume);
   }
 
@@ -138,14 +148,15 @@ export class Mix {
     clip.stop(at + length);
   }
 
-  private hit([start, duration]: number[], x: number, volume: number, rate = random(0.91, 1.1)): void {
-    if (volume < 0.004 || this.playing.size >= 24) return;
+  private hit([start, duration]: number[], x: number, volume: number, rate = random(0.91, 1.1)): boolean {
+    if (volume < 0.004 || this.playing.size >= 24) return false;
     const gain = this.context.createGain();
     gain.gain.value = volume;
     const place = this.context.createStereoPanner();
     place.pan.value = this.pan(x);
     gain.connect(place).connect(this.bus);
     this.play(gain, this.context.currentTime, start, (duration - 0.018) / rate, rate, 0.003, 0.02);
+    return true;
   }
 
   /** Fade between different stretches of the source. Never loop a whole sequence of cracks. */
@@ -163,7 +174,8 @@ export class Mix {
         filter.frequency.value = 440;
         level.connect(filter).connect(place);
       } else level.connect(place);
-      place.connect(this.bus);
+      const steady = name === 'embers' || name === 'hearth' || name === 'fire' || name === 'flames';
+      place.connect(steady ? this.background : this.bus);
       layer = this.layers[name] = { level, place, next: 0, overlap: 0, volume: 0, pan: place.pan.value };
     }
     const { level, place, next, overlap } = layer;
@@ -225,6 +237,30 @@ export class Mix {
     this.hit(this.lastSnap, x, level, random(0.78, 1.28));
   }
 
+  private tick(part: Section, fire: number, age: number, tail: number): void {
+    const heat = unit((part.kelvin - 570) / 490);
+    const level = (0.75 * fire + 0.25 * part.flame) * (0.4 + 0.6 * heat);
+    let strength: number;
+    if (this.untilTick < 0) {
+      this.untilTick = tickWait();
+      this.cracking = Math.random() < 0.27 + 0.57 * part.flame ? part : undefined;
+      this.lastTickAt = this.context.currentTime;
+      strength = 0.18 + Math.min(0.94, 0.12 + 1.65 * age) * Math.random() ** 1.35;
+    } else {
+      strength = random(0.04, 0.32) * tail;
+    }
+
+    // Move each audible chip to the back. Keep the most recent half out of the draw.
+    const i = Math.floor(Math.random() * this.availableChips);
+    const chip = this.chips[i];
+    // Leave headroom for the short attack at full volume, even at the edge of a wide fire.
+    if (this.hit(chip, part.x, Math.min(0.7, level * strength), 1)) {
+      this.chips.copyWithin(i, i + 1);
+      this.chips[this.chips.length - 1] = chip;
+      this.availableChips = Math.max(ticks.length / 2, this.availableChips - 1);
+    }
+  }
+
   strike({ grain, x, z, energy, mass, speed, on }: Landing): void {
     const now = this.context.currentTime;
     // Let the first hit ring out over that log's little rebounds. Another piece can land immediately.
@@ -282,17 +318,21 @@ export class Mix {
     const flux = s[STEP.flow] / this.half;
     const burn = 1.15 * flux / (1 + flux);
     const fire = Math.sqrt(burn);
-    this.untilTick -= elapsed * 6.4 * fire;
-    let tick: number | undefined;
+    this.untilTick -= elapsed * 3.7 * fire;
+    const age = now - this.lastTickAt;
+    const tail = Math.max(0, 1 - age / 0.32);
+    const fresh = this.untilTick < 0;
+    const follow = !fresh && tail > 0 && this.cracking && tickWait() < 20 * elapsed * tail;
+    let source: Section | undefined;
 
-    // The gas from each third sets the center and spread. Pick one burning third for a tick,
-    // weighted by the same flow, while walking the logs.
+    // Pick a new crack by gas flow. Its smaller fractures stay on that same third
+    // only while it is still in the pile and burning.
     let total = 0, moment = 0, square = 0;
     for (const { grain } of scene.logs) {
       for (const part of wood.material(grain).parts) {
         const flow = wood.data[4 * part.owner + 1];
         total += flow;
-        if (this.untilTick < 0 && flow && Math.random() * total < flow) tick = part.x;
+        if (flow && (fresh ? Math.random() * total < flow : follow && part === this.cracking)) source = part;
         moment += flow * part.x;
         square += flow * part.x * part.x;
       }
@@ -302,20 +342,15 @@ export class Mix {
     const spread = total ? Math.sqrt(Math.max(0, square / total - x * x)) : 0.65 * reach;
     const glow = (bed.at(-reach, 0) + bed.at(0, 0) + bed.at(reach, 0)) / 3 * Math.exp(-dark / 9);
     const wind = s[STEP.wind0] + s[STEP.wind1];
-    const gust = Math.tanh(1.25 * Math.abs(wind) + 2.4 * s[STEP.gustAmp] * s[STEP.eddyAmp]);
-    const crackle = 0.075 * glow + 0.54 * fire;
-    if (tick !== undefined) {
-      this.untilTick = tickWait();
-      this.lastTick = pick(ticks, this.lastTick);
-      // Let the first crack carry. Close followers are the fine texture underneath it.
-      const strength = Math.min(1.25, 0.13 + 2 * (now - this.lastTickAt));
-      this.lastTickAt = now;
-      this.hit(this.lastTick, tick, fire * (0.13 + strength * Math.random() ** 1.5), 1);
-    }
+    const draft = s[STEP.gustAmp] * s[STEP.eddyAmp];
+    const gust = Math.tanh(1.25 * Math.abs(wind) + 2.4 * draft);
+    const air = Math.tanh(4.5 * Math.abs(wind) + draft);
+    const crackle = 0.075 * glow + fire * (0.26 + 0.49 * air);
+    if (source) this.tick(source, fire, age, tail);
     this.layer('embers', crackle, x - 1.45 * spread, 0.13);
     this.layer('hearth', crackle, x + 1.45 * spread, 0.13);
-    this.layer('fire', burn * (0.07 + 0.28 * gust), x + 0.25 * spread, 0.14);
-    this.layer('flames', fire * (0.04 + 0.34 * gust + 0.07 * s[STEP.chimney]), x + 0.35 * wind, 0.09);
+    this.layer('fire', burn * (0.05 + 0.4 * gust), x + 0.25 * spread, 0.14);
+    this.layer('flames', fire * (0.035 + 0.4 * gust + 0.055 * s[STEP.chimney]), x + 0.35 * wind, 0.09);
     this.layer('flare', 0.31 * flare, s[STEP.flares], 0.06);
     this.layer('wind', 0.24 * blow + 0.14 * this.swish, blow ? at : s[STEP.stroke], 0.065);
     this.layer('stoked', 0.42 * this.stoked, at, 0.12);

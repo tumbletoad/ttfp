@@ -10,13 +10,17 @@ import { hearth } from './hearth';
 
 // Record starts against a controllable audio clock. tools/controls.mjs checks actual playback.
 function listen() {
-  const starts: { offset: number; rate: number; level: number; pan: number }[] = [];
+  const starts: { offset: number; rate: number; level: number; pan: number; current: () => number }[] = [];
   type Output = { gain?: { value?: number }; pan?: { value?: number } };
   const outputs = new WeakMap<object, Output>();
   const node = { connect(to: Output) { outputs.set(this, to); return to; } };
   const clock = {
     currentTime: 1,
-    createGain: () => ({ ...node, gain: { setTargetAtTime() {}, setValueCurveAtTime() {} } }),
+    createGain: () => ({ ...node, gain: {
+      value: undefined as number | undefined,
+      setTargetAtTime(value: number) { this.value = value; }, setValueCurveAtTime() {},
+    } }),
+    createBiquadFilter: () => ({ ...node, frequency: {}, gain: {} }),
     createStereoPanner: () => ({ ...node, pan: { setTargetAtTime() {} } }),
     createDynamicsCompressor: () => ({ ...node, threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} }),
     createBufferSource() {
@@ -26,7 +30,8 @@ function listen() {
         let out = outputs.get(this);
         while (out && out.gain?.value === undefined) out = outputs.get(out);
         const pan = out && outputs.get(out)?.pan?.value;
-        starts.push({ offset, rate: playbackRate.value, level: out?.gain?.value ?? 0, pan: pan ?? 0 });
+        const current = () => out?.gain?.value ?? 0;
+        starts.push({ offset, rate: playbackRate.value, level: current(), pan: pan ?? 0, current });
       } };
     },
   };
@@ -76,7 +81,62 @@ test('the fire keeps its pitch across fades and the little cracks follow the bur
   assert.ok(high[1].level < high[0].level, 'close followers stay softer');
   // Each tick comes from a burning section, farther to the side than the weighted center.
   assert.ok(low.every(s => s.pan < -0.3) && high.every(s => s.pan > 0.3));
-  for (let i = 1; i < high.length; i++) assert.notEqual(high[i].offset, high[i - 1].offset);
+  assert.ok(high.every(s => s.rate === 1), 'the small cracks keep their recorded pitch');
+  for (let i = 0; i < high.length; i++) {
+    assert.ok(!high.slice(Math.max(0, i - 8), i).some(s => s.offset === high[i].offset));
+  }
+});
+
+test('a gust lifts both sides of the fire and recedes without pumping a held tool', () => {
+  const { mix, starts, clock } = listen();
+  const fire = hearth(), s = fire.volume.grid.step;
+  s[STEP.half] = s[STEP.flow] = 1;
+  const tool = { tool: 'water' as const, id: 1, held: true, x: -0.5, y: 0.2, sent: 2 };
+  const step = (wind: number) => {
+    s[STEP.wind0] = wind;
+    mix.step(s, fire.scene, fire['wood'], fire.bed, tool, 1, 0, 0);
+    clock.currentTime += 0.05;
+  };
+  step(0);
+  const sides = starts.filter(s => s.offset < 9.2);
+  const water = starts.find(s => s.offset >= 25.6 && s.offset < 28.16)!;
+  assert.equal(sides.length, 2);
+  step(0.35);
+  assert.ok(sides.every(s => s.current() > s.level));
+  assert.equal(water.current(), water.level);
+  step(0);
+  assert.ok(sides.every(s => s.current() === s.level));
+});
+
+test('small fractures follow the same burning wood and stop when it goes out', t => {
+  t.mock.method(Math, 'random', () => 0.4);
+  const fire = hearth(), wood = fire['wood'], s = fire.volume.grid.step;
+  const [left, right] = wood.material(fire.scene.logs[0].grain).parts;
+  s[STEP.half] = s[STEP.flow] = 1;
+  right.x = 0.6;
+  function crack(kelvin: number) {
+    const { mix, starts, clock } = listen();
+    const step = (share: number) => {
+      wood.data[4 * left.owner + 1] = share;
+      wood.data[4 * right.owner + 1] = 1 - share;
+      mix.step(s, fire.scene, wood, fire.bed, undefined, 0, 0, 0);
+      clock.currentTime += 0.05;
+      return starts.filter(s => s.offset >= 9.2 && s.offset < 10.8);
+    };
+    left.x = -0.6;
+    left.kelvin = kelvin;
+    left.flame = 0.8;
+    let ticks = step(1);
+    while (!ticks.length && clock.currentTime < 2) ticks = step(1);
+    assert.equal(ticks.length, 1);
+    left.x = -0.3;
+    const [, follower] = step(0.1);
+    assert.ok(follower.pan < 0 && follower.pan > ticks[0].pan);
+    assert.ok(follower.level > 0 && follower.level < ticks[0].level);
+    assert.equal(step(0).length, 2, 'the crack cannot jump to the other burning section');
+    return ticks[0].level;
+  }
+  assert.ok(crack(1100) > crack(650));
 });
 
 test('the first hot contact can hiss even if the stream hit cold wood first', () => {
