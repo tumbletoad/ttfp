@@ -92,6 +92,9 @@ export class Mix {
   private lastSteam = -1;
   private lastLight = -1;
   private lastStep = -1;
+  private burningNow = 0;
+  private burningMean = 0;
+  private burningMoment = 0;
   private swish = 0;
   private stoked = 0;
 
@@ -168,10 +171,10 @@ export class Mix {
       const level = this.context.createGain(), place = this.context.createStereoPanner();
       level.gain.value = 0;
       place.pan.value = this.pan(x);
-      if (name === 'stoked') {
+      if (name === 'stoked' || name === 'flare') {
         const filter = this.context.createBiquadFilter();
         filter.type = 'highpass';
-        filter.frequency.value = 440;
+        filter.frequency.value = name === 'stoked' ? 440 : 155;
         level.connect(filter).connect(place);
       } else level.connect(place);
       const steady = name === 'embers' || name === 'hearth' || name === 'fire' || name === 'flames';
@@ -298,8 +301,39 @@ export class Mix {
     }
   }
 
+  private flare(s: Float32Array, count: number, elapsed: number): void {
+    if (!count && !this.layers.flare) return;
+    let total = 0, moment = 0, left = Infinity, right = -Infinity;
+    for (let i = 0; i < count; i++) {
+      const at = STEP.flares + 4 * i;
+      const x = s[at], amount = s[at + 3];
+      total += amount;
+      moment += amount * x;
+      left = Math.min(left, x);
+      right = Math.max(right, x);
+    }
+    // Turning sound on over burning fuel should not play a new ignition.
+    if (this.lastStep < 0) {
+      this.burningNow = this.burningMean = total;
+      this.burningMoment = moment;
+    }
+    // The short average leads the longer one as fuel catches, then settles during a pour.
+    const ease = -Math.expm1(-elapsed / 0.2);
+    this.burningNow += (total - this.burningNow) * -Math.expm1(-elapsed / 0.04);
+    this.burningMean += (total - this.burningMean) * ease;
+    this.burningMoment += (moment - this.burningMoment) * ease;
+    const rise = unit(1.7 * (this.burningNow - this.burningMean - 0.18));
+    let x = total ? moment / total : 0;
+    // Aim the surge at newly burning fuel. Patch order can change as the old flames die.
+    if (rise && total > this.burningMean) {
+      const source = (moment - this.burningMoment) / (total - this.burningMean);
+      x += rise * (Math.max(left, Math.min(right, source)) - x);
+    }
+    this.layer('flare', total ? 0.31 * s[STEP.flares + 3] + 0.75 * rise ** 2 : 0, x, 0.06);
+  }
+
   step(s: Float32Array, scene: Scene, wood: Wood, bed: EmberBed, sending: Spurt | undefined,
-    contact: number, flare: number, dark: number): void {
+    contact: number, burning: number, dark: number): void {
     this.half = s[STEP.half];
     const now = this.context.currentTime;
     if (sending?.sent === 1 && sending.tool === 'torch' && now - this.lastLight > 0.17) {
@@ -312,7 +346,6 @@ export class Mix {
     if (blow) this.stoked = Math.max(this.stoked, blow * unit((bed.at(at, 0) - 0.06) / 0.7));
     if (now - this.lastStep < 0.03 && sending?.sent !== 1) return;
     const elapsed = this.lastStep < 0 ? 0 : Math.min(0.1, now - this.lastStep);
-    this.lastStep = now;
 
     // At a given setting a narrow hearth releases less gas. Follow the flux across the picture.
     const flux = s[STEP.flow] / this.half;
@@ -351,7 +384,7 @@ export class Mix {
     this.layer('hearth', crackle, x + 1.45 * spread, 0.13);
     this.layer('fire', burn * (0.05 + 0.4 * gust), x + 0.25 * spread, 0.14);
     this.layer('flames', fire * (0.035 + 0.4 * gust + 0.055 * s[STEP.chimney]), x + 0.35 * wind, 0.09);
-    this.layer('flare', 0.31 * flare, s[STEP.flares], 0.06);
+    this.flare(s, burning, elapsed);
     this.layer('wind', 0.24 * blow + 0.14 * this.swish, blow ? at : s[STEP.stroke], 0.065);
     this.layer('stoked', 0.42 * this.stoked, at, 0.12);
     const target = sending?.x ?? 0;
@@ -361,5 +394,6 @@ export class Mix {
     // Dry timber also raises a plume. Only liquid hitting heat should give a sharp hiss.
     const runoff = s[STEP.hiss + 2];
     this.layer('hiss', 0.30 * runoff + 0.045 * s[STEP.steam], runoff ? s[STEP.hiss] : s[STEP.aim], 0.085);
+    this.lastStep = now;
   }
 }
