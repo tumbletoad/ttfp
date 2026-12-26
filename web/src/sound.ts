@@ -88,6 +88,7 @@ export class Mix {
   private cracking?: Section;
   private untilTick = tickWait();
   private lastTickAt = -1;
+  private fullFollowerAt = 0;
   private readonly lastSpray = { water: -1, fuel: -1 };
   private lastSteam = -1;
   private lastLight = -1;
@@ -243,21 +244,29 @@ export class Mix {
   private tick(part: Section, fire: number, age: number, tail: number): void {
     const heat = unit((part.kelvin - 570) / 490);
     const level = (0.75 * fire + 0.25 * part.flame) * (0.4 + 0.6 * heat);
+    const now = this.context.currentTime;
+    const fresh = this.untilTick < 0;
     let strength: number;
-    if (this.untilTick < 0) {
+    if (fresh) {
       this.untilTick = tickWait();
       this.cracking = Math.random() < 0.27 + 0.57 * part.flame ? part : undefined;
-      this.lastTickAt = this.context.currentTime;
+      this.lastTickAt = now;
       strength = 0.18 + Math.min(0.94, 0.12 + 1.65 * age) * Math.random() ** 1.35;
     } else {
       strength = random(0.04, 0.32) * tail;
     }
 
+    // Leave headroom for the short attack at full volume, even at the edge of a wide fire.
+    let volume = Math.min(0.7, level * strength);
+    // Even different pieces can rattle together. Soften close followers while
+    // keeping each new attack and the quiet detail between them.
+    if (!fresh) volume -= Math.max(0, volume - 0.015) * unit((this.fullFollowerAt - now) / 0.08);
+
     // Move each audible chip to the back. Keep the most recent half out of the draw.
     const i = Math.floor(Math.random() * this.availableChips);
     const chip = this.chips[i];
-    // Leave headroom for the short attack at full volume, even at the edge of a wide fire.
-    if (this.hit(chip, part.x, Math.min(0.7, level * strength), 1)) {
+    if (this.hit(chip, part.x, volume, 1)) {
+      this.fullFollowerAt = Math.min(now + 0.12, Math.max(now, this.fullFollowerAt) + 0.06);
       this.chips.copyWithin(i, i + 1);
       this.chips[this.chips.length - 1] = chip;
       this.availableChips = Math.max(ticks.length / 2, this.availableChips - 1);
