@@ -11,7 +11,7 @@ import { hearth } from './hearth';
 /** An empty hearth of flat stone at one temperature. */
 function stone(kelvin: number, half = 0.7) {
   const blasts: { at: V3; power: number }[] = [];
-  const world: Hearth & { kelvin: number } = { kelvin, half, floor: () => FLOOR, press: () => undefined, heat() { return this.kelvin; }, blast: (at, power) => blasts.push({ at, power }) };
+  const world: Hearth & { kelvin: number } = { kelvin, half, floor: () => FLOOR, press: () => undefined, heat() { return this.kelvin; }, blast: (at, power) => blasts.push({ at, power }), thud() {} };
   const show = new Fireworks(seedOf(7));
   const run = (seconds: number, each?: () => void) => {
     for (let i = 0; i < seconds * 60; i++) {
@@ -288,6 +288,65 @@ test('pieces that lie together set each other off, one after another', () => {
   let t = 0;
   run(12, () => { t++; for (const p of show.pieces) if (p.state === 'lit' && !when.has(p.id)) when.set(p.id, t); });
   assert.ok(when.size > 2 && Math.max(...when.values()) > 90, `${[...when.values()]}`);
+});
+
+test('a thrown piece knocks one that waits, farther when it is heavy, fast or hits a light one', () => {
+  // How far the one that waits gives way, in cm.
+  const knocked = (thrown: Firework, waits: Firework, speed: number): number => {
+    const { show, run } = stone(300), high = (k: Firework) => FLOOR + SHAPES[k].foot + (SHAPES[k].stands ? SHAPES[k].length / 2 : 0) + 0.004;
+    const q = show.add(waits, [0, high(waits), 0.03])!;
+    run(1.5);
+    const from = middle(q);
+    show.add(thrown, [from[0] - 0.13, high(thrown), from[2]], [speed, 0.25, 0]);
+    run(4);
+    return 100 * reach(middle(q), from);
+  };
+  const [light, heavy] = [knocked('cake', 'fountain', 3), knocked('cake', 'cake', 3)];
+  assert.ok(heavy > 4 && light > heavy && light < 60, `a cake moves a cake ${heavy} cm and a fountain ${light}`);
+  assert.ok(knocked('cake', 'cake', 5) > 1.5 * heavy, 'a faster one more');
+  assert.ok(knocked('cracker', 'cake', 3) < 0.25 * heavy, 'a cracker hardly moves a cake');
+  for (const kind of FIREWORKS) assert.ok(knocked(kind, 'fountain', 0.9) < 0.5, `${kind} laid against one that waits leaves it there`);
+});
+
+test('a bang throws the light pieces beside it, nudges a heavy one and leaves those farther off', () => {
+  const thrown = (kind: Firework, gap: number): number => {
+    const { show, run } = stone(300), q = show.add(kind, [0, FLOOR + 0.06, 0.03])!, c = show.add('cracker', [0.3, FLOOR + 0.02, 0.03])!;
+    run(2);
+    const from = middle(q), x = from[0] + 1.2 * (SHAPES[kind].foot + SHAPES.cracker.foot) + gap;
+    [c.a, c.b, c.state, c.left] = [[x, FLOOR + 0.0105, 0.007], [x, FLOOR + 0.0105, 0.053], 'lit', 0.01];
+    q.wet = 9;
+    let far = 0;
+    run(3, () => { far = Math.max(far, reach(middle(q), from)); });
+    return 100 * far;
+  };
+  const [near, apart, off, cake] = [thrown('cracker', 0.02), thrown('cracker', 0.06), thrown('cracker', 0.16), thrown('cake', 0.02)];
+  assert.ok(near > 6 && near < 35 && apart > 1 && apart < 0.7 * near && off < 0.3, `a cracker ${near}, ${apart} and ${off} cm`);
+  assert.ok(cake > 0.5 && cake < 0.35 * near, `a cake ${cake} cm`);
+});
+
+test('a heap that goes off scatters inside the hearth, and what is left comes to rest', () => {
+  for (const [w, h] of [[1280, 720], [390, 844]]) {
+    const fire = hearth(2, w, h), { fireworks } = fire;
+    burn(fire, 3);
+    fire['world'].heat = () => 300;
+    for (let i = 0; i < 14; i++) { fireworks.release(fire.offer(i % 3 ? 'cracker' : 'cake', 0.04 * Math.sin(i), 0.33)!, [0, 0, 0]); burn(fire, 0.15); }
+    burn(fire, 2);
+    const from = new Map(fireworks.pieces.map(p => [p.id, middle(p)]));
+    for (const p of fireworks.pieces.slice(0, 3)) p.kelvin = 900;
+    let far = 0;
+    burn(fire, 25, () => {
+      for (const p of fireworks.pieces) {
+        const at = middle(p);
+        far = Math.max(far, reach(at, from.get(p.id)!));
+        assert.ok(Math.abs(at[0]) <= fire.scene.halfWidth && Math.abs(at[2]) < 0.2 && at[1] > FLOOR - 0.01 && at[1] < 0.9, `${p.kind} at ${at}`);
+        assert.ok(Math.max(Math.hypot(...p.va), Math.hypot(...p.vb)) < 4, `${p.kind} at a sane speed`);
+      }
+    });
+    assert.ok(far > 0.08, `${w}x${h}: the farthest goes ${far} m`);
+    const left = fireworks.pieces.map(middle);
+    burn(fire, 1);
+    fireworks.pieces.forEach((p, i) => assert.ok(reach(middle(p), left[i]) < 0.004, `${p.kind} lies still`));
+  }
 });
 
 test('a piece that wakes inside the wood of another window comes out without a throw', () => {

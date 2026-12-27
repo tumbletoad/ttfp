@@ -147,6 +147,7 @@ export class Fire {
     press: (p, r) => this.scene.press(p, r),
     heat: p => this.heatAt(p),
     blast: (at, power) => this.blast(at, power),
+    thud: (at, power) => this.thud(at, power),
   };
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
 
@@ -485,9 +486,19 @@ export class Fire {
       this.changed = true;
     }
     const [x, y, z] = at, base = this.scene.bedBase(x, z);
-    const glow = this.bed.at(x, z) * Number(base > FLOOR + 0.01) * Number(Math.abs(x) < this.volume.grid.step[STEP.reach]);
-    const low = power * glow * Math.exp(-Math.max(0, y - base - 0.02) / 0.06);
+    const low = power * this.glow(x, z) * Math.exp(-Math.max(0, y - base - 0.02) / 0.06);
     if (low > 0.03) this.knocks.push({ x, y: base - SLANT * z, sparks: Math.ceil(22 * low) });
+  }
+
+  /** A firework that comes down hard knocks a few sparks out of the coals. */
+  private thud([x, , z]: V3, power: number): void {
+    const sparks = Math.round(8 * power * this.glow(x, z));
+    if (sparks) this.knocks.push({ x, y: this.scene.bedBase(x, z) - SLANT * z, sparks });
+  }
+
+  /** How hot the coals under a place are, none on bare stone. */
+  private glow(x: number, z: number): number {
+    return Math.abs(x) < this.volume.grid.step[STEP.reach] && this.scene.bedBase(x, z) > FLOOR + 0.01 ? this.bed.at(x, z) : 0;
   }
 
   /** Hold a new firework at a point of the picture. Undefined while the hearth has enough of them. */

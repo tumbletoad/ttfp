@@ -35,6 +35,8 @@ interface Shape {
   length: number;
   foot: number;
   head: number;
+  /** How heavy it is next to a firecracker. */
+  weight: number;
   /** How hard a low center of gravity rights it, in shares of gravity. Zero lies as it falls. */
   stands: number;
   /** Seconds from a lit fuse to the first shot. */
@@ -45,12 +47,12 @@ interface Shape {
 }
 
 export const SHAPES: Record<Firework, Shape> = {
-  cracker: { length: 0.046, foot: 0.0105, head: 0.0105, stands: 0, fuse: 1.7, root: 1.2, tail: 0.024 },
-  string: { length: 0.064, foot: 0.0165, head: 0.0165, stands: 0, fuse: 1.3, root: 1.22, tail: 0.026 },
-  spinner: { length: 0.024, foot: 0.0135, head: 0.0135, stands: 0, fuse: 1.1, root: 0.5, tail: 0.022 },
-  fountain: { length: 0.066, foot: 0.021, head: 0.0085, stands: 0.85, fuse: 1.4, root: 1.1, tail: 0.022 },
-  rocket: { length: 0.128, foot: 0.004, head: 0.0125, stands: 0.7, fuse: 1.3, root: 0.52, tail: 0.022 },
-  cake: { length: 0.018, foot: 0.03, head: 0.028, stands: 0.95, fuse: 1.8, root: 0.35, tail: 0.03 },
+  cracker: { length: 0.046, foot: 0.0105, head: 0.0105, weight: 1, stands: 0, fuse: 1.7, root: 1.2, tail: 0.024 },
+  string: { length: 0.064, foot: 0.0165, head: 0.0165, weight: 2.5, stands: 0, fuse: 1.3, root: 1.22, tail: 0.026 },
+  spinner: { length: 0.024, foot: 0.0135, head: 0.0135, weight: 1.2, stands: 0, fuse: 1.1, root: 0.5, tail: 0.022 },
+  fountain: { length: 0.066, foot: 0.021, head: 0.0085, weight: 4, stands: 0.85, fuse: 1.4, root: 1.1, tail: 0.022 },
+  rocket: { length: 0.128, foot: 0.004, head: 0.0125, weight: 2, stands: 0.7, fuse: 1.3, root: 0.52, tail: 0.022 },
+  cake: { length: 0.018, foot: 0.03, head: 0.028, weight: 9, stands: 0.95, fuse: 1.8, root: 0.35, tail: 0.03 },
 };
 
 export type State = 'ready' | 'lit' | 'firing' | 'spent';
@@ -117,6 +119,8 @@ export interface Hearth {
   press(p: V3, r: number): { depth: number; out: V3 } | undefined;
   heat(p: V3): number;
   blast(at: V3, power: number): void;
+  /** Something comes down hard on the coals, 1 for a cake from a hand's height. */
+  thud(at: V3, power: number): void;
 }
 
 const GRAVITY = 9.81;
@@ -127,6 +131,12 @@ const FRICTION = 0.62, BOUNCE = 0.32;
 const COALS = { friction: 1.6, bounce: 0.08, grip: 0.12 };
 /** How far paper and feet stick out beyond the round body a piece falls with, how far one pass slides it out of another, and how little holds it there. */
 const GIRTH = 1.2, SLIDES = 0.0005, SLICK = 0.15;
+/** How far a gap that is too narrow may still push a piece in one go while it holds it, in meters. */
+const WEDGED = 0.008;
+/** Two pieces that meet faster than this trade speed. Below it one only settles against the other. */
+const CALM = 1.2;
+/** How fast a blast right beside a firecracker throws it, the most any number of them can, and how far they reach, as for the wood. */
+const SHAKE = { throw: 1.4, most: 2.4, least: 0.12, near: 0.07, far: 0.3 };
 /** Spent casings char, then crumble within this many seconds. */
 export const CRUMBLES = 9;
 
@@ -201,6 +211,13 @@ const along = (a: V3, b: V3, to: V3): number => {
   return clamp(dot(sub(to, a), d) / (dot(d, d) || 1), 0, 1);
 };
 const thick = ({ kind }: Piece, u: number): number => GIRTH * (SHAPES[kind].foot + u * (SHAPES[kind].head - SHAPES[kind].foot));
+const pace = (p: Piece): number => Math.max(Math.hypot(p.va[0], p.va[1], p.va[2]), Math.hypot(p.vb[0], p.vb[1], p.vb[2]));
+/** Knock a piece at a point from foot to head. Off the middle that turns it, a short one less. */
+const nudge = (p: Piece, u: number, way: V3, speed: number): void => {
+  const lever = (u - 0.5) * Math.min(1, SHAPES[p.kind].length / 0.1);
+  p.va = add(p.va, way, speed * (1 - 2 * lever));
+  p.vb = add(p.vb, way, speed * (1 + 2 * lever));
+};
 /** Whether it lies there for others to rest on. */
 const solid = (p: Piece): boolean => !p.held && (p.state !== 'firing' || (p.kind !== 'rocket' && p.kind !== 'spinner'));
 
@@ -418,6 +435,22 @@ export class Fireworks {
     if (this.gusts.length > MAX_GUSTS) this.gusts.length = MAX_GUSTS;
   }
 
+  /** A blast shoves the wood and the pieces around it. A light one flies farther. */
+  private blast(world: Hearth, at: V3, power: number): void {
+    world.blast(at, power);
+    for (const q of this.pieces) {
+      if (!solid(q)) continue;
+      const u = along(q.a, q.b, at), away = sub(mix(q.a, q.b, u), at), span = size(away) || 1, gap = Math.max(0, span - thick(q, u));
+      if (gap >= SHAKE.far) continue;
+      const far = gap / SHAKE.far, pressure = power * (1 - far * far * (3 - 2 * far)) / (1 + (gap / SHAKE.near) ** 2);
+      const speed = SHAKE.throw * pressure / Math.sqrt(SHAPES[q.kind].weight);
+      // Too weak to lift it off its place.
+      if (speed < SHAKE.least) continue;
+      const push: V3 = [0.7 * away[0] / span, 0.75 * away[1] / span + 0.75, 0.5 * away[2] / span];
+      nudge(q, u, push, Math.min(speed, Math.max(0, SHAKE.most - size(mix(q.va, q.vb, 0.5))) / size(push)));
+    }
+  }
+
   private live(p: Piece, world: Hearth): void {
     p.was = { a: p.a, b: p.b };
     if (p.kind === 'rocket' && p.state === 'firing') return this.soar(p, world);
@@ -433,16 +466,16 @@ export class Fireworks {
 
   /** The two ends fall, stay their distance apart and rest on whatever they meet. */
   private move(p: Piece, world: Hearth): void {
-    const { length, foot, head, stands } = SHAPES[p.kind], dt = DT / SUBSTEPS;
+    const { length, foot, head, weight, stands } = SHAPES[p.kind], dt = DT / SUBSTEPS;
     // The last to arrive gives way. Those that lie there only make room for one that stays stuck between them.
-    const rank = this.pieces.indexOf(p), by: { a: V3; d: V3; long: number; foot: number; flare: number; older: boolean }[] = [];
+    const rank = this.pieces.indexOf(p), by: { q: Piece; a: V3; d: V3; long: number; foot: number; flare: number; older: boolean; still: boolean }[] = [];
     if (solid(p)) this.pieces.forEach((q, i) => {
       if (i === rank || (i > rank && q.age < 0.7) || !solid(q)) return;
       const { length: far, foot, head } = SHAPES[q.kind], d = sub(q.b, q.a);
-      if (size(sub(p.a, q.a)) < length + far + 0.08 + DT * size(p.va)) by.push({ a: q.a, d, long: dot(d, d) || 1, foot: GIRTH * foot, flare: GIRTH * (head - foot), older: i < rank });
+      if (size(sub(p.a, q.a)) < length + far + 0.08 + DT * size(p.va)) by.push({ q, a: q.a, d, long: dot(d, d) || 1, foot: GIRTH * foot, flare: GIRTH * (head - foot), older: i < rank, still: pace(q) < 0.1 });
     });
     const turn = 2.4 * p.id;
-    let hit = 0;
+    let hit = this.knock(p, by), deep = 0;
     for (let n = 0; n < SUBSTEPS; n++) {
       const from: [V3, V3] = [p.a, p.b];
       if (!p.held) {
@@ -454,19 +487,22 @@ export class Fireworks {
         p.vb = [p.vb[0] * drag, p.vb[1] * drag, p.vb[2] * drag];
       }
       const ends: [V3, V3] = [add(p.a, p.va, dt), add(p.b, p.vb, dt)];
-      const speeds: [V3, V3] = [p.va, p.vb], marks: { end: number; out: V3; soft?: boolean; slick?: boolean }[] = [];
+      const speeds: [V3, V3] = [p.va, p.vb], marks: { end: number; out: V3; soft?: boolean; slick?: boolean; rides?: number }[] = [];
       const heavy = stands ? 0.25 : 0.5;
       let loose = p.held;
+      // What still pushes in the last pass, the least and the most along each axis.
+      const low: V3 = [0, 0, 0], high: V3 = [0, 0, 0];
       p.touched = false;
       for (let i = 0; i < 4; i++) {
         const d = sub(ends[1], ends[0]), s = size(d) || 1e-6, k = (s - length) / s;
         ends[0] = add(ends[0], d, heavy * k);
         ends[1] = add(ends[1], d, -(1 - heavy) * k);
-        const shove = (u: number, out: V3, depth: number, how: { soft?: boolean; slick?: boolean } = {}): void => {
+        const shove = (u: number, out: V3, depth: number, how: { soft?: boolean; slick?: boolean; rides?: number } = {}): void => {
           const w = u * u + (1 - u) * (1 - u);
           ends[0] = add(ends[0], out, depth * (1 - u) / w);
           ends[1] = add(ends[1], out, depth * u / w);
           p.touched = true;
+          if (i === 3) for (let k = 0; k < 3; k++) [low[k], high[k]] = [Math.min(low[k], out[k]), Math.max(high[k], out[k])];
           if (i) return;
           if (u < 0.6) marks.push({ end: 0, out, ...how });
           if (u > 0.4) marks.push({ end: 1, out, ...how });
@@ -477,7 +513,7 @@ export class Fireworks {
           const wood = world.press(at, r);
           if (wood) shove(u, wood.out, Math.min(wood.depth, 0.02));
           // Most are out of reach, so this counts in plain numbers until two touch.
-          for (const { a, d, long, foot, flare, older } of by) {
+          for (const { q, a, d, long, foot, flare, older, still } of by) {
             const x = at[0] - a[0], y = at[1] - a[1], z = at[2] - a[2], v = clamp((x * d[0] + y * d[1] + z * d[2]) / long, 0, 1);
             const gx = x - v * d[0], gy = y - v * d[1], gz = z - v * d[2], room = (GIRTH * r + foot + v * flare) * (older ? 1 : 0.85);
             if (gx * gx + gy * gy + gz * gz >= room * room) continue;
@@ -485,7 +521,8 @@ export class Fireworks {
             loose ||= depth > SLIDES;
             // One right on top of another slips off, each to a side of its own.
             const above = 1 - Math.hypot(gx, gz) / (size(gap) || 1);
-            shove(u, norm(add(norm(gap), [Math.cos(turn), 0, 0.6 * Math.sin(turn)], 0.35 * above)), Math.min(depth, SLIDES), { slick: true });
+            const out = norm(add(norm(gap), [Math.cos(turn), 0, 0.6 * Math.sin(turn)], 0.35 * above)), rides = still ? 0 : dot(mix(q.va, q.vb, v), out);
+            shove(u, out, Math.min(depth, SLIDES), { slick: true, rides });
           }
           const ground = world.floor(at[0], at[2]), sunk = ground + r - at[1];
           if (sunk > 0) shove(u, UP, sunk, { soft: ground > FLOOR + 0.008 });
@@ -495,25 +532,33 @@ export class Fireworks {
           else if (at[2] < BACK) shove(u, [0, 0, 1], BACK - at[2]);
         }
       }
+      // Pushed from both sides, a slow one sits wedged. Nothing would ever settle that, so it stays put.
+      if (!loose && pace(p) < 0.3 && high.some((v, k) => v > 0.5 && low[k] < -0.5) && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
+        p.va = p.vb = [0, 0, 0];
+        continue;
+      }
       const next = ends.map((e, i): V3 => {
         const v = sub(e, from[i]);
         return [v[0] / dt, v[1] / dt, v[2] / dt];
       }) as [V3, V3];
-      for (const { end, out, soft, slick } of marks) {
+      let most = Math.max(0.15, size(p.va), size(p.vb));
+      for (const { end, out, soft, slick, rides = 0 } of marks) {
         const v = next[end], before = speeds[end];
-        const into = before[0] * out[0] + before[1] * out[1] + before[2] * out[2];
-        const off = v[0] * out[0] + v[1] * out[1] + v[2] * out[2];
-        const slip = add(v, out, -off), s = size(slip);
+        const into = before[0] * out[0] + before[1] * out[1] + before[2] * out[2] - rides;
+        const off = v[0] * out[0] + v[1] * out[1] + v[2] * out[2] - rides;
+        const slip = add(v, out, -off - rides), s = size(slip);
         // Friction holds up to its share of the push, and a small constant share so a round body stops rolling.
         const hold = soft ? COALS.friction * Math.max(0, off - into) + COALS.grip : (slick ? SLICK : FRICTION) * Math.max(0, off - into) + 0.02;
         const grip = s > 0 ? Math.max(0, 1 - hold / s) : 0;
         // What holds takes back the slide of this step too, or a piece would creep down every slope. One that still lies in another lets go.
         if (!grip && !loose) ends[end] = add(ends[end], slip, -dt);
-        next[end] = add([slip[0] * grip, slip[1] * grip, slip[2] * grip], out, into < -0.25 ? -(soft ? COALS.bounce : BOUNCE) * into : Math.min(off, 0.15));
+        next[end] = add([slip[0] * grip, slip[1] * grip, slip[2] * grip], out, rides + (into < -0.25 ? -(soft ? COALS.bounce : BOUNCE) * into : Math.min(off, Math.max(0.15, into))));
+        most = Math.max(most, Math.abs(rides));
         hit = Math.max(hit, -into);
+        if (soft) deep = Math.max(deep, -into);
       }
       // Wood and stone only stop a piece. Being pushed out of them, however deep it lay, must not turn into a throw.
-      const most = clamp(Math.max(size(p.va), size(p.vb)), 0.15, 5);
+      most = Math.min(5, most);
       for (const v of next) {
         const s = size(v);
         if (s > most) for (let i = 0; i < 3; i++) v[i] *= most / s;
@@ -521,8 +566,32 @@ export class Fireworks {
       [p.a, p.b] = ends;
       [p.va, p.vb] = p.held ? [p.va, p.vb] : next;
     }
+    if (p.held) return;
+    if (deep > 0.6) world.thud(mix(p.a, p.b, 0.5), deep * weight / 18);
     // Over its own cracks nobody hears a string land.
-    if (!p.held && hit > 0.45 && p.state !== 'firing') this.cues.push({ kind: 'land', x: p.a[0], power: clamp(0.3 * hit, 0, 1) });
+    if (hit > 0.45 && p.state !== 'firing') this.cues.push({ kind: 'land', x: p.a[0], power: clamp(0.3 * hit, 0, 1), size: Math.sqrt(weight / 9) });
+  }
+
+  /** A piece that flies at another passes on speed, more to a lighter one. Returns how hard they met. */
+  private knock(p: Piece, by: { q: Piece; a: V3; d: V3; long: number; foot: number; flare: number }[]): number {
+    const { foot, head, weight } = SHAPES[p.kind];
+    const speed = pace(p);
+    let hard = 0;
+    for (const { q, a, d, long, foot: base, flare } of by) {
+      if (speed + pace(q) < CALM) continue;
+      let near = Infinity, u = 0, v = 0, gap: V3 = UP;
+      for (const at of [0, 0.5, 1]) {
+        const to = sub(mix(p.a, p.b, at), a), s = clamp(dot(to, d) / long, 0, 1), g = add(to, d, -s), room = size(g) - GIRTH * (foot + at * (head - foot)) - base - s * flare;
+        if (room < near) [near, u, v, gap] = [room, at, s, g];
+      }
+      const out = norm(gap), meet = dot(sub(mix(q.va, q.vb, v), mix(p.va, p.vb, u)), out);
+      if (meet < CALM || near > meet * DT) continue;
+      const push = (1 + BOUNCE) * (meet - CALM), share = weight / (weight + SHAPES[q.kind].weight);
+      nudge(p, u, out, push * (1 - share));
+      nudge(q, v, out, -push * share);
+      hard = Math.max(hard, meet);
+    }
+    return hard;
   }
 
   private warm(p: Piece, world: Hearth): void {
@@ -569,10 +638,10 @@ export class Fireworks {
     this.smoke(at, 9, 0.026, [0.12, 0.65], 1);
     this.gusts.push({ at, power: 1 });
     this.cues.push({ kind: 'bang', x: at[0], power: 1 });
-    world.blast(at, 1);
     // Its sparks light a dry fuse right beside it.
-    for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / 0.08));
+    for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / 0.1));
     this.remove(p.id);
+    this.blast(world, at, 1);
   }
 
   private fire(p: Piece, world: Hearth): void {
@@ -603,7 +672,7 @@ export class Fireworks {
       if (last || p.rng.uniform(0, 1) < 0.35) this.smoke(at, 1, 0.015, [0.1, 0.4], 0.7);
       this.cues.push({ kind: 'snap', x: at[0], power: loud, size: last ? 1 : 0 });
       this.gusts.push({ at, power: 0.22 * loud });
-      world.blast(at, last ? 0.4 : 0.09);
+      this.blast(world, at, last ? 0.4 : 0.09);
       const kick = (): V3 => [p.rng.uniform(-0.9, 0.9), p.rng.uniform(0.4, 1.35), p.rng.uniform(-0.45, 0.45)];
       // In the air there is nothing to kick against.
       const push = p.touched ? 0.85 : 0.15;
@@ -793,7 +862,7 @@ export class Fireworks {
     this.cues.push({ kind: 'burst', x: at[0], power: clamp(0.62 * power, 0, 1), size: shape === 'willow' ? 1 : shape === 'peony' ? 0.55 : shape === 'ring' ? 0.3 : 0.1 });
     if (shape === 'willow') this.cues.push({ kind: 'crackle', x: at[0], power: 0.3, size: 1 });
     // High above the pile it hardly reaches the wood.
-    world.blast(at, 0.3 * power);
+    this.blast(world, at, 0.3 * power);
   }
 
   /** Stars that end in tiny snaps of light. */
