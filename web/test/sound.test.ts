@@ -415,16 +415,17 @@ test('every firework sound is finite, starts and ends quiet, and stays below ful
 function ears(sampleRate = 8000) {
   const param = () => ({ value: 0, setTargetAtTime(v: number) { this.value = v; }, setValueAtTime() {}, linearRampToValueAtTime() {} });
   const node = () => ({ connect: (to: unknown) => to, disconnect() {} });
-  const live = new Set<{ onended?: () => void; until: number; pan?: number; at: number; left: number; playbackRate: { value: number } }>();
+  let made = 0;
+  const live = new Set<{ onended?: () => void; buffer?: { made: number }; to?: { gain: { value: number } }; until: number; pan?: number; at: number; left: number; playbackRate: { value: number } }>();
   let played = 0, dry = 0;
   const context = {
     currentTime: 0, sampleRate,
     createGain: () => ({ ...node(), gain: param() }), createStereoPanner: () => ({ ...node(), pan: param() }),
     createConvolver: node, createWaveShaper: node,
     createDynamicsCompressor: () => ({ ...node(), threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} }),
-    createBuffer: (_n: number, length: number, rate: number) => ({ length, duration: length / rate, copyToChannel() {} }),
+    createBuffer: (_n: number, length: number, rate: number) => ({ length, duration: length / rate, made: made++, copyToChannel() {} }),
     createBufferSource() {
-      const source = { ...node(), buffer: undefined as { duration: number } | undefined, playbackRate: { ...param(), value: 1 }, until: Infinity, at: 0, left: 0, onended: undefined as (() => void) | undefined,
+      const source = { ...node(), to: undefined as { gain: { value: number } } | undefined, connect<T>(to: T) { Object.assign(source, { to }); return to; }, buffer: undefined as { duration: number; made: number } | undefined, playbackRate: { ...param(), value: 1 }, until: Infinity, at: 0, left: 0, onended: undefined as (() => void) | undefined,
         start(at = 0, offset = 0) { played++; live.add(source); source.at = at; source.left = source.buffer!.duration - offset; source.until = Math.max(at, context.currentTime) + source.buffer!.duration / source.playbackRate.value; },
         stop(at = 0) { source.until = Math.min(source.until, at); } };
       return source;
@@ -566,6 +567,36 @@ test('a heavy firework lands lower than a light one, and many landings leave roo
   const landed = live.size;
   reports.step(Array.from({ length: 4 }, () => ({ kind: 'launch', x: 0, power: 0.6 })), [], x => x);
   assert.equal(live.size, landed + 4);
+});
+
+test('a cracker in the open cracks, one between the logs thuds, and no two in a row are the same', async () => {
+  // The versions run from sharp to heavy.
+  const heavy = Array.from({ length: versions('bang') }, (_, v) => {
+    let low = 0, sum = 0, all = 0;
+    for (const x of clip('bang', v, 22050).subarray(0, 3300)) {
+      low += (x - low) * 0.08;
+      sum += low * low;
+      all += x * x;
+    }
+    return sum / all;
+  });
+  const half = heavy.length >> 1, mean = (all: number[]) => all.reduce((a, b) => a + b, 0) / all.length;
+  assert.ok(mean(heavy.slice(-half)) > 1.5 * mean(heavy.slice(0, half)), `${heavy}`);
+  const { reports, live, pass } = ears(8100);
+  await reports.ready;
+  const [open, between, shut] = [0, 0.5, 1].map(shut => Array.from({ length: 60 }, () => {
+    reports.step([{ kind: 'bang', x: 0, power: 1, shut }], [], x => x);
+    const [{ buffer, to }] = live;
+    pass(2);
+    assert.ok(to!.gain.value > 0.6, 'every one keeps its punch');
+    return buffer!.made;
+  }));
+  assert.ok(Math.max(...open) < Math.min(...shut));
+  assert.equal(new Set([...open, ...between, ...shut]).size, versions('bang'), 'each version has its place');
+  for (const all of [open, between, shut]) {
+    assert.ok(new Set(all).size > 2);
+    for (let i = 1; i < all.length; i++) assert.notEqual(all[i], all[i - 1]);
+  }
 });
 
 test('a steady sound that speeds up never runs out of its clip', async () => {

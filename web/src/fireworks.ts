@@ -128,7 +128,8 @@ interface Track { from?: V3; steps: number }
 /** `spread` is how far apart the lights are that this one stands for. */
 export interface Lamp { at: V3; color: V3; power: number; spread?: number }
 export interface Gust { at: V3; power: number }
-export type Cue = { kind: 'light' | 'land' | 'bang' | 'snap' | 'launch' | 'loft' | 'rush' | 'rise' | 'burst' | 'crackle' | 'out'; x: number; power: number; size?: number };
+/** `shut` is how much wood stands around it, from 0 in the open to 1. */
+export type Cue = { kind: 'light' | 'land' | 'bang' | 'snap' | 'launch' | 'loft' | 'rush' | 'rise' | 'burst' | 'crackle' | 'out'; x: number; power: number; size?: number; shut?: number };
 export interface Hum { id: number; kind: 'fuse' | 'fountain' | 'spin'; x: number; level: number; pitch?: number }
 
 /** What the pieces meet: the stone and coals, the wood, and how hot it is at a point. */
@@ -174,6 +175,13 @@ const size = (v: V3): number => Math.sqrt(dot(v, v));
 const norm = (v: V3): V3 => { const s = size(v) || 1; return [v[0] / s, v[1] / s, v[2] / s]; };
 const mix = (a: V3, b: V3, t: number): V3 => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
 const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
+/** The ways out of the pile: toward the viewer, up, and to the sides. */
+const WAYS: V3[] = ([[0, SLANT, 1], [0, 1, 0.3], [-0.8, 0.4, 0.6], [0.8, 0.4, 0.6], [-1, 0.2, 0], [1, 0.2, 0]] as V3[]).map(norm);
+/** How much wood stands around a point. What hides it from the viewer counts for half. */
+const shut = (at: V3, world: Hearth): number => {
+  const [front, ...rest] = WAYS.map(way => [0.02, 0.045, 0.07, 0.1, 0.14].some(d => world.press(add(at, way, d), 0.002)));
+  return (front ? 0.5 : 0) + 0.5 * rest.filter(Boolean).length / rest.length;
+};
 const UP: V3 = [0, 1, 0];
 const NONE: V3 = [0, 0, 0];
 const SIDE: V3 = [0.55, 0.35, 0.76];
@@ -760,7 +768,7 @@ export class Fireworks {
     this.emit({ kind: PAPER, count: 26, at, dir: UP, cone: -0.1, speed: [0.5, 2.1], life: [1.6, 3.2], color: [0.42, 0.03, 0.025], size: 0.0044, drag: 3.4, spread: 0.008 });
     this.smoke(at, 9, 0.026, [0.12, 0.65], 1);
     this.gusts.push({ at, power: 1 });
-    this.cues.push({ kind: 'bang', x: at[0], power: 1 });
+    this.cues.push({ kind: 'bang', x: at[0], power: 1, shut: shut(at, world) });
     // Its sparks light a dry fuse right beside it.
     for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / 0.1));
     this.remove(p.id);
