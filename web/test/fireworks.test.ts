@@ -6,7 +6,7 @@ import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, GLINT, 
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
-import { MOTES, Slots } from '../src/show';
+import { MOTES, Show, Slots } from '../src/show';
 import { hearth } from './hearth';
 
 /** An empty hearth of flat stone at one temperature. */
@@ -412,17 +412,73 @@ test('spinners in the air together do not hide each other for long', () => {
   }
 });
 
-test('every flower and every glint burns to its end, however much else leaves', () => {
+/** Read the orders as shower.wgsl receives them, stopping at dispatch. */
+async function shower() {
+  const fire = hearth(), device = fire['k'].device, passes = fire['passes'];
+  const noop = () => {};
+  Object.assign(device, {
+    createShaderModule: noop, createSampler: noop, createRenderPipelineAsync: noop,
+    createComputePipelineAsync: () => ({ getBindGroupLayout: noop }),
+  });
+  const pass = { setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop };
+  Object.assign(passes, { compute: () => pass });
+  const gpu = await Show.create(device, 'rgba8unorm');
+  const empty = new Uint32Array();
+  let words: Uint32Array = empty;
+  device.queue.writeBuffer = (buffer, offset, data, start, count) => {
+    if (buffer !== gpu['orders']) return;
+    assert.equal(offset, 0);
+    assert.ok(data instanceof Float32Array);
+    words = new Uint32Array(data.buffer, data.byteOffset + 4 * (start ?? 0), count);
+  };
+  return {
+    clear: () => gpu.clear(),
+    starts(show: Fireworks): number[] {
+      words = empty;
+      gpu.step(device.createCommandEncoder(), passes, fire.volume, show, 17);
+      assert.equal(words[0], show.emits.length);
+      assert.equal(words.length, 4 + 32 * show.emits.length);
+      return show.emits.map((e, i) => {
+        const k = 4 + 32 * i;
+        assert.equal(words[k + 7], e.count);
+        assert.ok(words[k + 3] < MOTES);
+        return words[k + 3];
+      });
+    },
+  };
+}
+
+test('a fresh hearth can reuse the slots of a burst still in flight', async () => {
+  const gpu = await shower(), { show, run } = stone(1500);
+  show.add('cake', [0, 0.2, 0]);
+  let checked = false;
+  run(10, () => {
+    if (checked || !show.emits.some(e => e.keep)) return;
+    const first = gpu.starts(show);
+    gpu.clear();
+    assert.deepEqual(gpu.starts(show), first);
+    checked = true;
+  });
+  assert.ok(checked);
+});
+
+test('every flower and every glint burns to its end, however much else leaves', async () => {
   // Cakes that near their finale as others lift off, and all at once.
-  for (const [cakes, other, later] of [[10, 'spinner', 240], [10, 'fountain', 200], [20, 'cake', 0]] as [number, Firework, number][]) {
-    const { show, run } = stone(1500), slots = new Slots(), ends = new Float64Array(MOTES);
+  for (const [cakes, other, later, half] of [
+    [10, 'spinner', 240, 0.7], [10, 'fountain', 200, 0.7], [20, 'cake', 0, 0.7], [20, 'cake', 0, 0.21],
+  ] as const) {
+    const { show, run } = stone(1500, half), gpu = await shower(), ends = new Float64Array(MOTES);
+    const spacing = Math.min(0.06, half / 11);
     let t = 0, laid = 0, kept = 0, cut = 0, all = 0;
     run(20, () => {
-      for (; laid < 20 && t >= (laid < cakes ? 0 : later); laid++) show.add(laid < cakes ? 'cake' : other, [0.06 * (laid - 9.5), 0.2, 0]);
+      for (; laid < 20 && t >= (laid < cakes ? 0 : later); laid++) show.add(laid < cakes ? 'cake' : other, [spacing * (laid - 9.5), 0.2, 0]);
       t++;
-      for (const e of show.emits) {
-        const steps = Math.ceil(60 * e.life[1]), first = slots.take(e.count, t, e.keep ? t + steps : undefined);
-        const lasts = e.kind === GLINT || e.kind === STAR && e.count >= 14 && !e.track;
+      if (!show.emits.length) return;
+      const starts = gpu.starts(show);
+      for (const [j, e] of show.emits.entries()) {
+        const steps = Math.ceil(60 * e.life[1]), first = starts[j];
+        // A spinner ring has twelve stars. A narrow flower can have just thirteen.
+        const lasts = e.kind === GLINT || e.kind === STAR && e.count > 12 && !e.track;
         for (let i = 0; i < e.count; i++) {
           const place = (first + i) % MOTES;
           if (ends[place] > t) cut++;
@@ -432,7 +488,7 @@ test('every flower and every glint burns to its end, however much else leaves', 
         if (lasts) kept += e.count;
       }
     });
-    const scene = `${cakes} cakes and ${20 - cakes} times a ${other}`;
+    const scene = `${cakes} cakes and ${20 - cakes} times a ${other}, half width ${half}`;
     assert.ok(all > 5 * MOTES && kept > MOTES, scene);
     assert.equal(cut, 0, `${scene}: ${cut} of ${kept} stars gone before their end`);
   }
