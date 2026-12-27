@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
-import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot, STAR } from '../src/fireworks';
+import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, GLINT, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot, STAR } from '../src/fireworks';
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
+import { MOTES, Slots } from '../src/show';
 import { hearth } from './hearth';
 
 /** An empty hearth of flat stone at one temperature. */
@@ -409,6 +410,49 @@ test('spinners in the air together do not hide each other for long', () => {
     // They still loop over the flames, also in a narrow hearth.
     assert.ok(moved / steps > 0.25, `${wheels} spinners, seed ${seed}: ${moved / steps} m/s`);
   }
+});
+
+test('every flower and every glint burns to its end, however much else leaves', () => {
+  // Cakes that near their finale as others lift off, and all at once.
+  for (const [cakes, other, later] of [[10, 'spinner', 240], [10, 'fountain', 200], [20, 'cake', 0]] as [number, Firework, number][]) {
+    const { show, run } = stone(1500), slots = new Slots(), ends = new Float64Array(MOTES);
+    let t = 0, laid = 0, kept = 0, cut = 0, all = 0;
+    run(20, () => {
+      for (; laid < 20 && t >= (laid < cakes ? 0 : later); laid++) show.add(laid < cakes ? 'cake' : other, [0.06 * (laid - 9.5), 0.2, 0]);
+      t++;
+      for (const e of show.emits) {
+        const steps = Math.ceil(60 * e.life[1]), first = slots.take(e.count, t, e.keep ? t + steps : undefined);
+        const lasts = e.kind === GLINT || e.kind === STAR && e.count >= 14 && !e.track;
+        for (let i = 0; i < e.count; i++) {
+          const place = (first + i) % MOTES;
+          if (ends[place] > t) cut++;
+          ends[place] = lasts ? t + steps : 0;
+        }
+        all += e.count;
+        if (lasts) kept += e.count;
+      }
+    });
+    const scene = `${cakes} cakes and ${20 - cakes} times a ${other}`;
+    assert.ok(all > 5 * MOTES && kept > MOTES, scene);
+    assert.equal(cut, 0, `${scene}: ${cut} of ${kept} stars gone before their end`);
+  }
+});
+
+test('particles get their places in turn while a show fits, and when nothing is free the oldest go', () => {
+  const { show, run } = stone(1500), slots = new Slots();
+  for (const [i, kind] of (['cake', 'spinner', 'rocket', 'candle'] as const).entries()) show.add(kind, [0.2 * i - 0.3, 0.2, 0]);
+  let t = 0, next = 0;
+  run(16, () => {
+    t++;
+    for (const e of show.emits) {
+      assert.equal(slots.take(e.count, t, e.keep ? t + Math.ceil(60 * e.life[1]) : undefined), next % MOTES);
+      next += e.count;
+    }
+  });
+  assert.ok(next > MOTES, `${next} particles`);
+  const full = new Slots();
+  for (let i = 0; i < 64; i++) full.take(MOTES / 64, 0, 100);
+  assert.deepEqual([full.take(50, 1, 101), full.take(50, 1, 101)], [0, 50]);
 });
 
 test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {
