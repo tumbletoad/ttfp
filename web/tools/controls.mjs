@@ -1575,7 +1575,8 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await page.keyboard.press('h');
       await page.tap('#embers');
       await touchscreen.tap(195, 300);
-      await page.tap('[data-piece=log]');
+      // Some round logs are too thick to halve. A fresh twig always has room for one cut.
+      await page.tap('[data-piece=twig]');
       await settle(page, 1500);
       const at = await f.middle();
       const choose = async tool => { if (!await f.has('tools')) await f.call(); await settle(page, 60); await page.tap(`[data-tool=${tool}]`); await f.hidden(tool); };
