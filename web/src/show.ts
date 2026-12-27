@@ -36,6 +36,11 @@ export class Slots {
   private next = 0;
   private readonly held = new Uint32Array(MOTES);
 
+  clear(): void {
+    this.next = 0;
+    this.held.fill(0);
+  }
+
   /** The first of `count` places in a row, kept until step `until`. */
   take(count: number, now: number, until = now): number {
     let first = this.next;
@@ -91,6 +96,7 @@ export class Show {
   /** A new fire starts with clear air. */
   clear(): void {
     this.device.queue.writeBuffer(this.motes, 0, new Uint8Array(MOTES * MOTE_BYTES));
+    this.slots.clear();
     this.flying = false;
     this.lights = this.pieces = 0;
   }
