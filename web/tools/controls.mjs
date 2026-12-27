@@ -1390,12 +1390,12 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await keys.press('ArrowDown');
       assert.equal(await g.page.evaluate(() => document.activeElement.dataset.firework), 'cracker', 'Down past the bottom reaches the kinds');
       await keys.press('ArrowRight');
-      assert.equal(await chosen(g.page), 'string');
+      assert.equal(await chosen(g.page), 'bigcracker');
       await keys.press('Enter');
       assert.equal(await g.focus(), 'CANVAS');
       await keys.press('Enter');
       await settle(g.page, 100);
-      assert.deepEqual((await lit(g.page)).map(p => p.kind), ['cracker', 'string']);
+      assert.deepEqual((await lit(g.page)).map(p => p.kind), ['cracker', 'bigcracker']);
       assert.deepEqual(g.errors, []);
       await g.close();
 

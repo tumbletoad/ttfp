@@ -99,14 +99,15 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const head = Math.max(!cramped ? bottom : foot - label >= 134 * ui ? label : 0, above) + 24 * ui;
   const legend = Math.max(44 * least, Math.min(420 * ui, 0.5 * h, foot - head));
   const legendTop = Math.max(head, Math.min((h - legend) / 2, foot - legend));
-  // Eight kinds of fireworks lie in one row, or in two of four where a finger would no longer hit them.
-  const row = (n: number) => (w - 2 * edge - 6 - 4 * n) / n, pairs = row(8) < 44 * least;
-  const rack = Math.max(44 * least, Math.min(Math.max(tile, 48), 60 * ui, row(pairs ? 4 : 8)));
+  // Nine kinds of fireworks lie in one row. Where a finger would no longer hit them, those that go off in the hearth lie over
+  // the four that shoot up, and in the narrowest windows they lie three by three.
+  const row = (n: number) => (w - 2 * edge - 6 - 4 * n) / n, columns = [9, 5].find(n => row(n) >= 44 * least) ?? 3;
+  const rack = Math.max(44 * least, Math.min(Math.max(tile, 48), 60 * ui, row(columns)));
   // Two hundred degrees apart, the numbers beside the colors would run together.
   const sparse = legend < 110 * ui;
   const real = (v: number) => v * zoom;
   return {
-    rows, rack: real(rack), pairs, roomy, flat, bare, lines, sparse, cramped, crowded, beneath, strip: strip.map(real),
+    rows, rack: real(rack), columns, roomy, flat, bare, lines, sparse, cramped, crowded, beneath, strip: strip.map(real),
     ui: real(ui), tile: real(tile), gap: real(gap), inset: real(inset), bottom: real(bottom), panel: real(panel),
     side: rows === 1 ? Math.max(12, real(inset)) : real(edge), probe: real(probe), legend: real(legend), legendTop: real(legendTop), meter: real(meter),
   };

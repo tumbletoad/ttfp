@@ -75,7 +75,7 @@ function* scatter(out: Clip, rate: number, rand: Random, strength: number, first
 }
 
 interface Blast {
-  /** 1 is a firecracker. */
+  /** 1 is a small cracker. */
   size: number;
   length: number;
   /** The share of the tearing paper, of the air that rushes in behind it and of the deep push. */
@@ -313,6 +313,8 @@ const MAKERS = {
   // From a sharp crack in the open to a deep thud between the logs. Even the lightest fills the hearth, or it would sound like a stick on wood.
   bang: [7, (r: number, s: number) => bang(r, 100 + s, { size: 0.85 + 0.15 * s, length: 0.95, rip: 1.35 - 0.11 * s, air: 0.75 + 0.08 * (s * 4 % 7), deep: 1.1 + 0.12 * s, top: 18000 - 1450 * s,
     attack: 0.0002 + 0.0001 * (s * 4 % 7), warm: 0.33 + 0.065 * s, open: 0.54 + 0.05 * ((s * 3 + 4) % 7), tail: 0.17 + 0.02 * ((s * 3 + 4) % 7), thump: 0.18 + 0.035 * s })],
+  // The big one: slow, wide and mostly push, with enough torn paper on top that a phone still tells the two apart.
+  boom: [4, (r: number, s: number) => bang(r, 150 + s, { size: 1.9 + 0.22 * s, length: 1.7, rip: 1, air: 1.1, deep: 2, top: 14000, attack: 0.0002, warm: 0.62, open: 0.8, tail: 0.32, thump: 0.62 })],
   // Small ones differ more: some spit close by, some thud under the rest.
   snap: [10, (r: number, s: number) => bang(r, 200 + s, { size: 0.2 + 0.05 * (s * 7 % 10), length: 0.34, rip: 1.2 - 0.07 * (s * 3 % 10), air: 0.5 + 0.09 * (s * 3 % 10), deep: 0.3,
     top: 16000 - 1000 * (s * 3 % 10), attack: 0.0002, warm: 0.05 + 0.05 * (s * 7 % 10), open: 0.34 + 0.04 * (s * 7 % 10), tail: 0.07 })],

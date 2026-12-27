@@ -11,7 +11,7 @@ import { DT } from './grid';
 import { type Key, placeSeed, Rng } from './rng';
 import type { V3 } from './scene';
 
-export const FIREWORKS = ['cracker', 'string', 'spinner', 'fountain', 'rocket', 'cake', 'candle', 'peacock'] as const;
+export const FIREWORKS = ['cracker', 'bigcracker', 'string', 'spinner', 'fountain', 'rocket', 'cake', 'candle', 'peacock'] as const;
 export type Firework = (typeof FIREWORKS)[number];
 
 /** At most this many pieces lie in the hearth, and this many shots fly at once. */
@@ -37,7 +37,7 @@ interface Shape {
   length: number;
   foot: number;
   head: number;
-  /** How heavy it is next to a firecracker. */
+  /** How heavy it is next to a small cracker. */
   weight: number;
   /** How hard a low center of gravity rights it, in shares of gravity. Zero lies as it falls. */
   stands: number;
@@ -49,7 +49,8 @@ interface Shape {
 }
 
 export const SHAPES: Record<Firework, Shape> = {
-  cracker: { length: 0.046, foot: 0.0105, head: 0.0105, weight: 1, stands: 0, fuse: 1.7, root: 1.2, tail: 0.024 },
+  cracker: { length: 0.049, foot: 0.0088, head: 0.0088, weight: 1, stands: 0, fuse: 1.7, root: 1.19, tail: 0.024 },
+  bigcracker: { length: 0.053, foot: 0.0175, head: 0.0175, weight: 3.6, stands: 0, fuse: 2.1, root: 1.32, tail: 0.032 },
   string: { length: 0.064, foot: 0.0165, head: 0.0165, weight: 2.5, stands: 0, fuse: 1.3, root: 1.22, tail: 0.026 },
   spinner: { length: 0.024, foot: 0.0135, head: 0.0135, weight: 1.2, stands: 0, fuse: 1.1, root: 0.5, tail: 0.022 },
   fountain: { length: 0.066, foot: 0.021, head: 0.0085, weight: 4, stands: 0.85, fuse: 1.4, root: 1.1, tail: 0.022 },
@@ -125,11 +126,11 @@ export interface Emit {
 /** What throws a little every step. In a crowd it may wait a few, and then covers the whole way since. */
 interface Track { from?: V3; steps: number }
 
-/** `spread` is how far apart the lights are that this one stands for. */
-export interface Lamp { at: V3; color: V3; power: number; spread?: number }
+/** `spread` is how far apart the lights are that this one stands for. `reach` keeps a bright one to its own corner of the hearth, meters. */
+export interface Lamp { at: V3; color: V3; power: number; spread?: number; reach?: number }
 export interface Gust { at: V3; power: number }
 /** `shut` is how much wood stands around it, from 0 in the open to 1. */
-export type Cue = { kind: 'light' | 'land' | 'bang' | 'snap' | 'launch' | 'loft' | 'rush' | 'rise' | 'burst' | 'crackle' | 'out'; x: number; power: number; size?: number; shut?: number };
+export type Cue = { kind: 'light' | 'land' | 'bang' | 'boom' | 'snap' | 'launch' | 'loft' | 'rush' | 'rise' | 'burst' | 'crackle' | 'out'; x: number; power: number; size?: number; shut?: number };
 export interface Hum { id: number; kind: 'fuse' | 'fountain' | 'spin'; x: number; level: number; pitch?: number }
 
 /** What the pieces meet: the stone and coals, the wood, and how hot it is at a point. */
@@ -187,7 +188,7 @@ const NONE: V3 = [0, 0, 0];
 const SIDE: V3 = [0.55, 0.35, 0.76];
 
 // Colors in linear light. Deep on their own, they turn pale where they crowd.
-const GOLD: V3 = [1.0, 0.41, 0.07], ORANGE: V3 = [1.0, 0.27, 0.03], EMBER: V3 = [0.62, 0.11, 0.008];
+const GOLD: V3 = [1.0, 0.41, 0.07], GRAIN: V3 = [0.36, 0.042, 0.002], ORANGE: V3 = [1.0, 0.27, 0.03], EMBER: V3 = [0.62, 0.11, 0.008];
 const SILVER: V3 = [0.86, 0.86, 1.0], CRIMSON: V3 = [1.0, 0.035, 0.05], GREEN: V3 = [0.08, 1.0, 0.16];
 const BLUE: V3 = [0.07, 0.19, 1.0], VIOLET: V3 = [0.52, 0.1, 1.0], AQUA: V3 = [0.04, 0.8, 0.86], PINK: V3 = [1.0, 0.1, 0.46];
 const RICH = [CRIMSON, GREEN, BLUE, VIOLET, AQUA, PINK];
@@ -292,7 +293,7 @@ const nudge = (p: Piece, u: number, way: V3, speed: number): void => {
 /** Whether it lies there for others to rest on. */
 const solid = (p: Piece): boolean => !p.held && (p.state !== 'firing' || (p.kind !== 'rocket' && p.kind !== 'spinner'));
 
-/** The light of one cracker, and as many sparks as two of them throw. Beyond these the picture holds back. */
+/** The light of one big cracker, and as many sparks as two of them throw. Beyond these the picture holds back. */
 const ALONE = 0.14, MANY = 560;
 
 export class Fireworks {
@@ -306,7 +307,7 @@ export class Fireworks {
   private readonly late: Cue[] = [];
   readonly hums: Hum[] = [];
   private readonly rng: Rng;
-  private readonly flashes: { at: V3; color: V3; power: number; fades: number; swells: number; shown: number; fresh: boolean }[] = [];
+  private readonly flashes: { at: V3; color: V3; power: number; fades: number; swells: number; shown: number; fresh: boolean; reach?: number }[] = [];
   private readonly programs = new Map<number, Shot[]>();
   /** How much light lately flashed. */
   private dazzle = 0;
@@ -538,8 +539,8 @@ export class Fireworks {
   }
 
   /** A blast shoves the wood and the pieces around it. A light one flies farther. */
-  private blast(world: Hearth, at: V3, power: number, wood = power): void {
-    world.blast(at, wood);
+  private blast(world: Hearth, at: V3, power: number, wood = power, under = 0): void {
+    world.blast(add(at, UP, -under), wood);
     for (const q of this.pieces) {
       if (!solid(q)) continue;
       const u = along(q.a, q.b, at), away = sub(mix(q.a, q.b, u), at), span = size(away) || 1, gap = Math.max(0, span - thick(q, u));
@@ -753,28 +754,71 @@ export class Fireworks {
     p.age = p.next = 0;
     p.touched = false;
     if (p.kind === 'cracker') this.bang(p, world);
+    if (p.kind === 'bigcracker') this.boom(p, world);
     if (p.kind === 'cake' || p.kind === 'candle' || p.kind === 'peacock') this.programs.set(p.id, (p.kind === 'cake' ? program : p.kind === 'candle' ? stars : feathers)(p.rng));
     if (p.kind === 'rocket') this.cues.push({ kind: 'rise', x: p.b[0], power: 1 });
   }
 
-  /** One hard report: a flash, a spray of sparks that fall and scatter, torn paper and a shove. */
+  /** The way the paper of a small cracker gives: out of a side or an end, never into the ground and into the open if it can. */
+  private seam({ rng }: Piece, at: V3, world: Hearth): V3 {
+    let way = UP;
+    for (let i = 0; i < 6; i++) {
+      const turn = rng.uniform(0.35, 1.5) * (rng.uniform(0, 1) < 0.5 ? -1 : 1), out = rng.uniform(-0.1, 0.4);
+      way = norm([Math.sin(turn), Math.cos(turn) + SLANT * out, out]);
+      if (!world.press(add(at, way, 0.05), 0.006)) break;
+    }
+    return way;
+  }
+
+  /** A small cracker. Coarse black grains burn orange, and the paper gives way on one side. Most of them leave there, in a ragged
+   *  spray with a jet or two beside it, a different one every time. Its push is always the same. */
   private bang(p: Piece, world: Hearth): void {
-    const at = mix(p.a, p.b, 0.5), share = this.flash(at, [1, 0.5, 0.18], 0.13, 0.06), some = 0.3 + 0.7 * share;
-    this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.085, 0.085], color: [share, 0.62 * share, 0.26 * share], size: 0.085 * (0.5 + 0.5 * share) });
-    // The coals and the wood throw most of it up and out toward the viewer.
-    const drift: V3 = [0, 0.35, 0.3];
-    this.emit({ kind: SPARK, count: Math.round(190 * some), at, drift, cone: -0.45, speed: [0.6, 3.3], life: [0.45, 1.5], color: GOLD, tint: ORANGE, size: 0.0026, drag: 1.5, tail: 0.05, spread: 0.007 });
-    this.emit({ kind: SPARK, count: Math.round(90 * some), at, drift, cone: -0.1, speed: [1.8, 5], life: [0.2, 0.6], color: [1, 0.66, 0.26], tint: ORANGE, size: 0.0021, drag: 2.8, tail: 0.045, spread: 0.005 });
-    this.emit({ kind: PAPER, count: 26, at, dir: UP, cone: -0.1, speed: [0.5, 2.1], life: [1.6, 3.2], color: [0.42, 0.03, 0.025], size: 0.0044, drag: 3.4, spread: 0.008 });
-    this.smoke(at, 9, 0.026, [0.12, 0.65], 1);
-    this.gusts.push({ at, power: 1 });
+    const { rng } = p, at = mix(p.a, p.b, 0.5), share = this.flash(at, [1, 0.3, 0.05], 0.09, 0.06), some = 0.45 + 0.55 * share;
+    const way = this.seam(p, at, world), hard = rng.uniform(0.7, 1.25), tight = rng.uniform(0.8, 0.97);
+    const spray = (count: number, dir: V3, cone: number, slow: number, fast: number, life: [number, number], more: Partial<Emit> = {}) => this.emit({
+      kind: SPARK, count: Math.round(count * some), at, dir, cone, speed: [slow * hard, fast * hard], life, color: GRAIN, tint: EMBER, size: 0.0019, drag: 2, tail: 0.04, spread: 0.005, ...more });
+    this.emit({ kind: FLASH, count: 3, at, dir: way, cone: 0.85, speed: [0.1, 1.3], life: [0.03, 0.055], color: [0.55 * share, 0.18 * share, 0.025 * share], size: 0.04 * (0.3 + 0.7 * share), spread: 0.004 });
+    spray(rng.uniform(70, 115), way, tight, 1.1, 4.6, [0.2, 0.75]);
+    spray(rng.uniform(25, 60), way, tight - rng.uniform(0.15, 0.5), 0.4, 2.6, [0.35, 1.2]);
+    // Where the paper tears on, a few leave another way.
+    for (let i = 0, n = Math.floor(rng.uniform(0.4, 2.9)); i < n; i++) {
+      const [x, y, z] = this.seam(p, at, world);
+      spray(rng.uniform(9, 32), [x, y, z], rng.uniform(0.9, 0.99), 1.4, rng.uniform(2.4, 5.4), [0.18, 0.8], { drag: 1.6 });
+    }
+    // Unburned grains drop out slowly, bounce and glow the longest.
+    spray(rng.uniform(24, 55), way, 0.1, 0.25, 1.7, [1, 2.8], { size: 0.003, drag: 0.9, tail: 0.03 });
+    for (const [count, wide] of [[16, 0.0027], [5, 0.0052]]) this.emit({ kind: PAPER, count, at, dir: way, cone: -0.6, speed: [0.4, 1.9], life: [1.4, 3], color: [0.36, 0.028, 0.022], size: wide, drag: 3.6, spread: 0.007 });
+    this.emit({ kind: SMOKE, count: 9, at, dir: way, cone: 0.2, speed: [0.1, 0.8], life: [0.9, 2.2], color: [0.95, 0.95, 0.95], size: 0.022, drag: 5, weight: 0, spread: 0.009 });
     this.cues.push({ kind: 'bang', x: at[0], power: 1, shut: shut(at, world) });
-    // Its sparks light a dry fuse right beside it.
-    for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / 0.1));
+    this.end(p, world, at, 1, 0.1, 0.5 + 0.5 * share);
+  }
+
+  /** A big cracker. It is over in an instant: a short pale flash close around it, hot shreds, heavy paper, a ball of smoke and a kick
+   *  that lifts the logs beside it and the coals below. */
+  private boom(p: Piece, world: Hearth): void {
+    const at = mix(p.a, p.b, 0.5), share = this.flash(at, [1, 0.88, 0.7], 0.17, 0.045, 1, 0.62), some = 0.45 + 0.55 * share, size = 0.72 + 0.28 * this.wide;
+    // This one lights the whole hearth, so in a quick run the later ones light it far less.
+    this.flashes[this.flashes.length - 1].power *= share;
+    this.emit({ kind: FLASH, count: 5, at, cone: -0.4, speed: [0.2, 1.6], life: [0.045, 0.085], color: [share, 0.9 * share, 0.76 * share], size: 0.085 * size * share, spread: 0.016 * size * share });
+    this.emit({ kind: SPARK, count: Math.round(120 * some), at, drift: [0, 0.4, 0.3], cone: -0.7, speed: [2.5, 8.5], life: [0.07, 0.3], color: [1, 0.88, 0.7], tint: GOLD, size: 0.0022, drag: 4.5, tail: 0.03, spread: 0.012 });
+    // The rest of the tube glows as it scatters.
+    this.emit({ kind: SPARK, count: Math.round(70 * some), at, drift: [0, 0.7, 0.35], cone: -0.35, speed: [0.5, 3.6], life: [0.4, 1.5], color: GOLD, tint: EMBER, size: 0.0024, drag: 1.7, tail: 0.04, spread: 0.012 });
+    for (const [count, wide] of [[30, 0.0038], [14, 0.0076]]) this.emit({ kind: PAPER, count, at, dir: UP, cone: -0.2, speed: [0.8, 3.4], life: [1.6, 3.6], color: [0.3, 0.18, 0.08], size: wide, drag: 3.1, spread: 0.012 });
+    // Loose puffs of two sizes, or the flash would light one smooth ball.
+    for (const [count, wide, fast] of [[7, 0.038, 1.3], [12, 0.018, 2.6]]) this.emit({ kind: SMOKE, count, at, dir: UP, cone: -0.5, speed: [0.2, fast], life: [0.9, 2.8], color: [0.7, 0.7, 0.7], size: wide, drag: 5, weight: 0, spread: 0.024 });
+    this.cues.push({ kind: 'boom', x: at[0], power: 1, shut: shut(at, world) });
+    // Pushed from a little lower, the logs hop instead of sliding off.
+    this.end(p, world, at, 2.1, 0.15, 0.42 + 2.8 * share, 0.02);
+  }
+
+  /** The shove of a cracker. Its sparks light fuses up to `lights` meters away. */
+  private end(p: Piece, world: Hearth, at: V3, power: number, lights: number, wood: number, under = 0): void {
+    this.gusts.push({ at, power });
+    for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / lights));
     this.remove(p.id);
     this.busy++;
     // Bangs that come right after each other push the wood less, or together they would drive a log out at the side.
-    this.blast(world, at, 1, 0.5 + 0.5 * share);
+    this.blast(world, at, power, wood, under);
   }
 
   private fire(p: Piece, world: Hearth): void {
@@ -1212,11 +1256,11 @@ export class Fireworks {
   }
 
   /** A light that jumps up and fades. In a crowd each one is dimmer and slower, so a quick run glows instead of blinking. Returns its share. */
-  private flash(at: V3, color: V3, power: number, fades: number, soft = 1): number {
+  private flash(at: V3, color: V3, power: number, fades: number, soft = 1, reach?: number): number {
     const crowd = clamp(this.dazzle / 0.2, 0, 1), share = 1 - (0.95 - 0.2 * this.wide) * crowd;
     // The same flash fills more of a narrow picture.
     this.dazzle = Math.min(0.5, this.dazzle + power / this.wide);
-    this.flashes.push({ at, color, power: power * share * soft, fades: fades + 0.8 * crowd * Math.max(0, 0.5 - fades), swells: 0.1 * crowd, shown: 0, fresh: share > 0.5 });
+    this.flashes.push({ at, color, power: power * share * soft, fades: fades + 0.8 * crowd * Math.max(0, 0.5 - fades), swells: 0.1 * crowd, shown: 0, fresh: share > 0.5, reach });
     return share;
   }
 
@@ -1241,7 +1285,7 @@ export class Fireworks {
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
       f.shown += (f.power - f.shown) * (f.swells ? 1 - Math.exp(-DT / f.swells) : 1);
-      const lamp = { at: f.at, color: f.color, power: f.shown };
+      const lamp: Lamp = { at: f.at, color: f.color, power: f.shown, reach: f.reach };
       this.lamps.push(lamp);
       if (!f.fresh) steady.push(lamp);
       glare += f.shown;
@@ -1294,9 +1338,12 @@ export class Fireworks {
   }
 
   restore(saved: ReturnType<Fireworks['save']>): void {
-    for (const { kind, a, b, wet, left } of saved) {
-      const p = this.add(kind, mix(a, b, 0.5));
+    for (const { kind, a: foot, b: head, wet, left } of saved) {
+      const mid = mix(foot, head, 0.5), p = this.add(kind, mid), way = sub(head, foot), { length } = SHAPES[kind];
       if (!p) break;
+      // The version that saved it may have made this kind longer or shorter.
+      const same = Math.abs(size(way) - length) < 0.0005, half = add(NONE, norm(way), length / 2);
+      const a = same ? foot : sub(mid, half), b = same ? head : add(mid, half);
       Object.assign(p, { a, b, was: { a, b }, va: NONE, vb: NONE, wet, left });
     }
   }

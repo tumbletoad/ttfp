@@ -156,18 +156,17 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 
 /* The kinds of fireworks lie in a rack at the bottom while the tool is out. Drag one onto the fire, or choose it and tap. */
 #rack {
-  position: fixed; z-index: 1; bottom: var(--bottom); left: var(--left); right: var(--right); width: max-content; max-width: calc(100vw - var(--left) - var(--right));
-  margin-inline: auto; padding: 5px; box-sizing: border-box; display: grid; grid-template-columns: repeat(8, auto); justify-content: center; gap: 4px;
+  position: fixed; z-index: 1; bottom: var(--bottom); left: var(--left); right: var(--right); width: calc(var(--columns, 9) * (var(--rack, 44px) + 4px) + 6.5px); max-width: calc(100vw - var(--left) - var(--right));
+  margin-inline: auto; padding: 5px; box-sizing: border-box; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px;
   border-radius: calc(var(--rack, 44px) * .2 + 5px); background: #0d0705a6; transition: opacity .35s;
 }
-#rack.pairs { grid-template-columns: repeat(4, auto); }
 #rack .tile { width: var(--rack, 44px); min-height: var(--rack, 44px); border-radius: calc(var(--rack, 44px) * .2); touch-action: none; }
 #rack .tip { top: auto; bottom: calc(100% + 11px); translate: calc(-50% + var(--aside, 0px)); }
 #rack:not(:has(:hover, :focus-visible)) [aria-checked=true] .tip, #rack .tile:focus-visible .tip, .mouse #rack .tile:hover .tip { opacity: 1; }
 /* The show needs no frame. A mouse, a finger or a key brings the rack back. */
 #rack.quiet { opacity: .3; }
 .mouse #rack.quiet:where(:not(:hover, :has(:focus-visible))) { opacity: 0; pointer-events: none; }
-#rack.quiet .tip, .tossing #rack .tip, #rack.pairs .tip { opacity: 0 !important; }
+#rack.quiet .tip, .tossing #rack .tip, #rack.rows .tip { opacity: 0 !important; }
 .tossing #rack { opacity: .25; pointer-events: none; }
 body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) #rack { opacity: 0; pointer-events: none; }
 /* The thermometer has the bottom of the window. */
@@ -732,7 +731,9 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 </div>
 <div id="rack" role="radiogroup" aria-label="Fireworks" hidden>
 <button type="button" class="tile" role="radio" data-firework="cracker" aria-checked="true">
-<svg viewBox="0 0 48 48" aria-hidden="true"><path d="m8.500 31.500 17.500-17.500 8.500 8.500L17 40Z"/><path d="m13 27 8.500 8.500M21.500 18.500 30 27"/><path d="M30.500 18c4-2.500 2.500-6 6.500-7"/><path d="M41 4.500v3M44.500 10.500h-2.500M43.500 6.500 41.800 8"/></svg><span class="tip">Firecracker</span></button>
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8.500 34 26 16.500l5.500 5.500L14 39.500Z"/><path d="m11.500 31 5.500 5.500M23 19.500l5.500 5.500"/><path d="M29.500 18.500c4.500-2 2.500-6.500 7-7.500"/><path d="M40.500 4.500v3M44 10.500h-2.500M43 6.500 41.300 8"/></svg><span class="tip">Small cracker</span></button>
+<button type="button" class="tile" role="radio" data-firework="bigcracker" aria-checked="false" tabindex="-1">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M4.500 28.500 20.500 12.500 35.500 27.500 19.500 43.500Z"/><path d="m9 24 15 15M16 17l15 15M12.500 20.500l15 15" /><path d="M28.500 19.500c4.500-2 2-6 5.500-8"/><path d="M38.500 3v5M45.500 10h-5M43.500 5 40 8.500M43 15l-3-2.500M33.500 5l2.500 3"/></svg><span class="tip">Big cracker</span></button>
 <button type="button" class="tile" role="radio" data-firework="string" aria-checked="false" tabindex="-1">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 17c9-7 25-7.500 34-2.500 3.500 2 5-.5 4.500-4.500"/><path d="M7.500 18.500h5.500V34H7.500ZM16.500 15.500H22V32h-5.500ZM25.500 15.500H31V32h-5.500ZM34.500 18.500H40V34h-5.500Z"/></svg><span class="tip">Cracker string</span></button>
 <button type="button" class="tile" role="radio" data-firework="spinner" aria-checked="false" tabindex="-1">

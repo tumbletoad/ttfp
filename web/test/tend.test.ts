@@ -3475,12 +3475,12 @@ test('the wheel changes the firework a notch at a time while the tool is out, an
   const h = hearth(), wood = h.fire.scene.pack();
   h.hands.load('cracker');
   h.send(h.window, 'wheel', 0, 0.4, { deltaMode: 0, deltaX: 0, deltaY: 100 }, 500);
-  assert.equal(h.hands.charge, 'string');
+  assert.equal(h.hands.charge, 'bigcracker');
   h.send(h.window, 'wheel', 0, 0.4, { deltaMode: 0, deltaX: 0, deltaY: -100 }, 500);
   assert.equal(h.hands.charge, 'cracker');
   // A trackpad sends many small steps at once.
   for (let i = 0; i < 6; i++) h.send(h.window, 'wheel', 0, 0.4, { deltaMode: 0, deltaX: 0, deltaY: 12 }, 40);
-  assert.equal(h.hands.charge, 'string');
+  assert.equal(h.hands.charge, 'bigcracker');
   assert.deepEqual(h.fire.scene.pack(), wood);
 });
 

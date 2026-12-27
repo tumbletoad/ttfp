@@ -201,9 +201,10 @@ fn motes_fs(in: Trail) -> @location(0) vec4f {
     let after = (1.0 - along) * (1.0 - along) * (0.12 + 0.88 * grit * grit);
     let glow = in.burn.x * mix(1.0, max(run, select(0.42, 0.62, kind == STAR) * after), in.own.z);
     if (kind == SPARK) {
-      // Glowing metal cools from gold to a dull ember.
+      // Glowing metal cools from gold to a dull ember. Its head runs white, except on grains too dark to burn that hot.
       let heat = left * (1.0 - 0.5 * along);
-      let color = mix(in.tint.rgb, in.color.rgb, smoothstep(0.12, 0.7, heat)) + vec3f(0.12, 0.10, 0.07) * run * heat;
+      let white = saturate(2.0 * (dot(in.color.rgb, vec3f(1.0)) - 0.35));
+      let color = mix(in.tint.rgb, in.color.rgb, smoothstep(0.12, 0.7, heat)) + vec3f(0.12, 0.10, 0.07) * (white * run * heat);
       let light = 5.6 * pow(heat, 1.35) * glow;
       return open * in.own.w * core * vec4f(L.exposure * color * light, 0.2 * heat * glow);
     }
