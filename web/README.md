@@ -121,6 +121,7 @@ Choose **Fireworks** and press anywhere in the hearth to lay one. Press again fo
 - **Water** puts out a burning fuse and leaves it damp for a few seconds. It does not stop a show that has begun.
 - **Choosing.** Scroll over the hearth, press N or Shift+N, or pick a kind in the row. The page remembers your last one.
 - **Moving and clearing.** With no tool out, drag a waiting piece to another spot. **Remove** takes it away.
+- **Flashes.** Where many go off together, each flash is dimmer and slower, more so in a narrow window. The hearth then glows instead of flickering. That is no guarantee for anyone who is sensitive to flashing light.
 - **The wood.** A blast shoves the log right beside it by a few centimeters. Wood farther along hardly stirs. A long row of them can rearrange a pile, but it stays in the hearth.
 
 The hearth holds twenty pieces at a time. Unlit ones survive a reload. Their sounds follow the volume, the speaker and pause like the rest of the fire.
