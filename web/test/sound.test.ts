@@ -6,6 +6,7 @@ import { DT, STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import type { Landing } from '../src/scene';
 import { clip, SOUNDS, versions } from '../src/clips';
+import type { Cue } from '../src/fireworks';
 import { Reports } from '../src/report';
 import { Mix } from '../src/sound';
 import { hearth } from './hearth';
@@ -516,6 +517,39 @@ test('a storm of fireworks keeps a bounded number of voices and leaves none behi
     pass(1 / 60);
   }
   assert.equal(live.size, 0);
+});
+
+test('after a dense moment the next shots are heard, and a soft one never cuts off a fresh loud one', async () => {
+  const { reports, live, pass, played } = ears();
+  await reports.ready;
+  const hear = (...cues: Cue[]) => {
+    const before = played();
+    reports.step(cues, [], x => x);
+    return played() - before;
+  };
+  assert.ok(hear(...Array.from({ length: 40 }, () => ({ kind: 'burst' as const, x: 0, power: 1, size: 1 }))) < 40);
+  pass(0.08);
+  assert.equal(hear({ kind: 'rise', x: 0, power: 1 }), 0);
+  // Their tails still ring, too soft to matter.
+  pass(1);
+  assert.ok(live.size > 20);
+  for (const kind of ['rise', 'loft', 'launch', 'burst', 'light', 'crackle'] as const) assert.equal(hear({ kind, x: 0, power: 0.8 }), 1, kind);
+  assert.equal(hear({ kind: 'land', x: 0, power: 1 }), 0, 'a landing waits for a free place');
+});
+
+test('a sound that starts is heard, however many follow at once', async () => {
+  const { reports, live, pass } = ears();
+  await reports.ready;
+  const all = new Set(live);
+  for (let i = 0; i < 240; i++) {
+    // The soft ones come first, the loud ones after them want their place.
+    reports.step(i % 3 ? [] : [0.35, 0.7, 1].flatMap(power => Array.from({ length: 6 }, (): Cue => ({ kind: i % 2 ? 'launch' : 'burst', x: 0, power, size: power }))), [], x => x);
+    for (const s of live) all.add(s);
+    pass(1 / 60);
+  }
+  // The last 0.06 s of one that makes way is its fade.
+  const least = Math.min(...[...all].map(s => s.until - s.at)) - 0.06;
+  assert.ok(all.size > 60 && least > 0.05, `one of ${all.size} fades after ${least} s`);
 });
 
 test('a heavy firework lands lower than a light one, and many landings leave room for the rest', async () => {

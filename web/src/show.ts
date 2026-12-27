@@ -9,11 +9,11 @@ import type { Passes } from './timing';
 import type { Volume } from './volume';
 import type { V3 } from './scene';
 
-/** Particles in the air at once. The oldest make room for more. */
-export const MOTES = 6144;
+/** Particles in the air at once. The oldest make room for more. With fewer, flowers in a crowd lose their stars early. */
+export const MOTES = 8192;
 const MOTE_BYTES = 80;
 const LINKS = 7;
-const ORDER_FLOATS = 28, BODY_FLOATS = 20;
+const ORDER_FLOATS = 32, BODY_FLOATS = 20;
 
 const between = (a: V3, b: V3, t: number): V3 => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
 
@@ -97,7 +97,7 @@ export class Show {
     orderU[1] = (seed ^ Math.imul(++this.turn, 0x9e3779b9)) >>> 0;
     show.emits.forEach((e, i) => {
       const k = 4 + ORDER_FLOATS * i;
-      order.set([...e.at, 0, ...e.drift, 0, ...e.dir, e.cone, ...e.speed, ...e.life, ...e.color, e.size, ...e.tint, e.kind, e.drag, e.weight, e.tail, e.spread], k);
+      order.set([...e.at, 0, ...e.drift, 0, ...e.dir, e.cone, ...e.speed, ...e.life, ...e.color, e.size, ...e.tint, e.kind, e.drag, e.weight, e.tail, e.spread, ...e.back, e.span], k);
       orderU[k + 3] = this.at;
       orderU[k + 7] = e.count;
       this.at = (this.at + e.count) % MOTES;

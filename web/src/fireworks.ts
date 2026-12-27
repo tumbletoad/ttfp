@@ -16,9 +16,11 @@ export type Firework = (typeof FIREWORKS)[number];
 
 /** At most this many pieces lie in the hearth, and this many shots fly at once. */
 export const MAX_PIECES = 20;
-const MAX_SHELLS = 28;
+const MAX_SHELLS = 40;
+/** So many lanterns of each finale open undisturbed. */
+const LEAST = 3;
 /** What one step hands to the particles, the light and the gas. */
-export const MAX_EMITS = 48;
+export const MAX_EMITS = 64;
 export const MAX_LAMPS = 8;
 export const MAX_GUSTS = 4;
 
@@ -78,6 +80,8 @@ export interface Piece {
   next: number;
   /** The turn of a spinning piece, radians. */
   spin: number;
+  /** The sparks its fuse spits. */
+  spit: Track;
   /** In a hand. It follows the pointer and falls once let go. */
   held: boolean;
   touched: boolean;
@@ -109,7 +113,14 @@ export interface Emit {
   /** Seconds of flight that show behind it. */
   tail: number;
   spread: number;
+  /** Seconds it stands for, and the way back to where its source was then. */
+  span: number;
+  back: V3;
+  track?: Track;
 }
+
+/** What throws a little every step. In a crowd it may wait a few, and then covers the whole way since. */
+interface Track { from?: V3; steps: number }
 
 /** `spread` is how far apart the lights are that this one stands for. */
 export interface Lamp { at: V3; color: V3; power: number; spread?: number }
@@ -182,6 +193,10 @@ interface Shell {
   /** What becomes of the last one sinks like a leaf, swaying from here, radians. Two of them sizzle, under numbers of their own. */
   sways?: number;
   id?: number;
+  /** In a full sky it makes way, every second one at once and the others after their opening. */
+  spare?: boolean;
+  brush: Track;
+  dust: Track;
 }
 
 interface Burst {
@@ -319,7 +334,7 @@ export class Fireworks {
     const roll = stands || held ? 0 : rng.uniform(-5, 5) * length;
     const piece: Piece = {
       id, kind, state: 'ready', a, b, was: { a, b }, va: add(v, [-roll, 0, 0]), vb: add(v, [roll, 0, 0]),
-      kelvin: ROOM, wet: 0, left: SHAPES[kind].fuse * rng.uniform(0.88, 1.15), age: 0, shots: 0, next: 0, spin: rng.uniform(0, 6.28),
+      kelvin: ROOM, wet: 0, left: SHAPES[kind].fuse * rng.uniform(0.88, 1.15), age: 0, shots: 0, next: 0, spin: rng.uniform(0, 6.28), spit: { steps: 0 },
       held, touched: false, stood: false, rng, hue: Math.floor(rng.uniform(0, RICH.length)),
     };
     this.pieces.push(piece);
@@ -465,13 +480,22 @@ export class Fireworks {
     this.fly(world);
     this.busy = Math.max(this.busy * Math.exp(-DT / 0.5), this.pieces.filter(p => p.state === 'firing').length);
     this.shine();
-    this.expose();
     if (this.emits.length) this.airborne = Math.ceil(4.2 / DT);
     if (this.emits.length > MAX_EMITS) {
-      // Trails and smoke give way to flashes and bursts.
-      const rank = (e: Emit) => e.kind === FLASH || e.kind === COMET ? 1e6 : e.kind === SMOKE ? 0 : e.count;
+      const rank = (e: Emit) => {
+        if (e.kind === FLASH || e.kind === COMET) return 1e6;
+        if (e.kind === SMOKE) return 0;
+        if (!e.track) return 1e3 + e.count;
+        // After three missed steps, put a trail ahead of steady jets but behind the larger bursts.
+        return e.track.steps >= 4 ? 1e3 + 12 : e.track.steps + e.count / 100;
+      };
       this.emits.sort((a, b) => rank(b) - rank(a)).length = MAX_EMITS;
     }
+    for (const { track } of this.emits) if (track) {
+      track.from = undefined;
+      track.steps = 0;
+    }
+    this.expose();
     if (this.gusts.length > MAX_GUSTS) this.gusts.length = MAX_GUSTS;
     // Many blasts that all shove the flames would make the whole fire heave.
     for (const g of this.gusts) g.power *= 1 - 0.75 * this.crowd;
@@ -671,6 +695,7 @@ export class Fireworks {
     p.kelvin += (heat - p.kelvin) * -Math.expm1(-DT / (heat > p.kelvin ? WARMS : 1.5));
     if (p.kelvin < CATCHES) return;
     p.state = 'lit';
+    p.spit = { steps: 0 };
     this.cues.push({ kind: 'light', x: tip[0], power: 0.7 });
     this.emit({ kind: SPARK, count: 14, at: tip, speed: [0.15, 0.7], life: [0.15, 0.4], color: GOLD, size: 0.0011, tail: 0.03 });
   }
@@ -680,12 +705,13 @@ export class Fireworks {
     const tip = this.tip(p);
     this.hums.push({ id: p.id, kind: 'fuse', x: tip[0], level: 1 });
     this.emit({ kind: SPARK, count: 2 + Math.floor(p.rng.uniform(0, 2.4)), at: tip, dir: UP, cone: -0.2, speed: [0.12, 0.62], life: [0.12, 0.34],
-      color: GOLD, size: 0.001, tail: 0.028 });
+      color: GOLD, size: 0.001, tail: 0.028, track: p.spit });
     if (p.rng.uniform(0, 1) < 0.16) this.smoke(tip, 1, 0.009, [0.05, 0.2], 0.4);
     this.lamps.push({ at: add(tip, [0, 0.004, 0.012]), color: [1, 0.55, 0.2], power: 0.0035 * p.rng.uniform(0.65, 1.2) });
     if (p.left > 0) return;
     p.held = false;
     p.state = 'firing';
+    p.spit = { steps: 0 };
     p.age = p.next = 0;
     p.touched = false;
     if (p.kind === 'cracker') this.bang(p, world);
@@ -814,13 +840,14 @@ export class Fireworks {
 
   private volley(p: Piece, world: Hearth): void {
     const shots = this.programs.get(p.id) ?? [], dir = this.axis(p);
-    while (p.shots < shots.length && p.age >= shots[p.shots].at) {
+    while (p.shots < shots.length && p.age >= shots[p.shots].at && this.room()) {
       const s = shots[p.shots], row = p.shots++ % 5;
       const mouth = add(add(p.b, [0.012 * (row - 2), 0, 0]), dir, SHAPES.cake.head);
       // A hearth in a narrow window gets a narrower fan. A tilted box still aims up and into the picture.
       const wide = Math.min(1, world.half / 0.42), lean = clamp(s.lean * wide + 0.6 * dir[0] - 0.5 * mouth[0] / world.half * wide, -0.55, 0.55);
       const rise = 1.72 * s.speed;
-      this.launch(mouth, [rise * Math.sin(lean), rise * Math.cos(lean), 0.3 * dir[2]], s);
+      // It opens just after the top of its climb.
+      this.send({ at: mouth, v: [rise * Math.sin(lean), rise * Math.cos(lean), 0.3 * dir[2]], weight: 0.34, left: 0.47 + this.rng.uniform(-0.03, 0.03), burst: s.burst, trail: s.trail, thick: s.thick ?? 1, glow: 0 });
       this.cues.push({ kind: 'launch', x: mouth[0], power: (s.thick ? 1 : 0.7) * p.rng.uniform(0.7, 1) });
       this.flash(mouth, [1, 0.6, 0.28], 0.03, 0.06, this.wide);
       this.emit({ kind: SPARK, count: 16, at: mouth, dir: UP, cone: 0.86, speed: [0.5, 1.6], life: [0.12, 0.42], color: GOLD, tint: ORANGE, size: 0.0014, drag: 2.4, tail: 0.04 });
@@ -841,16 +868,15 @@ export class Fireworks {
   /** A Roman candle lofts one glowing star after another out of a small spray of gold. */
   private loft(p: Piece, world: Hearth): void {
     const shots = this.programs.get(p.id) ?? [], dir = this.axis(p), mouth = add(p.b, dir, SHAPES.candle.head), next = shots[p.shots];
-    if (next && p.age >= next.at) {
+    // In a full sky it waits for room, so a star, its sound and its flash always leave together.
+    if (next && p.age >= next.at && this.room(!!next.burst)) {
       p.shots++;
       p.next = p.age;
       // It goes where the tube points, though never down, and tops out inside the picture.
       const up = Math.max(0.45, dir[1]), room = clamp(0.74 - (mouth[1] - SLANT * mouth[2]), 0.2, 0.44), rise = 1.25 * next.speed * (room / 0.44) ** 0.75;
       const side = dir[0] + next.lean - 0.25 * mouth[0] / world.half;
-      if (this.shells.length < MAX_SHELLS) {
-        const burns = next.burst ? 1.05 : p.rng.uniform(1.1, 1.35);
-        this.shells.push({ at: mouth, v: [rise * side, rise * up, 0.6 * rise * dir[2]], weight: 0.05, left: burns, burns, burst: next.burst, trail: next.trail, thick: next.thick ?? 1, glow: 0 });
-      }
+      const burns = next.burst ? 1.05 : p.rng.uniform(1.1, 1.35);
+      this.send({ at: mouth, v: [rise * side, rise * up, 0.6 * rise * dir[2]], weight: 0.05, left: burns, burns, burst: next.burst, trail: next.trail, thick: next.thick ?? 1, glow: 0 });
       this.cues.push({ kind: 'loft', x: mouth[0], power: next.burst ? 1 : p.rng.uniform(0.75, 0.95) });
       this.flash(mouth, mix(next.trail, GOLD, 0.5), 0.009, 0.09, this.wide);
       this.emit({ kind: SPARK, count: 22, at: mouth, dir, cone: 0.93, speed: [0.5, 1.7], life: [0.15, 0.5], color: GOLD, tint: ORANGE, size: 0.0014, drag: 2.2, tail: 0.04 });
@@ -862,7 +888,7 @@ export class Fireworks {
     if (p.shots >= shots.length) return this.spend(p);
     // Between the shots the fuse inside spits a low spray. It sinks after each star and gathers before the next.
     const since = p.age - p.next, soon = clamp(1 - (shots[p.shots].at - p.age) / 0.5, 0, 1), level = 0.3 + 0.5 * Math.exp(-since / 0.2) + 0.45 * soon;
-    this.emit({ kind: SPARK, count: Math.floor(1 + 3 * level + p.rng.uniform(0, 1)), at: mouth, dir, cone: 0.95, speed: [0.35 * level + 0.2, 0.7 + 0.8 * level], life: [0.15, 0.5], color: GOLD, tint: ORANGE, size: 0.0013, drag: 1.6, weight: 0.8, tail: 0.04 });
+    this.emit({ kind: SPARK, count: Math.floor(1 + 3 * level + p.rng.uniform(0, 1)), at: mouth, dir, cone: 0.95, speed: [0.35 * level + 0.2, 0.7 + 0.8 * level], life: [0.15, 0.5], color: GOLD, tint: ORANGE, size: 0.0013, drag: 1.6, weight: 0.8, tail: 0.04, track: p.spit });
     if (p.rng.uniform(0, 1) < 0.12) this.smoke(mouth, 1, 0.012, [0.2, 0.4], 0.5);
     this.lamps.push({ at: add(mouth, [0, 0.006, 0.012]), color: [1, 0.55, 0.2], power: 0.006 * level * p.rng.uniform(0.75, 1.15) });
     this.hums.push({ id: p.id, kind: 'fuse', x: mouth[0], level: 0.75 * level });
@@ -890,8 +916,8 @@ export class Fireworks {
     const big = 0.0165 * s.thick * (0.4 + 0.6 * glow) * (1 + 0.05 * Math.sin(41 * s.left) + 0.04 * Math.sin(67 * s.left));
     this.emit({ kind: COMET, count: 1, at, drift: s.v, speed: [0, 0], life: [0.034, 0.034], color: add(NONE, mix(s.trail, [1, 1, 1], 0.12), 0.8 * glow), tint: add(NONE, s.trail, 3.2 * glow), size: big });
     // A soft brush right behind it, and dust that hangs in the air and thins out.
-    if (!leaf) this.emit({ kind: STAR, count: 4, at: s.at, drift: add(NONE, s.v, 0.6), cone: -1, speed: [0.01, 0.1], life: [0.16, 0.5], color: s.trail, tint: s.trail, size: 0.0042 * glow, drag: 4.5, weight: 0.05, tail: 0.09, spread: 0.0022 });
-    this.emit({ kind: STAR, count: leaf ? 2 : 1 + Math.round(2.5 * Math.min(1, size(s.v) / 0.9)), at: s.at, drift: add(NONE, s.v, 0.15), cone: -1, speed: [0.01, 0.08], life: [0.5, 1.5], color: s.trail, tint: s.trail, size: 0.0019, drag: 2.2, weight: 0.04, tail: 0.05, spread: 0.003 });
+    if (!leaf) this.emit({ kind: STAR, count: 4, at: s.at, drift: add(NONE, s.v, 0.6), cone: -1, speed: [0.01, 0.1], life: [0.16, 0.5], color: s.trail, tint: s.trail, size: 0.0042 * glow, drag: 4.5, weight: 0.05, tail: 0.09, spread: 0.0022, track: s.brush });
+    this.emit({ kind: STAR, count: leaf ? 2 : 1 + Math.round(2.5 * Math.min(1, size(s.v) / 0.9)), at: s.at, drift: add(NONE, s.v, 0.15), cone: -1, speed: [0.01, 0.08], life: [0.5, 1.5], color: s.trail, tint: s.trail, size: 0.0019, drag: 2.2, weight: 0.04, tail: 0.05, spread: 0.003, track: s.dust });
     s.glow += ((leaf ? 0.01 : 0.034 * s.thick) * (0.3 + 0.7 * this.wide) * glow - s.glow) * (1 - Math.exp(-DT / 0.07));
     s.at = at;
     if (s.left > 0) {
@@ -899,16 +925,30 @@ export class Fireworks {
       if (s.id) this.hums.push({ id: s.id, kind: 'fuse', x: at[0], level: 0.35 * glow });
       return true;
     }
-    this.linger(at, s.trail, s.glow);
-    if (!s.burst) this.emit({ kind: STAR, count: 7, at, drift: add(NONE, s.v, 0.4), cone: -1, speed: [0.03, 0.16], life: [0.3, 0.8], color: s.trail, tint: s.trail, size: 0.0018, drag: 2, weight: 0.09, tail: 0.06 });
-    else this.burst(at, add(NONE, s.v, 0.3), s.burst, world);
     return false;
   }
 
-  private launch(at: V3, v: V3, s: Shot): void {
-    if (this.shells.length >= MAX_SHELLS) return;
-    // It opens just after the top of its climb.
-    this.shells.push({ at, v, weight: 0.34, left: 0.47 + this.rng.uniform(-0.03, 0.03), burst: s.burst, trail: s.trail, thick: s.thick ?? 1, glow: 0 });
+  /** Whether a shot can leave. The last star of a candle keeps places for its lanterns, so it needs a few. */
+  private room(last = false): boolean {
+    let taken = last ? LEAST : 1;
+    for (const s of this.shells) if (!s.spare) taken += s.burst?.shape === 'weep' ? LEAST : 1;
+    return taken <= MAX_SHELLS;
+  }
+
+  /** In a full sky it takes the place of the spare lantern closest to its end. */
+  private send(s: Omit<Shell, 'brush' | 'dust'>): void {
+    let at = this.shells.length;
+    if (at >= MAX_SHELLS) {
+      const left = this.shells.map(s => s.spare ? s.left : Infinity);
+      this.wane(this.shells[at = left.indexOf(Math.min(...left))]);
+    }
+    this.shells[at] = { ...s, brush: { steps: 0 }, dust: { steps: 0 } };
+  }
+
+  /** A star or lantern goes out in a last puff of its color. */
+  private wane({ at, v, trail, glow }: Shell): void {
+    this.linger(at, trail, glow);
+    this.emit({ kind: STAR, count: 7, at, drift: add(NONE, v, 0.4), cone: -1, speed: [0.03, 0.16], life: [0.3, 0.8], color: trail, tint: trail, size: 0.0018, drag: 2, weight: 0.09, tail: 0.06 });
   }
 
   /** The rocket gathers speed, trails sparks and opens near the top of the picture. */
@@ -956,7 +996,16 @@ export class Fireworks {
       const s = this.shells[i];
       s.left -= DT;
       if (s.burns) {
-        if (!this.float(s, world)) this.shells.splice(i, 1);
+        // Once a lantern has opened it makes way too. Those that may burn down faster while the sky fills up.
+        if (s.sways !== undefined && s.burns - s.left > 0.6) s.spare = true;
+        if (s.spare) s.left -= 10 * DT * Math.max(0, this.shells.length / MAX_SHELLS - 0.8);
+        if (this.float(s, world)) continue;
+        this.shells.splice(i, 1);
+        if (!s.burst) this.wane(s);
+        else {
+          this.linger(s.at, s.trail, s.glow);
+          this.burst(s.at, add(NONE, s.v, 0.3), s.burst, world);
+        }
         continue;
       }
       s.v = add(s.v, UP, -s.weight * GRAVITY * DT);
@@ -965,7 +1014,7 @@ export class Fireworks {
       const wood = world.press(at, 0.005);
       this.emit({ kind: COMET, count: 1, at, drift: s.v, speed: [0, 0], life: [0.034, 0.034], color: mix(s.trail, [1, 1, 1], 0.35), size: 0.0062 * s.thick });
       this.emit({ kind: SPARK, count: Math.round(3 * s.thick), at: s.at, drift: [0.12 * s.v[0], 0.12 * s.v[1], 0], cone: -1, speed: [0.02, 0.16], life: [0.22, 0.6],
-        color: s.trail, tint: s.trail === GOLD ? EMBER : s.trail, size: 0.0014, drag: 3, weight: 0.12, tail: 0.03, spread: 0.003 });
+        color: s.trail, tint: s.trail === GOLD ? EMBER : s.trail, size: 0.0014, drag: 3, weight: 0.12, tail: 0.03, spread: 0.003, track: s.dust });
       s.glow += (0.009 * s.thick - s.glow) * (1 - Math.exp(-DT / 0.1));
       s.at = at;
       if (s.left > 0 && !wood) {
@@ -1010,9 +1059,11 @@ export class Fireworks {
   /** The last star comes apart without a bang. Its pieces part slowly and sink back to the fire, each on a long thread. */
   private weep(at: V3, drift: V3, color: V3): void {
     const fit = Math.sqrt(this.wide);
-    for (let i = 0, from = this.rng.uniform(0, 6.28); i < 6 && this.shells.length < MAX_SHELLS; i++) {
+    for (let i = 0, from = this.rng.uniform(0, 6.28); i < 6; i++) {
+      const spare = i % 2 > 0;
+      if (spare && this.shells.length > MAX_SHELLS - LEAST) continue;
       const turn = from + (i + this.rng.uniform(-0.2, 0.2)) * Math.PI / 3, out = fit * this.rng.uniform(0.55, 0.85), burns = this.rng.uniform(1.6, 2.9);
-      this.shells.push({ at, v: add(drift, [out * Math.cos(turn), 0.12 + 0.2 * Math.sin(turn), 0.35 * out * Math.sin(turn)]), weight: 0.08, left: burns, burns, trail: RICH[(RICH.indexOf(color) + i) % RICH.length], thick: 0.62, glow: 0.01, sways: this.rng.uniform(0, 6.28), id: i % 3 ? undefined : -++this.leaves });
+      this.send({ at, v: add(drift, [out * Math.cos(turn), 0.12 + 0.2 * Math.sin(turn), 0.35 * out * Math.sin(turn)]), weight: 0.08, left: burns, burns, trail: RICH[(RICH.indexOf(color) + i) % RICH.length], thick: 0.62, glow: 0.01, sways: this.rng.uniform(0, 6.28), id: i % 3 ? undefined : -++this.leaves, spare });
     }
     this.flash(at, mix(color, SILVER, 0.4), 0.04, 0.7, this.wide);
     this.smoke(at, 3, 0.02, [0.03, 0.15], 0.45);
@@ -1032,7 +1083,12 @@ export class Fireworks {
 
   private emit(e: Partial<Emit> & Pick<Emit, 'kind' | 'count' | 'at' | 'speed' | 'life' | 'color' | 'size'>): void {
     if (e.count <= 0) return;
-    this.emits.push({ drift: NONE, dir: UP, cone: -1, tint: e.color, drag: 2, weight: 1, tail: 0, spread: 0, ...e });
+    const o: Emit = { drift: NONE, dir: UP, cone: -1, tint: e.color, drag: 2, weight: 1, tail: 0, spread: 0, span: DT, back: NONE, ...e };
+    if (o.track) {
+      o.back = sub(o.track.from ??= o.at, o.at);
+      o.span = ++o.track.steps * DT;
+    }
+    this.emits.push(o);
   }
 
   /** A light that jumps up and fades. In a crowd each one is dimmer and slower, so a quick run glows instead of blinking. Returns its share. */

@@ -9,8 +9,9 @@ struct Order {
   color: vec3f, size: f32,
   tint: vec3f, kind: f32,
   drag: f32, weight: f32, tail: f32, spread: f32,
+  back: vec3f, span: f32,
 }
-struct Orders { count: u32, seed: u32, pad: vec2u, list: array<Order, 48> }
+struct Orders { count: u32, seed: u32, pad: vec2u, list: array<Order> }
 
 @group(0) @binding(3) var<storage, read_write> M: array<Mote>;
 @group(0) @binding(4) var vel: texture_3d<f32>;
@@ -35,8 +36,8 @@ fn born(o: Order, r: ptr<function, u32>) -> Mote {
   let v = o.drift + dir * between(r, o.speed.x, o.speed.y);
   let jitter = o.spread * vec3f(normal01(r), normal01(r), normal01(r));
   let life = between(r, o.life.x, o.life.y);
-  // Leave at some moment within the step, so a steady jet has no beats.
-  let p = o.at + jitter + v * DT * uniform01(r);
+  // Leave at some moment since the last ones, from where the source was then, so a steady jet has no beats.
+  let p = o.at + jitter + (v * o.span + o.back) * uniform01(r);
   return Mote(p, life, v, life, o.color, o.size * between(r, 0.72, 1.28), o.tint, o.kind, o.drag * between(r, 0.88, 1.12), o.weight, o.tail, 0.0);
 }
 

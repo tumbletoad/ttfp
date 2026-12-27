@@ -116,7 +116,7 @@ Choose **Fireworks** and press anywhere in the hearth to lay one. Press again fo
 | **Fountain** | A tall spray that changes color twice and ends in a crackle |
 | **Rocket** | Rises on a trail of sparks and opens in a flower |
 | **Cake box** | Singles, crossing pairs that crackle, then a row of flowers and three gold willows |
-| **Roman candle** | One glowing star after another in changing colors, the last of which sinks back in six pieces |
+| **Roman candle** | One glowing star after another in changing colors. The last star splits into up to six lights that drift back down |
 
 - **Lighting.** Every piece lands unlit. Its fuse catches from burning wood, live coals, burning fuel, the blowtorch or another firework, after a second or so in the heat. A firecracker lights a dry fuse right beside it at once. The stone in front of the coals is too cool, so a piece waits there for as long as you like. Point the blowtorch at it when you are ready.
 - **Water** puts out a burning fuse and leaves it damp for a few seconds. It does not stop a show that has begun.
