@@ -4,6 +4,7 @@
 
 import { awake } from './awake';
 import { BED_SURFACE, BED_TOP, VIEW_HEIGHT } from './camera';
+import { calmly } from './calmly';
 import { controls, fresh, KNOBS } from './controls';
 import { Fire, type SavedFire, type Tending } from './fire';
 import { type Firework, FIREWORKS } from './fireworks';
@@ -530,10 +531,16 @@ async function start(): Promise<void> {
       showCue();
     }, problem === 'cool' || problem === 'unseen' ? 5000 : 2400);
   };
+  let rehearsed: Promise<void> | undefined;
+  /** Get ready while the hand still chooses, so the first firework does not stutter. */
+  const rehearse = (): Promise<boolean> => {
+    void fire.sound?.rehearse();
+    rehearsed ??= calmly(fire.rehearse());
+    return renderer.prepareShow();
+  };
   /** Fireworks that cannot be drawn leave again, rather than burn unseen. */
   const readyShow = async (): Promise<void> => {
-    void fire.sound?.rehearse();
-    if (await renderer.prepareShow() || lost) return;
+    if (await rehearse() || lost) return;
     if (hands.armed === 'firework') hands.cancel();
     fire.fireworks.clear();
     complain('unseen');
@@ -851,8 +858,7 @@ async function start(): Promise<void> {
     if (!e.detail || !hands.pulled) hands.load(fireworkOf(k));
     canvas.focus();
   });
-  // The first firework should not wait for its picture.
-  tools.find(t => t.dataset.tool === 'firework')!.addEventListener('pointerenter', () => void renderer.prepareShow(), { once: true });
+  tools.find(t => t.dataset.tool === 'firework')!.addEventListener('pointerenter', () => void rehearse(), { once: true });
   intent.addEventListener('click', () => {
     hands.cancel();
     canvas.focus();

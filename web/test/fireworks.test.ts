@@ -502,6 +502,29 @@ test('a storm of blasts keeps the wood in the hearth at a sane speed', () => {
   assert.ok(fire.scene.logs.length >= count - 1);
 });
 
+test('a rehearsal sets every kind off and leaves the fire and its own fireworks as they were', () => {
+  const run = (rehearses: boolean) => {
+    const fire = hearth(11, 390, 844), { fireworks } = fire;
+    burn(fire, 2);
+    fireworks.add('cracker', [0, 0.4, 0]);
+    const work = fire.rehearse(), cues = new Set<Cue['kind']>(), { step } = Fireworks.prototype;
+    Fireworks.prototype.step = function (...args) {
+      step.apply(this, args);
+      if (this !== fireworks) for (const { kind } of this.cues) cues.add(kind);
+    };
+    try {
+      let steps = 0;
+      burn(fire, 5, () => { if (rehearses && !work.next().done) steps++; });
+      return { cues, steps, after: JSON.stringify([fire.save(), fireworks.pieces, fire.scene.logs]) };
+    } finally { Fireworks.prototype.step = step; }
+  };
+  const rehearsed = run(true), plain = run(false);
+  assert.ok(rehearsed.steps > 60 && rehearsed.steps < 300, `${rehearsed.steps} steps`);
+  for (const kind of ['land', 'light', 'bang', 'snap', 'launch', 'rise', 'burst', 'crackle'] as const) assert.ok(rehearsed.cues.has(kind), `no ${kind}`);
+  assert.equal(plain.cues.size, 0);
+  assert.equal(rehearsed.after, plain.after);
+});
+
 test('unlit fireworks survive a reload where they lay, and a fire without them saves as before', () => {
   const fire = hearth(4, 1280, 720);
   burn(fire, 3);
