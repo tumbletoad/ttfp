@@ -1,7 +1,7 @@
 // The fireworks as you see them: the light they throw on the hearth, the pieces themselves,
 // then sparks, stars and smoke. Each pass runs only while there is something to draw.
 
-struct Lamp { p: vec3f, reach: f32, color: vec3f, pad: f32 }
+struct Lamp { p: vec3f, reach: f32, color: vec3f, soft: f32 }
 struct Lamps { count: u32, exposure: f32, pad: vec2f, list: array<Lamp, 8> }
 @group(0) @binding(30) var<uniform> L: Lamps;
 @group(0) @binding(31) var<storage, read> M: array<Mote>;
@@ -25,7 +25,7 @@ fn lamplight(p: vec3f, n: vec3f, wrap: f32) -> vec3f {
     let d2 = dot(way, way);
     let edge = max(0.0, 1.0 - d2 / (l.reach * l.reach));
     let facing = max(0.0, (dot(n, way) * inverseSqrt(d2 + 1e-6) + wrap) / (1.0 + wrap));
-    sum += l.color * (facing * edge * edge / (d2 + 0.0016));
+    sum += l.color * (facing * edge * edge / (d2 + l.soft));
   }
   return sum;
 }

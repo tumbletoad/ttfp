@@ -167,6 +167,24 @@ test('a run of flashes glows instead of blinking, more so in a narrow picture', 
   }
 });
 
+test('a light fades when others come and go, it never goes out from one step to the next', () => {
+  for (const half of [0.7, 0.21]) {
+    const { show, run } = stone(1100, half);
+    let was = 0, least = 1, lights = 0;
+    for (let i = 0; i < 12; i++) {
+      show.add(i % 2 ? 'cake' : 'string', [0.03 * (i % 7 - 3), 0.2, 0]);
+      run(i < 11 ? 0.3 : 12, () => {
+        const now = show.lamps.reduce((sum, l) => sum + l.power, 0);
+        if (was > 0.01) least = Math.min(least, now / was);
+        was = now;
+        lights = Math.max(lights, show.lamps.length);
+      });
+    }
+    assert.equal(lights, MAX_LAMPS);
+    assert.ok(least > 0.6, `in a picture ${2 * half} m wide a step leaves ${least} of the light`);
+  }
+});
+
 test('the same throws give the same show', () => {
   const show = () => {
     const { show, run } = stone(1100), log: unknown[] = [];

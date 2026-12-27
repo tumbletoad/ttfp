@@ -86,8 +86,8 @@ export class Show {
     const { order, orderU, lamp, lampU, device: { queue } } = this;
     this.flying = show.flying;
     this.lights = show.lamps.length;
-    show.lamps.forEach(({ at, color, power }, i) => {
-      lamp.set([...at, Math.min(1.1, 0.22 + 2.6 * Math.sqrt(power)), color[0] * power, color[1] * power, color[2] * power, 0], 4 + 8 * i);
+    show.lamps.forEach(({ at, color, power, spread = 0 }, i) => {
+      lamp.set([...at, Math.min(1.1, 0.22 + 2.6 * Math.sqrt(power)), color[0] * power, color[1] * power, color[2] * power, 0.0016 + spread * spread], 4 + 8 * i);
     });
     lampU[0] = this.lights;
     lamp[1] = show.exposure;
