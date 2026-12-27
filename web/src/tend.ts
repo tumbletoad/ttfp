@@ -1,10 +1,13 @@
 import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Fire, Tool } from './fire';
+import { type Firework, FIREWORKS } from './fireworks';
 import { axes } from './poses';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
 import { chopAt } from './wood';
 
-export type Action = WoodKind | 'sweep' | 'move' | 'chop' | Tool;
+export type Action = WoodKind | 'sweep' | 'move' | 'chop' | 'firework' | Tool;
+/** What went wrong: no room, too short to chop, enough fireworks, or one that lies too cool to light. */
+export type Problem = 'full' | 'short' | 'many' | 'cool';
 
 function isPiece(action?: Action): action is WoodKind {
   return action === 'log' || action === 'split' || action === 'twig';
@@ -242,9 +245,14 @@ function sprayPoint(path: Point[], remaining: number): Point {
   return end;
 }
 
-/** `bin` takes the wood dropped on it. Each of `stock` hands out its `data-piece` when dragged. */
+/** Seconds a firework lies unlit before a hint says what it needs. */
+const COOL = 6;
+/** Pixels of a wheel to the next firework, and the least milliseconds between two. */
+const WHEEL_NOTCH = 60, WHEEL_REST = 140;
+
+/** `bin` takes the wood dropped on it. Each of `stock` hands out its `data-piece` or `data-firework` when dragged. */
 export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iterable<HTMLElement>, fire: () => Fire, enabled: () => boolean,
-  changed?: (action: Action | undefined, kind: WoodKind, problem?: 'full' | 'short') => void, cover: () => (at: Point) => boolean = () => () => false) {
+  changed?: (action: Action | undefined, kind: WoodKind, problem?: Problem) => void, cover: () => (at: Point) => boolean = () => () => false) {
   let hand: Hand | undefined;
   let lifted: { before: Scene; hit: Hit; placing?: boolean; dropping?: number } | undefined;
   let sweep: PointerEvent | undefined;
@@ -256,6 +264,13 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   let stroke: { down: PointerEvent; path: Point[]; fired: boolean; wait: number } | undefined;
   const taps: (Point & { tool: Tool })[] = [];
   let kind: WoodKind = 'log';
+  let charge: Firework = 'cracker';
+  /** A firework in the hand. It has an `id` from the first tick on. One picked up from the hearth goes back there. */
+  let toss: { down: PointerEvent; last: PointerEvent; id?: number; found?: boolean; trail: Sample[]; wait: number; tile?: HTMLElement } | undefined;
+  /** Those let go since the last tick. */
+  const throws: { id?: number; kind: Firework; at: Point; v: Point }[] = [];
+  let hinted = false;
+  const reel = { left: 0, at: 0 };
   /** A press on a wood tile. It takes a piece along once it leaves the tile. */
   let pull: { down: PointerEvent; tile: HTMLElement } | undefined;
   let pulled = false;
@@ -268,7 +283,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   let heldKey = '', keyFired = false;
   let sweepExit: HTMLElement | undefined;
   let expiry = 0;
-  const busy = () => !!hand || !!lifted || !!sweep || !!stroke || !!heldKey;
+  const busy = () => !!hand || !!lifted || !!sweep || !!stroke || !!toss || !!heldKey;
   let latest: PointerEvent | undefined;
   /** A press on bare coals. A tap scuffs their ash. A hold or a drag blows on them. */
   let ash: { down: PointerEvent; at: Point; held: number; released: boolean } | undefined;
@@ -344,7 +359,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   function select(action?: Action, keyboard = false) {
     breeze = undefined;
     ash = undefined;
-    if (hand || lifted || stroke || heldKey) return;
+    if (hand || lifted || stroke || toss || heldKey) return;
     sweepExit = undefined;
     if ((action === 'move' || action === 'chop') && keyboard) aimAtWood(action);
     canvas.classList.remove('pick');
@@ -356,6 +371,54 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     if (isPiece(action)) kind = action;
     document.body.classList.toggle('aiming', !!action);
     changed?.(action, kind);
+  }
+  /** Choose the firework the next press throws. */
+  function load(next: Firework) {
+    if (toss) return;
+    charge = next;
+    if (armed === 'firework') changed?.(armed, kind);
+    else select('firework');
+  }
+  function cycle(by: number) {
+    load(FIREWORKS[(FIREWORKS.indexOf(charge) + by + FIREWORKS.length) % FIREWORKS.length]);
+  }
+  function takeToss(e: PointerEvent, tile?: HTMLElement, id?: number) {
+    mark.hidden = true;
+    latest = undefined;
+    canvas.classList.remove('pick');
+    toss = { down: e, last: e, id, found: id !== undefined, trail: [sampled(e)], tile,
+      wait: e.pointerType === 'touch' && !tile && id === undefined ? LANDING_STEPS : 0 };
+    document.body.classList.add('tossing');
+    capture(tile ?? canvas, e.pointerId);
+  }
+  function endToss() {
+    if (!toss) return;
+    const { down, tile } = toss, el = tile ?? canvas;
+    toss = undefined;
+    document.body.classList.remove('tossing');
+    if (el.hasPointerCapture(down.pointerId)) el.releasePointerCapture(down.pointerId);
+    tile?.blur();
+  }
+  /** Fireworks follow the hand and leave it in fixed steps, so a throw is as fast as the hand was. */
+  function sampleToss() {
+    const f = fire();
+    for (const thrown of throws.splice(0)) {
+      const id = thrown.id ?? f.offer(thrown.kind, thrown.at.x, thrown.at.y);
+      if (id === undefined) changed?.(armed, kind, 'many');
+      else f.fireworks.release(id, [thrown.v.x, thrown.v.y, 0]);
+    }
+    if (toss && toss.wait) toss.wait--;
+    else if (toss) {
+      const { x, y } = picture(toss.last);
+      if (toss.id !== undefined) f.carry(toss.id, x, y);
+      else if ((toss.id = f.offer(charge, x, y)) === undefined) {
+        endToss();
+        changed?.(armed, kind, 'many');
+      }
+    }
+    if (hinted || armed !== 'firework') return;
+    hinted = f.fireworks.pieces.some(p => p.state === 'ready' && !p.held && p.age > COOL);
+    if (hinted) changed?.(armed, kind, 'cool');
   }
   const capture = (el: HTMLElement, id: number) => {
     // A quick release can retire the pointer before capture. The window still gets its events.
@@ -373,8 +436,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       if (Math.abs(x) > scene.halfWidth || y < 0 || y > VIEW_HEIGHT || covered({ x, y })) return;
       const hit = scene.pick(x, y, shown);
       if (hit) grains.add(hit.log.grain);
+      const firework = fire().fireworks.active && fire().fireworks.pick(x, y);
+      if (firework) took = fire().fireworks.remove(firework.id);
     };
-    let a = from ?? at;
+    let a = from ?? at, took = false;
     const along = (b: Point) => {
       const dx = b.x - a.x, dy = b.y - a.y;
       // A cropped end between samples can keep automatic deliveries going.
@@ -390,7 +455,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     let next = scene;
     for (const grain of grains) next = next.remove(grain, 'hand');
     if (next !== scene) fire().tend(next);
-    return next !== scene ? 'wood' : undefined;
+    return next !== scene || took ? 'wood' : undefined;
   }
   function releaseKey() {
     clearTimeout(expiry);
@@ -409,6 +474,11 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   }
   function addWood(at?: Point) {
     if (busy()) return;
+    if (armed === 'firework') {
+      if (at) throws.push({ kind: charge, at, v: { x: 0, y: 0 } });
+      else if (!fire().tossIn(charge)) changed?.(armed, kind, 'many');
+      return;
+    }
     const scene = fire().scene, log = scene.fresh('hand', kind);
     const next = log && (at ? scene.place(lift(middle(log), at, true)) : quickAdd(log));
     if (log && !next) return;
@@ -495,7 +565,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
         return true;
       }
     }
-    if (e.target !== canvas || !armed || !enabled() || hand || sweep || stroke) return false;
+    if (e.target !== canvas || !armed || !enabled() || hand || sweep || stroke || toss) return false;
     if (heldKey) sweepExit = undefined;
     const dx = Number(e.key === 'ArrowRight') - Number(e.key === 'ArrowLeft');
     const dy = Number(e.key === 'ArrowUp') - Number(e.key === 'ArrowDown');
@@ -514,7 +584,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
         const reveal = mark.hidden && (armed === 'move' || armed === 'chop' || armed === 'sweep');
         showAim();
         if (reveal) return true;
-        if (isPiece(armed)) addWood(aim);
+        if (isPiece(armed) || armed === 'firework') addWood({ ...aim });
         else if (armed === 'move') move();
         else if (armed === 'chop') chop();
         else {
@@ -572,6 +642,9 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     if (wheel && armed && armed !== 'sweep') return;
     if (!enabled() && !tile) return;
     mark.hidden = true;
+    const from = tile?.dataset.firework as Firework | undefined;
+    if (from) load(from);
+    if (from || (!wheel && !tile && armed === 'firework')) return takeToss(e, tile);
     if (!wheel && !tile && (isTool(armed) || armed === 'chop')) {
       stroke = { down: e, path: [picture(e)], fired: false, wait: e.pointerType === 'touch' ? LANDING_STEPS : 0 };
       if (armed === 'chop') { aim = picture(e); showAim(); }
@@ -602,6 +675,9 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     if (!pickup) select();
     const before = fire().scene;
     const at = picture(e);
+    // A firework that waits can be laid somewhere else.
+    const found = fresh || pickup ? undefined : fire().grab(at.x, at.y);
+    if (found !== undefined) return takeToss(e, undefined, found);
     const log = fresh ? before.fresh('hand', kind) : undefined;
     if (fresh && !log) return changed?.(undefined, kind, 'full');
     const reach = e.pointerType === 'touch' ? 7 * VIEW_HEIGHT / canvas.clientHeight : 0;
@@ -681,6 +757,12 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     stopSpraying();
     fire().cease();
     endSweep();
+    throws.length = 0;
+    if (toss?.id !== undefined) {
+      if (toss.found) fire().fireworks.release(toss.id, [0, 0, 0]);
+      else fire().fireworks.remove(toss.id);
+    }
+    endToss();
     const held = lifted ?? hand;
     if (held) fire().tend(held.before.resume(fire().scene, held.hit.log.grain), false);
     lifted = undefined;
@@ -706,6 +788,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       else breeze.from = last;
     }
     if (first && ++first.held >= HOLD) start();
+    if (toss || throws.length || (armed === 'firework' && !hinted)) sampleToss();
     if (ash && !ash.released && ++ash.held >= HOLD) {
       const { pointerId } = ash.down;
       if (!canvas.hasPointerCapture(pointerId)) capture(canvas, pointerId);
@@ -729,7 +812,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   }
 
   function sampleHand(between = false) {
-    if (stroke) return;
+    if (stroke || toss) return;
     if (!between && hand?.pinch) twist(hand, hand.pinch);
     const tilt = hand?.trim?.tilt;
     const queued = tilt && (tilt.delta || tilt.at !== tilt.goal);
@@ -743,7 +826,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       const { x, y } = picture(e);
       if (armed === 'chop') { aim = { x, y }; showAim(); }
       const pick = !armed || (armed === 'move' && !lifted);
-      canvas.classList.toggle('pick', pick && enabled() && !!fire().scene.pick(x, y, fire().shown));
+      canvas.classList.toggle('pick', pick && enabled() && (!!fire().scene.pick(x, y, fire().shown) || (!armed && fire().fireworks.pick(x, y)?.state === 'ready')));
       return;
     }
     const { down, fresh, hit } = hand;
@@ -871,12 +954,22 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     if (e.isPrimary) pulled = false;
     // Two fingers mean to zoom. What the first one landed on must not be lost.
     else if (e.pointerType === 'touch') {
-      if (armed === 'sweep' || armed === 'chop' || isTool(armed)) first = undefined;
-      if (waiting || stroke && !stroke.fired) letGo();
+      if (armed === 'sweep' || armed === 'chop' || armed === 'firework' || isTool(armed)) first = undefined;
+      if (waiting || stroke && !stroke.fired || toss && toss.id === undefined) letGo();
     }
   }, true);
   function scroll(e: WheelEvent) {
     if (e.ctrlKey || e.metaKey || e.altKey || !(e.deltaX || e.deltaY)) return;
+    if (armed === 'firework' && !toss && e.target === canvas) {
+      const by = (e.deltaY || e.deltaX) * (e.deltaMode ? PIXELS_PER_NOTCH / 3 : 1);
+      // A new direction starts over, and a free wheel runs through them slowly enough to stop at one.
+      reel.left = reel.left * by < 0 ? by : reel.left + by;
+      if (Math.abs(reel.left) < WHEEL_NOTCH || e.timeStamp - reel.at < WHEEL_REST) return;
+      cycle(Math.sign(reel.left));
+      reel.left = 0;
+      reel.at = e.timeStamp;
+      return;
+    }
     if (!hand || hand.last.type === 'pointerup' || hand.down.pointerType !== 'mouse' || (hand.fresh && !hand.dragged)) return;
     e.preventDefault();
     // Shift can arrive as either axis. One wheel notch is about three lines or 100 CSS pixels.
@@ -1014,6 +1107,22 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       else if (e.type === 'pointerup') ash.released = true;
     }
     if (heldKey) return;
+    if (toss) {
+      if (e.pointerId !== toss.down.pointerId) return;
+      if (e.type === 'pointermove' && !(e.buttons & 1)) return cancel();
+      const { id, tile, trail, down } = toss, coalesced = e.getCoalescedEvents?.();
+      if (e.type === 'pointermove' || moved(toss.last, e)) for (const point of coalesced?.length ? coalesced : [e]) trail.push(sampled(point));
+      while (trail.length > 2 && trail[1].t < e.timeStamp / 1000 - 0.25) trail.shift();
+      toss.last = e;
+      if (moved(down, e)) toss.wait = 0;
+      if (e.type !== 'pointerup') return;
+      const at = picture(e), target = document.elementFromPoint(e.clientX, e.clientY);
+      // Back on the tiles, or out of the window, it was not meant for the fire.
+      if (clearance(e) < 0 || bin.contains(target) || tile?.parentElement?.contains(target)) return letGo();
+      trail.push(sampled(e));
+      throws.push({ id, kind: charge, at, v: moved(down, e) ? fling(trail) : { x: 0, y: 0 } });
+      return endToss();
+    }
     if (!mark.hidden && e.type === 'pointermove' && (armed !== 'chop' || e.target !== canvas)) mark.hidden = true;
     if (stroke) {
       if (e.pointerId !== stroke.down.pointerId) return;
@@ -1115,6 +1224,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       if (event === 'pointercancel' && pull?.down.pointerId === e.pointerId) pull = undefined;
       if (hand?.pinch?.other.pointerId === e.pointerId) hand.pinch = undefined;
       if (sweep?.pointerId === e.pointerId ||
+          toss?.down.pointerId === e.pointerId ||
           stroke?.down.pointerId === e.pointerId ||
           (hand?.down.pointerId === e.pointerId && hand.last.type !== 'pointerup')) letGo();
     });
@@ -1122,8 +1232,10 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   window.addEventListener('blur', cancel);
   window.addEventListener('resize', cancel);
   document.addEventListener('visibilitychange', cancel);
-  return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, leaveRemote, shortcut, addWood, drop,
+  return { sample, between: () => sampleHand(true), stopSpraying, cancel, picture, select, key, leaveRemote, shortcut, addWood, drop, load, cycle,
     get busy() { return busy(); },
+    /** The kind of firework the next press throws. */
+    get charge() { return charge; }, set charge(next) { charge = next; },
     get lifting() { return !!lifted; },
     get armed() { return armed; }, get kind() { return kind; },
     /** Whether the last press took a piece along from its tile, so the click after it adds nothing. */

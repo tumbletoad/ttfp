@@ -9,7 +9,7 @@ import { crumble, lasts } from './crumble';
 import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth, type V3 } from './scene';
 import { type Tool, Wood } from './wood';
 import { type Dab, Flight } from './flight';
-import { Fireworks, type Hearth, MAX_GUSTS } from './fireworks';
+import { type Firework, Fireworks, type Hearth, MAX_GUSTS, spot } from './fireworks';
 import { type Liquid } from './film';
 import { douse, Runoff, shown } from './runoff';
 import { Poses } from './poses';
@@ -485,6 +485,37 @@ export class Fire {
     const glow = this.bed.at(x, z) * Number(base > FLOOR + 0.01) * Number(Math.abs(x) < this.volume.grid.step[STEP.reach]);
     const low = power * glow * Math.exp(-Math.max(0, y - base - 0.02) / 0.06);
     if (low > 0.03) this.knocks.push({ x, y: base - SLANT * z, sparks: Math.ceil(22 * low) });
+  }
+
+  /** Hold a new firework at a point of the picture. Undefined while the hearth has enough of them. */
+  offer(kind: Firework, x: number, y: number): number | undefined {
+    return this.fireworks.add(kind, this.spot(x, y), undefined, true)?.id;
+  }
+
+  /** Take a waiting firework shown at a point of the picture, unless wood stands before it. */
+  grab(x: number, y: number): number | undefined {
+    const piece = this.fireworks.active ? this.fireworks.pick(x, y) : undefined;
+    if (!piece || (piece.state !== 'ready' && piece.state !== 'lit')) return undefined;
+    const wood = this.scene.pick(x, y, this.shown)?.point[2] ?? -1;
+    if (wood > Math.max(piece.a[2], piece.b[2]) + 0.005) return undefined;
+    piece.held = true;
+    return piece.id;
+  }
+
+  carry(id: number, x: number, y: number): void {
+    this.fireworks.carry(id, this.spot(x, y));
+  }
+
+  /** Lay a firework in the pile, somewhere the bed burns. */
+  tossIn(kind: Firework): boolean {
+    const x = 1.2 * (Math.random() - 0.5) * Math.min(this.scene.bedHalf, this.volume.grid.step[STEP.reach]);
+    const id = this.offer(kind, x, BED_TOP + 0.2);
+    return id !== undefined && this.fireworks.release(id, [0, 0, 0]);
+  }
+
+  private spot(x: number, y: number): V3 {
+    this.world.half = this.scene.halfWidth;
+    return spot(x, y, this.world, this.scene.pick(x, y)?.point);
   }
 
   /** The fireworks move and burn before the wood takes this step, so it feels their blasts at once. */

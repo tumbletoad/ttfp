@@ -6,7 +6,7 @@ import { awake } from './awake';
 import { BED_SURFACE, BED_TOP, VIEW_HEIGHT } from './camera';
 import { controls, fresh, KNOBS } from './controls';
 import { Fire, type SavedFire, type Tending } from './fire';
-import type { Firework } from './fireworks';
+import { type Firework, FIREWORKS } from './fireworks';
 import { Governor, recoveryLevel } from './govern';
 import { DT, sampleSteps } from './grid';
 import { Kernels } from './volume';
@@ -15,7 +15,7 @@ import { Meter } from './meter';
 import { batch, FPS, type Fps, rateCap, Refresh } from './pace';
 import { FLAT, LABEL, TALL, UI_SIZES, type UiSize, fit, hits } from './size';
 import { cpu } from './profile';
-import { type Action, tending } from './tend';
+import { type Action, type Problem, tending } from './tend';
 import { type RecordState, type Recording, Recorder, summary } from './record';
 import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
@@ -46,6 +46,8 @@ const preferences = (): Storage => preview ? sessionStorage : localStorage;
 /** How long the cue stays after the mouse moves, and the tiles after a tap, ms. */
 const MOUSE_REST = 1200;
 const TOOLS_REST = 8000;
+/** How long the rack of fireworks stays bright, ms. */
+const RACK_REST = 3500;
 /** The menu button, or the key beside the bare readings, and its gap, at the text's own size. */
 const OFF = 50;
 
@@ -86,12 +88,14 @@ interface Stored extends Partial<Params>, SoundSettings {
   awake?: boolean;
   ui?: UiSize;
   tending?: Tending;
+  /** The kind of firework last in hand. */
+  firework?: Firework;
   /** Devices lost in a row, each followed by a reload a level lower. */
   losses?: number;
   /** Different losses can leave the same count and level. */
   lossId?: string;
 }
-const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'brightness', 'meter', 'awake', 'ui', 'tending', 'sound', 'volume', ...KNOBS, 'losses', 'lossId'] as const;
+const STORED = ['level', 'settled', 'unplugged', 'fps', 'quality', 'brightness', 'meter', 'awake', 'ui', 'tending', 'firework', 'sound', 'volume', ...KNOBS, 'losses', 'lossId'] as const;
 /** Reloads after losing the device before the page gives up and says so. */
 const MOST_RECOVERIES = 2;
 /** How long the fire must burn after a reload before losing the device counts afresh, seconds. */
@@ -107,6 +111,7 @@ function load(): Stored {
     if (!QUALITIES.some(q => q === stored.quality)) delete stored.quality;
     if (!BRIGHTNESS.some(b => b === stored.brightness)) delete stored.brightness;
     if (!FPS.some(f => f === stored.fps)) delete stored.fps;
+    if (!FIREWORKS.some(f => f === stored.firework)) delete stored.firework;
     if (typeof stored.meter !== 'boolean') delete stored.meter;
     if (!Number.isInteger(stored.level)) delete stored.level;
     for (const key of ['settled', 'unplugged'] as const) if (!LEVELS.some((_, i) => i === stored[key])) delete stored[key];
@@ -456,10 +461,13 @@ async function start(): Promise<void> {
   const actionOf = (tile: HTMLElement) => (tile.dataset.piece ?? tile.dataset.tool) as Action;
   // Use the tile drawing for both the native pointer and the arrow-key sight.
   // The small cross marks the exact hit, clear of the tool and the cut line.
-  const cursors = new Map<Action, string>();
-  for (const tile of tools) {
-    const action = actionOf(tile);
-    if (action !== 'move' && action !== 'chop' && action !== 'sweep') continue;
+  const cursors = new Map<Action | Firework, string>();
+  const rack = document.querySelector<HTMLElement>('#rack')!;
+  const kinds = Array.from(rack.querySelectorAll<HTMLButtonElement>('button'));
+  const fireworkOf = (tile: HTMLElement) => tile.dataset.firework as Firework;
+  for (const tile of [...tools, ...kinds]) {
+    const action = tile.dataset.firework ? fireworkOf(tile) : actionOf(tile);
+    if (action !== 'move' && action !== 'chop' && action !== 'sweep' && !tile.dataset.firework) continue;
     const paths = tile.querySelector('svg')!.innerHTML;
     const image = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="none" stroke-linecap="round" stroke-linejoin="round">
       <path d="M2 6h8M6 2v8" stroke="#1b1009" stroke-width="4"/>
@@ -473,33 +481,67 @@ async function start(): Promise<void> {
   // Each tile lists its number and any letter.
   const toolKeys = new Map(tools.flatMap(b => b.getAttribute('aria-keyshortcuts')!.toLowerCase().split(' ').map(key => [key, actionOf(b)] as const)));
   let notice = 0;
-  const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, pieces, () => fire, () => !panel.open && (!thermo.on || !!hands.armed || hands.busy) && view === window, (action, kind, problem) => {
+  const PROBLEMS: Record<Problem, [cue: string, said: string]> = {
+    full: ['Hearth full', 'Hearth full. Remove a piece first.'],
+    short: ['Too short to chop', 'That piece is too short to chop.'],
+    many: ['Enough for now', 'The hearth has enough fireworks. Let some burn first.'],
+    cool: ['Too cool to light. Try the blowtorch', 'It lies too cool to light. Use the blowtorch, or lay it closer to the flames.'],
+  };
+  /** The rack of fireworks fades once nobody has touched anything for a while. */
+  let calm = 0;
+  const stirRack = (): void => {
+    if (rack.hidden) return;
+    rack.classList.remove('quiet');
+    clearTimeout(calm);
+    calm = window.setTimeout(() => rack.classList.add('quiet'), RACK_REST);
+  };
+  for (const event of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'focusin']) window.addEventListener(event, stirRack, { capture: true, passive: true });
+  const showRack = (on: boolean): void => {
+    for (const k of kinds) {
+      const chosen = fireworkOf(k) === hands.charge;
+      k.setAttribute('aria-checked', String(chosen));
+      k.tabIndex = chosen ? 0 : -1;
+    }
+    if (on === !rack.hidden) return;
+    if (!on && rack.contains(document.activeElement)) canvas.focus();
+    rack.hidden = !on;
+    stirRack();
+  };
+  const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, [...pieces, ...kinds], () => fire, () => !panel.open && (!thermo.on || !!hands.armed || hands.busy) && view === window, (action, kind, problem) => {
     clearTimeout(notice);
     // Without a tool in hand the whole message shows by itself.
     said.classList.toggle('said', !problem || !held.hidden);
     if (problem) {
-      showCue(problem === 'short' ? 'Too short to chop' : 'Hearth full');
-      said.textContent = problem === 'short' ? 'That piece is too short to chop.' : 'Hearth full. Remove a piece first.';
+      showCue(PROBLEMS[problem][0]);
+      said.textContent = PROBLEMS[problem][1];
       notice = window.setTimeout(() => {
         said.textContent = '';
         said.classList.add('said');
         showCue();
-      }, 2400);
+      }, problem === 'cool' ? 5000 : 2400);
       return;
     }
+    const lighting = action === 'firework';
+    if (lighting) {
+      void renderer.prepareShow();
+      if (stored.firework !== hands.charge) save({ firework: stored.firework = hands.charge });
+    }
+    showRack(lighting);
     for (const b of tools) b.setAttribute('aria-pressed', String(actionOf(b) === action));
-    const cursor = action && cursors.get(action);
+    const cursor = action && cursors.get(lighting ? hands.charge : action);
     document.body.classList.toggle('wood-tool', !!cursor);
     document.body.style.setProperty('--wood-cursor', cursor ?? '');
     held.hidden = !action;
-    lay.hidden = action !== kind;
+    lay.hidden = action !== kind && !lighting;
     cue = action === 'water' ? 'Spray water' : action === 'fuel' ? 'Spray fuel' :
       action === 'torch' ? 'Blowtorch' : action === 'sweep' ? 'Remove wood' :
-      action === 'chop' ? 'Chop a log' : action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') : 'Place ' + kind;
+      action === 'chop' ? 'Chop a log' : action === 'move' ? (hands.lifting ? 'Set wood down' : 'Pick up wood') :
+      lighting ? kinds.find(k => fireworkOf(k) === hands.charge)!.textContent!.trim() : 'Place ' + kind;
     showCue();
     said.textContent = action === 'move' ? cue + '. Tap a spot or aim with the arrows and press Enter. Escape cancels.' :
       action === 'sweep' && remote ? 'Tap OK to remove one piece. Then press Down to aim again or OK to exit.' :
       action === 'sweep' ? 'Drag to remove wood or hold Enter and use the arrows. Release to stop.' :
+      lighting ? cue + '. Tap the hearth or aim with the arrows and press Enter. N chooses the next kind. Escape puts them away.' :
       action ? cue + ' on the hearth. Aim with arrows and press Enter. Escape cancels.' : '';
   }, () => {
     // Sample the moving strip once per stroke segment.
@@ -511,6 +553,8 @@ async function start(): Promise<void> {
       return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
     };
   });
+
+  if (stored.firework) hands.charge = stored.firework;
 
   const light = (start: SavedFire | Opening = 'stack'): void => {
     cpu?.open('light');
@@ -581,6 +625,8 @@ async function start(): Promise<void> {
     style.setProperty('--rows', String(rows));
     bar.classList.toggle('wrap', rows > 1);
     bar.classList.toggle('narrow', rows > 2);
+    bar.classList.toggle('tight', rows > 3);
+    style.setProperty('--rack', Math.min(tile, Math.max(44, 60 * ui)) + 'px');
     document.body.classList.toggle('roomy', roomy = room);
     document.body.classList.toggle('crowded', crowded);
     document.body.classList.toggle('beneath', beneath);
@@ -773,6 +819,12 @@ async function start(): Promise<void> {
     if (e.detail && touched) hideControls();
   };
   for (const tile of toolbar) tile.addEventListener('click', e => use(tile, e));
+  for (const k of kinds) k.addEventListener('click', e => {
+    if (!e.detail || !hands.pulled) hands.load(fireworkOf(k));
+    canvas.focus();
+  });
+  // The first firework should not wait for its picture.
+  tools.find(t => t.dataset.tool === 'firework')!.addEventListener('pointerenter', () => void renderer.prepareShow(), { once: true });
   intent.addEventListener('click', () => {
     hands.cancel();
     canvas.focus();
@@ -1054,7 +1106,16 @@ async function start(): Promise<void> {
     }
     // Holding Up must still reach and use the very top of the fire.
     const pastTop = remote && key === 'arrowup' && !e.repeat && !e.shiftKey;
-    if (hands.key(e, pastTop || (remote && key === 'enter') ? intent : undefined)) {
+    const pastFoot = remote && key === 'arrowdown' && !e.repeat && !rack.hidden && kinds.find(k => !k.tabIndex);
+    if (hands.key(e, pastFoot || (pastTop || (remote && key === 'enter') ? intent : undefined))) {
+      e.preventDefault();
+      return;
+    }
+    if (rack.contains(e.target as Node) && key.startsWith('arrow')) {
+      if (key === 'arrowleft' || key === 'arrowright') {
+        hands.cycle(key === 'arrowright' ? 1 : -1);
+        kinds.find(k => !k.tabIndex)!.focus();
+      } else canvas.focus();
       e.preventDefault();
       return;
     }
@@ -1097,7 +1158,8 @@ async function start(): Promise<void> {
         if (armed === tool) hands.cancel();
         else choose(tool, true);
       });
-    } else if (key === 'a') hands.shortcut(addWood);
+    } else if (key === 'n' && hands.armed === 'firework') hands.shortcut(() => hands.cycle(e.shiftKey ? -1 : 1));
+    else if (key === 'a') hands.shortcut(addWood);
     else if (hands.busy) return;
     else if (key === '0') measure(() => thermo.cycle());
     else if (key === 't') measure(() => thermo.glance());

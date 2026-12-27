@@ -56,7 +56,7 @@ button, .row, .choices label { display: flex; justify-content: center; align-ite
 
 /* The tiles hang above the window until the pointer nears the top, a tap or the keyboard calls them. */
 #bar, #gear { position: fixed; top: var(--top); z-index: 1; opacity: 0; pointer-events: none; transform: translateY(calc(-60% - var(--top))); transition: transform .22s ease-in, opacity .18s; }
-#bar { left: var(--left); right: var(--right); width: max-content; margin-inline: auto; display: flex; gap: calc(var(--tile) * .29); }
+#bar { left: var(--left); right: var(--right); width: max-content; margin-inline: auto; display: flex; gap: calc(var(--tile) * .27); }
 #bar > div { display: flex; gap: var(--gap); }
 #gear { right: var(--right); }
 body.tools :is(#bar, #gear), .carrying #bar {
@@ -92,9 +92,10 @@ body:is(.measuring, .aiming):not(.mouse, .remote, .tools, .carrying, .sweeping, 
 }
 [data-tool=water] { color: #a6dbe7; }
 [data-tool=torch] { color: #ff9b69; }
+[data-tool=firework] { color: #f7b2cf; }
 /* A finger leaves its last tile hovered. */
 .tile:active, :where(.mouse) .tile:hover { background: linear-gradient(165deg, #40291a, #22160f 70%); }
-.tile:is([aria-pressed=true], .target, [aria-expanded=true]) {
+.tile:is([aria-pressed=true], .target, [aria-expanded=true], [aria-checked=true]) {
   background: radial-gradient(circle at 50% 115%, #9a4d1c, #3f2212 75%);
   box-shadow: inset 0 0 0 2px #ffab5c, inset 0 2px 2px -1px #ffe6c2, 0 0 calc(var(--tile) * .22) #ff8a3a73;
 }
@@ -132,21 +133,46 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 /* Without keys the hints are only noise, except in the list of shortcuts. */
 .keyless :is(.tile, #held, #fire, #display) kbd { display: none; }
 [data-piece] { touch-action: none; }
-#bar.wrap { display: grid; grid-template-columns: repeat(3, var(--tile)) 4px repeat(3, var(--tile)); gap: var(--gap); }
+#bar.wrap { display: grid; grid-template-columns: repeat(3, var(--tile)) 4px repeat(4, var(--tile)); gap: var(--gap); }
 #bar.wrap > div { display: contents; }
 /* What adds to the fire takes the lower rows, nearest the hand. The thermometer joins Settings at the top right. */
-#bar.wrap :is([data-piece], [data-tool=water], [data-tool=fuel], [data-tool=torch]) { grid-row: 2; }
+#bar.wrap :is([data-piece], [data-tool=water], [data-tool=fuel], [data-tool=torch], [data-tool=firework]) { grid-row: 2; }
 #bar.wrap [data-tool=water] { grid-column: 5; }
 #bar.wrap [data-tool=fuel] { grid-column: 6; }
 #bar.wrap [data-tool=torch] { grid-column: 7; }
-#bar.wrap #probe { grid-area: 1 / 6; }
-#bar.wrap #speaker { grid-area: 1 / 5; }
-#bar.narrow { grid-template-columns: repeat(4, var(--tile)); }
-#bar.narrow :is([data-tool=water], [data-tool=fuel], [data-tool=torch]) { grid-area: 3 / auto; }
-#bar.narrow #probe { grid-area: 2 / 4; }
-#bar.narrow #speaker { grid-area: 3 / 4; }
-#bar.wrap ~ #gear { right: calc((100vw - var(--left) - var(--right) - 6 * var(--tile) - 6 * var(--gap) - 4px) / 2 + var(--right)); }
-#bar.narrow ~ #gear { right: calc((100vw - var(--left) - var(--right) - 4 * var(--tile) - 3 * var(--gap)) / 2 + var(--right)); }
+#bar.wrap [data-tool=firework] { grid-column: 8; }
+#bar.wrap #probe { grid-area: 1 / 7; }
+#bar.wrap #speaker { grid-area: 1 / 6; }
+#bar.narrow { grid-template-columns: repeat(5, var(--tile)); }
+#bar.narrow :is([data-tool=water], [data-tool=fuel], [data-tool=torch], [data-tool=firework]) { grid-area: 3 / auto; }
+#bar.narrow #probe { grid-area: 2 / 5; }
+#bar.narrow #speaker { grid-area: 2 / 4; }
+#bar.tight { grid-template-columns: repeat(4, var(--tile)); }
+#bar.tight #probe { grid-area: 2 / 4; }
+#bar.tight #speaker { grid-area: 4 / 1; }
+#bar.wrap ~ #gear { right: calc((100vw - var(--left) - var(--right) - 7 * var(--tile) - 7 * var(--gap) - 4px) / 2 + var(--right)); }
+#bar.narrow ~ #gear { right: calc((100vw - var(--left) - var(--right) - 5 * var(--tile) - 4 * var(--gap)) / 2 + var(--right)); }
+#bar.tight ~ #gear { right: calc((100vw - var(--left) - var(--right) - 4 * var(--tile) - 3 * var(--gap)) / 2 + var(--right)); }
+
+/* The kinds of fireworks lie in a rack at the bottom while the tool is out. Drag one onto the fire, or choose it and tap. */
+#rack {
+  position: fixed; z-index: 1; bottom: var(--bottom); left: var(--left); right: var(--right); width: max-content; max-width: calc(100vw - var(--left) - var(--right));
+  margin-inline: auto; padding: 5px; box-sizing: border-box; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px;
+  border-radius: calc(var(--rack, 44px) * .2 + 5px); background: #0d0705a6; transition: opacity .35s;
+}
+#rack .tile { width: var(--rack, 44px); min-height: var(--rack, 44px); border-radius: calc(var(--rack, 44px) * .2); touch-action: none; }
+#rack .tip { top: auto; bottom: calc(100% + 11px); translate: calc(-50% + var(--aside, 0px)); }
+#rack:not(:has(:hover, :focus-visible)) [aria-checked=true] .tip, #rack .tile:focus-visible .tip, .mouse #rack .tile:hover .tip { opacity: 1; }
+/* The show needs no frame. A mouse, a finger or a key brings the rack back. */
+#rack.quiet { opacity: .3; }
+.mouse #rack.quiet { opacity: 0; }
+#rack.quiet .tip, .tossing #rack .tip { opacity: 0 !important; }
+.tossing #rack { opacity: .25; pointer-events: none; }
+body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) #rack { opacity: 0; pointer-events: none; }
+/* The thermometer has the bottom of the window. */
+.measuring #rack { bottom: auto; top: calc(var(--top) + 54px * var(--ui)); }
+.measuring #rack .tip { bottom: auto; top: calc(100% + 11px); }
+.measuring.tools #rack { opacity: 0; pointer-events: none; }
 
 /* A quiet handle shows where the tiles are. */
 #cue {
@@ -213,7 +239,7 @@ body.roomy #panel { top: calc(var(--bar-bottom) + 12px); --above: calc(var(--bar
 #panel[open] { opacity: 1; }
 @starting-style { #panel[open] { opacity: 0; } }
 #panel::backdrop, #paused::backdrop { background: transparent; }
-body:has(#paused[open]) :is(#meter, #thermo, #tend-said, #bar, #gear, #cue) { visibility: hidden; }
+body:has(#paused[open]) :is(#meter, #thermo, #tend-said, #bar, #gear, #cue, #rack) { visibility: hidden; }
 body:has(#paused[open]) > canvas:first-child { object-fit: contain; }
 #paused {
   inset: var(--top) var(--right) auto var(--left); margin: auto; padding: 5px; box-sizing: border-box;
@@ -423,9 +449,9 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .tile kbd { forced-color-adjust: none; color: inherit !important; }
   /* Highlight can be translucent, so a chosen tile swaps its two colors. */
   :where(.mouse) .tile:hover { outline: 2px solid Highlight; outline-offset: 1px; }
-  .tile:is([aria-pressed=true], [aria-expanded=true], .target) { background: ButtonText !important; color: ButtonFace; border: 3px double ButtonFace; }
+  .tile:is([aria-pressed=true], [aria-expanded=true], [aria-checked=true], .target) { background: ButtonText !important; color: ButtonFace; border: 3px double ButtonFace; }
   .knob { background: ButtonFace !important; color: ButtonText; border: 1px solid ButtonBorder; }
-  .tip, #cue, #held, #tend-said:not(.said) { background: Canvas !important; color: CanvasText; border: 1px solid CanvasText !important; }
+  .tip, #cue, #held, #rack, #tend-said:not(.said) { background: Canvas !important; color: CanvasText; border: 1px solid CanvasText !important; }
   #sound-said, #first-mute { background: Canvas; color: CanvasText; border: 1px solid CanvasText; }
   /* The display and the map's colors carry their own high contrast. */
   #lcd, [data-scale], #reticle { forced-color-adjust: none; }
@@ -438,7 +464,7 @@ dd { color: #d2bdab; text-align: right; text-wrap: balance; }
   .row input::before { display: none; }
 }
 body.afloat > :not(#home), body:not(.afloat) > #home,
-body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #bar, #cue, #held, #meter, #thermo, #aim, #cut), #aim[hidden] + #cut { display: none; }
+body:not(.afloat) > canvas:first-child[hidden] ~ :is(button, #bar, #cue, #held, #rack, #meter, #thermo, #aim, #cut), #aim[hidden] + #cut { display: none; }
 #home { position: fixed; inset: 0; margin: auto; width: max-content; height: 44px; padding-inline: 16px; color: var(--dim); box-shadow: inset 0 0 0 1px var(--line); }
 #home:hover { color: var(--cream); }
 #thermo, #aim { pointer-events: none; }
@@ -684,6 +710,8 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M9 16.500h9l3-5.500h7v7l2 2.500V38q0 3-3 3H9q-3 0-3-3V19.500q0-3 3-3Z"/><path d="M12.5 24.5 23.5 34.500M23.5 24.5 12.5 34.500M20 7h9"/><path d="M38.5 25.500c-1.5 3.5-4 5.5-4 8.500a4 4 0 0 0 8 0c0-3-2.5-5-4-8.500Z"/></svg><kbd aria-hidden="true">8</kbd><span class="tip">Fuel</span></button>
 <button type="button" class="tile" data-tool="torch" aria-pressed="false" aria-keyshortcuts="9 B">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M22 42C12.5 40 9.5 32 13 25c1-2.2 2.2-3.8 2.5-6.5 2.8 1.5 4 3.8 4 6.5 4.5-4 6-10.5 4-18 8.5 5 14.5 13.5 14.5 21.5 0 7-4.5 12.5-11.5 13.5"/><path d="M24 42c-4-1.5-5-5.5-2.5-9 1.2-1.7 2.5-3 2.8-5.5 4 3.5 7 10.5 2.2 14.5"/><path d="M9.5 7v8M5.5 11h8"/></svg><kbd aria-hidden="true">9</kbd><span class="tip">Blowtorch</span></button>
+<button type="button" class="tile" data-tool="firework" aria-pressed="false" aria-keyshortcuts="C" aria-description="Lay fireworks in the hearth. They wait until the fire or the blowtorch lights them.">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 12.500V5M28.500 14.500l5.500-5.500M30.500 19h7.500M28.500 23.500l5.500 5.500M19.500 23.500 14 29M17.500 19H10M19.500 14.500 14 9"/><path d="M24 19v0M40 10.500v0M8.500 11v0M39 27v0M9.500 27v0" stroke-width="3.6"/><path d="M24 26c.3 6.500-.5 11.500-3 17"/></svg><kbd aria-hidden="true">C</kbd><span class="tip">Fireworks</span></button>
 </div>
 <div role="group" aria-label="Thermometer and sound">
 <button type="button" class="tile" id="probe" aria-pressed="false" aria-keyshortcuts="0">
@@ -697,6 +725,20 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <div id="held" hidden>
 <button id="intent" type="button"><span></span><span class="said"> — cancel</span><kbd aria-hidden="true">Esc</kbd><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14m0-14L5 19"/></svg></button>
 <button id="lay" type="button" aria-keyshortcuts="A">Add for me<kbd aria-hidden="true">A</kbd></button>
+</div>
+<div id="rack" role="radiogroup" aria-label="Fireworks" hidden>
+<button type="button" class="tile" role="radio" data-firework="cracker" aria-checked="true">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="m8.500 31.500 17.500-17.500 8.500 8.500L17 40Z"/><path d="m13 27 8.500 8.500M21.500 18.500 30 27"/><path d="M30.500 18c4-2.500 2.500-6 6.500-7"/><path d="M41 4.500v3M44.500 10.500h-2.500M43.500 6.500 41.800 8"/></svg><span class="tip">Firecracker</span></button>
+<button type="button" class="tile" role="radio" data-firework="string" aria-checked="false" tabindex="-1">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 17c9-7 25-7.500 34-2.500 3.500 2 5-.5 4.500-4.500"/><path d="M7.500 18.500h5.500V34H7.500ZM16.500 15.500H22V32h-5.500ZM25.500 15.500H31V32h-5.500ZM34.500 18.500H40V34h-5.500Z"/></svg><span class="tip">Cracker string</span></button>
+<button type="button" class="tile" role="radio" data-firework="spinner" aria-checked="false" tabindex="-1">
+<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="24" r="4.500"/><path d="M24 19.500C23.500 12 28 6.500 36.500 8M28.500 24c7.500-.5 13 4 11.500 12.500M24 28.500c.5 7.500-4 13-12.500 11.500M19.500 24C12 24.500 6.500 20 8 11.500"/></svg><span class="tip">Spinner</span></button>
+<button type="button" class="tile" role="radio" data-firework="fountain" aria-checked="false" tabindex="-1">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="m16.500 42 5-15h5l5 15Z"/><path d="M24 21.500V6M20.500 22C19.500 14 15.500 10.500 9.500 12M27.500 22c1-8 5-11.500 11-10M22 21c-.5-7-2.500-12-6-15M26 21c.5-7 2.500-12 6-15"/></svg><span class="tip">Fountain</span></button>
+<button type="button" class="tile" role="radio" data-firework="rocket" aria-checked="false" tabindex="-1">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c4 4 5.500 8 5.500 12.500V28h-11V16.500C18.500 12 20 8 24 4Z"/><path d="M18.500 17h11M18.500 21l-5.500 8.500 5.500-1.500M29.500 21l5.500 8.500-5.500-1.500M24 28v16M20 32.500v4M28 32.500v4"/></svg><span class="tip">Rocket</span></button>
+<button type="button" class="tile" role="radio" data-firework="cake" aria-checked="false" tabindex="-1">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M9 29h30v13H9ZM13.500 29v-4.500h5V29M21.500 29v-4.500h5V29M29.500 29v-4.500h5V29"/><path d="M24 19.500V13M15 19.500 11.500 15M33 19.500l3.500-4.500M24 9V5M20.500 7h7M8.500 11.500v-4M6.500 9.500h4M39.500 11.500v-4M37.500 9.500h4"/></svg><span class="tip">Cake box</span></button>
 </div>
 <button id="menu" class="knob" type="button" tabindex="-1" aria-label="Show the tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.500h16M4 12h16M4 17.500h16"/></svg></button>
 <p id="tend-said" class="said" role="status"></p>
@@ -903,6 +945,17 @@ Fresh fire<kbd aria-hidden="true">R</kbd>
 <dt>Drop one on the fire</dt><dd>Click or tap its tile</dd>
 <dt>Choose the spot</dt><dd>Drag it from its tile, or press <kbd>4</kbd> <kbd>5</kbd> <kbd>6</kbd> and aim</dd>
 <dt>Add the last kind again</dt><dd><kbd>A</kbd></dd>
+</dl>
+</details>
+<details name="help">
+<summary>Fireworks<span aria-hidden="true"><kbd>C</kbd> <kbd>N</kbd> <kbd>A</kbd></span></summary>
+<dl>
+<dt>Take them out</dt><dd><kbd>C</kbd></dd>
+<dt>Choose a kind</dt><dd><kbd>N</kbd>, scroll or the rack</dd>
+<dt>Lay one</dt><dd>Tap a spot, or aim and press <kbd>Enter</kbd></dd>
+<dt>Throw one</dt><dd>Drag and flick, also from the rack</dd>
+<dt>Lay one for me</dt><dd><kbd>A</kbd></dd>
+<dt>Light one</dt><dd>Flames and hot coals light the fuse, and so does the blowtorch. One on cool stone waits.</dd>
 </dl>
 </details>
 <details name="help">
