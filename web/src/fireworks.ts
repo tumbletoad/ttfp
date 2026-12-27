@@ -446,7 +446,8 @@ export class Fireworks {
       const speed = SHAKE.throw * pressure / Math.sqrt(SHAPES[q.kind].weight);
       // Too weak to lift it off its place.
       if (speed < SHAKE.least) continue;
-      const push: V3 = [0.7 * away[0] / span, 0.75 * away[1] / span + 0.75, 0.5 * away[2] / span];
+      // The hearth throws it up and out toward the viewer. Behind the logs it would push them off the bed.
+      const push: V3 = [0.7 * away[0] / span, 0.75 * away[1] / span + 0.75, 0.35 * away[2] / span + 0.3];
       nudge(q, u, push, Math.min(speed, Math.max(0, SHAKE.most - size(mix(q.va, q.vb, 0.5))) / size(push)));
     }
   }
