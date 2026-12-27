@@ -43,7 +43,7 @@ const TAP_SPARKS = 6;
 /** How strongly a burning third of a log warms what is near it, square meters. One meter squared away, its flames alone would hold a fuse at 620 K. */
 const RADIANT = 0.0015;
 /** Steps of a rehearsal. By then every kind has gone off. */
-const REHEARSAL = 180;
+const REHEARSAL = 150;
 /** Seconds a breath takes to build and to die away, and how fast it wakes the coals, per second. */
 const BREATH_BUILDS = 0.25;
 const WAKE = 2;
