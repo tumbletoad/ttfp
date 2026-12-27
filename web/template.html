@@ -56,7 +56,7 @@ button, .row, .choices label { display: flex; justify-content: center; align-ite
 
 /* The tiles hang above the window until the pointer nears the top, a tap or the keyboard calls them. */
 #bar, #gear { position: fixed; top: var(--top); z-index: 1; opacity: 0; pointer-events: none; transform: translateY(calc(-60% - var(--top))); transition: transform .22s ease-in, opacity .18s; }
-#bar { left: var(--left); right: var(--right); width: max-content; margin-inline: auto; display: flex; gap: calc(var(--tile) * .27); }
+#bar { left: var(--left); right: var(--right); width: max-content; margin-inline: auto; display: flex; gap: calc(var(--tile) * .2); }
 #bar > div { display: flex; gap: var(--gap); }
 #gear { right: var(--right); }
 body.tools :is(#bar, #gear), .carrying #bar {

@@ -107,7 +107,7 @@ export interface Emit {
 export interface Lamp { at: V3; color: V3; power: number }
 export interface Gust { at: V3; power: number }
 export type Cue = { kind: 'light' | 'land' | 'bang' | 'snap' | 'launch' | 'rise' | 'burst' | 'crackle' | 'out'; x: number; power: number; size?: number };
-export interface Hum { id: number; kind: 'fuse' | 'fountain' | 'spin'; x: number; level: number }
+export interface Hum { id: number; kind: 'fuse' | 'fountain' | 'spin'; x: number; level: number; pitch?: number }
 
 /** What the pieces meet: the stone and coals, the wood, and how hot it is at a point. */
 export interface Hearth {
@@ -224,10 +224,6 @@ export class Fireworks {
   /** Whether particles are in the air. */
   get flying(): boolean {
     return this.airborne > 0;
-  }
-
-  get waiting(): number {
-    return this.pieces.filter(p => p.state === 'ready').length;
   }
 
   /** Lay a new piece at a point, unlit. Undefined once the hearth holds enough. */
@@ -361,7 +357,11 @@ export class Fireworks {
     this.fly(world);
     this.shine();
     if (this.emits.length) this.airborne = Math.ceil(4.2 / DT);
-    if (this.emits.length > MAX_EMITS) this.emits.length = MAX_EMITS;
+    if (this.emits.length > MAX_EMITS) {
+      // Trails and smoke give way to flashes and bursts.
+      const rank = (e: Emit) => e.kind === FLASH || e.kind === COMET ? 1e6 : e.kind === SMOKE ? 0 : e.count;
+      this.emits.sort((a, b) => rank(b) - rank(a)).length = MAX_EMITS;
+    }
     if (this.gusts.length > MAX_GUSTS) this.gusts.length = MAX_GUSTS;
   }
 
@@ -537,7 +537,9 @@ export class Fireworks {
   private whirl(p: Piece, world: Hearth): void {
     const lasts = 5, t = p.age / lasts;
     const up = clamp(p.age / 0.6, 0, 1), lift = clamp((p.age - 0.45) / 0.35, 0, 1);
-    p.spin += 47 * up * DT;
+    // It turns faster and faster until it bursts.
+    const pace = up * (0.8 + 0.42 * t + 0.05 * Math.sin(2.7 * p.age + p.hue));
+    p.spin += 47 * pace * DT;
     const at = mix(p.a, p.b, 0.5), phase = t < 0.36 ? 0 : t < 0.7 ? 1 : 2;
     const color = RICH[(p.hue + 2 * phase) % RICH.length];
     if (lift) {
@@ -554,7 +556,7 @@ export class Fireworks {
     }
     if (p.rng.uniform(0, 1) < 0.5) this.emit({ kind: SPARK, count: 2, at, dir: [0, -1, 0], cone: 0.5, speed: [0.3, 0.9], life: [0.2, 0.6], color: GOLD, tint: ORANGE, size: 0.0014, drag: 1.8, tail: 0.04 });
     this.lamps.push({ at: add(at, [0, 0, 0.012]), color, power: 0.036 * up });
-    this.hums.push({ id: p.id, kind: 'spin', x: at[0], level: up });
+    this.hums.push({ id: p.id, kind: 'spin', x: at[0], level: up, pitch: pace });
     if (p.rng.uniform(0, 1) < 0.2) this.smoke(at, 1, 0.012, [0.05, 0.3], 0.5);
     if (t < 1) return;
     this.burst(at, [0.2 * p.va[0], 0.2 * p.va[1], 0], { shape: 'crackle', color: GOLD, second: color, power: 0.6 }, world);
@@ -578,7 +580,7 @@ export class Fireworks {
       this.lamps.push({ at: add(mouth, dir, 0.09), color: mix(color, GOLD, 0.35), power: 0.05 * up * breath });
       this.lamps.push({ at: add(mouth, [0, 0.004, 0.012]), color: GOLD, power: 0.01 * up });
     }
-    this.hums.push({ id: p.id, kind: 'fountain', x: mouth[0], level: up });
+    this.hums.push({ id: p.id, kind: 'fountain', x: mouth[0], level: up * breath });
     if (act === 2 && Math.floor(t / 0.55) !== Math.floor((t - DT) / 0.55)) this.cues.push({ kind: 'crackle', x: mouth[0], power: 0.25, size: 0.4 });
     if (t >= lasts) this.spend(p);
   }
@@ -739,7 +741,7 @@ export class Fireworks {
     }
   }
 
-  /** The pieces that lie still or wait, as plain data. What burned when the page closed is gone. */
+  /** The pieces that wait, as plain data. What burned when the page closed is gone. */
   save() {
     return this.pieces.filter(p => p.state === 'ready' && !p.held).map(({ kind, a, b, wet }) => ({ kind, a, b, wet }));
   }

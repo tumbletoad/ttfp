@@ -172,6 +172,7 @@ export class Fire {
     const show = placeSeed(this.hearth, 0, 31);
     this.showSeed = show[0];
     this.fireworks = new Fireworks(show);
+    if (typeof start === 'object' && start.fireworks) this.fireworks.restore(start.fireworks);
     this.particles = { sparks: particles(SPARK_FLOATS), spray: particles(SPRAY_FLOATS) };
     this.wood = new Wood(this.life.patches);
     this.wood.bedHeat = (x, z) => this.bed.at(x, z);
@@ -199,7 +200,8 @@ export class Fire {
   save() {
     // A piece carried out of the picture only waits to be drawn there.
     const scene = this.exits.reduce((left, grain) => left.remove(grain, 'hand'), this.scene);
-    return { steps: this.steps, dark: this.dark, scene: scene.save(), wood: this.wood.save(), bed: this.bed.save() };
+    const waiting = this.fireworks.save();
+    return { steps: this.steps, dark: this.dark, scene: scene.save(), wood: this.wood.save(), bed: this.bed.save(), ...(waiting.length > 0 && { fireworks: waiting }) };
   }
 
   destroy(): void {
@@ -522,6 +524,7 @@ export class Fire {
   private celebrate(): void {
     this.world.half = this.scene.halfWidth;
     this.fireworks.step(this.world, this.torch);
+    this.sound?.celebrate(this.fireworks.cues, this.fireworks.hums, this.world.half);
     this.torch = undefined;
   }
 

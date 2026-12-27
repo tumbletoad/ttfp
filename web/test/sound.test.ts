@@ -5,6 +5,7 @@ import { FLIGHT } from '../src/flight';
 import { DT, STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import type { Landing } from '../src/scene';
+import { clip, Reports, SOUNDS, versions } from '../src/report';
 import { Mix } from '../src/sound';
 import { hearth } from './hearth';
 
@@ -386,4 +387,83 @@ test('a log gets one light rebound while new pieces can land in quick succession
   assert.equal(starts.length, 12);
   assert.ok(starts[2].rate > starts[0].rate, 'light pieces sound higher');
   for (let i = 1; i < starts.length; i++) assert.notEqual(starts[i].offset, starts[i - 1].offset);
+});
+
+test('every firework sound is finite, starts and ends quiet, and stays below full scale', () => {
+  for (const name of SOUNDS) {
+    const all = Array.from({ length: versions(name) }, (_, v) => clip(name, v, 22050));
+    for (const c of all) {
+      let most = 0, sum = 0;
+      for (const v of c) {
+        assert.ok(Number.isFinite(v), name);
+        most = Math.max(most, Math.abs(v));
+        sum += v;
+      }
+      assert.ok(most > 0.4 && most <= 0.96, `${name} peaks at ${most}`);
+      assert.ok(Math.abs(sum / c.length) < 0.02, `${name} rests at ${sum / c.length}`);
+      assert.ok(Math.abs(c.at(-1)!) < 0.01, `${name} ends at ${c.at(-1)}`);
+    }
+    // No two versions are the same shot.
+    for (let v = 1; v < all.length; v++) assert.ok(all[v].some((x, i) => Math.abs(x - (all[v - 1][i] ?? 0)) > 0.05), name);
+    assert.deepEqual(clip(name, 0, 22050), all[0], 'the same version always sounds the same');
+  }
+});
+
+/** Enough of an audio graph to count what plays. */
+function ears() {
+  const param = () => ({ value: 0, setTargetAtTime(v: number) { this.value = v; }, setValueAtTime() {}, linearRampToValueAtTime() {} });
+  const node = () => ({ connect: (to: unknown) => to, disconnect() {} });
+  const live = new Set<{ onended?: () => void; until: number; pan?: number }>();
+  let played = 0;
+  const context = {
+    currentTime: 0, sampleRate: 8000,
+    createGain: () => ({ ...node(), gain: param() }), createStereoPanner: () => ({ ...node(), pan: param() }),
+    createConvolver: node, createWaveShaper: node,
+    createDynamicsCompressor: () => ({ ...node(), threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} }),
+    createBuffer: (_n: number, length: number, rate: number) => ({ length, duration: length / rate, copyToChannel() {} }),
+    createBufferSource() {
+      const source = { ...node(), buffer: undefined as { duration: number } | undefined, playbackRate: { ...param(), value: 1 }, until: Infinity, onended: undefined as (() => void) | undefined,
+        start(at = 0) { played++; live.add(source); source.until = Math.max(at, context.currentTime) + source.buffer!.duration / source.playbackRate.value; },
+        stop(at = 0) { source.until = Math.min(source.until, at); } };
+      return source;
+    },
+  };
+  const pass = (seconds: number) => {
+    context.currentTime += seconds;
+    for (const s of live) if (s.until <= context.currentTime) {
+      live.delete(s);
+      s.onended?.();
+    }
+  };
+  return { context, live, pass, played: () => played, reports: new Reports(context as unknown as BaseAudioContext, {} as AudioNode) };
+}
+
+test('a storm of fireworks keeps a bounded number of voices and leaves none behind', () => {
+  const { reports, live, pass } = ears();
+  let most = 0;
+  for (let i = 0; i < 600; i++) {
+    const cues = i % 3 ? [] : (['bang', 'snap', 'burst', 'launch', 'crackle', 'land'] as const).map(kind => ({ kind, x: 0, power: 1 }));
+    const hums = Array.from({ length: 20 }, (_, id) => ({ id, kind: 'fuse' as const, x: 0, level: 1 }));
+    reports.step(cues, hums, x => x);
+    most = Math.max(most, live.size);
+    pass(1 / 60);
+  }
+  assert.ok(most > 10 && most < 48, `${most} voices`);
+  for (let i = 0; i < 300; i++) {
+    reports.step([], [], x => x);
+    pass(1 / 60);
+  }
+  assert.equal(live.size, 0);
+});
+
+test('a mute, a pause or a new fire ends the fireworks at once', () => {
+  const { reports, live, pass } = ears();
+  reports.step([{ kind: 'bang', x: 0, power: 1 }], [{ id: 1, kind: 'fountain', x: 0, level: 1 }], x => x);
+  assert.equal(live.size, 2);
+  reports.stop();
+  pass(0.1);
+  assert.equal(live.size, 0);
+  // The fountain takes up again if it still burns after the pause.
+  reports.step([], [{ id: 1, kind: 'fountain', x: 0, level: 1 }], x => x);
+  assert.equal(live.size, 1);
 });

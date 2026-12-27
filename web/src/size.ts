@@ -2,7 +2,7 @@ export const UI_SIZES = [67, 100, 125, 150] as const;
 export type UiSize = (typeof UI_SIZES)[number];
 
 /** Twelve tiles, eight gaps and three spaces between groups in one row. */
-const ROW = 12 + 8 * 0.11 + 3 * 0.27;
+const ROW = 12 + 8 * 0.1 + 3 * 0.2;
 
 /** The thermometer's width and height above the bottom edge, upright and flat. */
 export const TALL = [264, 227] as const, FLAT = [398, 125] as const;
@@ -56,16 +56,16 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const zoom = Math.max(1, size / 100), k = size === 67 ? 2 / 3 : 1, w = width / zoom, h = height / zoom, least = 1 / zoom;
   const rows = w >= 44 * ROW + 136 ? 1 : w >= 356 ? 2 : w >= 260 ? 3 : 4;
   const tile = Math.max(44 * least, rows === 1
-    ? Math.min(88 * k, Math.max(44, w / (ROW + 3.5)), Math.max(0.13 * h, Math.min(60 * k, 0.15 * h)))
+    ? Math.min(88 * k, Math.max(44, w / (ROW + 3.2)), Math.max(0.13 * h, Math.min(60 * k, 0.15 * h)))
     : rows === 2 ? Math.min(64 * k, w / 8.1, 0.14 * h) : Math.min(56 * k, w / (rows === 3 ? 5.9 : 4.7), 0.1 * h));
   // Wrapped tiles and the settings below them use nearly the whole width of a phone.
   const edge = rows === 1 ? 12 : Math.max(6, w / 49);
-  const gap = Math.min((rows === 1 ? 0.11 : 0.13) * tile, rows === 2 ? (w - 4 - 2 * edge) / 7 - tile : rows === 3 ? (w - 2 * edge - 5 * tile) / 4 : Infinity);
+  const gap = Math.min((rows === 1 ? 0.1 : 0.13) * tile, rows === 2 ? (w - 4 - 2 * edge) / 7 - tile : rows === 3 ? (w - 2 * edge - 5 * tile) / 4 : Infinity);
   // The text over the fire is one and a half times its own size beside the largest tile. It keeps that size where
   // only the row of tiles is short of room, so zoom still enlarges it. The readings fit with it, also beside the spot.
   const ui = Math.max(least, Math.min(1, (w - 16) / STRIPS[1][0], h / 300), Math.min(1.5 * k, w / 570, h / 360));
   // Give the tiles air at the edges of a large window.
-  const inset = rows === 1 && h >= 600 ? Math.min(24, Math.max(12, 0.28 * tile)) : 10;
+  const inset = rows === 1 && h >= 600 ? Math.min(24, Math.max(12, 0.28 * tile)) : rows > 3 ? 6 : 10;
   const bottom = inset + rows * tile + (rows - 1) * gap;
   // The Fire tab has eight rows of controls. Each keeps at least 44 screen pixels
   // even where the type is smaller. At large sizes allow for the whole panel scaling.
