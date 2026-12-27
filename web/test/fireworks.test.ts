@@ -429,6 +429,29 @@ test('a piece squeezed between logs lies still, and moves again when they make r
   }
 });
 
+test('a tall piece with three logs around its head lies still', () => {
+  const RADIUS = 0.04;
+  for (const [kind, room] of [['rocket', 0.6], ['rocket', 0.7], ['fountain', 0.6], ['fountain', 0.8], ['fountain', 0.9]] as const) for (const turn of [0.3, 0.9, 1.5]) {
+    const { world, show, run } = stone(300), { length, head } = SHAPES[kind];
+    // Three upright logs close in on it, clear of its foot. As in the hearth, only the one it is deepest in answers.
+    let open = 0.1;
+    world.press = ([x, y, z], r) => {
+      let best: { depth: number; out: V3 } | undefined;
+      if (y > FLOOR + 0.6 * length) for (let i = 0; i < 3; i++) {
+        const angle = turn + i * 2 * Math.PI / 3, dx = x - (open + RADIUS) * Math.cos(angle), dz = z - (open + RADIUS) * Math.sin(angle), d = Math.hypot(dx, dz) || 1, depth = RADIUS + r - d;
+        if (depth > (best?.depth ?? 0)) best = { depth, out: [dx / d, 0, dz / d] };
+      }
+      return best;
+    };
+    const p = show.add(kind, [0, FLOOR + 0.02, 0])!;
+    run(3);
+    run(3, () => { open = Math.max(room * head, open - 0.001); });
+    let path = 0, last = p.b;
+    run(5, () => { path += reach(p.b, last); last = p.b; });
+    assert.ok(path < 0.01, `a ${kind} with ${room} of the room it needs, turned ${turn}, travels ${1000 * path} mm`);
+  }
+});
+
 test('a heap that goes off scatters inside the hearth, and what is left comes to rest', () => {
   for (const [w, h] of [[1280, 720], [390, 844]]) {
     const fire = hearth(2, w, h), { fireworks } = fire;

@@ -558,15 +558,16 @@ export class Fireworks {
         }
       }
       // Stop a wedged piece from rattling, but let the solver keep pushing it out of deep contact with wood.
-      const slow = pace(p) < 0.3, squeezed = high.some((v, k) => v > 0.5 && low[k] < -0.5);
+      // Wood answers with one log at a time, so three logs around a piece rarely all push within one step. Being that deep after every correction tells as much.
+      const slow = pace(p) < 0.3, squeezed = buried >= 0.004 || high.some((v, k) => v > 0.5 && low[k] < -0.5);
       if (!loose && buried < 0.004 && slow && squeezed && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
         p.va = p.vb = [0, 0, 0];
         if (p.pin) [p.pin.a, p.pin.b] = [p.a, p.b];
         continue;
       }
-      // One squeezed harder than that jumps from side to side for as long as the wood stays. It tries for a moment and then keeps its best place. It starts over if that is tighter once it lies still, or when something moves onto it or makes room.
+      // One squeezed harder than that jumps from side to side for as long as the wood stays. It tries for a moment and then keeps its best place. It starts over if that is tighter once it lies still, or when something moves onto it, knocks it away or makes room. Speed while it tries comes from the jumping itself.
       const free = squeezed ? 0 : (p.pin?.free ?? Infinity) + 1;
-      if (p.held || !slow || free > 8 || (p.pin && size(sub(p.a, p.pin.a)) > ROAMS)) p.pin = undefined;
+      if (p.held || (!slow && p.a === p.pin?.a) || free > 8 || (p.pin && size(sub(p.a, p.pin.a)) > ROAMS)) p.pin = undefined;
       else if (!p.pin || tight < 0.95 * p.pin.least) p.pin = { a: from[0], b: from[1], least: tight, tries: 0, free };
       else {
         const { a, b, least, tries } = p.pin;
