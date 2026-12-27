@@ -671,6 +671,10 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         return f;
       };
       const g = await light();
+      await g.page.tap('[data-tool=firework]');
+      const rows = await g.page.locator('[data-firework]').evaluateAll(tiles => tiles.map(tile => tile.offsetTop));
+      assert.equal(rows.filter(top => top === rows[0]).length, 5, 'the high contrast border leaves room for five tiles');
+      assert.equal(new Set(rows).size, 2);
       await g.close();
       const f = await open(1280, 800, { forced: true }), { page } = f;
       /** The ground and the ink of a tile. The ground must be plain and opaque, and the two far apart. */

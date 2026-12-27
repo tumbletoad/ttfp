@@ -604,7 +604,7 @@ export class Scene {
       const shove = BLAST.throw * pressure * Math.min(2.2, 18 * p.width / Math.sqrt(p.mass) * 0.55);
       if (shove < 0.012) continue;
       const k = span > 1e-4 ? 1 / span : 0;
-      // The bed throws the blast back up. Limit the sideways kick so a stronger blast can't drive logs out of a narrow hearth.
+      // The bed throws the blast back up. Limit the sideways kick to reduce the risk of losing logs in a narrow hearth.
       const push: V3 = [away[0] * k * shove / Math.max(1, power), (0.75 * away[1] * k + 0.4) * shove, 0.55 * away[2] * k * shove];
       const share = Math.min(1, Math.max(0, BLAST.most - Math.hypot(p.vx, p.vy, p.vz)) / Math.hypot(...push));
       p.vx += share * push[0]; p.vy += share * push[1]; p.vz += share * push[2];
