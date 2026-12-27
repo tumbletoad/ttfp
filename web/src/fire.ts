@@ -752,7 +752,8 @@ export class Fire {
 
   /** The `last` step a display's frame asks for is the one it shows. */
   private stepOnce(params: Params, aim: number, last: boolean): void {
-    if (this.fireworks.active) this.celebrate();
+    // They hold still until they can be seen.
+    if (this.fireworks.active && this.renderer.show) this.celebrate();
     // A grip can be previewed and cancelled without ever moving the support.
     if (this.changed && this.poses.picked !== undefined && (this.holding || this.exits.includes(this.poses.picked))) {
       const lifted = this.scene.logs.find(l => l.grain === this.poses.picked);

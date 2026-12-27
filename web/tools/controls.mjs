@@ -1452,6 +1452,66 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       }
       return f;
     },
+    /** A kept firework shows again by itself, and one that cannot be drawn does not stay unseen. */
+    async 'fireworks-kept'() {
+      const count = () => {
+        const make = GPUDevice.prototype.createRenderPipelineAsync;
+        window.made = 0;
+        GPUDevice.prototype.createRenderPipelineAsync = function (d) {
+          if (d.vertex.entryPoint !== 'piece_vs') return make.call(this, d);
+          window.made++;
+          return window.name === 'broken' ? Promise.reject(new Error('no fireworks here')) : make.call(this, d);
+        };
+      };
+      const f = await open(1280, 720, { init: count }), { page } = f, clip = { x: 200, y: 580, width: 100, height: 110 };
+      /** How many pixels are bluer than red. The fountain has blue stripes and the coals never look blue. */
+      const blue = async () => page.evaluate(async shot => {
+        const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob());
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, image.width, image.height);
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 5) n++;
+        return n;
+      }, (await page.screenshot({ clip })).toString('base64'));
+      await f.embers();
+      await page.mouse.move(640, 350);
+      await settle(page, 1200);
+      assert.equal(await blue(), 0, 'only coals and stone');
+      assert.equal(await page.evaluate(() => window.made), 0, 'an ordinary fire prepares no fireworks');
+      await page.keyboard.press('c');
+      await page.click('[data-firework=fountain]');
+      await page.mouse.click(250, 655);
+      await settle(page, 100);
+      await page.keyboard.press('Escape');
+      await page.mouse.move(640, 350);
+      await settle(page, 1400);
+      const laid = await blue();
+      assert.ok(laid > 100, `the laid one shows: ${laid}`);
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await settle(page, 2000);
+      assert.deepEqual(await page.evaluate(() => ttfp.fireworks.map(p => [p.kind, p.state])), [['fountain', 'ready']]);
+      await f.shot('fireworks-kept');
+      const kept = await blue();
+      assert.ok(kept > 0.7 * laid, `the kept one shows without a touch: ${kept} of ${laid}`);
+      assert.deepEqual(f.errors, []);
+
+      // The same page on a device that turns the fireworks down.
+      await page.evaluate(() => { window.name = 'broken'; });
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready && /cannot draw/.test(document.querySelector('#tend-said').textContent), null, { timeout: 30000 });
+      assert.equal(await page.evaluate(() => ttfp.fireworks.length), 0, 'none stays unseen');
+      await page.keyboard.press('c');
+      await page.waitForFunction(() => window.made === 2 && document.querySelector('#rack').hidden);
+      assert.equal(await f.pressed(), '', 'the tool goes away');
+      assert.ok(f.errors.length && f.errors.splice(0).every(e => /no fireworks here/.test(e)), 'only the console hears why');
+      await page.evaluate(() => { window.name = ''; });
+      await page.keyboard.press('c');
+      await settle(page, 1200);
+      assert.equal(await f.pressed(), 'firework', 'a later try works');
+      return f;
+    },
     async tray() {
       const f = await open(390, 844, { touch: true, reduced: true, store: { ui: 100 } }), { page } = f, { touchscreen } = page;
       await page.keyboard.press('h');

@@ -481,11 +481,12 @@ async function start(): Promise<void> {
   // Each tile lists its number and any letter.
   const toolKeys = new Map(tools.flatMap(b => b.getAttribute('aria-keyshortcuts')!.toLowerCase().split(' ').map(key => [key, actionOf(b)] as const)));
   let notice = 0;
-  const PROBLEMS: Record<Problem, [cue: string, said: string]> = {
+  const PROBLEMS: Record<Problem | 'unseen', [cue: string, said: string]> = {
     full: ['Hearth full', 'Hearth full. Remove a piece first.'],
     short: ['Too short to chop', 'That piece is too short to chop.'],
     many: ['Enough for now', 'The hearth has enough fireworks. Let some burn first.'],
     cool: ['Too cool to light. Try the blowtorch', 'It lies too cool to light. Use the blowtorch, or lay it closer to the flames.'],
+    unseen: ['Cannot draw fireworks here', 'This browser cannot draw the fireworks.'],
   };
   /** The rack of fireworks fades once nobody has touched anything for a while. */
   let calm = 0;
@@ -515,23 +516,32 @@ async function start(): Promise<void> {
     fitNames();
     stirRack();
   };
-  const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, [...pieces, ...kinds], () => fire, () => !panel.open && (!thermo.on || !!hands.armed || hands.busy) && view === window, (action, kind, problem) => {
+  const complain = (problem: keyof typeof PROBLEMS): void => {
     clearTimeout(notice);
     // Without a tool in hand the whole message shows by itself.
-    said.classList.toggle('said', !problem || !held.hidden);
-    if (problem) {
-      showCue(PROBLEMS[problem][0]);
-      said.textContent = PROBLEMS[problem][1];
-      notice = window.setTimeout(() => {
-        said.textContent = '';
-        said.classList.add('said');
-        showCue();
-      }, problem === 'cool' ? 5000 : 2400);
-      return;
-    }
+    said.classList.toggle('said', !held.hidden);
+    showCue(PROBLEMS[problem][0]);
+    said.textContent = PROBLEMS[problem][1];
+    notice = window.setTimeout(() => {
+      said.textContent = '';
+      said.classList.add('said');
+      showCue();
+    }, problem === 'cool' || problem === 'unseen' ? 5000 : 2400);
+  };
+  /** Fireworks that cannot be drawn leave again, rather than burn unseen. */
+  const readyShow = async (): Promise<void> => {
+    if (await renderer.prepareShow() || lost) return;
+    if (hands.armed === 'firework') hands.cancel();
+    fire.fireworks.clear();
+    complain('unseen');
+  };
+  const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, [...pieces, ...kinds], () => fire, () => !panel.open && (!thermo.on || !!hands.armed || hands.busy) && view === window, (action, kind, problem) => {
+    if (problem) return complain(problem);
+    clearTimeout(notice);
+    said.classList.add('said');
     const lighting = action === 'firework';
     if (lighting) {
-      void renderer.prepareShow();
+      void readyShow();
       if (stored.firework !== hands.charge) save({ firework: stored.firework = hands.charge });
     }
     showRack(lighting);
@@ -570,6 +580,8 @@ async function start(): Promise<void> {
     const first = !fire;
     fire?.destroy();
     fire = new Fire(kernels, renderer, passes, seed, rowsNow(), params, start);
+    // A kept pile can hold some that still wait for a flame.
+    if (fire.fireworks.active) void readyShow();
     sound?.update(true);
     // Keep each pile's time left, even if the other fire had a different timer.
     if (typeof start !== 'string') hours.value = String(start.wood.lasts);

@@ -249,6 +249,11 @@ export class Fireworks {
     return piece;
   }
 
+  /** Take every piece and shell away at once. */
+  clear(): void {
+    this.pieces.length = this.shells.length = this.airborne = 0;
+  }
+
   remove(id: number): boolean {
     const i = this.pieces.findIndex(p => p.id === id);
     if (i < 0) return false;

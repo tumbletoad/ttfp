@@ -242,6 +242,16 @@ test('unlit fireworks survive a reload where they lay, and a fire without them s
   const lie = (f: Fire) => f.fireworks.pieces.map(p => [p.kind, p.state, ...[...p.a, ...p.b].map(v => +v.toFixed(6))]);
   assert.equal(lie(fire).length, 2);
   assert.deepEqual(lie(again), lie(fire));
+  // Until the picture is ready they neither move nor warm, so none burns unseen.
+  const { renderer, world } = again as unknown as { renderer: { show?: unknown }; world: Hearth }, { show } = renderer, [cake] = again.fireworks.pieces;
+  renderer.show = undefined;
+  world.heat = () => 1200;
+  burn(again, 6);
+  assert.deepEqual(lie(again), lie(fire));
+  assert.ok(cake.kelvin === 300 && cake.age === 0);
+  renderer.show = show;
+  burn(again, 6);
+  assert.notEqual(cake.state, 'ready');
 });
 
 test('the pointer lands a firework in the hearth wherever it points', () => {

@@ -1,6 +1,6 @@
 // The fireworks on the GPU: their sparks, stars and smoke, the light they throw on the hearth and
-// the pieces themselves. All of it is made when the tool is first chosen and works only while
-// something burns, flies or lies there.
+// the pieces themselves. All of it is made for the first one and works only while something
+// burns, flies or lies there.
 
 import { CRUMBLES, type Fireworks, FIREWORKS, MAX_EMITS, MAX_LAMPS, MAX_PIECES, SHAPES } from './fireworks';
 import { DT } from './grid';

@@ -191,11 +191,11 @@ export class Renderer {
   private glows: Blur[] = [];
   private bedLight!: GPUBuffer;
   private bedGroup!: GPUBindGroup;
-  private compositeGroup!: GPUBindGroup;
+  private compositeGroup?: GPUBindGroup;
   private remnantGroup!: GPUBindGroup;
-  /** Made when someone first takes the fireworks. */
+  /** Made for the first firework, or a little before it. */
   show?: Show;
-  private making?: Promise<void>;
+  private making?: Promise<boolean>;
   private hearth: Record<number, Resource> = {};
   private fades: Fade[] = [];
   /** Solver steps projected, and how far the display stands toward the next. */
@@ -395,14 +395,17 @@ export class Renderer {
     return { therm: this.therm, a, b, c, spent };
   }
 
-  /** Get the fireworks ready. The fire burns on meanwhile. */
-  prepareShow(): Promise<void> {
+  /** Get the fireworks ready while the fire burns on. False when this device cannot draw them; the next call tries again. */
+  prepareShow(): Promise<boolean> {
     return this.making ??= Show.create(this.device, lightFormat(this.device)).then(show => {
-      show.bind(this.hearth);
+      // The first frame binds the rest of the picture, and this with it.
+      if (this.compositeGroup) show.bind(this.hearth);
       this.show = show;
-    }, error => {
+      return true;
+    }).catch(error => {
+      console.error(error);
       this.making = undefined;
-      throw error;
+      return false;
     });
   }
 
