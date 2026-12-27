@@ -400,6 +400,22 @@ test('a heap that goes off scatters inside the hearth, and what is left comes to
   }
 });
 
+test('a cracker pushed between logs works its way out of the wood', () => {
+  const fire = hearth(31676, 844, 390), { fireworks } = fire;
+  fire.tending = { ...fire.tending, autoFeed: false };
+  burn(fire, 2.5);
+  fire['world'].heat = () => 300;
+  for (let i = 0; i < 14; i++) {
+    fireworks.release(fire.offer('cracker', 0.02 * Math.sin(3 * i), 0.32)!, [0, 0, 0]);
+    burn(fire, 10 / 60);
+  }
+  burn(fire, 1);
+  fireworks.pieces[0].kelvin = fireworks.pieces[5].kelvin = 900;
+  burn(fire, 18);
+  assert.ok(fireworks.pieces.length > 0 && fireworks.pieces.length < 14, 'some went off and some stayed');
+  for (const p of fireworks.pieces) assert.ok(!fire.scene.press(middle(p), 0), 'no casing buried in a log');
+});
+
 test('a piece that wakes inside the wood of another window comes out without a throw', () => {
   const small = hearth(3, 390, 844);
   burn(small, 3);

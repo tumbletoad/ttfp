@@ -503,6 +503,7 @@ export class Fireworks {
       let loose = p.held;
       // What still pushes in the last pass, the least and the most along each axis.
       const low: V3 = [0, 0, 0], high: V3 = [0, 0, 0];
+      let buried = 0;
       p.touched = false;
       for (let i = 0; i < 4; i++) {
         const d = sub(ends[1], ends[0]), s = size(d) || 1e-6, k = (s - length) / s;
@@ -522,7 +523,10 @@ export class Fireworks {
         for (const u of length > 0.1 ? [0, 1, 0.35, 0.7] : [0, 1, 0.5]) {
           const at = mix(ends[0], ends[1], u), r = foot + u * (head - foot);
           const wood = world.press(at, r);
-          if (wood) shove(u, wood.out, Math.min(wood.depth, 0.02));
+          if (wood) {
+            if (i === 3) buried = Math.max(buried, wood.depth);
+            shove(u, wood.out, Math.min(wood.depth, 0.02));
+          }
           // Most are out of reach, so this counts in plain numbers until two touch.
           for (const { q, a, d, long, foot, flare, older, still } of by) {
             const x = at[0] - a[0], y = at[1] - a[1], z = at[2] - a[2], v = clamp((x * d[0] + y * d[1] + z * d[2]) / long, 0, 1);
@@ -543,8 +547,8 @@ export class Fireworks {
           else if (at[2] < BACK) shove(u, [0, 0, 1], BACK - at[2]);
         }
       }
-      // Pushed from both sides, a slow one sits wedged. Nothing would ever settle that, so it stays put.
-      if (!loose && pace(p) < 0.3 && high.some((v, k) => v > 0.5 && low[k] < -0.5) && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
+      // Stop a wedged piece from rattling, but let the solver keep pushing it out of deep contact with wood.
+      if (!loose && buried < 0.004 && pace(p) < 0.3 && high.some((v, k) => v > 0.5 && low[k] < -0.5) && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
         p.va = p.vb = [0, 0, 0];
         continue;
       }
