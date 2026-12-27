@@ -1397,6 +1397,22 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       assert.deepEqual(g.errors, []);
       await g.close();
 
+      // On a narrow window the second row reaches well into the hearth.
+      const narrow = await open(320, 568), rack = narrow.page.locator('#rack');
+      await narrow.page.keyboard.press('c');
+      await narrow.page.locator('[data-firework=string]').hover();
+      await narrow.page.waitForFunction(() => document.querySelector('#rack').classList.contains('quiet'), null, { timeout: 6000 });
+      await settle(narrow.page, 500);
+      assert.ok(await rack.evaluate(el => Number(getComputedStyle(el).opacity) > 0), 'the tile under the mouse stays visible');
+      await narrow.page.mouse.down();
+      await narrow.page.mouse.up();
+      assert.equal(await chosen(narrow.page), 'string');
+      await narrow.page.mouse.move(160, 280);
+      await rack.evaluate(el => el.classList.add('quiet'));
+      assert.equal(await rack.evaluate(el => getComputedStyle(el).pointerEvents), 'none', 'the hidden rack lets clicks through');
+      assert.deepEqual(narrow.errors, []);
+      await narrow.close();
+
       // One on the cool stone in front stays in sight and waits. The page says how to light it, and the torch does.
       const c = await open(1280, 720), cold = c.page;
       await c.embers();

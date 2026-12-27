@@ -89,6 +89,17 @@ test('every kind burns a visible, sounding fuse before its show, then clears up 
   }
 });
 
+test('removing a firing piece releases its remaining shots without disturbing the other show', () => {
+  const { show, run } = stone(1200);
+  const candle = show.add('candle', [-0.3, 0.2, 0])!, cake = show.add('cake', [0.3, 0.2, 0])!;
+  run(3);
+  assert.equal(show['programs'].size, 2);
+  assert.ok(show.remove(candle.id));
+  assert.deepEqual([...show['programs'].keys()], [cake.id]);
+  show.clear();
+  assert.equal(show['programs'].size, 0);
+});
+
 test('water puts out a fuse, and it has to dry before it can catch again', () => {
   const { show, world, run } = stone(1200);
   const piece = show.add('fountain', [0, 0.2, 0])!;

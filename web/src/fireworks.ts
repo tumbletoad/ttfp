@@ -329,12 +329,14 @@ export class Fireworks {
   /** Take every piece and shell away at once. */
   clear(): void {
     this.pieces.length = this.shells.length = this.airborne = 0;
+    this.programs.clear();
   }
 
   remove(id: number): boolean {
     const i = this.pieces.findIndex(p => p.id === id);
     if (i < 0) return false;
     this.pieces.splice(i, 1);
+    this.programs.delete(id);
     return true;
   }
 

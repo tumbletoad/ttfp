@@ -169,7 +169,7 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 #rack:not(:has(:hover, :focus-visible)) [aria-checked=true] .tip, #rack .tile:focus-visible .tip, .mouse #rack .tile:hover .tip { opacity: 1; }
 /* The show needs no frame. A mouse, a finger or a key brings the rack back. */
 #rack.quiet { opacity: .3; }
-.mouse #rack.quiet { opacity: 0; }
+.mouse #rack.quiet:where(:not(:hover, :has(:focus-visible))) { opacity: 0; pointer-events: none; }
 #rack.quiet .tip, .tossing #rack .tip, #rack.pairs .tip { opacity: 0 !important; }
 .tossing #rack { opacity: .25; pointer-events: none; }
 body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) #rack { opacity: 0; pointer-events: none; }
