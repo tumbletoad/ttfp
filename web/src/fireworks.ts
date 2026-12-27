@@ -472,13 +472,16 @@ export class Fireworks {
         // Friction holds up to its share of the push, and a small constant share so a round body stops rolling.
         const hold = soft ? COALS.friction * Math.max(0, off - into) + COALS.grip : FRICTION * Math.max(0, off - into) + 0.02;
         const grip = s > 0 ? Math.max(0, 1 - hold / s) : 0;
+        // What holds takes back the slide of this step too, or a piece would creep down every slope.
+        if (!grip && !p.held) ends[end] = add(ends[end], slip, -dt);
         next[end] = add([slip[0] * grip, slip[1] * grip, slip[2] * grip], out, into < -0.25 ? -(soft ? COALS.bounce : BOUNCE) * into : Math.min(off, 0.15));
         hit = Math.max(hit, -into);
       }
-      // Being pushed out of a slow overlap must not turn into a throw.
+      // Wood and stone only stop a piece. Being pushed out of them, however deep it lay, must not turn into a throw.
+      const most = clamp(Math.max(size(p.va), size(p.vb)), 0.15, 5);
       for (const v of next) {
         const s = size(v);
-        if (s > 5) for (let i = 0; i < 3; i++) v[i] *= 5 / s;
+        if (s > most) for (let i = 0; i < 3; i++) v[i] *= most / s;
       }
       [p.a, p.b] = ends;
       [p.va, p.vb] = p.held ? [p.va, p.vb] : next;

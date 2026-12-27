@@ -258,6 +258,26 @@ test('one that lands on the cool stone in front waits for the torch', () => {
   assert.notEqual(piece.state, 'ready');
 });
 
+const middle = (p: { a: V3; b: V3 }) => p.a.map((v, i) => (v + p.b[i]) / 2) as V3;
+
+test('a piece that wakes inside the wood of another window comes out without a throw', () => {
+  const small = hearth(3, 390, 844);
+  burn(small, 3);
+  for (let i = 0; i < 20; i++) small.fireworks.release(small.offer(FIREWORKS[i % 6], 0.95 * small.scene.halfWidth * Math.sin(2.1 * i), 0.3)!, [0, 0, 0]);
+  burn(small, 0.5);
+  const fire = hearth(3, 1280, 720, JSON.parse(JSON.stringify(small.save()))), { pieces } = fire.fireworks;
+  fire['world'].heat = () => 300;
+  assert.ok(pieces.some(p => fire['world'].press(p.a, 0.004)), 'some lie in the wood now');
+  let step = 0;
+  burn(fire, 0.25, () => {
+    step++;
+    // Nothing but its own weight speeds it up.
+    for (const p of pieces) assert.ok(Math.max(Math.hypot(...p.va), Math.hypot(...p.vb)) < 0.4 + 9.81 * step / 60, `${p.kind} at ${Math.hypot(...p.va)} m/s in step ${step}`);
+  });
+  burn(fire, 3);
+  for (const p of pieces) assert.ok(!fire['world'].press(middle(p), 0), 'none stays inside');
+});
+
 test('a blast shoves the wood beside it, spares the far end of the pile and throws nothing out', () => {
   for (const seed of [1, 2, 3]) {
     const fire = hearth(seed, 1280, 720), still = hearth(seed, 1280, 720);
@@ -330,7 +350,7 @@ test('unlit fireworks survive a reload where they lay, and a fire without them s
   const fire = hearth(4, 1280, 720);
   burn(fire, 3);
   assert.ok(!('fireworks' in fire.save()));
-  for (const kind of ['cake', 'rocket'] as const) fire.fireworks.release(fire.offer(kind, 0.74, 0.17)!, [0, 0, 0]);
+  for (const kind of ['cake', 'rocket'] as const) fire.fireworks.release(fire.offer(kind, -0.74, 0.1)!, [0, 0, 0]);
   burn(fire, 2);
   const kept = JSON.parse(JSON.stringify(fire.save())), again = hearth(4, 1280, 720, kept);
   const lie = (f: Fire) => f.fireworks.pieces.map(p => [p.kind, p.state, ...[...p.a, ...p.b].map(v => +v.toFixed(6))]);
