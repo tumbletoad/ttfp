@@ -25,10 +25,12 @@ interface Voice { level: GainNode; place: StereoPannerNode; sources: Set<AudioBu
  */
 class Workshop {
   private worker?: Worker;
+  private url?: string;
 
   constructor() {
     try {
-      this.worker = new Worker(URL.createObjectURL(new Blob([__CLIPS__], { type: 'text/javascript' })));
+      this.url = URL.createObjectURL(new Blob([__CLIPS__], { type: 'text/javascript' }));
+      this.worker = new Worker(this.url);
     } catch { /* No thread then. */ }
   }
 
@@ -47,6 +49,8 @@ class Workshop {
   close(): void {
     this.worker?.terminate();
     this.worker = undefined;
+    if (this.url) URL.revokeObjectURL(this.url);
+    this.url = undefined;
   }
 }
 
