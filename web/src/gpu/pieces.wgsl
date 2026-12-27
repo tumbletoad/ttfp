@@ -19,6 +19,7 @@ const FOUNTAIN: f32 = 3.0;
 const ROCKET: f32 = 4.0;
 const CAKE: f32 = 5.0;
 const CANDLE: f32 = 6.0;
+const PEACOCK: f32 = 7.0;
 
 struct Solid {
   @builtin(position) pos: vec4f,
@@ -34,7 +35,7 @@ fn piece_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> 
   let long = length(along);
   let way = select(vec2f(0.0, 1.0), along / long, long > 1e-4);
   // Room for the shadow around it and for the fuse at the side of a cake.
-  let room = select(0.052, 0.072, b.kind == CAKE);
+  let room = select(0.052, 0.072, b.kind == CAKE || b.kind == PEACOCK);
   let p = shown(0.5 * (b.a + b.b)) + way * (q.y * (0.5 * long + room)) + vec2f(way.y, -way.x) * (q.x * room);
   return Solid(clip(p), p, i);
 }
@@ -64,7 +65,13 @@ fn passes(at: vec2f, a: vec3f, b: vec3f) -> f32 {
 }
 
 /** No part of a body lies farther than this from the line between its foot and head. */
-const GIRTH = array<f32, 7>(0.020, 0.025, 0.018, 0.034, 0.031, 0.059, 0.016);
+const GIRTH = array<f32, 8>(0.020, 0.025, 0.018, 0.034, 0.031, 0.059, 0.016, 0.043);
+
+/** The frame of the nearest of a peacock's five feathers, which spread from zero. */
+fn plume(c: vec3f) -> vec3f {
+  let lean = 0.31 * clamp(round(atan2(c.x, max(c.y, 0.001)) / 0.31), -2.0, 2.0);
+  return vec3f(c.x * cos(lean) - c.y * sin(lean), c.x * sin(lean) + c.y * cos(lean), c.z);
+}
 
 /** The body in its own frame: the foot at zero and the head up along y. */
 fn body_at(p: vec3f, kind: f32) -> f32 {
@@ -101,6 +108,15 @@ fn body_at(p: vec3f, kind: f32) -> f32 {
     // A slim tube, open at the top.
     let y = p.y - 0.051;
     return max(tube(vec3f(p.x, y, p.z), 0.0615, 0.0105, 0.0008), -tube(vec3f(p.x, y - 0.0615, p.z), 0.012, 0.0068, 0.0));
+  }
+  if (kind == PEACOCK) {
+    // Five tubes spread from a block, before a paper tail.
+    let c = p + vec3f(0.0, 0.012, 0.0);
+    let own = plume(c);
+    let reed = max(tube(own - vec3f(0.0, 0.027, 0.0), 0.02, 0.0054, 0.0006), -tube(own - vec3f(0.0, 0.047, 0.0), 0.01, 0.0035, 0.0));
+    let tail = min(length(own.xy - vec2f(0.0, 0.0525)) - 0.0095, max(own.y - 0.053, max(abs(c.x) * 0.76 - c.y * 0.65, -c.y)));
+    let q = abs(c + vec3f(0.0, 0.002, 0.0)) - vec3f(0.027, 0.0085, 0.0125) + 0.0012;
+    return min(min(reed, max(tail, abs(c.z + 0.0068) - 0.0009)), length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - 0.0012);
   }
   let q = abs(p - vec3f(0.0, 0.006, 0.0)) - vec3f(0.037, 0.036, 0.029) + 0.0015;
   let box = length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - 0.0015;
@@ -164,6 +180,16 @@ fn paint(q: vec3f, n: vec3f, kind: f32, seed: f32) -> vec3f {
     let on = 1.0 - stripes(q.y - 0.051 - 0.0165 * ring, 0.0045);
     let band = 1.0 - stripes(abs(q.y - 0.051) - 0.0575, 0.0026);
     return mix(mix(cream, hue[u32(ring + 2.0)], on), gold, band);
+  }
+  if (kind == PEACOCK) {
+    let c = q + vec3f(0.0, 0.012, 0.0);
+    let own = plume(c);
+    if (c.y < 0.0068) { return mix(vec3f(0.03, 0.05, 0.26), gold, 1.0 - stripes(abs(c.y + 0.002) - 0.0055, 0.0011)); }
+    if (c.z > -0.0056) { return mix(select(vec3f(0.03, 0.09, 0.42), vec3f(0.05, 0.04, 0.03), own.y > 0.0462), gold, 1.0 - stripes(abs(own.y - 0.034) - 0.009, 0.0014)); }
+    // An eye on every feather.
+    let eye = length(own.xy - vec2f(0.0, 0.0545));
+    let barbs = mix(vec3f(0.02, 0.17, 0.07), vec3f(0.07, 0.40, 0.14), smoothstep(-0.4, 0.8, sin(1900.0 * (own.y + abs(own.x)))));
+    return mix(mix(mix(barbs, gold, smoothstep(0.0064, 0.0055, eye)), vec3f(0.02, 0.42, 0.46), smoothstep(0.0048, 0.0040, eye)), vec3f(0.04, 0.03, 0.42), smoothstep(0.0027, 0.0020, eye));
   }
   if (n.y > 0.7 || q.y > 0.0415) {
     // Paper over the mouths of the tubes.

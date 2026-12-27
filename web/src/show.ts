@@ -154,13 +154,13 @@ export class Show {
       const a = between(p.was.a, p.a, alpha), b = between(p.was.b, p.b, alpha);
       const moved = a.map((v, k) => 0.5 * (v - p.a[k] + b[k] - p.b[k]));
       const shift = (q: readonly number[]) => q.map((v, k) => v + moved[k]);
-      const last = p.kind === 'cake' ? 8 : p.kind === 'fountain' ? 8.2 : p.kind === 'candle' ? 9 : 4;
+      const last = p.kind === 'cake' ? 8 : p.kind === 'fountain' ? 8.2 : p.kind === 'candle' ? 9 : p.kind === 'peacock' ? 7 : 4;
       this.body.set([
         ...a, FIREWORKS.indexOf(p.kind), ...b, Number(p.state === 'lit'), ...shift(show.root(p)), show.fuse(p),
         ...shift(show.tip(p)), p.spin - (1 - alpha) * (p.kind === 'spinner' && p.state === 'firing' ? 47 * DT : 0),
         p.state === 'spent' ? 1 : p.state === 'firing' ? 0.75 * Math.min(1, p.age / last) : 0,
         p.state === 'spent' ? Math.max(0, (p.age - 0.45 * CRUMBLES) / (0.55 * CRUMBLES)) : 0,
-        p.id * 0.618 % 1, p.state === 'firing' && p.kind !== 'spinner' ? p.kind === 'candle' ? 0.5 : 1.6 : p.state === 'spent' ? Math.max(0, 0.8 - p.age) : 0,
+        p.id * 0.618 % 1, p.kind === 'peacock' ? 0 : p.state === 'firing' && p.kind !== 'spinner' ? p.kind === 'candle' ? 0.5 : 1.6 : p.state === 'spent' ? Math.max(0, 0.8 - p.age) : 0,
       ], BODY_FLOATS * i);
     });
     this.device.queue.writeBuffer(this.bodies, 0, this.body);

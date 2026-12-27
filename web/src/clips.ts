@@ -196,6 +196,22 @@ function* loft(rate: number, seed: number): Slices<Clip> {
   return finish(out, rate, 0.85, 0.2);
 }
 
+/** A comet of a fan sweeps by: air that opens softly, crests and sinks, and gold that fizzles out behind it. */
+function* rush(rate: number, seed: number): Slices<Clip> {
+  const out = new Float32Array(round(1.1 * rate)), rand = noise(seed), slow = 1 + 0.2 * rand(), bright = 1 + 0.12 * rand();
+  const air = new Filter(rate, 900, 0.6), low = new Filter(rate, 260, 0.5), top = new Filter(rate, 3600, 0.5);
+  let spit = 0;
+  for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
+    const t = i / rate, swell = 1 - exp(-((t / (0.032 * slow)) ** 2));
+    if (!(i & 7)) air.set(bright * (480 + 2500 * (1 - exp(-t / 0.04)) * exp(-t / (0.16 * slow))), 0.6);
+    if (t > 0.12 && 0.5 + 0.5 * rand() < 110 * exp(-t / 0.4) / rate) spit += 0.3 + 1.2 * abs(rand()) ** 3;
+    spit *= exp(-1 / (0.002 * rate));
+    out[i] = swell * (1.7 * air.step(rand()).band * (exp(-t / (0.075 * slow)) + 0.12 * exp(-t / 0.35)) + 1.1 * low.step(rand()).low * exp(-t / 0.07)) + 0.4 * spit * top.step(rand()).high;
+  }
+  return finish(out, rate, 0.85, 0.2);
+}
+
 /** A rocket tears away. Its rush climbs in pitch as it gathers speed. */
 function* rise(rate: number, seed: number): Slices<Clip> {
   const out = new Float32Array(round(0.95 * rate)), rand = noise(seed), rush = new Filter(rate, 800, 1.2), low = new Filter(rate, 420), top = new Filter(rate, 3200);
@@ -288,6 +304,7 @@ const MAKERS = {
   crackle: [3, (r: number, s: number) => crackle(r, 400 + s)],
   launch: [5, (r: number, s: number) => launch(r, 500 + s)],
   loft: [5, (r: number, s: number) => loft(r, 550 + s)],
+  rush: [6, (r: number, s: number) => rush(r, 570 + s)],
   rise: [2, (r: number, s: number) => rise(r, 600 + s)],
   out: [2, (r: number, s: number) => spit(r, 850 + s, true)],
   fountain: [2, (r: number, s: number) => hiss(r, 910 + s, 'fountain', s > 0)],

@@ -9,7 +9,7 @@ const { min, max, tanh, abs, sqrt } = Math;
 
 /** Loudness beside the fire, and how much of it the room returns. */
 const LEVELS: Record<Sound, [level: number, room: number]> = {
-  bang: [0.9, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], loft: [0.42, 0.45], rise: [0.24, 0.35],
+  bang: [0.9, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], loft: [0.42, 0.45], rush: [0.3, 0.5], rise: [0.24, 0.35],
   land: [0.17, 0.12], light: [0.24, 0.1], out: [0.16, 0.15], fuse: [0.3, 0.08], fountain: [0.33, 0.2], spin: [0.4, 0.25],
 };
 /** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. Past that a new one replaces what faded and plays this much softer. */
@@ -82,7 +82,7 @@ class Kit {
   private async fill(): Promise<void> {
     for (let v = 0; v < Math.max(...SOUNDS.map(versions)); v++) for (const name of SOUNDS) if (v < versions(name)) {
       // A shell far up has no top to lose, so half the samples do.
-      const rate = this.context.sampleRate / (name === 'burst' || name === 'launch' || name === 'loft' ? 2 : 1);
+      const rate = this.context.sampleRate / (name === 'burst' || name === 'launch' || name === 'loft' || name === 'rush' ? 2 : 1);
       (this.made[name] ??= []).push(this.keep([await this.shop.make(name, v, rate)], rate));
     }
   }
@@ -196,6 +196,8 @@ export class Reports {
       if (kind === 'burst') this.shot(kind, pan(x), power * (0.8 + 0.3 * size), (1.3 - 0.52 * size) * random(0.92, 1.08), wait);
       else if (kind === 'snap') this.shot(size ? 'bang' : kind, pan(x), size ? 0.8 : power, size ? 1.12 : random(0.8, 1.3), wait);
       else if (kind === 'launch' || kind === 'loft') this.shot(kind, pan(x), power, random(0.8, 1.22), wait);
+      // A fan runs up as it opens to the right and down on its way back.
+      else if (kind === 'rush') this.shot(kind, pan(x), power, 0.74 + 0.6 * size, wait);
       // A light one ticks, a heavy one thumps.
       else if (kind === 'land') this.shot(kind, pan(x), power * (0.6 + 0.4 * size), 1.35 - 0.65 * size, wait);
       else this.shot(kind, pan(x), power, 1, wait);
