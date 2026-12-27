@@ -1,0 +1,409 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
+import type { Fire } from '../src/fire';
+import { CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot } from '../src/fireworks';
+import { defaults } from '../src/life';
+import { seedOf } from '../src/rng';
+import type { V3 } from '../src/scene';
+import { hearth } from './hearth';
+
+/** An empty hearth of flat stone at one temperature. */
+function stone(kelvin: number, half = 0.7) {
+  const blasts: { at: V3; power: number }[] = [];
+  const world: Hearth & { kelvin: number } = { kelvin, half, floor: () => FLOOR, press: () => undefined, heat() { return this.kelvin; }, blast: (at, power) => blasts.push({ at, power }) };
+  const show = new Fireworks(seedOf(7));
+  const run = (seconds: number, each?: () => void) => {
+    for (let i = 0; i < seconds * 60; i++) {
+      show.step(world);
+      each?.();
+    }
+  };
+  return { world, show, blasts, run };
+}
+const burn = (fire: Fire, seconds: number, each?: () => void) => {
+  const params = defaults();
+  for (let i = 0; i < seconds * 60; i++) {
+    fire.advance(1 / 60, params, 1);
+    each?.();
+  }
+};
+const reach = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+test('no firework lights on a cold hearth, however long it lies there', () => {
+  for (const kind of FIREWORKS) {
+    const { show, world, run, blasts } = stone(320);
+    const piece = show.add(kind, [0, 0.4, 0])!;
+    run(600);
+    assert.equal(piece.state, 'ready', kind);
+    assert.ok(piece.kelvin < 330 && !blasts.length && !show.burning);
+    // It is no dud. Heat still lights it.
+    world.kelvin = 1100;
+    run(4);
+    assert.notEqual(piece.state, 'ready', kind);
+  }
+});
+
+test('a fuse needs time in the heat, longer in a weaker one, and cools down between', () => {
+  const waits = [1200, 900, 650].map(kelvin => {
+    const { show, run } = stone(kelvin);
+    const piece = show.add('cracker', [0, 0.2, 0])!;
+    let t = 0;
+    run(20, () => { if (piece.state === 'ready') t++; });
+    return t / 60;
+  });
+  assert.ok(waits[0] > 0.25 && waits[0] < waits[1] && waits[1] < waits[2] && waits[2] < 8, `${waits}`);
+  // Passing through a flame does not light it.
+  const { show, world, run } = stone(1200);
+  const piece = show.add('cracker', [0, 0.2, 0])!;
+  for (let i = 0; i < 20; i++) {
+    world.kelvin = 1200;
+    run(0.12);
+    world.kelvin = 300;
+    run(3);
+  }
+  assert.equal(piece.state, 'ready');
+});
+
+test('every kind burns a visible, sounding fuse before its show, then clears up after itself', () => {
+  for (const kind of FIREWORKS) {
+    const { show, world, run } = stone(1200);
+    const piece = show.add(kind, [0, 0.2, 0])!;
+    let fuse = 0, first: number | undefined, t = 0;
+    run(24, () => {
+      t++;
+      // The step that lights it only spits. From the next one it burns.
+      if (piece.state === 'lit' && fuse++) {
+        assert.ok(show.emits.length && show.lamps.length, `${kind}: the fuse shows`);
+        assert.ok(show.hums.some(h => h.kind === 'fuse' && h.id === piece.id), `${kind}: the fuse sounds`);
+      }
+      if (piece.state === 'firing') first ??= t;
+      world.kelvin = 300;
+      if (t < 120 && piece.state === 'ready') world.kelvin = 1200;
+    });
+    assert.ok(fuse / 60 > 0.7 * SHAPES[kind].fuse && fuse / 60 < 1.3 * SHAPES[kind].fuse, `${kind}: ${fuse / 60} s of fuse`);
+    if (kind !== 'cracker') assert.ok(first);
+    // Its casing crumbles, the last smoke clears and nothing is left to step or draw.
+    assert.ok(CRUMBLES < 12 && !show.active && !show.pieces.length && !show.shells.length, kind);
+    assert.ok(!show.emits.length && !show.lamps.length && !show.hums.length, kind);
+  }
+});
+
+test('water puts out a fuse, and it has to dry before it can catch again', () => {
+  const { show, world, run } = stone(1200);
+  const piece = show.add('fountain', [0, 0.2, 0])!;
+  while (piece.state === 'ready') run(1 / 60);
+  assert.equal(piece.state, 'lit');
+  run(0.3);
+  const [x, y, z] = show.tip(piece);
+  for (let i = 0; i < 8; i++) show.douse(x, y - SLANT * z, 0.05);
+  assert.equal(piece.state, 'ready');
+  let wet = 0;
+  while (piece.state === 'ready' && wet < 600) { run(1 / 60); wet++; }
+  assert.ok(wet > 90 && wet < 600, `${wet}`);
+  world.kelvin = 300;
+  run(3);
+  assert.equal(piece.state, 'firing');
+  const at = show.tip(piece);
+  show.douse(at[0], at[1] - SLANT * at[2], 0.2);
+  assert.equal(piece.state, 'firing', 'a burning charge does not mind the water');
+});
+
+test('a fuse put out is heard once and keeps what is left of it, also after a reload', () => {
+  const fire = hearth(14, 1280, 720), show = fire.fireworks, heard: string[] = [];
+  Object.assign(fire, { sound: new Proxy({}, { get: (_, what) => what === 'celebrate' ? (cues: Cue[]) => heard.push(...cues.map(c => c.kind)) : what === 'bursts' ? { copy() {}, listen: () => 0 } : () => {} }) });
+  fire['world'].heat = () => 300;
+  const piece = show.add('cake', [0.72, 0.09, 0.18])!;
+  burn(fire, 1);
+  const spray = (tool: 'torch' | 'water') => {
+    const [x, y, z] = show.tip(piece);
+    fire.spray(tool, x, y - SLANT * z);
+    burn(fire, 1 / 60);
+  };
+  for (let i = 0; i < 120 && piece.state !== 'lit'; i++) spray('torch');
+  burn(fire, 0.7);
+  const tip = show.tip(piece);
+  for (let i = 0; i < 90 && piece.state === 'lit'; i++) spray('water');
+  const { left } = piece;
+  assert.ok(piece.state === 'ready' && left > 0.2 && left < 1.1, `${piece.state} ${left}`);
+  assert.ok(reach(show.tip(piece), tip) < 0.012, 'it does not grow back');
+  burn(fire, 1);
+  assert.equal(heard.filter(kind => kind === 'out').length, 1);
+  const again = hearth(14, 1280, 720, JSON.parse(JSON.stringify(fire.save()))), [kept] = again.fireworks.pieces;
+  assert.ok(kept.left === left && reach(again.fireworks.tip(kept), show.tip(piece)) < 1e-9);
+  again['world'].heat = () => 1500;
+  let burned = 0;
+  burn(again, 8, () => { burned += Number(kept.state === 'lit'); });
+  assert.ok(kept.state === 'firing' && Math.abs(burned / 60 - left) < 0.05, `${burned / 60} s of ${left}`);
+});
+
+test('each kind has its own rhythm of shots', () => {
+  const cues = (kind: Firework) => {
+    const { show, world, run } = stone(1200), found: Record<string, number> = {};
+    show.add(kind, [0, 0.2, 0]);
+    run(20, () => {
+      for (const cue of show.cues) found[cue.kind] = (found[cue.kind] ?? 0) + 1;
+      if (show.burning) world.kelvin = 300;
+    });
+    return found;
+  };
+  assert.equal(cues('cracker').bang, 1);
+  assert.equal(cues('string').snap, 40);
+  const rocket = cues('rocket');
+  assert.ok(rocket.rise === 1 && rocket.burst === 1 && rocket.crackle >= 1);
+  const cake = cues('cake');
+  assert.ok(cake.launch >= 15 && cake.burst === cake.launch, JSON.stringify(cake));
+  assert.ok(!cues('fountain').bang && !cues('fountain').burst);
+  assert.equal(cues('spinner').burst, 1);
+});
+
+test('one step hands the picture, the light and the gas a bounded amount, however much goes off', () => {
+  const { show, world, run, blasts } = stone(1500);
+  let most = 0;
+  for (let i = 0; i < 3 * MAX_PIECES; i++) show.add(FIREWORKS[i % FIREWORKS.length], [0.4 * Math.sin(i), 0.3, 0.05 * Math.cos(i)]);
+  assert.equal(show.pieces.length, MAX_PIECES);
+  run(30, () => {
+    assert.ok(show.emits.length <= MAX_EMITS && show.lamps.length <= MAX_LAMPS && show.gusts.length <= MAX_GUSTS);
+    assert.ok(show.shells.length <= 28);
+    for (const e of show.emits) assert.ok([...e.at, ...e.drift, ...e.dir, e.count, e.size].every(Number.isFinite));
+    for (const p of show.pieces) {
+      assert.ok([...p.a, ...p.b].every(Number.isFinite) && Math.abs(p.a[0]) <= world.half && p.a[1] > FLOOR - 0.02, p.kind);
+      assert.ok(p.a[1] < 1.5, p.kind);
+    }
+    most = Math.max(most, show.lamps.reduce((sum, l) => sum + l.power, 0));
+  });
+  assert.ok(!show.active && blasts.length > 100);
+  // All of it together gives no more light than two crackers, so the hearth does not turn white.
+  assert.ok(most > 0.14 && most <= 0.28, `${most}`);
+  assert.ok(show.exposure > 0.9, 'and once it is over a new one looks as bright as the first');
+});
+
+test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {
+  for (const half of [0.7, 0.21]) for (const kinds of [['cake'], Array(8).fill('cracker'), Array(3).fill('string')] as Firework[][]) {
+    const { show, run } = stone(1100, half), light: number[] = [];
+    kinds.forEach((kind, i) => show.add(kind, [0.04 * (i - kinds.length / 2), 0.2, 0]));
+    run(14, () => light.push(show.lamps.reduce((sum, l) => sum + l.power, 0)));
+    // A flash is a jump of over half of what one cracker gives, with the light down again before it.
+    const jumps: number[] = [];
+    let low = light[0];
+    light.forEach((v, t) => {
+      low = Math.min(low, v);
+      if (v - low > 0.065) { jumps.push(t); low = v; }
+    });
+    const most = Math.max(0, ...jumps.map(t => jumps.filter(u => u > t - 60 && u <= t).length));
+    assert.ok(most <= 3, `${kinds.length} ${kinds[0]} in a picture ${2 * half} m wide: ${most} in a second`);
+  }
+});
+
+test('a light fades when others come and go, it never goes out from one step to the next', () => {
+  for (const half of [0.7, 0.21]) {
+    const { show, run } = stone(1100, half);
+    let was = 0, least = 1, lights = 0;
+    for (let i = 0; i < 12; i++) {
+      show.add(i % 2 ? 'cake' : 'string', [0.03 * (i % 7 - 3), 0.2, 0]);
+      run(i < 11 ? 0.3 : 12, () => {
+        const now = show.lamps.reduce((sum, l) => sum + l.power, 0);
+        if (was > 0.01) least = Math.min(least, now / was);
+        was = now;
+        lights = Math.max(lights, show.lamps.length);
+      });
+    }
+    assert.equal(lights, MAX_LAMPS);
+    assert.ok(least > 0.6, `in a picture ${2 * half} m wide a step leaves ${least} of the light`);
+  }
+});
+
+test('the same throws give the same show', () => {
+  const show = () => {
+    const { show, run } = stone(1100), log: unknown[] = [];
+    for (const kind of FIREWORKS) show.add(kind, [0.1, 0.3, 0], [0.3, 0.2, 0]);
+    run(12, () => log.push(show.cues.map(c => ({ ...c })), show.emits.length, show.pieces.map(p => [...p.a])));
+    return log;
+  };
+  assert.deepEqual(show(), show());
+});
+
+test('a firework thrown at the fire settles in the hearth and catches from the flames', () => {
+  for (const [w, h] of [[1280, 720], [390, 844], [844, 390]]) {
+    let caught = 0, all = 0;
+    for (const x of [-0.12, 0, 0.12]) for (const kind of FIREWORKS) {
+      const fire = hearth(3, w, h);
+      burn(fire, 6);
+      const id = fire.offer(kind, x, 0.42)!;
+      fire.fireworks.release(id, [0, 0, 0]);
+      const piece = fire.fireworks.pieces[0];
+      let since = 0;
+      burn(fire, 10, () => { if (piece.state === 'ready') since++; });
+      assert.ok(since > 6, `${kind} never catches as it lands`);
+      all++;
+      if (piece.state !== 'ready') caught++;
+    }
+    assert.ok(caught >= 0.6 * all, `${w}x${h}: ${caught} of ${all}`);
+  }
+});
+
+test('one that lands on the cool stone in front waits for the torch', () => {
+  const fire = hearth(1, 1280, 720), params = defaults();
+  burn(fire, 6);
+  const id = fire.offer('cake', 0.76, 0.16)!;
+  fire.fireworks.release(id, [0, 0, 0]);
+  const [piece] = fire.fireworks.pieces;
+  burn(fire, 40);
+  assert.equal(piece.state, 'ready');
+  const [x, y, z] = fire.fireworks.tip(piece);
+  for (let i = 0; i < 90 && piece.state === 'ready'; i++) {
+    fire.spray('torch', x, y - SLANT * z);
+    fire.advance(1 / 60, params, 1);
+  }
+  assert.notEqual(piece.state, 'ready');
+});
+
+const middle = (p: { a: V3; b: V3 }) => p.a.map((v, i) => (v + p.b[i]) / 2) as V3;
+
+test('pieces laid on one spot come to rest beside each other, and the first hardly moves', () => {
+  for (const [w, h] of [[1280, 720], [390, 844]]) for (const [seed, u, y] of [[1, 0.8, 0.12], [2, 0.05, 0.34]]) for (const kind of ['cake', 'fountain', 'cracker'] as const) {
+    const fire = hearth(seed, w, h), { pieces } = fire.fireworks, what = `${w}x${h} ${kind} at ${u}`;
+    burn(fire, 1);
+    fire['world'].heat = () => 300;
+    const lay = () => fire.fireworks.release(fire.offer(kind, u * fire.scene.halfWidth, y)!, [0, 0, 0]);
+    lay();
+    burn(fire, 2);
+    const first = middle(pieces[0]);
+    for (let i = 0; i < 5; i++) { lay(); burn(fire, 0.2); }
+    burn(fire, 4);
+    assert.ok(reach(first, middle(pieces[0])) < (w > h && y < 0.2 ? 0.05 : 0.1), `${what}: the first moved ${reach(first, middle(pieces[0]))}`);
+    const rest = pieces.map(middle), { foot, head } = SHAPES[kind];
+    rest.forEach((p, i) => rest.slice(0, i).forEach(q => assert.ok(reach(p, q) > 1.4 * Math.max(foot, head), `${what}: ${reach(p, q)} apart`)));
+    burn(fire, 1);
+    pieces.forEach((p, i) => assert.ok(reach(middle(p), rest[i]) < 0.01, `${what}: it lies still`));
+  }
+});
+
+test('pieces that lie together set each other off, one after another', () => {
+  const { show, run } = stone(300), when = new Map<number, number>();
+  for (let i = 0; i < 6; i++) { show.add('cracker', [0, FLOOR + 0.06, 0.05]); run(0.4); }
+  const [first] = show.pieces;
+  run(2);
+  first.kelvin = 900;
+  let t = 0;
+  run(12, () => { t++; for (const p of show.pieces) if (p.state === 'lit' && !when.has(p.id)) when.set(p.id, t); });
+  assert.ok(when.size > 2 && Math.max(...when.values()) > 90, `${[...when.values()]}`);
+});
+
+test('a piece that wakes inside the wood of another window comes out without a throw', () => {
+  const small = hearth(3, 390, 844);
+  burn(small, 3);
+  for (let i = 0; i < 20; i++) small.fireworks.release(small.offer(FIREWORKS[i % 6], 0.95 * small.scene.halfWidth * Math.sin(2.1 * i), 0.3)!, [0, 0, 0]);
+  burn(small, 0.5);
+  const fire = hearth(3, 1280, 720, JSON.parse(JSON.stringify(small.save()))), { pieces } = fire.fireworks;
+  fire['world'].heat = () => 300;
+  assert.ok(pieces.some(p => fire['world'].press(p.a, 0.004)), 'some lie in the wood now');
+  let step = 0;
+  burn(fire, 0.25, () => {
+    step++;
+    // Nothing but its own weight speeds it up.
+    for (const p of pieces) assert.ok(Math.max(Math.hypot(...p.va), Math.hypot(...p.vb)) < 0.4 + 9.81 * step / 60, `${p.kind} at ${Math.hypot(...p.va)} m/s in step ${step}`);
+  });
+  burn(fire, 3);
+  for (const p of pieces) assert.ok(!fire['world'].press(middle(p), 0), 'none stays inside');
+});
+
+test('a blast shoves the wood beside it, spares the far end of the pile and throws nothing out', () => {
+  for (const seed of [1, 2, 3]) {
+    const fire = hearth(seed, 1280, 720), still = hearth(seed, 1280, 720);
+    burn(fire, 6);
+    burn(still, 6);
+    const at: V3 = [0.02 * seed - 0.05, fire.scene.bedBase(0, 0.02) + 0.03, 0.02], before = fire.scene.logs;
+    fire['blast'](at, 1);
+    burn(fire, 4);
+    burn(still, 4);
+    const moves = before.map(log => {
+      const now = fire.scene.logs.find(l => l.grain === log.grain), calm = still.scene.logs.find(l => l.grain === log.grain);
+      assert.ok(now && calm, 'every piece stays in the hearth');
+      let near = Infinity;
+      for (let u = 0; u <= 1; u += 0.05) near = Math.min(near, reach(log.a.map((a, i) => a + u * (log.b[i] - a)) as V3, at));
+      return { near, moved: Math.max(reach(now.a, calm.a), reach(now.b, calm.b)) };
+    }).sort((a, b) => a.near - b.near);
+    assert.ok(moves[0].moved > 0.008 && moves[0].moved < 0.12, `beside it ${moves[0].moved}`);
+    for (const m of moves) if (m.near > 0.45) assert.ok(m.moved < 0.006, `${m.near} away ${m.moved}`);
+  }
+});
+
+test('one firecracker leaves the pile in the hearth in a wide and in a tall window', () => {
+  for (const [w, h] of [[1280, 720], [390, 844]]) for (const [seed, at] of [[1, -0.6], [2, 0], [3, 0.6]]) {
+    const fire = hearth(seed, w, h), half = fire.scene.halfWidth;
+    burn(fire, 3);
+    const id = fire.offer('cracker', at * half, 0.3)!;
+    fire.fireworks.release(id, [0, 0, 0]);
+    burn(fire, 0.8);
+    const before = fire.scene.logs;
+    fire.fireworks.pieces[0].kelvin = 900;
+    burn(fire, 5);
+    assert.ok(!fire.fireworks.pieces.length, 'it went off');
+    let most = 0;
+    for (const log of before) {
+      const now = fire.scene.logs.find(l => l.grain === log.grain);
+      assert.ok(now, `${w}x${h} seed ${seed}: every piece stays`);
+      assert.ok(Math.min(Math.abs(now.a[0]), Math.abs(now.b[0])) < half, 'in sight');
+      most = Math.max(most, reach(now.a, log.a), reach(now.b, log.b));
+    }
+    assert.ok(most > 0.005 && most < 0.16, `${w}x${h} seed ${seed}: moved ${most}`);
+  }
+});
+
+test('no number of blasts drives wood past the limit', () => {
+  let { scene } = hearth(2, 1280, 720);
+  const [log] = scene.logs, under: V3 = [(log.a[0] + log.b[0]) / 2, Math.min(log.a[1], log.b[1]) - 0.06, (log.a[2] + log.b[2]) / 2];
+  for (let i = 0; i < 12; i++) scene = scene.blast(under, 1);
+  const speeds = scene['pile'].map(p => Math.hypot(p.vx, p.vy, p.vz));
+  assert.ok(Math.max(...speeds) > 1 && Math.max(...speeds) <= 1.2501, `${Math.max(...speeds)} m/s`);
+});
+
+test('a storm of blasts keeps the wood in the hearth at a sane speed', () => {
+  const fire = hearth(2, 1280, 720), count = fire.scene.logs.length;
+  burn(fire, 5);
+  let i = 0, was = fire.scene.logs;
+  burn(fire, 5, () => {
+    if (i < 160 && i % 4 === 0) fire['blast']([0.12 * Math.sin(i), 0.2, 0.06 * Math.cos(i)], 1);
+    i++;
+    for (const log of fire.scene.logs) {
+      const old = was.find(l => l.grain === log.grain);
+      assert.ok([...log.a, ...log.b].every(Number.isFinite));
+      if (old) assert.ok(60 * reach(log.a, old.a) < 4, `${60 * reach(log.a, old.a)} m/s`);
+    }
+    was = fire.scene.logs;
+  });
+  assert.ok(fire.scene.logs.length >= count - 1);
+});
+
+test('unlit fireworks survive a reload where they lay, and a fire without them saves as before', () => {
+  const fire = hearth(4, 1280, 720);
+  burn(fire, 3);
+  assert.ok(!('fireworks' in fire.save()));
+  for (const kind of ['cake', 'rocket'] as const) fire.fireworks.release(fire.offer(kind, -0.74, 0.1)!, [0, 0, 0]);
+  burn(fire, 2);
+  const kept = JSON.parse(JSON.stringify(fire.save())), again = hearth(4, 1280, 720, kept);
+  const lie = (f: Fire) => f.fireworks.pieces.map(p => [p.kind, p.state, ...[...p.a, ...p.b].map(v => +v.toFixed(6))]);
+  assert.equal(lie(fire).length, 2);
+  assert.deepEqual(lie(again), lie(fire));
+  // Until the picture is ready they neither move nor warm, so none burns unseen.
+  const { renderer, world } = again as unknown as { renderer: { show?: unknown }; world: Hearth }, { show } = renderer, [cake] = again.fireworks.pieces;
+  renderer.show = undefined;
+  world.heat = () => 1200;
+  burn(again, 6);
+  assert.deepEqual(lie(again), lie(fire));
+  assert.ok(cake.kelvin === 300 && cake.age === 0);
+  renderer.show = show;
+  burn(again, 6);
+  assert.notEqual(cake.state, 'ready');
+});
+
+test('the pointer lands a firework in the hearth wherever it points', () => {
+  const fire = hearth(1, 390, 844), world = fire['world'], half = fire.scene.halfWidth;
+  world.half = half;
+  for (let x = -1.2 * half; x <= 1.2 * half; x += half / 7) for (let y = 0; y <= VIEW_HEIGHT; y += 0.05) {
+    const at = spot(x, y, world, fire.scene.pick(x, y)?.point);
+    assert.ok(Math.abs(at[0]) < half && at[1] >= FLOOR && at[2] > -0.17 && at[2] < 0.17, `${x}, ${y}: ${at}`);
+    if (fire.scene.pick(x, y)) assert.ok(!world.press(at, 0.004), 'never inside the wood');
+  }
+});

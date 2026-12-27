@@ -100,6 +100,9 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
     };
   };
   const settle = (page, ms = 350) => page.waitForTimeout(ms);
+  /** The fireworks in the hearth, and the kind that is chosen in the rack. */
+  const lit = page => page.evaluate(() => ttfp.fireworks);
+  const chosen = page => page.evaluate(() => [...document.querySelectorAll('[data-firework][aria-checked=true]')].map(b => b.dataset.firework).join());
   /** Fingers at places on the screen, also while the page is zoomed. */
   const screen = async (page) => {
     const cdp = await page.context().newCDPSession(page);
@@ -132,7 +135,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
     await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a instanceof CSSTransition).map(a => a.finished.catch(() => {}))));
     const boxes = await page.evaluate(() => [...document.querySelectorAll('.tile, .knob, #meter:not([hidden]), #held:not([hidden]), #tend-said:not(.said), #thermo:not([hidden]) #thermo-read, [data-scale]:not([hidden])')]
       .filter(e => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }))
-      .map(e => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { id: e.dataset.tool ?? e.dataset.piece ?? (e.id || 'scale'), tile: e.matches('.tile'), press: e.matches('.tile, .knob'), left, top, right: e.id === 'meter' ? left + (right - left) * 300 / 380 : e.id || e.matches('.tile') ? right : right + 42, bottom }; }));
+      .map(e => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { id: e.dataset.tool ?? e.dataset.piece ?? e.dataset.firework ?? (e.id || 'scale'), tile: e.matches('.tile:not([data-firework])'), press: e.matches('.tile, .knob'), left, top, right: e.id === 'meter' ? left + (right - left) * 300 / 380 : e.id || e.matches('.tile') ? right : right + 42, bottom }; }));
     const size = page.viewportSize();
     for (const [i, a] of boxes.entries()) {
       assert.ok(a.left >= -0.5 && a.top >= -0.5 && a.right <= size.width + 0.5 && a.bottom <= size.height + 0.5, `${what}: ${a.id} leaves the window`);
@@ -606,7 +609,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         }
         return '';
       }, [what, id]);
-      const ids = await page.evaluate(() => [...document.querySelectorAll('.tile')].map(t => t.dataset.tool ?? t.dataset.piece ?? t.id));
+      const ids = await page.evaluate(() => [...document.querySelectorAll('.tile:not([data-firework])')].map(t => t.dataset.tool ?? t.dataset.piece ?? t.id));
       const tile = id => page.locator(`[data-tool=${id}], [data-piece=${id}], #${id}`);
       for (const [w, h] of [[1280, 800], [650, 500], [360, 480], [236, 420]]) {
         await page.setViewportSize({ width: w, height: h });
@@ -699,7 +702,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
     async keys() {
       const f = await open(1280, 800), { page } = f, { keyboard } = page;
       await f.embers();
-      for (const [keys, id] of [['1g', 'move'], ['2k', 'chop'], ['3x', 'sweep'], ['4', 'log'], ['5', 'split'], ['6', 'twig'], ['7w', 'water'], ['8f', 'fuel'], ['9b', 'torch']]) {
+      for (const [keys, id] of [['1g', 'move'], ['2k', 'chop'], ['3x', 'sweep'], ['4', 'log'], ['5', 'split'], ['6', 'twig'], ['7w', 'water'], ['8f', 'fuel'], ['9b', 'torch'], ['c', 'firework']]) {
         for (const key of keys) {
           await keyboard.press(key);
           assert.equal(await f.pressed(), id, key);
@@ -746,7 +749,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       assert.equal(await f.focus(), 'log');
       await keyboard.press('ArrowRight');
       assert.equal(await f.focus(), 'split');
-      for (let i = 0; i < 6; i++) await keyboard.press('ArrowRight');
+      for (let i = 0; i < 7; i++) await keyboard.press('ArrowRight');
       assert.equal(await f.focus(), 'speaker');
       await keyboard.press('ArrowRight');
       assert.equal(await f.focus(), 'gear');
@@ -1059,16 +1062,16 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       assert.ok(await f.has('controls'), 'the cue greets a finger');
       await page.touchscreen.tap(195, 300);
       await f.shown('a tap');
-      assert.equal(await clear(f, 'phone'), 12);
+      assert.equal(await clear(f, 'phone'), 13);
       const rows = () => page.evaluate(() => {
         const rows = {};
-        for (const t of document.querySelectorAll('.tile')) {
+        for (const t of document.querySelectorAll('.tile:not([data-firework])')) {
           const { left, top } = t.getBoundingClientRect();
           (rows[Math.round(top)] ??= []).push([left, t.dataset.tool ?? t.dataset.piece ?? t.id]);
         }
         return Object.keys(rows).sort((a, b) => a - b).map(k => rows[k].sort((a, b) => a[0] - b[0]).map(t => t[1]).join(' '));
       });
-      assert.deepEqual(await rows(), ['move chop sweep speaker probe gear', 'log split twig water fuel torch'], 'what you add most is nearest the hand');
+      assert.deepEqual(await rows(), ['move chop sweep speaker probe gear', 'log split twig water fuel torch firework'], 'what you add most is nearest the hand');
       await f.shot('phone-toolbar');
       assert.equal(await page.evaluate(() => [...document.querySelectorAll('.tile kbd')].filter(k => k.checkVisibility()).length), 0, 'no key hints');
       await page.touchscreen.tap(195, 400);
@@ -1311,6 +1314,262 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       return last;
     },
     // Calling the tiles or sending them away never uses the tool in hand.
+    // Repeated throws need no menu, whatever they come from.
+    async fireworks() {
+      const f = await open(1280, 720), { page } = f, { mouse, keyboard } = page;
+      await f.embers();
+      assert.ok(!await page.isVisible('#rack'), 'nothing shows until the tool is chosen');
+      await mouse.move(640, 30);
+      await f.shown('the mouse at the top');
+      await page.click('[data-tool=firework]');
+      assert.equal(await f.pressed(), 'firework');
+      assert.equal(await page.locator('#rack').getAttribute('role'), 'radiogroup');
+      for (const x of [560, 640, 720]) await mouse.click(x, 400);
+      await settle(page, 100);
+      assert.deepEqual((await lit(page)).map(p => [p.kind, p.state]), Array(3).fill(['cracker', 'ready']), 'every click lays one, unlit');
+      await page.click('[data-firework=rocket]');
+      assert.equal(await chosen(page), 'rocket');
+      assert.equal((await lit(page)).length, 3, 'a choice throws nothing');
+      const flick = await hand(page, 'mouse');
+      await flick.down(400, 300);
+      await flick.move(620, 260);
+      const [held] = (await lit(page)).slice(-1);
+      assert.ok(held.kind === 'rocket' && held.a[0] > -0.2, 'it follows the hand');
+      await flick.up();
+      await settle(page, 100);
+      assert.equal(await f.pressed(), 'firework', 'the tool stays');
+      await mouse.move(640, 300);
+      await mouse.wheel(0, 100);
+      await settle(page, 60);
+      assert.equal(await chosen(page), 'cake', 'the wheel changes the kind');
+      await keyboard.press('n');
+      assert.equal(await chosen(page), 'cracker');
+      await keyboard.press('Shift+N');
+      assert.equal(await chosen(page), 'cake');
+      const before = (await lit(page)).length;
+      await keyboard.press('a');
+      await settle(page, 60);
+      assert.equal((await lit(page)).length, before + 1, 'A lays one');
+      await clear(f, 'the rack');
+      await f.shot('fireworks');
+      // The paused fire takes no throws and holds the ones in it.
+      await keyboard.press('p');
+      const still = JSON.stringify(await lit(page));
+      await settle(page, 300);
+      assert.equal(JSON.stringify(await lit(page)), still, 'a pause holds them');
+      await keyboard.press('.');
+      await settle(page, 60);
+      await keyboard.press('p');
+      await keyboard.press('Escape');
+      assert.ok(!await page.isVisible('#rack') && await f.pressed() === '', 'Escape puts it away');
+      const after = (await lit(page)).length;
+      await mouse.click(640, 200);
+      await settle(page, 60);
+      assert.equal((await lit(page)).length, after, 'and the next click lays none');
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await keyboard.press('c');
+      assert.equal(await chosen(page), 'cake', 'the page remembers the kind');
+
+      const g = await open(1280, 720), keys = g.page.keyboard;
+      await g.embers();
+      await keys.press('ArrowLeft');
+      for (let i = 0; i < 6; i++) await keys.press('ArrowRight');
+      assert.equal(await g.focus(), 'firework');
+      await keys.press('Enter');
+      await keys.press('Enter');
+      await settle(g.page, 100);
+      assert.equal((await lit(g.page)).length, 1, 'OK lays one where the remote aims');
+      await keys.down('ArrowDown');
+      for (let i = 0; i < 90; i++) await keys.down('ArrowDown');
+      await keys.up('ArrowDown');
+      await keys.press('ArrowDown');
+      assert.equal(await g.page.evaluate(() => document.activeElement.dataset.firework), 'cracker', 'Down past the bottom reaches the kinds');
+      await keys.press('ArrowRight');
+      assert.equal(await chosen(g.page), 'string');
+      await keys.press('Enter');
+      assert.equal(await g.focus(), 'CANVAS');
+      await keys.press('Enter');
+      await settle(g.page, 100);
+      assert.deepEqual((await lit(g.page)).map(p => p.kind), ['cracker', 'string']);
+      assert.deepEqual(g.errors, []);
+      await g.close();
+
+      // One on the cool stone in front stays in sight and waits. The page says how to light it, and the torch does.
+      const c = await open(1280, 720), cold = c.page;
+      await c.embers();
+      await cold.keyboard.press('c');
+      await cold.click('[data-firework=fountain]');
+      await cold.mouse.click(250, 655);
+      await cold.waitForFunction(() => /blowtorch/.test(document.querySelector('#held').textContent), null, { timeout: 12000 }).catch(() => assert.fail('nothing says how to light a cold piece'));
+      await c.shot('fireworks-cold');
+      const [cool] = await lit(cold), unit = 720 / 0.9;
+      assert.equal(cool.state, 'ready', 'it waits');
+      await cold.keyboard.press('9');
+      await cold.mouse.move(640 + unit * cool.b[0], 720 - unit * (cool.b[1] - 0.48 * cool.b[2]));
+      await cold.mouse.down();
+      await cold.waitForFunction(() => ttfp.fireworks[0]?.state !== 'ready', null, { timeout: 4000 }).catch(() => assert.fail('the torch lights it'));
+      await cold.mouse.up();
+      assert.deepEqual(c.errors, []);
+      await c.close();
+
+      for (const [w, h] of [[390, 844], [844, 390], [320, 568], [236, 420]]) {
+        const t = await open(w, h, { touch: true, reduced: true }), what = `${w}x${h}`;
+        await t.page.keyboard.press('h');
+        await t.page.tap('#embers');
+        await t.page.touchscreen.tap(w / 2, h * 0.45);
+        await t.shown(what);
+        await clear(t, `${what}, the tiles`);
+        await t.page.tap('[data-tool=firework]');
+        await t.hidden('a choice');
+        await clear(t, `${what}, the rack`);
+        await t.shot(`fireworks-${what}`);
+        for (const x of [0.4, 0.6]) {
+          await t.page.touchscreen.tap(w * x, h * 0.45);
+          await settle(t.page, 80);
+        }
+        assert.equal((await lit(t.page)).length, 2, `${what}: every tap lays one`);
+        // The row fades by itself. A tap on it still only chooses.
+        await t.page.waitForFunction(() => document.querySelector('#rack').classList.contains('quiet'), null, { timeout: 6000 });
+        const laid = (await lit(t.page)).length;
+        for (const kind of ['cake', 'cracker', 'fountain']) {
+          await t.page.tap(`[data-firework=${kind}]`);
+          await settle(t.page, 60);
+          assert.equal(await chosen(t.page), kind, `${what}: a tap after a rest chooses`);
+        }
+        // Those that lay there may have gone off by now.
+        const rest = await lit(t.page);
+        assert.ok(rest.length <= laid && rest.every(p => p.kind === 'cracker'), `${what}: and throws nothing`);
+        const finger = await hand(t.page, 'finger');
+        await finger.down(w * 0.3, h * 0.4);
+        await finger.move(w * 0.6, h * 0.35);
+        await finger.up();
+        await settle(t.page, 80);
+        assert.deepEqual((await lit(t.page)).map(p => p.kind).filter(k => k !== 'cracker'), ['fountain'], what);
+        await t.page.tap('#intent');
+        assert.ok(!await t.page.isVisible('#rack'), `${what}: a finger puts it away`);
+        assert.deepEqual(t.errors, []);
+        await t.close();
+      }
+      return f;
+    },
+    /** With the thermometer out the rack leaves its place. It stays in reach there, and covers nothing. */
+    async 'fireworks-measured'() {
+      const f = await open(1280, 900), { page } = f, { mouse, keyboard } = page;
+      const middle = async kind => { const b = await page.locator(`[data-firework=${kind}]`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      await f.embers();
+      await mouse.move(640, 500);
+      await keyboard.press('0');
+      await keyboard.press('c');
+      await clear(f, 'the rack beside the thermometer');
+      await mouse.move(...await middle('rocket'), { steps: 15 });
+      await settle(page);
+      assert.ok(!await f.has('tools'), 'the way to the rack does not call the tiles');
+      await mouse.click(...await middle('rocket'));
+      await settle(page, 100);
+      assert.equal(await chosen(page), 'rocket');
+      assert.equal((await lit(page)).length, 0, 'and the choice throws nothing');
+      for (const measuring of [true, false]) {
+        if (!measuring) await keyboard.press('Escape').then(() => page.evaluate(() => document.querySelector('#thermo').hidden || document.querySelector('[data-off]').click())).then(() => keyboard.press('c'));
+        const what = measuring ? 'with the thermometer' : 'without it', laid = (await lit(page)).length, at = await middle('fountain');
+        await mouse.move(...at);
+        await mouse.down();
+        await mouse.move(640, 480, { steps: 8 });
+        await settle(page, 80);
+        assert.equal((await lit(page)).length, laid + 1, `${what}: it comes along`);
+        await mouse.move(...at, { steps: 8 });
+        await mouse.up();
+        await settle(page, 100);
+        assert.equal((await lit(page)).length, laid, `${what}: back in the rack it throws nothing`);
+      }
+      const small = async (w, h) => {
+        const t = await open(w, h, { touch: true, reduced: true }), what = `${w}x${h}`;
+        await t.page.keyboard.press('h');
+        await t.page.tap('#embers');
+        for (const y of [0.6, 0.9]) {
+          await t.page.touchscreen.tap(w / 2, h * 0.5);
+          await t.page.keyboard.press('t');
+          await t.page.touchscreen.tap(w / 2, h * y);
+          await t.page.keyboard.press('c');
+          for (const kind of ['string', 'cracker', 'cake']) {
+            await t.page.tap(`[data-firework=${kind}]`);
+            assert.equal(await chosen(t.page), kind, what);
+            await clear(t, `${what}, ${kind}, aimed at ${y}`);
+          }
+          const laid = (await lit(t.page)).length;
+          await t.page.tap('#lay');
+          await settle(t.page, 80);
+          assert.equal((await lit(t.page)).length, laid + 1, `${what}: Add for me`);
+          await t.shot(`fireworks-measured-${what}-${y}`);
+          await t.page.tap('#intent');
+          await t.page.evaluate(() => document.querySelector('[data-off]').click());
+        }
+        assert.deepEqual(t.errors, []);
+        await t.close();
+      };
+      await Promise.all([small(320, 568), small(844, 390), small(236, 420)]);
+      return f;
+    },
+    /** A kept firework shows again by itself, and one that cannot be drawn does not stay unseen. */
+    async 'fireworks-kept'() {
+      const count = () => {
+        const make = GPUDevice.prototype.createRenderPipelineAsync;
+        window.made = 0;
+        GPUDevice.prototype.createRenderPipelineAsync = function (d) {
+          if (d.vertex.entryPoint !== 'piece_vs') return make.call(this, d);
+          window.made++;
+          return window.name === 'broken' ? Promise.reject(new Error('no fireworks here')) : make.call(this, d);
+        };
+      };
+      const f = await open(1280, 720, { init: count }), { page } = f, clip = { x: 200, y: 580, width: 100, height: 110 };
+      /** How many pixels are bluer than red. The fountain has blue stripes and the coals never look blue. */
+      const blue = async () => page.evaluate(async shot => {
+        const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob());
+        const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
+        context.drawImage(image, 0, 0);
+        const { data } = context.getImageData(0, 0, image.width, image.height);
+        let n = 0;
+        for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 5) n++;
+        return n;
+      }, (await page.screenshot({ clip })).toString('base64'));
+      await f.embers();
+      await page.mouse.move(640, 350);
+      await settle(page, 1200);
+      assert.equal(await blue(), 0, 'only coals and stone');
+      assert.equal(await page.evaluate(() => window.made), 0, 'an ordinary fire prepares no fireworks');
+      await page.keyboard.press('c');
+      await page.click('[data-firework=fountain]');
+      await page.mouse.click(250, 655);
+      await settle(page, 100);
+      await page.keyboard.press('Escape');
+      await page.mouse.move(640, 350);
+      await settle(page, 1400);
+      const laid = await blue();
+      assert.ok(laid > 100, `the laid one shows: ${laid}`);
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      await settle(page, 2000);
+      assert.deepEqual(await page.evaluate(() => ttfp.fireworks.map(p => [p.kind, p.state])), [['fountain', 'ready']]);
+      await f.shot('fireworks-kept');
+      const kept = await blue();
+      assert.ok(kept > 0.7 * laid, `the kept one shows without a touch: ${kept} of ${laid}`);
+      assert.deepEqual(f.errors, []);
+
+      // The same page on a device that turns the fireworks down.
+      await page.evaluate(() => { window.name = 'broken'; });
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready && /cannot draw/.test(document.querySelector('#tend-said').textContent), null, { timeout: 30000 });
+      assert.equal(await page.evaluate(() => ttfp.fireworks.length), 0, 'none stays unseen');
+      await page.keyboard.press('c');
+      await page.waitForFunction(() => window.made === 2 && document.querySelector('#rack').hidden);
+      assert.equal(await f.pressed(), '', 'the tool goes away');
+      assert.ok(f.errors.length && f.errors.splice(0).every(e => /no fireworks here/.test(e)), 'only the console hears why');
+      await page.evaluate(() => { window.name = ''; });
+      await page.keyboard.press('c');
+      await settle(page, 1200);
+      assert.equal(await f.pressed(), 'firework', 'a later try works');
+      return f;
+    },
     async tray() {
       const f = await open(390, 844, { touch: true, reduced: true, store: { ui: 100 } }), { page } = f, { touchscreen } = page;
       await page.keyboard.press('h');
@@ -1595,9 +1854,21 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         await mouse.move(400, 420);
         await settle(page);
         const spot = await aimed(page);
+        await page.evaluate(() => addEventListener('pointermove', e => window.steps?.push(e.timeStamp), true));
         for (const [button, want] of [['[data-map]', 'instrument map'], ['[data-close]', 'readings map']]) {
           const b = await page.locator('#thermo ' + button).boundingBox();
-          await mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 20 });
+          // A busy computer can stop the mouse half-way, and where it stops for a quarter second is an aim. Only a walk without a stop counts.
+          let stop = Infinity;
+          for (let walk = 0; walk < 5 && stop > 200; walk++) {
+            if (walk) {
+              await mouse.move(400, 420);
+              await settle(page);
+            }
+            await page.evaluate(() => { window.steps = []; });
+            await mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 20 });
+            stop = await page.evaluate(() => Math.max(...window.steps.slice(1).map((t, i) => t - window.steps[i])));
+          }
+          assert.ok(stop <= 200, `the mouse stopped for ${stop} ms on every walk to ${button}`);
           assert.equal(await aimed(page), spot, `the way to ${button} is no aim`);
           await mouse.down();
           await mouse.up();
@@ -1898,7 +2169,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       const remote = async () => {
         const f = await open(1280, 720), { page } = f, { keyboard } = page;
         await keyboard.press('ArrowLeft');
-        for (let i = 0; i < 6; i++) await keyboard.press('ArrowRight');
+        for (let i = 0; i < 7; i++) await keyboard.press('ArrowRight');
         await keyboard.press('Enter');
         assert.equal(await state(page), 'instrument fire');
         await keyboard.down('ArrowUp');
@@ -2025,7 +2296,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         await page.mouse.move(w / 2, h - 20);
         await page.mouse.move(w / 2, 30);
         await f.shown(`${w}x${h}`);
-        assert.equal(await clear(f, `${w}x${h}`), 12);
+        assert.equal(await clear(f, `${w}x${h}`), 13);
         await page.click('#gear');
         assert.equal(await page.evaluate(() => document.querySelector('#roomier').checkVisibility()), w <= 600, `${w}x${h}: the hint is for small screens`);
         for (const tab of ['#hearth', '#screen', '#keys']) {

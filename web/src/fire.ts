@@ -1,14 +1,15 @@
 import { EmberBed } from './bed';
-import { BED_DEPTH, BED_TOP, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
+import { BED_DEPTH, BED_TOP, FLOOR, FUEL_DEPTH, SLANT, VIEW_HEIGHT } from './camera';
 import { DEPTH_CELLS, DT, type Particles, SPARK_FLOATS, SPRAY_FLOATS, STEP } from './grid';
 import { EDDY_RISE, EDDY_SIZE, gasPerMeter, Life, PATCH_LIFE, PUFF_LIFE, type Params, STEADY, STIR, VENTS, VENT_LIFE, type Weather } from './life';
 import { Clock } from './pace';
 import type { Renderer } from './render';
 import { type Key, Rng, fbm, noise, placeSeed } from './rng';
 import { crumble, lasts } from './crumble';
-import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth } from './scene';
+import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth, type V3 } from './scene';
 import { type Tool, Wood } from './wood';
 import { type Dab, Flight } from './flight';
+import { type Firework, Fireworks, type Hearth, MAX_GUSTS, spot } from './fireworks';
 import { type Liquid } from './film';
 import { douse, Runoff, shown } from './runoff';
 import { Poses } from './poses';
@@ -39,6 +40,8 @@ const GUST_STRENGTH_LIFE = 10;
 /** The spark header's slots for bursts: x, y and a count each, from float 4. */
 const KNOCK_SLOTS = 4;
 const TAP_SPARKS = 6;
+/** How strongly a burning third of a log warms what is near it, square meters. One meter squared away, its flames alone would hold a fuse at 620 K. */
+const RADIANT = 0.0015;
 /** Seconds a breath takes to build and to die away, and how fast it wakes the coals, per second. */
 const BREATH_BUILDS = 0.25;
 const WAKE = 2;
@@ -134,6 +137,17 @@ export class Fire {
   private blowing = false;
   /** Bursts the wood threw since the last step. */
   private knocks: Knock[] = [];
+  readonly fireworks: Fireworks;
+  private readonly showSeed: number;
+  /** Where the torch lands in this step. */
+  private torch?: { x: number; y: number };
+  private readonly world: Hearth = {
+    half: 1,
+    floor: (x, z) => this.scene.bedBase(x, z) + 0.004,
+    press: (p, r) => this.scene.press(p, r),
+    heat: p => this.heatAt(p),
+    blast: (at, power) => this.blast(at, power),
+  };
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
 
   constructor(
@@ -155,6 +169,10 @@ export class Fire {
       device.queue.writeBuffer(buffer, 0, new Uint32Array([sparksSeed || 1]));
       return buffer;
     };
+    const show = placeSeed(this.hearth, 0, 31);
+    this.showSeed = show[0];
+    this.fireworks = new Fireworks(show);
+    if (typeof start === 'object' && start.fireworks) this.fireworks.restore(start.fireworks);
     this.particles = { sparks: particles(SPARK_FLOATS), spray: particles(SPRAY_FLOATS) };
     this.wood = new Wood(this.life.patches);
     this.wood.bedHeat = (x, z) => this.bed.at(x, z);
@@ -175,13 +193,15 @@ export class Fire {
     this.submit('ground', pass => this.volume.layout(pass, this.poses));
     renderer.setGrid(this.volume.grid, this.scene, this.particles, this.bed);
     renderer.setScene(this.scene, this.poses);
+    renderer.show?.clear();
   }
 
   /** The wood and coals as plain data, to burn on in another page. The gas starts over. */
   save() {
     // A piece carried out of the picture only waits to be drawn there.
     const scene = this.exits.reduce((left, grain) => left.remove(grain, 'hand'), this.scene);
-    return { steps: this.steps, dark: this.dark, scene: scene.save(), wood: this.wood.save(), bed: this.bed.save() };
+    const waiting = this.fireworks.save();
+    return { steps: this.steps, dark: this.dark, scene: scene.save(), wood: this.wood.save(), bed: this.bed.save(), ...(waiting.length > 0 && { fireworks: waiting }) };
   }
 
   destroy(): void {
@@ -269,9 +289,10 @@ export class Fire {
     this.renderer.fade(this.scene, log, left.slot, left.state, crumbs ? lasts(crumbs) : LEAVE_FADE, spent?.supports, spent?.onBed, crumbs);
   }
 
-  /** A spent piece under a press, as the call that sweeps it away. */
+  /** A spent piece under a press, as the call that sweeps it away. A firework in front of it goes first. */
   spent(x: number, y: number): (() => boolean) | undefined {
-    const take = this.renderer.spent(this.scene, x, y);
+    const firework = this.fireworks.active ? this.fireworks.pick(x, y, 0) : undefined;
+    const take = this.renderer.spent(this.scene, x, y, firework && this.fireworks.face(firework, x, y, 0));
     return take && (() => {
       const swept = take();
       if (swept) this.sound?.brush(x, 0.4);
@@ -419,6 +440,93 @@ export class Fire {
     return { contact, steam };
   }
 
+  /** The hottest thing that touches a point of the hearth, kelvin: coals, burning wood or fuel. */
+  private heatAt([x, y, z]: V3): number {
+    let hot = 300, glow = 0;
+    const base = this.scene.bedBase(x, z), over = Math.max(0, y - base - 0.01);
+    // Only the lit part of the bed glows, and its stone border stays cool.
+    const lit = smooth((this.volume.grid.step[STEP.reach] - Math.abs(x)) / 0.08) * smooth((base - FLOOR) / 0.012);
+    if (lit) {
+      const coals = lit * this.bed.at(x, z);
+      hot += 850 * coals * Math.exp(-((over / 0.035) ** 2));
+      glow += 1.15 * coals * Math.exp(-over / 0.12);
+    }
+    for (const { grain, a, b } of this.scene.logs) {
+      const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
+      const u = Math.min(1, Math.max(0, ((x - a[0]) * dx + (y - a[1]) * dy + (z - a[2]) * dz) / (dx * dx + dy * dy + dz * dz)));
+      const parts = this.wood.material(grain)?.parts, part = parts?.[Math.min(2, Math.floor(3 * u))];
+      if (!parts || !part) continue;
+      // Each third of a burning piece also shines on whatever is near.
+      parts.forEach((p, i) => {
+        const k = (i + 0.5) / 3, far = (x - a[0] - k * dx) ** 2 + (y - a[1] - k * dy - 0.03) ** 2 + (z - a[2] - k * dz) ** 2;
+        glow += p.flame * RADIANT / (far + 0.003);
+      });
+      const side = Math.hypot(x - a[0] - u * dx, z - a[2] - u * dz), up = y - a[1] - u * dy;
+      const gap = Math.max(0, Math.hypot(side, up) - part.radius);
+      hot = Math.max(hot, 300 + (part.kelvin - 300) * (1 - smooth(gap / 0.02)));
+      // Flames cling to a burning piece and stand above it.
+      const tall = 0.05 + 0.16 * part.flame;
+      if (part.flame > 0.02 && up > -part.radius && up < tall + part.radius) {
+        const height = Math.max(0, (up - part.radius) / tall);
+        hot = Math.max(hot, 300 + 1050 * Math.sqrt(part.flame) * (1 - 0.6 * height) * (1 - smooth((side - 0.6 * part.radius) / (0.035 + 0.4 * part.radius))));
+      }
+    }
+    for (const f of this.runoff.flares) {
+      hot = Math.max(hot, 300 + 1000 * Math.min(1, 2 * f.amount) * (1 - smooth(Math.hypot(x - f.x, 0.6 * (y - f.y - 0.03), z - f.z) / 0.09)));
+    }
+    return Math.max(hot, (300 ** 4 + glow * 620 ** 4) ** 0.25);
+  }
+
+  /** A blast shoves the wood, and one low over the bed kicks sparks out of the coals. */
+  private blast(at: V3, power: number): void {
+    const next = this.scene.blast(at, power);
+    if (next !== this.scene) {
+      this.scene = next;
+      this.changed = true;
+    }
+    const [x, y, z] = at, base = this.scene.bedBase(x, z);
+    const glow = this.bed.at(x, z) * Number(base > FLOOR + 0.01) * Number(Math.abs(x) < this.volume.grid.step[STEP.reach]);
+    const low = power * glow * Math.exp(-Math.max(0, y - base - 0.02) / 0.06);
+    if (low > 0.03) this.knocks.push({ x, y: base - SLANT * z, sparks: Math.ceil(22 * low) });
+  }
+
+  /** Hold a new firework at a point of the picture. Undefined while the hearth has enough of them. */
+  offer(kind: Firework, x: number, y: number): number | undefined {
+    return this.fireworks.add(kind, this.spot(x, y), undefined, true)?.id;
+  }
+
+  /** Take a waiting firework shown at a point of the picture, unless wood stands before it. */
+  grab(x: number, y: number): number | undefined {
+    const piece = this.fireworks.active ? this.fireworks.pick(x, y, undefined, this.scene.pick(x, y, this.shown)?.point[2]) : undefined;
+    if (!piece || (piece.state !== 'ready' && piece.state !== 'lit')) return undefined;
+    piece.held = true;
+    return piece.id;
+  }
+
+  carry(id: number, x: number, y: number): void {
+    this.fireworks.carry(id, this.spot(x, y));
+  }
+
+  /** Lay a firework in the pile, somewhere the bed burns. */
+  tossIn(kind: Firework): boolean {
+    const x = 1.2 * (Math.random() - 0.5) * Math.min(this.scene.bedHalf, this.volume.grid.step[STEP.reach]);
+    const id = this.offer(kind, x, BED_TOP + 0.2);
+    return id !== undefined && this.fireworks.release(id, [0, 0, 0]);
+  }
+
+  private spot(x: number, y: number): V3 {
+    this.world.half = this.scene.halfWidth;
+    return spot(x, y, this.world, this.scene.pick(x, y)?.point);
+  }
+
+  /** The fireworks move and burn before the wood takes this step, so it feels their blasts at once. */
+  private celebrate(): void {
+    this.world.half = this.scene.halfWidth;
+    this.fireworks.step(this.world, this.torch);
+    this.sound?.celebrate(this.fireworks.cues, this.fireworks.hums, this.world.half);
+    this.torch = undefined;
+  }
+
   private coals(x: number, y: number): { z: number; contact: number } {
     const offset = BED_TOP - y, z = Math.max(-0.1, Math.min(0.1, offset / SLANT));
     return { z, contact: Math.abs(x) < this.scene.bedHalf ? 1 - smooth(Math.abs(offset - SLANT * z) / BED_DEPTH) : 0 };
@@ -553,6 +661,10 @@ export class Fire {
       // A previous press can still be landing while the nozzle sends the next stream.
       if (stream === sending) sprayContact = contact;
       this.sound?.land(tool, x, contact, steam);
+      if (this.fireworks.active) {
+        if (tool === 'torch') this.torch = { x, y };
+        else if (tool === 'water') this.fireworks.douse(x, y, 0.075);
+      }
       su[STEP.tool] = TOOL[tool];
       s[STEP.aim] = x;
       s[STEP.aim + 1] = y;
@@ -588,6 +700,8 @@ export class Fire {
     s.set(seen ? [drip.x, shown(drip), drip.left, TOOL[drip.liquid]] : [0, 0, 0, 0], STEP.drip);
     su[STEP.burning] = flares.length;
     flares.forEach(({ x, y, z, amount }, i) => s.set([x, y, z, amount], STEP.flares + 4 * i));
+    const gusts = this.fireworks.active ? this.fireworks.gusts : [];
+    for (let i = 0; i < MAX_GUSTS; i++) s.set(gusts[i] ? [...gusts[i].at, gusts[i].power] : [0, 0, 0, 0], STEP.gusts + 4 * i);
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));
     const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies, this.gustKey, this.wanderKey];
     for (let i = 0; i < keys.length; i++) {
@@ -604,7 +718,7 @@ export class Fire {
     }
     if (p?.once) this.stroke = undefined;
     this.sound?.step(s, this.scene, this.wood, this.bed, sending, sprayContact, su[STEP.burning], this.dark);
-    const stirred = this.scene.logs.length || landing.length || sending || this.runoff.active || this.breath.force || s[STEP.stroke + 2] || s[STEP.stroke + 3];
+    const stirred = this.scene.logs.length || landing.length || sending || this.runoff.active || this.breath.force || this.fireworks.burning || s[STEP.stroke + 2] || s[STEP.stroke + 3];
     this.calm = stirred ? 0 : this.calm + DT;
     su[STEP.listen] = this.sound?.bursts.listen(this.resting ? 0 : params.sparks) ?? 0;
   }
@@ -637,6 +751,8 @@ export class Fire {
 
   /** The `last` step a display's frame asks for is the one it shows. */
   private stepOnce(params: Params, aim: number, last: boolean): void {
+    // They hold still until they can be seen.
+    if (this.fireworks.active && this.renderer.show) this.celebrate();
     // A grip can be previewed and cancelled without ever moving the support.
     if (this.changed && this.poses.picked !== undefined && (this.holding || this.exits.includes(this.poses.picked))) {
       const lifted = this.scene.logs.find(l => l.grain === this.poses.picked);
@@ -692,6 +808,7 @@ export class Fire {
     this.volume.step(encoder, this.passes, air);
     this.renderer.project(encoder, this.passes, this.reach(), this.volume, true, air);
     this.volume.sparks(encoder, this.passes);
+    if (this.fireworks.active) this.renderer.show?.step(encoder, this.passes, this.volume, this.fireworks, this.showSeed);
     const reading = this.sound?.bursts.copy(this.k.device, encoder, this.particles.sparks);
     this.k.device.queue.submit([encoder.finish()]);
     reading?.submitted();

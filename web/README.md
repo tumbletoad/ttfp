@@ -35,7 +35,7 @@ While visible, the hosted page checks a small `version.txt` on its own site ever
 
 ## Tend the fire
 
-Move the pointer to the top of the window or tap the hearth to show the tiles. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. After a touch they stay for eight seconds, and each use starts that time again. With the thermometer or a tool out, a tap on the hearth works there. Then a menu button at the top right brings the tiles. On a phone the wood, water, fuel and blowtorch take the lower row, closest to your thumb.
+Move the pointer to the top of the window or tap the hearth to show the tiles. **Settings** has its own tile in the corner. A small mark at the top shows where they are. They leave again when you move away or tap the hearth once more. After a touch they stay for eight seconds, and each use starts that time again. With the thermometer or a tool out, a tap on the hearth works there. Then a menu button at the top right brings the tiles. On a phone the wood, water, fuel, blowtorch and fireworks take the lower row, closest to your thumb.
 
 Press **Log**, **Split** or **Twig** and one piece drops on the fire. Press again for the next. Choose a tool with its tile or number key and press again to put it away. The page lists its controls under **Settings → Shortcuts**.
 
@@ -44,10 +44,11 @@ Press **Log**, **Split** or **Twig** and one piece drops on the fire. Press agai
 | 1, 2, 3 | **Move** a piece without dragging, **Chop** a log in two or **Remove** wood |
 | 4, 5, 6 | Choose a **Log**, **Split** or **Twig** to place |
 | 7, 8, 9 | Choose **Water**, **Fuel** or the **Blowtorch** |
+| C | Choose **Fireworks**. N and Shift+N change the kind |
 | 0 | Take the **Thermometer** out, then show its heat map, then put it away |
 | T | The same round with only the readings, without the instrument |
 | G, K, X, W, F, B | The same as 1, 2, 3, 7, 8 and 9 |
-| A | Add a piece of the last kind you chose |
+| A | Add a piece of the last kind you chose, or a firework while that tool is out |
 | R | Light a fresh fire |
 | Shift+R | Switch to the previous pile |
 | I | Toggle the heat map |
@@ -103,11 +104,33 @@ Sweep the mouse through a flame to bend it briefly. With a finger or pen, start 
 
 Tap the pale ash on the coals to brush a little aside. Hold there to blow. The coals glow up, shed their ash and throw a few sparks. Drag along the bed to take the breath with you. On a dying fire this can bring back coals that still glow, enough to light a fresh twig. Coals that have gone out stay cold.
 
+### Fireworks
+
+Choose **Fireworks** and press anywhere in the hearth to lay one. Press again for the next. It comes to rest beside the first. Drag to carry it and let go while you move to throw it. The row at the bottom shows the six kinds and marks the one in hand. It fades while you leave it alone and still takes a press.
+
+| Kind | What it does |
+|---|---|
+| **Firecracker** | One hard bang with a spray of gold sparks |
+| **Cracker string** | Forty small ones that make the string jump, then a last loud one |
+| **Spinner** | Winds up, lifts out of the wood and loops over the flames in three colors |
+| **Fountain** | A tall spray that changes color twice and ends in a crackle |
+| **Rocket** | Rises on a trail of sparks and opens in a flower |
+| **Cake box** | Singles, crossing pairs that crackle, then a row of flowers and three gold willows |
+
+- **Lighting.** Every piece lands unlit. Its fuse catches from burning wood, live coals, burning fuel, the blowtorch or another firework, after a second or so in the heat. A firecracker lights a dry fuse right beside it at once. The stone in front of the coals is too cool, so a piece waits there for as long as you like. Point the blowtorch at it when you are ready.
+- **Water** puts out a burning fuse and leaves it damp for a few seconds. It does not stop a show that has begun.
+- **Choosing.** Scroll over the hearth, press N or Shift+N, or pick a kind in the row. The page remembers your last one.
+- **Moving and clearing.** With no tool out, drag a waiting piece to another spot. **Remove** takes it away.
+- **Flashes.** Where many go off together, each flash is dimmer and slower, more so in a narrow window. The hearth then glows instead of flickering. That is no guarantee for anyone who is sensitive to flashing light.
+- **The wood.** A blast shoves the log right beside it by a few centimeters. Wood farther along hardly stirs. A long row of them rearranges the pile. In a narrow window that can push a log out of the hearth.
+
+The hearth holds twenty pieces at a time. Unlit ones survive a reload. Their sounds follow the volume, the speaker and pause like the rest of the fire.
+
 ### Keyboard and remote
 
 Choose wood, a tool, **Move** or **Remove** and aim with the arrows. Hold Shift for larger steps. Press Enter or Space to place a piece, or to lift one and put it down. A gold ring shows where you can pick up wood. Keep the key down and move to spray or sweep a path. If no key event arrives for five seconds, the stream stops in case the keyboard lost the release. In Settings, the left and right arrows switch tabs when a tab has focus.
 
-On a remote, press an arrow or OK to focus the last tile you used, **Log** at first. Left and Right move along the tiles to **Settings**. Down returns to the fire. In Settings, Up and Down move between rows, Left and Right change a choice and OK toggles a switch. To close Settings, press Up from its tabs, then OK. While you aim, hold Up to reach the top of the fire, then press Up again to focus ×. OK there puts away the tool, and Down returns to aiming. With the thermometer, Up focuses its buttons instead, and once more Up its tile. After sweeping one piece the focus is on × as well.
+On a remote, press an arrow or OK to focus the last tile you used, **Log** at first. Left and Right move along the tiles to **Settings**. Down returns to the fire. In Settings, Up and Down move between rows, Left and Right change a choice and OK toggles a switch. To close Settings, press Up from its tabs, then OK. While you aim, hold Up to reach the top of the fire, then press Up again to focus ×. OK there puts away the tool, and Down returns to aiming. With the thermometer, Up focuses its buttons instead, and once more Up its tile. After sweeping one piece the focus is on × as well. With **Fireworks**, OK lays a piece where you aim. Hold Down past the bottom of the fire to reach the row of kinds, choose with Left and Right, and press OK or Up to aim again.
 
 ### Thermometer
 

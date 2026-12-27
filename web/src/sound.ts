@@ -1,7 +1,9 @@
 import type { EmberBed } from './bed';
 import { Bursts } from './bursts';
+import type { Cue, Hum } from './fireworks';
 import type { Spurt } from './flight';
 import { STEP } from './grid';
+import { Reports } from './report';
 import type { Landing, Scene } from './scene';
 import type { Fuel, Tool, Wood } from './wood';
 
@@ -135,6 +137,7 @@ export class Mix {
   private burningMoment = 0;
   private swish = 0;
   private stoked = 0;
+  private reports?: Reports;
 
   constructor(private readonly context: AudioContext, private readonly buffer: AudioBuffer, volume: number) {
     this.texture = texture(buffer);
@@ -166,6 +169,19 @@ export class Mix {
     const now = this.context.currentTime;
     this.master.gain.setTargetAtTime(0, now, 0.006);
     for (const voice of this.playing) voice.stop(now + 0.045);
+    this.reports?.stop();
+  }
+
+  /** Get the sounds of the fireworks ready. Settles once all of them are. */
+  rehearse(): Promise<void> {
+    return (this.reports ??= new Reports(this.context, this.master)).ready;
+  }
+
+  /** What the fireworks did in this step. */
+  celebrate(cues: readonly Cue[], hums: readonly Hum[], half: number): void {
+    this.half = half;
+    this.reports ??= new Reports(this.context, this.master);
+    this.reports.step(cues, hums, x => this.pan(x));
   }
 
   private pan(x: number): number {

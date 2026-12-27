@@ -21,7 +21,7 @@ export function hearth(seed = 17, w = 1440, h = 900, start?: SavedFire | Opening
   };
   const kernels = { device, pipes: {}, bind: () => noop } as unknown as Kernels;
   const renderer = {
-    w, h, setGrid: noop, move: noop, project: noop, bindFrame: noop,
+    w, h, setGrid: noop, move: noop, project: noop, bindFrame: noop, show: { step: noop, clear: noop },
     device, surfaces: [], pipes: { remnant: { getBindGroupLayout: noop } }, timber: { heat: { left: noop } },
     setScene(_scene: Scene, poses: unknown) { Object.assign(this, { poses }); },
     ticks: 0, fades: [], fade: Renderer.prototype.fade, disturb: Renderer.prototype.disturb,

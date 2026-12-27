@@ -9,6 +9,8 @@ export const modules = {
   pyramid: ['pyramid'],
   frame: ['view', 'frame'],
   composite: ['camera', 'noise', 'view', 'light', 'material', 'composite', 'heat-map'],
+  shower: ['camera', 'noise', 'grid', 'mote', 'shower'],
+  show: ['camera', 'noise', 'view', 'light', 'material', 'composite', 'mote', 'show', 'pieces'],
   stream: ['noise', 'view', 'light', 'jet', 'stream'],
   surfaces: ['camera', 'noise', 'scene', 'material', 'carry', 'surfaces'],
   tone: ['tone'],

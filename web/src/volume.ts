@@ -53,7 +53,7 @@ export class Volume {
   readonly grid: Grid;
   readonly velocity: GPUTexture;
   private readonly gas: GPUTexture[];
-  private readonly geometry: GPUTexture;
+  readonly geometry: GPUTexture;
   private readonly source: GPUBuffer;
   private readonly heights: GPUBuffer;
   private readonly halo: GPUBuffer;

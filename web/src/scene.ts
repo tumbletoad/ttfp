@@ -240,6 +240,33 @@ export function canWidenPile(width: number, height: number): boolean {
   return slots(bedHalf(view, 0.9)) > slots(bedHalf(view, 0));
 }
 
+/** Where along the grain a point lies, from 0 to 1. */
+function along(p: Piece, { a }: Log, x: number, y: number, z: number): number {
+  return Math.max(0, Math.min(1, (((x - a[0]) * p.dx + (z - a[2]) * p.dz) * p.cos + (y - a[1]) * p.sin) / p.length));
+}
+
+/** How far a point lies outside a piece as the picture draws it. Negative inside. */
+function outside(log: Log, p: Piece, x: number, y: number, z: number): number {
+  const { a } = log;
+  const flat = (x - a[0]) * p.dx + (z - a[2]) * p.dz;
+  const s = flat * p.cos + (y - a[1]) * p.sin;
+  const side = (z - a[2]) * p.dx - (x - a[0]) * p.dz, up = (y - a[1]) * p.cos - flat * p.sin;
+  const u = Math.max(0, Math.min(1, s / p.length)), k = Math.min(2, Math.floor(3 * u));
+  const r = (log.ra + u * (log.rb - log.ra)) * (log.girth[k] + (3 * u - k) * (log.girth[k + 1] - log.girth[k]));
+  let v = p.c * side + p.s * up, w = p.c * up - p.s * side;
+  if (p.bow) {
+    v -= crook(u, p.bow.k) * p.bow.x;
+    w -= crook(u, p.bow.k) * p.bow.y;
+  }
+  const radius = Math.hypot(v, w);
+  const cut = Math.min(r, 0.35 * p.length) * (0.16 + 0.55 * Math.max(0, radius / r - 0.78));
+  return Math.max(cut - Math.min(s, p.length - s), radius - 0.995 * r,
+    v - p.cut * r, 0.95 * w - 0.32 * v - (0.45 + 0.4 * p.cut) * r);
+}
+
+/** How fast a blast right beside it throws a piece of wood, meters per second, and the most any number of them can. */
+const BLAST = { throw: 0.86, most: 1.25, turn: 4, near: 0.05, far: 0.3 };
+
 /** The hearth for a canvas of `width` by `height` pixels with a bed as wide as `spread` asks. */
 export class Scene {
   readonly width: number;
@@ -380,22 +407,9 @@ export class Scene {
       for (let i = 0; i < 64 && z > back; i++) {
         const h = y + SLANT * z;
         if (h < BED_TOP && h < this.bedBase(x, z)) break;
-        const along = (x - a[0]) * p.dx + (z - a[2]) * p.dz;
-        const s = along * p.cos + (h - a[1]) * p.sin;
-        const side = (z - a[2]) * p.dx - (x - a[0]) * p.dz, up = (h - a[1]) * p.cos - along * p.sin;
-        const u = Math.max(0, Math.min(1, s / p.length)), k = Math.min(2, Math.floor(3 * u));
-        const r = (log.ra + u * (log.rb - log.ra)) * (log.girth[k] + (3 * u - k) * (log.girth[k + 1] - log.girth[k]));
-        let v = p.c * side + p.s * up, w = p.c * up - p.s * side;
-        if (p.bow) {
-          v -= crook(u, p.bow.k) * p.bow.x;
-          w -= crook(u, p.bow.k) * p.bow.y;
-        }
-        const radius = Math.hypot(v, w);
-        const cut = Math.min(r, 0.35 * p.length) * (0.16 + 0.55 * Math.max(0, radius / r - 0.78));
-        const d = Math.max(cut - Math.min(s, p.length - s), radius - 0.995 * r,
-          v - p.cut * r, 0.95 * w - 0.32 * v - (0.45 + 0.4 * p.cut) * r);
+        const d = outside(log, p, x, h, z);
         if (d < 0.00005) {
-          hit = { log, u, point: [x, h, z] };
+          hit = { log, u: along(p, log, x, h, z), point: [x, h, z] };
           break;
         }
         z -= 0.65 * d;
@@ -552,6 +566,57 @@ export class Scene {
     p.pitchRate += (0.5 - u) * 1.8;
     wake(p);
     return next;
+  }
+
+  /** The wood a ball of radius `r` at a point presses into: how deep, and the way out. */
+  press([x, y, z]: V3, r: number): { depth: number; out: V3; log: Log } | undefined {
+    let deepest: { depth: number; out: V3; log: Log } | undefined;
+    for (const p of this.pile) {
+      const { a, b } = p.log, room = r + p.width;
+      if (x < Math.min(a[0], b[0]) - room || x > Math.max(a[0], b[0]) + room || y < Math.min(a[1], b[1]) - room ||
+          y > Math.max(a[1], b[1]) + room || z < Math.min(a[2], b[2]) - room || z > Math.max(a[2], b[2]) + room) continue;
+      const depth = r - outside(p.log, p, x, y, z);
+      if (depth <= (deepest?.depth ?? 0)) continue;
+      const e = 0.0015, way = (dx: number, dy: number, dz: number) =>
+        outside(p.log, p, x + dx, y + dy, z + dz) - outside(p.log, p, x - dx, y - dy, z - dz);
+      const out: V3 = [way(e, 0, 0), way(0, e, 0), way(0, 0, e)], size = Math.hypot(...out);
+      deepest = { depth, log: p.log, out: size > 1e-9 ? [out[0] / size, out[1] / size, out[2] / size] : [0, 1, 0] };
+    }
+    return deepest;
+  }
+
+  /**
+   * A blast at a point shoves the wood around it. Its pressure falls off within a few centimeters and ends at
+   * `BLAST.far`. A light piece takes more of it, but no number of blasts drives one past `BLAST.most`.
+   */
+  blast([x, y, z]: V3, power: number): Scene {
+    const next = this.copy();
+    let any = false;
+    for (const p of next.pile) {
+      if (p.bringing) continue;
+      const dir: V3 = [p.dx * p.cos, p.sin, p.dz * p.cos];
+      const t = Math.min(p.end, Math.max(p.start, (x - p.cx) * dir[0] + (y - p.cy) * dir[1] + (z - p.cz) * dir[2]));
+      const away: V3 = [p.cx + t * dir[0] - x, p.cy + t * dir[1] - y, p.cz + t * dir[2] - z];
+      const span = Math.hypot(...away), gap = Math.max(0, span - p.width);
+      if (gap >= BLAST.far) continue;
+      const pressure = power * (1 - smooth(gap / BLAST.far)) / (1 + (gap / BLAST.near) ** 2);
+      // Pressure works on the face a piece turns to it, so the shove grows with its width and shrinks with its mass.
+      const shove = BLAST.throw * pressure * Math.min(2.2, 18 * p.width / Math.sqrt(p.mass) * 0.55);
+      if (shove < 0.012) continue;
+      const k = span > 1e-4 ? 1 / span : 0;
+      // The bed throws the blast back up. Depth has the least room.
+      const push: V3 = [away[0] * k * shove, (0.75 * away[1] * k + 0.4) * shove, 0.55 * away[2] * k * shove];
+      const share = Math.min(1, Math.max(0, BLAST.most - Math.hypot(p.vx, p.vy, p.vz)) / Math.hypot(...push));
+      p.vx += share * push[0]; p.vy += share * push[1]; p.vz += share * push[2];
+      const lever = t * p.mass * p.invPitch * share, turn = (rate: number, more: number) =>
+        Math.min(BLAST.turn, Math.max(-BLAST.turn, rate + more));
+      p.pitchRate = turn(p.pitchRate, lever * (push[1] * p.cos - (push[0] * p.dx + push[2] * p.dz) * p.sin));
+      p.yawRate = turn(p.yawRate, 0.6 * lever * (push[2] * p.dx - push[0] * p.dz));
+      p.rollRate = turn(p.rollRate, 2.5 * share * (push[2] * p.dx - push[0] * p.dz));
+      wake(p);
+      any = true;
+    }
+    return any ? next : this;
   }
 
   /** Cancel a grip. Keep pieces that were already in flight moving unless the hand caught them. */

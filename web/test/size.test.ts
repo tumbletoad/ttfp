@@ -12,31 +12,33 @@ const WINDOWS = [
 const each = (check: (f: ReturnType<typeof fit>, w: number, h: number, at: string) => void) => {
   for (const [w, h] of WINDOWS) for (const size of UI_SIZES) check(fit(w, h, size), w, h, `${w}x${h} at ${size}%`);
 };
-const ROW = 12.64;
+const ROW = 13.4;
 
 test('every tile stays at least 44 pixels and fits its rows inside the window', () => {
   each(({ tile, gap, side, rows, bottom }, w, h, at) => {
     assert.ok(tile >= 44, at);
-    // Eleven tiles centered with Settings in the corner, or a grid of six or four columns that includes it.
-    const row = rows === 1 ? ROW * tile + 2 * (tile + 12) : rows === 2 ? 6 * (tile + gap) + 4 : 4 * tile + 3 * gap;
+    // Twelve tiles centered with Settings in the corner, or a grid of seven, five or four columns that includes it.
+    const row = rows === 1 ? ROW * tile + 2 * (tile + 12) : rows === 2 ? 7 * (tile + gap) + 4 : rows === 3 ? 5 * tile + 4 * gap : 4 * tile + 3 * gap;
     assert.ok(gap >= 4 - 1e-9, at);
     assert.ok(row + 2 * side <= w + 1e-9, at);
-    // Three rows of the smallest tiles take up to half of a window that is small both ways.
-    assert.ok(bottom < h * (h >= 420 ? 0.38 : rows < 3 && h >= 300 ? 0.37 : h >= 300 ? 0.5 : 0.75), at);
+    // Three rows of the smallest tiles take up to half of a window that is small both ways. The smallest one
+    // needs four, which leave it as soon as a tool is chosen.
+    assert.ok(bottom < h * (rows > 3 ? (h >= 420 ? 0.5 : 0.94) : h >= 420 ? 0.38 : rows < 3 && h >= 300 ? 0.37 : 0.52), at);
   });
 });
 
 test('a phone gives its width to the tiles', () => {
   for (const [w, h] of [[320, 568], [360, 640], [390, 844], [430, 932]]) {
     const { rows, tile, gap, side } = fit(w, h, 100), at = `${w}x${h}`;
-    assert.equal(rows, 2, at);
-    assert.ok(6 * (tile + gap) + 4 >= 0.95 * w && side >= 6, at);
-    assert.ok(tile >= w / 7, at);
+    // Seven of the smallest tiles do not fit beside each other on the narrowest one.
+    assert.equal(rows, w < 356 ? 3 : 2, at);
+    assert.ok((rows === 3 ? 5 * tile + 4 * gap : 7 * (tile + gap) + 4) >= 0.93 * w && side >= 6, at);
+    assert.ok(tile >= w / 8.2, at);
   }
   // Turned on its side it has little height, so the tiles stay in one row.
   for (const [w, h] of [[844, 390], [932, 430]]) {
     const { rows, tile, bottom } = fit(w, h, 100);
-    assert.ok(rows === 1 && tile >= 52 && bottom < 0.2 * h, `${w}x${h}`);
+    assert.ok(rows === 1 && tile >= 50 && bottom < 0.2 * h, `${w}x${h}`);
   }
 });
 
@@ -218,4 +220,13 @@ test('the size asked for shows in the tiles and the settings where there is room
   assert.ok(small.tile < normal.tile && normal.tile < large.tile);
   assert.ok(small.panel < normal.panel && normal.panel === 1.5);
   assert.ok([small, normal, large].every(f => f.roomy));
+});
+
+test('the fireworks lie in one even row, or in two of three where one has no room', () => {
+  each(({ rack, pairs, side }, w, _h, at) => {
+    const columns = pairs ? 3 : 6;
+    assert.ok(rack >= 44 && columns * rack + (columns - 1) * 4 + 10 <= w - 2 * Math.min(side, 6) + 1e-9, at);
+  });
+  for (const w of [320, 360, 390]) assert.ok(!fit(w, 640, 100).pairs && fit(w, 640, 100).rack >= 46, `${w}`);
+  assert.ok(fit(236, 420, 100).pairs);
 });

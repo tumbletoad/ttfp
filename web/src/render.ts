@@ -11,9 +11,11 @@ import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth, type V3 } from './scene';
 import { bind, compile, type Resource, shader } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
+import type { Fireworks } from './fireworks';
 import type { Poses } from './poses';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
+import { Show } from './show';
 import type { Passes } from './timing';
 
 const NEAR = 0.03;
@@ -189,8 +191,12 @@ export class Renderer {
   private glows: Blur[] = [];
   private bedLight!: GPUBuffer;
   private bedGroup!: GPUBindGroup;
-  private compositeGroup!: GPUBindGroup;
+  private compositeGroup?: GPUBindGroup;
   private remnantGroup!: GPUBindGroup;
+  /** Made for the first firework, or a little before it. */
+  show?: Show;
+  private making?: Promise<boolean>;
+  private hearth: Record<number, Resource> = {};
   private fades: Fade[] = [];
   /** Solver steps projected, and how far the display stands toward the next. */
   private ticks = 0;
@@ -389,6 +395,20 @@ export class Renderer {
     return { therm: this.therm, a, b, c, spent };
   }
 
+  /** Get the fireworks ready while the fire burns on. False when this device cannot draw them; the next call tries again. */
+  prepareShow(): Promise<boolean> {
+    return this.making ??= Show.create(this.device, lightFormat(this.device)).then(show => {
+      // The first frame binds the rest of the picture, and this with it.
+      if (this.compositeGroup) show.bind(this.hearth);
+      this.show = show;
+      return true;
+    }).catch(error => {
+      console.error(error);
+      this.making = undefined;
+      return false;
+    });
+  }
+
   /** The textures at the canvas's resolution. */
   resize(w: number, h: number): void {
     const d = this.device;
@@ -500,13 +520,13 @@ export class Renderer {
   }
 
   /** The topmost spent piece under a press, as the call that takes it. Once it has faded by itself that takes nothing. */
-  spent(scene: Scene, x: number, y: number): (() => boolean) | undefined {
+  spent(scene: Scene, x: number, y: number, front = -Infinity): (() => boolean) | undefined {
     for (let i = this.fades.length - 1; i >= 0; i--) {
       const f = this.fades[i];
       const saved = this.spentAt(f, (x + scene.halfWidth) / scene.pitch, (VIEW_HEIGHT - y) / scene.pitch);
       if (!saved) continue;
       const old = scene.pickSaved(x, y, saved);
-      if (!old || old.log.grain !== f.grain) continue;
+      if (!old || old.log.grain !== f.grain || old.point[2] < front) continue;
       // Match the last drawn pile and the one-code depth tolerance in remnant().
       const live = scene.pickSaved(x, y, this.poses.logs.map(l => this.poses.shown?.get(l.grain) ?? l));
       const depth = (z: number) => Math.round(255 * Math.max(0, Math.min(1, (z - WALL) / SPAN_Z)));
@@ -622,7 +642,9 @@ export class Renderer {
       4: this.lights[0].out, 5: this.lights[1].out, 6: this.lights[2].out, 7: this.lights[3].out, 22: this.poses.films,
       13: air ?? flame, 16: this.aux, 17: this.stops, 19: this.bedLight,
     };
-    this.compositeGroup = bind(d, this.pipes.composite, { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table });
+    this.hearth = { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table };
+    this.compositeGroup = bind(d, this.pipes.composite, this.hearth);
+    this.show?.bind(this.hearth);
     // A remnant brings its own material and wood.
     this.remnantGroup = bind(d, this.pipes.remnant, hearth);
     this.bindGlow();
@@ -762,7 +784,7 @@ export class Renderer {
   }
 
   /** One displayed frame into `target`. */
-  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes, mapped = false): void {
+  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes, mapped = false, fireworks?: Fireworks): void {
     const g = this.grid;
     const now = this.ticks + this.alpha;
     for (let i = this.fades.length - 1; i >= 0; i--) {
@@ -816,6 +838,13 @@ export class Renderer {
         rp.setBindGroup(1, f.group);
         rp.draw(4, blocks.length);
       }
+    }
+    const show = fireworks && this.show;
+    if (show) {
+      rp = passes.stage(rp, 'composite/fireworks');
+      show.pose(fireworks, this.alpha);
+      show.light(rp);
+      show.draw(rp);
     }
     rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);

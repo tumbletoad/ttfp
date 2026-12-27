@@ -5,7 +5,7 @@
 // each pass: by timestamps written between them where the browser allows it, else by
 // giving each stage a pass of its own.
 
-export type Label = 'sources' | 'front' | 'sparks' | 'light' | 'frame' | 'composite' | 'bloom' | 'tone' | 'map';
+export type Label = 'sources' | 'front' | 'sparks' | 'fireworks' | 'light' | 'frame' | 'composite' | 'bloom' | 'tone' | 'map';
 
 /** How `profile` times the stages inside a pass: timestamps between them, or a pass each. */
 export type Method = 'inside' | 'split';

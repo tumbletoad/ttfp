@@ -34,6 +34,8 @@ struct Step {
   drip: vec4f,
   // Fuel that burns on wood or coals: where in the hearth, and how hard.
   flares: array<vec4f, 6>,
+  // Blasts of the fireworks: where in the hearth, and how hard. The first is empty when there are none.
+  gusts: array<vec4f, 4>,
 }
 
 @group(0) @binding(0) var<uniform> G: Grid;
