@@ -1122,8 +1122,11 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
       if (moved(down, e)) toss.wait = 0;
       if (e.type !== 'pointerup') return;
       const at = picture(e), target = document.elementFromPoint(e.clientX, e.clientY);
+      // The rack it came from lets the pointer through meanwhile.
+      const from = tile?.parentElement?.getBoundingClientRect();
+      const back = from && e.clientX >= from.left && e.clientX <= from.right && e.clientY >= from.top && e.clientY <= from.bottom;
       // Back on the tiles, or out of the window, it was not meant for the fire.
-      if (clearance(e) < 0 || bin.contains(target) || tile?.parentElement?.contains(target)) return letGo();
+      if (clearance(e) < 0 || bin.contains(target) || back) return letGo();
       trail.push(sampled(e));
       endToss();
       return land(at, moved(down, e) ? fling(trail) : undefined, id);

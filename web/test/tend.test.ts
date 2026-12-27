@@ -196,7 +196,8 @@ class Element extends EventTarget {
   hasPointerCapture(id: number) { return this.captured.has(id); }
   releasePointerCapture(id: number) { this.captured.delete(id); }
   contains(other: unknown) { return other === this; }
-  dataset: { piece?: string } = {};
+  dataset: { piece?: string; firework?: string } = {};
+  parentElement?: { getBoundingClientRect(): object };
   blur() {}
 }
 
@@ -204,6 +205,10 @@ function hearth(open = false, covered?: (at: { x: number; y: number }) => boolea
   const canvas = new Element(), bin = new Element();
   const tiles = { log: new Element(), split: new Element(), twig: new Element() };
   for (const [piece, tile] of Object.entries(tiles)) tile.dataset.piece = piece;
+  // One kind in the rack at the bottom, 300 px wide.
+  const kind = new Element();
+  kind.dataset.firework = 'fountain';
+  kind.parentElement = { getBoundingClientRect: () => ({ left: 570, right: 870, top: 820, bottom: 880 }) };
   const mark = { hidden: true, classList: new Classes(), style: { setProperty() {} } };
   const cut = { hidden: true, style: {} };
   let under: Element | null = canvas;
@@ -252,7 +257,7 @@ function hearth(open = false, covered?: (at: { x: number; y: number }) => boolea
   };
   let full = 0;
   const hands = tending(canvas as unknown as HTMLCanvasElement, bin as unknown as HTMLElement,
-    Object.values(tiles) as unknown as HTMLElement[], () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, covered && (() => covered));
+    [...Object.values(tiles), kind] as unknown as HTMLElement[], () => fire as unknown as Fire, () => !open, (_action, _kind, blocked) => { if (blocked) full++; }, covered && (() => covered));
   const at = (x: number, y: number) => ({
     clientX: (x / fire.scene.halfWidth + 1) / 2 * canvas.clientWidth,
     clientY: (1 - y / VIEW_HEIGHT) * canvas.clientHeight,
@@ -288,7 +293,7 @@ function hearth(open = false, covered?: (at: { x: number; y: number }) => boolea
     send(window, 'wheel', 0, 0, { deltaMode: 0, deltaX, deltaY, ...more });
   const key = (key: string, more = {}) => hands.key({ key, target: canvas, ...more } as unknown as KeyboardEvent);
   const up = (key: string) => send(window, 'keyup', 0, 0, { key });
-  return { canvas, bin, tiles, get tile() { return tiles[hands.kind]; }, mark, cut, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
+  return { canvas, bin, tiles, rackTile: kind, get tile() { return tiles[hands.kind]; }, mark, cut, key, up, over, fire, hands, tended, taps: () => taps, full: () => full, send, press, wheel, scroll, grains, step, at, window: globalThis.window };
 }
 
 test('a chop waits for release and takes only the front piece at the last aim', () => {
@@ -3425,6 +3430,25 @@ test('Remove takes what shows, a firework or the wood before it, and no more in 
     click(behind);
     assert.ok(!behind.grains().includes(grain), what);
     if (!wobble) assert.equal(behind.fire.fireworks.pieces.length, 1, `${what}: a firework behind the wood stays`);
+  }
+});
+
+test('a firework from the rack that goes back there throws nothing, and a flick from it still does', () => {
+  // Pixels in the window of 1440 by 900. The rack lets the pointer through meanwhile, so what lies under it is the canvas.
+  const spot = (h: ReturnType<typeof hearth>, x: number, y: number) => [(2 * x / 1440 - 1) * h.fire.scene.halfWidth, (1 - y / 900) * VIEW_HEIGHT] as const;
+  for (const pointerType of ['mouse', 'touch']) for (const [x, y, lands] of [[720, 850, 0], [600, 830, 0], [720, 780, 1], [500, 850, 1], [900, 400, 1]]) {
+    const h = hearth();
+    h.send(h.rackTile, 'pointerdown', ...spot(h, 720, 850), { pointerType, button: 0, buttons: 1 });
+    for (const y of [800, 700, 600]) {
+      h.send(h.window, 'pointermove', ...spot(h, 720, y), { pointerType, buttons: 1 });
+      h.step();
+    }
+    assert.equal(h.fire.fireworks.pieces.length, 1, 'it comes along');
+    h.send(h.window, 'pointermove', ...spot(h, x, y), { pointerType, buttons: 1 });
+    h.send(h.window, 'pointerup', ...spot(h, x, y), { pointerType, button: 0, buttons: 0 });
+    h.step();
+    assert.deepEqual(h.fire.fireworks.pieces.map(p => [p.kind, p.held]), lands ? [['fountain', false]] : [], `${pointerType} at ${x}, ${y}`);
+    assert.ok(!h.hands.busy);
   }
 });
 
