@@ -413,8 +413,8 @@ test('every firework sound is finite, starts and ends quiet, and stays below ful
 function ears() {
   const param = () => ({ value: 0, setTargetAtTime(v: number) { this.value = v; }, setValueAtTime() {}, linearRampToValueAtTime() {} });
   const node = () => ({ connect: (to: unknown) => to, disconnect() {} });
-  const live = new Set<{ onended?: () => void; until: number; pan?: number }>();
-  let played = 0;
+  const live = new Set<{ onended?: () => void; until: number; pan?: number; at: number; left: number; playbackRate: { value: number } }>();
+  let played = 0, dry = 0;
   const context = {
     currentTime: 0, sampleRate: 8000,
     createGain: () => ({ ...node(), gain: param() }), createStereoPanner: () => ({ ...node(), pan: param() }),
@@ -422,20 +422,26 @@ function ears() {
     createDynamicsCompressor: () => ({ ...node(), threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} }),
     createBuffer: (_n: number, length: number, rate: number) => ({ length, duration: length / rate, copyToChannel() {} }),
     createBufferSource() {
-      const source = { ...node(), buffer: undefined as { duration: number } | undefined, playbackRate: { ...param(), value: 1 }, until: Infinity, onended: undefined as (() => void) | undefined,
-        start(at = 0) { played++; live.add(source); source.until = Math.max(at, context.currentTime) + source.buffer!.duration / source.playbackRate.value; },
+      const source = { ...node(), buffer: undefined as { duration: number } | undefined, playbackRate: { ...param(), value: 1 }, until: Infinity, at: 0, left: 0, onended: undefined as (() => void) | undefined,
+        start(at = 0, offset = 0) { played++; live.add(source); source.at = at; source.left = source.buffer!.duration - offset; source.until = Math.max(at, context.currentTime) + source.buffer!.duration / source.playbackRate.value; },
         stop(at = 0) { source.until = Math.min(source.until, at); } };
       return source;
     },
   };
   const pass = (seconds: number) => {
+    // How much of its clip each one plays meanwhile, and for how long one has nothing left before its time is up.
+    for (const s of live) {
+      const time = Math.min(s.until, context.currentTime + seconds) - Math.max(s.at, context.currentTime);
+      if (time > 0) s.left -= time * s.playbackRate.value;
+      if (time > 0 && s.left < 0) dry += time;
+    }
     context.currentTime += seconds;
     for (const s of live) if (s.until <= context.currentTime) {
       live.delete(s);
       s.onended?.();
     }
   };
-  return { context, live, pass, played: () => played, reports: new Reports(context as unknown as BaseAudioContext, {} as AudioNode) };
+  return { context, live, pass, played: () => played, dry: () => dry, reports: new Reports(context as unknown as BaseAudioContext, {} as AudioNode) };
 }
 
 test('the sounds of the fireworks are worked out in between, and one that is not ready is skipped', async () => {
@@ -478,6 +484,22 @@ test('a storm of fireworks keeps a bounded number of voices and leaves none behi
     pass(1 / 60);
   }
   assert.equal(live.size, 0);
+});
+
+test('a steady sound that speeds up never runs out of its clip', async () => {
+  for (const kind of ['spin', 'fountain'] as const) {
+    const { reports, pass, dry, played } = ears();
+    await reports.ready;
+    // Every turn winds up from a standstill, as a spinner does, to faster than any piece asks for.
+    for (let turn = 0; turn < 60; turn++) {
+      for (let i = 0; i < 120; i++) {
+        reports.step([], [{ id: turn, kind, x: 0, level: 1, pitch: 0.2 + i / 40 }], x => x);
+        pass(1 / 60);
+      }
+    }
+    assert.ok(played() > 60);
+    assert.equal(dry(), 0, `${kind}: silent for ${dry()} s`);
+  }
 });
 
 test('a mute, a pause or a new fire ends the fireworks at once', async () => {

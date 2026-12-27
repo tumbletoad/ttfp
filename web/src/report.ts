@@ -294,6 +294,8 @@ const LEVELS: Record<Sound, [level: number, room: number]> = {
 };
 /** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. */
 const MOST = 18, LOUD = 26, HUMS = 6;
+/** The fastest a steady sound plays. Each stretch leaves enough of its clip for that. */
+const FASTEST = 1.45;
 
 interface Voice { level: GainNode; place: StereoPannerNode; sources: Set<AudioBufferSourceNode>; next: number; volume: number }
 
@@ -463,7 +465,7 @@ export class Reports {
     }
     voice.place.pan.setTargetAtTime(pan, now, 0.05);
     // A spinner winds up from a low rush and follows the turns in the picture.
-    const tone = pitch === undefined ? undefined : kind === 'spin' ? min(1.45, 0.4 + 0.72 * pitch) : pitch;
+    const tone = pitch === undefined ? undefined : min(FASTEST, kind === 'spin' ? 0.4 + 0.72 * pitch : pitch);
     if (tone) for (const s of voice.sources) s.playbackRate.setTargetAtTime(tone, now, kind === 'spin' ? 0.04 : 0.25);
     const made = this.kit.get(kind);
     if (!made.length || voice.next > now + 0.1) return;
@@ -483,7 +485,7 @@ export class Reports {
       source.disconnect();
       shape.disconnect();
     };
-    source.start(at, random(0, buffer.duration - span * rate - 0.05));
+    source.start(at, random(0, buffer.duration - span * (tone ? FASTEST : rate) - 0.05));
     source.stop(at + span);
     voice.next = at + span - fade;
   }
