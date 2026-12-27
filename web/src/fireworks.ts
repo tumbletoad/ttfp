@@ -960,7 +960,7 @@ export class Fireworks {
       const high = Math.max(0.18, 0.76 - shown) * s.speed * Math.cos(1.2 * s.lean) ** 0.7;
       const lasts = s.burst ? 0.92 + 0.12 * Math.abs(s.lean) : 0.85, pull = PLUME.weight * GRAVITY / PLUME.drag, gain = PLUME.drag / (1 - Math.exp(-PLUME.drag * lasts));
       this.send({ at: mouth, v: [(to - mouth[0]) * gain, (high + pull * lasts) * gain - pull, 0], weight: PLUME.weight, left: lasts, burns: lasts, feather: true, burst: s.burst, trail: s.trail, thick: s.thick ?? 1, glow: 0 });
-      this.cues.push({ kind: 'rush', x: to, power: s.burst ? 0.7 : p.rng.uniform(0.75, 1), size: 0.5 + 0.5 * s.lean });
+      this.cues.push({ kind: 'rush', x: to, power: s.burst ? 1 : p.rng.uniform(0.75, 1), size: 0.5 + 0.5 * s.lean });
       // One deep breath carries the whole tail.
       if (s.burst && !s.lean) this.cues.push({ kind: 'loft', x: mouth[0], power: 1 });
       this.emit({ kind: SPARK, count: 7, at: mouth, dir: way, cone: 0.95, speed: [0.4, 1.3], life: [0.12, 0.4], color: GOLD, tint: ORANGE, size: 0.0013, drag: 2.4, tail: 0.04 });

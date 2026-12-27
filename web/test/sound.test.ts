@@ -599,6 +599,25 @@ test('a cracker in the open cracks, one between the logs thuds, and no two in a 
   }
 });
 
+test('of many feathers at once a few lead on both sides and the rest stay behind', async () => {
+  const { reports, live, pass } = ears();
+  await reports.ready;
+  const throws = (...xs: number[]) => {
+    const before = new Set(live);
+    reports.step(xs.map(x => ({ kind: 'rush', x, power: 1, size: 0.5 })), [], x => x);
+    return [...live].filter(s => !before.has(s)).map(s => s.to!.gain.value);
+  };
+  const tail = throws(-0.4, -0.3, -0.2, -0.1, 0.1, 0.2, 0.3, 0.4), most = Math.max(...tail);
+  assert.equal(tail.length, 8, 'each one is heard');
+  assert.equal(tail.filter(level => level > 0.9 * most).length, 2);
+  assert.equal(tail.filter(level => level < 0.4 * most).length, 6);
+  // The feathers of a single fan follow each other slowly enough to all lead.
+  for (const x of [-0.4, -0.2, 0.2, 0.4]) {
+    pass(0.14);
+    assert.ok(throws(x)[0] > 0.9 * most);
+  }
+});
+
 test('a steady sound that speeds up never runs out of its clip', async () => {
   for (const kind of ['spin', 'fountain'] as const) {
     const { reports, pass, dry, played } = ears();

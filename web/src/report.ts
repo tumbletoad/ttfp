@@ -9,11 +9,13 @@ const { min, max, tanh, abs, sqrt } = Math;
 
 /** Loudness beside the fire, and how much of it the room returns. */
 const LEVELS: Record<Sound, [level: number, room: number]> = {
-  bang: [0.83, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], loft: [0.42, 0.45], rush: [0.3, 0.5], rise: [0.24, 0.35],
+  bang: [0.83, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], loft: [0.42, 0.45], rush: [0.36, 0.45], rise: [0.24, 0.35],
   land: [0.17, 0.12], light: [0.24, 0.1], out: [0.16, 0.15], fuse: [0.3, 0.08], fountain: [0.33, 0.2], spin: [0.4, 0.25],
 };
 /** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. Past that a new one replaces what faded and plays this much softer. */
 const MOST = 18, LOUD = 26, HUMS = 6, SOFTER = 0.7;
+/** Of the rushes on one side within this many seconds one leads and the others stay this far behind it. */
+const LEADS = 0.12, BEHIND = 0.22;
 /** The fastest a steady sound plays. Each stretch leaves enough of its clip for that. */
 const FASTEST = 1.45;
 
@@ -107,6 +109,8 @@ export class Reports {
   private readonly voices = new Map<number, Voice>();
   private readonly last: Partial<Record<Sound, number>> = {};
   private readonly kit: Kit;
+  /** When a rush last led on the left and on the right. */
+  private readonly led = [-1, -1];
   /** Settles once every sound is worked out. */
   readonly ready: Promise<void>;
 
@@ -202,7 +206,12 @@ export class Reports {
       else if (kind === 'bang') this.shot(kind, pan(x), power * random(0.86, 1), 1, wait, 0.55 * shut, 0.45 + 0.55 * shut);
       else if (kind === 'launch' || kind === 'loft') this.shot(kind, pan(x), power, random(0.8, 1.22), wait);
       // A fan runs up as it opens to the right and down on its way back.
-      else if (kind === 'rush') this.shot(kind, pan(x), power, 0.74 + 0.6 * size, wait);
+      else if (kind === 'rush') {
+        const side = x < 0 ? 0 : 1, at = this.context.currentTime + wait, leads = at > this.led[side] + LEADS;
+        if (leads) this.led[side] = at;
+        // Those behind sound darker too, so a crowd of fans flutters where it would melt into one hiss.
+        this.shot(kind, pan(x), leads ? power : BEHIND * power, (0.74 + 0.6 * size) * (leads ? 1 : 0.8), wait);
+      }
       // A light one ticks, a heavy one thumps.
       else if (kind === 'land') this.shot(kind, pan(x), power * (0.6 + 0.4 * size), 1.35 - 0.65 * size, wait);
       else this.shot(kind, pan(x), power, 1, wait);
