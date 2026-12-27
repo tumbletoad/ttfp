@@ -189,6 +189,9 @@ function program(rng: Rng): Shot[] {
   return shots.sort((a, b) => a.at - b.at);
 }
 
+/** The light of one cracker, and the sparks of two. More than that counts as a crowd. */
+const ALONE = 0.14, MANY = 560;
+
 export class Fireworks {
   readonly pieces: Piece[] = [];
   readonly shells: Shell[] = [];
@@ -198,10 +201,14 @@ export class Fireworks {
   readonly cues: Cue[] = [];
   readonly hums: Hum[] = [];
   private readonly rng: Rng;
-  private readonly flashes: { at: V3; color: V3; power: number; fades: number }[] = [];
+  private readonly flashes: { at: V3; color: V3; power: number; fades: number; swells: number; shown: number }[] = [];
   private readonly programs = new Map<number, Shot[]>();
   /** How much light lately flashed. */
   private dazzle = 0;
+  /** Sparks and stars that lately flew off. */
+  private spray = 0;
+  /** How bright the ones in the air look. Many at once share a picture's worth of light. */
+  exposure = 1;
   /** How far the picture leaves room beside one flower, from 0.5 on a phone held upright to 1. */
   private wide = 1;
   private made = 0;
@@ -364,6 +371,7 @@ export class Fireworks {
     for (const p of [...this.pieces]) this.live(p, world);
     this.fly(world);
     this.shine();
+    this.expose();
     if (this.emits.length) this.airborne = Math.ceil(4.2 / DT);
     if (this.emits.length > MAX_EMITS) {
       // Trails and smoke give way to flashes and bursts.
@@ -611,7 +619,7 @@ export class Fireworks {
       const rise = 1.72 * s.speed;
       this.launch(mouth, [rise * Math.sin(lean), rise * Math.cos(lean), 0.3 * dir[2]], s);
       this.cues.push({ kind: 'launch', x: mouth[0], power: (s.thick ? 1 : 0.7) * p.rng.uniform(0.7, 1) });
-      this.flash(mouth, [1, 0.6, 0.28], 0.03, 0.06);
+      this.flash(mouth, [1, 0.6, 0.28], 0.03, 0.06, this.wide);
       this.emit({ kind: SPARK, count: 16, at: mouth, dir: UP, cone: 0.86, speed: [0.5, 1.6], life: [0.12, 0.42], color: GOLD, tint: ORANGE, size: 0.0014, drag: 2.4, tail: 0.04 });
       this.smoke(mouth, 2, 0.015, [0.15, 0.5], 0.7);
       this.gusts.push({ at: mouth, power: 0.16 });
@@ -736,30 +744,34 @@ export class Fireworks {
     const crowd = clamp(this.dazzle / 0.2, 0, 1), share = 1 - (0.95 - 0.2 * this.wide) * crowd;
     // The same flash fills more of a narrow picture.
     this.dazzle = Math.min(0.5, this.dazzle + power / this.wide);
-    this.flashes.push({ at, color, power: power * share * soft, fades: fades + 0.6 * crowd * Math.max(0, 0.5 - fades) });
+    this.flashes.push({ at, color, power: power * share * soft, fades: fades + 0.8 * crowd * Math.max(0, 0.5 - fades), swells: 0.1 * crowd, shown: 0 });
     return share;
   }
 
   /** The strongest lights of this step. More of them than the hearth can take join the nearest one. */
+  private expose(): void {
+    this.spray *= Math.exp(-DT / 0.8);
+    for (const e of this.emits) this.spray += e.kind === SPARK || e.kind === STAR ? e.count : e.kind === FLASH ? 60 : 0;
+    const wanted = Math.min(1, (this.wide * MANY / Math.max(1, this.spray)) ** 0.6);
+    this.exposure += (wanted - this.exposure) * (1 - Math.exp(-DT / 0.15));
+  }
+
   private shine(): void {
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
-      this.lamps.push({ at: f.at, color: f.color, power: f.power });
+      f.shown += (f.power - f.shown) * (f.swells ? 1 - Math.exp(-DT / f.swells) : 1);
+      this.lamps.push({ at: f.at, color: f.color, power: f.shown });
       f.power *= Math.exp(-DT / f.fades);
-      if (f.power < 4e-4) this.flashes.splice(i, 1);
+      if (Math.max(f.power, f.shown) < 4e-4) this.flashes.splice(i, 1);
     }
     if (this.flashes.length) this.airborne = Math.max(this.airborne, 1);
     this.lamps.sort((a, b) => b.power - a.power);
-    for (const extra of this.lamps.splice(MAX_LAMPS)) {
-      let best = this.lamps[0], near = Infinity;
-      for (const l of this.lamps) {
-        const d = size(sub(l.at, extra.at));
-        if (d < near) { near = d; best = l; }
-      }
-      const all = best.power + extra.power;
-      best.color = mix(best.color, extra.color, extra.power / all);
-      best.power = all;
-    }
+    // One that drops out of the brightest few has faded to nothing by then, so none of them jumps.
+    const least = this.lamps.splice(MAX_LAMPS)[0]?.power ?? 0;
+    for (const l of this.lamps) l.power -= least;
+    // All light together never passes twice that of one cracker, so the flames and the colors still read.
+    const all = this.lamps.reduce((sum, l) => sum + l.power, 0), full = ALONE * this.wide;
+    if (all > full) for (const l of this.lamps) l.power *= full / all * (2 - full / all);
   }
 
   /** The pieces that wait, as plain data. What burned when the page closed is gone. */

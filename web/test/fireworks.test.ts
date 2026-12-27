@@ -145,8 +145,9 @@ test('one step hands the picture, the light and the gas a bounded amount, howeve
     most = Math.max(most, show.lamps.reduce((sum, l) => sum + l.power, 0));
   });
   assert.ok(!show.active && blasts.length > 100);
-  // Each flash dims the ones right after it, so the hearth does not turn white.
-  assert.ok(most < 0.6, `${most}`);
+  // All of it together gives no more light than two crackers, so the hearth does not turn white.
+  assert.ok(most > 0.14 && most <= 0.28, `${most}`);
+  assert.ok(show.exposure > 0.9, 'and once it is over a new one looks as bright as the first');
 });
 
 test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {

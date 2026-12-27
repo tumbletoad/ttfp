@@ -90,6 +90,7 @@ export class Show {
       lamp.set([...at, Math.min(1.1, 0.22 + 2.6 * Math.sqrt(power)), color[0] * power, color[1] * power, color[2] * power, 0], 4 + 8 * i);
     });
     lampU[0] = this.lights;
+    lamp[1] = show.exposure;
     queue.writeBuffer(this.lamps, 0, lamp);
     if (!this.flying) return;
     orderU[0] = show.emits.length;

@@ -2,7 +2,7 @@
 // then sparks, stars and smoke. Each pass runs only while there is something to draw.
 
 struct Lamp { p: vec3f, reach: f32, color: vec3f, pad: f32 }
-struct Lamps { count: u32, floor: f32, pad: vec2f, list: array<Lamp, 8> }
+struct Lamps { count: u32, exposure: f32, pad: vec2f, list: array<Lamp, 8> }
 @group(0) @binding(30) var<uniform> L: Lamps;
 @group(0) @binding(31) var<storage, read> M: array<Mote>;
 
@@ -177,7 +177,7 @@ fn motes_fs(in: Trail) -> @location(0) vec4f {
       let flicker = 0.75 + 0.25 * sin(60.0 * left + 40.0 * in.own.y);
       let color = mix(in.tint.rgb, in.color.rgb, smoothstep(0.15, 0.75, heat));
       let light = 3.4 * pow(heat, 1.35) * flicker;
-      return open * in.own.w * core * taper * vec4f(color * light, 0.25 * heat);
+      return open * in.own.w * core * taper * vec4f(L.exposure * color * light, 0.25 * heat);
     }
     let fresh = smoothstep(0.0, 0.05, 1.0 - left);
     let burn = smoothstep(0.0, 0.42, left);
@@ -185,7 +185,7 @@ fn motes_fs(in: Trail) -> @location(0) vec4f {
     // The burning core is nearly white. Its color lives in the rim and the tail.
     let white = exp(-5.0 * (across * across + round * round)) * (1.0 - smoothstep(0.0, 0.25, along)) * burn;
     let light = color * (1.5 * burn + 0.5 * left) + vec3f(0.75, 0.70, 0.66) * white;
-    return open * in.own.w * fresh * core * taper * vec4f(light, 0.55 * burn);
+    return open * in.own.w * fresh * core * taper * vec4f(L.exposure * light, 0.55 * burn);
   }
   let r2 = dot(in.q.xy, in.q.xy);
   if (kind == SMOKE) {
@@ -206,14 +206,15 @@ fn motes_fs(in: Trail) -> @location(0) vec4f {
     let snap = smoothstep(0.17, 0.12, left) * smoothstep(0.0, 0.08, left);
     let dot0 = exp(-1.6 * r2);
     let star = exp(-14.0 * abs(in.q.x * in.q.y)) * exp(-0.9 * r2);
-    return open * vec4f(in.color.rgb * (0.22 * dot0 + snap * (2.6 * dot0 + 1.1 * star)), 0.0);
+    return open * vec4f(L.exposure * in.color.rgb * (0.22 * dot0 + snap * (2.6 * dot0 + 1.1 * star)), 0.0);
   }
   if (kind == COMET) {
     let glow = exp(-2.4 * r2) * 2.2 + 0.22 * exp(-0.6 * r2);
-    return open * vec4f(in.color.rgb * glow, 0.3 * exp(-2.4 * r2));
+    return open * vec4f(L.exposure * in.color.rgb * glow, 0.3 * exp(-2.4 * r2));
   }
   // A flash: a white heart that opens and is gone.
   let heart = exp(-1.9 * r2);
+  let bright = max(in.color.r, max(in.color.g, in.color.b));
   let wide = 0.30 * exp(-0.55 * r2) * smoothstep(10.2, 5.0, r2);
-  return open * left * vec4f(in.color.rgb * wide * 1.6 + mix(in.color.rgb, vec3f(1.0), 0.6) * heart * 3.2, 0.5 * heart);
+  return open * left * vec4f(L.exposure * (in.color.rgb * wide * 1.6 + mix(in.color.rgb, vec3f(bright), 0.6) * heart * 3.2), 0.5 * heart);
 }
