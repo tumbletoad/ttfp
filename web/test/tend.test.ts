@@ -3416,3 +3416,18 @@ test('a hearth full of fireworks says so and takes no more', () => {
   assert.equal(h.full(), 3);
   assert.equal(h.hands.armed, 'firework');
 });
+
+test('one that lies too cool to light says so once', () => {
+  const h = hearth();
+  h.hands.load('cracker');
+  h.send(h.canvas, 'pointerdown', 0, 0.5, { button: 0, buttons: 1 });
+  h.send(h.window, 'pointerup', 0, 0.5, { button: 0, buttons: 0 });
+  const stone = { half: 0.7, floor: () => 0.14, press: () => undefined, heat: () => 400, blast() {} };
+  const wait = (seconds: number) => { for (let i = 0; i < 60 * seconds; i++) { h.step(); h.fire.fireworks.step(stone); } };
+  wait(3);
+  assert.equal(h.full(), 0, 'give it time to catch');
+  wait(5);
+  assert.equal(h.full(), 1);
+  wait(20);
+  assert.equal(h.full(), 1, 'once is enough');
+});

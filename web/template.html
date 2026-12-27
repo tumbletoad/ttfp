@@ -157,16 +157,17 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 /* The kinds of fireworks lie in a rack at the bottom while the tool is out. Drag one onto the fire, or choose it and tap. */
 #rack {
   position: fixed; z-index: 1; bottom: var(--bottom); left: var(--left); right: var(--right); width: max-content; max-width: calc(100vw - var(--left) - var(--right));
-  margin-inline: auto; padding: 5px; box-sizing: border-box; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px;
+  margin-inline: auto; padding: 5px; box-sizing: border-box; display: grid; grid-template-columns: repeat(6, auto); justify-content: center; gap: 4px;
   border-radius: calc(var(--rack, 44px) * .2 + 5px); background: #0d0705a6; transition: opacity .35s;
 }
+#rack.pairs { grid-template-columns: repeat(3, auto); }
 #rack .tile { width: var(--rack, 44px); min-height: var(--rack, 44px); border-radius: calc(var(--rack, 44px) * .2); touch-action: none; }
 #rack .tip { top: auto; bottom: calc(100% + 11px); translate: calc(-50% + var(--aside, 0px)); }
 #rack:not(:has(:hover, :focus-visible)) [aria-checked=true] .tip, #rack .tile:focus-visible .tip, .mouse #rack .tile:hover .tip { opacity: 1; }
 /* The show needs no frame. A mouse, a finger or a key brings the rack back. */
 #rack.quiet { opacity: .3; }
 .mouse #rack.quiet { opacity: 0; }
-#rack.quiet .tip, .tossing #rack .tip { opacity: 0 !important; }
+#rack.quiet .tip, .tossing #rack .tip, #rack.pairs .tip { opacity: 0 !important; }
 .tossing #rack { opacity: .25; pointer-events: none; }
 body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) #rack { opacity: 0; pointer-events: none; }
 /* The thermometer has the bottom of the window. */

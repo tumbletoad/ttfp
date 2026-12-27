@@ -60,38 +60,58 @@ function finish(out: Clip, rate: number, peak: number, fade = 0.02): Clip {
   return out;
 }
 
-/** What the brick around the fire sends back in the first milliseconds. */
-function echo(out: Clip, rate: number, rand: Random, strength: number): void {
-  const dry = out.slice();
-  for (const [ms, gain] of [[1.6, -0.42], [2.9, 0.34], [4.7, -0.3], [7.8, 0.24], [11.9, -0.18], [18.5, 0.12]]) {
-    const at = round(ms * (1 + 0.14 * rand()) * rate / 1000), soft = new Filter(rate, 5200 - 170 * ms);
-    for (let i = at; i < out.length; i++) out[i] += strength * gain * soft.step(dry[i - at]).low;
+/** Rough brick returns a sound many times at uneven moments, so no two of them line up into a ring. */
+function scatter(out: Clip, rate: number, rand: Random, strength: number, first = 1.8, last = 42, taps = 20): void {
+  const dry = out.slice(0, round(0.05 * rate));
+  for (let k = 0; k < taps; k++) {
+    const ms = first * (last / first) ** ((k + 0.5 + 0.5 * rand()) / taps), fall = (first / ms) ** 0.55;
+    const at = round(ms * rate / 1000), soft = new Filter(rate, 900 + 7000 * fall, 0.5), gain = 0.42 * strength * fall * (rand() < 0 ? -1 : 1);
+    for (let i = 0, n = min(dry.length, out.length - at); i < n; i++) out[at + i] += gain * soft.step(dry[i]).low;
   }
 }
 
-/** A blast: the pressure wave, the tear of the paper, the body of air and a low thump under it. `size` 1 is a firecracker. */
-function bang(rate: number, seed: number, size: number, length: number, bright: number): Clip {
+interface Blast {
+  /** 1 is a firecracker. */
+  size: number;
+  length: number;
+  /** The share of the tearing paper, and of the air that rushes in behind it. */
+  rip: number;
+  air: number;
+  /** How far the top is dulled by distance, hertz, and how long the start takes, seconds. */
+  top: number;
+  attack: number;
+  /** Seconds the hearth goes on murmuring. */
+  tail: number;
+}
+
+/** A blast: a pressure edge, paper that tears in a few uneven rips, a rush of air and a murmur behind it. All of it is noise. Nothing in it rings. */
+function bang(rate: number, seed: number, { size, length, rip, air, top, attack, tail }: Blast): Clip {
   const out = new Float32Array(round(length * rate)), rand = noise(seed);
-  const sharp = new Filter(rate, 1700), body = new Filter(rate, 900, 0.8), box = new Filter(rate, 245 / size ** 0.4, 2.6), tail = new Filter(rate, 2600);
-  const wave = 0.0007 * size ** 0.5, low = 62 / size ** 0.35;
-  let phase = 0;
+  const rips = Array.from({ length: 5 + Math.floor(4 * abs(rand())) }, (_, k) => ({
+    at: k && 0.013 * size ** 0.6 * abs(rand()) ** 1.3, loud: k ? 0.2 + 0.65 * abs(rand()) : 1, fades: (0.0008 + 0.002 * abs(rand())) * size ** 0.4,
+  }));
+  const wave = 0.00026 * size ** 0.6 * (1 + 0.25 * rand()), soften = 1 + 0.25 * rand();
+  const edge = new Filter(rate, 1500, 0.5), rush = new Filter(rate, 6000, 0.5), low = new Filter(rate, 170, 0.5), murmur = new Filter(rate, 2400, 0.5), sway = new Filter(rate, 22);
   for (let i = 0; i < out.length; i++) {
-    const t = i / rate, n = rand();
-    phase += TAU * (low + 105 * exp(-t / (0.022 * size))) / rate;
-    const press = (1 - t / wave) * exp(-1.1 * t / wave);
-    const crack = sharp.step(n).high * exp(-t / (0.0052 * size)) * bright;
-    body.set(480 + 1900 * exp(-t / 0.02), 0.8);
-    const air = body.step(rand()).band * (1 - exp(-t / 0.0004)) * exp(-t / (0.034 * size));
-    const boxy = box.step(n * exp(-t / 0.016)).band;
-    const thump = sin(phase) * (1 - exp(-t / 0.0012)) * exp(-t / (0.034 * size));
-    if (!(i & 15)) tail.set(420 + 2900 * exp(-t / 0.08));
-    const rumble = tail.step(rand()).low * (1 - exp(-t / 0.006)) * exp(-t / (0.13 * size));
-    out[i] = 2.2 * press + 1.5 * crack + 3.4 * air + 2.6 * boxy + 0.55 * thump + 0.75 * rumble;
+    const t = i / rate;
+    if (!(i & 7)) {
+      rush.set(520 + 6800 * exp(-t / (0.011 * size * soften)), 0.5);
+      murmur.set(330 + 2300 * exp(-t / (0.5 * tail)), 0.5);
+    }
+    const press = t < 6 * wave ? (1 - t / wave) * exp(-1.2 * t / wave) : 0;
+    let tear = 0;
+    for (const r of rips) if (t >= r.at) tear += r.loud * exp((r.at - t) / r.fades);
+    const paper = edge.step(rand());
+    const start = 1 - exp(-t / attack);
+    const blown = rush.step(rand()).low * exp(-t / (0.019 * size * soften));
+    const push = low.step(rand()).low * exp(-t / (0.04 * size));
+    const after = murmur.step(rand()).low * (1 - exp(-t / 0.009)) * exp(-t / tail) * max(0.25, 1 + 9 * sway.step(rand()).low);
+    out[i] = 1.5 * press * rip + rip * tear * (paper.high + 0.4 * paper.band) + start * (2.1 * air * blown + 1.1 * air * push) + 0.5 * after;
   }
-  echo(out, rate, rand, 0.8);
-  const warm = new Filter(rate, 9500 * min(1.1, 0.75 + 0.25 * bright), 0.6);
-  for (let i = 0; i < out.length; i++) out[i] = warm.step(tanh(0.85 * out[i])).low;
-  return finish(out, rate, 0.95, 0.08);
+  scatter(out, rate, rand, 0.7);
+  const dull = new Filter(rate, top, 0.55);
+  for (let i = 0; i < out.length; i++) out[i] = dull.step(tanh(0.9 * out[i])).low;
+  return finish(out, rate, 0.95, 0.12);
 }
 
 /** Many tiny snaps, thick at first and thinning out, as when a whole flower of stars goes off. */
@@ -107,24 +127,25 @@ function crackle(rate: number, seed: number): Clip {
       out[first + i] += loud * (v.band + 0.35 * v.low + (i < 3 ? 0.5 - 0.3 * i : 0));
     }
   }
-  echo(out, rate, rand, 0.5);
+  scatter(out, rate, rand, 0.4);
   return finish(out, rate, 0.8, 0.05);
 }
 
-/** A dull puff as a shot leaves its tube. */
+/** A breath of gas throws a shot out of its tube, and it hisses off. */
 function launch(rate: number, seed: number): Clip {
-  const out = new Float32Array(round(0.42 * rate)), rand = noise(seed), puff = new Filter(rate, 700, 1.1), hiss = new Filter(rate, 2300);
-  const pitch = 1 + 0.12 * rand();
-  let phase = 0;
+  const out = new Float32Array(round(0.4 * rate)), rand = noise(seed), puff = new Filter(rate, 700, 0.5), low = new Filter(rate, 210, 0.5), off = new Filter(rate, 2300, 0.6);
+  const slow = 1 + 0.35 * rand(), wide = 1 + 0.3 * rand(), away = 0.6 + 0.5 * abs(rand());
   for (let i = 0; i < out.length; i++) {
-    const t = i / rate, n = rand();
-    phase += TAU * pitch * (62 + 150 * exp(-t / 0.024)) / rate;
-    puff.set(320 + 900 * exp(-t / 0.03), 1.1);
-    out[i] = 1.1 * sin(phase) * (1 - exp(-t / 0.0016)) * exp(-t / 0.05) + 1.5 * puff.step(n).band * (1 - exp(-t / 0.002)) * exp(-t / 0.04)
-      + 0.16 * hiss.step(rand()).high * (1 - exp(-t / 0.004)) * exp(-t / 0.09);
+    const t = i / rate;
+    if (!(i & 7)) {
+      puff.set(wide * (260 + 2600 * exp(-t / (0.013 * slow))), 0.5);
+      off.set(1700 + 2600 * min(1, t / 0.16), 0.6);
+    }
+    out[i] = 1.7 * puff.step(rand()).low * (1 - exp(-t / 0.0014)) * exp(-t / (0.03 * slow)) + 1.5 * low.step(rand()).low * (1 - exp(-t / 0.004)) * exp(-t / (0.045 * slow))
+      + 0.24 * away * off.step(rand()).band * (1 - exp(-t / 0.02)) * exp(-t / 0.1);
   }
-  echo(out, rate, rand, 0.6);
-  return finish(out, rate, 0.85, 0.05);
+  scatter(out, rate, rand, 0.5);
+  return finish(out, rate, 0.85, 0.06);
 }
 
 /** A rocket tears away. Its rush climbs in pitch as it gathers speed. */
@@ -143,36 +164,37 @@ function rise(rate: number, seed: number): Clip {
 }
 
 /** The steady sounds hold no pattern a loop could give away. Each is played in random stretches. */
-function hiss(rate: number, seed: number, kind: Hum['kind']): Clip {
+function hiss(rate: number, seed: number, kind: Hum['kind'], coarse = false): Clip {
   const out = new Float32Array(round(2.6 * rate)), rand = noise(seed);
-  const [middle, q, pops, decay, floor, top] = kind === 'fuse' ? [3300, 0.8, 150, 0.0034, 0.34, 0.3] : kind === 'fountain' ? [1300, 0.6, 95, 0.005, 0.72, 0.1] : [1250, 0.9, 40, 0.005, 0.5, 0.12];
-  const band = new Filter(rate, middle, q), high = new Filter(rate, 3600), slow = new Filter(rate, 6), deep = new Filter(rate, 240);
-  let spit = 0, phase = 0;
+  const [middle, q, pops, decay, floor, top] = kind === 'fuse' ? [3300, 0.8, 150, 0.0034, 0.34, 0.3]
+    : kind === 'spin' ? [1700, 0.55, 70, 0.004, 0.75, 0.25] : coarse ? [1900, 0.6, 210, 0.0028, 0.3, 0.3] : [1300, 0.6, 60, 0.006, 0.8, 0.1];
+  const band = new Filter(rate, middle, q), high = new Filter(rate, 3600), slow = new Filter(rate, 6), drift = new Filter(rate, 1.6), deep = new Filter(rate, 240);
+  let spit = 0, turn = 0;
   for (let i = 0; i < out.length; i++) {
-    const n = rand(), t = i / rate, sway = 1 + 14 * slow.step(rand()).low;
-    // Grains catch one by one, so the hiss is really a dense rattle.
-    if (0.5 + 0.5 * rand() < pops / rate) spit += 0.25 + 1.6 * abs(rand()) ** 3;
+    const n = rand(), sway = 1 + 14 * slow.step(rand()).low, wander = max(-1, min(1, 55 * drift.step(rand()).low));
+    if (!(i & 63) && kind !== 'fuse') band.set(middle * 2 ** (0.75 * wander), q);
+    // Grains catch one by one, so the hiss is really a dense rattle. They come in flurries.
+    if (0.5 + 0.5 * rand() < pops * (1 + 0.8 * wander) / rate) spit += 0.25 + 1.6 * abs(rand()) ** 3;
     spit *= exp(-1 / (decay * rate));
     let v = (band.step(n).band + top * high.step(n).high) * max(0.2, sway) * (floor + spit);
-    if (kind === 'fountain') v += 1.3 * deep.step(rand()).low * max(0.2, sway);
+    if (kind === 'fountain') v += (coarse ? 0.6 : 1.3) * deep.step(rand()).low * max(0.2, sway);
     if (kind === 'spin') {
-      // Two jets pass fifteen times a second. The hum under them wavers with the wobble.
-      const pass = 0.35 + 0.65 * sin(Math.PI * 15 * t) ** 2;
-      phase += TAU * 205 * (1 + 0.05 * sin(TAU * 7.5 * t) + 0.02 * sway) / rate;
-      v = pass * (1.5 * v + 0.3 * (sin(phase) + 0.55 * sin(2 * phase + 0.4) + 0.4 * sin(3 * phase) + 0.2 * sin(5 * phase)));
+      // The two jets sweep past now fast, now slow. They swell and fade and never settle into a tone.
+      turn += (9 + 5 * wander + 2.5 * (sway - 1)) / rate;
+      v *= 0.72 + 0.28 * sin(TAU * turn);
     }
     out[i] = v;
   }
   return finish(out, rate, 0.8, 0.02);
 }
 
-/** A cardboard tube lands on wood or coals. */
-function tick(rate: number, seed: number): Clip {
-  const out = new Float32Array(round(0.09 * rate)), rand = noise(seed), dull = new Filter(rate, 1900);
-  const tones = [310, 760, 1420].map(f => f * (1 + 0.16 * rand()));
+/** A cardboard tube lands on wood or coals: a dull pat and a scrape. */
+function pat(rate: number, seed: number): Clip {
+  const out = new Float32Array(round(0.11 * rate)), rand = noise(seed), dull = new Filter(rate, 800 + 250 * rand(), 0.5), scrape = new Filter(rate, 2100, 0.6);
+  const again = 0.014 + 0.012 * abs(rand());
   for (let i = 0; i < out.length; i++) {
-    const t = i / rate;
-    out[i] = dull.step(rand() * exp(-t / 0.003)).low * 1.3 + tones.reduce((sum, f, k) => sum + sin(TAU * f * t) * exp(-t / (0.016 / (1 + 0.7 * k))) / (1.4 + k), 0);
+    const t = i / rate, hit = exp(-t / 0.0055) + (t > again ? 0.45 * exp((again - t) / 0.004) : 0);
+    out[i] = dull.step(rand()).low * hit * 1.6 + 0.16 * scrape.step(rand()).band * (1 - exp(-t / 0.006)) * exp(-t / 0.022);
   }
   return finish(out, rate, 0.7, 0.02);
 }
@@ -188,32 +210,32 @@ function spit(rate: number, seed: number, wet: boolean): Clip {
   return finish(out, rate, 0.7, 0.05);
 }
 
-/** How a small room answers, for each ear. */
+/** How the space around the hearth answers, for each ear: soft, dense and without a distinct echo. */
 function room(rate: number): [Clip, Clip] {
   return [11, 12].map((seed): Clip => {
-    const out = new Float32Array(round(0.62 * rate)), rand = noise(seed), soft = new Filter(rate, 4000);
-    for (const [ms, gain] of [[13, 0.6], [21, -0.45], [29, 0.4], [38, -0.3], [52, 0.22]]) out[round(ms * (1 + 0.2 * rand()) * rate / 1000)] = gain;
-    for (let i = 0; i < out.length; i++) {
+    const out = new Float32Array(round(0.8 * rate)), rand = noise(seed), soft = new Filter(rate, 4000, 0.5);
+    for (let i = round((0.006 + 0.002 * rand()) * rate); i < out.length; i++) {
       const t = i / rate;
-      if (!(i & 31)) soft.set(700 + 3800 * exp(-t / 0.09));
-      out[i] = soft.step(out[i] + 0.16 * rand() * (1 - exp(-t / 0.012)) * exp(-t / 0.115)).low;
+      if (!(i & 31)) soft.set(480 + 4600 * exp(-t / 0.07), 0.5);
+      out[i] = soft.step(rand()).low * (1 - exp(-t / 0.018)) * (exp(-t / 0.05) + 0.4 * exp(-t / 0.17));
     }
-    return finish(out, rate, 1, 0.1);
+    return finish(out, rate, 1, 0.15);
   }) as [Clip, Clip];
 }
 
 const MAKERS = {
-  bang: [4, (r: number, s: number) => bang(r, 100 + s, 1 + 0.07 * s, 0.75, 1)],
-  snap: [6, (r: number, s: number) => bang(r, 200 + s, 0.3 + 0.045 * s, 0.24, 1.15)],
-  burst: [4, (r: number, s: number) => bang(r, 300 + s, 1.35 + 0.12 * s, 0.95, 0.42)],
+  bang: [5, (r: number, s: number) => bang(r, 100 + s, { size: 1 + 0.08 * s, length: 0.7, rip: 1, air: 1, top: 14000, attack: 0.0003, tail: 0.11 })],
+  // Small ones differ more: some spit close by, some thud under the rest.
+  snap: [10, (r: number, s: number) => bang(r, 200 + s, { size: 0.16 + 0.035 * (s * 7 % 10), length: 0.2, rip: 1.15 - 0.06 * (s * 3 % 10), air: 0.45 + 0.07 * (s * 3 % 10), top: 15000 - 900 * (s * 3 % 10), attack: 0.0002, tail: 0.03 })],
+  burst: [6, (r: number, s: number) => bang(r, 300 + s, { size: 1.5 + 0.28 * s, length: 1.15, rip: 0.4 - 0.05 * s, air: 1.1, top: 7000 - 700 * s, attack: 0.0012 + 0.0005 * s, tail: 0.17 + 0.025 * s })],
   crackle: [3, (r: number, s: number) => crackle(r, 400 + s)],
-  launch: [3, (r: number, s: number) => launch(r, 500 + s)],
+  launch: [5, (r: number, s: number) => launch(r, 500 + s)],
   rise: [2, (r: number, s: number) => rise(r, 600 + s)],
-  land: [3, (r: number, s: number) => tick(r, 700 + s)],
+  land: [4, (r: number, s: number) => pat(r, 700 + s)],
   light: [2, (r: number, s: number) => spit(r, 800 + s, false)],
   out: [2, (r: number, s: number) => spit(r, 850 + s, true)],
   fuse: [1, (r: number, s: number) => hiss(r, 900 + s, 'fuse')],
-  fountain: [1, (r: number, s: number) => hiss(r, 910 + s, 'fountain')],
+  fountain: [2, (r: number, s: number) => hiss(r, 910 + s, 'fountain', s > 0)],
   spin: [1, (r: number, s: number) => hiss(r, 920 + s, 'spin')],
 } as const satisfies Record<Cue['kind'] | Hum['kind'], readonly [number, (rate: number, version: number) => Clip]>;
 export type Sound = keyof typeof MAKERS;
@@ -225,8 +247,8 @@ export const versions = (name: Sound): number => MAKERS[name][0];
 
 /** Loudness beside the fire, and how much of it the room returns. */
 const LEVELS: Record<Sound, [level: number, room: number]> = {
-  bang: [1.15, 0.5], snap: [0.68, 0.32], burst: [0.66, 0.6], crackle: [0.36, 0.45], launch: [0.4, 0.35], rise: [0.24, 0.35],
-  land: [0.17, 0.12], light: [0.24, 0.1], out: [0.16, 0.15], fuse: [0.3, 0.08], fountain: [0.33, 0.2], spin: [0.22, 0.2],
+  bang: [1.35, 0.7], snap: [1.05, 0.4], burst: [0.95, 0.8], crackle: [0.36, 0.45], launch: [0.36, 0.35], rise: [0.24, 0.35],
+  land: [0.17, 0.12], light: [0.24, 0.1], out: [0.16, 0.15], fuse: [0.3, 0.08], fountain: [0.33, 0.2], spin: [0.4, 0.25],
 };
 /** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. */
 const MOST = 18, LOUD = 26, HUMS = 6;
@@ -331,8 +353,9 @@ export class Reports {
     for (const { kind, x, power, size = 0 } of cues) {
       // Two shells that open in one step still arrive one after the other.
       const wait = (same++) * random(0.002, 0.011);
-      if (kind === 'burst') this.shot(kind, pan(x), power, 1.12 - 0.3 * size, wait);
-      else if (kind === 'snap') this.shot(size ? 'bang' : kind, pan(x), size ? 0.8 : power, size ? 1.12 : random(0.86, 1.2), wait);
+      if (kind === 'burst') this.shot(kind, pan(x), power * (0.8 + 0.3 * size), (1.3 - 0.52 * size) * random(0.92, 1.08), wait);
+      else if (kind === 'snap') this.shot(size ? 'bang' : kind, pan(x), size ? 0.8 : power, size ? 1.12 : random(0.8, 1.3), wait);
+      else if (kind === 'launch') this.shot(kind, pan(x), power, random(0.8, 1.22), wait);
       else this.shot(kind, pan(x), power, 1, wait);
     }
     const now = this.context.currentTime;
@@ -367,11 +390,11 @@ export class Reports {
       voice.volume = volume;
     }
     voice.place.pan.setTargetAtTime(pan, now, 0.05);
-    // A spinner winds up from a low growl, and its hum follows the turns in the picture.
-    const tone = pitch === undefined ? undefined : min(1.4, 0.35 + 0.75 * pitch);
-    if (tone) for (const s of voice.sources) s.playbackRate.setTargetAtTime(tone, now, 0.04);
+    // A spinner winds up from a low rush and follows the turns in the picture.
+    const tone = pitch === undefined ? undefined : kind === 'spin' ? min(1.45, 0.4 + 0.72 * pitch) : pitch;
+    if (tone) for (const s of voice.sources) s.playbackRate.setTargetAtTime(tone, now, kind === 'spin' ? 0.04 : 0.25);
     if (voice.next > now + 0.1) return;
-    const buffer = this.take(kind, 0), fade = 0.09, span = random(0.7, 1.5);
+    const buffer = this.take(kind, Math.floor(random(0, versions(kind)))), fade = 0.09, span = random(0.7, 1.5);
     const rate = tone ?? random(0.9, 1.12);
     const at = max(now, voice.next), source = this.source(buffer, rate), shape = this.context.createGain();
     shape.gain.setValueAtTime(0, at);

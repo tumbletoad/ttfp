@@ -221,3 +221,12 @@ test('the size asked for shows in the tiles and the settings where there is room
   assert.ok(small.panel < normal.panel && normal.panel === 1.5);
   assert.ok([small, normal, large].every(f => f.roomy));
 });
+
+test('the fireworks lie in one even row, or in two of three where one has no room', () => {
+  each(({ rack, pairs, side }, w, _h, at) => {
+    const columns = pairs ? 3 : 6;
+    assert.ok(rack >= 44 && columns * rack + (columns - 1) * 4 + 10 <= w - 2 * Math.min(side, 6) + 1e-9, at);
+  });
+  for (const w of [320, 360, 390]) assert.ok(!fit(w, 640, 100).pairs && fit(w, 640, 100).rack >= 46, `${w}`);
+  assert.ok(fit(236, 420, 100).pairs);
+});

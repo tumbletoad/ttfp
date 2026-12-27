@@ -496,6 +496,13 @@ async function start(): Promise<void> {
     calm = window.setTimeout(() => rack.classList.add('quiet'), RACK_REST);
   };
   for (const event of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'focusin']) window.addEventListener(event, stirRack, { capture: true, passive: true });
+  /** The names of the outer kinds stay inside a narrow window. */
+  const fitNames = (): void => {
+    if (!rack.hidden) for (const k of kinds) {
+      const middle = rack.offsetLeft + k.offsetLeft + k.offsetWidth / 2, reach = k.querySelector<HTMLElement>('.tip')!.offsetWidth / 2 + 6;
+      k.style.setProperty('--aside', Math.max(reach, Math.min(innerWidth - reach, middle)) - middle + 'px');
+    }
+  };
   const showRack = (on: boolean): void => {
     for (const k of kinds) {
       const chosen = fireworkOf(k) === hands.charge;
@@ -505,6 +512,7 @@ async function start(): Promise<void> {
     if (on === !rack.hidden) return;
     if (!on && rack.contains(document.activeElement)) canvas.focus();
     rack.hidden = !on;
+    fitNames();
     stirRack();
   };
   const hands = tending(canvas, bar.querySelector<HTMLElement>('#sweep')!, [...pieces, ...kinds], () => fire, () => !panel.open && (!thermo.on || !!hands.armed || hands.busy) && view === window, (action, kind, problem) => {
@@ -615,7 +623,7 @@ async function start(): Promise<void> {
   };
   const sizeUi = () => {
     const safe = getComputedStyle(digits);
-    const { ui, tile, gap, inset, side, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
+    const { ui, tile, gap, inset, side, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, rack: rackTile, pairs, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
     style.setProperty('--ui', String(ui));
     style.setProperty('--tile', tile + 'px');
@@ -626,7 +634,8 @@ async function start(): Promise<void> {
     bar.classList.toggle('wrap', rows > 1);
     bar.classList.toggle('narrow', rows > 2);
     bar.classList.toggle('tight', rows > 3);
-    style.setProperty('--rack', Math.min(tile, Math.max(44, 60 * ui)) + 'px');
+    style.setProperty('--rack', rackTile + 'px');
+    rack.classList.toggle('pairs', pairs);
     document.body.classList.toggle('roomy', roomy = room);
     document.body.classList.toggle('crowded', crowded);
     document.body.classList.toggle('beneath', beneath);
@@ -665,6 +674,7 @@ async function start(): Promise<void> {
     style.setProperty('--legend-top', legendTop + 'px');
     meter.place(scale);
     style.setProperty('--meter-bottom', `calc(env(safe-area-inset-top) + ${digits.style.height})`);
+    fitNames();
     // The tiles drop in over the top fifth, or a little past themselves in a short window.
     const foot = bar.offsetTop + bar.offsetHeight;
     zone = Math.max(innerHeight / 5, foot + 12);

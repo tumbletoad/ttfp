@@ -68,7 +68,7 @@ export interface Piece {
   /** What the end of the fuse holds: its heat, and seconds of water still to dry. */
   kelvin: number;
   wet: number;
-  /** Seconds of fuse left once lit, then seconds since the first shot, then since the last. */
+  /** Seconds of fuse left once lit. Then seconds it has waited, since the first shot, or since the last. */
   left: number;
   age: number;
   shots: number;
@@ -369,7 +369,10 @@ export class Fireworks {
     p.was = { a: p.a, b: p.b };
     if (p.kind === 'rocket' && p.state === 'firing') return this.soar(p, world);
     this.move(p, world);
-    if (p.state === 'ready') this.warm(p, world);
+    if (p.state === 'ready') {
+      p.age = p.held ? 0 : p.age + DT;
+      this.warm(p, world);
+    }
     else if (p.state === 'lit') this.fizz(p, world);
     else if (p.state === 'firing') this.fire(p, world);
     else if ((p.age += DT) > CRUMBLES) this.remove(p.id);
@@ -441,7 +444,8 @@ export class Fireworks {
       [p.a, p.b] = ends;
       [p.va, p.vb] = p.held ? [p.va, p.vb] : next;
     }
-    if (!p.held && hit > 0.45) this.cues.push({ kind: 'land', x: p.a[0], power: clamp(0.3 * hit, 0, 1) });
+    // Over its own cracks nobody hears a string land.
+    if (!p.held && hit > 0.45 && p.state !== 'firing') this.cues.push({ kind: 'land', x: p.a[0], power: clamp(0.3 * hit, 0, 1) });
   }
 
   private warm(p: Piece, world: Hearth): void {
@@ -513,7 +517,7 @@ export class Fireworks {
     while (p.age >= p.next && p.shots < all) {
       p.shots++;
       const last = p.shots === all, at = mix(p.a, p.b, p.rng.uniform(0, 1));
-      const loud = last ? 1 : p.rng.uniform(0.3, 0.62);
+      const loud = last ? 1 : 0.22 + 0.5 * p.rng.uniform(0, 1) ** 1.6;
       this.flash(at, [1, 0.52, 0.2], last ? 0.09 : 0.05 * loud, 0.05);
       this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.05, 0.05], color: [1, 0.66, 0.3], size: last ? 0.06 : 0.03 });
       this.emit({ kind: SPARK, count: last ? 120 : 34, at, drift: [0, 0.4, 0.2], cone: -0.6, speed: [0.5, last ? 3 : 2.3], life: [0.25, last ? 1.2 : 0.85], color: GOLD, tint: ORANGE, size: 0.0021, drag: 1.9, tail: 0.042 });
@@ -527,8 +531,9 @@ export class Fireworks {
       const push = p.touched ? 0.85 : 0.15;
       p.va = add(p.va, kick(), push);
       p.vb = add(p.vb, kick(), push);
-      // Two or three can go almost together. Then the braid has to burn on.
-      p.next += p.rng.uniform(0, 1) < 0.4 ? p.rng.uniform(0.018, 0.045) : p.rng.uniform(0.06, 0.15);
+      // Several can go almost together. Then the braid has to burn on, sometimes for a good while.
+      const luck = p.rng.uniform(0, 1);
+      p.next += luck < 0.52 ? p.rng.uniform(0.011, 0.04) : luck < 0.9 ? p.rng.uniform(0.06, 0.15) : p.rng.uniform(0.2, 0.32);
     }
     if (p.shots >= all) this.remove(p.id);
   }
@@ -556,7 +561,9 @@ export class Fireworks {
     }
     if (p.rng.uniform(0, 1) < 0.5) this.emit({ kind: SPARK, count: 2, at, dir: [0, -1, 0], cone: 0.5, speed: [0.3, 0.9], life: [0.2, 0.6], color: GOLD, tint: ORANGE, size: 0.0014, drag: 1.8, tail: 0.04 });
     this.lamps.push({ at: add(at, [0, 0, 0.012]), color, power: 0.036 * up });
-    this.hums.push({ id: p.id, kind: 'spin', x: at[0], level: up, pitch: pace });
+    // It sounds louder and brighter as it sweeps past the viewer.
+    const near = clamp(0.5 + 5 * at[2] + 0.5 * p.va[2], 0, 1);
+    this.hums.push({ id: p.id, kind: 'spin', x: at[0], level: up * (0.3 + 0.7 * near), pitch: pace * (0.8 + 0.4 * near) });
     if (p.rng.uniform(0, 1) < 0.2) this.smoke(at, 1, 0.012, [0.05, 0.3], 0.5);
     if (t < 1) return;
     this.burst(at, [0.2 * p.va[0], 0.2 * p.va[1], 0], { shape: 'crackle', color: GOLD, second: color, power: 0.6 }, world);
@@ -580,8 +587,10 @@ export class Fireworks {
       this.lamps.push({ at: add(mouth, dir, 0.09), color: mix(color, GOLD, 0.35), power: 0.05 * up * breath });
       this.lamps.push({ at: add(mouth, [0, 0.004, 0.012]), color: GOLD, power: 0.01 * up });
     }
-    this.hums.push({ id: p.id, kind: 'fountain', x: mouth[0], level: up * breath });
-    if (act === 2 && Math.floor(t / 0.55) !== Math.floor((t - DT) / 0.55)) this.cues.push({ kind: 'crackle', x: mouth[0], power: 0.25, size: 0.4 });
+    // Each color burns with a rush of its own, the gold one in gusts.
+    const gust = act === 2 ? 0.86 + 0.24 * Math.sin(5.3 * t + p.hue) * Math.sin(2.1 * t) : 1;
+    this.hums.push({ id: p.id, kind: 'fountain', x: mouth[0], level: up * breath * gust, pitch: act === 0 ? 0.9 : act === 1 ? 1.12 : 1.02 });
+    if (act === 2 && p.rng.uniform(0, 1) < 1.8 * DT) this.cues.push({ kind: 'crackle', x: mouth[0], power: p.rng.uniform(0.12, 0.36), size: 0.4 });
     if (t >= lasts) this.spend(p);
   }
 
@@ -594,7 +603,7 @@ export class Fireworks {
       const wide = Math.min(1, world.half / 0.42), lean = clamp(s.lean * wide + 0.6 * dir[0] - 0.5 * mouth[0] / world.half * wide, -0.55, 0.55);
       const rise = 1.72 * s.speed;
       this.launch(mouth, [rise * Math.sin(lean), rise * Math.cos(lean), 0.3 * dir[2]], s);
-      this.cues.push({ kind: 'launch', x: mouth[0], power: s.thick ? 1 : 0.7 });
+      this.cues.push({ kind: 'launch', x: mouth[0], power: (s.thick ? 1 : 0.7) * p.rng.uniform(0.7, 1) });
       this.flash(mouth, [1, 0.6, 0.28], 0.03, 0.06);
       this.emit({ kind: SPARK, count: 16, at: mouth, dir: UP, cone: 0.86, speed: [0.5, 1.6], life: [0.12, 0.42], color: GOLD, tint: ORANGE, size: 0.0014, drag: 2.4, tail: 0.04 });
       this.smoke(mouth, 2, 0.015, [0.15, 0.5], 0.7);
@@ -692,7 +701,7 @@ export class Fireworks {
     this.flash(at, mix(color, [1, 0.85, 0.7], 0.25), 0.1 * power, 0.32);
     this.smoke(at, 4, 0.03, [0.05, 0.3], 0.55);
     this.gusts.push({ at, power: 0.3 * power });
-    this.cues.push({ kind: 'burst', x: at[0], power: clamp(0.62 * power, 0, 1), size: shape === 'willow' ? 1 : 0.5 });
+    this.cues.push({ kind: 'burst', x: at[0], power: clamp(0.62 * power, 0, 1), size: shape === 'willow' ? 1 : shape === 'peony' ? 0.55 : shape === 'ring' ? 0.3 : 0.1 });
     if (shape === 'willow') this.cues.push({ kind: 'crackle', x: at[0], power: 0.3, size: 1 });
     // High above the pile it hardly reaches the wood.
     world.blast(at, 0.3 * power);

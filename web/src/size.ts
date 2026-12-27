@@ -93,14 +93,19 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const above = withMeter ? 50 * meter : 0;
   // Where the tiles leave no room above it either, they cover the colors while they are down.
   const cramped = foot - Math.max(bottom, above) < 110 * ui;
-  const head = Math.max(cramped ? 0 : bottom, above) + 24 * ui;
+  // There they still keep below the tool's label, itself below the meter, while that leaves them their size.
+  const label = (beneath ? above + 6 * least : 0) + LABEL * least;
+  const head = Math.max(!cramped ? bottom : foot - label >= 134 * ui ? label : 0, above) + 24 * ui;
   const legend = Math.max(44 * least, Math.min(420 * ui, 0.5 * h, foot - head));
   const legendTop = Math.max(head, Math.min((h - legend) / 2, foot - legend));
+  // Six kinds of fireworks lie in one row, or in two of three where a finger would no longer hit them.
+  const share = (w - 2 * edge - 30) / 6, pairs = share < 44 * least;
+  const rack = Math.max(44 * least, Math.min(Math.max(tile, 48), 60 * ui, pairs ? Infinity : share));
   // Two hundred degrees apart, the numbers beside the colors would run together.
   const sparse = legend < 110 * ui;
   const real = (v: number) => v * zoom;
   return {
-    rows, roomy, flat, bare, lines, sparse, cramped, crowded, beneath, strip: strip.map(real),
+    rows, rack: real(rack), pairs, roomy, flat, bare, lines, sparse, cramped, crowded, beneath, strip: strip.map(real),
     ui: real(ui), tile: real(tile), gap: real(gap), inset: real(inset), bottom: real(bottom), panel: real(panel),
     side: rows === 1 ? Math.max(12, real(inset)) : real(edge), probe: real(probe), legend: real(legend), legendTop: real(legendTop), meter: real(meter),
   };
