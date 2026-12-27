@@ -9,8 +9,8 @@ import type { Passes } from './timing';
 import type { Volume } from './volume';
 import type { V3 } from './scene';
 
-/** Particles in the air at once. The oldest make room for more. */
-export const MOTES = 6144;
+/** Particles in the air at once. The oldest make room for more. With fewer, flowers in a crowd lose their stars early. */
+export const MOTES = 8192;
 const MOTE_BYTES = 80;
 const LINKS = 7;
 const ORDER_FLOATS = 32, BODY_FLOATS = 20;

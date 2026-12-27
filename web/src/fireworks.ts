@@ -17,6 +17,8 @@ export type Firework = (typeof FIREWORKS)[number];
 /** At most this many pieces lie in the hearth, and this many shots fly at once. */
 export const MAX_PIECES = 20;
 const MAX_SHELLS = 40;
+/** So many lanterns of each finale open undisturbed. */
+const LEAST = 3;
 /** What one step hands to the particles, the light and the gas. */
 export const MAX_EMITS = 64;
 export const MAX_LAMPS = 8;
@@ -191,6 +193,8 @@ interface Shell {
   /** What becomes of the last one sinks like a leaf, swaying from here, radians. Two of them sizzle, under numbers of their own. */
   sways?: number;
   id?: number;
+  /** In a full sky it makes way, every second one at once and the others after their opening. */
+  spare?: boolean;
   brush: Track;
   dust: Track;
 }
@@ -686,6 +690,7 @@ export class Fireworks {
     p.kelvin += (heat - p.kelvin) * -Math.expm1(-DT / (heat > p.kelvin ? WARMS : 1.5));
     if (p.kelvin < CATCHES) return;
     p.state = 'lit';
+    p.spit = { steps: 0 };
     this.cues.push({ kind: 'light', x: tip[0], power: 0.7 });
     this.emit({ kind: SPARK, count: 14, at: tip, speed: [0.15, 0.7], life: [0.15, 0.4], color: GOLD, size: 0.0011, tail: 0.03 });
   }
@@ -701,6 +706,7 @@ export class Fireworks {
     if (p.left > 0) return;
     p.held = false;
     p.state = 'firing';
+    p.spit = { steps: 0 };
     p.age = p.next = 0;
     p.touched = false;
     if (p.kind === 'cracker') this.bang(p, world);
@@ -858,7 +864,7 @@ export class Fireworks {
   private loft(p: Piece, world: Hearth): void {
     const shots = this.programs.get(p.id) ?? [], dir = this.axis(p), mouth = add(p.b, dir, SHAPES.candle.head), next = shots[p.shots];
     // In a full sky it waits for room, so a star, its sound and its flash always leave together.
-    if (next && p.age >= next.at && this.room()) {
+    if (next && p.age >= next.at && this.room(!!next.burst)) {
       p.shots++;
       p.next = p.age;
       // It goes where the tube points, though never down, and tops out inside the picture.
@@ -914,26 +920,22 @@ export class Fireworks {
       if (s.id) this.hums.push({ id: s.id, kind: 'fuse', x: at[0], level: 0.35 * glow });
       return true;
     }
-    if (!s.burst) this.wane(s);
-    else {
-      this.linger(at, s.trail, s.glow);
-      this.burst(at, add(NONE, s.v, 0.3), s.burst, world);
-    }
     return false;
   }
 
-  /** Whether one more shot can leave. In a full sky a lantern makes way for it. */
-  private room(): boolean {
-    return this.shells.length < MAX_SHELLS || this.shells.some(s => s.sways !== undefined);
+  /** Whether a shot can leave. The last star of a candle keeps places for its lanterns, so it needs a few. */
+  private room(last = false): boolean {
+    let taken = last ? LEAST : 1;
+    for (const s of this.shells) if (!s.spare) taken += s.burst?.shape === 'weep' ? LEAST : 1;
+    return taken <= MAX_SHELLS;
   }
 
-  /** It takes the place of the lantern closest to its end where there is no free one. */
+  /** In a full sky it takes the place of the spare lantern closest to its end. */
   private send(s: Omit<Shell, 'brush' | 'dust'>): void {
     let at = this.shells.length;
     if (at >= MAX_SHELLS) {
-      const left = this.shells.map(s => s.sways === undefined ? Infinity : s.left), least = Math.min(...left);
-      if (least === Infinity) return;
-      this.wane(this.shells[at = left.indexOf(least)]);
+      const left = this.shells.map(s => s.spare ? s.left : Infinity);
+      this.wane(this.shells[at = left.indexOf(Math.min(...left))]);
     }
     this.shells[at] = { ...s, brush: { steps: 0 }, dust: { steps: 0 } };
   }
@@ -989,9 +991,16 @@ export class Fireworks {
       const s = this.shells[i];
       s.left -= DT;
       if (s.burns) {
-        // Lanterns burn down faster while the sky fills up, so the ones that make way are almost out.
-        if (s.sways !== undefined) s.left -= 10 * DT * Math.max(0, this.shells.length / MAX_SHELLS - 0.8);
-        if (!this.float(s, world)) this.shells.splice(i, 1);
+        // Once a lantern has opened it makes way too. Those that may burn down faster while the sky fills up.
+        if (s.sways !== undefined && s.burns - s.left > 0.6) s.spare = true;
+        if (s.spare) s.left -= 10 * DT * Math.max(0, this.shells.length / MAX_SHELLS - 0.8);
+        if (this.float(s, world)) continue;
+        this.shells.splice(i, 1);
+        if (!s.burst) this.wane(s);
+        else {
+          this.linger(s.at, s.trail, s.glow);
+          this.burst(s.at, add(NONE, s.v, 0.3), s.burst, world);
+        }
         continue;
       }
       s.v = add(s.v, UP, -s.weight * GRAVITY * DT);
@@ -1045,10 +1054,11 @@ export class Fireworks {
   /** The last star comes apart without a bang. Its pieces part slowly and sink back to the fire, each on a long thread. */
   private weep(at: V3, drift: V3, color: V3): void {
     const fit = Math.sqrt(this.wide);
-    // A nearly full sky gets every second one.
-    for (let i = 0, from = this.rng.uniform(0, 6.28), by = this.shells.length > MAX_SHELLS - 6 ? 2 : 1; i < 6; i += by) {
+    for (let i = 0, from = this.rng.uniform(0, 6.28); i < 6; i++) {
+      const spare = i % 2 > 0;
+      if (spare && this.shells.length > MAX_SHELLS - LEAST) continue;
       const turn = from + (i + this.rng.uniform(-0.2, 0.2)) * Math.PI / 3, out = fit * this.rng.uniform(0.55, 0.85), burns = this.rng.uniform(1.6, 2.9);
-      this.send({ at, v: add(drift, [out * Math.cos(turn), 0.12 + 0.2 * Math.sin(turn), 0.35 * out * Math.sin(turn)]), weight: 0.08, left: burns, burns, trail: RICH[(RICH.indexOf(color) + i) % RICH.length], thick: 0.62, glow: 0.01, sways: this.rng.uniform(0, 6.28), id: i % 3 ? undefined : -++this.leaves });
+      this.send({ at, v: add(drift, [out * Math.cos(turn), 0.12 + 0.2 * Math.sin(turn), 0.35 * out * Math.sin(turn)]), weight: 0.08, left: burns, burns, trail: RICH[(RICH.indexOf(color) + i) % RICH.length], thick: 0.62, glow: 0.01, sways: this.rng.uniform(0, 6.28), id: i % 3 ? undefined : -++this.leaves, spare });
     }
     this.flash(at, mix(color, SILVER, 0.4), 0.04, 0.7, this.wide);
     this.smoke(at, 3, 0.02, [0.03, 0.15], 0.45);

@@ -2,17 +2,17 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
-import { CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot } from '../src/fireworks';
+import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot } from '../src/fireworks';
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
 import { hearth } from './hearth';
 
 /** An empty hearth of flat stone at one temperature. */
-function stone(kelvin: number, half = 0.7) {
+function stone(kelvin: number, half = 0.7, seed = 7) {
   const blasts: { at: V3; power: number }[] = [];
   const world: Hearth & { kelvin: number } = { kelvin, half, floor: () => FLOOR, press: () => undefined, heat() { return this.kelvin; }, blast: (at, power) => blasts.push({ at, power }), thud() {} };
-  const show = new Fireworks(seedOf(7));
+  const show = new Fireworks(seedOf(seed));
   const run = (seconds: number, each?: () => void) => {
     for (let i = 0; i < seconds * 60; i++) {
       show.step(world);
@@ -271,6 +271,65 @@ test('in a crowd every shot leaves with its sound, every finale has its lanterns
     assert.ok(gap < 0.045, `${gap} m between two stretches`);
     assert.ok(sinking > (every ? 0.85 : 0.6) * 6 * finales, `${sinking} lanterns of ${finales} finales`);
   }
+});
+
+test('the finale of a candle opens in full view while cakes fill the sky', () => {
+  type Shell = Fireworks['shells'][number];
+  // The cakes catch as the last stars leave, or everything catches at once.
+  for (const [candles, cakes, later] of [[4, 16, 210], [8, 12, 210], [4, 12, 210], [20, 0, 0]]) for (const seed of [1, 2, 3]) {
+    const { show, run } = stone(1500, 0.7, seed), flown = new Set<Shell>(), finales = new Map<Shell, Shell[]>(), drawn = new Map<Shell, number>();
+    let shots = 0, late = 0;
+    const lay = (kind: Firework, from: number, n: number) => { for (let i = from; i < from + n; i++) show.add(kind, [0.06 * (i - 9.5), 0.2, 0]); };
+    const watch = () => {
+      for (const p of show.pieces) if (p.state === 'firing') late = Math.max(late, p.age - (show['programs'].get(p.id)?.[p.shots]?.at ?? p.age));
+      shots += show.cues.filter(c => c.kind === 'loft' || c.kind === 'launch').length;
+      // Lanterns start where their star came apart.
+      const ended = [...flown].filter(s => s.burst?.shape === 'weep' && !finales.has(s) && !show.shells.includes(s));
+      for (const star of ended) finales.set(star, []);
+      for (const s of show.shells) {
+        if (s.sways !== undefined && !flown.has(s)) finales.get(ended.reduce((a, b) => reach(b.at, s.at) < reach(a.at, s.at) ? b : a))!.push(s);
+        flown.add(s);
+        if (show.emits.some(e => e.kind === COMET && e.at === s.at)) drawn.set(s, (drawn.get(s) ?? 0) + 1);
+      }
+      // Whatever flies that nothing displaces fits, with the lanterns still to come.
+      assert.ok(show.shells.reduce((n, s) => n + (s.spare ? 0 : s.burst?.shape === 'weep' ? 3 : 1), 0) <= 40);
+    };
+    lay('candle', 0, candles);
+    run(later / 60, watch);
+    lay('cake', candles, cakes);
+    run(20, watch);
+    const scene = `${candles} candles, ${cakes} cakes, seed ${seed}`, least = Math.min(...[...finales.values()].map(own => own.filter(s => (drawn.get(s) ?? 0) >= 30).length));
+    assert.equal(finales.size, candles, scene);
+    assert.ok(least >= 3, `${scene}: a finale with ${least} lanterns that last half a second`);
+    assert.equal(shots, 8 * candles + 19 * cakes, scene);
+    assert.ok(late < 1.8, `${scene}: a shot waits ${late} s`);
+  }
+});
+
+test('a fuse put out in a crowd, moved and lit again spits from its new place only', () => {
+  const { show, world, run } = stone(1100);
+  for (let i = 0; i < 19; i++) show.add('candle', [0.06 * (i - 9.5), 0.2, 0]);
+  run(4.5);
+  const p = show.add('cake', [0.3, 0.2, 0])!;
+  // Its sparks wait their turn at this moment.
+  for (let i = 0; i < 600 && !(p.state === 'lit' && p.spit.steps); i++) show.step(world);
+  assert.ok(p.state === 'lit' && p.spit.steps);
+  const [x, y, z] = show.tip(p);
+  show.douse(x, y - SLANT * z, 0.03);
+  assert.equal(p.state, 'ready');
+  world.kelvin = 300;
+  run(0.5);
+  world.kelvin = 1500;
+  [p.a, p.b] = [p.a, p.b].map(([x, y, z]): V3 => [x - 0.6, y, z]) as [V3, V3];
+  let first: Fireworks['emits'][number] | undefined, steps = 0;
+  for (let i = 0; i < 600 && !first; i++) {
+    show.step(world);
+    if (p.state === 'lit') steps++;
+    first = show.emits.find(e => e.track === p.spit);
+  }
+  assert.ok(first);
+  assert.ok(Math.round(60 * first.span) <= steps, `${first.span} s in one go`);
+  assert.ok(reach(first.back, [0, 0, 0]) < 0.05, `sparks up to ${reach(first.back, [0, 0, 0])} m away`);
 });
 
 test('a show with room to spare draws every trail in every step', () => {

@@ -171,12 +171,12 @@ export class Reports {
     this.shots.set(source, { gain, volume, from, lasts: made[version].duration });
   }
 
-  /** Without this the long tails of a dense moment would keep the shots after it silent. Whether one faded enough to make way. */
+  /** Without this the long tails of a dense moment would keep the shots after it silent. Whether one faded enough to make way. One that just began may not. */
   private yield(volume: number): boolean {
     const now = this.context.currentTime;
     let least = 0.5 * volume, faded: AudioBufferSourceNode | undefined;
-    for (const [source, s] of this.shots) {
-      const left = s.volume * (1 - min(1, max(0, now - s.from) / s.lasts)) ** 3;
+    for (const [source, s] of this.shots) if (now > s.from + 0.06) {
+      const left = s.volume * (1 - min(1, (now - s.from) / s.lasts)) ** 3;
       if (left < least) [least, faded] = [left, source];
     }
     if (!faded) return false;
