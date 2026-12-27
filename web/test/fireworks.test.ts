@@ -223,7 +223,7 @@ test('one step hands the picture, the light and the gas a bounded amount, howeve
   assert.equal(show.pieces.length, MAX_PIECES);
   run(30, () => {
     assert.ok(show.emits.length <= MAX_EMITS && show.lamps.length <= MAX_LAMPS && show.gusts.length <= MAX_GUSTS);
-    assert.ok(show.shells.length <= 28);
+    assert.ok(show.shells.length <= 40);
     for (const e of show.emits) assert.ok([...e.at, ...e.drift, ...e.dir, e.count, e.size].every(Number.isFinite));
     for (const p of show.pieces) {
       assert.ok([...p.a, ...p.b].every(Number.isFinite) && Math.abs(p.a[0]) <= world.half && p.a[1] > FLOOR - 0.02, p.kind);
@@ -235,6 +235,48 @@ test('one step hands the picture, the light and the gas a bounded amount, howeve
   // All of it together gives no more light than two crackers, so the hearth does not turn white.
   assert.ok(most > 0.14 && most <= 0.28, `${most}`);
   assert.ok(show.exposure > 0.9, 'and once it is over a new one looks as bright as the first');
+});
+
+test('in a crowd every shot leaves with its sound, every finale has its lanterns and no trail breaks off', () => {
+  // Thrown one after another, and all lit at once.
+  const lots: [Firework[], number][] = [[Array(20).fill('candle'), 18], [Array.from({ length: 20 }, (_, i) => i % 2 ? 'candle' : 'cake'), 0]];
+  for (const [lay, every] of lots) {
+    const { show, run } = stone(1500), seen = new Set<Fireworks['shells'][number]>();
+    const drawn = new Map<object, { at: V3; from: number }>();
+    let t = 0, laid = 0, shots = 0, finales = 0, sinking = 0, waited = 0, gap = 0;
+    run(40, () => {
+      for (; laid < lay.length && t >= every * laid; laid++) show.add(lay[laid], [0.06 * (laid - 9.5), 0.2, 0]);
+      t++;
+      const fresh = show.shells.filter(s => !seen.has(s)), lanterns = fresh.filter(s => s.sways !== undefined).length;
+      for (const s of fresh) seen.add(s);
+      const cues = show.cues.filter(c => c.kind === 'loft' || c.kind === 'launch').length;
+      assert.equal(fresh.length - lanterns, cues, 'a sound without its shot');
+      shots += cues;
+      const opened = show.cues.filter(c => c.kind === 'burst' && c.power === 0.3).length;
+      assert.ok(lanterns >= 3 * opened, `${lanterns} lanterns for ${opened} finales`);
+      finales += opened;
+      sinking += lanterns;
+      // Where it could not be drawn for a while, the next stretch starts where the last one ended.
+      for (const { track, at, back, span } of show.emits) if (track) {
+        const last = drawn.get(track), steps = Math.round(60 * span);
+        waited = Math.max(waited, steps);
+        if (last) assert.equal(t - last.from, steps, 'a trail with a hole in it');
+        if (last && show.shells.some(s => s.dust === track)) gap = Math.max(gap, reach(last.at, [at[0] + back[0], at[1] + back[1], at[2] + back[2]]));
+        drawn.set(track, { at, from: t });
+      }
+    });
+    assert.equal(shots, lay.reduce((sum, kind) => sum + (kind === 'cake' ? 19 : 8), 0));
+    assert.equal(finales, lay.filter(kind => kind === 'candle').length);
+    assert.ok(waited > 1 && waited < 9, `a trail waits ${waited} steps`);
+    assert.ok(gap < 0.045, `${gap} m between two stretches`);
+    assert.ok(sinking > (every ? 0.85 : 0.6) * 6 * finales, `${sinking} lanterns of ${finales} finales`);
+  }
+});
+
+test('a show with room to spare draws every trail in every step', () => {
+  const { show, run } = stone(1100);
+  for (const [i, kind] of (['candle', 'cake', 'candle'] as const).entries()) show.add(kind, [0.2 * i - 0.2, 0.2, 0]);
+  run(16, () => { for (const { span, back } of show.emits) assert.ok(span === 1 / 60 && back.every(x => x === 0)); });
 });
 
 test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {

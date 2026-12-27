@@ -6,6 +6,7 @@ import { DT, STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import type { Landing } from '../src/scene';
 import { clip, SOUNDS, versions } from '../src/clips';
+import type { Cue } from '../src/fireworks';
 import { Reports } from '../src/report';
 import { Mix } from '../src/sound';
 import { hearth } from './hearth';
@@ -516,6 +517,23 @@ test('a storm of fireworks keeps a bounded number of voices and leaves none behi
     pass(1 / 60);
   }
   assert.equal(live.size, 0);
+});
+
+test('after a dense moment the next shots are heard, and a soft one never cuts off a fresh loud one', async () => {
+  const { reports, live, pass, played } = ears();
+  await reports.ready;
+  const hear = (...cues: Cue[]) => {
+    const before = played();
+    reports.step(cues, [], x => x);
+    return played() - before;
+  };
+  assert.ok(hear(...Array.from({ length: 40 }, () => ({ kind: 'burst' as const, x: 0, power: 1, size: 1 }))) < 40);
+  assert.equal(hear({ kind: 'rise', x: 0, power: 1 }), 0);
+  // Their tails still ring, too soft to matter.
+  pass(1);
+  assert.ok(live.size > 20);
+  for (const kind of ['rise', 'loft', 'launch', 'burst', 'light', 'crackle'] as const) assert.equal(hear({ kind, x: 0, power: 0.8 }), 1, kind);
+  assert.equal(hear({ kind: 'land', x: 0, power: 1 }), 0, 'a landing waits for a free place');
 });
 
 test('a heavy firework lands lower than a light one, and many landings leave room for the rest', async () => {

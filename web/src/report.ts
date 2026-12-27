@@ -12,11 +12,12 @@ const LEVELS: Record<Sound, [level: number, room: number]> = {
   bang: [0.9, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], loft: [0.42, 0.45], rise: [0.24, 0.35],
   land: [0.17, 0.12], light: [0.24, 0.1], out: [0.16, 0.15], fuse: [0.3, 0.08], fountain: [0.33, 0.2], spin: [0.4, 0.25],
 };
-/** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. */
-const MOST = 18, LOUD = 26, HUMS = 6;
+/** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. Past that a new one replaces what faded and plays this much softer. */
+const MOST = 18, LOUD = 26, HUMS = 6, SOFTER = 0.7;
 /** The fastest a steady sound plays. Each stretch leaves enough of its clip for that. */
 const FASTEST = 1.45;
 
+interface Shot { gain: GainNode; volume: number; from: number; lasts: number }
 interface Voice { level: GainNode; place: StereoPannerNode; sources: Set<AudioBufferSourceNode>; next: number; volume: number }
 
 /**
@@ -102,6 +103,7 @@ export class Reports {
   private readonly wet: GainNode;
   private readonly end: WaveShaperNode;
   private readonly playing = new Set<AudioBufferSourceNode>();
+  private readonly shots = new Map<AudioBufferSourceNode, Shot>();
   private readonly voices = new Map<number, Voice>();
   private readonly last: Partial<Record<Sound, number>> = {};
   private readonly kit: Kit;
@@ -139,13 +141,16 @@ export class Reports {
   }
 
   private shot(name: Sound, pan: number, power: number, rate = 1, wait = 0): void {
-    const [level, share] = LEVELS[name], volume = level * power;
-    // Many landings at once leave room for what burns.
-    if (volume < 0.004 || this.playing.size >= (volume > 0.3 ? LOUD : name === 'land' ? MOST / 2 : MOST)) return;
-    // Never the same version twice in a row.
-    const made = this.kit.get(name), all = made.length, before = this.last[name];
+    const [level, share] = LEVELS[name], made = this.kit.get(name), all = made.length, before = this.last[name];
+    let volume = level * power;
     // A slow phone may still be working on it. Silence is better there than a stutter.
-    if (!all) return;
+    if (volume < 0.004 || !all) return;
+    // Many landings at once leave room for what burns. The rest take the place of what faded, a little softer.
+    if (this.playing.size >= (volume > 0.3 ? LOUD : name === 'land' ? MOST / 2 : MOST)) {
+      if (name === 'land' || !this.yield(volume)) return;
+      volume *= SOFTER;
+    }
+    // Never the same version twice in a row.
     let version = Math.floor(random(0, before === undefined || all < 2 ? all : all - 1));
     if (before !== undefined && all > 1 && version >= before) version++;
     this.last[name] = version;
@@ -158,9 +163,28 @@ export class Reports {
     place.connect(send).connect(this.wet);
     source.onended = () => {
       this.playing.delete(source);
+      this.shots.delete(source);
       for (const node of [source, gain, place, send]) node.disconnect();
     };
-    source.start(this.context.currentTime + wait);
+    const from = this.context.currentTime + wait;
+    source.start(from);
+    this.shots.set(source, { gain, volume, from, lasts: made[version].duration });
+  }
+
+  /** Without this the long tails of a dense moment would keep the shots after it silent. Whether one faded enough to make way. */
+  private yield(volume: number): boolean {
+    const now = this.context.currentTime;
+    let least = 0.5 * volume, faded: AudioBufferSourceNode | undefined;
+    for (const [source, s] of this.shots) {
+      const left = s.volume * (1 - min(1, max(0, now - s.from) / s.lasts)) ** 3;
+      if (left < least) [least, faded] = [left, source];
+    }
+    if (!faded) return false;
+    this.shots.get(faded)!.gain.gain.setTargetAtTime(0, now, 0.012);
+    faded.stop(now + 0.06);
+    this.shots.delete(faded);
+    this.playing.delete(faded);
+    return true;
   }
 
   /** One step of the show. `pan` places a point of the hearth between the speakers. */
