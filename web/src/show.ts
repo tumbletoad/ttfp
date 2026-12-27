@@ -9,7 +9,7 @@ import type { Passes } from './timing';
 import type { Volume } from './volume';
 import type { V3 } from './scene';
 
-/** Particles in the air at once. The oldest make room for more. With fewer, flowers in a crowd lose their stars early. */
+/** Particles in the air at once. */
 export const MOTES = 8192;
 const MOTE_BYTES = 80;
 const LINKS = 7;
@@ -31,6 +31,31 @@ async function pipelines(device: GPUDevice, target: GPUTextureFormat) {
   });
 }
 
+/** Hands out the places of the particles in turn, so the oldest make room. It passes over those that are kept. */
+export class Slots {
+  private next = 0;
+  private readonly held = new Uint32Array(MOTES);
+
+  /** The first of `count` places in a row, kept until step `until`. */
+  take(count: number, now: number, until = now): number {
+    let first = this.next;
+    for (let i = 0, looked = 0; i < count; looked++) {
+      if (looked > MOTES + count) {
+        // No room anywhere. Then the oldest go after all.
+        first = this.next;
+        break;
+      }
+      if (this.held[(first + i) % MOTES] > now) {
+        first += i + 1;
+        i = 0;
+      } else i++;
+    }
+    for (let i = 0; i < count; i++) this.held[(first + i) % MOTES] = until;
+    this.next = (first + count) % MOTES;
+    return first % MOTES;
+  }
+}
+
 export class Show {
   private readonly motes: GPUBuffer;
   private readonly orders: GPUBuffer;
@@ -42,7 +67,7 @@ export class Show {
   private readonly lamp = new Float32Array(4 + MAX_LAMPS * 8);
   private readonly lampU = new Uint32Array(this.lamp.buffer);
   private readonly body = new Float32Array(MAX_PIECES * BODY_FLOATS);
-  private at = 0;
+  private readonly slots = new Slots();
   private turn = 0;
   private flying = false;
   private lights = 0;
@@ -98,9 +123,8 @@ export class Show {
     show.emits.forEach((e, i) => {
       const k = 4 + ORDER_FLOATS * i;
       order.set([...e.at, 0, ...e.drift, 0, ...e.dir, e.cone, ...e.speed, ...e.life, ...e.color, e.size, ...e.tint, e.kind, e.drag, e.weight, e.tail, e.spread, ...e.back, e.span], k);
-      orderU[k + 3] = this.at;
+      orderU[k + 3] = this.slots.take(e.count, this.turn, e.keep ? this.turn + Math.ceil(e.life[1] / DT) : undefined);
       orderU[k + 7] = e.count;
-      this.at = (this.at + e.count) % MOTES;
     });
     queue.writeBuffer(this.orders, 0, order, 0, 4 + ORDER_FLOATS * show.emits.length);
     if (this.flight?.volume !== volume) {

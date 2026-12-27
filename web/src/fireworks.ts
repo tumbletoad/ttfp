@@ -117,6 +117,8 @@ export interface Emit {
   span: number;
   back: V3;
   track?: Track;
+  /** Keeps its place until it has burned out. A jet can spare its last sparks. A flower cannot, and a glint lights up only at its end. */
+  keep?: boolean;
 }
 
 /** What throws a little every step. In a crowd it may wait a few, and then covers the whole way since. */
@@ -838,7 +840,7 @@ export class Fireworks {
       // Gold rises through the middle. The color opens around it.
       this.emit({ kind: SPARK, count: act === 2 ? 8 : 4, at: mouth, dir, cone: 0.988, speed: [0.76 * v, 1.2 * v], life: [0.4, 1.05], color: GOLD, tint: ORANGE, size: 0.0016, drag: 1.0, weight: 0.62, tail: 0.055 });
       this.emit({ kind: STAR, count: act === 2 ? 3 : 7, at: mouth, dir, cone: 0.962, speed: [0.62 * v, 1.06 * v], life: [0.5, 1.05], color, tint: color, size: 0.0026, drag: 1.1, weight: 0.6, tail: 0.06 });
-      if (act === 2 && p.rng.uniform(0, 1) < 0.5) this.emit({ kind: GLINT, count: 2, at: mouth, dir, cone: 0.95, speed: [0.8 * v, 1.2 * v], life: [0.5, 1.1], color: SILVER, size: 0.0028, drag: 1.0, weight: 0.6 });
+      if (act === 2 && p.rng.uniform(0, 1) < 0.5) this.emit({ kind: GLINT, count: 2, at: mouth, dir, cone: 0.95, keep: true, speed: [0.8 * v, 1.2 * v], life: [0.5, 1.1], color: SILVER, size: 0.0028, drag: 1.0, weight: 0.6 });
       if (p.rng.uniform(0, 1) < 0.2) this.smoke(mouth, 1, 0.016, [0.3, 0.7], 0.5);
       this.lamps.push({ at: add(mouth, dir, 0.09), color: mix(color, GOLD, 0.35), power: 0.05 * up * breath });
       this.lamps.push({ at: add(mouth, [0, 0.004, 0.012]), color: GOLD, power: 0.01 * up });
@@ -1047,17 +1049,18 @@ export class Fireworks {
     // In a narrow picture one flower fills most of the width, so its light is softer there.
     const share = this.wide * this.flash(at, mix(color, [1, 0.85, 0.7], 0.25), 0.1 * power, 0.32, this.wide), core = mix(color, [1, 1, 1], 0.45);
     const some = (count: number) => Math.round(count * power * (0.45 + 0.55 * share));
+    const flower = { kind: STAR, at, drift, cone: -1, keep: true };
     if (shape === 'willow') {
-      this.emit({ kind: STAR, count: some(66), at, drift, cone: -1, speed: [0.62 * v, 1.08 * v], life: [1.3, 2.1], color: GOLD, tint: EMBER, size: 0.0021, drag: 2.7, weight: 0.075, tail: 0.5 });
-      if (second) this.emit({ kind: STAR, count: 40, at, drift, cone: -1, speed: [0.4 * v, 0.5 * v], life: [0.7, 1.05], color: second, tint: second, size: 0.0028, drag: 3.6, weight: 0.05, tail: 0.1 });
+      this.emit({ ...flower, count: some(66), speed: [0.62 * v, 1.08 * v], life: [1.3, 2.1], color: GOLD, tint: EMBER, size: 0.0021, drag: 2.7, weight: 0.075, tail: 0.5 });
+      if (second) this.emit({ ...flower, count: 40, speed: [0.4 * v, 0.5 * v], life: [0.7, 1.05], color: second, tint: second, size: 0.0028, drag: 3.6, weight: 0.05, tail: 0.1 });
     } else if (shape === 'crackle') {
-      this.emit({ kind: STAR, count: some(46), at, drift, cone: -1, speed: [0.75 * v, 1.0 * v], life: [0.6, 0.95], color: second ?? color, tint: second ?? color, size: 0.0025, drag: 4, weight: 0.06, tail: 0.14 });
+      this.emit({ ...flower, count: some(46), speed: [0.75 * v, 1.0 * v], life: [0.6, 0.95], color: second ?? color, tint: second ?? color, size: 0.0025, drag: 4, weight: 0.06, tail: 0.14 });
       this.crackle(at, power, some(46), 0.62 * v);
     } else {
       const ring = shape === 'ring';
-      this.emit({ kind: STAR, count: some(ring ? 34 : 74), at, drift, cone: ring ? 2 : -1, dir: [0.2, 0.55, 0.8], speed: ring ? [1.02 * v, 1.06 * v] : [0.86 * v, 1.08 * v],
+      this.emit({ ...flower, count: some(ring ? 34 : 74), cone: ring ? 2 : -1, dir: [0.2, 0.55, 0.8], speed: ring ? [1.02 * v, 1.06 * v] : [0.86 * v, 1.08 * v],
         life: [0.75, 1.2], color, tint: color, size: 0.0028, drag: 4, weight: 0.055, tail: 0.17 });
-      if (second || ring) this.emit({ kind: STAR, count: some(34), at, drift, cone: -1, speed: [0.38 * v, 0.52 * v], life: [0.6, 1], color: second ?? SILVER, tint: second ?? SILVER, size: 0.0024, drag: 4, weight: 0.055, tail: 0.12 });
+      if (second || ring) this.emit({ ...flower, count: some(34), speed: [0.38 * v, 0.52 * v], life: [0.6, 1], color: second ?? SILVER, tint: second ?? SILVER, size: 0.0024, drag: 4, weight: 0.055, tail: 0.12 });
     }
     this.emit({ kind: FLASH, count: 1, at, drift, speed: [0, 0], life: [0.09, 0.09], color: [core[0] * share, core[1] * share, core[2] * share], size: 0.05 * n * (0.6 + 0.4 * share) });
     this.smoke(at, 4, 0.03, [0.05, 0.3], 0.55);
@@ -1085,7 +1088,7 @@ export class Fireworks {
 
   /** Stars that end in tiny snaps of light. */
   private crackle(at: V3, power: number, count: number, speed = 0.7): void {
-    this.emit({ kind: GLINT, count, at, cone: -1, speed: [0.3 * speed, 1.5 * speed], life: [0.35, 1.15], color: [1, 0.86, 0.6], size: 0.003, drag: 3.4, weight: 0.1 });
+    this.emit({ kind: GLINT, count, at, cone: -1, keep: true, speed: [0.3 * speed, 1.5 * speed], life: [0.35, 1.15], color: [1, 0.86, 0.6], size: 0.003, drag: 3.4, weight: 0.1 });
     this.cues.push({ kind: 'crackle', x: at[0], power, size: 0.6 });
   }
 
