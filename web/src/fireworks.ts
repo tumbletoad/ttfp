@@ -125,13 +125,15 @@ const FRONT = 0.17, BACK = -0.165;
 const FRICTION = 0.62, BOUNCE = 0.32;
 /** Rough coals give way under a piece and hold it. */
 const COALS = { friction: 1.6, bounce: 0.08, grip: 0.12 };
+/** How far paper and feet stick out beyond the round body a piece falls with, how far one pass slides it out of another, and how little holds it there. */
+const GIRTH = 1.2, SLIDES = 0.0005, SLICK = 0.15;
 /** Spent casings char, then crumble within this many seconds. */
 export const CRUMBLES = 9;
 
 const add = (a: V3, b: V3, k = 1): V3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
 const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-const size = (v: V3): number => Math.hypot(v[0], v[1], v[2]);
+const size = (v: V3): number => Math.sqrt(dot(v, v));
 const norm = (v: V3): V3 => { const s = size(v) || 1; return [v[0] / s, v[1] / s, v[2] / s]; };
 const mix = (a: V3, b: V3, t: number): V3 => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
 const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
@@ -192,6 +194,15 @@ function program(rng: Rng): Shot[] {
   }
   return shots.sort((a, b) => a.at - b.at);
 }
+
+/** Where from foot to head a piece comes closest to a point, and how thick it is there. */
+const along = (a: V3, b: V3, to: V3): number => {
+  const d = sub(b, a);
+  return clamp(dot(sub(to, a), d) / (dot(d, d) || 1), 0, 1);
+};
+const thick = ({ kind }: Piece, u: number): number => GIRTH * (SHAPES[kind].foot + u * (SHAPES[kind].head - SHAPES[kind].foot));
+/** Whether it lies there for others to rest on. */
+const solid = (p: Piece): boolean => !p.held && (p.state !== 'firing' || (p.kind !== 'rocket' && p.kind !== 'spinner'));
 
 /** The light of one cracker, and as many sparks as two of them throw. Beyond these the picture holds back. */
 const ALONE = 0.14, MANY = 560;
@@ -318,6 +329,7 @@ export class Fireworks {
     const p = this.pieces.find(q => q.id === id && q.held);
     if (!p) return false;
     p.held = false;
+    this.pieces.push(...this.pieces.splice(this.pieces.indexOf(p), 1));
     const roll = SHAPES[p.kind].stands ? 0 : 0.09 * size(v);
     p.va = add(v, [-roll, 0, 0]);
     p.vb = add(v, [roll, 0, 0]);
@@ -373,11 +385,13 @@ export class Fireworks {
       if (p === but) continue;
       if (p.state === 'lit') {
         hot = Math.max(hot, 1100 * (1 - size(sub(this.tip(p), q)) / 0.022));
-      } else if (p.state === 'firing' && p.kind !== 'cracker') {
-        const u = this.axis(p), d = sub(q, p.b), along = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
-        const off = Math.sqrt(Math.max(0, size(d) ** 2 - along * along));
-        if (p.kind === 'fountain' && along > 0 && along < 0.22) hot = Math.max(hot, 1500 * (1 - off / (0.025 + 0.22 * along)));
-        if (p.kind !== 'fountain') hot = Math.max(hot, 1400 * (1 - size(d) / 0.07));
+      } else if (p.state === 'firing') {
+        // Its sparks rain on whatever lies close around it.
+        const u = along(p.a, p.b, q), away = Math.max(0, size(sub(q, mix(p.a, p.b, u))) - thick(p, u));
+        hot = Math.max(hot, 1500 * (1 - away / 0.1));
+        if (p.kind !== 'fountain') continue;
+        const d = sub(q, p.b), up = dot(d, this.axis(p)), off = Math.sqrt(Math.max(0, size(d) ** 2 - up * up));
+        if (up > 0 && up < 0.22) hot = Math.max(hot, 1500 * (1 - off / (0.025 + 0.22 * up)));
       }
     }
     return hot;
@@ -420,6 +434,14 @@ export class Fireworks {
   /** The two ends fall, stay their distance apart and rest on whatever they meet. */
   private move(p: Piece, world: Hearth): void {
     const { length, foot, head, stands } = SHAPES[p.kind], dt = DT / SUBSTEPS;
+    // The last to arrive gives way. Those that lie there only make room for one that stays stuck between them.
+    const rank = this.pieces.indexOf(p), by: { a: V3; d: V3; long: number; foot: number; flare: number; older: boolean }[] = [];
+    if (solid(p)) this.pieces.forEach((q, i) => {
+      if (i === rank || (i > rank && q.age < 0.7) || !solid(q)) return;
+      const { length: far, foot, head } = SHAPES[q.kind], d = sub(q.b, q.a);
+      if (size(sub(p.a, q.a)) < length + far + 0.08 + DT * size(p.va)) by.push({ a: q.a, d, long: dot(d, d) || 1, foot: GIRTH * foot, flare: GIRTH * (head - foot), older: i < rank });
+    });
+    const turn = 2.4 * p.id;
     let hit = 0;
     for (let n = 0; n < SUBSTEPS; n++) {
       const from: [V3, V3] = [p.a, p.b];
@@ -432,48 +454,61 @@ export class Fireworks {
         p.vb = [p.vb[0] * drag, p.vb[1] * drag, p.vb[2] * drag];
       }
       const ends: [V3, V3] = [add(p.a, p.va, dt), add(p.b, p.vb, dt)];
-      const speeds: [V3, V3] = [p.va, p.vb], marks: { end: number; out: V3; soft?: boolean }[] = [];
+      const speeds: [V3, V3] = [p.va, p.vb], marks: { end: number; out: V3; soft?: boolean; slick?: boolean }[] = [];
       const heavy = stands ? 0.25 : 0.5;
+      let loose = p.held;
       p.touched = false;
       for (let i = 0; i < 4; i++) {
         const d = sub(ends[1], ends[0]), s = size(d) || 1e-6, k = (s - length) / s;
         ends[0] = add(ends[0], d, heavy * k);
         ends[1] = add(ends[1], d, -(1 - heavy) * k);
-        // The middle rests on wood too. What pushes it moves both ends.
+        const shove = (u: number, out: V3, depth: number, how: { soft?: boolean; slick?: boolean } = {}): void => {
+          const w = u * u + (1 - u) * (1 - u);
+          ends[0] = add(ends[0], out, depth * (1 - u) / w);
+          ends[1] = add(ends[1], out, depth * u / w);
+          p.touched = true;
+          if (i) return;
+          if (u < 0.6) marks.push({ end: 0, out, ...how });
+          if (u > 0.4) marks.push({ end: 1, out, ...how });
+        };
+        // The middle rests on wood and on other pieces too. What pushes it moves both ends.
         for (const u of length > 0.1 ? [0, 1, 0.35, 0.7] : [0, 1, 0.5]) {
           const at = mix(ends[0], ends[1], u), r = foot + u * (head - foot);
-          const shove = (out: V3, depth: number, soft = false): void => {
-            const w = u * u + (1 - u) * (1 - u);
-            ends[0] = add(ends[0], out, depth * (1 - u) / w);
-            ends[1] = add(ends[1], out, depth * u / w);
-            p.touched = true;
-            if (i === 0) marks.push({ end: u < 0.5 ? 0 : 1, out, soft });
-            if (i === 0 && u === 0.5) marks.push({ end: 0, out, soft });
-          };
           const wood = world.press(at, r);
-          if (wood) shove(wood.out, Math.min(wood.depth, 0.02));
+          if (wood) shove(u, wood.out, Math.min(wood.depth, 0.02));
+          // Most are out of reach, so this counts in plain numbers until two touch.
+          for (const { a, d, long, foot, flare, older } of by) {
+            const x = at[0] - a[0], y = at[1] - a[1], z = at[2] - a[2], v = clamp((x * d[0] + y * d[1] + z * d[2]) / long, 0, 1);
+            const gx = x - v * d[0], gy = y - v * d[1], gz = z - v * d[2], room = (GIRTH * r + foot + v * flare) * (older ? 1 : 0.85);
+            if (gx * gx + gy * gy + gz * gz >= room * room) continue;
+            const gap: V3 = [gx, gy, gz], depth = room - size(gap);
+            loose ||= depth > SLIDES;
+            // One right on top of another slips off, each to a side of its own.
+            const above = 1 - Math.hypot(gx, gz) / (size(gap) || 1);
+            shove(u, norm(add(norm(gap), [Math.cos(turn), 0, 0.6 * Math.sin(turn)], 0.35 * above)), Math.min(depth, SLIDES), { slick: true });
+          }
           const ground = world.floor(at[0], at[2]), sunk = ground + r - at[1];
-          if (sunk > 0) shove(UP, sunk, ground > FLOOR + 0.008);
+          if (sunk > 0) shove(u, UP, sunk, { soft: ground > FLOOR + 0.008 });
           const wall = Math.max(0.03, world.half - 0.012 - r);
-          if (Math.abs(at[0]) > wall) shove([-Math.sign(at[0]), 0, 0], Math.abs(at[0]) - wall);
-          if (at[2] > FRONT) shove([0, 0, -1], at[2] - FRONT);
-          else if (at[2] < BACK) shove([0, 0, 1], BACK - at[2]);
+          if (Math.abs(at[0]) > wall) shove(u, [-Math.sign(at[0]), 0, 0], Math.abs(at[0]) - wall);
+          if (at[2] > FRONT) shove(u, [0, 0, -1], at[2] - FRONT);
+          else if (at[2] < BACK) shove(u, [0, 0, 1], BACK - at[2]);
         }
       }
       const next = ends.map((e, i): V3 => {
         const v = sub(e, from[i]);
         return [v[0] / dt, v[1] / dt, v[2] / dt];
       }) as [V3, V3];
-      for (const { end, out, soft } of marks) {
+      for (const { end, out, soft, slick } of marks) {
         const v = next[end], before = speeds[end];
         const into = before[0] * out[0] + before[1] * out[1] + before[2] * out[2];
         const off = v[0] * out[0] + v[1] * out[1] + v[2] * out[2];
         const slip = add(v, out, -off), s = size(slip);
         // Friction holds up to its share of the push, and a small constant share so a round body stops rolling.
-        const hold = soft ? COALS.friction * Math.max(0, off - into) + COALS.grip : FRICTION * Math.max(0, off - into) + 0.02;
+        const hold = soft ? COALS.friction * Math.max(0, off - into) + COALS.grip : (slick ? SLICK : FRICTION) * Math.max(0, off - into) + 0.02;
         const grip = s > 0 ? Math.max(0, 1 - hold / s) : 0;
-        // What holds takes back the slide of this step too, or a piece would creep down every slope.
-        if (!grip && !p.held) ends[end] = add(ends[end], slip, -dt);
+        // What holds takes back the slide of this step too, or a piece would creep down every slope. One that still lies in another lets go.
+        if (!grip && !loose) ends[end] = add(ends[end], slip, -dt);
         next[end] = add([slip[0] * grip, slip[1] * grip, slip[2] * grip], out, into < -0.25 ? -(soft ? COALS.bounce : BOUNCE) * into : Math.min(off, 0.15));
         hit = Math.max(hit, -into);
       }
@@ -535,6 +570,8 @@ export class Fireworks {
     this.gusts.push({ at, power: 1 });
     this.cues.push({ kind: 'bang', x: at[0], power: 1 });
     world.blast(at, 1);
+    // Its sparks light a dry fuse right beside it.
+    for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / 0.08));
     this.remove(p.id);
   }
 

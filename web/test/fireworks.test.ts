@@ -260,6 +260,36 @@ test('one that lands on the cool stone in front waits for the torch', () => {
 
 const middle = (p: { a: V3; b: V3 }) => p.a.map((v, i) => (v + p.b[i]) / 2) as V3;
 
+test('pieces laid on one spot come to rest beside each other, and the first hardly moves', () => {
+  for (const [w, h] of [[1280, 720], [390, 844]]) for (const [seed, u, y] of [[1, 0.8, 0.12], [2, 0.05, 0.34]]) for (const kind of ['cake', 'fountain', 'cracker'] as const) {
+    const fire = hearth(seed, w, h), { pieces } = fire.fireworks, what = `${w}x${h} ${kind} at ${u}`;
+    burn(fire, 1);
+    fire['world'].heat = () => 300;
+    const lay = () => fire.fireworks.release(fire.offer(kind, u * fire.scene.halfWidth, y)!, [0, 0, 0]);
+    lay();
+    burn(fire, 2);
+    const first = middle(pieces[0]);
+    for (let i = 0; i < 5; i++) { lay(); burn(fire, 0.2); }
+    burn(fire, 4);
+    assert.ok(reach(first, middle(pieces[0])) < (w > h && y < 0.2 ? 0.05 : 0.1), `${what}: the first moved ${reach(first, middle(pieces[0]))}`);
+    const rest = pieces.map(middle), { foot, head } = SHAPES[kind];
+    rest.forEach((p, i) => rest.slice(0, i).forEach(q => assert.ok(reach(p, q) > 1.4 * Math.max(foot, head), `${what}: ${reach(p, q)} apart`)));
+    burn(fire, 1);
+    pieces.forEach((p, i) => assert.ok(reach(middle(p), rest[i]) < 0.01, `${what}: it lies still`));
+  }
+});
+
+test('pieces that lie together set each other off, one after another', () => {
+  const { show, run } = stone(300), when = new Map<number, number>();
+  for (let i = 0; i < 6; i++) { show.add('cracker', [0, FLOOR + 0.06, 0.05]); run(0.4); }
+  const [first] = show.pieces;
+  run(2);
+  first.kelvin = 900;
+  let t = 0;
+  run(12, () => { t++; for (const p of show.pieces) if (p.state === 'lit' && !when.has(p.id)) when.set(p.id, t); });
+  assert.ok(when.size > 2 && Math.max(...when.values()) > 90, `${[...when.values()]}`);
+});
+
 test('a piece that wakes inside the wood of another window comes out without a throw', () => {
   const small = hearth(3, 390, 844);
   burn(small, 3);
