@@ -80,6 +80,10 @@ export interface Piece {
   /** In a hand. It follows the pointer and falls once let go. */
   held: boolean;
   touched: boolean;
+  /** Whether it rests on the hearth or on wood, not just on other pieces. */
+  stood: boolean;
+  /** Set while it is squeezed from two sides: where it had the most room, how much it overlapped there, and for how many passes it found no better place. */
+  pin?: { a: V3; b: V3; least: number; tries: number; free: number };
   readonly rng: Rng;
   hue: number;
 }
@@ -133,6 +137,10 @@ const COALS = { friction: 1.6, bounce: 0.08, grip: 0.12 };
 const GIRTH = 1.2, SLIDES = 0.0005, SLICK = 0.15;
 /** How far a gap that is too narrow may still push a piece in one go while it holds it, in meters. */
 const WEDGED = 0.008;
+/** A squeezed piece that finds no more room in this many passes stays where it had the most. */
+const TRIES = 20 * SUBSTEPS;
+/** One that gets farther than this from there, in meters, is on its way somewhere. */
+const ROAMS = 0.045;
 /** Two pieces that meet faster than this trade speed. Below it one only settles against the other. */
 const CALM = 1.2;
 /** How fast a blast right beside a firecracker throws it, the most any number of them can, and how far they reach, as for the wood. */
@@ -292,7 +300,7 @@ export class Fireworks {
     const piece: Piece = {
       id, kind, state: 'ready', a, b, was: { a, b }, va: add(v, [-roll, 0, 0]), vb: add(v, [roll, 0, 0]),
       kelvin: ROOM, wet: 0, left: SHAPES[kind].fuse * rng.uniform(0.88, 1.15), age: 0, shots: 0, next: 0, spin: rng.uniform(0, 6.28),
-      held, touched: false, rng, hue: Math.floor(rng.uniform(0, RICH.length)),
+      held, touched: false, stood: false, rng, hue: Math.floor(rng.uniform(0, RICH.length)),
     };
     this.pieces.push(piece);
     return piece;
@@ -491,8 +499,8 @@ export class Fireworks {
       const from: [V3, V3] = [p.a, p.b];
       if (!p.held) {
         p.va = add(p.va, UP, -GRAVITY * dt);
-        // Ballast in the foot pulls the head upright. It works on the ground, not in flight.
-        p.vb = add(p.vb, UP, (p.touched && stands ? stands : -1) * GRAVITY * dt);
+        // Ballast in the foot pulls the head upright. It works on the ground, not in flight. A rocket is too thin to stand on another piece.
+        p.vb = add(p.vb, UP, (stands && (p.kind === 'rocket' ? p.stood : p.touched) ? stands : -1) * GRAVITY * dt);
         const drag = Math.exp(-(p.touched ? 2.5 : 0.5) * dt);
         p.va = [p.va[0] * drag, p.va[1] * drag, p.va[2] * drag];
         p.vb = [p.vb[0] * drag, p.vb[1] * drag, p.vb[2] * drag];
@@ -503,24 +511,26 @@ export class Fireworks {
       let loose = p.held;
       // What still pushes in the last pass, the least and the most along each axis.
       const low: V3 = [0, 0, 0], high: V3 = [0, 0, 0];
-      let buried = 0;
-      p.touched = false;
+      let buried = 0, tight = 0;
+      p.touched = p.stood = false;
       for (let i = 0; i < 4; i++) {
         const d = sub(ends[1], ends[0]), s = size(d) || 1e-6, k = (s - length) / s;
         ends[0] = add(ends[0], d, heavy * k);
         ends[1] = add(ends[1], d, -(1 - heavy) * k);
         const shove = (u: number, out: V3, depth: number, how: { soft?: boolean; slick?: boolean; rides?: number } = {}): void => {
-          const w = u * u + (1 - u) * (1 - u);
-          ends[0] = add(ends[0], out, depth * (1 - u) / w);
-          ends[1] = add(ends[1], out, depth * u / w);
+          const w = u * u + (1 - u) * (1 - u), by = how.slick ? Math.min(depth, SLIDES) : depth;
+          ends[0] = add(ends[0], out, by * (1 - u) / w);
+          ends[1] = add(ends[1], out, by * u / w);
           p.touched = true;
+          p.stood ||= !how.slick;
           if (i === 3) for (let k = 0; k < 3; k++) [low[k], high[k]] = [Math.min(low[k], out[k]), Math.max(high[k], out[k])];
           if (i) return;
+          tight += depth;
           if (u < 0.6) marks.push({ end: 0, out, ...how });
           if (u > 0.4) marks.push({ end: 1, out, ...how });
         };
-        // The middle rests on wood and on other pieces too. What pushes it moves both ends.
-        for (const u of length > 0.1 ? [0, 1, 0.35, 0.7] : [0, 1, 0.5]) {
+        // The middle rests on wood and on other pieces too. What pushes it moves both ends. A rocket is so long that a log fits between points that lie farther apart.
+        for (const u of length > 0.1 ? [0, 1, 0.25, 0.5, 0.75] : [0, 1, 0.5]) {
           const at = mix(ends[0], ends[1], u), r = foot + u * (head - foot);
           const wood = world.press(at, r);
           if (wood) {
@@ -537,7 +547,7 @@ export class Fireworks {
             // One right on top of another slips off, each to a side of its own.
             const above = 1 - Math.hypot(gx, gz) / (size(gap) || 1);
             const out = norm(add(norm(gap), [Math.cos(turn), 0, 0.6 * Math.sin(turn)], 0.35 * above)), rides = still ? 0 : dot(mix(q.va, q.vb, v), out);
-            shove(u, out, Math.min(depth, SLIDES), { slick: true, rides });
+            shove(u, out, depth, { slick: true, rides });
           }
           const ground = world.floor(at[0], at[2]), sunk = ground + r - at[1];
           if (sunk > 0) shove(u, UP, sunk, { soft: ground > FLOOR + 0.008 });
@@ -548,9 +558,27 @@ export class Fireworks {
         }
       }
       // Stop a wedged piece from rattling, but let the solver keep pushing it out of deep contact with wood.
-      if (!loose && buried < 0.004 && pace(p) < 0.3 && high.some((v, k) => v > 0.5 && low[k] < -0.5) && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
+      // Wood answers with one log at a time, so three logs around a piece rarely all push within one step. Being that deep after every correction tells as much.
+      const slow = pace(p) < 0.3, squeezed = buried >= 0.004 || high.some((v, k) => v > 0.5 && low[k] < -0.5);
+      if (!loose && buried < 0.004 && slow && squeezed && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
         p.va = p.vb = [0, 0, 0];
+        if (p.pin) [p.pin.a, p.pin.b] = [p.a, p.b];
         continue;
+      }
+      // One squeezed harder than that jumps from side to side for as long as the wood stays. It tries for a moment and then keeps its best place. It starts over if that is tighter once it lies still, or when something moves onto it, knocks it away or makes room. Speed while it tries comes from the jumping itself.
+      const free = squeezed ? 0 : (p.pin?.free ?? Infinity) + 1;
+      if (p.held || (!slow && p.a === p.pin?.a) || free > 8 || (p.pin && size(sub(p.a, p.pin.a)) > ROAMS)) p.pin = undefined;
+      else if (!p.pin || tight < 0.95 * p.pin.least) p.pin = { a: from[0], b: from[1], least: tight, tries: 0, free };
+      else {
+        const { a, b, least, tries } = p.pin;
+        p.pin.free = free;
+        p.pin.tries++;
+        if (tries >= TRIES && p.a === a && tight > 1.1 * least + SLIDES) p.pin = undefined;
+        else if (tries >= TRIES) {
+          [p.a, p.b] = [a, b];
+          p.va = p.vb = [0, 0, 0];
+          continue;
+        }
       }
       const next = ends.map((e, i): V3 => {
         const v = sub(e, from[i]);
