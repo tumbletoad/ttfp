@@ -797,6 +797,13 @@ export class Fireworks {
       // It steers for a wandering spot above the pile. Wood in the way turns it aside.
       const wide = Math.min(1, world.half / 0.42), shown = at[1] - SLANT * at[2];
       const aim: V3 = [0.95 * wide * Math.cos(2.7 * p.age + p.hue) - 1.3 * at[0], clamp(3 * (0.5 + 0.09 * Math.sin(4.1 * p.age + p.hue) - shown), -0.7, 0.75), 0.35 * Math.sin(3.3 * p.age) - 2 * at[2]];
+      // Wheels that would hide each other in the picture steer apart.
+      for (const q of this.pieces) if (q !== p && q.kind === 'spinner' && q.state === 'firing') {
+        const away = sub(at, mix(q.a, q.b, 0.5)), rise = away[1] - SLANT * away[2], apart = Math.hypot(away[0], rise) + 1e-3;
+        const push = 0.35 * Math.max(0, 1 - apart / 0.12) / apart;
+        aim[0] += push * away[0];
+        aim[1] += push * rise;
+      }
       for (const v of [p.va, p.vb]) for (let i = 0; i < 3; i++) v[i] += (7 * lift * (aim[i] - v[i]) + (i === 1 ? GRAVITY * lift : 0)) * DT;
     }
     const jet = (count: number, from: V3, dir: V3, cone: number) => this.emit({ kind: STAR, count, at: from, drift: [0.7 * p.va[0], 0.7 * p.va[1], 0.5 * p.va[2]], dir, cone, speed: [0.62 * up, 1.02 * up], life: [0.18, 0.46],

@@ -390,6 +390,27 @@ test('a spinner with room winds up with two opposite jets that sweep round', () 
   assert.ok(steps > 30, `${steps} steps`);
 });
 
+test('spinners in the air together do not hide each other for long', () => {
+  for (const [wheels, half] of [[8, 0.7], [20, 0.7], [20, 0.2]]) for (const seed of [1, 2, 3]) {
+    const { show, run } = stone(1500, half, seed), hidden = new Map<number, number>();
+    let longest = 0, moved = 0, steps = 0;
+    for (let i = 0; i < wheels; i++) show.add('spinner', [half * (1.4 * (i + 0.5) / wheels - 0.7), 0.2, 0]);
+    run(9, () => {
+      const seen = show.pieces.filter(p => p.state === 'firing' && p.age > 1).map(p => ({ id: p.id, v: p.va, x: middle(p)[0], y: middle(p)[1] - SLANT * middle(p)[2] }));
+      for (const a of seen) {
+        const covered = seen.some(b => b !== a && Math.hypot(a.x - b.x, a.y - b.y) < 0.03) ? (hidden.get(a.id) ?? 0) + 1 : 0;
+        hidden.set(a.id, covered);
+        longest = Math.max(longest, covered);
+        moved += Math.hypot(a.v[0], a.v[1]);
+        steps++;
+      }
+    });
+    assert.ok(longest < 40, `${wheels} spinners, seed ${seed}: one hidden for ${longest} steps`);
+    // They still loop over the flames, also in a narrow hearth.
+    assert.ok(moved / steps > 0.25, `${wheels} spinners, seed ${seed}: ${moved / steps} m/s`);
+  }
+});
+
 test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {
   for (const half of [0.7, 0.21]) for (const kinds of [['cake'], Array(8).fill('cracker'), Array(3).fill('string')] as Firework[][]) {
     const { show, run } = stone(1100, half), light: number[] = [];
