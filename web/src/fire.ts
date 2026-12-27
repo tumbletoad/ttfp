@@ -9,7 +9,7 @@ import { crumble, lasts } from './crumble';
 import { type Hit, type Knock, type Log, MARGIN, type Opening, Scene, smooth, type V3 } from './scene';
 import { type Tool, Wood } from './wood';
 import { type Dab, Flight } from './flight';
-import { type Firework, Fireworks, type Hearth, MAX_GUSTS, spot } from './fireworks';
+import { type Firework, FIREWORKS, Fireworks, type Hearth, MAX_GUSTS, spot } from './fireworks';
 import { type Liquid } from './film';
 import { douse, Runoff, shown } from './runoff';
 import { Poses } from './poses';
@@ -42,6 +42,8 @@ const KNOCK_SLOTS = 4;
 const TAP_SPARKS = 6;
 /** How strongly a burning third of a log warms what is near it, square meters. One meter squared away, its flames alone would hold a fuse at 620 K. */
 const RADIANT = 0.0015;
+/** Steps of a rehearsal. By then every kind has gone off. */
+const REHEARSAL = 180;
 /** Seconds a breath takes to build and to die away, and how fast it wakes the coals, per second. */
 const BREATH_BUILDS = 0.25;
 const WAKE = 2;
@@ -528,6 +530,26 @@ export class Fire {
   private spot(x: number, y: number): V3 {
     this.world.half = this.scene.halfWidth;
     return spot(x, y, this.world, this.scene.pick(x, y)?.point);
+  }
+
+  /**
+   * Two of every kind burn out of sight, on a copy of the pile, one step at a time. A browser runs code many times slower
+   * until it has seen enough of it, and the first real ones would stutter.
+   */
+  *rehearse(): Generator<undefined, void> {
+    let pile = this.scene.copy();
+    const { floor, heat } = this.world, half = this.scene.halfWidth, stage = new Fireworks(this.gustKey);
+    const world: Hearth = { half, floor, heat, thud: () => {}, press: (p, r) => pile.press(p, r), blast: (at, power) => { pile = pile.blast(at, power); } };
+    for (let i = 0; i < REHEARSAL; i++) {
+      if (i < 48 && i % 4 === 0) stage.add(FIREWORKS[i / 4 % FIREWORKS.length], [0.5 * half * Math.sin(i), BED_TOP + 0.2, 0]);
+      for (const p of stage.pieces) {
+        if (p.state === 'ready' && p.age > 0.2) p.kelvin = 900;
+        else if (p.state === 'lit') p.left = Math.min(p.left, 0.2);
+      }
+      stage.step(world);
+      pile.advance(DT);
+      yield;
+    }
   }
 
   /** The fireworks move and burn before the wood takes this step, so it feels their blasts at once. */

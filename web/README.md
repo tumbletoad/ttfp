@@ -256,6 +256,8 @@ Serve `dist/index.html` over HTTPS on any static host. You can put it at any pat
 
 The build embeds `sound.mp3` in the page. It holds short clips generated with OpenAI Sound, edited and packed into a single mono recording. Web Audio decodes it after the first frame, once the browser allows playback. The mixer in `src/sound.ts` places the clips in stereo from the burning wood, air, collisions and tool contacts. While sound is on, `src/bursts.ts` also reads the spark counts and positions asynchronously. The fire keeps stepping if a read is late.
 
+Opening the fireworks for the first time prepares them while you choose. `src/clips.ts` works out their sounds in a thread of its own, which ends when it is done. A browser without such threads does the same work in between frames. `Fire.rehearse` burns two of every kind out of sight on a copy of the pile, so the browser has learned that code before the first real ones go off. Neither changes the fire. The build puts the code of the thread into the page as text.
+
 Run `npm run build` first. The tools that open the page use headless Chrome or Edge, with no visible window.
 
 After changing a shader, run `npm run check:wgsl` as well as the offline check. Naga can miss a `textureSample` call in a branch that only some pixels take. Open the page to check bindings and device limits.
