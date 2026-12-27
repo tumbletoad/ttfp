@@ -38,7 +38,7 @@ fn piece_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> 
   let long = length(along);
   let way = select(vec2f(0.0, 1.0), along / long, long > 1e-4);
   // Room for the shadow around it and for the fuse at the side of a cake.
-  let room = select(0.052, 0.072, b.kind == CAKE || b.kind == PEACOCK);
+  let room = select(0.052, 0.072, b.kind == FOUNTAIN || b.kind == CAKE || b.kind == PEACOCK);
   let p = shown(0.5 * (b.a + b.b)) + way * (q.y * (0.5 * long + room)) + vec2f(way.y, -way.x) * (q.x * room);
   return Solid(clip(p), p, i);
 }
@@ -347,7 +347,8 @@ fn piece_fs(in: Solid) -> @location(0) vec4f {
   var foil = 0.0;
   if (part > 0.5) {
     // A twist of cotton around the powder.
-    let twist = 0.5 + 0.5 * sin(2400.0 * (p.y + 0.7 * p.x - 0.4 * p.z));
+    let strand = p - b.root;
+    let twist = 0.5 + 0.5 * sin(2400.0 * (strand.y + 0.7 * strand.x - 0.4 * strand.z));
     albedo = mix(vec3f(0.075, 0.085, 0.045), vec3f(0.24, 0.24, 0.15), mix(0.4, twist, smoothstep(0.0011, 0.0005, V.pitch)));
     if (b.lit > 0.0) { albedo *= 0.1 + 0.9 * smoothstep(0.002, 0.009, length(p - b.tip)); }
   } else {
