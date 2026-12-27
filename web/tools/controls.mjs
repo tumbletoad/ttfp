@@ -1343,9 +1343,11 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await settle(page, 60);
       assert.equal(await chosen(page), 'cake', 'the wheel changes the kind');
       await keyboard.press('n');
+      assert.equal(await chosen(page), 'candle');
+      await keyboard.press('n');
       assert.equal(await chosen(page), 'cracker');
       await keyboard.press('Shift+N');
-      assert.equal(await chosen(page), 'cake');
+      assert.equal(await chosen(page), 'candle');
       const before = (await lit(page)).length;
       await keyboard.press('a');
       await settle(page, 60);
@@ -1369,7 +1371,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await page.reload();
       await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
       await keyboard.press('c');
-      assert.equal(await chosen(page), 'cake', 'the page remembers the kind');
+      assert.equal(await chosen(page), 'candle', 'the page remembers the kind');
 
       const g = await open(1280, 720), keys = g.page.keyboard;
       await g.embers();
@@ -1394,6 +1396,22 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       assert.deepEqual((await lit(g.page)).map(p => p.kind), ['cracker', 'string']);
       assert.deepEqual(g.errors, []);
       await g.close();
+
+      // On a narrow window the second row reaches well into the hearth.
+      const narrow = await open(320, 568), rack = narrow.page.locator('#rack');
+      await narrow.page.keyboard.press('c');
+      await narrow.page.locator('[data-firework=string]').hover();
+      await narrow.page.waitForFunction(() => document.querySelector('#rack').classList.contains('quiet'), null, { timeout: 6000 });
+      await settle(narrow.page, 500);
+      assert.ok(await rack.evaluate(el => Number(getComputedStyle(el).opacity) > 0), 'the tile under the mouse stays visible');
+      await narrow.page.mouse.down();
+      await narrow.page.mouse.up();
+      assert.equal(await chosen(narrow.page), 'string');
+      await narrow.page.mouse.move(160, 280);
+      await rack.evaluate(el => el.classList.add('quiet'));
+      assert.equal(await rack.evaluate(el => getComputedStyle(el).pointerEvents), 'none', 'the hidden rack lets clicks through');
+      assert.deepEqual(narrow.errors, []);
+      await narrow.close();
 
       // One on the cool stone in front stays in sight and waits. The page says how to light it, and the torch does.
       const c = await open(1280, 720), cold = c.page;
@@ -1432,7 +1450,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         // The row fades by itself. A tap on it still only chooses.
         await t.page.waitForFunction(() => document.querySelector('#rack').classList.contains('quiet'), null, { timeout: 6000 });
         const laid = (await lit(t.page)).length;
-        for (const kind of ['cake', 'cracker', 'fountain']) {
+        for (const kind of ['candle', 'cracker', 'fountain']) {
           await t.page.tap(`[data-firework=${kind}]`);
           await settle(t.page, 60);
           assert.equal(await chosen(t.page), kind, `${what}: a tap after a rest chooses`);
@@ -1491,7 +1509,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
           await t.page.keyboard.press('t');
           await t.page.touchscreen.tap(w / 2, h * y);
           await t.page.keyboard.press('c');
-          for (const kind of ['string', 'cracker', 'cake']) {
+          for (const kind of ['string', 'cracker', 'candle']) {
             await t.page.tap(`[data-firework=${kind}]`);
             assert.equal(await chosen(t.page), kind, what);
             await clear(t, `${what}, ${kind}, aimed at ${y}`);

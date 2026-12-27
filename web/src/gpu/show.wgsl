@@ -209,8 +209,8 @@ fn motes_fs(in: Trail) -> @location(0) vec4f {
     return open * vec4f(L.exposure * in.color.rgb * (0.22 * dot0 + snap * (2.6 * dot0 + 1.1 * star)), 0.0);
   }
   if (kind == COMET) {
-    let glow = exp(-2.4 * r2) * 2.2 + 0.22 * exp(-0.6 * r2);
-    return open * vec4f(L.exposure * in.color.rgb * glow, 0.3 * exp(-2.4 * r2));
+    let heart = exp(-2.4 * r2);
+    return open * vec4f(L.exposure * (in.color.rgb * 2.2 * heart + in.tint.rgb * 0.22 * exp(-0.6 * r2)), 0.3 * heart);
   }
   // A flash: a white heart that opens and is gone.
   let heart = exp(-1.9 * r2);

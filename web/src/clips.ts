@@ -177,6 +177,25 @@ function* launch(rate: number, seed: number): Slices<Clip> {
   return finish(out, rate, 0.85, 0.06);
 }
 
+/** A Roman candle lofts a star: a soft, deep breath out of a paper tube, then the star itself, which flutters as it climbs and
+ *  dies away. All noise, so the tube never rings. */
+function* loft(rate: number, seed: number): Slices<Clip> {
+  const out = new Float32Array(round(1.25 * rate)), rand = noise(seed), slow = 1 + 0.25 * rand(), wide = 1 + 0.2 * rand(), flutter = 13 + 4 * rand();
+  const puff = new Filter(rate, 500, 0.5), low = new Filter(rate, 150, 0.5), air = new Filter(rate, 1400, 0.7), top = new Filter(rate, 3800, 0.5), sway = new Filter(rate, flutter, 0.8), drift = new Filter(rate, 3);
+  for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
+    const t = i / rate, gone = max(0, 1 - t / 1.2);
+    if (!(i & 7)) {
+      puff.set(wide * (170 + 620 * exp(-t / (0.035 * slow))), 0.5);
+      air.set(700 + 1500 * exp(-t / 0.45) * (1 + 6 * drift.step(rand()).low), 0.7);
+    }
+    const shake = max(0.15, 1 + 9 * sway.step(rand()).low);
+    out[i] = 1.8 * puff.step(rand()).low * (1 - exp(-t / 0.005)) * exp(-t / (0.07 * slow)) + 2.6 * low.step(rand()).low * (1 - exp(-t / 0.009)) * exp(-t / (0.11 * slow))
+      + (0.62 * air.step(rand()).band + 0.07 * top.step(rand()).high) * shake * (1 - exp(-t / 0.05)) * gone * gone;
+  }
+  return finish(out, rate, 0.85, 0.2);
+}
+
 /** A rocket tears away. Its rush climbs in pitch as it gathers speed. */
 function* rise(rate: number, seed: number): Slices<Clip> {
   const out = new Float32Array(round(0.95 * rate)), rand = noise(seed), rush = new Filter(rate, 800, 1.2), low = new Filter(rate, 420), top = new Filter(rate, 3200);
@@ -268,6 +287,7 @@ const MAKERS = {
     warm: 1, open: 0.62 + 0.05 * s, tail: 0.27 + 0.045 * s })],
   crackle: [3, (r: number, s: number) => crackle(r, 400 + s)],
   launch: [5, (r: number, s: number) => launch(r, 500 + s)],
+  loft: [5, (r: number, s: number) => loft(r, 550 + s)],
   rise: [2, (r: number, s: number) => rise(r, 600 + s)],
   out: [2, (r: number, s: number) => spit(r, 850 + s, true)],
   fountain: [2, (r: number, s: number) => hiss(r, 910 + s, 'fountain', s > 0)],

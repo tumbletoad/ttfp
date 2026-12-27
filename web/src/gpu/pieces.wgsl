@@ -18,6 +18,7 @@ const BLOOM: f32 = 2.0;
 const FOUNTAIN: f32 = 3.0;
 const ROCKET: f32 = 4.0;
 const CAKE: f32 = 5.0;
+const CANDLE: f32 = 6.0;
 
 struct Solid {
   @builtin(position) pos: vec4f,
@@ -63,7 +64,7 @@ fn passes(at: vec2f, a: vec3f, b: vec3f) -> f32 {
 }
 
 /** No part of a body lies farther than this from the line between its foot and head. */
-const GIRTH = array<f32, 6>(0.020, 0.025, 0.018, 0.034, 0.031, 0.059);
+const GIRTH = array<f32, 7>(0.020, 0.025, 0.018, 0.034, 0.031, 0.059, 0.016);
 
 /** The body in its own frame: the foot at zero and the head up along y. */
 fn body_at(p: vec3f, kind: f32) -> f32 {
@@ -95,6 +96,11 @@ fn body_at(p: vec3f, kind: f32) -> f32 {
     let motor = tube(p - vec3f(0.0, 0.1, 0.0), 0.031, 0.0105, 0.001);
     let nose = cone(p, 0.131, 0.155, 0.0118, 0.0006);
     return min(min(motor, nose), rod(p, vec3f(0.0035, 0.0, -0.008), vec3f(0.0035, 0.12, -0.0105), 0.0019));
+  }
+  if (kind == CANDLE) {
+    // A slim tube, open at the top.
+    let y = p.y - 0.051;
+    return max(tube(vec3f(p.x, y, p.z), 0.0615, 0.0105, 0.0008), -tube(vec3f(p.x, y - 0.0615, p.z), 0.012, 0.0068, 0.0));
   }
   let q = abs(p - vec3f(0.0, 0.006, 0.0)) - vec3f(0.037, 0.036, 0.029) + 0.0015;
   let box = length(max(q, vec3f(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - 0.0015;
@@ -149,6 +155,15 @@ fn paint(q: vec3f, n: vec3f, kind: f32, seed: f32) -> vec3f {
     if (q.y < 0.0695) { return vec3f(0.10, 0.07, 0.05); }
     let star = 1.0 - stripes(abs(q.y - 0.1) - 0.0225, 0.0022);
     return mix(mix(vec3f(0.045, 0.16, 0.50), cream, smoothstep(0.62, 0.72, 0.5 + 0.5 * sin(6.0 * turn))), gold, star);
+  }
+  if (kind == CANDLE) {
+    if (n.y > 0.8 || length(q.xz) < 0.0085) { return vec3f(0.16, 0.11, 0.07); }
+    // Cream paper with rings in the colors of its stars.
+    let ring = clamp(round((q.y - 0.051) / 0.0165), -2.0, 2.0);
+    let hue = array<vec3f, 5>(vec3f(0.60, 0.02, 0.03), vec3f(0.03, 0.30, 0.06), vec3f(0.62, 0.03, 0.22), vec3f(0.02, 0.26, 0.34), vec3f(0.20, 0.03, 0.40));
+    let on = 1.0 - stripes(q.y - 0.051 - 0.0165 * ring, 0.0045);
+    let band = 1.0 - stripes(abs(q.y - 0.051) - 0.0575, 0.0026);
+    return mix(mix(cream, hue[u32(ring + 2.0)], on), gold, band);
   }
   if (n.y > 0.7 || q.y > 0.0415) {
     // Paper over the mouths of the tubes.
