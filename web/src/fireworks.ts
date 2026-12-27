@@ -1,0 +1,773 @@
+// Fireworks laid in the hearth. Each piece is a light body that falls among the wood and waits.
+// Its fuse warms with whatever touches it and catches only from real heat. From there each kind
+// has its own timing. All of it follows the fire's fixed steps and draws from a seed of its own,
+// so an ordinary fire never notices, and the same throws give the same show.
+//
+// This file knows no GPU and no sound. Each step leaves `emits` for the particles, `lamps` for the
+// light on the hearth, `gusts` for the gas, `cues` and `hums` for the ear, and blasts for the wood.
+
+import { FLOOR, SLANT, VIEW_HEIGHT } from './camera';
+import { DT } from './grid';
+import { type Key, placeSeed, Rng } from './rng';
+import type { V3 } from './scene';
+
+export const FIREWORKS = ['cracker', 'string', 'spinner', 'fountain', 'rocket', 'cake'] as const;
+export type Firework = (typeof FIREWORKS)[number];
+
+/** At most this many pieces lie in the hearth, and this many shots fly at once. */
+export const MAX_PIECES = 20;
+const MAX_SHELLS = 28;
+/** What one step hands to the particles, the light and the gas. */
+export const MAX_EMITS = 48;
+export const MAX_LAMPS = 8;
+export const MAX_GUSTS = 4;
+
+/** Kinds of particles, as show.wgsl names them. */
+export const SPARK = 1, STAR = 2, SMOKE = 3, GLINT = 4, FLASH = 5, PAPER = 6, COMET = 7;
+
+/** A fuse this hot catches, kelvin. Its thin end follows the heat around it within this many seconds. */
+const CATCHES = 560;
+const WARMS = 1.5;
+const ROOM = 300;
+
+interface Shape {
+  /** Between the centers of its two round ends, and their radii, meters. */
+  length: number;
+  foot: number;
+  head: number;
+  /** How hard a low center of gravity rights it, in shares of gravity. Zero lies as it falls. */
+  stands: number;
+  /** Seconds from a lit fuse to the first shot. */
+  fuse: number;
+  /** Where the fuse leaves the body, from foot to head, and how long it is. */
+  root: number;
+  tail: number;
+}
+
+export const SHAPES: Record<Firework, Shape> = {
+  cracker: { length: 0.046, foot: 0.0105, head: 0.0105, stands: 0, fuse: 1.7, root: 1.2, tail: 0.024 },
+  string: { length: 0.064, foot: 0.0165, head: 0.0165, stands: 0, fuse: 1.3, root: 1.22, tail: 0.026 },
+  spinner: { length: 0.024, foot: 0.0135, head: 0.0135, stands: 0, fuse: 1.1, root: 0.5, tail: 0.022 },
+  fountain: { length: 0.066, foot: 0.021, head: 0.0085, stands: 0.85, fuse: 1.4, root: 1.1, tail: 0.022 },
+  rocket: { length: 0.128, foot: 0.004, head: 0.0125, stands: 0.7, fuse: 1.3, root: 0.52, tail: 0.022 },
+  cake: { length: 0.018, foot: 0.03, head: 0.028, stands: 0.95, fuse: 1.8, root: 0.35, tail: 0.03 },
+};
+
+export type State = 'ready' | 'lit' | 'firing' | 'spent';
+
+export interface Piece {
+  readonly id: number;
+  readonly kind: Firework;
+  state: State;
+  /** Foot and head, now and a step ago. */
+  a: V3;
+  b: V3;
+  was: { a: V3; b: V3 };
+  va: V3;
+  vb: V3;
+  /** What the end of the fuse holds: its heat, and seconds of water still to dry. */
+  kelvin: number;
+  wet: number;
+  /** Seconds of fuse left once lit, then seconds since the first shot, then since the last. */
+  left: number;
+  age: number;
+  shots: number;
+  next: number;
+  /** The turn of a spinning piece, radians. */
+  spin: number;
+  /** In a hand. It follows the pointer and falls once let go. */
+  held: boolean;
+  touched: boolean;
+  readonly rng: Rng;
+  hue: number;
+}
+
+export interface Emit {
+  kind: number;
+  count: number;
+  at: V3;
+  /** The speed every particle shares, then a cone around `dir` with this cosine of its half angle. */
+  drift: V3;
+  dir: V3;
+  cone: number;
+  speed: [number, number];
+  life: [number, number];
+  color: V3;
+  /** What the tail cools to. */
+  tint: V3;
+  size: number;
+  drag: number;
+  /** A share of gravity. The stars of a miniature burst would drop at once with all of it. */
+  weight: number;
+  /** Seconds of flight that show behind it. */
+  tail: number;
+  spread: number;
+}
+
+export interface Lamp { at: V3; color: V3; power: number }
+export interface Gust { at: V3; power: number }
+export type Cue = { kind: 'light' | 'land' | 'bang' | 'snap' | 'launch' | 'rise' | 'burst' | 'crackle' | 'out'; x: number; power: number; size?: number };
+export interface Hum { id: number; kind: 'fuse' | 'fountain' | 'spin'; x: number; level: number }
+
+/** What the pieces meet: the stone and coals, the wood, and how hot it is at a point. */
+export interface Hearth {
+  half: number;
+  floor(x: number, z: number): number;
+  press(p: V3, r: number): { depth: number; out: V3 } | undefined;
+  heat(p: V3): number;
+  blast(at: V3, power: number): void;
+}
+
+const GRAVITY = 9.81;
+const SUBSTEPS = 3;
+const FRONT = 0.17, BACK = -0.165;
+const FRICTION = 0.62, BOUNCE = 0.32;
+/** Rough coals give way under a piece and hold it. */
+const COALS = { friction: 1.6, bounce: 0.08, grip: 0.12 };
+/** Spent casings char, then crumble within this many seconds. */
+export const CRUMBLES = 9;
+
+const add = (a: V3, b: V3, k = 1): V3 => [a[0] + k * b[0], a[1] + k * b[1], a[2] + k * b[2]];
+const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const size = (v: V3): number => Math.hypot(v[0], v[1], v[2]);
+const norm = (v: V3): V3 => { const s = size(v) || 1; return [v[0] / s, v[1] / s, v[2] / s]; };
+const mix = (a: V3, b: V3, t: number): V3 => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
+const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, x));
+const UP: V3 = [0, 1, 0];
+const NONE: V3 = [0, 0, 0];
+const SIDE: V3 = [0.55, 0.35, 0.76];
+
+// Colors in linear light. Deep on their own, they turn pale where they crowd.
+const GOLD: V3 = [1.0, 0.41, 0.07], ORANGE: V3 = [1.0, 0.27, 0.03], EMBER: V3 = [0.62, 0.11, 0.008];
+const SILVER: V3 = [0.86, 0.86, 1.0], CRIMSON: V3 = [1.0, 0.035, 0.05], GREEN: V3 = [0.08, 1.0, 0.16];
+const BLUE: V3 = [0.07, 0.19, 1.0], VIOLET: V3 = [0.52, 0.1, 1.0], AQUA: V3 = [0.04, 0.8, 0.86], PINK: V3 = [1.0, 0.1, 0.46];
+const RICH = [CRIMSON, GREEN, BLUE, VIOLET, AQUA, PINK];
+
+interface Shell {
+  at: V3;
+  v: V3;
+  /** Its own pull down and seconds until it opens. */
+  weight: number;
+  left: number;
+  burst: Burst;
+  trail: V3;
+  thick: number;
+}
+
+interface Burst {
+  shape: 'peony' | 'willow' | 'ring' | 'crackle' | 'heart';
+  color: V3;
+  second?: V3;
+  power: number;
+}
+
+interface Shot { at: number; lean: number; speed: number; burst: Burst; trail: V3; thick?: number }
+
+/** The cake's show: single flowers across the hearth, crossing pairs that crackle, a breath, then the crown. */
+function program(rng: Rng): Shot[] {
+  const first = Math.floor(rng.uniform(0, RICH.length));
+  const rich = (i: number): V3 => RICH[(first + i) % RICH.length];
+  const shots: Shot[] = [];
+  const side = rng.uniform(0, 1) < 0.5 ? -1 : 1;
+  for (let i = 0; i < 5; i++) {
+    shots.push({ at: 0.46 * i + rng.uniform(-0.03, 0.03), lean: side * (0.34 - 0.17 * i), speed: rng.uniform(0.94, 1.03),
+      burst: { shape: i === 2 ? 'ring' : 'peony', color: rich(i), power: 0.8 }, trail: SILVER });
+  }
+  for (let i = 0; i < 3; i++) for (const s of [-1, 1]) {
+    shots.push({ at: 2.85 + 0.55 * i + (s > 0 ? 0.05 : 0), lean: s * (0.18 + 0.1 * i), speed: 0.88 + 0.07 * i,
+      burst: { shape: 'crackle', color: i % 2 ? SILVER : GOLD, second: rich(i + 1), power: 0.7 }, trail: rich(i + 1) });
+  }
+  const crown = 5.35;
+  for (let i = 0; i < 5; i++) {
+    shots.push({ at: crown + 0.11 * i, lean: side * (-0.36 + 0.18 * i), speed: 0.9 + 0.05 * (i % 2),
+      burst: { shape: 'peony', color: rich(i + 2), second: SILVER, power: 0.75 }, trail: GOLD });
+  }
+  for (const lean of [-0.2, 0.2, 0]) {
+    shots.push({ at: crown + 1.05 + (lean ? 0 : 0.34), lean, speed: lean ? 1 : 1.12,
+      burst: { shape: 'willow', color: GOLD, second: lean ? undefined : rich(4), power: lean ? 0.95 : 1.25 }, trail: GOLD, thick: 1.5 });
+  }
+  return shots.sort((a, b) => a.at - b.at);
+}
+
+export class Fireworks {
+  readonly pieces: Piece[] = [];
+  readonly shells: Shell[] = [];
+  readonly emits: Emit[] = [];
+  readonly gusts: Gust[] = [];
+  readonly lamps: Lamp[] = [];
+  readonly cues: Cue[] = [];
+  readonly hums: Hum[] = [];
+  private readonly rng: Rng;
+  private readonly flashes: { at: V3; color: V3; power: number; fades: number }[] = [];
+  private readonly programs = new Map<number, Shot[]>();
+  /** How much light lately flashed. Each new flash is dimmer for it, so a quick row of them glows instead of blinking. */
+  private dazzle = 0;
+  private made = 0;
+  private torch?: { x: number; y: number };
+  /** Steps for which particles can still be in the air. */
+  private airborne = 0;
+
+  constructor(private readonly key: Key) {
+    this.rng = new Rng(placeSeed(key, 1, 23));
+  }
+
+  /** Whether anything lies, flies or glows, so a step has work. */
+  get active(): boolean {
+    return this.pieces.length > 0 || this.shells.length > 0 || this.airborne > 0;
+  }
+
+  /** Whether anything burns, so the air must keep moving. */
+  get burning(): boolean {
+    return this.shells.length > 0 || this.pieces.some(p => p.state === 'lit' || p.state === 'firing');
+  }
+
+  /** Whether particles are in the air. */
+  get flying(): boolean {
+    return this.airborne > 0;
+  }
+
+  get waiting(): number {
+    return this.pieces.filter(p => p.state === 'ready').length;
+  }
+
+  /** Lay a new piece at a point, unlit. Undefined once the hearth holds enough. */
+  add(kind: Firework, at: V3, v: V3 = NONE, held = false): Piece | undefined {
+    if (this.pieces.length >= MAX_PIECES) {
+      const spent = this.pieces.findIndex(p => p.state === 'spent');
+      if (spent < 0) return undefined;
+      this.pieces.splice(spent, 1);
+    }
+    const id = ++this.made, rng = new Rng(placeSeed(this.key, id, 29));
+    const { length, stands } = SHAPES[kind];
+    // A standing piece arrives nearly upright. The rest tumble.
+    const lean = stands ? rng.uniform(-0.14, 0.14) : rng.uniform(-1.2, 1.2), turn = rng.uniform(-0.5, 0.5);
+    const axis: V3 = [Math.sin(lean) * Math.cos(turn), Math.cos(lean), Math.sin(lean) * Math.sin(turn)];
+    const a = add(at, axis, -length / 2), b = add(at, axis, length / 2);
+    const roll = stands || held ? 0 : rng.uniform(-5, 5) * length;
+    const piece: Piece = {
+      id, kind, state: 'ready', a, b, was: { a, b }, va: add(v, [-roll, 0, 0]), vb: add(v, [roll, 0, 0]),
+      kelvin: ROOM, wet: 0, left: SHAPES[kind].fuse * rng.uniform(0.88, 1.15), age: 0, shots: 0, next: 0, spin: rng.uniform(0, 6.28),
+      held, touched: false, rng, hue: Math.floor(rng.uniform(0, RICH.length)),
+    };
+    this.pieces.push(piece);
+    return piece;
+  }
+
+  remove(id: number): boolean {
+    const i = this.pieces.findIndex(p => p.id === id);
+    if (i < 0) return false;
+    this.pieces.splice(i, 1);
+    return true;
+  }
+
+  /** The piece shown at a point of the picture, the nearest to the viewer first. */
+  pick(x: number, y: number, slack = 0.008): Piece | undefined {
+    let found: Piece | undefined, front = -Infinity;
+    for (const p of this.pieces) {
+      const { foot, head } = SHAPES[p.kind];
+      const ax = p.a[0], ay = p.a[1] - SLANT * p.a[2], dx = p.b[0] - ax, dy = p.b[1] - SLANT * p.b[2] - ay;
+      const u = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      if (Math.hypot(x - ax - u * dx, y - ay - u * dy) < foot + u * (head - foot) + slack && p.a[2] > front) {
+        front = p.a[2];
+        found = p;
+      }
+    }
+    return found;
+  }
+
+  /** Carry a held piece to a point. */
+  carry(id: number, to: V3): boolean {
+    const p = this.pieces.find(q => q.id === id && q.held);
+    if (!p) return false;
+    const mid = mix(p.a, p.b, 0.5), step = sub(to, mid);
+    // The hand leads. The body follows within a few steps and swings behind it.
+    const v: V3 = [step[0] * 24, step[1] * 24, step[2] * 24], fast = size(v), k = fast > 6 ? 6 / fast : 1;
+    p.va = p.vb = [v[0] * k, v[1] * k, v[2] * k];
+    return true;
+  }
+
+  release(id: number, v: V3): boolean {
+    const p = this.pieces.find(q => q.id === id && q.held);
+    if (!p) return false;
+    p.held = false;
+    const roll = SHAPES[p.kind].stands ? 0 : 0.09 * size(v);
+    p.va = add(v, [-roll, 0, 0]);
+    p.vb = add(v, [roll, 0, 0]);
+    return true;
+  }
+
+  /** Water around a point of the picture puts out a fuse and leaves it damp. A burning charge ignores it. */
+  douse(x: number, y: number, reach: number): void {
+    for (const p of this.pieces) {
+      const tip = this.tip(p);
+      if (Math.hypot(tip[0] - x, tip[1] - SLANT * tip[2] - y) > reach) continue;
+      p.kelvin = ROOM;
+      p.wet = Math.min(5, p.wet + 0.25);
+      if (p.state === 'lit') {
+        p.state = 'ready';
+        this.cues.push({ kind: 'out', x: tip[0], power: 0.6 });
+      }
+    }
+  }
+
+  axis(p: Piece): V3 {
+    return norm(sub(p.b, p.a));
+  }
+
+  /** Where the fuse leaves the body: at the end, or from a side turned to the viewer. */
+  root(p: Piece): V3 {
+    const { root, length, foot } = SHAPES[p.kind], from = add(p.a, this.axis(p), root * length);
+    return root > 0.99 ? from : add(from, SIDE, p.kind === 'rocket' ? 0.009 : 0.85 * foot);
+  }
+
+  /** Where the fuse burns now. */
+  tip(p: Piece): V3 {
+    const { root, tail, fuse } = SHAPES[p.kind];
+    const left = p.state === 'ready' ? 1 : clamp(p.left / fuse, 0, 1);
+    return add(this.root(p), root > 0.99 ? this.axis(p) : SIDE, tail * left);
+  }
+
+  /** Whether flame reaches a piece at a point of the picture, as from the torch: the fuse, or any part of so small a body. */
+  touches(p: Piece, x: number, y: number, reach: number): boolean {
+    const tip = this.tip(p);
+    const near = (q: V3) => Math.hypot(q[0] - x, q[1] - SLANT * q[2] - y) < reach;
+    return near(tip) || near(p.a) || near(p.b) || near(mix(p.a, p.b, 0.5));
+  }
+
+  /** Heat that other fireworks throw at a point. */
+  private sparked(q: V3, but: Piece): number {
+    let hot = 0;
+    for (const p of this.pieces) {
+      if (p === but) continue;
+      if (p.state === 'lit') {
+        hot = Math.max(hot, 1100 * (1 - size(sub(this.tip(p), q)) / 0.022));
+      } else if (p.state === 'firing' && p.kind !== 'cracker') {
+        const u = this.axis(p), d = sub(q, p.b), along = d[0] * u[0] + d[1] * u[1] + d[2] * u[2];
+        const off = Math.sqrt(Math.max(0, size(d) ** 2 - along * along));
+        if (p.kind === 'fountain' && along > 0 && along < 0.22) hot = Math.max(hot, 1500 * (1 - off / (0.025 + 0.22 * along)));
+        if (p.kind !== 'fountain') hot = Math.max(hot, 1400 * (1 - size(d) / 0.07));
+      }
+    }
+    return hot;
+  }
+
+  /** One fixed step. The torch lights what it plays on. */
+  step(world: Hearth, torch?: { x: number; y: number }): void {
+    this.torch = torch;
+    this.emits.length = this.gusts.length = this.cues.length = this.hums.length = this.lamps.length = 0;
+    if (this.airborne) this.airborne--;
+    this.dazzle *= Math.exp(-DT / 0.55);
+    for (const p of [...this.pieces]) this.live(p, world);
+    this.fly(world);
+    this.shine();
+    if (this.emits.length) this.airborne = Math.ceil(4.2 / DT);
+    if (this.emits.length > MAX_EMITS) this.emits.length = MAX_EMITS;
+    if (this.gusts.length > MAX_GUSTS) this.gusts.length = MAX_GUSTS;
+  }
+
+  private live(p: Piece, world: Hearth): void {
+    p.was = { a: p.a, b: p.b };
+    if (p.kind === 'rocket' && p.state === 'firing') return this.soar(p, world);
+    this.move(p, world);
+    if (p.state === 'ready') this.warm(p, world);
+    else if (p.state === 'lit') this.fizz(p, world);
+    else if (p.state === 'firing') this.fire(p, world);
+    else if ((p.age += DT) > CRUMBLES) this.remove(p.id);
+  }
+
+  /** The two ends fall, stay their distance apart and rest on whatever they meet. */
+  private move(p: Piece, world: Hearth): void {
+    const { length, foot, head, stands } = SHAPES[p.kind], dt = DT / SUBSTEPS;
+    let hit = 0;
+    for (let n = 0; n < SUBSTEPS; n++) {
+      const from: [V3, V3] = [p.a, p.b];
+      if (!p.held) {
+        p.va = add(p.va, UP, -GRAVITY * dt);
+        // Ballast in the foot pulls the head upright. It works on the ground, not in flight.
+        p.vb = add(p.vb, UP, (p.touched && stands ? stands : -1) * GRAVITY * dt);
+        const drag = Math.exp(-(p.touched ? 2.5 : 0.5) * dt);
+        p.va = [p.va[0] * drag, p.va[1] * drag, p.va[2] * drag];
+        p.vb = [p.vb[0] * drag, p.vb[1] * drag, p.vb[2] * drag];
+      }
+      const ends: [V3, V3] = [add(p.a, p.va, dt), add(p.b, p.vb, dt)];
+      const speeds: [V3, V3] = [p.va, p.vb], marks: { end: number; out: V3; soft?: boolean }[] = [];
+      const heavy = stands ? 0.25 : 0.5;
+      p.touched = false;
+      for (let i = 0; i < 4; i++) {
+        const d = sub(ends[1], ends[0]), s = size(d) || 1e-6, k = (s - length) / s;
+        ends[0] = add(ends[0], d, heavy * k);
+        ends[1] = add(ends[1], d, -(1 - heavy) * k);
+        // The middle rests on wood too. What pushes it moves both ends.
+        for (const u of length > 0.1 ? [0, 1, 0.35, 0.7] : [0, 1, 0.5]) {
+          const at = mix(ends[0], ends[1], u), r = foot + u * (head - foot);
+          const shove = (out: V3, depth: number, soft = false): void => {
+            const w = u * u + (1 - u) * (1 - u);
+            ends[0] = add(ends[0], out, depth * (1 - u) / w);
+            ends[1] = add(ends[1], out, depth * u / w);
+            p.touched = true;
+            if (i === 0) marks.push({ end: u < 0.5 ? 0 : 1, out, soft });
+            if (i === 0 && u === 0.5) marks.push({ end: 0, out, soft });
+          };
+          const wood = world.press(at, r);
+          if (wood) shove(wood.out, Math.min(wood.depth, 0.02));
+          const ground = world.floor(at[0], at[2]), sunk = ground + r - at[1];
+          if (sunk > 0) shove(UP, sunk, ground > FLOOR + 0.008);
+          const wall = Math.max(0.03, world.half - 0.012 - r);
+          if (Math.abs(at[0]) > wall) shove([-Math.sign(at[0]), 0, 0], Math.abs(at[0]) - wall);
+          if (at[2] > FRONT) shove([0, 0, -1], at[2] - FRONT);
+          else if (at[2] < BACK) shove([0, 0, 1], BACK - at[2]);
+        }
+      }
+      const next = ends.map((e, i): V3 => {
+        const v = sub(e, from[i]);
+        return [v[0] / dt, v[1] / dt, v[2] / dt];
+      }) as [V3, V3];
+      for (const { end, out, soft } of marks) {
+        const v = next[end], before = speeds[end];
+        const into = before[0] * out[0] + before[1] * out[1] + before[2] * out[2];
+        const off = v[0] * out[0] + v[1] * out[1] + v[2] * out[2];
+        const slip = add(v, out, -off), s = size(slip);
+        // Friction holds up to its share of the push, and a small constant share so a round body stops rolling.
+        const hold = soft ? COALS.friction * Math.max(0, off - into) + COALS.grip : FRICTION * Math.max(0, off - into) + 0.02;
+        const grip = s > 0 ? Math.max(0, 1 - hold / s) : 0;
+        next[end] = add([slip[0] * grip, slip[1] * grip, slip[2] * grip], out, into < -0.25 ? -(soft ? COALS.bounce : BOUNCE) * into : Math.min(off, 0.15));
+        hit = Math.max(hit, -into);
+      }
+      // Being pushed out of a slow overlap must not turn into a throw.
+      for (const v of next) {
+        const s = size(v);
+        if (s > 5) for (let i = 0; i < 3; i++) v[i] *= 5 / s;
+      }
+      [p.a, p.b] = ends;
+      [p.va, p.vb] = p.held ? [p.va, p.vb] : next;
+    }
+    if (!p.held && hit > 0.45) this.cues.push({ kind: 'land', x: p.a[0], power: clamp(0.3 * hit, 0, 1) });
+  }
+
+  private warm(p: Piece, world: Hearth): void {
+    const tip = this.tip(p), { torch } = this;
+    const heat = torch && this.touches(p, torch.x, torch.y, 0.045) ? 1900 : Math.max(ROOM, world.heat(tip), this.sparked(tip, p));
+    if (p.wet > 0) {
+      p.wet = Math.max(0, p.wet - DT * (heat - ROOM) / 500);
+      return;
+    }
+    p.kelvin += (heat - p.kelvin) * -Math.expm1(-DT / (heat > p.kelvin ? WARMS : 1.5));
+    if (p.kelvin < CATCHES) return;
+    p.state = 'lit';
+    this.cues.push({ kind: 'light', x: tip[0], power: 0.7 });
+    this.emit({ kind: SPARK, count: 14, at: tip, speed: [0.15, 0.7], life: [0.15, 0.4], color: GOLD, size: 0.0011, tail: 0.03 });
+  }
+
+  private fizz(p: Piece, world: Hearth): void {
+    p.left -= DT;
+    const tip = this.tip(p);
+    this.hums.push({ id: p.id, kind: 'fuse', x: tip[0], level: 1 });
+    this.emit({ kind: SPARK, count: 2 + Math.floor(p.rng.uniform(0, 2.4)), at: tip, dir: UP, cone: -0.2, speed: [0.12, 0.62], life: [0.12, 0.34],
+      color: GOLD, size: 0.001, tail: 0.028 });
+    if (p.rng.uniform(0, 1) < 0.16) this.smoke(tip, 1, 0.009, [0.05, 0.2], 0.4);
+    this.lamps.push({ at: add(tip, [0, 0.004, 0.012]), color: [1, 0.55, 0.2], power: 0.0035 * p.rng.uniform(0.65, 1.2) });
+    if (p.left > 0) return;
+    p.held = false;
+    p.state = 'firing';
+    p.age = p.next = 0;
+    p.touched = false;
+    if (p.kind === 'cracker') this.bang(p, world);
+    if (p.kind === 'cake') this.programs.set(p.id, program(p.rng));
+    if (p.kind === 'rocket') this.cues.push({ kind: 'rise', x: p.b[0], power: 1 });
+  }
+
+  /** One hard report: a flash, a spray of sparks that fall and scatter, torn paper and a shove. */
+  private bang(p: Piece, world: Hearth): void {
+    const at = mix(p.a, p.b, 0.5);
+    this.flash(at, [1, 0.5, 0.18], 0.13, 0.06);
+    this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.085, 0.085], color: [1, 0.62, 0.26], size: 0.085 });
+    // The coals and the wood throw most of it up and out toward the viewer.
+    const drift: V3 = [0, 0.35, 0.3];
+    this.emit({ kind: SPARK, count: 190, at, drift, cone: -0.45, speed: [0.6, 3.3], life: [0.45, 1.5], color: GOLD, tint: ORANGE, size: 0.0026, drag: 1.5, tail: 0.05, spread: 0.007 });
+    this.emit({ kind: SPARK, count: 90, at, drift, cone: -0.1, speed: [1.8, 5], life: [0.2, 0.6], color: [1, 0.66, 0.26], tint: ORANGE, size: 0.0021, drag: 2.8, tail: 0.045, spread: 0.005 });
+    this.emit({ kind: PAPER, count: 26, at, dir: UP, cone: -0.1, speed: [0.5, 2.1], life: [1.6, 3.2], color: [0.42, 0.03, 0.025], size: 0.0044, drag: 3.4, spread: 0.008 });
+    this.smoke(at, 9, 0.026, [0.12, 0.65], 1);
+    this.gusts.push({ at, power: 1 });
+    this.cues.push({ kind: 'bang', x: at[0], power: 1 });
+    world.blast(at, 1);
+    this.remove(p.id);
+  }
+
+  private fire(p: Piece, world: Hearth): void {
+    p.age += DT;
+    if (p.kind === 'string') this.rattle(p, world);
+    else if (p.kind === 'spinner') this.whirl(p, world);
+    else if (p.kind === 'fountain') this.pour(p);
+    else if (p.kind === 'cake') this.volley(p, world);
+  }
+
+  private spend(p: Piece): void {
+    p.state = 'spent';
+    p.age = 0;
+    this.programs.delete(p.id);
+  }
+
+  /** A row of small crackers. They go in uneven bunches, and each kick makes the rest jump. */
+  private rattle(p: Piece, world: Hearth): void {
+    const all = 30;
+    while (p.age >= p.next && p.shots < all) {
+      p.shots++;
+      const last = p.shots === all, at = mix(p.a, p.b, p.rng.uniform(0, 1));
+      const loud = last ? 1 : p.rng.uniform(0.3, 0.62);
+      this.flash(at, [1, 0.52, 0.2], last ? 0.09 : 0.05 * loud, 0.05);
+      this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.05, 0.05], color: [1, 0.66, 0.3], size: last ? 0.06 : 0.03 });
+      this.emit({ kind: SPARK, count: last ? 120 : 34, at, drift: [0, 0.4, 0.2], cone: -0.6, speed: [0.5, last ? 3 : 2.3], life: [0.25, last ? 1.2 : 0.85], color: GOLD, tint: ORANGE, size: 0.0021, drag: 1.9, tail: 0.042 });
+      this.emit({ kind: PAPER, count: last ? 14 : 3, at, dir: UP, cone: 0, speed: [0.5, 1.8], life: [1.2, 2.6], color: [0.42, 0.03, 0.025], size: 0.0034, drag: 3.5 });
+      if (last || p.rng.uniform(0, 1) < 0.35) this.smoke(at, 1, 0.015, [0.1, 0.4], 0.7);
+      this.cues.push({ kind: 'snap', x: at[0], power: loud, size: last ? 1 : 0 });
+      this.gusts.push({ at, power: 0.22 * loud });
+      world.blast(at, last ? 0.4 : 0.09);
+      const kick = (): V3 => [p.rng.uniform(-0.9, 0.9), p.rng.uniform(0.4, 1.35), p.rng.uniform(-0.45, 0.45)];
+      // In the air there is nothing to kick against.
+      const push = p.touched ? 0.85 : 0.15;
+      p.va = add(p.va, kick(), push);
+      p.vb = add(p.vb, kick(), push);
+      // Two or three can go almost together. Then the braid has to burn on.
+      p.next += p.rng.uniform(0, 1) < 0.4 ? p.rng.uniform(0.018, 0.045) : p.rng.uniform(0.06, 0.15);
+    }
+    if (p.shots >= all) this.remove(p.id);
+  }
+
+  /** A spinner winds up where it lies, lifts out of the wood and loops over the flames while it turns through its colors. */
+  private whirl(p: Piece, world: Hearth): void {
+    const lasts = 5, t = p.age / lasts;
+    const up = clamp(p.age / 0.6, 0, 1), lift = clamp((p.age - 0.45) / 0.35, 0, 1);
+    p.spin += 47 * up * DT;
+    const at = mix(p.a, p.b, 0.5), phase = t < 0.36 ? 0 : t < 0.7 ? 1 : 2;
+    const color = RICH[(p.hue + 2 * phase) % RICH.length];
+    if (lift) {
+      // It steers for a wandering spot above the pile. Wood in the way turns it aside.
+      const wide = Math.min(1, world.half / 0.42), shown = at[1] - SLANT * at[2];
+      const aim: V3 = [0.95 * wide * Math.cos(2.7 * p.age + p.hue) - 1.3 * at[0], clamp(3 * (0.5 + 0.09 * Math.sin(4.1 * p.age + p.hue) - shown), -0.7, 0.75), 0.35 * Math.sin(3.3 * p.age) - 2 * at[2]];
+      for (const v of [p.va, p.vb]) for (let i = 0; i < 3; i++) v[i] += (7 * lift * (aim[i] - v[i]) + (i === 1 ? GRAVITY * lift : 0)) * DT;
+    }
+    // Two jets on opposite sides draw a wheel, tipped toward the viewer.
+    for (let i = 0; i < 2; i++) for (let k = 0; k < 2; k++) {
+      const turn = p.spin + Math.PI * i - 0.39 * k, c = Math.cos(turn), s = Math.sin(turn), dir: V3 = [c, 0.62 * s, 0.78 * s];
+      this.emit({ kind: STAR, count: 3, at: add(at, dir, 0.013), drift: [0.7 * p.va[0], 0.7 * p.va[1], 0.5 * p.va[2]], dir, cone: 0.985, speed: [0.62 * up, 1.02 * up], life: [0.18, 0.46],
+        color, tint: color, size: 0.0021, drag: 3.4, weight: 0.25, tail: 0.04 });
+    }
+    if (p.rng.uniform(0, 1) < 0.5) this.emit({ kind: SPARK, count: 2, at, dir: [0, -1, 0], cone: 0.5, speed: [0.3, 0.9], life: [0.2, 0.6], color: GOLD, tint: ORANGE, size: 0.0014, drag: 1.8, tail: 0.04 });
+    this.lamps.push({ at: add(at, [0, 0, 0.012]), color, power: 0.036 * up });
+    this.hums.push({ id: p.id, kind: 'spin', x: at[0], level: up });
+    if (p.rng.uniform(0, 1) < 0.2) this.smoke(at, 1, 0.012, [0.05, 0.3], 0.5);
+    if (t < 1) return;
+    this.burst(at, [0.2 * p.va[0], 0.2 * p.va[1], 0], { shape: 'crackle', color: GOLD, second: color, power: 0.6 }, world);
+    this.remove(p.id);
+  }
+
+  /** The fountain climbs, holds and changes color twice, then goes out in a crackle. */
+  private pour(p: Piece): void {
+    const lasts = 8.2, t = p.age, up = clamp(t / 0.7, 0, 1) * clamp((lasts - t) / 0.7, 0, 1), dir = this.axis(p);
+    const mouth = add(p.b, dir, SHAPES.fountain.head);
+    const act = t < 2.7 ? 0 : t < 5.4 ? 1 : 2;
+    const color = act === 0 ? RICH[p.hue] : act === 1 ? RICH[(p.hue + 3) % RICH.length] : GOLD;
+    const breath = 1 + 0.09 * Math.sin(9.1 * t) + 0.05 * Math.sin(23.7 * t);
+    const v = (2.25 + 0.3 * (act === 2 ? 1 : 0)) * Math.sqrt(up) * breath;
+    if (up > 0.02) {
+      // Gold rises through the middle. The color opens around it.
+      this.emit({ kind: SPARK, count: act === 2 ? 8 : 4, at: mouth, dir, cone: 0.988, speed: [0.76 * v, 1.2 * v], life: [0.4, 1.05], color: GOLD, tint: ORANGE, size: 0.0016, drag: 1.0, weight: 0.62, tail: 0.055 });
+      this.emit({ kind: STAR, count: act === 2 ? 3 : 7, at: mouth, dir, cone: 0.962, speed: [0.62 * v, 1.06 * v], life: [0.5, 1.05], color, tint: color, size: 0.0026, drag: 1.1, weight: 0.6, tail: 0.06 });
+      if (act === 2 && p.rng.uniform(0, 1) < 0.5) this.emit({ kind: GLINT, count: 2, at: mouth, dir, cone: 0.95, speed: [0.8 * v, 1.2 * v], life: [0.5, 1.1], color: SILVER, size: 0.0028, drag: 1.0, weight: 0.6 });
+      if (p.rng.uniform(0, 1) < 0.2) this.smoke(mouth, 1, 0.016, [0.3, 0.7], 0.5);
+      this.lamps.push({ at: add(mouth, dir, 0.09), color: mix(color, GOLD, 0.35), power: 0.05 * up * breath });
+      this.lamps.push({ at: add(mouth, [0, 0.004, 0.012]), color: GOLD, power: 0.01 * up });
+    }
+    this.hums.push({ id: p.id, kind: 'fountain', x: mouth[0], level: up });
+    if (act === 2 && Math.floor(t / 0.55) !== Math.floor((t - DT) / 0.55)) this.cues.push({ kind: 'crackle', x: mouth[0], power: 0.25, size: 0.4 });
+    if (t >= lasts) this.spend(p);
+  }
+
+  private volley(p: Piece, world: Hearth): void {
+    const shots = this.programs.get(p.id) ?? [], dir = this.axis(p);
+    while (p.shots < shots.length && p.age >= shots[p.shots].at) {
+      const s = shots[p.shots], row = p.shots++ % 5;
+      const mouth = add(add(p.b, [0.012 * (row - 2), 0, 0]), dir, SHAPES.cake.head);
+      // A hearth in a narrow window gets a narrower fan. A tilted box still aims up and into the picture.
+      const wide = Math.min(1, world.half / 0.42), lean = clamp(s.lean * wide + 0.6 * dir[0] - 0.5 * mouth[0] / world.half * wide, -0.55, 0.55);
+      const rise = 1.72 * s.speed;
+      this.launch(mouth, [rise * Math.sin(lean), rise * Math.cos(lean), 0.3 * dir[2]], s);
+      this.cues.push({ kind: 'launch', x: mouth[0], power: s.thick ? 1 : 0.7 });
+      this.flash(mouth, [1, 0.6, 0.28], 0.03, 0.06);
+      this.emit({ kind: SPARK, count: 16, at: mouth, dir: UP, cone: 0.86, speed: [0.5, 1.6], life: [0.12, 0.42], color: GOLD, tint: ORANGE, size: 0.0014, drag: 2.4, tail: 0.04 });
+      this.smoke(mouth, 2, 0.015, [0.15, 0.5], 0.7);
+      this.gusts.push({ at: mouth, power: 0.16 });
+      // Each shot kicks the box down a little.
+      p.va = add(p.va, [p.rng.uniform(-0.05, 0.05), 0.12, 0]);
+    }
+    // The fuse inside runs from tube to tube.
+    const more = p.shots < shots.length;
+    if (more && p.rng.uniform(0, 1) < 0.5) {
+      this.emit({ kind: SPARK, count: 1, at: add(p.b, UP, SHAPES.cake.head), dir: UP, cone: 0.7, speed: [0.2, 0.7], life: [0.12, 0.3], color: GOLD, size: 0.001, tail: 0.03 });
+    }
+    if (more) this.hums.push({ id: p.id, kind: 'fuse', x: p.b[0], level: 0.6 });
+    else this.spend(p);
+  }
+
+  private launch(at: V3, v: V3, s: Shot): void {
+    if (this.shells.length >= MAX_SHELLS) return;
+    // It opens just after the top of its climb.
+    this.shells.push({ at, v, weight: 0.34, left: 0.47 + this.rng.uniform(-0.03, 0.03), burst: s.burst, trail: s.trail, thick: s.thick ?? 1 });
+  }
+
+  /** The rocket gathers speed, trails sparks and opens near the top of the picture. */
+  private soar(p: Piece, world: Hearth): void {
+    p.age += DT;
+    const { length, head } = SHAPES.rocket;
+    let u = this.axis(p);
+    const shown = p.b[1] - SLANT * p.b[2];
+    if (p.age <= DT * 1.5) p.va = [0, 0.15, 0];
+    // The stick steadies it, a small wobble keeps it alive, and it leans back into a narrow picture.
+    const wobble = 0.09 * Math.sin(17 * p.age + p.hue) - 0.8 * Math.max(0, Math.abs(p.b[0]) - 0.45 * world.half) * Math.sign(p.b[0]);
+    u = norm(add(add(u, UP, 0.09), [wobble * 0.35, 0, -0.25 * p.b[2]], 0.6));
+    let v = add(p.va, u, (3.4 + GRAVITY * 0.16) * DT);
+    v = add(v, UP, -GRAVITY * 0.16 * DT);
+    const wood = world.press(p.b, head);
+    if (wood) {
+      p.b = add(p.b, wood.out, wood.depth);
+      const into = v[0] * wood.out[0] + v[1] * wood.out[1] + v[2] * wood.out[2];
+      if (into < 0) v = add(v, wood.out, -1.2 * into);
+      u = norm(add(u, wood.out, 0.12));
+    }
+    p.va = p.vb = v;
+    p.b = add(p.b, v, DT);
+    p.b[2] = clamp(p.b[2], BACK, FRONT);
+    p.a = add(p.b, u, -length);
+    const jet = add(p.a, u, 0.42 * length);
+    this.emit({ kind: SPARK, count: 7, at: jet, drift: [0.35 * v[0], 0.35 * v[1], 0.35 * v[2]], dir: [-u[0], -u[1], -u[2]], cone: 0.93, speed: [0.25, 1.1], life: [0.2, 0.62], color: GOLD, tint: EMBER, size: 0.0014, drag: 2.6, weight: 0.45, tail: 0.045 });
+    this.emit({ kind: COMET, count: 1, at: jet, drift: v, speed: [0, 0], life: [0.034, 0.034], color: [1, 0.72, 0.36], size: 0.0085 });
+    if (p.rng.uniform(0, 1) < 0.5) this.smoke(jet, 1, 0.012, [0.02, 0.15], 0.6);
+    this.lamps.push({ at: jet, color: [1, 0.62, 0.28], power: 0.03 });
+    // The flower is about a quarter of the picture high on each side, so it opens this far under the top.
+    if (shown < 0.6 && p.age < 1.25 && (v[1] > 0.05 || p.age < 0.3)) return;
+    const rich = RICH[p.hue];
+    this.burst(p.b, [0.12 * v[0], 0.1 * v[1], 0], { shape: 'peony', color: rich, second: RICH[(p.hue + 2) % RICH.length], power: 1.1 }, world);
+    this.crackle(p.b, 0.9, 40, 0.42);
+    this.remove(p.id);
+  }
+
+  private fly(world: Hearth): void {
+    for (let i = this.shells.length - 1; i >= 0; i--) {
+      const s = this.shells[i];
+      s.left -= DT;
+      s.v = add(s.v, UP, -s.weight * GRAVITY * DT);
+      const at = add(s.at, s.v, DT);
+      if (Math.abs(at[0]) > world.half - 0.05) s.v[0] *= 0.7;
+      const wood = world.press(at, 0.005);
+      this.emit({ kind: COMET, count: 1, at, drift: s.v, speed: [0, 0], life: [0.034, 0.034], color: mix(s.trail, [1, 1, 1], 0.35), size: 0.0062 * s.thick });
+      this.emit({ kind: SPARK, count: Math.round(3 * s.thick), at: s.at, drift: [0.12 * s.v[0], 0.12 * s.v[1], 0], cone: -1, speed: [0.02, 0.16], life: [0.22, 0.6],
+        color: s.trail, tint: s.trail === GOLD ? EMBER : s.trail, size: 0.0014, drag: 3, weight: 0.12, tail: 0.03, spread: 0.003 });
+      this.lamps.push({ at, color: s.trail, power: 0.009 * s.thick });
+      s.at = at;
+      if (s.left > 0 && !wood) continue;
+      this.shells.splice(i, 1);
+      this.burst(at, [0.2 * s.v[0], 0.2 * s.v[1], 0], s.burst, world);
+    }
+  }
+
+  private burst(at: V3, drift: V3, { shape, color, second, power }: Burst, world: Hearth): void {
+    // Keep a flower inside a narrow picture.
+    const fit = Math.min(1, (world.half - Math.min(Math.abs(at[0]), world.half - 0.06)) / 0.2 + 0.25);
+    const n = Math.sqrt(power), v = n * Math.max(0.62, fit);
+    if (shape === 'willow') {
+      this.emit({ kind: STAR, count: Math.round(66 * power), at, drift, cone: -1, speed: [0.62 * v, 1.08 * v], life: [1.3, 2.1], color: GOLD, tint: EMBER, size: 0.0021, drag: 2.7, weight: 0.075, tail: 0.5 });
+      if (second) this.emit({ kind: STAR, count: 40, at, drift, cone: -1, speed: [0.4 * v, 0.5 * v], life: [0.7, 1.05], color: second, tint: second, size: 0.0028, drag: 3.6, weight: 0.05, tail: 0.1 });
+    } else if (shape === 'crackle') {
+      this.emit({ kind: STAR, count: Math.round(46 * power), at, drift, cone: -1, speed: [0.75 * v, 1.0 * v], life: [0.6, 0.95], color: second ?? color, tint: second ?? color, size: 0.0025, drag: 4, weight: 0.06, tail: 0.14 });
+      this.crackle(at, power, Math.round(46 * power), 0.62 * v);
+    } else {
+      const ring = shape === 'ring';
+      this.emit({ kind: STAR, count: Math.round((ring ? 34 : 74) * power), at, drift, cone: ring ? 2 : -1, dir: [0.2, 0.55, 0.8], speed: ring ? [1.02 * v, 1.06 * v] : [0.86 * v, 1.08 * v],
+        life: [0.75, 1.2], color, tint: color, size: 0.0028, drag: 4, weight: 0.055, tail: 0.17 });
+      if (second || ring) this.emit({ kind: STAR, count: Math.round(34 * power), at, drift, cone: -1, speed: [0.38 * v, 0.52 * v], life: [0.6, 1], color: second ?? SILVER, tint: second ?? SILVER, size: 0.0024, drag: 4, weight: 0.055, tail: 0.12 });
+    }
+    this.emit({ kind: FLASH, count: 1, at, drift, speed: [0, 0], life: [0.09, 0.09], color: mix(color, [1, 1, 1], 0.45), size: 0.05 * n });
+    this.flash(at, mix(color, [1, 0.85, 0.7], 0.25), 0.1 * power, 0.32);
+    this.smoke(at, 4, 0.03, [0.05, 0.3], 0.55);
+    this.gusts.push({ at, power: 0.3 * power });
+    this.cues.push({ kind: 'burst', x: at[0], power: clamp(0.62 * power, 0, 1), size: shape === 'willow' ? 1 : 0.5 });
+    if (shape === 'willow') this.cues.push({ kind: 'crackle', x: at[0], power: 0.3, size: 1 });
+    // High above the pile it hardly reaches the wood.
+    world.blast(at, 0.3 * power);
+  }
+
+  /** Stars that end in tiny snaps of light. */
+  private crackle(at: V3, power: number, count: number, speed = 0.7): void {
+    this.emit({ kind: GLINT, count, at, cone: -1, speed: [0.3 * speed, 1.5 * speed], life: [0.35, 1.15], color: [1, 0.86, 0.6], size: 0.003, drag: 3.4, weight: 0.1 });
+    this.cues.push({ kind: 'crackle', x: at[0], power, size: 0.6 });
+  }
+
+  private smoke(at: V3, count: number, radius: number, speed: [number, number], thick: number): void {
+    this.emit({ kind: SMOKE, count, at, dir: UP, cone: -0.4, speed, life: [0.9, 2.1], color: [thick, thick, thick], size: radius, drag: 5, weight: 0, spread: 0.4 * radius });
+  }
+
+  private emit(e: Partial<Emit> & Pick<Emit, 'kind' | 'count' | 'at' | 'speed' | 'life' | 'color' | 'size'>): void {
+    if (e.count <= 0) return;
+    this.emits.push({ drift: NONE, dir: UP, cone: -1, tint: e.color, drag: 2, weight: 1, tail: 0, spread: 0, ...e });
+  }
+
+  private flash(at: V3, color: V3, power: number, fades: number): void {
+    const share = 1 / (1 + 5 * this.dazzle);
+    this.dazzle += power;
+    this.flashes.push({ at, color, power: power * share, fades });
+  }
+
+  /** The strongest lights of this step. More of them than the hearth can take join the nearest one. */
+  private shine(): void {
+    for (let i = this.flashes.length - 1; i >= 0; i--) {
+      const f = this.flashes[i];
+      this.lamps.push({ at: f.at, color: f.color, power: f.power });
+      f.power *= Math.exp(-DT / f.fades);
+      if (f.power < 4e-4) this.flashes.splice(i, 1);
+    }
+    if (this.flashes.length) this.airborne = Math.max(this.airborne, 1);
+    this.lamps.sort((a, b) => b.power - a.power);
+    for (const extra of this.lamps.splice(MAX_LAMPS)) {
+      let best = this.lamps[0], near = Infinity;
+      for (const l of this.lamps) {
+        const d = size(sub(l.at, extra.at));
+        if (d < near) { near = d; best = l; }
+      }
+      const all = best.power + extra.power;
+      best.color = mix(best.color, extra.color, extra.power / all);
+      best.power = all;
+    }
+  }
+
+  /** The pieces that lie still or wait, as plain data. What burned when the page closed is gone. */
+  save() {
+    return this.pieces.filter(p => p.state === 'ready' && !p.held).map(({ kind, a, b, wet }) => ({ kind, a, b, wet }));
+  }
+
+  restore(saved: ReturnType<Fireworks['save']>): void {
+    for (const { kind, a, b, wet } of saved) {
+      const p = this.add(kind, mix(a, b, 0.5));
+      if (!p) break;
+      Object.assign(p, { a, b, was: { a, b }, va: NONE, vb: NONE, wet });
+    }
+  }
+}
+
+/** Where a piece let go at a point of the picture starts, given the wood shown there. */
+export function spot(x: number, y: number, { half, floor, press }: Pick<Hearth, 'half' | 'floor' | 'press'>, wood?: V3): V3 {
+  const edge = Math.max(0.03, half - 0.03), at = clamp(x, -edge, edge);
+  if (wood) {
+    // On top of the wood under the pointer and a little behind its face, so it settles into the pile.
+    const z = clamp(wood[2] - 0.035, BACK + 0.03, FRONT - 0.05);
+    for (let up = wood[1]; up < wood[1] + 0.16; up += 0.01) if (!press([at, up, z], 0.03)) return [at, up + 0.02, z];
+    const front = clamp(wood[2] + 0.02, BACK, FRONT - 0.02);
+    return [at, y + SLANT * front + 0.004, front];
+  }
+  let z = 0.01;
+  if (y < FLOOR + 0.13) {
+    // On bare coals or stone the pointer names the depth.
+    z = clamp((FLOOR + 0.045 - y) / SLANT, BACK + 0.03, FRONT - 0.03);
+    return [at, Math.max(floor(at, z) + 0.05, y + SLANT * z), z];
+  }
+  return [at, Math.min(y, VIEW_HEIGHT) + SLANT * z, z];
+}

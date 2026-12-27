@@ -6,6 +6,7 @@ import { awake } from './awake';
 import { BED_SURFACE, BED_TOP, VIEW_HEIGHT } from './camera';
 import { controls, fresh, KNOBS } from './controls';
 import { Fire, type SavedFire, type Tending } from './fire';
+import type { Firework } from './fireworks';
 import { Governor, recoveryLevel } from './govern';
 import { DT, sampleSteps } from './grid';
 import { Kernels } from './volume';
@@ -18,7 +19,7 @@ import { type Action, tending } from './tend';
 import { type RecordState, type Recording, Recorder, summary } from './record';
 import { BRIGHTNESS, type Brightness, PACKED_HDR, Renderer } from './render';
 import { type Key, seedOf } from './rng';
-import { canWidenPile, type Opening, type WoodKind } from './scene';
+import { canWidenPile, type Opening, type V3, type WoodKind } from './scene';
 import { Thermometer } from './thermo';
 import { Speaker, type SoundSettings } from './speaker';
 import { checkStutter } from './stutter';
@@ -1528,7 +1529,7 @@ async function start(): Promise<void> {
     renderer.update(fire.alpha, fire.reach());
     cpu?.close();
     cpu?.open('draw/encode');
-    renderer.frame(encoder, target ?? canvasView(), passes, thermo.mapped);
+    renderer.frame(encoder, target ?? canvasView(), passes, thermo.mapped, fire.fireworks.active ? fire.fireworks : undefined);
     if (!target) thermo.encode(encoder, fire);
     cpu?.close();
     timing?.finish(tag);
@@ -1781,6 +1782,14 @@ async function start(): Promise<void> {
     grid(rows: number): void {
       apply(w, h, rows);
     },
+    /** Lay a firework at a place in the hearth, in meters from the middle, up and toward the viewer. Its fuse still has to catch. */
+    async firework(kind: Firework, at: V3, v?: V3): Promise<boolean> {
+      await renderer.prepareShow();
+      return !!fire.fireworks.add(kind, at, v);
+    },
+    get fireworks() {
+      return fire.fireworks.pieces.map(({ kind, state, a, b, kelvin, left, age }) => ({ kind, state, a, b, kelvin, left, age }));
+    },
     /** Steps the fire `seconds` without the clock, waiting on the GPU now and then. */
     async run(seconds: number): Promise<void> {
       const n = Math.round(seconds * 60);
@@ -1803,7 +1812,7 @@ async function start(): Promise<void> {
         buf = device.createBuffer({ size: bpr * h, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
         renderer.update(alpha, fire.reach());
         const encoder = device.createCommandEncoder();
-        renderer.frame(encoder, texture.createView(), passes, thermo.mapped);
+        renderer.frame(encoder, texture.createView(), passes, thermo.mapped, fire.fireworks.active ? fire.fireworks : undefined);
         encoder.copyTextureToBuffer({ texture }, { buffer: buf, bytesPerRow: bpr }, [w, h]);
         device.queue.submit([encoder.finish()]);
         await buf.mapAsync(GPUMapMode.READ);

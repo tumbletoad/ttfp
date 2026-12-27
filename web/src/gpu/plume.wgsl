@@ -161,6 +161,16 @@ fn burn(@builtin(global_invocation_id) id: vec3u) {
     fu += add * DT;
     release += add;
   }
+  if (S.gusts[0].w > 0.0) {
+    let p = vec3f(x, uv.y * VIEW_HEIGHT, WALL + uv.z * SPAN_Z);
+    for (var i = 0u; i < 4u; i++) {
+      let away = p - S.gusts[i].xyz;
+      let puff = S.gusts[i].w * exp(-dot(away, away) / 0.0011);
+      th += puff * max(1250.0 - th, 0.0);
+      fu += 0.30 * puff * (1.0 - fu);
+      release += 40.0 * puff;
+    }
+  }
   let rate = 5.9 * (1.0 - 0.58 * fu) * DT * smoothstep(530.0, 820.0, AMBIENT + th);
   let burned = fu * rate / (1.0 + rate);
   fu -= burned;
@@ -254,6 +264,15 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
     let wake = 1.0 - smoothstep(0.0, 0.065, length(offset - nearest));
     let push = delta * min(11.0, 0.32 / length(delta));
     v += vec3f(push * wake * hot, 0.0);
+  }
+  // A blast throws the air aside, and the flames with it.
+  if (S.gusts[0].w > 0.0) {
+    let p = vec3f((uv.x - 0.5) * span().x, uv.y * VIEW_HEIGHT, WALL + uv.z * SPAN_Z);
+    for (var i = 0u; i < 4u; i++) {
+      let away = p - S.gusts[i].xyz;
+      let far = length(away);
+      v += 2.6 * S.gusts[i].w * exp(-far * far / 0.0072) * away / (far + 0.01);
+    }
   }
   if (S.tool != 0u) {
     let z = WALL + uv.z * SPAN_Z;

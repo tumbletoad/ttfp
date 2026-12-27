@@ -11,9 +11,11 @@ import { noise } from './rng';
 import { bedHalf, type Log, type Scene, smooth, type V3 } from './scene';
 import { bind, compile, type Resource, shader } from './pipelines';
 import { footprint, SURFACE_FORMATS, type Timber } from './timber';
+import type { Fireworks } from './fireworks';
 import type { Poses } from './poses';
 import { flameFront, sootTable, tint } from './spectrum';
 import { cpu } from './profile';
+import { Show } from './show';
 import type { Passes } from './timing';
 
 const NEAR = 0.03;
@@ -191,6 +193,10 @@ export class Renderer {
   private bedGroup!: GPUBindGroup;
   private compositeGroup!: GPUBindGroup;
   private remnantGroup!: GPUBindGroup;
+  /** Made when someone first takes the fireworks. */
+  show?: Show;
+  private making?: Promise<void>;
+  private hearth: Record<number, Resource> = {};
   private fades: Fade[] = [];
   /** Solver steps projected, and how far the display stands toward the next. */
   private ticks = 0;
@@ -387,6 +393,17 @@ export class Renderer {
     const [a, b, c] = this.surfaces;
     const spent = (x: number, y: number) => this.fades.filter(f => this.spentAt(f, x, y));
     return { therm: this.therm, a, b, c, spent };
+  }
+
+  /** Get the fireworks ready. The fire burns on meanwhile. */
+  prepareShow(): Promise<void> {
+    return this.making ??= Show.create(this.device, lightFormat(this.device)).then(show => {
+      show.bind(this.hearth);
+      this.show = show;
+    }, error => {
+      this.making = undefined;
+      throw error;
+    });
   }
 
   /** The textures at the canvas's resolution. */
@@ -622,7 +639,9 @@ export class Renderer {
       4: this.lights[0].out, 5: this.lights[1].out, 6: this.lights[2].out, 7: this.lights[3].out, 22: this.poses.films,
       13: air ?? flame, 16: this.aux, 17: this.stops, 19: this.bedLight,
     };
-    this.compositeGroup = bind(d, this.pipes.composite, { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table });
+    this.hearth = { ...hearth, 10: b, 11: c, 20: this.poses.wood, 21: this.timber.heat.table };
+    this.compositeGroup = bind(d, this.pipes.composite, this.hearth);
+    this.show?.bind(this.hearth);
     // A remnant brings its own material and wood.
     this.remnantGroup = bind(d, this.pipes.remnant, hearth);
     this.bindGlow();
@@ -762,7 +781,7 @@ export class Renderer {
   }
 
   /** One displayed frame into `target`. */
-  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes, mapped = false): void {
+  frame(encoder: GPUCommandEncoder, target: GPUTextureView, passes: Passes, mapped = false, fireworks?: Fireworks): void {
     const g = this.grid;
     const now = this.ticks + this.alpha;
     for (let i = this.fades.length - 1; i >= 0; i--) {
@@ -816,6 +835,13 @@ export class Renderer {
         rp.setBindGroup(1, f.group);
         rp.draw(4, blocks.length);
       }
+    }
+    const show = fireworks && this.show;
+    if (show) {
+      rp = passes.stage(rp, 'composite/fireworks');
+      show.pose(fireworks, this.alpha);
+      show.light(rp);
+      show.draw(rp);
     }
     rp = passes.stage(rp, 'composite/sparks');
     rp.setPipeline(this.pipes.streak);
