@@ -152,8 +152,8 @@ export class Show {
     // Fine grit is the first thing a smaller machine can spare.
     this.grains = GRAINS.find(([rows]) => volume.grid.ny >= rows)?.[1] ?? 0;
     this.lights = show.lamps.length;
-    show.lamps.forEach(({ at, color, power, spread = 0 }, i) => {
-      lamp.set([...at, Math.min(1.1, 0.22 + 2.6 * Math.sqrt(power)), color[0] * power, color[1] * power, color[2] * power, 0.0016 + spread * spread], 4 + 8 * i);
+    show.lamps.forEach(({ at, color, power, spread = 0, reach = 1.1 }, i) => {
+      lamp.set([...at, Math.min(reach, 0.22 + 2.6 * Math.sqrt(power)), color[0] * power, color[1] * power, color[2] * power, 0.0016 + spread * spread], 4 + 8 * i);
     });
     lampU[0] = this.lights;
     lamp[1] = show.exposure;

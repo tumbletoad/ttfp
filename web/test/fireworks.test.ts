@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
-import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, GLINT, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, SPARK, spot, STAR } from '../src/fireworks';
+import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, GLINT, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, SMOKE, SPARK, spot, STAR } from '../src/fireworks';
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
@@ -99,7 +99,7 @@ test('every kind burns a visible, sounding fuse before its show, then clears up 
       if (t < 120 && piece.state === 'ready') world.kelvin = 1200;
     });
     assert.ok(fuse / 60 > 0.7 * SHAPES[kind].fuse && fuse / 60 < 1.3 * SHAPES[kind].fuse, `${kind}: ${fuse / 60} s of fuse`);
-    if (kind !== 'cracker') assert.ok(first);
+    if (kind !== 'cracker' && kind !== 'bigcracker') assert.ok(first);
     // Its casing crumbles, the last smoke clears and nothing is left to step or draw.
     assert.ok(CRUMBLES < 12 && !show.active && !show.pieces.length && !show.shells.length, kind);
     assert.ok(!show.emits.length && !show.lamps.length && !show.hums.length, kind);
@@ -165,6 +165,16 @@ test('a fuse put out is heard once and keeps what is left of it, also after a re
   assert.ok(kept.state === 'firing' && Math.abs(burned / 60 - left) < 0.05, `${burned / 60} s of ${left}`);
 });
 
+test('a cracker an older version saved wakes in its new size, where it lay and with what is left of its fuse', () => {
+  const { show } = stone(300), way: V3 = [0.6, 0, 0.8], mid: V3 = [0.1, FLOOR + 0.0105, 0.05];
+  const [a, b] = [-0.023, 0.023].map(u => mid.map((v, i) => v + u * way[i]) as V3);
+  show.restore([{ kind: 'cracker', a, b, wet: 1.5, left: 0.6 }]);
+  const [p] = show.pieces;
+  assert.ok(Math.abs(reach(p.a, p.b) - SHAPES.cracker.length) < 1e-9 && reach(middle(p), mid) < 1e-9);
+  assert.ok(reach(p.b, mid.map((v, i) => v + SHAPES.cracker.length / 2 * way[i]) as V3) < 1e-9, 'it points where it did');
+  assert.deepEqual([p.state, p.wet, p.left], ['ready', 1.5, 0.6]);
+});
+
 test('each kind has its own rhythm of shots', () => {
   const cues = (kind: Firework) => {
     const { show, world, run } = stone(1200), found: Record<string, number> = {};
@@ -175,7 +185,8 @@ test('each kind has its own rhythm of shots', () => {
     });
     return found;
   };
-  assert.equal(cues('cracker').bang, 1);
+  const [small, big] = [cues('cracker'), cues('bigcracker')];
+  assert.ok(small.bang === 1 && !small.boom && big.boom === 1 && !big.bang, 'the two crackers sound different');
   assert.equal(cues('string').snap, 40);
   const rocket = cues('rocket');
   assert.ok(rocket.rise === 1 && rocket.burst === 1 && rocket.crackle >= 1);
@@ -776,7 +787,7 @@ test('particles get their places in turn while a show fits, and when nothing is 
 });
 
 test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {
-  for (const half of [0.7, 0.21]) for (const kinds of [['cake'], Array(8).fill('cracker'), Array(3).fill('string')] as Firework[][]) {
+  for (const half of [0.7, 0.21]) for (const kinds of [['cake'], Array(8).fill('cracker'), Array(8).fill('bigcracker'), Array.from({ length: 12 }, (_, i) => i % 3 ? 'cracker' : 'bigcracker'), Array(3).fill('string')] as Firework[][]) {
     const { show, run } = stone(1100, half), light: number[] = [];
     kinds.forEach((kind, i) => show.add(kind, [0.04 * (i - kinds.length / 2), 0.2, 0]));
     run(14, () => light.push(show.lamps.reduce((sum, l) => sum + l.power, 0)));
@@ -844,21 +855,76 @@ test('many at once do not make the whole hearth heave, and a bang still jumps ou
 });
 
 test('bangs right after each other push the wood less, and one by itself pushes it in full', () => {
-  for (const half of [0.7, 0.21]) {
+  for (const half of [0.7, 0.21]) for (const [kind, full, least] of [['cracker', 1, 0.5], ['bigcracker', 3.22, 0.5]] as const) {
     const { show, run, blasts } = stone(1100, half);
     for (let i = 0; i < 2; i++) {
-      show.add('cracker', [0, 0.2, 0]);
+      show.add(kind, [0, 0.2, 0]);
       run(6);
     }
     assert.equal(blasts.length, 2);
-    assert.ok(blasts.every(b => b.power > 0.99), `${blasts.map(b => b.power)}`);
+    assert.ok(blasts.every(b => Math.abs(b.power / full - 1) < 0.01), `${kind}: ${blasts.map(b => b.power)}`);
     blasts.length = 0;
-    for (let i = 0; i < 6; i++) show.add('cracker', [0.06 * (i - 2.5), 0.2, 0]);
+    for (let i = 0; i < 6; i++) show.add(kind, [0.06 * (i - 2.5), 0.2, 0]);
     run(8);
     assert.equal(blasts.length, 6);
     const [first, ...rest] = blasts.map(b => b.power);
-    assert.ok(first > 0.99 && Math.min(...rest) < 0.7 && Math.min(...rest) >= 0.5, `${first} then ${rest}`);
+    assert.ok(first > 0.99 * full && Math.min(...rest) < 0.7 * full && Math.min(...rest) >= least, `${kind}: ${first} then ${rest}`);
   }
+});
+
+test('two small crackers going off together keep the original push on the logs', () => {
+  const { show, run, blasts } = stone(1100);
+  for (const x of [-0.1, 0.1]) show.add('cracker', [x, 0.2, 0])!.left = 0.1;
+  run(1);
+  assert.equal(blasts.length, 2);
+  assert.equal(blasts[0].power, 1);
+  assert.ok(Math.abs(blasts[1].power - 0.75625) < 0.001);
+});
+
+test('a small cracker throws its sparks out on one side, another one every time and never at the ground', () => {
+  const turns: number[] = [], counts: number[] = [];
+  for (let seed = 1; seed <= 60; seed++) {
+    const { show, run } = stone(1100, 0.7, seed);
+    show.add('cracker', [0, 0.2, 0]);
+    run(6, () => {
+      if (!show.cues.some(c => c.kind === 'bang')) return;
+      // The way they leave on average, as the picture shows it. Even all round would be nought.
+      let x = 0, y = 0, count = 0;
+      for (const e of show.emits) if (e.kind === SPARK) {
+        const share = e.count * (1 + e.cone) / 2;
+        x += share * e.dir[0];
+        y += share * (e.dir[1] - SLANT * e.dir[2]);
+        count += e.count;
+      }
+      assert.ok(Math.hypot(x, y) > 0.4 * count, `seed ${seed}: ${Math.hypot(x, y) / count} to one side`);
+      assert.ok(y > 0, `seed ${seed}: down`);
+      turns.push(Math.atan2(x, y));
+      counts.push(count);
+    });
+  }
+  assert.equal(turns.length, 60);
+  assert.ok(turns.filter(t => t < -0.4).length > 12 && turns.filter(t => t > 0.4).length > 12, 'to the left and to the right');
+  assert.ok(Math.max(...counts) > 1.4 * Math.min(...counts), 'some throw many more than others');
+});
+
+test('a heap of small crackers takes no turn from what else burns', () => {
+  const { show, run } = stone(1100), gone = { fountain: 0, spinner: 0 };
+  for (const kind of ['fountain', 'spinner'] as const) show.add(kind, [kind === 'fountain' ? -0.3 : 0.3, 0.2, 0]);
+  run(2.6);
+  for (let i = 0; i < MAX_PIECES - 2; i++) show.add('cracker', [0.03 * (i - 9), 0.2, 0]);
+  let bangs = 0, full = 0;
+  run(5, () => {
+    bangs += show.cues.filter(c => c.kind === 'bang').length;
+    full = Math.max(full, show.emits.length);
+    for (const kind of ['fountain', 'spinner'] as const) {
+      const p = show.pieces.find(p => p.kind === kind && p.state === 'firing');
+      if (!p) continue;
+      const at = kind === 'fountain' ? p.b : p.a;
+      gone[kind] = show.emits.some(e => e.kind !== SMOKE && reach(e.at, at) < 0.05) ? 0 : gone[kind] + 1;
+      assert.ok(gone[kind] < 6, `the ${kind} throws nothing for ${gone[kind]} steps`);
+    }
+  });
+  assert.ok(bangs === MAX_PIECES - 2 && full > 20, `${bangs} bangs, ${full} orders in a step`);
 });
 
 test('the same throws give the same show', () => {
@@ -957,11 +1023,12 @@ test('a thrown piece knocks one that waits, farther when it is heavy, fast or hi
 });
 
 test('a bang throws the light pieces beside it, nudges a heavy one and leaves those farther off', () => {
-  const thrown = (kind: Firework, gap: number): number => {
-    const { show, run } = stone(300), q = show.add(kind, [0, FLOOR + 0.06, 0.03])!, c = show.add('cracker', [0.3, FLOOR + 0.02, 0.03])!;
+  const thrown = (kind: Firework, gap: number, by: 'cracker' | 'bigcracker' = 'cracker'): number => {
+    const { show, run } = stone(300), q = show.add(kind, [0, FLOOR + 0.06, 0.03])!, c = show.add(by, [0.3, FLOOR + 0.02, 0.03])!;
+    const { foot, length } = SHAPES[by];
     run(2);
-    const from = middle(q), x = from[0] + 1.2 * (SHAPES[kind].foot + SHAPES.cracker.foot) + gap;
-    [c.a, c.b, c.state, c.left] = [[x, FLOOR + 0.0105, 0.007], [x, FLOOR + 0.0105, 0.053], 'lit', 0.01];
+    const from = middle(q), x = from[0] + 1.2 * (SHAPES[kind].foot + foot) + gap;
+    [c.a, c.b, c.state, c.left] = [[x, FLOOR + foot, 0.03 - length / 2], [x, FLOOR + foot, 0.03 + length / 2], 'lit', 0.01];
     q.wet = 9;
     let far = 0;
     run(3, () => { far = Math.max(far, reach(middle(q), from)); });
@@ -970,6 +1037,8 @@ test('a bang throws the light pieces beside it, nudges a heavy one and leaves th
   const [near, apart, off, cake] = [thrown('cracker', 0.02), thrown('cracker', 0.06), thrown('cracker', 0.16), thrown('cake', 0.02)];
   assert.ok(near > 6 && near < 35 && apart > 1 && apart < 0.7 * near && off < 0.3, `a cracker ${near}, ${apart} and ${off} cm`);
   assert.ok(cake > 0.5 && cake < 0.35 * near, `a cake ${cake} cm`);
+  const heavy = [thrown('fountain', 0.02), thrown('fountain', 0.02, 'bigcracker')];
+  assert.ok(heavy[1] > 1.4 * heavy[0], `a big one throws a fountain ${heavy[1]} cm, a small one ${heavy[0]}`);
 });
 
 test('a log that pushes a standing rocket against the side never sinks into its stick', () => {
@@ -1095,7 +1164,7 @@ test('a cracker pushed between logs works its way out of the wood', () => {
 test('a piece that wakes inside the wood of another window comes out without a throw', () => {
   const small = hearth(3, 390, 844);
   burn(small, 3);
-  for (let i = 0; i < 20; i++) small.fireworks.release(small.offer(FIREWORKS[i % 6], 0.95 * small.scene.halfWidth * Math.sin(2.1 * i), 0.3)!, [0, 0, 0]);
+  for (let i = 0; i < 20; i++) small.fireworks.release(small.offer(FIREWORKS[i % FIREWORKS.length], 0.95 * small.scene.halfWidth * Math.sin(2.1 * i), 0.3)!, [0, 0, 0]);
   burn(small, 0.5);
   const fire = hearth(3, 1280, 720, JSON.parse(JSON.stringify(small.save()))), { pieces } = fire.fireworks;
   fire['world'].heat = () => 300;
@@ -1131,11 +1200,12 @@ test('a blast shoves the wood beside it, spares the far end of the pile and thro
   }
 });
 
-test('one firecracker leaves the pile in the hearth in a wide and in a tall window', () => {
-  for (const [w, h] of [[1280, 720], [390, 844]]) for (const [seed, at] of [[1, -0.6], [2, 0], [3, 0.6]]) {
-    const fire = hearth(seed, w, h), half = fire.scene.halfWidth;
+test('one cracker leaves the pile in the hearth in a wide and in a tall window, and a big one moves it farther', () => {
+  const far = { cracker: 0, bigcracker: 0 };
+  for (const kind of ['cracker', 'bigcracker'] as const) for (const [w, h] of [[1280, 720], [390, 844]]) for (const [seed, at] of [[1, -0.6], [2, 0], [3, 0.6]]) {
+    const fire = hearth(seed, w, h), half = fire.scene.halfWidth, what = `${kind} at ${w}x${h}, seed ${seed}`;
     burn(fire, 3);
-    const id = fire.offer('cracker', at * half, 0.3)!;
+    const id = fire.offer(kind, at * half, 0.3)!;
     fire.fireworks.release(id, [0, 0, 0]);
     burn(fire, 0.8);
     const before = fire.scene.logs;
@@ -1145,12 +1215,14 @@ test('one firecracker leaves the pile in the hearth in a wide and in a tall wind
     let most = 0;
     for (const log of before) {
       const now = fire.scene.logs.find(l => l.grain === log.grain);
-      assert.ok(now, `${w}x${h} seed ${seed}: every piece stays`);
+      assert.ok(now, `${what}: every piece stays`);
       assert.ok(Math.min(Math.abs(now.a[0]), Math.abs(now.b[0])) < half, 'in sight');
       most = Math.max(most, reach(now.a, log.a), reach(now.b, log.b));
     }
-    assert.ok(most > 0.005 && most < 0.16, `${w}x${h} seed ${seed}: moved ${most}`);
+    assert.ok(most > 0.005 && most < (kind === 'cracker' ? 0.16 : 0.3), `${what}: moved ${most}`);
+    far[kind] += most;
   }
+  assert.ok(far.bigcracker > 1.5 * far.cracker, `${far.bigcracker} against ${far.cracker} m`);
 });
 
 test('no number of blasts drives wood past the limit', () => {
@@ -1196,7 +1268,7 @@ test('a rehearsal sets every kind off and leaves the fire and its own fireworks 
   };
   const rehearsed = run(true), plain = run(false);
   assert.ok(rehearsed.steps > 60 && rehearsed.steps < 300, `${rehearsed.steps} steps`);
-  for (const kind of ['land', 'light', 'bang', 'snap', 'launch', 'loft', 'rise', 'burst', 'crackle'] as const) assert.ok(rehearsed.cues.has(kind), `no ${kind}`);
+  for (const kind of ['land', 'light', 'bang', 'boom', 'snap', 'launch', 'loft', 'rise', 'burst', 'crackle'] as const) assert.ok(rehearsed.cues.has(kind), `no ${kind}`);
   assert.equal(plain.cues.size, 0);
   assert.equal(rehearsed.after, plain.after);
 });

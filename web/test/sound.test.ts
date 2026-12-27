@@ -569,6 +569,34 @@ test('a heavy firework lands lower than a light one, and many landings leave roo
   assert.equal(live.size, landed + 4);
 });
 
+test('a big cracker sounds heavier, louder and longer than any small one', async () => {
+  // How much of it is deep, and what is left after a quarter of a second.
+  const weigh = (name: 'bang' | 'boom') => Array.from({ length: versions(name) }, (_, v) => {
+    const shot = clip(name, v, 22050);
+    let low = 0, deep = 0, late = 0;
+    shot.forEach((x, i) => {
+      low += (x - low) * 0.05;
+      deep += low * low;
+      if (i > 0.25 * 22050) late += x * x;
+    });
+    return { deep, late };
+  });
+  const [small, big] = [weigh('bang'), weigh('boom')];
+  for (const key of ['deep', 'late'] as const) {
+    const [least, most] = [Math.min(...big.map(b => b[key])), Math.max(...small.map(b => b[key]))];
+    assert.ok(least > 1.1 * most, `${key}: ${least} against ${most}`);
+  }
+  const { reports, live, pass } = ears(8100);
+  await reports.ready;
+  const loud = (['bang', 'boom'] as const).map(kind => {
+    reports.step([{ kind, x: 0, power: 1 }], [], x => x);
+    const [{ to }] = live;
+    pass(4);
+    return to!.gain.value;
+  });
+  assert.ok(loud[1] > 1.2 * loud[0], `${loud}`);
+});
+
 test('a cracker in the open cracks, one between the logs thuds, and no two in a row are the same', async () => {
   // The versions run from sharp to heavy.
   const heavy = Array.from({ length: versions('bang') }, (_, v) => {

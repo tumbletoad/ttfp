@@ -645,7 +645,7 @@ async function start(): Promise<void> {
   };
   const sizeUi = () => {
     const safe = getComputedStyle(digits);
-    const { ui, tile, gap, inset, side, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, rack: rackTile, pairs, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
+    const { ui, tile, gap, inset, side, rows, roomy: room, panel, probe, flat, bare, lines, strip, bottom, legend, legendTop, sparse, cramped, crowded, beneath, rack: rackTile, columns, meter: scale } = fit(innerWidth - parseFloat(safe.left) - parseFloat(safe.marginRight), innerHeight, uiSize, meter.shown);
     const style = document.documentElement.style;
     style.setProperty('--ui', String(ui));
     style.setProperty('--tile', tile + 'px');
@@ -657,7 +657,8 @@ async function start(): Promise<void> {
     bar.classList.toggle('narrow', rows > 2);
     bar.classList.toggle('tight', rows > 3);
     style.setProperty('--rack', rackTile + 'px');
-    rack.classList.toggle('pairs', pairs);
+    style.setProperty('--columns', String(columns));
+    rack.classList.toggle('rows', columns < kinds.length);
     document.body.classList.toggle('roomy', roomy = room);
     document.body.classList.toggle('crowded', crowded);
     document.body.classList.toggle('beneath', beneath);
@@ -681,7 +682,7 @@ async function start(): Promise<void> {
     const foot = bar.offsetTop + bar.offsetHeight;
     zone = Math.max(innerHeight / 5, foot + 12);
     style.setProperty('--zone', zone + 'px');
-    const under = (finger ? label + 8 : Math.max(label + 8, zone)) + (pairs ? 2 : 1) * (rackTile + 4) + 6;
+    const under = (finger ? label + 8 : Math.max(label + 8, zone)) + Math.ceil(kinds.length / columns) * (rackTile + 4) + 6;
     const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom, label, rack: under, hover: !finger }, [across, high] = flat ? FLAT : TALL;
     const key = OFF * ui, beside = strip[0] + key + 12 <= innerWidth;
     document.body.classList.toggle('beside', beside);

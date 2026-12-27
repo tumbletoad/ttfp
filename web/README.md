@@ -106,11 +106,12 @@ Tap the pale ash on the coals to brush a little aside. Hold there to blow. The c
 
 ### Fireworks
 
-Choose **Fireworks** and press anywhere in the hearth to lay one. Press again for the next. It comes to rest beside the first. Drag to carry it and let go while you move to throw it. The tiles at the bottom show the eight kinds and mark the one in hand. They fade while you leave them alone and still take a press.
+Choose **Fireworks** and press anywhere in the hearth to lay one. Press again for the next. It comes to rest beside the first. Drag to carry it and let go while you move to throw it. The tiles at the bottom show the nine kinds and mark the one in hand. They fade while you leave them alone and still take a press.
 
 | Kind | What it does |
 |---|---|
-| **Firecracker** | One hard bang with a spray of gold sparks |
+| **Small cracker** | A sharp bang. The paper gives way on one side and throws a ragged spray of orange sparks, a different one every time |
+| **Big cracker** | A short white flash and a deep report. It kicks up coals and moves logs two to three times as far as a small one |
 | **Cracker string** | Forty small ones that make the string jump, then a last loud one |
 | **Spinner** | Winds up, lifts out of the wood and loops over the flames in three colors. Several steer clear of each other |
 | **Fountain** | A tall spray that changes color twice and ends in a crackle |
@@ -119,13 +120,13 @@ Choose **Fireworks** and press anywhere in the hearth to lay one. Press again fo
 | **Roman candle** | One glowing star after another in changing colors. The last star splits into up to six lights that drift back down |
 | **Peacock** | Golden feathers that open like a fan, from one side to the other and back. Then the whole tail at once, with a colored eye on every feather |
 
-- **Lighting.** Every piece lands unlit. Its fuse catches from burning wood, live coals, burning fuel, the blowtorch or another firework, after a second or so in the heat. A firecracker lights a dry fuse right beside it at once. The stone in front of the coals is too cool, so a piece waits there for as long as you like. Point the blowtorch at it when you are ready.
+- **Lighting.** Every piece lands unlit. Its fuse catches from burning wood, live coals, burning fuel, the blowtorch or another firework, after a second or so in the heat. A cracker lights a dry fuse right beside it at once. The stone in front of the coals is too cool, so a piece waits there for as long as you like. Point the blowtorch at it when you are ready.
 - **Water** puts out a burning fuse and leaves it damp for a few seconds. It does not stop a show that has begun.
 - **Choosing.** Scroll over the hearth, press N or Shift+N, or pick a kind in the row. The page remembers your last one.
 - **Moving and clearing.** With no tool out, drag a waiting piece to another spot. **Remove** takes it away.
 - **Flashes.** When several fireworks go off together, the glow changes more gradually and blasts push the flames less. Flashes can still be bright, especially in a narrow window. Take care if you are sensitive to flashing light.
-- **Each other.** A bang tosses light pieces that lie beside it and only rocks a cake. One you throw knocks others along, farther when it is heavy or fast. One you lay down leaves the rest where they are.
-- **The wood.** A blast moves nearby logs a few centimeters. Logs farther away hardly stir. When firecrackers go off in quick succession, each one after the first gives the wood a gentler push. A long row can still rearrange the pile or push a log out of a narrow hearth.
+- **Each other.** A small cracker tosses light pieces that lie beside it and only rocks a cake. A big one throws them farther. One you throw knocks others along, farther when it is heavy or fast. One you lay down leaves the rest where they are.
+- **The wood.** A blast moves nearby logs a few centimeters. Logs farther away hardly stir. When crackers go off in quick succession, each one after the first gives the wood a gentler push. A long row can still rearrange the pile, and big ones can push a log out of a narrow hearth.
 
 The hearth holds twenty pieces at a time. Unlit ones survive a reload. Their sounds follow the volume, the speaker and pause like the rest of the fire.
 

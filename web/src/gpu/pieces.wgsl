@@ -13,13 +13,14 @@ struct Body {
 @group(0) @binding(32) var<uniform> B: array<Body, 20>;
 
 const CRACKER: f32 = 0.0;
-const STRING: f32 = 1.0;
-const BLOOM: f32 = 2.0;
-const FOUNTAIN: f32 = 3.0;
-const ROCKET: f32 = 4.0;
-const CAKE: f32 = 5.0;
-const CANDLE: f32 = 6.0;
-const PEACOCK: f32 = 7.0;
+const BIG: f32 = 1.0;
+const STRING: f32 = 2.0;
+const BLOOM: f32 = 3.0;
+const FOUNTAIN: f32 = 4.0;
+const ROCKET: f32 = 5.0;
+const CAKE: f32 = 6.0;
+const CANDLE: f32 = 7.0;
+const PEACOCK: f32 = 8.0;
 
 /** Gold print is foil: it mirrors the fire. */
 const GOLD = vec3f(0.72, 0.42, 0.10);
@@ -38,7 +39,7 @@ fn piece_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> 
   let long = length(along);
   let way = select(vec2f(0.0, 1.0), along / long, long > 1e-4);
   // Room for the shadow around it and for the fuse at the side of a cake.
-  let room = select(0.052, 0.072, b.kind == FOUNTAIN || b.kind == CAKE || b.kind == PEACOCK);
+  let room = select(0.052, 0.072, b.kind == BIG || b.kind == FOUNTAIN || b.kind == CAKE || b.kind == PEACOCK);
   let p = shown(0.5 * (b.a + b.b)) + way * (q.y * (0.5 * long + room)) + vec2f(way.y, -way.x) * (q.x * room);
   return Solid(clip(p), p, i);
 }
@@ -68,7 +69,7 @@ fn passes(at: vec2f, a: vec3f, b: vec3f) -> f32 {
 }
 
 /** No part of a body lies farther than this from the line between its foot and head. */
-const GIRTH = array<f32, 8>(0.020, 0.025, 0.018, 0.034, 0.031, 0.059, 0.016, 0.043);
+const GIRTH = array<f32, 9>(0.017, 0.028, 0.025, 0.018, 0.034, 0.031, 0.059, 0.016, 0.043);
 
 /** The frame of the nearest of a peacock's five feathers, which spread from zero. */
 fn plume(c: vec3f) -> vec3f {
@@ -79,10 +80,18 @@ fn plume(c: vec3f) -> vec3f {
 /** The body in its own frame: the foot at zero and the head up along y. */
 fn body_at(p: vec3f, kind: f32) -> f32 {
   if (kind == CRACKER) {
-    let y = p.y - 0.023;
-    // The paper is crimped near both ends.
-    let crimp = 0.0021 * exp(-pow((abs(y) - 0.0262) / 0.0022, 2.0));
-    return tube(vec3f(p.x, y, p.z), 0.0335, 0.0105 - crimp, 0.0012);
+    let y = p.y - 0.0245;
+    // Thin paper, wound by hand: a little uneven, and pinched in folds around the ends.
+    let turn = atan2(p.z, p.x);
+    let pinch = smoothstep(0.0255, 0.0325, abs(y));
+    let folds = 0.00022 * sin(2.0 * turn + 90.0 * y) + pinch * (0.0016 + 0.0005 * sin(9.0 * turn + 3.0 * sign(y)));
+    return tube(vec3f(p.x, y, p.z), 0.0335, 0.0088 - folds, 0.0014) * 0.92;
+  }
+  if (kind == BIG) {
+    // A thick tube of wound card. The plugs sit well inside its rims.
+    let y = p.y - 0.0265;
+    let wall = tube(vec3f(p.x, y, p.z), 0.044, 0.0175, 0.0009);
+    return max(wall, -tube(vec3f(p.x, abs(y) - 0.044, p.z), 0.0055, 0.0138, 0.0006));
   }
   if (kind == STRING) {
     // Small crackers plaited around a cord, tier on tier.
@@ -182,12 +191,27 @@ fn paint(q: vec3f, n: vec3f, kind: f32, seed: f32) -> vec3f {
   let gold = GOLD;
   let cream = vec3f(0.70, 0.62, 0.46);
   if (kind == CRACKER) {
-    if (abs(n.y) > 0.75) { return vec3f(0.30, 0.22, 0.13); }
-    let y = q.y - 0.023;
-    let band = 1.0 - stripes(abs(y) - 0.0215, 0.0016);
-    // A gold diamond on the label.
-    let mark = smoothstep(0.0012, 0.0, abs(turn * 0.0105 - 0.016) + 0.7 * abs(y) - 0.0085) - smoothstep(0.0012, 0.0, abs(turn * 0.0105 - 0.016) + 0.7 * abs(y) - 0.0055);
-    return mix(red, gold, max(band, mark));
+    let y = q.y - 0.0245;
+    // Clay shows at the ends. The dye rubbed off the folds, and the paper overlaps along one side.
+    if (abs(n.y) > 0.75) { return mix(vec3f(0.21, 0.16, 0.11), vec3f(0.36, 0.03, 0.022), smoothstep(0.0045, 0.0062, length(q.xz))); }
+    let worn = smoothstep(0.026, 0.0325, abs(y)) * (0.5 + 0.5 * sin(9.0 * turn + 3.0 * sign(y)));
+    let seam = smoothstep(0.0009, 0.0002, abs(turn - 0.9 - 5.0 * y) * 0.0088);
+    return mix(vec3f(0.44, 0.02, 0.016), vec3f(0.50, 0.12, 0.075), 0.7 * worn) * (1.0 - 0.45 * seam);
+  }
+  if (kind == BIG) {
+    let y = q.y - 0.0265;
+    let r = length(q.xz);
+    let card = vec3f(0.36, 0.23, 0.115);
+    if (abs(n.y) > 0.6 || r < 0.0150) {
+      // Thick card around a gray plug.
+      return select(card, vec3f(0.15, 0.135, 0.12), r < 0.0141);
+    }
+    // A printed sleeve that leaves the card bare at both ends.
+    let edge = 0.0335 + 0.0005 * sin(3.0 * turn + 40.0 * seed);
+    if (abs(y) > edge) { return card * (1.0 - 0.3 * smoothstep(0.0007, 0.0, abs(fract(turn / 6.2831853 + y / 0.021) - 0.5) * 0.021)); }
+    let ochre = vec3f(0.50, 0.27, 0.05);
+    let ink = vec3f(0.028, 0.024, 0.024);
+    return mix(ochre, ink, max(1.0 - stripes(y, 0.012), 1.0 - stripes(abs(y) - 0.0265, 0.0011)));
   }
   if (kind == STRING) { return mix(red, gold, smoothstep(0.35, 0.8, abs(n.y))); }
   if (kind == BLOOM) {

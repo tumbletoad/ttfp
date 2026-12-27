@@ -671,6 +671,10 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         return f;
       };
       const g = await light();
+      await g.page.tap('[data-tool=firework]');
+      const rows = await g.page.locator('[data-firework]').evaluateAll(tiles => tiles.map(tile => tile.offsetTop));
+      assert.equal(rows.filter(top => top === rows[0]).length, 5, 'the high contrast border leaves room for five tiles');
+      assert.equal(new Set(rows).size, 2);
       await g.close();
       const f = await open(1280, 800, { forced: true }), { page } = f;
       /** The ground and the ink of a tile. The ground must be plain and opaque, and the two far apart. */
@@ -1390,12 +1394,12 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await keys.press('ArrowDown');
       assert.equal(await g.page.evaluate(() => document.activeElement.dataset.firework), 'cracker', 'Down past the bottom reaches the kinds');
       await keys.press('ArrowRight');
-      assert.equal(await chosen(g.page), 'string');
+      assert.equal(await chosen(g.page), 'bigcracker');
       await keys.press('Enter');
       assert.equal(await g.focus(), 'CANVAS');
       await keys.press('Enter');
       await settle(g.page, 100);
-      assert.deepEqual((await lit(g.page)).map(p => p.kind), ['cracker', 'string']);
+      assert.deepEqual((await lit(g.page)).map(p => p.kind), ['cracker', 'bigcracker']);
       assert.deepEqual(g.errors, []);
       await g.close();
 
@@ -1452,7 +1456,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         // The row fades by itself. A tap on it still only chooses.
         await t.page.waitForFunction(() => document.querySelector('#rack').classList.contains('quiet'), null, { timeout: 6000 });
         const laid = (await lit(t.page)).length;
-        for (const kind of ['peacock', 'cracker', 'fountain']) {
+        for (const kind of ['peacock', 'bigcracker', 'cracker', 'fountain']) {
           await t.page.tap(`[data-firework=${kind}]`);
           await settle(t.page, 60);
           assert.equal(await chosen(t.page), kind, `${what}: a tap after a rest chooses`);
