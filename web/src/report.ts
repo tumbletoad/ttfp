@@ -15,7 +15,7 @@ const LEVELS: Record<Sound, [level: number, room: number]> = {
 /** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. Past that a new one replaces what faded and plays this much softer. */
 const MOST = 18, LOUD = 26, HUMS = 6, SOFTER = 0.7;
 /** Of the rushes on one side within this many seconds one leads and the others stay this far behind it. */
-const LEADS = 0.12, BEHIND = 0.22;
+const LEADS = 0.09, BEHIND = 0.22;
 /** The fastest a steady sound plays. Each stretch leaves enough of its clip for that. */
 const FASTEST = 1.45;
 
@@ -151,7 +151,8 @@ export class Reports {
     // A slow phone may still be working on it. Silence is better there than a stutter.
     if (volume < 0.004 || !all) return;
     // Many landings at once leave room for what burns. The rest take the place of what faded, a little softer.
-    if (this.playing.size >= (volume > 0.3 ? LOUD : name === 'land' ? MOST / 2 : MOST)) {
+    const loud = volume > 0.3 && name !== 'rush';
+    if (this.playing.size >= (loud ? LOUD : name === 'land' ? MOST / 2 : MOST)) {
       if (name === 'land' || !this.yield(volume)) return;
       volume *= SOFTER;
     }
@@ -201,7 +202,9 @@ export class Reports {
       // Two shells that open in one step still arrive one after the other.
       const wait = (same++) * random(0.002, 0.011);
       if (kind === 'burst') this.shot(kind, pan(x), power * (0.8 + 0.3 * size), (1.3 - 0.52 * size) * random(0.92, 1.08), wait);
-      else if (kind === 'snap') this.shot(size ? 'bang' : kind, pan(x), size ? 0.8 : power, size ? 1.12 : random(0.8, 1.3), wait);
+      // The string ends with a crack. Save the deepest thud for a cracker buried in wood.
+      else if (kind === 'snap' && size) this.shot('bang', pan(x), 0.8, 1.12, wait, 0, 0.85);
+      else if (kind === 'snap') this.shot(kind, pan(x), power, random(0.8, 1.3), wait);
       // In the open it cracks. Shut in by wood it is more of a thud. No two are packed alike.
       else if (kind === 'bang') this.shot(kind, pan(x), power * random(0.86, 1), 1, wait, 0.55 * shut, 0.45 + 0.55 * shut);
       else if (kind === 'launch' || kind === 'loft') this.shot(kind, pan(x), power, random(0.8, 1.22), wait);

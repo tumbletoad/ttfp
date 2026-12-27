@@ -601,6 +601,13 @@ test('a cracker in the open cracks, one between the logs thuds, and no two in a 
   }));
   assert.ok(Math.max(...open) < Math.min(...shut));
   assert.equal(new Set([...open, ...between, ...shut]).size, versions('bang'), 'each version has its place');
+  const finales = Array.from({ length: 60 }, () => {
+    reports.step([{ kind: 'snap', x: 0, power: 1, size: 1 }], [], x => x);
+    const [{ buffer }] = live;
+    pass(2);
+    return buffer!.made;
+  });
+  assert.ok(Math.max(...finales) < Math.max(...shut), 'the deepest thud belongs to a buried cracker');
   for (const all of [open, between, shut]) {
     assert.ok(new Set(all).size > 2);
     for (let i = 1; i < all.length; i++) assert.notEqual(all[i], all[i - 1]);
@@ -619,11 +626,23 @@ test('of many feathers at once a few lead on both sides and the rest stay behind
   assert.equal(tail.length, 8, 'each one is heard');
   assert.equal(tail.filter(level => level > 0.9 * most).length, 2);
   assert.equal(tail.filter(level => level < 0.4 * most).length, 6);
-  // The feathers of a single fan follow each other slowly enough to all lead.
+  // Jitter can bring consecutive shots in the return sweep as close as 100 ms.
   for (const x of [-0.4, -0.2, 0.2, 0.4]) {
-    pass(0.14);
+    pass(0.1);
     assert.ok(throws(x)[0] > 0.9 * most);
   }
+});
+
+test('a Peacock rush leaves the last voices for loud reports', async () => {
+  const { reports, played } = ears();
+  await reports.ready;
+  reports.step(Array.from({ length: 40 }, () => ({ kind: 'snap', x: 0, power: 0.4 })), [], x => x);
+  const full = played();
+  assert.ok(full > 0 && full < 40);
+  reports.step([{ kind: 'rush', x: 0, power: 1 }], [], x => x);
+  assert.equal(played(), full);
+  reports.step([{ kind: 'bang', x: 0, power: 1 }], [], x => x);
+  assert.equal(played(), full + 1);
 });
 
 test('a steady sound that speeds up never runs out of its clip', async () => {
