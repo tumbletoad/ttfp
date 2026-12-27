@@ -583,18 +583,19 @@ test('spinners laid on one spot all leave the pile, and none hangs still', () =>
   assert.ok(low < 3, `${low} of ${flown} stay in the pile for a second`);
 });
 
-/** Read the orders as shower.wgsl receives them, stopping at dispatch. */
-async function shower() {
+/** Read the orders as shower.wgsl receives them and the places drawn, stopping at the GPU. */
+async function shower(rows = 128) {
   const fire = hearth(), device = fire['k'].device, passes = fire['passes'];
   const noop = () => {};
   Object.assign(device, {
-    createShaderModule: noop, createSampler: noop, createRenderPipelineAsync: noop,
+    createShaderModule: noop, createSampler: noop, createRenderPipelineAsync: () => ({ getBindGroupLayout: noop }),
     createComputePipelineAsync: () => ({ getBindGroupLayout: noop }),
   });
   const pass = { setPipeline: noop, setBindGroup: noop, dispatchWorkgroups: noop, end: noop };
   Object.assign(passes, { compute: () => pass });
   const gpu = await Show.create(device, 'rgba8unorm');
-  const empty = new Uint32Array();
+  gpu.bind({});
+  const volume = { ...fire.volume, grid: { ny: rows } } as Fire['volume'], empty = new Uint32Array();
   let words: Uint32Array = empty;
   device.queue.writeBuffer = (buffer, offset, data, start, count) => {
     if (buffer !== gpu['orders']) return;
@@ -606,9 +607,9 @@ async function shower() {
     clear: () => gpu.clear(),
     starts(show: Fireworks): number[] {
       words = empty;
-      gpu.step(device.createCommandEncoder(), passes, fire.volume, show, 17);
-      assert.equal(words[0], show.emits.length);
-      assert.equal(words.length, 4 + 32 * show.emits.length);
+      gpu.step(device.createCommandEncoder(), passes, volume, show, 17);
+      assert.ok(words[0] >= show.emits.length && words[0] <= MAX_EMITS);
+      assert.equal(words.length, 4 + 32 * words[0]);
       return show.emits.map((e, i) => {
         const k = 4 + 32 * i;
         assert.equal(words[k + 7], e.count);
@@ -616,21 +617,47 @@ async function shower() {
         return words[k + 3];
       });
     },
+    /** What the show did not ask for itself: the first place, the count and the longest life of each. */
+    extras: (show: Fireworks) => Array.from({ length: words[0] - show.emits.length }, (_, i) => {
+      const k = 4 + 32 * (show.emits.length + i);
+      return [words[k + 3], words[k + 7], new Float32Array(words.buffer, words.byteOffset)[k + 15]];
+    }),
+    /** How often each place is drawn, and with how many corners in all. */
+    drawn() {
+      const times = new Uint8Array(MOTES);
+      let corners = 0, layers = 0;
+      const draw = (vertices: number, count: number, _ = 0, first = 0) => {
+        corners += vertices * count;
+        if (vertices === 14) for (let i = 0; i < count; i++) times[first + i]++;
+        else layers++;
+      };
+      gpu.draw({ setPipeline: noop, setBindGroup: noop, draw } as unknown as GPURenderPassEncoder);
+      return { times, corners, layers };
+    },
   };
 }
 
-test('a fresh hearth can reuse the slots of a burst still in flight', async () => {
-  const gpu = await shower(), { show, run } = stone(1500);
-  show.add('cake', [0, 0.2, 0]);
-  let checked = false;
-  run(10, () => {
-    if (checked || !show.emits.some(e => e.keep)) return;
-    const first = gpu.starts(show);
-    gpu.clear();
-    assert.deepEqual(gpu.starts(show), first);
-    checked = true;
-  });
-  assert.ok(checked);
+test('a fresh hearth starts with every slot free, however full the sky was', async () => {
+  for (const rows of [128, 384]) {
+    const gpu = await shower(rows), { show, run } = stone(1500);
+    for (let i = 0; i < 12; i++) show.add(i % 2 ? 'fountain' : 'cake', [0.1 * i - 0.55, 0.2, 0]);
+    let t = 0, checked = false;
+    run(10, () => {
+      if (checked || !show.flying) return;
+      gpu.starts(show);
+      if (++t < 200 || !show.emits.some(e => e.keep && e.count >= 30)) return;
+      const fresh = () => {
+        gpu.clear();
+        return [gpu.starts(show), gpu.extras(show)];
+      };
+      const first = fresh();
+      assert.equal(first[0][0], 0);
+      assert.equal(first[1].length > 0, rows === 384);
+      assert.deepEqual(fresh(), first);
+      checked = true;
+    });
+    assert.ok(checked);
+  }
 });
 
 test('every flower and every glint burns to its end, however much else leaves', async () => {
@@ -662,6 +689,72 @@ test('every flower and every glint burns to its end, however much else leaves', 
     const scene = `${cakes} cakes and ${20 - cakes} times a ${other}, half width ${half}`;
     assert.ok(all > 5 * MOTES && kept > MOTES, scene);
     assert.equal(cut, 0, `${scene}: ${cut} of ${kept} stars gone before their end`);
+  }
+});
+
+test('everything that still burns is drawn once, and a small show draws little', async () => {
+  for (const [kinds, rows] of [[['cracker'], 384], [['cake', 'fountain', 'fountain', 'peacock'], 384], [Array(20).fill('cake'), 384], [Array(20).fill('fountain'), 192]] as [Firework[], number][]) {
+    const { show, run } = stone(1500), gpu = await shower(rows), ends = new Float64Array(MOTES);
+    kinds.forEach((kind, i) => show.add(kind, [0.06 * (i - kinds.length / 2), 0.2, 0]));
+    let t = 0, wrapped = 0, last = 0, most = 0;
+    run(16, () => {
+      t++;
+      if (!show.flying) return;
+      const starts = gpu.starts(show), orders = [...show.emits.map((e, i) => [starts[i], e.count, e.life[1]]), ...gpu.extras(show)];
+      for (const [first, count, life] of orders) for (let i = 0; i < count; i++) ends[(first + i) % MOTES] = t + Math.ceil(60 * life - 1e-3);
+      const { times, corners } = gpu.drawn();
+      assert.ok(times.every((n, i) => n === 1 || n === 0 && ends[i] <= t), `${kinds[0]}, step ${t}`);
+      if (times[0] && times[MOTES - 1] && times.includes(0)) wrapped++;
+      most = Math.max(most, corners);
+      last = corners;
+    });
+    if (kinds.length === 1) assert.ok(most < 0.3 * 14 * MOTES, `${most} corners for one cracker`);
+    if (kinds.length === 4) assert.ok(wrapped, 'never ran past the last place');
+    if (!show.flying) assert.equal(last, 0);
+  }
+});
+
+test('a fine picture gets more sparks and grit, but never at the cost of what a show asks for', async () => {
+  const added = new Map<number, number>(), grit = new Map<number, number>();
+  for (const rows of [128, 192, 256, 384]) {
+    const { show, run } = stone(1500), gpu = await shower(rows);
+    show.add('cracker', [0, 0.2, 0]);
+    let extra = 0, layers = 0;
+    run(6, () => {
+      if (!show.flying) return;
+      gpu.starts(show);
+      for (const [, count] of gpu.extras(show)) extra += count;
+      layers += gpu.drawn().layers;
+    });
+    added.set(rows, extra);
+    grit.set(rows, layers);
+  }
+  assert.ok(added.get(384)! > 60 && !added.get(256) && !added.get(128), `${[...added]}`);
+  assert.ok(grit.get(192) && !grit.get(128), `${[...grit]}`);
+
+  for (const [kind, half] of [['cake', 0.7], ['fountain', 0.7], ['cracker', 0.21], ['rocket', 0.21]] as const) {
+    // The same show, once with and once without: the extras may not shorten any other spark.
+    const lost = await Promise.all([128, 384].map(async rows => {
+      const { show, run } = stone(1500, half), gpu = await shower(rows), ends = new Float64Array(MOTES);
+      for (let i = 0; i < 20; i++) show.add(kind, [half / 11 * (i - 9.5), 0.2, 0]);
+      let t = 0, cut = 0, extra = 0;
+      run(16, () => {
+        t++;
+        if (!show.flying) return;
+        const starts = gpu.starts(show), orders = [...show.emits.map((e, i) => [starts[i], e.count, e.life[0]]), ...gpu.extras(show).map(([at, n]) => [at, n, 0])];
+        orders.forEach(([first, count, life], j) => {
+          if (j >= show.emits.length) extra += count;
+          for (let i = 0; i < count; i++) {
+            const place = (first + i) % MOTES;
+            if (ends[place] > t) cut++;
+            ends[place] = t + 60 * life;
+          }
+        });
+      });
+      return { cut, extra };
+    }));
+    assert.equal(lost[0].extra, 0);
+    assert.ok(lost[1].cut <= lost[0].cut, `${kind}: ${lost[1].cut} cut short with ${lost[1].extra} extras, ${lost[0].cut} without`);
   }
 });
 

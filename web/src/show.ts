@@ -2,7 +2,7 @@
 // the pieces themselves. All of it is made for the first one and works only while something
 // burns, flies or lies there.
 
-import { CRUMBLES, type Fireworks, FIREWORKS, MAX_EMITS, MAX_LAMPS, MAX_PIECES } from './fireworks';
+import { CRUMBLES, type Emit, type Fireworks, FIREWORKS, MAX_EMITS, MAX_LAMPS, MAX_PIECES, SPARK, STAR } from './fireworks';
 import { DT } from './grid';
 import { bind, compile, type Resource, shader } from './pipelines';
 import type { Passes } from './timing';
@@ -13,6 +13,8 @@ import type { V3 } from './scene';
 export const MOTES = 8192;
 const MOTE_BYTES = 80;
 const LINKS = 7;
+/** How many grains of its own grit a spark or star shows at once, by the rows of the grid. */
+const GRAINS = [[384, 6], [320, 5], [256, 3], [192, 2]] as const;
 const ORDER_FLOATS = 32, BODY_FLOATS = 20;
 
 const between = (a: V3, b: V3, t: number): V3 => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])];
@@ -27,7 +29,7 @@ async function pipelines(device: GPUDevice, target: GPUTextureFormat) {
   });
   return compile(device, {
     fly: { layout: 'auto', compute: { module: shower, entryPoint: 'fly' } } as GPUComputePipelineDescriptor,
-    lit: draw('full', 'lit', false), piece: draw('piece_vs', 'piece_fs'), motes: draw('motes_vs', 'motes_fs'),
+    lit: draw('full', 'lit', false), piece: draw('piece_vs', 'piece_fs'), motes: draw('motes_vs', 'motes_fs'), grains: draw('grains_vs', 'grains_fs', false),
   });
 }
 
@@ -35,14 +37,17 @@ async function pipelines(device: GPUDevice, target: GPUTextureFormat) {
 export class Slots {
   private next = 0;
   private readonly held = new Uint32Array(MOTES);
+  /** The step at which the last particle of a place has burned out. */
+  private readonly ends = new Uint32Array(MOTES);
 
   clear(): void {
     this.next = 0;
     this.held.fill(0);
+    this.ends.fill(0);
   }
 
-  /** The first of `count` places in a row, kept until step `until`. */
-  take(count: number, now: number, until = now): number {
+  /** The first of `count` places in a row, in use until step `end` and kept until step `until`. */
+  take(count: number, now: number, until = now, end = until): number {
     let first = this.next;
     for (let i = 0, looked = 0; i < count; looked++) {
       if (looked > MOTES + count) {
@@ -55,9 +60,19 @@ export class Slots {
         i = 0;
       } else i++;
     }
-    for (let i = 0; i < count; i++) this.held[(first + i) % MOTES] = until;
+    for (let i = 0; i < count; i++) {
+      this.held[(first + i) % MOTES] = until;
+      this.ends[(first + i) % MOTES] = end;
+    }
     this.next = (first + count) % MOTES;
     return first % MOTES;
+  }
+
+  /** The place after which everything still in the air lies, and how many places that takes. They can run past the last place to the first. */
+  span(now: number): [first: number, count: number] {
+    let first = 0;
+    while (first < MOTES && this.ends[(this.next + first) % MOTES] <= now) first++;
+    return [(this.next + first) % MOTES, MOTES - first];
   }
 }
 
@@ -77,8 +92,10 @@ export class Show {
   private flying = false;
   private lights = 0;
   private pieces = 0;
+  private span: [first: number, count: number] = [0, 0];
+  private grains = 0;
   private flight?: { volume: Volume; group: GPUBindGroup };
-  private groups?: { lit: GPUBindGroup; piece: GPUBindGroup; motes: GPUBindGroup };
+  private groups?: { lit: GPUBindGroup; piece: GPUBindGroup; motes: GPUBindGroup; grains: GPUBindGroup };
 
   static async create(device: GPUDevice, target: GPUTextureFormat): Promise<Show> {
     return new Show(device, await pipelines(device, target));
@@ -97,25 +114,43 @@ export class Show {
   clear(): void {
     this.device.queue.writeBuffer(this.motes, 0, new Uint8Array(MOTES * MOTE_BYTES));
     this.slots.clear();
+    this.span = [0, 0];
     this.flying = false;
     this.lights = this.pieces = 0;
   }
 
   /** What the renderer draws with changes with the canvas and the grid. */
   bind(hearth: Record<number, Resource>): void {
-    const d = this.device, { lit, piece, motes } = this.pipes;
+    const d = this.device, { lit, piece, motes, grains } = this.pipes;
     const only = (...ids: number[]) => Object.fromEntries(ids.map(id => [id, hearth[id]]));
     this.groups = {
       lit: bind(d, lit, { ...only(0, 1, 2, 3, 8, 9, 10, 11, 20, 21, 22), 30: this.lamps }),
       piece: bind(d, piece, { ...only(0, 3, 4, 5, 6, 8, 9, 11, 19), 30: this.lamps, 32: this.bodies }),
       motes: bind(d, motes, { ...only(0, 5, 8, 9, 11), 30: this.lamps, 31: this.motes }),
+      grains: bind(d, grains, { ...only(0, 9, 11), 30: this.lamps, 31: this.motes }),
     };
+  }
+
+  /** Smaller stars and sparks between the large ones of a burst, while half of all places stay free for what comes next. */
+  private fill(emits: readonly Emit[]): readonly Emit[] {
+    if (this.grains < 5) return emits;
+    const all = [...emits];
+    let room = MOTES / 2 - this.span[1] - emits.reduce((n, e) => n + e.count, 0);
+    for (const e of emits) {
+      const count = Math.round(0.9 * e.count);
+      if (e.count < 30 || (e.kind !== STAR && e.kind !== SPARK) || count > room || all.length === MAX_EMITS) continue;
+      room -= count;
+      all.push({ ...e, count, keep: false, size: 0.6 * e.size, speed: [0.3 * e.speed[0], 0.95 * e.speed[1]], life: [0.5 * e.life[0], 0.9 * e.life[1]], tail: 0.6 * e.tail });
+    }
+    return all;
   }
 
   /** One fixed step: hand over what left in it and fly the rest. */
   step(encoder: GPUCommandEncoder, passes: Passes, volume: Volume, show: Fireworks, seed: number): void {
     const { order, orderU, lamp, lampU, device: { queue } } = this;
     this.flying = show.flying;
+    // Fine grit is the first thing a smaller machine can spare.
+    this.grains = GRAINS.find(([rows]) => volume.grid.ny >= rows)?.[1] ?? 0;
     this.lights = show.lamps.length;
     show.lamps.forEach(({ at, color, power, spread = 0 }, i) => {
       lamp.set([...at, Math.min(1.1, 0.22 + 2.6 * Math.sqrt(power)), color[0] * power, color[1] * power, color[2] * power, 0.0016 + spread * spread], 4 + 8 * i);
@@ -124,15 +159,18 @@ export class Show {
     lamp[1] = show.exposure;
     queue.writeBuffer(this.lamps, 0, lamp);
     if (!this.flying) return;
-    orderU[0] = show.emits.length;
+    const emits = this.fill(show.emits);
+    orderU[0] = emits.length;
     orderU[1] = (seed ^ Math.imul(++this.turn, 0x9e3779b9)) >>> 0;
-    show.emits.forEach((e, i) => {
+    emits.forEach((e, i) => {
       const k = 4 + ORDER_FLOATS * i;
       order.set([...e.at, 0, ...e.drift, 0, ...e.dir, e.cone, ...e.speed, ...e.life, ...e.color, e.size, ...e.tint, e.kind, e.drag, e.weight, e.tail, e.spread, ...e.back, e.span], k);
-      orderU[k + 3] = this.slots.take(e.count, this.turn, e.keep ? this.turn + Math.ceil(e.life[1] / DT) : undefined);
+      const end = this.turn + Math.ceil(e.life[1] / DT);
+      orderU[k + 3] = this.slots.take(e.count, this.turn, e.keep ? end : undefined, end);
       orderU[k + 7] = e.count;
     });
-    queue.writeBuffer(this.orders, 0, order, 0, 4 + ORDER_FLOATS * show.emits.length);
+    queue.writeBuffer(this.orders, 0, order, 0, 4 + ORDER_FLOATS * emits.length);
+    this.span = this.slots.span(this.turn);
     if (this.flight?.volume !== volume) {
       this.flight = { volume, group: bind(this.device, this.pipes.fly, {
         0: volume.grid.gridUniform, 3: this.motes, 4: volume.velocity, 5: volume.geometry, 6: this.linear, 7: this.orders,
@@ -181,10 +219,14 @@ export class Show {
       pass.setBindGroup(0, this.groups.piece);
       pass.draw(4, this.pieces);
     }
-    if (this.flying) {
-      pass.setPipeline(this.pipes.motes);
-      pass.setBindGroup(0, this.groups.motes);
-      pass.draw(2 * LINKS, MOTES);
+    if (!this.flying) return;
+    const [first, count] = this.span, over = Math.max(0, first + count - MOTES);
+    for (const [name, vertices] of [['motes', 2 * LINKS], ['grains', 3 * this.grains]] as const) {
+      if (!vertices) continue;
+      pass.setPipeline(this.pipes[name]);
+      pass.setBindGroup(0, this.groups[name]);
+      if (over < count) pass.draw(vertices, count - over, 0, first);
+      if (over) pass.draw(vertices, over);
     }
   }
 }
