@@ -407,6 +407,28 @@ test('a rocket stands on the hearth but not on the nose of another', () => {
   for (const p of [first, next]) assert.ok(p.a[1] < FLOOR + 0.02 && p.b[1] - p.a[1] > 0.9 * high, `${p.id} stands at ${p.a[1] - FLOOR}`);
 });
 
+test('a piece squeezed between logs lies still, and moves again when they make room', () => {
+  const RADIUS = 0.04, HIGH = FLOOR + 0.05;
+  for (const kind of FIREWORKS) for (const gap of [0.3, 0.6]) {
+    const { world, show, run } = stone(300), wide = 2 * SHAPES[kind].foot;
+    // Two round logs from front to back close in on it.
+    let apart = 0.2;
+    world.press = ([x, y], r) => {
+      const side = Math.sign(x) || 1, off: V3 = [x - side * (apart / 2 + RADIUS), y - HIGH, 0], d = Math.hypot(...off) || 1, depth = RADIUS + r - d;
+      return depth > 0 ? { depth, out: [off[0] / d, off[1] / d, 0] } : undefined;
+    };
+    const p = show.add(kind, [0.004, FLOOR + 0.03, 0])!;
+    run(3);
+    run(3, () => { apart = Math.max(gap * wide, apart - 0.002); });
+    let path = 0, last = middle(p);
+    run(5, () => { path += reach(middle(p), last); last = middle(p); });
+    assert.ok(path < 0.003, `a ${kind} in a gap of ${gap} of its width travels ${1000 * path} mm`);
+    run(4, () => { apart = Math.min(0.2, apart + 0.002); });
+    assert.equal(p.pin, undefined, `a ${kind} is free again`);
+    assert.ok(middle(p)[1] < FLOOR + 0.07, `a ${kind} hangs at ${middle(p)[1] - FLOOR}`);
+  }
+});
+
 test('a heap that goes off scatters inside the hearth, and what is left comes to rest', () => {
   for (const [w, h] of [[1280, 720], [390, 844]]) {
     const fire = hearth(2, w, h), { fireworks } = fire;
