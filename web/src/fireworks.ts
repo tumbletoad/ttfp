@@ -80,6 +80,8 @@ export interface Piece {
   /** In a hand. It follows the pointer and falls once let go. */
   held: boolean;
   touched: boolean;
+  /** Whether it rests on the hearth or on wood, not just on other pieces. */
+  stood: boolean;
   readonly rng: Rng;
   hue: number;
 }
@@ -292,7 +294,7 @@ export class Fireworks {
     const piece: Piece = {
       id, kind, state: 'ready', a, b, was: { a, b }, va: add(v, [-roll, 0, 0]), vb: add(v, [roll, 0, 0]),
       kelvin: ROOM, wet: 0, left: SHAPES[kind].fuse * rng.uniform(0.88, 1.15), age: 0, shots: 0, next: 0, spin: rng.uniform(0, 6.28),
-      held, touched: false, rng, hue: Math.floor(rng.uniform(0, RICH.length)),
+      held, touched: false, stood: false, rng, hue: Math.floor(rng.uniform(0, RICH.length)),
     };
     this.pieces.push(piece);
     return piece;
@@ -491,8 +493,8 @@ export class Fireworks {
       const from: [V3, V3] = [p.a, p.b];
       if (!p.held) {
         p.va = add(p.va, UP, -GRAVITY * dt);
-        // Ballast in the foot pulls the head upright. It works on the ground, not in flight.
-        p.vb = add(p.vb, UP, (p.touched && stands ? stands : -1) * GRAVITY * dt);
+        // Ballast in the foot pulls the head upright. It works on the ground, not in flight. A rocket is too thin to stand on another piece.
+        p.vb = add(p.vb, UP, (stands && (p.kind === 'rocket' ? p.stood : p.touched) ? stands : -1) * GRAVITY * dt);
         const drag = Math.exp(-(p.touched ? 2.5 : 0.5) * dt);
         p.va = [p.va[0] * drag, p.va[1] * drag, p.va[2] * drag];
         p.vb = [p.vb[0] * drag, p.vb[1] * drag, p.vb[2] * drag];
@@ -504,7 +506,7 @@ export class Fireworks {
       // What still pushes in the last pass, the least and the most along each axis.
       const low: V3 = [0, 0, 0], high: V3 = [0, 0, 0];
       let buried = 0;
-      p.touched = false;
+      p.touched = p.stood = false;
       for (let i = 0; i < 4; i++) {
         const d = sub(ends[1], ends[0]), s = size(d) || 1e-6, k = (s - length) / s;
         ends[0] = add(ends[0], d, heavy * k);
@@ -514,13 +516,14 @@ export class Fireworks {
           ends[0] = add(ends[0], out, depth * (1 - u) / w);
           ends[1] = add(ends[1], out, depth * u / w);
           p.touched = true;
+          p.stood ||= !how.slick;
           if (i === 3) for (let k = 0; k < 3; k++) [low[k], high[k]] = [Math.min(low[k], out[k]), Math.max(high[k], out[k])];
           if (i) return;
           if (u < 0.6) marks.push({ end: 0, out, ...how });
           if (u > 0.4) marks.push({ end: 1, out, ...how });
         };
-        // The middle rests on wood and on other pieces too. What pushes it moves both ends.
-        for (const u of length > 0.1 ? [0, 1, 0.35, 0.7] : [0, 1, 0.5]) {
+        // The middle rests on wood and on other pieces too. What pushes it moves both ends. A rocket is so long that a log fits between points that lie farther apart.
+        for (const u of length > 0.1 ? [0, 1, 0.25, 0.5, 0.75] : [0, 1, 0.5]) {
           const at = mix(ends[0], ends[1], u), r = foot + u * (head - foot);
           const wood = world.press(at, r);
           if (wood) {

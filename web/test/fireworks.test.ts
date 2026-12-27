@@ -375,6 +375,38 @@ test('a bang throws the light pieces beside it, nudges a heavy one and leaves th
   assert.ok(cake > 0.5 && cake < 0.35 * near, `a cake ${cake} cm`);
 });
 
+test('a log that pushes a standing rocket against the side never sinks into its stick', () => {
+  const RADIUS = 0.035, HALF = 0.2, face = HALF - 0.012 - 2 * SHAPES.rocket.head - 0.002;
+  let deepest = 0;
+  for (let high = 0.03; high < 0.13; high += 0.005) {
+    const { world, show, run } = stone(300, HALF);
+    // A round log from front to back comes in from the left and stops where a rocket still fits.
+    let x = 0;
+    world.press = (at, r) => {
+      const off: V3 = [at[0] - x, at[1] - FLOOR - high, 0], d = Math.hypot(...off) || 1, depth = RADIUS + r - d;
+      return depth > 0 ? { depth, out: [off[0] / d, off[1] / d, 0] } : undefined;
+    };
+    const p = show.add('rocket', [0.12, FLOOR + 0.03, 0])!;
+    run(2);
+    assert.ok(p.b[1] - p.a[1] > 0.12, 'it stands');
+    run(3, () => { x = Math.min(face - RADIUS, x + 0.002); });
+    for (let u = 0; u <= 1; u += 0.05) deepest = Math.max(deepest, RADIUS - Math.hypot(p.a[0] + u * (p.b[0] - p.a[0]) - x, p.a[1] + u * (p.b[1] - p.a[1]) - FLOOR - high));
+  }
+  assert.ok(deepest < 0.001, `${1000 * deepest} mm of wood in the stick`);
+});
+
+test('a rocket stands on the hearth but not on the nose of another', () => {
+  const { show, run } = stone(300);
+  const first = show.add('rocket', [0, FLOOR + 0.02, 0])!;
+  run(3);
+  const nose = first.b, high = SHAPES.rocket.length;
+  const next = show.add('rocket', nose)!;
+  next.a = [nose[0], nose[1] + 0.02, nose[2]];
+  next.b = [nose[0], nose[1] + 0.02 + high, nose[2]];
+  run(8);
+  for (const p of [first, next]) assert.ok(p.a[1] < FLOOR + 0.02 && p.b[1] - p.a[1] > 0.9 * high, `${p.id} stands at ${p.a[1] - FLOOR}`);
+});
+
 test('a heap that goes off scatters inside the hearth, and what is left comes to rest', () => {
   for (const [w, h] of [[1280, 720], [390, 844]]) {
     const fire = hearth(2, w, h), { fireworks } = fire;
