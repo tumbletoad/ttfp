@@ -5,7 +5,8 @@ import { FLIGHT } from '../src/flight';
 import { DT, STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import type { Landing } from '../src/scene';
-import { clip, Reports, SOUNDS, versions } from '../src/report';
+import { clip, SOUNDS, versions } from '../src/clips';
+import { Reports } from '../src/report';
 import { Mix } from '../src/sound';
 import { hearth } from './hearth';
 
@@ -410,13 +411,13 @@ test('every firework sound is finite, starts and ends quiet, and stays below ful
 });
 
 /** Enough of an audio graph to count what plays. */
-function ears() {
+function ears(sampleRate = 8000) {
   const param = () => ({ value: 0, setTargetAtTime(v: number) { this.value = v; }, setValueAtTime() {}, linearRampToValueAtTime() {} });
   const node = () => ({ connect: (to: unknown) => to, disconnect() {} });
   const live = new Set<{ onended?: () => void; until: number; pan?: number; at: number; left: number; playbackRate: { value: number } }>();
   let played = 0, dry = 0;
   const context = {
-    currentTime: 0, sampleRate: 8000,
+    currentTime: 0, sampleRate,
     createGain: () => ({ ...node(), gain: param() }), createStereoPanner: () => ({ ...node(), pan: param() }),
     createConvolver: node, createWaveShaper: node,
     createDynamicsCompressor: () => ({ ...node(), threshold: {}, knee: {}, ratio: {}, attack: {}, release: {} }),
@@ -465,6 +466,37 @@ test('the sounds of the fireworks are worked out in between, and one that is not
   await again.reports.ready;
   again.reports.step([{ kind: 'bang', x: 0, power: 1 }], [], x => x);
   assert.equal(again.live.size, 1);
+});
+
+test('a thread of its own works the sounds out, and the page does it where that thread fails', async () => {
+  const asked: string[] = [], bang = [{ kind: 'bang', x: 0, power: 1 }] as const;
+  let open = 0;
+  class Worker {
+    onmessage?: (e: { data: unknown }) => void;
+    onerror?: () => void;
+    constructor() { open++; }
+    postMessage(what: Parameters<typeof clip>) {
+      setTimeout(() => {
+        asked.push(what.join(' '));
+        if (what[2] === 6000 && asked.length > 3) this.onerror?.();
+        else this.onmessage?.({ data: clip(...what) });
+      });
+    }
+    terminate() { open--; }
+  }
+  Object.assign(globalThis, { Worker, __CLIPS__: '' });
+  try {
+    for (const rate of [7000, 6000]) {
+      asked.length = 0;
+      const { reports, live } = ears(rate);
+      await reports.ready;
+      const all = 2 + SOUNDS.reduce((sum, name) => sum + versions(name), 0);
+      assert.equal(asked.length, rate === 7000 ? all : 4);
+      assert.equal(open, 0, 'the thread ends with its work');
+      reports.step(bang, [], x => x);
+      assert.equal(live.size, 1);
+    }
+  } finally { Reflect.deleteProperty(globalThis, 'Worker'); }
 });
 
 test('a storm of fireworks keeps a bounded number of voices and leaves none behind', async () => {

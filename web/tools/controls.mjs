@@ -1510,6 +1510,22 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await Promise.all([small(320, 568), small(844, 390), small(236, 420)]);
       return f;
     },
+    /** Choosing a firework works its sounds out in a thread that ends with the work. */
+    async 'fireworks-heard'() {
+      const f = await open(390, 844, { store: { sound: undefined } }), { page } = f;
+      await page.mouse.click(195, 300);
+      await settle(page, 1500);
+      assert.equal(page.workers().length, 0, 'an ordinary fire starts none');
+      await page.reload();
+      await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
+      // The key that chooses is also the first that lets the page make a sound.
+      const started = page.waitForEvent('worker', { timeout: 10000 });
+      await page.keyboard.press('c');
+      const worker = await started;
+      if (page.workers().includes(worker)) await worker.waitForEvent('close', { timeout: 30000 });
+      assert.deepEqual(f.errors, []);
+      return f;
+    },
     /** A kept firework shows again by itself, and one that cannot be drawn does not stay unseen. */
     async 'fireworks-kept'() {
       const count = () => {

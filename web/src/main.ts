@@ -1454,8 +1454,11 @@ async function start(): Promise<void> {
 
   let reportAt = performance.now() + 1000;
   let running = !query.has('still');
-  sound = new Speaker(speaker, stored, save, mix => { fire.sound = mix; },
-    () => running && !lost && !paused.open && !view.document.hidden);
+  sound = new Speaker(speaker, stored, save, mix => {
+    fire.sound = mix;
+    // The press that chose the fireworks can be the one that starts the sound.
+    if (hands.armed === 'firework') void mix?.rehearse();
+  }, () => running && !lost && !paused.open && !view.document.hidden);
   window.removeEventListener('keydown', earlyKey);
   if (toggleAtStart) sound.toggle();
   // What the meter shows: frames a second, and this side's milliseconds per frame.

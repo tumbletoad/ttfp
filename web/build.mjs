@@ -41,15 +41,13 @@ const wgsl = {
   },
 };
 
+const script = { bundle: true, format: 'iife', target: 'es2022', minify: !readable, write: false, legalComments: 'none' };
+// The page starts this one in a thread of its own.
+const clips = await build({ ...script, entryPoints: ['src/clips.worker.ts'] });
 const out = await build({
+  ...script,
   entryPoints: ['src/main.ts'],
-  bundle: true,
-  format: 'iife',
-  target: 'es2022',
-  minify: !readable,
-  write: false,
-  legalComments: 'none',
-  define: { __DEV__: String(dev), __SOUND__: JSON.stringify(readFileSync('sound.mp3', 'base64')) },
+  define: { __DEV__: String(dev), __SOUND__: JSON.stringify(readFileSync('sound.mp3', 'base64')), __CLIPS__: JSON.stringify(clips.outputFiles[0].text) },
   plugins: [wgsl],
 });
 
