@@ -582,6 +582,14 @@ test('a cracker in the open cracks, one between the logs thuds, and no two in a 
   });
   const half = heavy.length >> 1, mean = (all: number[]) => all.reduce((a, b) => a + b, 0) / all.length;
   assert.ok(mean(heavy.slice(-half)) > 1.5 * mean(heavy.slice(0, half)), `${heavy}`);
+  // One that ends right after its crack sounds like a stick on wood, a little later like a box.
+  for (let v = 0; v < versions('bang'); v++) {
+    const shot = clip('bang', v, 22050), rms = (from: number, to: number) => {
+      const part = shot.subarray(from * 22050, to * 22050);
+      return Math.sqrt(part.reduce((sum, x) => sum + x * x, 0) / part.length);
+    };
+    assert.ok(rms(0.06, 0.2) > 0.325 * rms(0, 0.02), `version ${v} stops short`);
+  }
   const { reports, live, pass } = ears(8100);
   await reports.ready;
   const [open, between, shut] = [0, 0.5, 1].map(shut => Array.from({ length: 60 }, () => {

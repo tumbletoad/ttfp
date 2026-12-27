@@ -310,9 +310,9 @@ const MAKERS = {
   land: [4, (r: number, s: number) => pat(r, 700 + s)],
   light: [2, (r: number, s: number) => spit(r, 800 + s, false)],
   fuse: [1, (r: number, s: number) => hiss(r, 900 + s, 'fuse')],
-  // From a sharp crack in the open to a deep thud between the logs.
-  bang: [7, (r: number, s: number) => bang(r, 100 + s, { size: 0.7 + 0.2 * s, length: 0.95, rip: 1.4 - 0.12 * s, air: 0.7 + 0.1 * (s * 4 % 7), deep: 1 + 0.15 * s, top: 18000 - 1500 * s,
-    attack: 0.0002 + 0.0001 * (s * 4 % 7), warm: 0.28 + 0.075 * s, open: 0.32 + 0.075 * (s * 3 % 7), tail: 0.11 + 0.03 * (s * 3 % 7), thump: 0.14 + 0.055 * s })],
+  // From a sharp crack in the open to a deep thud between the logs. Even the lightest fills the hearth, or it would sound like a stick on wood.
+  bang: [7, (r: number, s: number) => bang(r, 100 + s, { size: 0.85 + 0.15 * s, length: 0.95, rip: 1.35 - 0.11 * s, air: 0.75 + 0.08 * (s * 4 % 7), deep: 1.1 + 0.12 * s, top: 18000 - 1450 * s,
+    attack: 0.0002 + 0.0001 * (s * 4 % 7), warm: 0.33 + 0.065 * s, open: 0.54 + 0.05 * ((s * 3 + 4) % 7), tail: 0.17 + 0.02 * ((s * 3 + 4) % 7), thump: 0.18 + 0.035 * s })],
   // Small ones differ more: some spit close by, some thud under the rest.
   snap: [10, (r: number, s: number) => bang(r, 200 + s, { size: 0.2 + 0.05 * (s * 7 % 10), length: 0.34, rip: 1.2 - 0.07 * (s * 3 % 10), air: 0.5 + 0.09 * (s * 3 % 10), deep: 0.3,
     top: 16000 - 1000 * (s * 3 % 10), attack: 0.0002, warm: 0.05 + 0.05 * (s * 7 % 10), open: 0.34 + 0.04 * (s * 7 % 10), tail: 0.07 })],
