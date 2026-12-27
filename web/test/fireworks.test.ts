@@ -213,6 +213,57 @@ test('a light fades when others come and go, it never goes out from one step to 
   }
 });
 
+test('many at once do not make the whole hearth heave, and a bang still jumps out', () => {
+  for (const half of [0.7, 0.21]) {
+    const most = (rockets: number): number => {
+      let top = 0;
+      for (let i = 0; i < 8; i++) {
+        const { show, run } = stone(1100, half);
+        for (let k = 0; k < rockets; k++) show.add('rocket', [0.05 * (k - i / 4), 0.2, 0]);
+        run(8, () => { top = Math.max(top, show.lamps.reduce((sum, l) => sum + l.power, 0)); });
+      }
+      return top;
+    };
+    const one = most(1), three = most(3);
+    assert.ok(three < 1.2 * one, `in a picture ${2 * half} m wide three rockets give ${three}, one ${one}`);
+  }
+  const bang = (fountains: number): { jump: number; shove: number } => {
+    const { show, run } = stone(1100);
+    let was = 0, jump = 0, shove = 0;
+    for (let i = 0; i < fountains; i++) show.add('fountain', [0.1 * (i - 1), 0.2, 0]);
+    run(3.3);
+    show.add('cracker', [0, 0.2, 0]);
+    run(3, () => {
+      const now = show.lamps.reduce((sum, l) => sum + l.power, 0);
+      if (show.cues.some(c => c.kind === 'bang')) [jump, shove] = [now - was, Math.max(...show.gusts.map(g => g.power))];
+      was = now;
+    });
+    return { jump, shove };
+  };
+  const [alone, beside, among] = [0, 1, 3].map(bang);
+  assert.equal(alone.shove, 1, 'one alone shoves the flames as hard as it can');
+  assert.ok(among.shove > 0.2 && among.shove < 0.4, `among many ${among.shove}`);
+  assert.ok(beside.jump > 0.75 * alone.jump, `beside a fountain the hearth lights up by ${beside.jump}, alone by ${alone.jump}`);
+});
+
+test('bangs right after each other push the wood less, and one by itself pushes it in full', () => {
+  for (const half of [0.7, 0.21]) {
+    const { show, run, blasts } = stone(1100, half);
+    for (let i = 0; i < 2; i++) {
+      show.add('cracker', [0, 0.2, 0]);
+      run(6);
+    }
+    assert.equal(blasts.length, 2);
+    assert.ok(blasts.every(b => b.power > 0.99), `${blasts.map(b => b.power)}`);
+    blasts.length = 0;
+    for (let i = 0; i < 6; i++) show.add('cracker', [0.06 * (i - 2.5), 0.2, 0]);
+    run(8);
+    assert.equal(blasts.length, 6);
+    const [first, ...rest] = blasts.map(b => b.power);
+    assert.ok(first > 0.99 && Math.min(...rest) < 0.7 && Math.min(...rest) >= 0.5, `${first} then ${rest}`);
+  }
+});
+
 test('the same throws give the same show', () => {
   const show = () => {
     const { show, run } = stone(1100), log: unknown[] = [];

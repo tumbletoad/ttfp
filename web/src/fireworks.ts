@@ -235,12 +235,16 @@ export class Fireworks {
   private readonly late: Cue[] = [];
   readonly hums: Hum[] = [];
   private readonly rng: Rng;
-  private readonly flashes: { at: V3; color: V3; power: number; fades: number; swells: number; shown: number }[] = [];
+  private readonly flashes: { at: V3; color: V3; power: number; fades: number; swells: number; shown: number; fresh: boolean }[] = [];
   private readonly programs = new Map<number, Shot[]>();
   /** How much light lately flashed. */
   private dazzle = 0;
   /** What the flashes together gave on average lately. */
   private glare = 0;
+  /** How many pieces go off or just did. */
+  private busy = 0;
+  /** What the steady lights together gave on average lately. */
+  private level = 0;
   /** Sparks and stars that lately flew off. */
   private spray = 0;
   /** How bright the ones in the air look. Many at once share a picture's worth of light. */
@@ -414,6 +418,9 @@ export class Fireworks {
     return hot;
   }
 
+  /** From 0 while one goes off to 1 for three or more. */
+  private get crowd(): number { return clamp((this.busy - 1) / 2, 0, 1); }
+
   /** One fixed step. The torch lights what it plays on. */
   step(world: Hearth, torch?: { x: number; y: number }): void {
     this.torch = torch;
@@ -424,6 +431,7 @@ export class Fireworks {
     this.wide = clamp(world.half / 0.42, 0.5, 1);
     for (const p of [...this.pieces]) this.live(p, world);
     this.fly(world);
+    this.busy = Math.max(this.busy * Math.exp(-DT / 0.5), this.pieces.filter(p => p.state === 'firing').length);
     this.shine();
     this.expose();
     if (this.emits.length) this.airborne = Math.ceil(4.2 / DT);
@@ -433,11 +441,13 @@ export class Fireworks {
       this.emits.sort((a, b) => rank(b) - rank(a)).length = MAX_EMITS;
     }
     if (this.gusts.length > MAX_GUSTS) this.gusts.length = MAX_GUSTS;
+    // Many blasts that all shove the flames would make the whole fire heave.
+    for (const g of this.gusts) g.power *= 1 - 0.75 * this.crowd;
   }
 
   /** A blast shoves the wood and the pieces around it. A light one flies farther. */
-  private blast(world: Hearth, at: V3, power: number): void {
-    world.blast(at, power);
+  private blast(world: Hearth, at: V3, power: number, wood = power): void {
+    world.blast(at, wood);
     for (const q of this.pieces) {
       if (!solid(q)) continue;
       const u = along(q.a, q.b, at), away = sub(mix(q.a, q.b, u), at), span = size(away) || 1, gap = Math.max(0, span - thick(q, u));
@@ -642,7 +652,9 @@ export class Fireworks {
     // Its sparks light a dry fuse right beside it.
     for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / 0.1));
     this.remove(p.id);
-    this.blast(world, at, 1);
+    this.busy++;
+    // Bangs that come right after each other push the wood less, or together they would drive a log out at the side.
+    this.blast(world, at, 1, 0.5 + 0.5 * share);
   }
 
   private fire(p: Piece, world: Hearth): void {
@@ -886,13 +898,13 @@ export class Fireworks {
     const crowd = clamp(this.dazzle / 0.2, 0, 1), share = 1 - (0.95 - 0.2 * this.wide) * crowd;
     // The same flash fills more of a narrow picture.
     this.dazzle = Math.min(0.5, this.dazzle + power / this.wide);
-    this.flashes.push({ at, color, power: power * share * soft, fades: fades + 0.8 * crowd * Math.max(0, 0.5 - fades), swells: 0.1 * crowd, shown: 0 });
+    this.flashes.push({ at, color, power: power * share * soft, fades: fades + 0.8 * crowd * Math.max(0, 0.5 - fades), swells: 0.1 * crowd, shown: 0, fresh: share > 0.5 });
     return share;
   }
 
   /** A light that moved with its piece dies down where the piece went. */
   private linger(at: V3, color: V3, power: number): void {
-    this.flashes.push({ at, color, power, fades: 0.15, swells: 0, shown: power });
+    this.flashes.push({ at, color, power, fades: 0.15, swells: 0, shown: power, fresh: false });
   }
 
   /** Sparks look dimmer while many of them fly, and come back slowly. */
@@ -906,16 +918,24 @@ export class Fireworks {
   /** The strongest lights of this step. */
   private shine(): void {
     const full = ALONE * this.wide;
+    const steady = [...this.lamps];
     let glare = 0;
     for (let i = this.flashes.length - 1; i >= 0; i--) {
       const f = this.flashes[i];
       f.shown += (f.power - f.shown) * (f.swells ? 1 - Math.exp(-DT / f.swells) : 1);
-      this.lamps.push({ at: f.at, color: f.color, power: f.shown });
+      const lamp = { at: f.at, color: f.color, power: f.shown };
+      this.lamps.push(lamp);
+      if (!f.fresh) steady.push(lamp);
       glare += f.shown;
       f.power *= Math.exp(-DT / f.fades);
       if (Math.max(f.power, f.shown) < 4e-4) this.flashes.splice(i, 1);
     }
     if (this.flashes.length) this.airborne = Math.max(this.airborne, 1);
+    // In a crowd the steady lights swell and sink slowly together, or two rockets would light the whole hearth and
+    // leave it dark again. A fresh report still jumps out.
+    const sum = steady.reduce((sum, l) => sum + l.power, 0);
+    this.level += (sum - this.level) * (1 - Math.exp(-DT / 0.8));
+    if (sum > 0) for (const l of steady) l.power *= Math.min(2, 1 + this.crowd * (this.level / sum - 1));
     this.lamps.sort((a, b) => b.power - a.power);
     this.gather();
     // The eye gets used to a long bright run. The wall stays dark behind the colors then.
