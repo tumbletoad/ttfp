@@ -3354,6 +3354,34 @@ test('a cancelled throw takes its firework back, and one let go over the tiles n
   }
 });
 
+test('a firework that was let go lands, whatever ends the press right after', () => {
+  const ends: Record<string, (h: ReturnType<typeof hearth>) => void> = {
+    escape: h => h.hands.cancel(),
+    blur: h => h.send(h.window, 'blur', 0, 0),
+    'pointer lost': h => h.send(h.canvas, 'lostpointercapture', 0.1, 0.5),
+    'second finger': h => h.send(h.window, 'pointerdown', -0.3, 0.5, { pointerType: 'touch', button: 0, buttons: 1, pointerId: 2, isPrimary: false }),
+  };
+  for (const [how, end] of Object.entries(ends)) for (const pointerType of ['mouse', 'touch']) for (const from of ['tap', 'hand', 'hearth']) {
+    const h = hearth(), what = `${how}, ${pointerType}, ${from}`;
+    if (from === 'hearth') h.fire.fireworks.add('cracker', [0, 0.5, 0]);
+    else h.hands.load('cracker');
+    h.send(h.canvas, 'pointerdown', 0, 0.5, { pointerType, button: 0, buttons: 1 });
+    if (from !== 'tap') {
+      h.send(h.window, 'pointermove', 0.1, 0.5, { pointerType, buttons: 1 });
+      h.step();
+      assert.ok(h.fire.fireworks.pieces[0].held, what);
+    }
+    h.send(h.window, 'pointerup', 0.1, 0.5, { pointerType, button: 0, buttons: 0 });
+    end(h);
+    for (const steps of [0, 60]) {
+      for (let i = 0; i < steps; i++) h.step();
+      assert.deepEqual(h.fire.fireworks.pieces.map(p => p.held), [false], what);
+      assert.equal(h.fire.fireworks.save().length, 1, what);
+    }
+    assert.ok(!h.hands.busy, what);
+  }
+});
+
 test('a bare hand moves a firework that waits, and Remove takes it away without the wood behind it', () => {
   const h = hearth(), piece = h.fire.fireworks.add('fountain', [0, 0.62, 0])!;
   h.send(h.canvas, 'pointerdown', 0, 0.62, { button: 0, buttons: 1 });
