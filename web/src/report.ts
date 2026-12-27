@@ -9,11 +9,13 @@ const { min, max, tanh, abs, sqrt } = Math;
 
 /** Loudness beside the fire, and how much of it the room returns. */
 const LEVELS: Record<Sound, [level: number, room: number]> = {
-  bang: [0.9, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], loft: [0.42, 0.45], rush: [0.3, 0.5], rise: [0.24, 0.35],
+  bang: [0.77, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], loft: [0.42, 0.45], rush: [0.36, 0.45], rise: [0.24, 0.35],
   land: [0.17, 0.12], light: [0.24, 0.1], out: [0.16, 0.15], fuse: [0.3, 0.08], fountain: [0.33, 0.2], spin: [0.4, 0.25],
 };
 /** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. Past that a new one replaces what faded and plays this much softer. */
 const MOST = 18, LOUD = 26, HUMS = 6, SOFTER = 0.7;
+/** Of the rushes on one side within this many seconds one leads and the others stay this far behind it. */
+const LEADS = 0.09, BEHIND = 0.22;
 /** The fastest a steady sound plays. Each stretch leaves enough of its clip for that. */
 const FASTEST = 1.45;
 
@@ -107,6 +109,8 @@ export class Reports {
   private readonly voices = new Map<number, Voice>();
   private readonly last: Partial<Record<Sound, number>> = {};
   private readonly kit: Kit;
+  /** When a rush last led on the left and on the right. */
+  private readonly led = [-1, -1];
   /** Settles once every sound is worked out. */
   readonly ready: Promise<void>;
 
@@ -140,19 +144,23 @@ export class Reports {
     return source;
   }
 
-  private shot(name: Sound, pan: number, power: number, rate = 1, wait = 0): void {
+  /** `first` and `last` are the share of its versions to choose from. */
+  private shot(name: Sound, pan: number, power: number, rate = 1, wait = 0, first = 0, last = 1): void {
     const [level, share] = LEVELS[name], made = this.kit.get(name), all = made.length, before = this.last[name];
     let volume = level * power;
     // A slow phone may still be working on it. Silence is better there than a stutter.
     if (volume < 0.004 || !all) return;
     // Many landings at once leave room for what burns. The rest take the place of what faded, a little softer.
-    if (this.playing.size >= (volume > 0.3 ? LOUD : name === 'land' ? MOST / 2 : MOST)) {
+    const loud = volume > 0.3 && name !== 'rush';
+    if (this.playing.size >= (loud ? LOUD : name === 'land' ? MOST / 2 : MOST)) {
       if (name === 'land' || !this.yield(volume)) return;
       volume *= SOFTER;
     }
     // Never the same version twice in a row.
-    let version = Math.floor(random(0, before === undefined || all < 2 ? all : all - 1));
-    if (before !== undefined && all > 1 && version >= before) version++;
+    const start = min(all - 1, Math.round(first * all)), some = min(all - start, max(2, Math.round((last - first) * all)));
+    const again = before !== undefined && some > 1 && before >= start && before < start + some;
+    let version = start + Math.floor(random(0, again ? some - 1 : some));
+    if (again && version >= before) version++;
     this.last[name] = version;
     const source = this.source(made[version], rate * random(0.93, 1.08));
     const gain = this.context.createGain(), place = this.context.createStereoPanner(), send = this.context.createGain();
@@ -190,14 +198,23 @@ export class Reports {
   /** One step of the show. `pan` places a point of the hearth between the speakers. */
   step(cues: readonly Cue[], hums: readonly Hum[], pan: (x: number) => number): void {
     let same = 0;
-    for (const { kind, x, power, size = 0 } of cues) {
+    for (const { kind, x, power, size = 0, shut = 0 } of cues) {
       // Two shells that open in one step still arrive one after the other.
       const wait = (same++) * random(0.002, 0.011);
       if (kind === 'burst') this.shot(kind, pan(x), power * (0.8 + 0.3 * size), (1.3 - 0.52 * size) * random(0.92, 1.08), wait);
-      else if (kind === 'snap') this.shot(size ? 'bang' : kind, pan(x), size ? 0.8 : power, size ? 1.12 : random(0.8, 1.3), wait);
+      // The string ends with a crack. Save the deepest thud for a cracker buried in wood.
+      else if (kind === 'snap' && size) this.shot('bang', pan(x), 0.8, 1.12, wait, 0, 0.85);
+      else if (kind === 'snap') this.shot(kind, pan(x), power, random(0.8, 1.3), wait);
+      // In the open it cracks. Shut in by wood it is more of a thud. No two are packed alike.
+      else if (kind === 'bang') this.shot(kind, pan(x), power * random(0.86, 1), 1, wait, 0.55 * shut, 0.45 + 0.55 * shut);
       else if (kind === 'launch' || kind === 'loft') this.shot(kind, pan(x), power, random(0.8, 1.22), wait);
       // A fan runs up as it opens to the right and down on its way back.
-      else if (kind === 'rush') this.shot(kind, pan(x), power, 0.74 + 0.6 * size, wait);
+      else if (kind === 'rush') {
+        const side = x < 0 ? 0 : 1, at = this.context.currentTime + wait, leads = at > this.led[side] + LEADS;
+        if (leads) this.led[side] = at;
+        // Those behind sound darker too, so a crowd of fans flutters where it would melt into one hiss.
+        this.shot(kind, pan(x), leads ? power : BEHIND * power, (0.74 + 0.6 * size) * (leads ? 1 : 0.8), wait);
+      }
       // A light one ticks, a heavy one thumps.
       else if (kind === 'land') this.shot(kind, pan(x), power * (0.6 + 0.4 * size), 1.35 - 0.65 * size, wait);
       else this.shot(kind, pan(x), power, 1, wait);

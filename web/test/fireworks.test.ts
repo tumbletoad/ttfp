@@ -45,6 +45,22 @@ test('no firework lights on a cold hearth, however long it lies there', () => {
   }
 });
 
+test('a cracker tells how much wood stands around it, and what hides it counts most', () => {
+  const heard = (wood: (x: number, y: number, z: number) => boolean) => {
+    const { show, world, run } = stone(1200), shut: number[] = [];
+    show.add('cracker', [0, 0.2, 0]);
+    // Near enough to answer, too far to touch it where it lies.
+    world.press = ([x, y, z], r) => r < 0.003 && wood(x, y - FLOOR, z) ? { depth: 0.01, out: [0, 1, 0] } : undefined;
+    run(20, () => { for (const c of show.cues) if (c.kind === 'bang') shut.push(c.shut!); });
+    assert.equal(shut.length, 1);
+    return shut[0];
+  };
+  const open = heard(() => false), beside = heard((x, y) => x < -0.035 && y < 0.1), before = heard((x, y, z) => z > 0.03 && Math.abs(x) < 0.02);
+  assert.equal(open, 0);
+  assert.ok(beside > 0 && beside < 0.3 && before >= 0.5 && before < 0.8, `${beside} ${before}`);
+  assert.equal(heard((x, y, z) => Math.hypot(x, y, z) > 0.05), 1);
+});
+
 test('a fuse needs time in the heat, longer in a weaker one, and cools down between', () => {
   const waits = [1200, 900, 650].map(kelvin => {
     const { show, run } = stone(kelvin);

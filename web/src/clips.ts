@@ -90,11 +90,13 @@ interface Blast {
   /** How open the space around it sounds, and for how many seconds it goes on. */
   open: number;
   tail: number;
+  /** How hard it hits the chest: a push of air under the crack, as noise too low to have a pitch. */
+  thump?: number;
 }
 
 /** A blast: a pressure edge, paper that tears in a few uneven rips, a broad rush of air, and the hearth and the room throwing
  *  it back in soft waves that open out behind it. All of it is noise. Nothing in it rings. */
-function* bang(rate: number, seed: number, { size, length, rip, air, deep, top, attack, warm, open, tail }: Blast): Slices<Clip> {
+function* bang(rate: number, seed: number, { size, length, rip, air, deep, top, attack, warm, open, tail, thump = 0 }: Blast): Slices<Clip> {
   const out = new Float32Array(round(length * rate)), rand = noise(seed), any = () => abs(rand());
   const rips = Array.from({ length: 5 + Math.floor(4 * any()) }, (_, k) => ({
     at: k && 0.016 * size ** 0.6 * any() ** 1.3, loud: k ? 0.2 + 0.65 * any() : 1, fades: (0.0009 + 0.0024 * any()) * size ** 0.4,
@@ -137,6 +139,19 @@ function* bang(rate: number, seed: number, { size, length, rip, air, deep, top, 
   for (let i = 0; i < out.length; i++) {
     if (!(i & REST)) yield;
     out[i] = dull.step(tanh(1.5 * out[i])).low;
+  }
+  if (thump) {
+    const hit = new Float32Array(round(0.36 * rate)), chest = new Filter(rate, 160 / size ** 0.3, 0.55), body = new Filter(rate, 520 / size ** 0.3, 0.5);
+    let sum = 0;
+    for (let i = 0; i < hit.length; i++) {
+      if (!(i & REST)) yield;
+      const t = i / rate;
+      hit[i] = (1 - exp(-((t / 0.005) ** 2))) * (1.2 * chest.step(rand()).low * exp(-t / (0.07 * slow)) + 1.3 * body.step(rand()).low * exp(-t / (0.045 * slow)));
+      sum += hit[i] ** 2;
+    }
+    // Slow noise turns out strong or weak by chance, so its strength is set here.
+    const k = thump / Math.sqrt(sum / (0.06 * rate));
+    for (let i = 0; i < hit.length; i++) out[i] = tanh(out[i] + k * hit[i]);
   }
   return finish(out, rate, 0.95, 0.2);
 }
@@ -196,18 +211,19 @@ function* loft(rate: number, seed: number): Slices<Clip> {
   return finish(out, rate, 0.85, 0.2);
 }
 
-/** A comet of a fan sweeps by: air that opens softly, crests and sinks, and gold that fizzles out behind it. */
+/** A comet of a fan sweeps by: air that opens softly, crests and sinks. Its gold trickles out behind it, grain by grain. */
 function* rush(rate: number, seed: number): Slices<Clip> {
-  const out = new Float32Array(round(1.1 * rate)), rand = noise(seed), slow = 1 + 0.2 * rand(), bright = 1 + 0.12 * rand();
-  const air = new Filter(rate, 900, 0.6), low = new Filter(rate, 260, 0.5), top = new Filter(rate, 3600, 0.5);
+  const out = new Float32Array(round(0.95 * rate)), rand = noise(seed), slow = 1 + 0.25 * rand(), wide = 1 + 0.15 * rand(), trickle = 0.8 + 0.4 * abs(rand());
+  const air = new Filter(rate, 900, 0.8), low = new Filter(rate, 260, 0.5), gold = new Filter(rate, 3400, 0.9), soft = new Filter(rate, 5200, 0.5);
   let spit = 0;
   for (let i = 0; i < out.length; i++) {
     if (!(i & REST)) yield;
     const t = i / rate, swell = 1 - exp(-((t / (0.032 * slow)) ** 2));
-    if (!(i & 7)) air.set(bright * (480 + 2500 * (1 - exp(-t / 0.04)) * exp(-t / (0.16 * slow))), 0.6);
-    if (t > 0.12 && 0.5 + 0.5 * rand() < 110 * exp(-t / 0.4) / rate) spit += 0.3 + 1.2 * abs(rand()) ** 3;
-    spit *= exp(-1 / (0.002 * rate));
-    out[i] = swell * (1.7 * air.step(rand()).band * (exp(-t / (0.075 * slow)) + 0.12 * exp(-t / 0.35)) + 1.1 * low.step(rand()).low * exp(-t / 0.07)) + 0.4 * spit * top.step(rand()).high;
+    if (!(i & 7)) air.set(wide * (480 + 1700 * (1 - exp(-t / 0.04)) * exp(-t / (0.16 * slow))), 0.8);
+    // Few enough grains that each one is a tick of its own.
+    if (t > 0.1 && 0.5 + 0.5 * rand() < 62 * trickle * exp(-t / 0.33) / rate) spit += 0.25 + 1.3 * abs(rand()) ** 3;
+    spit *= exp(-1 / (0.0016 * rate));
+    out[i] = swell * (1.7 * air.step(rand()).band * (exp(-t / (0.062 * slow)) + 0.07 * exp(-t / 0.3)) + 1.1 * low.step(rand()).low * exp(-t / 0.07)) + 0.34 * soft.step(gold.step(rand()).band * spit).low;
   }
   return finish(out, rate, 0.85, 0.2);
 }
@@ -294,7 +310,9 @@ const MAKERS = {
   land: [4, (r: number, s: number) => pat(r, 700 + s)],
   light: [2, (r: number, s: number) => spit(r, 800 + s, false)],
   fuse: [1, (r: number, s: number) => hiss(r, 900 + s, 'fuse')],
-  bang: [5, (r: number, s: number) => bang(r, 100 + s, { size: 1 + 0.08 * s, length: 0.95, rip: 1, air: 1, deep: 1.2, top: 15000, attack: 0.0003, warm: 0.55, open: 0.62, tail: 0.2 })],
+  // From a sharp crack in the open to a deep thud between the logs. Even the lightest fills the hearth, or it would sound like a stick on wood.
+  bang: [7, (r: number, s: number) => bang(r, 100 + s, { size: 0.85 + 0.15 * s, length: 0.95, rip: 1.35 - 0.11 * s, air: 0.75 + 0.08 * (s * 4 % 7), deep: 1.1 + 0.12 * s, top: 18000 - 1450 * s,
+    attack: 0.0002 + 0.0001 * (s * 4 % 7), warm: 0.33 + 0.065 * s, open: 0.54 + 0.05 * ((s * 3 + 4) % 7), tail: 0.17 + 0.02 * ((s * 3 + 4) % 7), thump: 0.18 + 0.035 * s })],
   // Small ones differ more: some spit close by, some thud under the rest.
   snap: [10, (r: number, s: number) => bang(r, 200 + s, { size: 0.2 + 0.05 * (s * 7 % 10), length: 0.34, rip: 1.2 - 0.07 * (s * 3 % 10), air: 0.5 + 0.09 * (s * 3 % 10), deep: 0.3,
     top: 16000 - 1000 * (s * 3 % 10), attack: 0.0002, warm: 0.05 + 0.05 * (s * 7 % 10), open: 0.34 + 0.04 * (s * 7 % 10), tail: 0.07 })],
