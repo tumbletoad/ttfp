@@ -97,7 +97,7 @@ export interface Emit {
   kind: number;
   count: number;
   at: V3;
-  /** The speed every particle shares, then a cone around `dir` with this cosine of its half angle. */
+  /** The speed every particle shares, then a cone around `dir` with this cosine of its half angle. Past 1 it is a ring, flat at 2. */
   drift: V3;
   dir: V3;
   cone: number;
@@ -285,6 +285,8 @@ export class Fireworks {
   private glare = 0;
   /** How many pieces go off or just did. */
   private busy = 0;
+  /** The most orders one step lately asked for, before the cut. */
+  private asked = 0;
   /** What the steady lights together gave on average lately. */
   private level = 0;
   /** Sparks and stars that lately flew off. */
@@ -481,6 +483,7 @@ export class Fireworks {
     this.busy = Math.max(this.busy * Math.exp(-DT / 0.5), this.pieces.filter(p => p.state === 'firing').length);
     this.shine();
     if (this.emits.length) this.airborne = Math.ceil(4.2 / DT);
+    this.asked = Math.max(this.asked * Math.exp(-DT / 0.5), this.emits.length);
     if (this.emits.length > MAX_EMITS) {
       const rank = (e: Emit) => {
         if (e.kind === FLASH || e.kind === COMET) return 1e6;
@@ -796,11 +799,13 @@ export class Fireworks {
       const aim: V3 = [0.95 * wide * Math.cos(2.7 * p.age + p.hue) - 1.3 * at[0], clamp(3 * (0.5 + 0.09 * Math.sin(4.1 * p.age + p.hue) - shown), -0.7, 0.75), 0.35 * Math.sin(3.3 * p.age) - 2 * at[2]];
       for (const v of [p.va, p.vb]) for (let i = 0; i < 3; i++) v[i] += (7 * lift * (aim[i] - v[i]) + (i === 1 ? GRAVITY * lift : 0)) * DT;
     }
-    // Two jets on opposite sides draw a wheel, tipped toward the viewer.
-    for (let i = 0; i < 2; i++) for (let k = 0; k < 2; k++) {
+    const jet = (count: number, from: V3, dir: V3, cone: number) => this.emit({ kind: STAR, count, at: from, drift: [0.7 * p.va[0], 0.7 * p.va[1], 0.5 * p.va[2]], dir, cone, speed: [0.62 * up, 1.02 * up], life: [0.18, 0.46],
+      color, tint: color, size: 0.0021, drag: 3.4, weight: 0.25, tail: 0.04 });
+    // Two jets on opposite sides draw a wheel, tipped toward the viewer. When more wants to leave than fits, one ring draws the same wheel, so none goes dark.
+    if (this.asked > MAX_EMITS) jet(12, at, [0, -0.78, 0.62], 2.15);
+    else for (let i = 0; i < 2; i++) for (let k = 0; k < 2; k++) {
       const turn = p.spin + Math.PI * i - 0.39 * k, c = Math.cos(turn), s = Math.sin(turn), dir: V3 = [c, 0.62 * s, 0.78 * s];
-      this.emit({ kind: STAR, count: 3, at: add(at, dir, 0.013), drift: [0.7 * p.va[0], 0.7 * p.va[1], 0.5 * p.va[2]], dir, cone: 0.985, speed: [0.62 * up, 1.02 * up], life: [0.18, 0.46],
-        color, tint: color, size: 0.0021, drag: 3.4, weight: 0.25, tail: 0.04 });
+      jet(3, add(at, dir, 0.013), dir, 0.985);
     }
     if (p.rng.uniform(0, 1) < 0.5) this.emit({ kind: SPARK, count: 2, at, dir: [0, -1, 0], cone: 0.5, speed: [0.3, 0.9], life: [0.2, 0.6], color: GOLD, tint: ORANGE, size: 0.0014, drag: 1.8, tail: 0.04 });
     if (t < 1) this.lamps.push({ at: add(at, [0, 0, 0.012]), color, power: 0.036 * up });

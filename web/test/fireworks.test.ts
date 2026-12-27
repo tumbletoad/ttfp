@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
-import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot } from '../src/fireworks';
+import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot, STAR } from '../src/fireworks';
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
@@ -342,6 +342,52 @@ test('a show with room to spare draws every trail in every step', () => {
   const { show, run } = stone(1100);
   for (const [i, kind] of (['candle', 'cake', 'candle'] as const).entries()) show.add(kind, [0.2 * i - 0.2, 0.2, 0]);
   run(16, () => { for (const { span, back } of show.emits) assert.ok(span === 1 / 60 && back.every(x => x === 0)); });
+});
+
+test('every spinner keeps throwing its sparks, however full the show is', () => {
+  // One by itself, all at once, tapped one after another, and lifting off as candles open their finales.
+  for (const [candles, wheels, later, every] of [[0, 1, 0, 0], [4, 16, 0, 0], [0, 20, 0, 0], [0, 20, 0, 12], [8, 12, 420, 0]]) {
+    const { show, run } = stone(1500), wheel = new Map<number, { sparks: number; steps: number; dark: number; darkest: number; colors: Set<string> }>();
+    let t = 0, laid = 0;
+    run(20, () => {
+      for (; laid < candles + wheels && t >= (laid < candles ? 0 : later) + every * laid; laid++) show.add(laid < candles ? 'candle' : 'spinner', [0.06 * (laid - 9.5), 0.2, 0]);
+      t++;
+      for (const p of show.pieces) if (p.kind === 'spinner' && p.state === 'firing' && p.age > 0.1) {
+        const w = wheel.get(p.id) ?? { sparks: 0, steps: 0, dark: 0, darkest: 0, colors: new Set() };
+        wheel.set(p.id, w);
+        // Its jets leave at the wheel and move along with it.
+        const own = show.emits.filter(e => e.kind === STAR && reach(middle(p), e.at) < 0.03 && reach([0.7 * p.va[0], 0.7 * p.va[1], 0.5 * p.va[2]], e.drift) < 0.05);
+        const sparks = own.reduce((sum, e) => sum + e.count, 0);
+        for (const e of own) w.colors.add(e.color.join());
+        w.sparks += sparks;
+        w.steps++;
+        w.dark = sparks ? 0 : w.dark + 1;
+        w.darkest = Math.max(w.darkest, w.dark);
+      }
+    });
+    const all = [...wheel.values()], scene = `${wheels} spinners and ${candles} candles, ${every} steps apart`;
+    assert.equal(all.length, wheels, scene);
+    for (const { sparks, steps, darkest, colors } of all) {
+      assert.ok(darkest < 6, `${scene}: a wheel without sparks for ${darkest} steps`);
+      assert.ok(sparks / steps > 10, `${scene}: ${sparks / steps} sparks a step`);
+      assert.ok(colors.size >= 3, `${scene}: ${colors.size} colors`);
+    }
+  }
+});
+
+test('a spinner with room winds up with two opposite jets that sweep round', () => {
+  const { show, run } = stone(1500);
+  show.add('spinner', [0, 0.2, 0]);
+  let last: V3 | undefined, steps = 0;
+  run(6, () => {
+    if (!show.pieces.some(p => p.state === 'firing' && p.age < 0.6)) return;
+    const jets = show.emits.filter(e => e.kind === STAR).map(e => e.dir);
+    for (const d of jets) assert.ok(jets.some(o => reach(o, [-d[0], -d[1], -d[2]]) < 1e-6), 'a jet without its opposite');
+    if (last) assert.ok(reach(jets[0], last) > 1e-3, 'a jet that stands still');
+    last = jets[0];
+    steps++;
+  });
+  assert.ok(steps > 30, `${steps} steps`);
 });
 
 test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {
