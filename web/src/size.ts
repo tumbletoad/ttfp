@@ -99,9 +99,9 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const head = Math.max(!cramped ? bottom : foot - label >= 134 * ui ? label : 0, above) + 24 * ui;
   const legend = Math.max(44 * least, Math.min(420 * ui, 0.5 * h, foot - head));
   const legendTop = Math.max(head, Math.min((h - legend) / 2, foot - legend));
-  // Seven kinds of fireworks lie in one row, or in rows of four and three where a finger would no longer hit them.
-  const row = (n: number) => (w - 2 * edge - 6 - 4 * n) / n, pairs = row(7) < 44 * least;
-  const rack = Math.max(44 * least, Math.min(Math.max(tile, 48), 60 * ui, row(pairs ? 4 : 7)));
+  // Eight kinds of fireworks lie in one row, or in two of four where a finger would no longer hit them.
+  const row = (n: number) => (w - 2 * edge - 6 - 4 * n) / n, pairs = row(8) < 44 * least;
+  const rack = Math.max(44 * least, Math.min(Math.max(tile, 48), 60 * ui, row(pairs ? 4 : 8)));
   // Two hundred degrees apart, the numbers beside the colors would run together.
   const sparse = legend < 110 * ui;
   const real = (v: number) => v * zoom;

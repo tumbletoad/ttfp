@@ -1345,9 +1345,11 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await keyboard.press('n');
       assert.equal(await chosen(page), 'candle');
       await keyboard.press('n');
+      assert.equal(await chosen(page), 'peacock');
+      await keyboard.press('n');
       assert.equal(await chosen(page), 'cracker');
       await keyboard.press('Shift+N');
-      assert.equal(await chosen(page), 'candle');
+      assert.equal(await chosen(page), 'peacock');
       const before = (await lit(page)).length;
       await keyboard.press('a');
       await settle(page, 60);
@@ -1371,7 +1373,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       await page.reload();
       await page.waitForFunction(() => window.ttfp?.ready, null, { timeout: 30000 });
       await keyboard.press('c');
-      assert.equal(await chosen(page), 'candle', 'the page remembers the kind');
+      assert.equal(await chosen(page), 'peacock', 'the page remembers the kind');
 
       const g = await open(1280, 720), keys = g.page.keyboard;
       await g.embers();
@@ -1450,7 +1452,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         // The row fades by itself. A tap on it still only chooses.
         await t.page.waitForFunction(() => document.querySelector('#rack').classList.contains('quiet'), null, { timeout: 6000 });
         const laid = (await lit(t.page)).length;
-        for (const kind of ['candle', 'cracker', 'fountain']) {
+        for (const kind of ['peacock', 'cracker', 'fountain']) {
           await t.page.tap(`[data-firework=${kind}]`);
           await settle(t.page, 60);
           assert.equal(await chosen(t.page), kind, `${what}: a tap after a rest chooses`);
@@ -1509,7 +1511,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
           await t.page.keyboard.press('t');
           await t.page.touchscreen.tap(w / 2, h * y);
           await t.page.keyboard.press('c');
-          for (const kind of ['string', 'cracker', 'candle']) {
+          for (const kind of ['string', 'cracker', 'peacock']) {
             await t.page.tap(`[data-firework=${kind}]`);
             assert.equal(await chosen(t.page), kind, what);
             await clear(t, `${what}, ${kind}, aimed at ${y}`);

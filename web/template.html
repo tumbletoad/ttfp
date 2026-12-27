@@ -157,13 +157,10 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 /* The kinds of fireworks lie in a rack at the bottom while the tool is out. Drag one onto the fire, or choose it and tap. */
 #rack {
   position: fixed; z-index: 1; bottom: var(--bottom); left: var(--left); right: var(--right); width: max-content; max-width: calc(100vw - var(--left) - var(--right));
-  margin-inline: auto; padding: 5px; box-sizing: border-box; display: grid; grid-template-columns: repeat(7, auto); justify-content: center; gap: 4px;
+  margin-inline: auto; padding: 5px; box-sizing: border-box; display: grid; grid-template-columns: repeat(8, auto); justify-content: center; gap: 4px;
   border-radius: calc(var(--rack, 44px) * .2 + 5px); background: #0d0705a6; transition: opacity .35s;
 }
-/* Four over three. Half a tile per column puts the lower ones in the middle. */
-#rack.pairs { grid-template-columns: repeat(8, auto); }
-#rack.pairs .tile { grid-column: span 2; }
-#rack.pairs .tile:nth-child(5) { grid-column: 2 / span 2; }
+#rack.pairs { grid-template-columns: repeat(4, auto); }
 #rack .tile { width: var(--rack, 44px); min-height: var(--rack, 44px); border-radius: calc(var(--rack, 44px) * .2); touch-action: none; }
 #rack .tip { top: auto; bottom: calc(100% + 11px); translate: calc(-50% + var(--aside, 0px)); }
 #rack:not(:has(:hover, :focus-visible)) [aria-checked=true] .tip, #rack .tile:focus-visible .tip, .mouse #rack .tile:hover .tip { opacity: 1; }
@@ -748,6 +745,8 @@ body.sparse [data-scale] span:nth-of-type(even) { display: none; }
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M9 29h30v13H9ZM13.500 29v-4.500h5V29M21.500 29v-4.500h5V29M29.500 29v-4.500h5V29"/><path d="M24 19.500V13M15 19.500 11.500 15M33 19.500l3.500-4.500M24 9V5M20.500 7h7M8.500 11.500v-4M6.500 9.500h4M39.500 11.500v-4M37.500 9.500h4"/></svg><span class="tip">Cake box</span></button>
 <button type="button" class="tile" role="radio" data-firework="candle" aria-checked="false" tabindex="-1">
 <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M19.500 24h9v20h-9ZM19.500 30.500h9M19.500 37.500h9"/><circle cx="24" cy="7.500" r="4"/><circle cx="12.500" cy="15" r="2.500"/><circle cx="36" cy="17" r="2.500"/><path d="M24 15v5M14.500 21l2 4M34 23l-2 3.500"/></svg><span class="tip">Roman candle</span></button>
+<button type="button" class="tile" role="radio" data-firework="peacock" aria-checked="false" tabindex="-1">
+<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M18 43.500h12l-2.500-6h-7ZM24 34V14M21.500 34.500 14.500 17.500M26.500 34.500l7-17M20 36 8.500 27M28 36l11.500-9"/><circle cx="24" cy="9.500" r="3.500"/><circle cx="12.500" cy="13.500" r="3.500"/><circle cx="35.500" cy="13.500" r="3.500"/><circle cx="5.500" cy="24" r="3.500"/><circle cx="42.500" cy="24" r="3.500"/></svg><span class="tip">Peacock</span></button>
 </div>
 <button id="menu" class="knob" type="button" tabindex="-1" aria-label="Show the tools"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.500h16M4 12h16M4 17.500h16"/></svg></button>
 <p id="tend-said" class="said" role="status"></p>

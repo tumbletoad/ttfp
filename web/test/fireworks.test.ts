@@ -169,6 +169,65 @@ test('each kind has its own rhythm of shots', () => {
   assert.equal(cues('spinner').burst, 1);
   const candle = cues('candle');
   assert.ok(candle.loft === 8 && candle.burst === 1 && !candle.bang && !candle.launch, JSON.stringify(candle));
+  const peacock = cues('peacock');
+  assert.ok(peacock.rush === 29 && peacock.crackle === 29 && !peacock.bang && !peacock.launch && !peacock.burst, JSON.stringify(peacock));
+});
+
+test('a peacock opens its fan from side to side and back, closes it from the edges and shows its whole tail at once', () => {
+  for (const [half, x] of [[0.7, 0], [0.7, 0.55], [0.21, -0.1], [0.21, 0.15]]) {
+    const { show, run } = stone(1100, half), piece = show.add('peacock', [x, 0.2, 0])!, at = `${x} in a picture ${2 * half} m wide`;
+    const feathers: { s: Fireworks['shells'][number]; t: number; from: number; top: number }[] = [];
+    let t = 0, was = 0, jump = 0;
+    run(16, () => {
+      t++;
+      for (const s of show.shells) {
+        const y = s.at[1] - SLANT * s.at[2];
+        let one = feathers.find(q => q.s === s);
+        if (!one) feathers.push(one = { s, t, from: y, top: y });
+        one.top = Math.max(one.top, y);
+        assert.ok(Math.abs(s.at[0]) < half && y < VIEW_HEIGHT, `${at}: a feather leaves the picture`);
+      }
+      const light = show.lamps.reduce((sum, l) => sum + l.power, 0);
+      jump = Math.max(jump, light - was);
+      was = light;
+    });
+    assert.equal(feathers.length, 29, at);
+    assert.ok(feathers.every(q => q.top - q.from > 0.15), `${at}: ${feathers.map(q => (q.top - q.from).toFixed(2))} m of climb`);
+    // Where each one ends, in the order they left.
+    const ends = feathers.map(q => q.s.at[0]), steps = (from: number, to: number) => ends.slice(from + 1, to).map((end, i) => end - ends[from + i]);
+    const way = Math.sign(ends[6] - ends[0]), wide = 2 * Math.min(0.42, half - 0.045);
+    assert.ok(steps(0, 7).every(d => way * d > 0.02) && steps(7, 14).every(d => way * d < -0.02), `${at}: ${ends}`);
+    const pairs = [14, 16, 18].map(i => ends[i + 1] - ends[i]);
+    assert.ok(pairs[0] > pairs[1] && pairs[1] > pairs[2] && pairs[2] > 0, `${at}: ${ends}`);
+    const tail = feathers.slice(20), spread = tail.map(q => q.s.at[0]);
+    assert.ok(tail.every(q => q.t === tail[0].t) && tail[0].t - feathers[19].t > 60, at);
+    assert.ok(Math.max(...spread) - Math.min(...spread) > 0.9 * wide, `${at}: a tail ${Math.max(...spread) - Math.min(...spread)} m wide`);
+    assert.ok(jump < 0.06, `${at}: the light jumps by ${jump}`);
+    assert.ok(piece.state === 'spent' && !show.shells.length && !show.hums.length, at);
+  }
+});
+
+test('the tail of a peacock opens whole in a crowd too', () => {
+  const lots: [Firework[], number][] = [[Array(20).fill('peacock'), 14], [Array.from({ length: 20 }, (_, i) => (['peacock', 'cake', 'candle'] as const)[i % 3]), 10]];
+  for (const [lay, longest] of lots) {
+    const { show, run } = stone(1500), seen = new Set<Fireworks['shells'][number]>(), peacocks = lay.filter(kind => kind === 'peacock').length;
+    for (const [i, kind] of lay.entries()) show.add(kind, [0.06 * (i - 9.5), 0.2, 0]);
+    let feathers = 0, eyes = 0, waited = 0, lasts = 0;
+    run(30, () => {
+      const fresh = show.shells.filter(s => !seen.has(s)), tail = fresh.filter(s => s.burst?.shape === 'eye').length, rushes = show.cues.filter(c => c.kind === 'rush').length;
+      for (const s of fresh) seen.add(s);
+      assert.equal(tail % 9, 0, `${tail} feathers of a tail`);
+      assert.equal(fresh.filter(s => s.feather).length, rushes, 'a sound without its feather');
+      assert.ok(show.shells.length <= 40);
+      eyes += tail;
+      feathers += rushes;
+      for (const s of show.shells) waited = Math.max(waited, s.brush.steps, s.dust.steps);
+      for (const p of show.pieces) if (p.state === 'firing' && p.kind === 'peacock') lasts = Math.max(lasts, p.age);
+    });
+    assert.ok(eyes === 9 * peacocks && feathers === 29 * peacocks, `${eyes} eyes, ${feathers} feathers`);
+    assert.ok(waited < 9, `a trail waits ${waited} steps`);
+    assert.ok(lasts < longest, `a show of ${lasts} s`);
+  }
 });
 
 test('a Roman candle lofts single stars at an uneven pace, no two of a color in a row, and the last sinks in pieces', () => {
