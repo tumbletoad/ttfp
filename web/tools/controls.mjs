@@ -59,13 +59,13 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         dispatchEvent(new Event('pagehide'));
         return JSON.parse(sessionStorage['ttfp-web-fire']).fire.scene.logs.length;
       }),
-      /** Where the middle of the first piece shows. */
-      middle: () => page.evaluate(() => {
+      /** Where the middle of a piece shows. */
+      middle: (index = 0) => page.evaluate(i => {
         dispatchEvent(new Event('pagehide'));
-        const [{ a, b }] = JSON.parse(sessionStorage['ttfp-web-fire']).fire.scene.logs, unit = innerHeight / 0.9;
+        const { a, b } = JSON.parse(sessionStorage['ttfp-web-fire']).fire.scene.logs[i], unit = innerHeight / 0.9;
         const [x, y, z] = a.map((v, i) => (v + b[i]) / 2);
         return [innerWidth / 2 + x * unit, innerHeight - (y - 0.48 * z) * unit];
-      }),
+      }, index),
       async embers() {
         await page.keyboard.press('h');
         await page.click('#embers');
@@ -1600,12 +1600,15 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
       assert.equal(await f.pressed(), '', 'a finger can put the axe away');
       assert.equal(await f.wood(), 2, 'a tap chops');
       await settle(page, 800);
+      // The halves can settle at different heights on the coals.
+      const halves = [await f.middle(), await f.middle(1)].sort((a, b) => a[0] - b[0]);
       await choose('sweep');
       await f.call();
       await settle(page, 60);
       const finger = await hand(page, 'finger');
-      await finger.down(20, at[1]);
-      await finger.move(370, at[1]);
+      await finger.down(20, halves[0][1]);
+      for (const point of halves) await finger.move(...point);
+      await finger.move(370, halves[1][1]);
       await finger.up();
       await settle(page, 60);
       assert.equal(await f.pressed(), 'sweep');
