@@ -155,6 +155,54 @@ test('each kind has its own rhythm of shots', () => {
   assert.ok(cake.launch >= 15 && cake.burst === cake.launch, JSON.stringify(cake));
   assert.ok(!cues('fountain').bang && !cues('fountain').burst);
   assert.equal(cues('spinner').burst, 1);
+  const candle = cues('candle');
+  assert.ok(candle.loft === 8 && candle.burst === 1 && !candle.bang && !candle.launch, JSON.stringify(candle));
+});
+
+test('a Roman candle lofts single stars at an uneven pace, no two of a color in a row, and the last sinks in pieces', () => {
+  for (const [half, x] of [[0.7, 0], [0.7, 0.5], [0.21, -0.1]]) {
+    const { show, run } = stone(1100, half), piece = show.add('candle', [x, 0.2, 0])!, at = `${x} in a picture ${2 * half} m wide`;
+    type Star = Fireworks['shells'][number];
+    const stars: { s: Star; t: number; from: number; top: number }[] = [];
+    let t = 0, was = 0, jump = 0;
+    run(24, () => {
+      t++;
+      for (const s of show.shells) {
+        const y = s.at[1] - SLANT * s.at[2];
+        let star = stars.find(q => q.s === s);
+        if (!star) stars.push(star = { s, t, from: y, top: y });
+        star.top = Math.max(star.top, y);
+        assert.ok(Math.abs(s.at[0]) < half && y < VIEW_HEIGHT, `${at}: a star leaves the picture`);
+      }
+      const light = show.lamps.reduce((sum, l) => sum + l.power, 0);
+      jump = Math.max(jump, light - was);
+      was = light;
+    });
+    const lofted = stars.slice(0, 8), rest = stars.slice(8), gaps = lofted.slice(1).map((s, i) => (s.t - lofted[i].t) / 60);
+    assert.ok(lofted.every(s => s.top - s.from > 0.15), `${at}: ${lofted.map(s => (s.top - s.from).toFixed(2))} m of climb`);
+    assert.ok(lofted.every((s, i) => !i || s.s.trail !== lofted[i - 1].s.trail), at);
+    assert.ok(Math.min(...gaps) > 0.25 && Math.max(...gaps) < 2.3 && Math.max(...gaps) > 2 * Math.min(...gaps), `${at}: ${gaps}`);
+    assert.ok(rest.length === 6 && rest.every(s => s.s.at[1] - SLANT * s.s.at[2] < s.from - 0.1), at);
+    assert.ok(jump < 0.06, `${at}: the light jumps by ${jump}`);
+    assert.ok(piece.state === 'spent' && !show.shells.length && !show.hums.length, at);
+  }
+});
+
+test('a star of a Roman candle glances off wood in its way', () => {
+  const { show, world, run } = stone(1100), beam: V3 = [0.03, 0.55, 0], thick = 0.05;
+  world.press = (p, r) => {
+    const d = Math.hypot(p[0] - beam[0], p[1] - beam[1]);
+    return d < thick + r ? { depth: thick + r - d, out: [(p[0] - beam[0]) / d, (p[1] - beam[1]) / d, 0] } : undefined;
+  };
+  show.add('candle', [0, 0.2, 0]);
+  let near = 1, aside = 0;
+  run(10, () => {
+    for (const s of show.shells) {
+      near = Math.min(near, Math.hypot(s.at[0] - beam[0], s.at[1] - beam[1]));
+      aside = Math.max(aside, Math.abs(s.at[0]));
+    }
+  });
+  assert.ok(near > thick && near < thick + 0.02 && aside > 0.08, `${near} from its axis, ${aside} m aside`);
 });
 
 test('one step hands the picture, the light and the gas a bounded amount, however much goes off', () => {
@@ -395,16 +443,18 @@ test('a log that pushes a standing rocket against the side never sinks into its 
   assert.ok(deepest < 0.001, `${1000 * deepest} mm of wood in the stick`);
 });
 
-test('a rocket stands on the hearth but not on the nose of another', () => {
-  const { show, run } = stone(300);
-  const first = show.add('rocket', [0, FLOOR + 0.02, 0])!;
-  run(3);
-  const nose = first.b, high = SHAPES.rocket.length;
-  const next = show.add('rocket', nose)!;
-  next.a = [nose[0], nose[1] + 0.02, nose[2]];
-  next.b = [nose[0], nose[1] + 0.02 + high, nose[2]];
-  run(8);
-  for (const p of [first, next]) assert.ok(p.a[1] < FLOOR + 0.02 && p.b[1] - p.a[1] > 0.9 * high, `${p.id} stands at ${p.a[1] - FLOOR}`);
+test('a rocket and a Roman candle stand on the hearth but not on the head of another', () => {
+  for (const kind of ['rocket', 'candle'] as const) {
+    const { show, run } = stone(300);
+    const first = show.add(kind, [0, FLOOR + 0.02, 0])!;
+    run(3);
+    const nose = first.b, high = SHAPES[kind].length;
+    const next = show.add(kind, nose)!;
+    next.a = [nose[0], nose[1] + 0.02, nose[2]];
+    next.b = [nose[0], nose[1] + 0.02 + high, nose[2]];
+    run(8);
+    for (const p of [first, next]) assert.ok(p.a[1] < FLOOR + 0.02 && p.b[1] - p.a[1] > 0.9 * high, `${kind} ${p.id} stands at ${p.a[1] - FLOOR}`);
+  }
 });
 
 test('a piece squeezed between logs lies still, and moves again when they make room', () => {
@@ -597,7 +647,7 @@ test('a rehearsal sets every kind off and leaves the fire and its own fireworks 
   };
   const rehearsed = run(true), plain = run(false);
   assert.ok(rehearsed.steps > 60 && rehearsed.steps < 300, `${rehearsed.steps} steps`);
-  for (const kind of ['land', 'light', 'bang', 'snap', 'launch', 'rise', 'burst', 'crackle'] as const) assert.ok(rehearsed.cues.has(kind), `no ${kind}`);
+  for (const kind of ['land', 'light', 'bang', 'snap', 'launch', 'loft', 'rise', 'burst', 'crackle'] as const) assert.ok(rehearsed.cues.has(kind), `no ${kind}`);
   assert.equal(plain.cues.size, 0);
   assert.equal(rehearsed.after, plain.after);
 });

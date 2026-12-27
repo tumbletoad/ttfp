@@ -541,7 +541,7 @@ export class Fire {
     const { floor, heat } = this.world, half = this.scene.halfWidth, stage = new Fireworks(this.gustKey);
     const world: Hearth = { half, floor, heat, thud: () => {}, press: (p, r) => pile.press(p, r), blast: (at, power) => { pile = pile.blast(at, power); } };
     for (let i = 0; i < REHEARSAL; i++) {
-      if (i < 48 && i % 4 === 0) stage.add(FIREWORKS[i / 4 % FIREWORKS.length], [0.5 * half * Math.sin(i), BED_TOP + 0.2, 0]);
+      if (i < 8 * FIREWORKS.length && i % 4 === 0) stage.add(FIREWORKS[i / 4 % FIREWORKS.length], [0.5 * half * Math.sin(i), BED_TOP + 0.2, 0]);
       for (const p of stage.pieces) {
         if (p.state === 'ready' && p.age > 0.2) p.kelvin = 900;
         else if (p.state === 'lit') p.left = Math.min(p.left, 0.2);
