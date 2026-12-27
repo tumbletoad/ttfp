@@ -1796,9 +1796,21 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         await mouse.move(400, 420);
         await settle(page);
         const spot = await aimed(page);
+        await page.evaluate(() => addEventListener('pointermove', e => window.steps?.push(e.timeStamp), true));
         for (const [button, want] of [['[data-map]', 'instrument map'], ['[data-close]', 'readings map']]) {
           const b = await page.locator('#thermo ' + button).boundingBox();
-          await mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 20 });
+          // A busy computer can stop the mouse half-way, and where it stops for a quarter second is an aim. Only a walk without a stop counts.
+          let stop = Infinity;
+          for (let walk = 0; walk < 5 && stop > 200; walk++) {
+            if (walk) {
+              await mouse.move(400, 420);
+              await settle(page);
+            }
+            await page.evaluate(() => { window.steps = []; });
+            await mouse.move(b.x + b.width / 2, b.y + b.height / 2, { steps: 20 });
+            stop = await page.evaluate(() => Math.max(...window.steps.slice(1).map((t, i) => t - window.steps[i])));
+          }
+          assert.ok(stop <= 200, `the mouse stopped for ${stop} ms on every walk to ${button}`);
           assert.equal(await aimed(page), spot, `the way to ${button} is no aim`);
           await mouse.down();
           await mouse.up();
