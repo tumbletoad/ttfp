@@ -172,7 +172,12 @@ export class Mix {
     this.reports?.stop();
   }
 
-  /** What the fireworks did in this step. The first one to lie in the hearth gets their sounds ready. */
+  /** Get the sounds of the fireworks ready. Settles once all of them are. */
+  rehearse(): Promise<void> {
+    return (this.reports ??= new Reports(this.context, this.master)).ready;
+  }
+
+  /** What the fireworks did in this step. */
   celebrate(cues: readonly Cue[], hums: readonly Hum[], half: number): void {
     this.half = half;
     this.reports ??= new Reports(this.context, this.master);

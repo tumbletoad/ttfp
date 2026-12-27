@@ -530,6 +530,7 @@ async function start(): Promise<void> {
   };
   /** Fireworks that cannot be drawn leave again, rather than burn unseen. */
   const readyShow = async (): Promise<void> => {
+    void fire.sound?.rehearse();
     if (await renderer.prepareShow() || lost) return;
     if (hands.armed === 'firework') hands.cancel();
     fire.fireworks.clear();

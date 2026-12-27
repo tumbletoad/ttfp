@@ -5,9 +5,13 @@ import type { Cue, Hum } from './fireworks';
 
 export type Clip = Float32Array<ArrayBuffer>;
 type Random = () => number;
+/** Work that can rest at every `yield`, so a slow phone still draws in between. */
+type Slices<T> = Generator<undefined, T, undefined>;
 
 const TAU = 2 * Math.PI;
 const { exp, sin, min, max, tanh, round, abs, sqrt } = Math;
+/** Samples between two chances to rest, less one. */
+const REST = 1023;
 
 /** Even noise from -1 to 1 with a seed of its own. */
 function noise(seed: number): Random {
@@ -61,12 +65,13 @@ function finish(out: Clip, rate: number, peak: number, fade = 0.02): Clip {
 }
 
 /** Rough brick returns a sound many times at uneven moments, so no two of them line up into a ring. */
-function scatter(out: Clip, rate: number, rand: Random, strength: number, first = 1.8, last = 42, taps = 20): void {
+function* scatter(out: Clip, rate: number, rand: Random, strength: number, first = 1.8, last = 42, taps = 20): Slices<void> {
   const dry = out.slice(0, round(0.05 * rate));
   for (let k = 0; k < taps; k++) {
     const ms = first * (last / first) ** ((k + 0.5 + 0.5 * rand()) / taps), fall = (first / ms) ** 0.55;
     const at = round(ms * rate / 1000), soft = new Filter(rate, 900 + 7000 * fall, 0.5), gain = 0.42 * strength * fall * (rand() < 0 ? -1 : 1);
     for (let i = 0, n = min(dry.length, out.length - at); i < n; i++) out[at + i] += gain * soft.step(dry[i]).low;
+    yield;
   }
 }
 
@@ -90,7 +95,7 @@ interface Blast {
 
 /** A blast: a pressure edge, paper that tears in a few uneven rips, a broad rush of air, and the hearth and the room throwing
  *  it back in soft waves that open out behind it. All of it is noise. Nothing in it rings. */
-function bang(rate: number, seed: number, { size, length, rip, air, deep, top, attack, warm, open, tail }: Blast): Clip {
+function* bang(rate: number, seed: number, { size, length, rip, air, deep, top, attack, warm, open, tail }: Blast): Slices<Clip> {
   const out = new Float32Array(round(length * rate)), rand = noise(seed), any = () => abs(rand());
   const rips = Array.from({ length: 5 + Math.floor(4 * any()) }, (_, k) => ({
     at: k && 0.016 * size ** 0.6 * any() ** 1.3, loud: k ? 0.2 + 0.65 * any() : 1, fades: (0.0009 + 0.0024 * any()) * size ** 0.4,
@@ -105,6 +110,7 @@ function bang(rate: number, seed: number, { size, length, rip, air, deep, top, a
   const heavy = new Filter(rate, 420, 0.5), middle = new Filter(rate, 1500, 0.5), rest = 1 - 0.58 * warm;
   let blow = 0, push = 0, answer = 0, murmur = 0;
   for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
     const t = i / rate, swell = sway.step(rand()).low;
     if (!(i & 7)) {
       rush.set(1500 + 9500 * exp(-t / (0.045 * slow)), 0.5);
@@ -129,14 +135,18 @@ function bang(rate: number, seed: number, { size, length, rip, air, deep, top, a
     out[i] = v;
   }
   const dull = new Filter(rate, top, 0.55);
-  for (let i = 0; i < out.length; i++) out[i] = dull.step(tanh(1.5 * out[i])).low;
+  for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
+    out[i] = dull.step(tanh(1.5 * out[i])).low;
+  }
   return finish(out, rate, 0.95, 0.2);
 }
 
 /** Many tiny snaps, thick at first and thinning out, as when a whole flower of stars goes off. */
-function crackle(rate: number, seed: number): Clip {
+function* crackle(rate: number, seed: number): Slices<Clip> {
   const out = new Float32Array(round(1.35 * rate)), rand = noise(seed);
   for (let k = 0; k < 62; k++) {
+    if (!(k & 3)) yield;
     const u = 0.5 + 0.5 * rand(), at = 0.02 + 1.2 * u ** 1.25, loud = 0.25 + 0.75 * abs(rand()) ** 2.2;
     const decay = 0.0011 + 0.0022 * abs(rand()), tone = new Filter(rate, 2300 + 2600 * abs(rand()), 1.1);
     const first = round(at * rate), n = min(out.length - first, round(0.022 * rate));
@@ -146,15 +156,16 @@ function crackle(rate: number, seed: number): Clip {
       out[first + i] += loud * (v.band + 0.35 * v.low + (i < 3 ? 0.5 - 0.3 * i : 0));
     }
   }
-  scatter(out, rate, rand, 0.4);
+  yield* scatter(out, rate, rand, 0.4);
   return finish(out, rate, 0.8, 0.05);
 }
 
 /** A breath of gas throws a shot out of its tube, and it hisses off. */
-function launch(rate: number, seed: number): Clip {
+function* launch(rate: number, seed: number): Slices<Clip> {
   const out = new Float32Array(round(0.4 * rate)), rand = noise(seed), puff = new Filter(rate, 700, 0.5), low = new Filter(rate, 210, 0.5), off = new Filter(rate, 2300, 0.6);
   const slow = 1 + 0.35 * rand(), wide = 1 + 0.3 * rand(), away = 0.6 + 0.5 * abs(rand());
   for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
     const t = i / rate;
     if (!(i & 7)) {
       puff.set(wide * (260 + 2600 * exp(-t / (0.013 * slow))), 0.5);
@@ -163,15 +174,16 @@ function launch(rate: number, seed: number): Clip {
     out[i] = 1.7 * puff.step(rand()).low * (1 - exp(-t / 0.0014)) * exp(-t / (0.03 * slow)) + 1.5 * low.step(rand()).low * (1 - exp(-t / 0.004)) * exp(-t / (0.045 * slow))
       + 0.24 * away * off.step(rand()).band * (1 - exp(-t / 0.02)) * exp(-t / 0.1);
   }
-  scatter(out, rate, rand, 0.5);
+  yield* scatter(out, rate, rand, 0.5);
   return finish(out, rate, 0.85, 0.06);
 }
 
 /** A rocket tears away. Its rush climbs in pitch as it gathers speed. */
-function rise(rate: number, seed: number): Clip {
+function* rise(rate: number, seed: number): Slices<Clip> {
   const out = new Float32Array(round(0.95 * rate)), rand = noise(seed), rush = new Filter(rate, 800, 1.2), low = new Filter(rate, 420), top = new Filter(rate, 3200);
   let spit = 0;
   for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
     const t = i / rate, n = rand();
     if (!(i & 7)) rush.set(620 + 2100 * min(1, t / 0.62) ** 1.4, 1.2);
     if (rand() > 1 - 220 / rate) spit = max(spit, 0.4 + 0.6 * abs(rand()));
@@ -183,13 +195,14 @@ function rise(rate: number, seed: number): Clip {
 }
 
 /** The steady sounds hold no pattern a loop could give away. Each is played in random stretches. */
-function hiss(rate: number, seed: number, kind: Hum['kind'], coarse = false): Clip {
+function* hiss(rate: number, seed: number, kind: Hum['kind'], coarse = false): Slices<Clip> {
   const out = new Float32Array(round(2.6 * rate)), rand = noise(seed);
   const [middle, q, pops, decay, floor, top] = kind === 'fuse' ? [3300, 0.8, 150, 0.0034, 0.34, 0.3]
     : kind === 'spin' ? [1700, 0.55, 70, 0.004, 0.75, 0.25] : coarse ? [1900, 0.6, 210, 0.0028, 0.3, 0.3] : [1300, 0.6, 60, 0.006, 0.8, 0.1];
   const band = new Filter(rate, middle, q), high = new Filter(rate, 3600), slow = new Filter(rate, 6), drift = new Filter(rate, 1.6), deep = new Filter(rate, 240);
   let spit = 0, turn = 0;
   for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
     const n = rand(), sway = 1 + 14 * slow.step(rand()).low, wander = max(-1, min(1, 55 * drift.step(rand()).low));
     if (!(i & 63) && kind !== 'fuse') band.set(middle * 2 ** (0.75 * wander), q);
     // Grains catch one by one, so the hiss is really a dense rattle. They come in flurries.
@@ -208,7 +221,7 @@ function hiss(rate: number, seed: number, kind: Hum['kind'], coarse = false): Cl
 }
 
 /** A cardboard tube lands on wood or coals: a dull pat and a scrape. */
-function pat(rate: number, seed: number): Clip {
+function* pat(rate: number, seed: number): Slices<Clip> {
   const out = new Float32Array(round(0.11 * rate)), rand = noise(seed), dull = new Filter(rate, 800 + 250 * rand(), 0.5), scrape = new Filter(rate, 2100, 0.6);
   const again = 0.014 + 0.012 * abs(rand());
   for (let i = 0; i < out.length; i++) {
@@ -219,9 +232,10 @@ function pat(rate: number, seed: number): Clip {
 }
 
 /** A fuse catches, or water ends it. */
-function spit(rate: number, seed: number, wet: boolean): Clip {
+function* spit(rate: number, seed: number, wet: boolean): Slices<Clip> {
   const out = new Float32Array(round((wet ? 0.5 : 0.3) * rate)), rand = noise(seed), band = new Filter(rate, 3000, 0.8);
   for (let i = 0; i < out.length; i++) {
+    if (!(i & REST)) yield;
     const t = i / rate;
     band.set(wet ? 1400 + 3600 * exp(-t / 0.1) : 2200 + 2600 * min(1, t / 0.1), 0.8);
     out[i] = band.step(rand()).band * (1 - exp(-t / (wet ? 0.004 : 0.018))) * exp(-t / (wet ? 0.12 : 0.075));
@@ -230,19 +244,22 @@ function spit(rate: number, seed: number, wet: boolean): Clip {
 }
 
 /** How the space around the hearth answers, for each ear: soft, dense, airy and without a distinct echo. */
-function room(rate: number): [Clip, Clip] {
-  return [11, 12].map((seed): Clip => {
-    const out = new Float32Array(round(1.1 * rate)), rand = noise(seed), soft = new Filter(rate, 6000, 0.5);
-    for (let i = round((0.007 + 0.002 * rand()) * rate); i < out.length; i++) {
-      const t = i / rate;
-      if (!(i & 31)) soft.set(900 + 6200 * exp(-t / 0.2), 0.5);
-      out[i] = soft.step(rand()).low * (1 - exp(-t / 0.02)) * (exp(-t / 0.07) + 0.5 * exp(-t / 0.24));
-    }
-    return finish(out, rate, 1, 0.2);
-  }) as [Clip, Clip];
+function* room(rate: number, seed: number): Slices<Clip> {
+  const out = new Float32Array(round(1.1 * rate)), rand = noise(seed), soft = new Filter(rate, 6000, 0.5), first = round((0.007 + 0.002 * rand()) * rate);
+  for (let i = first; i < out.length; i++) {
+    if (!(i & REST)) yield;
+    const t = i / rate;
+    if (!(i & 31)) soft.set(900 + 6200 * exp(-t / 0.2), 0.5);
+    out[i] = soft.step(rand()).low * (1 - exp(-t / 0.02)) * (exp(-t / 0.07) + 0.5 * exp(-t / 0.24));
+  }
+  return finish(out, rate, 1, 0.2);
 }
 
+/** In the order a first firework needs them. */
 const MAKERS = {
+  land: [4, (r: number, s: number) => pat(r, 700 + s)],
+  light: [2, (r: number, s: number) => spit(r, 800 + s, false)],
+  fuse: [1, (r: number, s: number) => hiss(r, 900 + s, 'fuse')],
   bang: [5, (r: number, s: number) => bang(r, 100 + s, { size: 1 + 0.08 * s, length: 0.95, rip: 1, air: 1, deep: 1.2, top: 15000, attack: 0.0003, warm: 0.55, open: 0.62, tail: 0.2 })],
   // Small ones differ more: some spit close by, some thud under the rest.
   snap: [10, (r: number, s: number) => bang(r, 200 + s, { size: 0.2 + 0.05 * (s * 7 % 10), length: 0.34, rip: 1.2 - 0.07 * (s * 3 % 10), air: 0.5 + 0.09 * (s * 3 % 10), deep: 0.3,
@@ -253,18 +270,21 @@ const MAKERS = {
   crackle: [3, (r: number, s: number) => crackle(r, 400 + s)],
   launch: [5, (r: number, s: number) => launch(r, 500 + s)],
   rise: [2, (r: number, s: number) => rise(r, 600 + s)],
-  land: [4, (r: number, s: number) => pat(r, 700 + s)],
-  light: [2, (r: number, s: number) => spit(r, 800 + s, false)],
   out: [2, (r: number, s: number) => spit(r, 850 + s, true)],
-  fuse: [1, (r: number, s: number) => hiss(r, 900 + s, 'fuse')],
   fountain: [2, (r: number, s: number) => hiss(r, 910 + s, 'fountain', s > 0)],
   spin: [1, (r: number, s: number) => hiss(r, 920 + s, 'spin')],
-} as const satisfies Record<Cue['kind'] | Hum['kind'], readonly [number, (rate: number, version: number) => Clip]>;
+} as const satisfies Record<Cue['kind'] | Hum['kind'], readonly [number, (rate: number, version: number) => Slices<Clip>]>;
 export type Sound = keyof typeof MAKERS;
 export const SOUNDS = Object.keys(MAKERS) as Sound[];
 
-/** One version of a sound at a sample rate. */
-export const clip = (name: Sound, version: number, rate: number): Clip => MAKERS[name][1](rate, version);
+/** One version of a sound at a sample rate, worked out in one go. */
+export function clip(name: Sound, version: number, rate: number): Clip {
+  const work = MAKERS[name][1](rate, version);
+  for (;;) {
+    const { done, value } = work.next();
+    if (done) return value;
+  }
+}
 export const versions = (name: Sound): number => MAKERS[name][0];
 
 /** Loudness beside the fire, and how much of it the room returns. */
@@ -277,9 +297,59 @@ const MOST = 18, LOUD = 26, HUMS = 6;
 
 interface Voice { level: GainNode; place: StereoPannerNode; sources: Set<AudioBufferSourceNode>; next: number; volume: number }
 
-/** Clips outlast a relight or a muted spell. */
-const kits = new Map<number, Partial<Record<Sound, AudioBuffer[]>>>();
-let making = false;
+/** The clips and the echo of the room at one sample rate. They outlast a relight or a muted spell. */
+class Kit {
+  private readonly made: Partial<Record<Sound, AudioBuffer[]>> = {};
+  /** Settles once the room can answer and every version is there. */
+  readonly room: Promise<AudioBuffer>;
+  readonly ready: Promise<void>;
+
+  constructor(private readonly context: BaseAudioContext) {
+    this.room = this.answer();
+    this.ready = this.room.then(() => this.fill());
+  }
+
+  /** The versions there are by now. */
+  get(name: Sound): readonly AudioBuffer[] {
+    return this.made[name] ??= [];
+  }
+
+  private async answer(): Promise<AudioBuffer> {
+    const { sampleRate } = this.context;
+    return this.keep([await calmly(room(sampleRate, 11)), await calmly(room(sampleRate, 12))], sampleRate);
+  }
+
+  /** One version of everything first, so a quick thrower hears each kind in time. */
+  private async fill(): Promise<void> {
+    for (let v = 0; v < Math.max(...SOUNDS.map(versions)); v++) for (const name of SOUNDS) if (v < versions(name)) {
+      // A shell far up has no top to lose, so half the samples do.
+      const rate = this.context.sampleRate / (name === 'burst' || name === 'launch' ? 2 : 1);
+      (this.made[name] ??= []).push(this.keep([await calmly(MAKERS[name][1](rate, v))], rate));
+    }
+  }
+
+  private keep(sides: Clip[], rate: number): AudioBuffer {
+    const buffer = this.context.createBuffer(sides.length, sides[0].length, rate);
+    sides.forEach((side, i) => buffer.copyToChannel(side, i));
+    return buffer;
+  }
+}
+const kits = new Map<number, Kit>();
+
+/** When the clips have to rest again, so many short ones do not run on as one long one. */
+let rest = 0;
+
+/** Works through the slices a few milliseconds at a time. */
+async function calmly<T>(work: Slices<T>): Promise<T> {
+  for (;;) {
+    if (performance.now() > rest) {
+      await new Promise(next => setTimeout(next));
+      rest = performance.now() + 3;
+    }
+    const { done, value } = work.next();
+    if (done) return value;
+  }
+}
 
 const random = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
 
@@ -291,12 +361,13 @@ export class Reports {
   private readonly playing = new Set<AudioBufferSourceNode>();
   private readonly voices = new Map<number, Voice>();
   private readonly last: Partial<Record<Sound, number>> = {};
-  private readonly kit: Partial<Record<Sound, AudioBuffer[]>>;
+  private readonly kit: Kit;
+  /** Settles once every sound is worked out. */
+  readonly ready: Promise<void>;
 
   constructor(private readonly context: BaseAudioContext, out: AudioNode) {
-    const rate = context.sampleRate;
-    let kit = kits.get(rate);
-    if (!kit) kits.set(rate, kit = {});
+    let kit = kits.get(context.sampleRate);
+    if (!kit) kits.set(context.sampleRate, kit = new Kit(context));
     this.kit = kit;
     this.dry = context.createGain();
     this.wet = context.createGain();
@@ -310,35 +381,10 @@ export class Reports {
     press.release.value = 0.035;
     this.end = context.createWaveShaper();
     this.end.curve = Float32Array.from({ length: 1025 }, (_, i) => 0.72 * tanh(1.35 * (i / 512 - 1)) / tanh(1.35));
-    const convolver = context.createConvolver(), answer = room(rate);
-    const buffer = context.createBuffer(2, answer[0].length, rate);
-    answer.forEach((side, i) => buffer.copyToChannel(side, i));
-    convolver.buffer = buffer;
+    const convolver = context.createConvolver();
+    this.ready = kit.room.then(answer => { convolver.buffer = answer; }).then(() => kit.ready);
     this.wet.connect(convolver).connect(press);
     this.dry.connect(press).connect(this.end).connect(out);
-    void this.prepare();
-  }
-
-  /** Works out the clips a few milliseconds at a time, before the first one is due. */
-  private async prepare(): Promise<void> {
-    if (making) return;
-    making = true;
-    for (const name of SOUNDS) for (let v = 0; v < versions(name); v++) {
-      if (this.kit[name]?.[v]) continue;
-      await new Promise(done => setTimeout(done));
-      this.take(name, v);
-    }
-    making = false;
-  }
-
-  private take(name: Sound, version: number): AudioBuffer {
-    const made = this.kit[name] ??= [];
-    if (made[version]) return made[version];
-    // A shell far up has no top to lose, so half the samples do.
-    const rate = this.context.sampleRate / (name === 'burst' || name === 'launch' ? 2 : 1), samples = clip(name, version, rate);
-    const buffer = this.context.createBuffer(1, samples.length, rate);
-    buffer.copyToChannel(samples, 0);
-    return made[version] = buffer;
   }
 
   private source(buffer: AudioBuffer, rate: number): AudioBufferSourceNode {
@@ -353,11 +399,13 @@ export class Reports {
     const [level, share] = LEVELS[name], volume = level * power;
     if (volume < 0.004 || this.playing.size >= (volume > 0.3 ? LOUD : MOST)) return;
     // Never the same version twice in a row.
-    const all = versions(name), before = this.last[name];
+    const made = this.kit.get(name), all = made.length, before = this.last[name];
+    // A slow phone may still be working on it. Silence is better there than a stutter.
+    if (!all) return;
     let version = Math.floor(random(0, before === undefined || all < 2 ? all : all - 1));
     if (before !== undefined && all > 1 && version >= before) version++;
     this.last[name] = version;
-    const source = this.source(this.take(name, version), rate * random(0.93, 1.08));
+    const source = this.source(made[version], rate * random(0.93, 1.08));
     const gain = this.context.createGain(), place = this.context.createStereoPanner(), send = this.context.createGain();
     gain.gain.value = volume;
     send.gain.value = share;
@@ -417,8 +465,9 @@ export class Reports {
     // A spinner winds up from a low rush and follows the turns in the picture.
     const tone = pitch === undefined ? undefined : kind === 'spin' ? min(1.45, 0.4 + 0.72 * pitch) : pitch;
     if (tone) for (const s of voice.sources) s.playbackRate.setTargetAtTime(tone, now, kind === 'spin' ? 0.04 : 0.25);
-    if (voice.next > now + 0.1) return;
-    const buffer = this.take(kind, Math.floor(random(0, versions(kind)))), fade = 0.09, span = random(0.7, 1.5);
+    const made = this.kit.get(kind);
+    if (!made.length || voice.next > now + 0.1) return;
+    const buffer = made[Math.floor(random(0, made.length))], fade = 0.09, span = random(0.7, 1.5);
     const rate = tone ?? random(0.9, 1.12);
     const at = max(now, voice.next), source = this.source(buffer, rate), shape = this.context.createGain();
     shape.gain.setValueAtTime(0, at);

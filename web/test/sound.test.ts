@@ -438,8 +438,32 @@ function ears() {
   return { context, live, pass, played: () => played, reports: new Reports(context as unknown as BaseAudioContext, {} as AudioNode) };
 }
 
-test('a storm of fireworks keeps a bounded number of voices and leaves none behind', () => {
+test('the sounds of the fireworks are worked out in between, and one that is not ready is skipped', async () => {
   const { reports, live, pass } = ears();
+  const all = () => reports.step([{ kind: 'bang', x: 0, power: 1 }, { kind: 'light', x: 0, power: 1 }], [{ id: 1, kind: 'fuse', x: 0, level: 1 }], x => x);
+  all();
+  assert.equal(live.size, 0);
+  // The page gets its turn while they are made.
+  let turns = 0, done = false;
+  void reports.ready.then(() => { done = true; });
+  while (!done) {
+    turns++;
+    await new Promise(next => setTimeout(next));
+  }
+  assert.ok(turns > 3, `${turns}`);
+  all();
+  assert.equal(live.size, 3);
+  pass(9);
+  // The next pile finds them ready.
+  const again = ears();
+  await again.reports.ready;
+  again.reports.step([{ kind: 'bang', x: 0, power: 1 }], [], x => x);
+  assert.equal(again.live.size, 1);
+});
+
+test('a storm of fireworks keeps a bounded number of voices and leaves none behind', async () => {
+  const { reports, live, pass } = ears();
+  await reports.ready;
   let most = 0;
   for (let i = 0; i < 600; i++) {
     const cues = i % 3 ? [] : (['bang', 'snap', 'burst', 'launch', 'crackle', 'land'] as const).map(kind => ({ kind, x: 0, power: 1 }));
@@ -456,8 +480,9 @@ test('a storm of fireworks keeps a bounded number of voices and leaves none behi
   assert.equal(live.size, 0);
 });
 
-test('a mute, a pause or a new fire ends the fireworks at once', () => {
+test('a mute, a pause or a new fire ends the fireworks at once', async () => {
   const { reports, live, pass } = ears();
+  await reports.ready;
   reports.step([{ kind: 'bang', x: 0, power: 1 }], [{ id: 1, kind: 'fountain', x: 0, level: 1 }], x => x);
   assert.equal(live.size, 2);
   reports.stop();
