@@ -279,6 +279,36 @@ test('a blast shoves the wood beside it, spares the far end of the pile and thro
   }
 });
 
+test('one firecracker leaves the pile in the hearth in a wide and in a tall window', () => {
+  for (const [w, h] of [[1280, 720], [390, 844]]) for (const [seed, at] of [[1, -0.6], [2, 0], [3, 0.6]]) {
+    const fire = hearth(seed, w, h), half = fire.scene.halfWidth;
+    burn(fire, 3);
+    const id = fire.offer('cracker', at * half, 0.3)!;
+    fire.fireworks.release(id, [0, 0, 0]);
+    burn(fire, 0.8);
+    const before = fire.scene.logs;
+    fire.fireworks.pieces[0].kelvin = 900;
+    burn(fire, 5);
+    assert.ok(!fire.fireworks.pieces.length, 'it went off');
+    let most = 0;
+    for (const log of before) {
+      const now = fire.scene.logs.find(l => l.grain === log.grain);
+      assert.ok(now, `${w}x${h} seed ${seed}: every piece stays`);
+      assert.ok(Math.min(Math.abs(now.a[0]), Math.abs(now.b[0])) < half, 'in sight');
+      most = Math.max(most, reach(now.a, log.a), reach(now.b, log.b));
+    }
+    assert.ok(most > 0.005 && most < 0.16, `${w}x${h} seed ${seed}: moved ${most}`);
+  }
+});
+
+test('no number of blasts drives wood past the limit', () => {
+  let { scene } = hearth(2, 1280, 720);
+  const [log] = scene.logs, under: V3 = [(log.a[0] + log.b[0]) / 2, Math.min(log.a[1], log.b[1]) - 0.06, (log.a[2] + log.b[2]) / 2];
+  for (let i = 0; i < 12; i++) scene = scene.blast(under, 1);
+  const speeds = scene['pile'].map(p => Math.hypot(p.vx, p.vy, p.vz));
+  assert.ok(Math.max(...speeds) > 1 && Math.max(...speeds) <= 1.2501, `${Math.max(...speeds)} m/s`);
+});
+
 test('a storm of blasts keeps the wood in the hearth at a sane speed', () => {
   const fire = hearth(2, 1280, 720), count = fire.scene.logs.length;
   burn(fire, 5);

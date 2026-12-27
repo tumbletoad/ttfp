@@ -606,8 +606,7 @@ export class Scene {
       const k = span > 1e-4 ? 1 / span : 0;
       // The bed throws the blast back up. Depth has the least room.
       const push: V3 = [away[0] * k * shove, (0.75 * away[1] * k + 0.4) * shove, 0.55 * away[2] * k * shove];
-      const room = Math.max(0, BLAST.most - Math.hypot(p.vx, p.vy, p.vz)) / Math.max(shove, 1e-6);
-      const share = Math.min(1, room);
+      const share = Math.min(1, Math.max(0, BLAST.most - Math.hypot(p.vx, p.vy, p.vz)) / Math.hypot(...push));
       p.vx += share * push[0]; p.vy += share * push[1]; p.vz += share * push[2];
       const lever = t * p.mass * p.invPitch * share, turn = (rate: number, more: number) =>
         Math.min(BLAST.turn, Math.max(-BLAST.turn, rate + more));
