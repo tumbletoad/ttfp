@@ -446,6 +446,8 @@ async function start(): Promise<void> {
   const bar = document.querySelector<HTMLElement>('#bar')!;
   const held = document.querySelector<HTMLElement>('#held')!;
   const lay = held.querySelector<HTMLButtonElement>('#lay')!;
+  // Its words can wrap. What hangs below it goes down with them.
+  new ResizeObserver(() => { if (held.offsetHeight) document.documentElement.style.setProperty('--held', held.offsetHeight + 'px'); }).observe(held);
   const intent = document.querySelector<HTMLButtonElement>('#intent')!;
   const cueText = intent.querySelector('span')!;
   let cue = '';
@@ -662,13 +664,19 @@ async function start(): Promise<void> {
     // A notch pushes down everything at the top.
     const notch = parseFloat(safe.top), top = Math.max(inset, notch), figures = notch + 50 * scale;
     const label = (beneath && meter.shown ? figures + 6 : top) + LABEL + 2;
-    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom, label }, [across, high] = flat ? FLAT : TALL;
     const below = Math.max(0, parseFloat(safe.marginBottom) - 10);
     // The meter's figures use the first 300 px of its canvas. In a narrow window the menu goes below them.
     const lower = meter.shown && 300 * scale + 8 > innerWidth - side - 48 * ui;
     document.body.classList.toggle('below', lower);
     // Beside or above the readings a finger finds the key that puts them away.
-    const finger = !document.body.classList.contains('mouse'), key = OFF * ui, beside = strip[0] + key + 12 <= innerWidth;
+    const finger = !document.body.classList.contains('mouse');
+    // The tiles drop in over the top fifth, or a little past themselves in a short window.
+    const foot = bar.offsetTop + bar.offsetHeight;
+    zone = Math.max(innerHeight / 5, foot + 12);
+    style.setProperty('--zone', zone + 'px');
+    const under = (finger ? label + 8 : Math.max(label + 8, zone)) + (pairs ? 2 : 1) * (rackTile + 4) + 6;
+    const space = { w: innerWidth, h: innerHeight, ui, tiles: bottom, label, rack: under, hover: !finger }, [across, high] = flat ? FLAT : TALL;
+    const key = OFF * ui, beside = strip[0] + key + 12 <= innerWidth;
     document.body.classList.toggle('beside', beside);
     let menu = finger ? { wide: side + key, low: (lower ? figures : top) + 52 * ui } : undefined;
     const instrument = { ...space, across: across * probe, high: high * probe, foot: 0, slim: false, menu };
@@ -688,9 +696,6 @@ async function start(): Promise<void> {
     meter.place(scale);
     style.setProperty('--meter-bottom', `calc(env(safe-area-inset-top) + ${digits.style.height})`);
     fitNames();
-    // The tiles drop in over the top fifth, or a little past themselves in a short window.
-    const foot = bar.offsetTop + bar.offsetHeight;
-    zone = Math.max(innerHeight / 5, foot + 12);
     // Names hang below the last row, so they cover no tile, and stay inside the window.
     for (const t of tiles) {
       const from = t === gear ? { offsetLeft: 0, offsetTop: 0 } : bar;

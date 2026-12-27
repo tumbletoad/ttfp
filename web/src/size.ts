@@ -18,8 +18,9 @@ const SCALE = 84;
 
 /** The window, the scale of its text, and what stands in it: its width and height above the bottom edge, and the gap below it.
  *  A finger also has the menu button at the top right: how far it reaches in and down.
- *  The tool's label hangs at the top or below the meter: how far down it reaches. */
-export interface Stand { w: number; h: number; ui: number; across: number; high: number; foot: number; slim: boolean; tiles: number; menu?: { wide: number; low: number }; label?: number }
+ *  The tool's label hangs at the top or below the meter, with the rack of fireworks under it: how far down each reaches.
+ *  With `hover` the aim follows a mouse. */
+export interface Stand { w: number; h: number; ui: number; across: number; high: number; foot: number; slim: boolean; tiles: number; menu?: { wide: number; low: number }; label?: number; rack?: number; hover?: boolean }
 
 /** Where the instrument or the bare readings leave the spot at x, y in sight: how far to the right of the middle
  *  and above the usual place. An instrument steps aside where the window has the width. Everything else goes up. */

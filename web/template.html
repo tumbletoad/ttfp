@@ -171,8 +171,10 @@ body:not(.carrying) .named .tip, .carrying #sweep .tip { opacity: 1; }
 .tossing #rack { opacity: .25; pointer-events: none; }
 body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) #rack { opacity: 0; pointer-events: none; }
 /* The thermometer has the bottom of the window. */
-.measuring #rack { bottom: auto; top: calc(var(--top) + 54px * var(--ui)); }
-.measuring #rack .tip { bottom: auto; top: calc(100% + 11px); }
+.measuring:not(:has(#thermo.raised)) #rack { bottom: auto; top: calc(var(--hang) + var(--held, 46px) + 8px); }
+/* A mouse would call the tiles on its way to a higher place. */
+.mouse.measuring:not(:has(#thermo.raised)) #rack { top: max(var(--hang) + var(--held, 46px) + 8px, var(--zone)); }
+.measuring:not(:has(#thermo.raised)) #rack .tip { bottom: auto; top: calc(100% + 11px); }
 .measuring.tools #rack { opacity: 0; pointer-events: none; }
 
 /* A quiet handle shows where the tiles are. */
@@ -185,8 +187,9 @@ body:is(.carrying, .sweeping, .lifting, :has(dialog[open])) #rack { opacity: 0; 
 body.controls:not(.tools, .aiming, .carrying, .sweeping) #cue { opacity: .75; }
 body.measuring:not(.mouse, .remote) #cue { opacity: 0; }
 
+#held, #tend-said:not(.said), #rack { --hang: var(--top); }
 #held, #tend-said:not(.said) {
-  position: fixed; top: var(--top); left: var(--left); right: var(--right); width: max-content; max-width: calc(100vw - var(--left) - var(--right)); margin: 0 auto; z-index: 1;
+  position: fixed; top: var(--hang); left: var(--left); right: var(--right); width: max-content; max-width: calc(100vw - var(--left) - var(--right)); margin: 0 auto; z-index: 1;
   border: 1px solid #a3694099; border-radius: 12px; box-shadow: 0 4px 16px #0009; background: linear-gradient(160deg, #2d2119f2, #191613f2 65%);
   font-size: calc(14px * var(--ui)); transition: top .22s;
 }
@@ -211,13 +214,13 @@ body:not(.mouse, .remote, .tools) :is(#held, #tend-said:not(.said)) { max-width:
 .mouse:not(.remote) #intent kbd { display: inline-block; }
 .mouse.tools:not(.remote) #held:not(:focus-within, .failed) { opacity: 0; }
 #tend-said:not(.said) { box-sizing: border-box; display: grid; align-items: center; min-height: 46px; padding: 0 1em; text-align: center; pointer-events: none; }
-body.tools :is(#held, #tend-said:not(.said)) { top: calc(var(--bar-bottom) + 10px); }
+body.tools :is(#held, #tend-said:not(.said)) { --hang: calc(var(--bar-bottom) + 10px); }
 /* Leave a line for the name of a tile. */
-body.tools:has(.named) :is(#held, #tend-said:not(.said)) { top: calc(var(--bar-bottom) + 16px + 26px * var(--ui)); }
+body.tools:has(.named) :is(#held, #tend-said:not(.said)) { --hang: calc(var(--bar-bottom) + 16px + 26px * var(--ui)); }
 /* Where the meter has no room beside the tiles, they take its place while they are down. A narrow window has none beside the hint either. */
-body.beneath:not(.tools) #meter:not([hidden]) ~ :is(#held, #tend-said:not(.said)) { top: calc(var(--meter-bottom) + 6px); }
+body.beneath:not(.tools) #meter:not([hidden]) ~ :is(#held, #tend-said:not(.said), #rack) { --hang: calc(var(--meter-bottom) + 6px); }
 /* Raised, the thermometer or its readings come up to the hint. It then goes to the very top, in the meter's place. */
-body:has(#thermo.under:not([hidden])):not(.tools) #meter ~ :is(#held, #tend-said:not(.said)) { top: max(4px, env(safe-area-inset-top)); }
+body:has(#thermo.under:not([hidden])):not(.tools) #meter ~ :is(#held, #tend-said:not(.said), #rack) { --hang: max(4px, env(safe-area-inset-top)); }
 /* There it has the height of one button. Longer words wrap inside it, a little smaller where the window is narrow. */
 body:has(#thermo.lifted:not([hidden])):not(.tools) :is(#held, #tend-said:not(.said)) { flex-wrap: nowrap; line-height: 1.15; }
 body.stacked:has(#thermo.lifted:not([hidden])):not(.tools) :is(#held.failed, #held:has(#lay:not([hidden])), #tend-said:not(.said)) { font-size: min(14px * var(--ui), 17px); }

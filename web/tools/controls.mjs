@@ -100,6 +100,9 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
     };
   };
   const settle = (page, ms = 350) => page.waitForTimeout(ms);
+  /** The fireworks in the hearth, and the kind that is chosen in the rack. */
+  const lit = page => page.evaluate(() => ttfp.fireworks);
+  const chosen = page => page.evaluate(() => [...document.querySelectorAll('[data-firework][aria-checked=true]')].map(b => b.dataset.firework).join());
   /** Fingers at places on the screen, also while the page is zoomed. */
   const screen = async (page) => {
     const cdp = await page.context().newCDPSession(page);
@@ -1313,8 +1316,6 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
     // Calling the tiles or sending them away never uses the tool in hand.
     // Repeated throws need no menu, whatever they come from.
     async fireworks() {
-      const lit = page => page.evaluate(() => ttfp.fireworks);
-      const chosen = page => page.evaluate(() => [...document.querySelectorAll('[data-firework][aria-checked=true]')].map(b => b.dataset.firework).join());
       const f = await open(1280, 720), { page } = f, { mouse, keyboard } = page;
       await f.embers();
       assert.ok(!await page.isVisible('#rack'), 'nothing shows until the tool is chosen');
@@ -1450,6 +1451,63 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         assert.deepEqual(t.errors, []);
         await t.close();
       }
+      return f;
+    },
+    /** With the thermometer out the rack leaves its place. It stays in reach there, and covers nothing. */
+    async 'fireworks-measured'() {
+      const f = await open(1280, 900), { page } = f, { mouse, keyboard } = page;
+      const middle = async kind => { const b = await page.locator(`[data-firework=${kind}]`).boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+      await f.embers();
+      await mouse.move(640, 500);
+      await keyboard.press('0');
+      await keyboard.press('c');
+      await clear(f, 'the rack beside the thermometer');
+      await mouse.move(...await middle('rocket'), { steps: 15 });
+      await settle(page);
+      assert.ok(!await f.has('tools'), 'the way to the rack does not call the tiles');
+      await mouse.click(...await middle('rocket'));
+      await settle(page, 100);
+      assert.equal(await chosen(page), 'rocket');
+      assert.equal((await lit(page)).length, 0, 'and the choice throws nothing');
+      for (const measuring of [true, false]) {
+        if (!measuring) await keyboard.press('Escape').then(() => page.evaluate(() => document.querySelector('#thermo').hidden || document.querySelector('[data-off]').click())).then(() => keyboard.press('c'));
+        const what = measuring ? 'with the thermometer' : 'without it', laid = (await lit(page)).length, at = await middle('fountain');
+        await mouse.move(...at);
+        await mouse.down();
+        await mouse.move(640, 480, { steps: 8 });
+        await settle(page, 80);
+        assert.equal((await lit(page)).length, laid + 1, `${what}: it comes along`);
+        await mouse.move(...at, { steps: 8 });
+        await mouse.up();
+        await settle(page, 100);
+        assert.equal((await lit(page)).length, laid, `${what}: back in the rack it throws nothing`);
+      }
+      const small = async (w, h) => {
+        const t = await open(w, h, { touch: true, reduced: true }), what = `${w}x${h}`;
+        await t.page.keyboard.press('h');
+        await t.page.tap('#embers');
+        for (const y of [0.6, 0.9]) {
+          await t.page.touchscreen.tap(w / 2, h * 0.5);
+          await t.page.keyboard.press('t');
+          await t.page.touchscreen.tap(w / 2, h * y);
+          await t.page.keyboard.press('c');
+          for (const kind of ['string', 'cracker', 'cake']) {
+            await t.page.tap(`[data-firework=${kind}]`);
+            assert.equal(await chosen(t.page), kind, what);
+            await clear(t, `${what}, ${kind}, aimed at ${y}`);
+          }
+          const laid = (await lit(t.page)).length;
+          await t.page.tap('#lay');
+          await settle(t.page, 80);
+          assert.equal((await lit(t.page)).length, laid + 1, `${what}: Add for me`);
+          await t.shot(`fireworks-measured-${what}-${y}`);
+          await t.page.tap('#intent');
+          await t.page.evaluate(() => document.querySelector('[data-off]').click());
+        }
+        assert.deepEqual(t.errors, []);
+        await t.close();
+      };
+      await Promise.all([small(320, 568), small(844, 390), small(236, 420)]);
       return f;
     },
     /** A kept firework shows again by itself, and one that cannot be drawn does not stay unseen. */
