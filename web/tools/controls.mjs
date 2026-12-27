@@ -1556,14 +1556,14 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         };
       };
       const f = await open(1280, 720, { init: count }), { page } = f, clip = { x: 200, y: 580, width: 100, height: 110 };
-      /** How many pixels are bluer than red. The fountain has blue stripes and the coals never look blue. */
+      /** Red light from the coals can outshine the blue stripes. Blue still exceeds green on the stripes alone. */
       const blue = async () => page.evaluate(async shot => {
         const image = await createImageBitmap(await (await fetch('data:image/png;base64,' + shot)).blob());
         const context = new OffscreenCanvas(image.width, image.height).getContext('2d');
         context.drawImage(image, 0, 0);
         const { data } = context.getImageData(0, 0, image.width, image.height);
         let n = 0;
-        for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i] + 5) n++;
+        for (let i = 0; i < data.length; i += 4) if (data[i + 2] > data[i + 1] + 10) n++;
         return n;
       }, (await page.screenshot({ clip })).toString('base64'));
       await f.embers();
