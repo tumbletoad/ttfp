@@ -3400,6 +3400,34 @@ test('a bare hand moves a firework that waits, and Remove takes it away without 
   assert.deepEqual(h.grains(), wood);
 });
 
+test('Remove takes what shows, a firework or the wood before it, and no more in one stroke', () => {
+  const hit = hearth().fire.scene.pick(0, 0.24)!, [x, , z] = hit.point, grain = hit.log.grain;
+  for (const pointerType of ['mouse', 'touch']) for (const wobble of [0, 0.006]) {
+    const lay = (depth: number) => {
+      const h = hearth();
+      h.fire.fireworks.add('cake', [x, 0.24 + SLANT * (z + depth), z + depth]);
+      h.hands.select('sweep');
+      return h;
+    };
+    const click = (h: ReturnType<typeof hearth>) => {
+      h.send(h.canvas, 'pointerdown', 0, 0.24, { pointerType, button: 0, buttons: 1 });
+      if (wobble) h.send(h.window, 'pointermove', wobble, 0.24, { pointerType, button: 0, buttons: 1 }, 200);
+      h.send(h.window, 'pointerup', wobble, 0.24, { pointerType, button: 0, buttons: 0 });
+    };
+    const what = `${pointerType}, moved ${wobble}`, wood = hearth().grains();
+    const before = lay(0.08);
+    click(before);
+    assert.equal(before.fire.fireworks.pieces.length, 0, what);
+    assert.deepEqual(before.grains(), wood, `${what}: the wood behind it stays`);
+    click(before);
+    assert.ok(!before.grains().includes(grain), `${what}: the next press takes that`);
+    const behind = lay(-0.12);
+    click(behind);
+    assert.ok(!behind.grains().includes(grain), what);
+    if (!wobble) assert.equal(behind.fire.fireworks.pieces.length, 1, `${what}: a firework behind the wood stays`);
+  }
+});
+
 test('keys lay and change fireworks, and a held key lays only one', () => {
   const h = hearth();
   h.hands.select('firework', true);

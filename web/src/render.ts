@@ -520,13 +520,13 @@ export class Renderer {
   }
 
   /** The topmost spent piece under a press, as the call that takes it. Once it has faded by itself that takes nothing. */
-  spent(scene: Scene, x: number, y: number): (() => boolean) | undefined {
+  spent(scene: Scene, x: number, y: number, front = -Infinity): (() => boolean) | undefined {
     for (let i = this.fades.length - 1; i >= 0; i--) {
       const f = this.fades[i];
       const saved = this.spentAt(f, (x + scene.halfWidth) / scene.pitch, (VIEW_HEIGHT - y) / scene.pitch);
       if (!saved) continue;
       const old = scene.pickSaved(x, y, saved);
-      if (!old || old.log.grain !== f.grain) continue;
+      if (!old || old.log.grain !== f.grain || old.point[2] < front) continue;
       // Match the last drawn pile and the one-code depth tolerance in remnant().
       const live = scene.pickSaved(x, y, this.poses.logs.map(l => this.poses.shown?.get(l.grain) ?? l));
       const depth = (z: number) => Math.round(255 * Math.max(0, Math.min(1, (z - WALL) / SPAN_Z)));

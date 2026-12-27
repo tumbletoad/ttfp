@@ -289,9 +289,10 @@ export class Fire {
     this.renderer.fade(this.scene, log, left.slot, left.state, crumbs ? lasts(crumbs) : LEAVE_FADE, spent?.supports, spent?.onBed, crumbs);
   }
 
-  /** A spent piece under a press, as the call that sweeps it away. */
+  /** A spent piece under a press, as the call that sweeps it away. A firework in front of it goes first. */
   spent(x: number, y: number): (() => boolean) | undefined {
-    const take = this.renderer.spent(this.scene, x, y);
+    const firework = this.fireworks.active ? this.fireworks.pick(x, y, 0) : undefined;
+    const take = this.renderer.spent(this.scene, x, y, firework && this.fireworks.face(firework, x, y, 0));
     return take && (() => {
       const swept = take();
       if (swept) this.sound?.brush(x, 0.4);
@@ -496,10 +497,8 @@ export class Fire {
 
   /** Take a waiting firework shown at a point of the picture, unless wood stands before it. */
   grab(x: number, y: number): number | undefined {
-    const piece = this.fireworks.active ? this.fireworks.pick(x, y) : undefined;
+    const piece = this.fireworks.active ? this.fireworks.pick(x, y, undefined, this.scene.pick(x, y, this.shown)?.point[2]) : undefined;
     if (!piece || (piece.state !== 'ready' && piece.state !== 'lit')) return undefined;
-    const wood = this.scene.pick(x, y, this.shown)?.point[2] ?? -1;
-    if (wood > Math.max(piece.a[2], piece.b[2]) + 0.005) return undefined;
     piece.held = true;
     return piece.id;
   }

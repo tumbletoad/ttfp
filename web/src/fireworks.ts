@@ -276,15 +276,25 @@ export class Fireworks {
     return true;
   }
 
-  /** The piece shown at a point of the picture, the nearest to the viewer first. */
-  pick(x: number, y: number, slack = 0.008): Piece | undefined {
-    let found: Piece | undefined, front = -Infinity;
+  /** How near the viewer a piece shows at a point of the picture, with some slack around it. */
+  face(p: Piece, x: number, y: number, slack = 0.008): number | undefined {
+    const { foot, head } = SHAPES[p.kind];
+    const ax = p.a[0], ay = p.a[1] - SLANT * p.a[2], dx = p.b[0] - ax, dy = p.b[1] - SLANT * p.b[2] - ay;
+    const u = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1), r = foot + u * (head - foot);
+    const across = x - ax - u * dx, up = y - ay - u * dy, lean = 1 + SLANT * SLANT;
+    if (Math.hypot(across, up) >= r + slack) return undefined;
+    // Where the line of sight meets the round body.
+    const round = Math.sqrt(Math.max(0, lean * (r * r - across * across) - up * up));
+    return p.a[2] + u * (p.b[2] - p.a[2]) + (round - SLANT * up) / lean;
+  }
+
+  /** The piece shown at a point of the picture, the nearest to the viewer first. What stands at depth `wood` hides those behind it. */
+  pick(x: number, y: number, slack?: number, wood = -Infinity): Piece | undefined {
+    let found: Piece | undefined, front = wood;
     for (const p of this.pieces) {
-      const { foot, head } = SHAPES[p.kind];
-      const ax = p.a[0], ay = p.a[1] - SLANT * p.a[2], dx = p.b[0] - ax, dy = p.b[1] - SLANT * p.b[2] - ay;
-      const u = clamp(((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
-      if (Math.hypot(x - ax - u * dx, y - ay - u * dy) < foot + u * (head - foot) + slack && p.a[2] > front) {
-        front = p.a[2];
+      const z = this.face(p, x, y, slack);
+      if (z !== undefined && z > front) {
+        front = z;
         found = p;
       }
     }

@@ -1,6 +1,6 @@
 import { BED_TOP, FLOOR, SLANT, SPAN_Z, VIEW_HEIGHT } from './camera';
 import type { Fire, Tool } from './fire';
-import { type Firework, FIREWORKS } from './fireworks';
+import { type Firework, FIREWORKS, type Piece } from './fireworks';
 import { axes } from './poses';
 import { grip, type Hit, inFrame, leaves, type Log, type Scene, smooth, swingYaw, type WoodKind } from './scene';
 import { chopAt } from './wood';
@@ -259,6 +259,8 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   /** The path of a finger that has not swept anything yet. */
   let waiting: PointerEvent[] | undefined;
   let spentStart = false;
+  /** The fireworks this stroke took. What lay behind them waits for the next one. */
+  const cleared: Piece[] = [];
   /** Takes the spent piece that finger went down on. */
   let takeSpent: (() => boolean) | undefined;
   let stroke: { down: PointerEvent; path: Point[]; fired: boolean; wait: number } | undefined;
@@ -428,14 +430,18 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
   function erase(at: Point, from?: Point, path?: PointerEvent[]) {
     const covered = cover();
     if (!from && !covered(at) && fire().sweepSpent(at.x, at.y)) return 'spent';
-    const { scene, shown } = fire();
+    const { scene, shown, fireworks } = fire();
     const grains = new Set<number>();
     const pick = (x: number, y: number) => {
       if (Math.abs(x) > scene.halfWidth || y < 0 || y > VIEW_HEIGHT || covered({ x, y })) return;
+      if (cleared.some(p => fireworks.face(p, x, y) !== undefined)) return;
       const hit = scene.pick(x, y, shown);
-      if (hit) grains.add(hit.log.grain);
-      const firework = fire().fireworks.active && fire().fireworks.pick(x, y);
-      if (firework) took = fire().fireworks.remove(firework.id);
+      // Only what shows goes. On the wood just beside a firework that is the wood.
+      const firework = fireworks.active && fireworks.pick(x, y, hit && 0, hit?.point[2]);
+      if (firework) {
+        took = fireworks.remove(firework.id);
+        cleared.push(firework);
+      } else if (hit) grains.add(hit.log.grain);
     };
     let a = from ?? at, took = false;
     const along = (b: Point) => {
@@ -590,6 +596,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
           keyFired = false;
           if (armed === 'sweep') {
             sweepExit = e.key === 'Enter' ? remoteExit : undefined;
+            cleared.length = 0;
             erase(aim);
           }
         }
@@ -652,6 +659,7 @@ export function tending(canvas: HTMLCanvasElement, bin: HTMLElement, stock: Iter
     }
     if (wheel || (!tile && armed === 'sweep')) {
       const { x, y } = picture(e);
+      cleared.length = 0;
       if (e.pointerType === 'touch') {
         waiting = [e];
         takeSpent = cover()({ x, y }) ? undefined : fire().spent(x, y);
