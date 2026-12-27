@@ -29,8 +29,12 @@ struct Solid {
 fn piece_vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) i: u32) -> Solid {
   let b = B[i];
   let q = 2.0 * vec2f(f32(vi & 1u), f32(vi >> 1u)) - 1.0;
-  let mid = shown(0.5 * (b.a + b.b));
-  let p = mid + q * (0.5 * length(b.b - b.a) + 0.066);
+  let along = shown(b.b) - shown(b.a);
+  let long = length(along);
+  let way = select(vec2f(0.0, 1.0), along / long, long > 1e-4);
+  // Room for the shadow around it and for the fuse at the side of a cake.
+  let room = select(0.052, 0.072, b.kind == CAKE);
+  let p = shown(0.5 * (b.a + b.b)) + way * (q.y * (0.5 * long + room)) + vec2f(way.y, -way.x) * (q.x * room);
   return Solid(clip(p), p, i);
 }
 
@@ -49,6 +53,17 @@ fn rod(p: vec3f, a: vec3f, b: vec3f, r: f32) -> f32 {
   let ab = b - a;
   return length(p - a - ab * clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0)) - r;
 }
+
+/** How far the ray through `at` passes from the line between two points. */
+fn passes(at: vec2f, a: vec3f, b: vec3f) -> f32 {
+  let level = vec2f(1.0, inverseSqrt(1.0 + SLANT * SLANT));
+  let p = level * (shown(a) - at);
+  let ab = level * (shown(b) - at) - p;
+  return length(p + ab * clamp(-dot(p, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0));
+}
+
+/** No part of a body lies farther than this from the line between its foot and head. */
+const GIRTH = array<f32, 6>(0.020, 0.025, 0.018, 0.034, 0.031, 0.059);
 
 /** The body in its own frame: the foot at zero and the head up along y. */
 fn body_at(p: vec3f, kind: f32) -> f32 {
@@ -167,7 +182,9 @@ fn piece_fs(in: Solid) -> @location(0) vec4f {
   var closest = vec2f(1e3, t);
   var part = 0.0;
   var hit = false;
-  for (var i = 0; i < 48; i++) {
+  // Most of the square only holds the shadow, so march where the ray comes close.
+  let close = passes(in.at, b.a, b.b) < GIRTH[u32(b.kind)] + V.pitch || (b.fuse > 0.0 && passes(in.at, b.root, b.tip) < 0.012 + V.pitch);
+  for (var i = select(48, 0, close); i < 48; i++) {
     let d = whole(origin + eye * t, b, frame, cs);
     if (d.x < closest.x) { closest = vec2f(d.x, t); part = d.y; }
     if (d.x < 0.00012) { hit = true; break; }
