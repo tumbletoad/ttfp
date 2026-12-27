@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
-import { CRUMBLES, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot } from '../src/fireworks';
+import { CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot } from '../src/fireworks';
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
@@ -107,6 +107,34 @@ test('water puts out a fuse, and it has to dry before it can catch again', () =>
   const at = show.tip(piece);
   show.douse(at[0], at[1] - SLANT * at[2], 0.2);
   assert.equal(piece.state, 'firing', 'a burning charge does not mind the water');
+});
+
+test('a fuse put out is heard once and keeps what is left of it, also after a reload', () => {
+  const fire = hearth(14, 1280, 720), show = fire.fireworks, heard: string[] = [];
+  Object.assign(fire, { sound: new Proxy({}, { get: (_, what) => what === 'celebrate' ? (cues: Cue[]) => heard.push(...cues.map(c => c.kind)) : what === 'bursts' ? { copy() {}, listen: () => 0 } : () => {} }) });
+  fire['world'].heat = () => 300;
+  const piece = show.add('cake', [0.72, 0.09, 0.18])!;
+  burn(fire, 1);
+  const spray = (tool: 'torch' | 'water') => {
+    const [x, y, z] = show.tip(piece);
+    fire.spray(tool, x, y - SLANT * z);
+    burn(fire, 1 / 60);
+  };
+  for (let i = 0; i < 120 && piece.state !== 'lit'; i++) spray('torch');
+  burn(fire, 0.7);
+  const tip = show.tip(piece);
+  for (let i = 0; i < 90 && piece.state === 'lit'; i++) spray('water');
+  const { left } = piece;
+  assert.ok(piece.state === 'ready' && left > 0.2 && left < 1.1, `${piece.state} ${left}`);
+  assert.ok(reach(show.tip(piece), tip) < 0.012, 'it does not grow back');
+  burn(fire, 1);
+  assert.equal(heard.filter(kind => kind === 'out').length, 1);
+  const again = hearth(14, 1280, 720, JSON.parse(JSON.stringify(fire.save()))), [kept] = again.fireworks.pieces;
+  assert.ok(kept.left === left && reach(again.fireworks.tip(kept), show.tip(piece)) < 1e-9);
+  again['world'].heat = () => 1500;
+  let burned = 0;
+  burn(again, 8, () => { burned += Number(kept.state === 'lit'); });
+  assert.ok(kept.state === 'firing' && Math.abs(burned / 60 - left) < 0.05, `${burned / 60} s of ${left}`);
 });
 
 test('each kind has its own rhythm of shots', () => {

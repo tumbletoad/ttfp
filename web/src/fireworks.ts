@@ -68,7 +68,7 @@ export interface Piece {
   /** What the end of the fuse holds: its heat, and seconds of water still to dry. */
   kelvin: number;
   wet: number;
-  /** Seconds of fuse left once lit. Then seconds it has waited, since the first shot, or since the last. */
+  /** Seconds of fuse left. Then seconds it has waited, since the first shot, or since the last. */
   left: number;
   age: number;
   shots: number;
@@ -203,6 +203,8 @@ export class Fireworks {
   readonly gusts: Gust[] = [];
   readonly lamps: Lamp[] = [];
   readonly cues: Cue[] = [];
+  /** What the hand made heard since the last step. The next one passes it on. */
+  private readonly late: Cue[] = [];
   readonly hums: Hum[] = [];
   private readonly rng: Rng;
   private readonly flashes: { at: V3; color: V3; power: number; fades: number; swells: number; shown: number }[] = [];
@@ -228,7 +230,7 @@ export class Fireworks {
 
   /** Whether anything lies, flies or glows, so a step has work. */
   get active(): boolean {
-    return this.pieces.length > 0 || this.shells.length > 0 || this.airborne > 0;
+    return this.pieces.length > 0 || this.shells.length > 0 || this.airborne > 0 || this.late.length > 0;
   }
 
   /** Whether anything burns, so the air must keep moving. */
@@ -331,7 +333,7 @@ export class Fireworks {
       p.wet = Math.min(5, p.wet + 0.25);
       if (p.state === 'lit') {
         p.state = 'ready';
-        this.cues.push({ kind: 'out', x: tip[0], power: 0.6 });
+        this.late.push({ kind: 'out', x: tip[0], power: 0.6 });
       }
     }
   }
@@ -348,9 +350,13 @@ export class Fireworks {
 
   /** Where the fuse burns now. */
   tip(p: Piece): V3 {
-    const { root, tail, fuse } = SHAPES[p.kind];
-    const left = p.state === 'ready' ? 1 : clamp(p.left / fuse, 0, 1);
-    return add(this.root(p), root > 0.99 ? this.axis(p) : SIDE, tail * left);
+    const { root, tail } = SHAPES[p.kind];
+    return add(this.root(p), root > 0.99 ? this.axis(p) : SIDE, tail * this.fuse(p));
+  }
+
+  /** The share of its fuse that is left. One that went out keeps what it had. */
+  fuse(p: Piece): number {
+    return clamp(p.left / SHAPES[p.kind].fuse, 0, 1);
   }
 
   /** Whether flame reaches a piece at a point of the picture, as from the torch: the fuse, or any part of so small a body. */
@@ -381,6 +387,7 @@ export class Fireworks {
   step(world: Hearth, torch?: { x: number; y: number }): void {
     this.torch = torch;
     this.emits.length = this.gusts.length = this.cues.length = this.hums.length = this.lamps.length = 0;
+    this.cues.push(...this.late.splice(0));
     if (this.airborne) this.airborne--;
     this.dazzle *= Math.exp(-DT / 0.55);
     this.wide = clamp(world.half / 0.42, 0.5, 1);
@@ -835,14 +842,14 @@ export class Fireworks {
 
   /** The pieces that wait, as plain data. What burned when the page closed is gone. */
   save() {
-    return this.pieces.filter(p => p.state === 'ready' && !p.held).map(({ kind, a, b, wet }) => ({ kind, a, b, wet }));
+    return this.pieces.filter(p => p.state === 'ready' && !p.held).map(({ kind, a, b, wet, left }) => ({ kind, a, b, wet, left }));
   }
 
   restore(saved: ReturnType<Fireworks['save']>): void {
-    for (const { kind, a, b, wet } of saved) {
+    for (const { kind, a, b, wet, left } of saved) {
       const p = this.add(kind, mix(a, b, 0.5));
       if (!p) break;
-      Object.assign(p, { a, b, was: { a, b }, va: NONE, vb: NONE, wet });
+      Object.assign(p, { a, b, was: { a, b }, va: NONE, vb: NONE, wet, left });
     }
   }
 }

@@ -2,7 +2,7 @@
 // the pieces themselves. All of it is made for the first one and works only while something
 // burns, flies or lies there.
 
-import { CRUMBLES, type Fireworks, FIREWORKS, MAX_EMITS, MAX_LAMPS, MAX_PIECES, SHAPES } from './fireworks';
+import { CRUMBLES, type Fireworks, FIREWORKS, MAX_EMITS, MAX_LAMPS, MAX_PIECES } from './fireworks';
 import { DT } from './grid';
 import { bind, compile, type Resource, shader } from './pipelines';
 import type { Passes } from './timing';
@@ -121,13 +121,12 @@ export class Show {
     this.pieces = list.length;
     if (!list.length) return;
     list.forEach((p, i) => {
-      const a = between(p.was.a, p.a, alpha), b = between(p.was.b, p.b, alpha), { fuse } = SHAPES[p.kind];
+      const a = between(p.was.a, p.a, alpha), b = between(p.was.b, p.b, alpha);
       const moved = a.map((v, k) => 0.5 * (v - p.a[k] + b[k] - p.b[k]));
       const shift = (q: readonly number[]) => q.map((v, k) => v + moved[k]);
-      const unlit = p.state === 'ready', lit = p.state === 'lit';
       const last = p.kind === 'cake' ? 8 : p.kind === 'fountain' ? 8.2 : 4;
       this.body.set([
-        ...a, FIREWORKS.indexOf(p.kind), ...b, Number(lit), ...shift(show.root(p)), unlit ? 1 : lit ? Math.max(0, p.left / fuse) : 0,
+        ...a, FIREWORKS.indexOf(p.kind), ...b, Number(p.state === 'lit'), ...shift(show.root(p)), show.fuse(p),
         ...shift(show.tip(p)), p.spin - (1 - alpha) * (p.kind === 'spinner' && p.state === 'firing' ? 47 * DT : 0),
         p.state === 'spent' ? 1 : p.state === 'firing' ? 0.75 * Math.min(1, p.age / last) : 0,
         p.state === 'spent' ? Math.max(0, (p.age - 0.45 * CRUMBLES) / (0.55 * CRUMBLES)) : 0,
