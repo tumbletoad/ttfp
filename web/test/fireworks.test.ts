@@ -412,6 +412,57 @@ test('spinners in the air together do not hide each other for long', () => {
   }
 });
 
+test('a spinner under wood slides round it and flies, without a kick and without sinking in', () => {
+  const RADIUS = 0.035;
+  // One log from side to side right above it, or two from front to back that it lies across, with a gap it only fits through upright.
+  for (const [half, side, high, gap] of [[0.7, 1, 0.03, 0], [0.2, 1, 0.03, 0], [0.7, 0, 0.02, 0.03]]) for (const seed of [1, 2, 3]) for (const at of [-0.05, 0.02]) {
+    const { world, show, run } = stone(1500, half, seed), what = `half ${half}, gap ${gap}, seed ${seed}, at ${at}`, level = FLOOR + high + RADIUS;
+    world.press = ([x, y, z], r) => {
+      const off = side ? z - at : x - (Math.sign(x) || 1) * (RADIUS + gap / 2), d = Math.hypot(off, y - level) || 1, depth = RADIUS + r - d;
+      return depth > 0 ? { depth, out: [side ? 0 : off / d, (y - level) / d, side ? off / d : 0] } : undefined;
+    };
+    const p = show.add('spinner', [0, FLOOR + 0.015, at])!;
+    [p.a, p.b] = [[-0.012, FLOOR + 0.014, at], [0.012, FLOOR + 0.014, at]];
+    let last: V3 | undefined, speed: V3 | undefined, free = Infinity;
+    run(6, () => {
+      if (p.state !== 'firing' || !show.pieces.length) return;
+      const now = middle(p);
+      const next = last && now.map((v, i) => 60 * (v - last![i])) as V3;
+      if (next && speed) assert.ok(reach(next, speed) < 0.4, `${what}: kicked by ${reach(next, speed)} m/s in one step`);
+      speed = next;
+      assert.ok((world.press(now, SHAPES.spinner.foot)?.depth ?? 0) < 0.002, `${what}: it sinks into the wood`);
+      last = now;
+      if (now[1] > level + RADIUS) free = Math.min(free, p.age);
+    });
+    assert.ok(free < 1.25, `${what}: above the wood after ${free} s`);
+  }
+});
+
+test('spinners laid on one spot all leave the pile, and none hangs still', () => {
+  let flown = 0, low = 0;
+  for (const [w, h, u, seeds] of [[1280, 720, 0.5, [5, 9, 10, 28, 30, 54]], [390, 844, 0.3, [6, 19, 38]]] as const) for (const seed of seeds) {
+    const fire = hearth(seed, w, h), { fireworks } = fire, seen = new Map<number, { low: number; still: number; at: V3 }>();
+    burn(fire, 1);
+    for (let i = 0; i < 6; i++) fireworks.add('spinner', [u * fire.scene.halfWidth, 0.4, 0.05]);
+    burn(fire, 9, () => {
+      for (const p of fireworks.pieces) {
+        if (p.state === 'ready') p.kelvin = 900;
+        if (p.state !== 'firing' || p.age < 1) continue;
+        const at = middle(p), o = seen.get(p.id) ?? { low: 0, still: 0, at: [0, 0, 0] };
+        o.still = reach(at, o.at) < 1e-7 ? o.still + 1 : 0;
+        o.at = at;
+        if (at[1] - SLANT * at[2] < 0.25) o.low++;
+        seen.set(p.id, o);
+        assert.ok(o.still < 20, `${w}x${h}, seed ${seed}: spinner ${p.id} hangs still at ${at}`);
+      }
+    });
+    flown += seen.size;
+    low += [...seen.values()].filter(o => o.low > 60).length;
+  }
+  assert.equal(flown, 54);
+  assert.ok(low < 3, `${low} of ${flown} stay in the pile for a second`);
+});
+
 /** Read the orders as shower.wgsl receives them, stopping at dispatch. */
 async function shower() {
   const fire = hearth(), device = fire['k'].device, passes = fire['passes'];

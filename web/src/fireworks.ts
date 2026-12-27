@@ -159,6 +159,8 @@ const ROAMS = 0.045;
 const CALM = 1.2;
 /** How fast a blast right beside a firecracker throws it, the most any number of them can, and how far they reach, as for the wood. */
 const SHAKE = { throw: 1.4, most: 2.4, least: 0.12, near: 0.07, far: 0.3 };
+/** Seconds a spinner turns before it lifts off. */
+const LIFTS = 0.45;
 /** Spent casings char, then crumble within this many seconds. */
 export const CRUMBLES = 9;
 
@@ -547,6 +549,8 @@ export class Fireworks {
       if (size(sub(p.a, q.a)) < length + far + 0.08 + DT * size(p.va)) by.push({ q, a: q.a, d, long: dot(d, d) || 1, foot: GIRTH * foot, flare: GIRTH * (head - foot), older: i < rank, still: pace(q) < 0.1 });
     });
     const turn = 2.4 * p.id;
+    // The rim of a wheel in flight runs faster than it slides. Friction works along the turn then and hardly holds it back.
+    const flies = p.kind === 'spinner' && p.state === 'firing' && p.age > LIFTS, rim = flies ? 0.6 : 0;
     let hit = this.knock(p, by), deep = 0;
     for (let n = 0; n < SUBSTEPS; n++) {
       const from: [V3, V3] = [p.a, p.b];
@@ -610,17 +614,17 @@ export class Fireworks {
           else if (at[2] < BACK) shove(u, [0, 0, 1], BACK - at[2]);
         }
       }
-      // Stop a wedged piece from rattling, but let the solver keep pushing it out of deep contact with wood.
+      // Stop a wedged piece from rattling, but let the solver keep pushing it out of deep contact with wood. A wheel in flight works itself free.
       // Wood answers with one log at a time, so three logs around a piece rarely all push within one step. Being that deep after every correction tells as much.
       const slow = pace(p) < 0.3, squeezed = buried >= 0.004 || high.some((v, k) => v > 0.5 && low[k] < -0.5);
-      if (!loose && buried < 0.004 && slow && squeezed && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
+      if (!flies && !loose && buried < 0.004 && slow && squeezed && ends.every((e, k) => size(sub(e, from[k])) < WEDGED)) {
         p.va = p.vb = [0, 0, 0];
         if (p.pin) [p.pin.a, p.pin.b] = [p.a, p.b];
         continue;
       }
       // One squeezed harder than that jumps from side to side for as long as the wood stays. It tries for a moment and then keeps its best place. It starts over if that is tighter once it lies still, or when something moves onto it, knocks it away or makes room. Speed while it tries comes from the jumping itself.
       const free = squeezed ? 0 : (p.pin?.free ?? Infinity) + 1;
-      if (p.held || (!slow && p.a === p.pin?.a) || free > 8 || (p.pin && size(sub(p.a, p.pin.a)) > ROAMS)) p.pin = undefined;
+      if (p.held || flies || (!slow && p.a === p.pin?.a) || free > 8 || (p.pin && size(sub(p.a, p.pin.a)) > ROAMS)) p.pin = undefined;
       else if (!p.pin || tight < 0.95 * p.pin.least) p.pin = { a: from[0], b: from[1], least: tight, tries: 0, free };
       else {
         const { a, b, least, tries } = p.pin;
@@ -645,7 +649,7 @@ export class Fireworks {
         const slip = add(v, out, -off - rides), s = size(slip);
         // Friction holds up to its share of the push, and a small constant share so a round body stops rolling.
         const hold = soft ? COALS.friction * Math.max(0, off - into) + COALS.grip : (slick ? SLICK : FRICTION) * Math.max(0, off - into) + 0.02;
-        const grip = s > 0 ? Math.max(0, 1 - hold / s) : 0;
+        const grip = s > 0 ? Math.max(0, 1 - hold / Math.hypot(s, rim)) : 0;
         // What holds takes back the slide of this step too, or a piece would creep down every slope. One that still lies in another lets go.
         if (!grip && !loose) ends[end] = add(ends[end], slip, -dt);
         next[end] = add([slip[0] * grip, slip[1] * grip, slip[2] * grip], out, rides + (into < -0.25 ? -(soft ? COALS.bounce : BOUNCE) * into : Math.min(off, Math.max(0.15, into))));
@@ -789,14 +793,14 @@ export class Fireworks {
   /** A spinner winds up where it lies, lifts out of the wood and loops over the flames while it turns through its colors. */
   private whirl(p: Piece, world: Hearth): void {
     const lasts = 5, t = p.age / lasts;
-    const up = clamp(p.age / 0.6, 0, 1), lift = clamp((p.age - 0.45) / 0.35, 0, 1);
+    const up = clamp(p.age / 0.6, 0, 1), lift = clamp((p.age - LIFTS) / 0.35, 0, 1);
     // It turns faster and faster until it bursts.
     const pace = up * (0.8 + 0.42 * t + 0.05 * Math.sin(2.7 * p.age + p.hue));
     p.spin += 47 * pace * DT;
     const at = mix(p.a, p.b, 0.5), phase = t < 0.36 ? 0 : t < 0.7 ? 1 : 2;
     const color = RICH[(p.hue + 2 * phase) % RICH.length];
     if (lift) {
-      // It steers for a wandering spot above the pile. Wood in the way turns it aside.
+      // It steers for a wandering spot above the pile.
       const wide = Math.min(1, world.half / 0.42), shown = at[1] - SLANT * at[2];
       const aim: V3 = [0.95 * wide * Math.cos(2.7 * p.age + p.hue) - 1.3 * at[0], clamp(3 * (0.5 + 0.09 * Math.sin(4.1 * p.age + p.hue) - shown), -0.7, 0.75), 0.35 * Math.sin(3.3 * p.age) - 2 * at[2]];
       // Wheels that would hide each other in the picture steer apart.
@@ -805,6 +809,12 @@ export class Fireworks {
         const push = 0.35 * Math.max(0, 1 - apart / 0.12) / apart;
         aim[0] += push * away[0];
         aim[1] += push * rise;
+      }
+      // Wood overhead turns it aside, round to the open edge.
+      const wood = world.press(at, 0.02);
+      if (wood && wood.out[1] < 0) {
+        aim[0] += wood.out[0];
+        aim[2] += wood.out[2];
       }
       for (const v of [p.va, p.vb]) for (let i = 0; i < 3; i++) v[i] += (7 * lift * (aim[i] - v[i]) + (i === 1 ? GRAVITY * lift : 0)) * DT;
     }
