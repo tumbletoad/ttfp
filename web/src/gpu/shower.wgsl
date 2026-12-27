@@ -28,8 +28,9 @@ fn open_at(p: vec3f) -> f32 { return textureSampleLevel(geo, lin, cell_of(p), 0.
 
 fn born(o: Order, r: ptr<function, u32>) -> Mote {
   let turn = 6.2831853 * uniform01(r);
-  // A cone past 1 asks for a flat ring around the direction.
-  let c = select(between(r, o.cone, 1.0), 0.0, o.cone > 1.0);
+  // A cone past 1 asks for a ring around the direction, flat at 2 and thicker above.
+  let ring = o.cone > 1.0;
+  let c = between(r, select(o.cone, 2.0 - o.cone, ring), select(1.0, o.cone - 2.0, ring));
   let s = sqrt(max(0.0, 1.0 - c * c));
   let side = normalize(cross(o.dir, select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(o.dir.z) > 0.8)));
   let dir = c * o.dir + s * (cos(turn) * side + sin(turn) * cross(o.dir, side));
