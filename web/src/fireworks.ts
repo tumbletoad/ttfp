@@ -482,8 +482,13 @@ export class Fireworks {
     this.shine();
     if (this.emits.length) this.airborne = Math.ceil(4.2 / DT);
     if (this.emits.length > MAX_EMITS) {
-      // Smoke gives way first. Then the trails take turns, and the one that waited longest goes before the others.
-      const rank = (e: Emit) => e.kind === FLASH || e.kind === COMET ? 1e6 : e.kind === SMOKE ? 0 : e.track ? e.track.steps + e.count / 100 : 1e3 + e.count;
+      const rank = (e: Emit) => {
+        if (e.kind === FLASH || e.kind === COMET) return 1e6;
+        if (e.kind === SMOKE) return 0;
+        if (!e.track) return 1e3 + e.count;
+        // After three missed steps, put a trail ahead of steady jets but behind the larger bursts.
+        return e.track.steps >= 4 ? 1e3 + 12 : e.track.steps + e.count / 100;
+      };
       this.emits.sort((a, b) => rank(b) - rank(a)).length = MAX_EMITS;
     }
     for (const { track } of this.emits) if (track) {

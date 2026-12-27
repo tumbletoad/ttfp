@@ -239,7 +239,11 @@ test('one step hands the picture, the light and the gas a bounded amount, howeve
 
 test('in a crowd every shot leaves with its sound, every finale has its lanterns and no trail breaks off', () => {
   // Thrown one after another, and all lit at once.
-  const lots: [Firework[], number][] = [[Array(20).fill('candle'), 18], [Array.from({ length: 20 }, (_, i) => i % 2 ? 'candle' : 'cake'), 0]];
+  const lots: [Firework[], number][] = [
+    [Array(20).fill('candle'), 18],
+    [Array.from({ length: 20 }, (_, i) => i % 2 ? 'candle' : 'cake'), 0],
+    [Array.from({ length: 20 }, (_, i) => i % 5 < 3 ? 'spinner' : 'candle'), 0],
+  ];
   for (const [lay, every] of lots) {
     const { show, run } = stone(1500), seen = new Set<Fireworks['shells'][number]>();
     const drawn = new Map<object, { at: V3; from: number }>();
@@ -256,6 +260,8 @@ test('in a crowd every shot leaves with its sound, every finale has its lanterns
       assert.ok(lanterns >= 3 * opened, `${lanterns} lanterns for ${opened} finales`);
       finales += opened;
       sinking += lanterns;
+      for (const s of show.shells) waited = Math.max(waited, s.brush.steps, s.dust.steps);
+      for (const p of show.pieces) waited = Math.max(waited, p.spit.steps);
       // Where it could not be drawn for a while, the next stretch starts where the last one ended.
       for (const { track, at, back, span } of show.emits) if (track) {
         const last = drawn.get(track), steps = Math.round(60 * span);
@@ -265,7 +271,7 @@ test('in a crowd every shot leaves with its sound, every finale has its lanterns
         drawn.set(track, { at, from: t });
       }
     });
-    assert.equal(shots, lay.reduce((sum, kind) => sum + (kind === 'cake' ? 19 : 8), 0));
+    assert.equal(shots, lay.reduce((sum, kind) => sum + (kind === 'cake' ? 19 : kind === 'candle' ? 8 : 0), 0));
     assert.equal(finales, lay.filter(kind => kind === 'candle').length);
     assert.ok(waited > 1 && waited < 9, `a trail waits ${waited} steps`);
     assert.ok(gap < 0.045, `${gap} m between two stretches`);
