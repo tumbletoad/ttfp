@@ -121,8 +121,9 @@ Choose **Fireworks** and press anywhere in the hearth to lay one. Press again fo
 - **Water** puts out a burning fuse and leaves it damp for a few seconds. It does not stop a show that has begun.
 - **Choosing.** Scroll over the hearth, press N or Shift+N, or pick a kind in the row. The page remembers your last one.
 - **Moving and clearing.** With no tool out, drag a waiting piece to another spot. **Remove** takes it away.
-- **Flashes.** Where many go off together, each flash is dimmer and slower, more so in a narrow window. The hearth then glows instead of flickering. That is no guarantee for anyone who is sensitive to flashing light.
-- **The wood.** A blast shoves the log right beside it by a few centimeters. Wood farther along hardly stirs. A long row of them rearranges the pile. In a narrow window that can push a log out of the hearth.
+- **Flashes.** When several fireworks go off together, the glow changes more gradually and blasts push the flames less. Flashes can still be bright, especially in a narrow window. Take care if you are sensitive to flashing light.
+- **Each other.** A bang tosses light pieces that lie beside it and only rocks a cake. One you throw knocks others along, farther when it is heavy or fast. One you lay down leaves the rest where they are.
+- **The wood.** A blast moves nearby logs a few centimeters. Logs farther away hardly stir. When firecrackers go off in quick succession, each one after the first gives the wood a gentler push. A long row can still rearrange the pile or push a log out of a narrow hearth.
 
 The hearth holds twenty pieces at a time. Unlit ones survive a reload. Their sounds follow the volume, the speaker and pause like the rest of the fire.
 

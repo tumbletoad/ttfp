@@ -399,7 +399,8 @@ export class Reports {
 
   private shot(name: Sound, pan: number, power: number, rate = 1, wait = 0): void {
     const [level, share] = LEVELS[name], volume = level * power;
-    if (volume < 0.004 || this.playing.size >= (volume > 0.3 ? LOUD : MOST)) return;
+    // Many landings at once leave room for what burns.
+    if (volume < 0.004 || this.playing.size >= (volume > 0.3 ? LOUD : name === 'land' ? MOST / 2 : MOST)) return;
     // Never the same version twice in a row.
     const made = this.kit.get(name), all = made.length, before = this.last[name];
     // A slow phone may still be working on it. Silence is better there than a stutter.
@@ -430,6 +431,8 @@ export class Reports {
       if (kind === 'burst') this.shot(kind, pan(x), power * (0.8 + 0.3 * size), (1.3 - 0.52 * size) * random(0.92, 1.08), wait);
       else if (kind === 'snap') this.shot(size ? 'bang' : kind, pan(x), size ? 0.8 : power, size ? 1.12 : random(0.8, 1.3), wait);
       else if (kind === 'launch') this.shot(kind, pan(x), power, random(0.8, 1.22), wait);
+      // A light one ticks, a heavy one thumps.
+      else if (kind === 'land') this.shot(kind, pan(x), power * (0.6 + 0.4 * size), 1.35 - 0.65 * size, wait);
       else this.shot(kind, pan(x), power, 1, wait);
     }
     const now = this.context.currentTime;

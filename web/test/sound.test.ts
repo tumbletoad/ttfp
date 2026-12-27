@@ -486,6 +486,22 @@ test('a storm of fireworks keeps a bounded number of voices and leaves none behi
   assert.equal(live.size, 0);
 });
 
+test('a heavy firework lands lower than a light one, and many landings leave room for the rest', async () => {
+  const { reports, live, pass } = ears();
+  await reports.ready;
+  const rates = [0.33, 1].map(size => {
+    reports.step([{ kind: 'land', x: 0, power: 1, size }], [], x => x);
+    const [{ playbackRate }] = live;
+    pass(2);
+    return playbackRate.value;
+  });
+  assert.ok(rates[0] > 1.3 * rates[1], `${rates}`);
+  reports.step(Array.from({ length: 40 }, () => ({ kind: 'land', x: 0, power: 1, size: 1 })), [], x => x);
+  const landed = live.size;
+  reports.step(Array.from({ length: 4 }, () => ({ kind: 'launch', x: 0, power: 0.6 })), [], x => x);
+  assert.equal(live.size, landed + 4);
+});
+
 test('a steady sound that speeds up never runs out of its clip', async () => {
   for (const kind of ['spin', 'fountain'] as const) {
     const { reports, pass, dry, played } = ears();
