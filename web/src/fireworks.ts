@@ -511,6 +511,8 @@ export class Fireworks {
       const rank = (e: Emit) => {
         if (e.kind === FLASH || e.kind === COMET) return 1e6;
         if (e.kind === SMOKE) return 0;
+        // A flower or an eye leaves with all its colors.
+        if (e.keep && e.count > 2) return 1e5 + e.count;
         if (!e.track) return 1e3 + e.count;
         // After three missed steps, put a trail ahead of steady jets but behind the larger bursts.
         return e.track.steps >= 4 ? 1e3 + 12 : e.track.steps + e.count / 100;
@@ -969,10 +971,17 @@ export class Fireworks {
   private feather(s: Shell): void {
     const old = clamp(1 - s.left / s.burns!, 0, 1), glow = Math.min(1, 10 * old + 0.2) * (1 - 0.5 * old * old);
     const big = 0.0115 * s.thick * glow * (1 + 0.06 * Math.sin(41 * s.left)), some = Math.min(1, 14 / this.shells.length);
-    this.emit({ kind: COMET, count: 1, at: s.at, drift: s.v, speed: [0, 0], life: [0.034, 0.034], color: add(NONE, mix(s.trail, [1, 1, 1], 0.12), 0.9 * glow), tint: add(NONE, s.trail, 3 * glow), size: big });
-    this.emit({ kind: STAR, count: 1, at: s.at, drift: add(NONE, s.v, 0.94), cone: -1, speed: [0, 0.03], life: [0.2, 0.42], color: GOLD, tint: ORANGE, size: 0.0028 * s.thick, drag: PLUME.drag, weight: PLUME.weight, tail: 0.6, track: s.brush });
+    // Its light, its ribbon and its gold take turns, each for all the steps since. So a sky full of feathers leaves room for the others.
+    const turn = Math.round(s.left / DT) % 4, rest = (t: Track) => {
+      t.from ??= s.at;
+      t.steps++;
+    };
+    if (turn % 2) this.emit({ kind: COMET, count: 1, at: add(s.at, s.v, 0.5 * DT), span: 0, drift: s.v, speed: [0, 0], life: [0.051, 0.051], color: add(NONE, mix(s.trail, [1, 1, 1], 0.12), 1.35 * glow), tint: add(NONE, s.trail, 4.5 * glow), size: big, drag: PLUME.drag, weight: PLUME.weight });
+    if (turn) rest(s.brush);
+    else this.emit({ kind: STAR, count: Math.ceil(4 * some), at: s.at, drift: add(NONE, s.v, 0.94), cone: -1, speed: [0, 0.03], life: [0.2, 0.42], color: GOLD, tint: ORANGE, size: 0.0028 * s.thick, drag: PLUME.drag, weight: PLUME.weight, tail: 0.6, track: s.brush });
     // It hardly follows the draft over the flames, so the feather keeps its line and droops where the air is still. In a full sky each one trickles less, or the newest would cut the others short.
-    this.emit({ kind: SPARK, count: Math.round(1 + 4 * this.wide * some), at: s.at, drift: add(NONE, s.v, 0.06), cone: -1, speed: [0, 0.04], life: [0.6 + 0.5 * some, 1.3 + 1.3 * some], color: GOLD, tint: EMBER, size: 0.0019 * s.thick, drag: 0.7, weight: 0.045, tail: 0.07, spread: 0.0018, track: s.dust });
+    if (turn !== 2) rest(s.dust);
+    else this.emit({ kind: SPARK, count: Math.ceil(4 * (1 + 4 * this.wide) * some * some), at: s.at, drift: add(NONE, s.v, 0.06), cone: -1, speed: [0, 0.04], life: [0.6 + 0.5 * some, 1.3 + 1.3 * some], color: GOLD, tint: EMBER, size: 0.0019 * s.thick, drag: 0.7, weight: 0.045, tail: 0.07, spread: 0.0018, track: s.dust });
     if (old > 0.45 && this.rng.uniform(0, 1) < 0.35) this.emit({ kind: GLINT, count: 1, at: s.at, drift: add(NONE, s.v, 0.1), cone: -1, keep: true, speed: [0.02, 0.12], life: [s.left + 0.15, s.left + 1.1], color: [1, 0.86, 0.6], size: 0.0026, drag: 2.5, weight: 0.05 });
     s.glow += (0.0045 * (0.4 + 0.6 * this.wide) * glow - s.glow) * (1 - Math.exp(-DT / 0.07));
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
-import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, GLINT, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, spot, STAR } from '../src/fireworks';
+import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, GLINT, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, SPARK, spot, STAR } from '../src/fireworks';
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
@@ -227,6 +227,51 @@ test('the tail of a peacock opens whole in a crowd too', () => {
     assert.ok(eyes === 9 * peacocks && feathers === 29 * peacocks, `${eyes} eyes, ${feathers} feathers`);
     assert.ok(waited < 9, `a trail waits ${waited} steps`);
     assert.ok(lasts < longest, `a show of ${lasts} s`);
+  }
+});
+
+test('peacocks in a crowd open every eye in both colors and leave room for the jets and trails of the others', () => {
+  // Tapped in turns, wheels that lift off under full tails, tails only, and four kinds at once.
+  const turns = (kinds: Firework[], every = 0) => Array.from({ length: 20 }, (_, i): [Firework, number] => [kinds[i % kinds.length], every * i]);
+  const lots: [Firework, number][][] = [
+    turns(['peacock', 'fountain']), turns(['peacock', 'fountain'], 12), turns(['peacock'], 12), turns(['peacock', 'cake', 'candle', 'fountain']),
+    Array.from({ length: 20 }, (_, i) => i < 8 ? ['peacock', 0] : ['spinner', 380]),
+  ];
+  for (const lay of lots) for (const half of [0.7, 0.21]) {
+    const { show, run } = stone(1500, half), dark = new Map<string, number>(), drawn = new Map<object, number>(), spacing = Math.min(0.06, half / 11);
+    const scene = `${[...new Set(lay.map(([kind]) => kind))].join(' and ')}, ${lay[1][1]} steps apart, half width ${half}`;
+    let t = 0, laid = 0, eyes = 0, darkest = 0, where = '', tails: Fireworks['shells'] = [];
+    const lit = (name: string, seen: boolean) => {
+      const steps = seen ? 0 : (dark.get(name) ?? 0) + 1;
+      dark.set(name, steps);
+      if (steps > darkest) [darkest, where] = [steps, name];
+    };
+    run(36, () => {
+      for (; laid < 20 && t >= lay[laid][1]; laid++) show.add(lay[laid][0], [spacing * (laid - 9.5), 0.2, 0]);
+      t++;
+      // Only what is left after the cut reaches the picture.
+      for (const s of tails) if (!show.shells.includes(s)) {
+        const own = show.emits.filter(e => e.keep && reach(e.at, s.at) < 1e-6);
+        assert.equal(new Set(own.filter(e => e.kind === STAR).map(e => e.color.join())).size, 2, `${scene}: an eye without one of its colors`);
+        assert.ok(own.some(e => e.kind === GLINT), `${scene}: an eye that crackles without a glint`);
+        eyes++;
+      }
+      tails = show.shells.filter(s => s.burst?.shape === 'eye');
+      for (const p of show.pieces) if (p.state === 'firing') {
+        if (p.kind === 'fountain' && p.age > 0.2 && p.age < 8) for (const kind of [STAR, SPARK])
+          lit(`jet ${kind} of fountain ${p.id}`, show.emits.some(e => e.kind === kind && !e.track && e.speed[1] > 0.5 && reach(e.at, p.b) < 0.02));
+        if (p.kind === 'spinner' && p.age > 0.1)
+          lit(`spinner ${p.id}`, show.emits.some(e => e.kind === STAR && reach(middle(p), e.at) < 0.03 && reach([0.7 * p.va[0], 0.7 * p.va[1], 0.5 * p.va[2]], e.drift) < 0.05));
+      }
+      for (const s of show.shells) for (const { steps } of [s.brush, s.dust]) if (steps > darkest) [darkest, where] = [steps, 'a trail'];
+      for (const { track, span } of show.emits) if (track) {
+        const last = drawn.get(track);
+        if (last !== undefined) assert.equal(Math.round(60 * span), t - last, `${scene}: a trail with a hole in it`);
+        drawn.set(track, t);
+      }
+    });
+    assert.equal(eyes, 9 * lay.filter(([kind]) => kind === 'peacock').length, scene);
+    assert.ok(darkest < 9, `${scene}: ${where} dark for ${darkest} steps`);
   }
 });
 
