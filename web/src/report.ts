@@ -74,44 +74,63 @@ interface Blast {
   /** 1 is a firecracker. */
   size: number;
   length: number;
-  /** The share of the tearing paper, and of the air that rushes in behind it. */
+  /** The share of the tearing paper, of the air that rushes in behind it and of the deep push. */
   rip: number;
   air: number;
+  deep: number;
   /** How far the top is dulled by distance, hertz, and how long the start takes, seconds. */
   top: number;
   attack: number;
-  /** Seconds the hearth goes on murmuring. */
+  /** From a crisp crack at 0 to one at 1 that carries most of its weight low. */
+  warm: number;
+  /** How open the space around it sounds, and for how many seconds it goes on. */
+  open: number;
   tail: number;
 }
 
-/** A blast: a pressure edge, paper that tears in a few uneven rips, a rush of air and a murmur behind it. All of it is noise. Nothing in it rings. */
-function bang(rate: number, seed: number, { size, length, rip, air, top, attack, tail }: Blast): Clip {
-  const out = new Float32Array(round(length * rate)), rand = noise(seed);
-  const rips = Array.from({ length: 5 + Math.floor(4 * abs(rand())) }, (_, k) => ({
-    at: k && 0.013 * size ** 0.6 * abs(rand()) ** 1.3, loud: k ? 0.2 + 0.65 * abs(rand()) : 1, fades: (0.0008 + 0.002 * abs(rand())) * size ** 0.4,
+/** A blast: a pressure edge, paper that tears in a few uneven rips, a broad rush of air, and the hearth and the room throwing
+ *  it back in soft waves that open out behind it. All of it is noise. Nothing in it rings. */
+function bang(rate: number, seed: number, { size, length, rip, air, deep, top, attack, warm, open, tail }: Blast): Clip {
+  const out = new Float32Array(round(length * rate)), rand = noise(seed), any = () => abs(rand());
+  const rips = Array.from({ length: 5 + Math.floor(4 * any()) }, (_, k) => ({
+    at: k && 0.016 * size ** 0.6 * any() ** 1.3, loud: k ? 0.2 + 0.65 * any() : 1, fades: (0.0009 + 0.0024 * any()) * size ** 0.4,
   }));
-  const wave = 0.00026 * size ** 0.6 * (1 + 0.25 * rand()), soften = 1 + 0.25 * rand();
-  const edge = new Filter(rate, 1500, 0.5), rush = new Filter(rate, 6000, 0.5), low = new Filter(rate, 170, 0.5), murmur = new Filter(rate, 2400, 0.5), sway = new Filter(rate, 22);
+  // Each wall and corner answers a little later and softer. They overlap, so no single echo stands out.
+  const waves = Array.from({ length: 7 }, (_, k) => {
+    const at = (0.011 + 0.0125 * k * (1 + 0.05 * k)) * (1 + 0.3 * rand()) * size ** 0.3;
+    return { at, loud: open * (0.55 + 0.45 * any()) * 0.86 ** k, rises: 0.0025 + 0.05 * at, fades: 0.016 + 0.32 * at };
+  });
+  const wave = 0.00026 * size ** 0.6 * (1 + 0.25 * rand()), slow = size ** 0.5 * (1 + 0.2 * rand());
+  const edge = new Filter(rate, 1500, 0.5), rush = new Filter(rate, 9000, 0.5), low = new Filter(rate, 190, 0.5), back = new Filter(rate, 7000, 0.5), sway = new Filter(rate, 18);
+  const heavy = new Filter(rate, 420, 0.5), middle = new Filter(rate, 1500, 0.5), rest = 1 - 0.58 * warm;
+  let blow = 0, push = 0, answer = 0, murmur = 0;
   for (let i = 0; i < out.length; i++) {
-    const t = i / rate;
+    const t = i / rate, swell = sway.step(rand()).low;
     if (!(i & 7)) {
-      rush.set(520 + 6800 * exp(-t / (0.011 * size * soften)), 0.5);
-      murmur.set(330 + 2300 * exp(-t / (0.5 * tail)), 0.5);
+      rush.set(1500 + 9500 * exp(-t / (0.045 * slow)), 0.5);
+      back.set(900 + 6800 * exp(-t / (1.1 * tail)), 0.5);
+      blow = 1.7 * air * (0.62 * exp(-t / (0.011 * slow)) + 0.38 * exp(-t / (0.05 * slow)));
+      push = deep * exp(-t / (0.06 * slow));
+      murmur = 0.34 * open * (1 - exp(-t / 0.03)) * exp(-t / tail);
+      answer = 0;
+      for (const w of waves) if (t > w.at) answer += w.loud * (1 - exp((w.at - t) / w.rises)) * exp((w.at - t) / w.fades);
     }
-    const press = t < 6 * wave ? (1 - t / wave) * exp(-1.2 * t / wave) : 0;
-    let tear = 0;
-    for (const r of rips) if (t >= r.at) tear += r.loud * exp((r.at - t) / r.fades);
-    const paper = edge.step(rand());
-    const start = 1 - exp(-t / attack);
-    const blown = rush.step(rand()).low * exp(-t / (0.019 * size * soften));
-    const push = low.step(rand()).low * exp(-t / (0.04 * size));
-    const after = murmur.step(rand()).low * (1 - exp(-t / 0.009)) * exp(-t / tail) * max(0.25, 1 + 9 * sway.step(rand()).low);
-    out[i] = 1.5 * press * rip + rip * tear * (paper.high + 0.4 * paper.band) + start * (2.1 * air * blown + 1.1 * air * push) + 0.5 * after;
+    const start = t < 12 * attack ? 1 - exp(-t / attack) : 1;
+    const all = start * blow * rush.step(rand()).low + (answer + murmur * max(0.3, 1 + 8 * swell)) * back.step(rand()).low;
+    let v = rest * all + start * push * low.step(rand()).low;
+    if (warm) v += warm * (1.5 * heavy.step(all).low + 0.9 * middle.step(all).low);
+    if (t < 0.06) {
+      let tear = 0;
+      for (const r of rips) if (t >= r.at) tear += r.loud * exp((r.at - t) / r.fades);
+      const paper = edge.step(rand());
+      v += rip * tear * (paper.high + 0.5 * paper.band);
+      if (t < 6 * wave) v += 1.5 * rip * (1 - t / wave) * exp(-1.2 * t / wave);
+    }
+    out[i] = v;
   }
-  scatter(out, rate, rand, 0.7);
   const dull = new Filter(rate, top, 0.55);
-  for (let i = 0; i < out.length; i++) out[i] = dull.step(tanh(0.9 * out[i])).low;
-  return finish(out, rate, 0.95, 0.12);
+  for (let i = 0; i < out.length; i++) out[i] = dull.step(tanh(1.5 * out[i])).low;
+  return finish(out, rate, 0.95, 0.2);
 }
 
 /** Many tiny snaps, thick at first and thinning out, as when a whole flower of stars goes off. */
@@ -210,24 +229,27 @@ function spit(rate: number, seed: number, wet: boolean): Clip {
   return finish(out, rate, 0.7, 0.05);
 }
 
-/** How the space around the hearth answers, for each ear: soft, dense and without a distinct echo. */
+/** How the space around the hearth answers, for each ear: soft, dense, airy and without a distinct echo. */
 function room(rate: number): [Clip, Clip] {
   return [11, 12].map((seed): Clip => {
-    const out = new Float32Array(round(0.8 * rate)), rand = noise(seed), soft = new Filter(rate, 4000, 0.5);
-    for (let i = round((0.006 + 0.002 * rand()) * rate); i < out.length; i++) {
+    const out = new Float32Array(round(1.1 * rate)), rand = noise(seed), soft = new Filter(rate, 6000, 0.5);
+    for (let i = round((0.007 + 0.002 * rand()) * rate); i < out.length; i++) {
       const t = i / rate;
-      if (!(i & 31)) soft.set(480 + 4600 * exp(-t / 0.07), 0.5);
-      out[i] = soft.step(rand()).low * (1 - exp(-t / 0.018)) * (exp(-t / 0.05) + 0.4 * exp(-t / 0.17));
+      if (!(i & 31)) soft.set(900 + 6200 * exp(-t / 0.2), 0.5);
+      out[i] = soft.step(rand()).low * (1 - exp(-t / 0.02)) * (exp(-t / 0.07) + 0.5 * exp(-t / 0.24));
     }
-    return finish(out, rate, 1, 0.15);
+    return finish(out, rate, 1, 0.2);
   }) as [Clip, Clip];
 }
 
 const MAKERS = {
-  bang: [5, (r: number, s: number) => bang(r, 100 + s, { size: 1 + 0.08 * s, length: 0.7, rip: 1, air: 1, top: 14000, attack: 0.0003, tail: 0.11 })],
+  bang: [5, (r: number, s: number) => bang(r, 100 + s, { size: 1 + 0.08 * s, length: 0.95, rip: 1, air: 1, deep: 1.2, top: 15000, attack: 0.0003, warm: 0.55, open: 0.62, tail: 0.2 })],
   // Small ones differ more: some spit close by, some thud under the rest.
-  snap: [10, (r: number, s: number) => bang(r, 200 + s, { size: 0.16 + 0.035 * (s * 7 % 10), length: 0.2, rip: 1.15 - 0.06 * (s * 3 % 10), air: 0.45 + 0.07 * (s * 3 % 10), top: 15000 - 900 * (s * 3 % 10), attack: 0.0002, tail: 0.03 })],
-  burst: [6, (r: number, s: number) => bang(r, 300 + s, { size: 1.5 + 0.28 * s, length: 1.15, rip: 0.4 - 0.05 * s, air: 1.1, top: 7000 - 700 * s, attack: 0.0012 + 0.0005 * s, tail: 0.17 + 0.025 * s })],
+  snap: [10, (r: number, s: number) => bang(r, 200 + s, { size: 0.2 + 0.05 * (s * 7 % 10), length: 0.34, rip: 1.2 - 0.07 * (s * 3 % 10), air: 0.5 + 0.09 * (s * 3 % 10), deep: 0.3,
+    top: 16000 - 1000 * (s * 3 % 10), attack: 0.0002, warm: 0.05 + 0.05 * (s * 7 % 10), open: 0.34 + 0.04 * (s * 7 % 10), tail: 0.07 })],
+  // Up in the air they open slower and roll on, each a different size.
+  burst: [6, (r: number, s: number) => bang(r, 300 + s, { size: 1.8 + 0.7 * s, length: 1.5, rip: 0.34 - 0.05 * s, air: 1, deep: 1.6 + 0.5 * s, top: 8500 - 700 * s, attack: 0.002 + 0.0016 * s,
+    warm: 1, open: 0.62 + 0.05 * s, tail: 0.27 + 0.045 * s })],
   crackle: [3, (r: number, s: number) => crackle(r, 400 + s)],
   launch: [5, (r: number, s: number) => launch(r, 500 + s)],
   rise: [2, (r: number, s: number) => rise(r, 600 + s)],
@@ -247,7 +269,7 @@ export const versions = (name: Sound): number => MAKERS[name][0];
 
 /** Loudness beside the fire, and how much of it the room returns. */
 const LEVELS: Record<Sound, [level: number, room: number]> = {
-  bang: [1.35, 0.7], snap: [1.05, 0.4], burst: [0.95, 0.8], crackle: [0.36, 0.45], launch: [0.36, 0.35], rise: [0.24, 0.35],
+  bang: [0.9, 0.7], snap: [0.6, 0.5], burst: [0.72, 0.9], crackle: [0.36, 0.45], launch: [0.36, 0.35], rise: [0.24, 0.35],
   land: [0.17, 0.12], light: [0.24, 0.1], out: [0.16, 0.15], fuse: [0.3, 0.08], fountain: [0.33, 0.2], spin: [0.4, 0.25],
 };
 /** Voices at once: single sounds, then steady ones. A loud one can still go over the first by a few. */
@@ -280,11 +302,12 @@ export class Reports {
     this.wet = context.createGain();
     // Stacked blasts press against a ceiling of their own instead of clipping or pushing the fire away.
     const press = context.createDynamicsCompressor();
-    press.threshold.value = -9;
-    press.knee.value = 8;
-    press.ratio.value = 6;
-    press.attack.value = 0.0015;
-    press.release.value = 0.11;
+    // It lets go at once, so the space behind a blast still opens.
+    press.threshold.value = -5;
+    press.knee.value = 6;
+    press.ratio.value = 5;
+    press.attack.value = 0.001;
+    press.release.value = 0.035;
     this.end = context.createWaveShaper();
     this.end.curve = Float32Array.from({ length: 1025 }, (_, i) => 0.72 * tanh(1.35 * (i / 512 - 1)) / tanh(1.35));
     const convolver = context.createConvolver(), answer = room(rate);
@@ -311,8 +334,9 @@ export class Reports {
   private take(name: Sound, version: number): AudioBuffer {
     const made = this.kit[name] ??= [];
     if (made[version]) return made[version];
-    const samples = clip(name, version, this.context.sampleRate);
-    const buffer = this.context.createBuffer(1, samples.length, this.context.sampleRate);
+    // A shell far up has no top to lose, so half the samples do.
+    const rate = this.context.sampleRate / (name === 'burst' || name === 'launch' ? 2 : 1), samples = clip(name, version, rate);
+    const buffer = this.context.createBuffer(1, samples.length, rate);
     buffer.copyToChannel(samples, 0);
     return made[version] = buffer;
   }

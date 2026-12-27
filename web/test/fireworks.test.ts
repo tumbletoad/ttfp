@@ -120,7 +120,7 @@ test('each kind has its own rhythm of shots', () => {
     return found;
   };
   assert.equal(cues('cracker').bang, 1);
-  assert.equal(cues('string').snap, 30);
+  assert.equal(cues('string').snap, 40);
   const rocket = cues('rocket');
   assert.ok(rocket.rise === 1 && rocket.burst === 1 && rocket.crackle >= 1);
   const cake = cues('cake');
@@ -147,6 +147,23 @@ test('one step hands the picture, the light and the gas a bounded amount, howeve
   assert.ok(!show.active && blasts.length > 100);
   // Each flash dims the ones right after it, so the hearth does not turn white.
   assert.ok(most < 0.6, `${most}`);
+});
+
+test('a run of flashes glows instead of blinking, more so in a narrow picture', () => {
+  for (const half of [0.7, 0.21]) for (const kinds of [['cake'], Array(8).fill('cracker'), Array(3).fill('string')] as Firework[][]) {
+    const { show, run } = stone(1100, half), light: number[] = [];
+    kinds.forEach((kind, i) => show.add(kind, [0.04 * (i - kinds.length / 2), 0.2, 0]));
+    run(14, () => light.push(show.lamps.reduce((sum, l) => sum + l.power, 0)));
+    // A flash is a jump of over half of what one cracker gives, with the light down again before it.
+    const jumps: number[] = [];
+    let low = light[0];
+    light.forEach((v, t) => {
+      low = Math.min(low, v);
+      if (v - low > 0.065) { jumps.push(t); low = v; }
+    });
+    const most = Math.max(0, ...jumps.map(t => jumps.filter(u => u > t - 60 && u <= t).length));
+    assert.ok(most <= 3, `${kinds.length} ${kinds[0]} in a picture ${2 * half} m wide: ${most} in a second`);
+  }
 });
 
 test('the same throws give the same show', () => {

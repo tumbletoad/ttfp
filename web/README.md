@@ -111,7 +111,7 @@ Choose **Fireworks** and press anywhere in the hearth to lay one. Press again fo
 | Kind | What it does |
 |---|---|
 | **Firecracker** | One hard bang with a spray of gold sparks |
-| **Cracker string** | Thirty small ones that make the string jump, then a last loud one |
+| **Cracker string** | Forty small ones that make the string jump, then a last loud one |
 | **Spinner** | Winds up, lifts out of the wood and loops over the flames in three colors |
 | **Fountain** | A tall spray that changes color twice and ends in a crackle |
 | **Rocket** | Rises on a trail of sparks and opens in a flower |

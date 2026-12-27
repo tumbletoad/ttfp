@@ -200,8 +200,10 @@ export class Fireworks {
   private readonly rng: Rng;
   private readonly flashes: { at: V3; color: V3; power: number; fades: number }[] = [];
   private readonly programs = new Map<number, Shot[]>();
-  /** How much light lately flashed. Each new flash is dimmer for it, so a quick row of them glows instead of blinking. */
+  /** How much light lately flashed. */
   private dazzle = 0;
+  /** How far the picture leaves room beside one flower, from 0.5 on a phone held upright to 1. */
+  private wide = 1;
   private made = 0;
   private torch?: { x: number; y: number };
   /** Steps for which particles can still be in the air. */
@@ -358,6 +360,7 @@ export class Fireworks {
     this.emits.length = this.gusts.length = this.cues.length = this.hums.length = this.lamps.length = 0;
     if (this.airborne) this.airborne--;
     this.dazzle *= Math.exp(-DT / 0.55);
+    this.wide = clamp(world.half / 0.42, 0.5, 1);
     for (const p of [...this.pieces]) this.live(p, world);
     this.fly(world);
     this.shine();
@@ -487,13 +490,12 @@ export class Fireworks {
 
   /** One hard report: a flash, a spray of sparks that fall and scatter, torn paper and a shove. */
   private bang(p: Piece, world: Hearth): void {
-    const at = mix(p.a, p.b, 0.5);
-    this.flash(at, [1, 0.5, 0.18], 0.13, 0.06);
-    this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.085, 0.085], color: [1, 0.62, 0.26], size: 0.085 });
+    const at = mix(p.a, p.b, 0.5), share = this.flash(at, [1, 0.5, 0.18], 0.13, 0.06), some = 0.3 + 0.7 * share;
+    this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.085, 0.085], color: [share, 0.62 * share, 0.26 * share], size: 0.085 * (0.5 + 0.5 * share) });
     // The coals and the wood throw most of it up and out toward the viewer.
     const drift: V3 = [0, 0.35, 0.3];
-    this.emit({ kind: SPARK, count: 190, at, drift, cone: -0.45, speed: [0.6, 3.3], life: [0.45, 1.5], color: GOLD, tint: ORANGE, size: 0.0026, drag: 1.5, tail: 0.05, spread: 0.007 });
-    this.emit({ kind: SPARK, count: 90, at, drift, cone: -0.1, speed: [1.8, 5], life: [0.2, 0.6], color: [1, 0.66, 0.26], tint: ORANGE, size: 0.0021, drag: 2.8, tail: 0.045, spread: 0.005 });
+    this.emit({ kind: SPARK, count: Math.round(190 * some), at, drift, cone: -0.45, speed: [0.6, 3.3], life: [0.45, 1.5], color: GOLD, tint: ORANGE, size: 0.0026, drag: 1.5, tail: 0.05, spread: 0.007 });
+    this.emit({ kind: SPARK, count: Math.round(90 * some), at, drift, cone: -0.1, speed: [1.8, 5], life: [0.2, 0.6], color: [1, 0.66, 0.26], tint: ORANGE, size: 0.0021, drag: 2.8, tail: 0.045, spread: 0.005 });
     this.emit({ kind: PAPER, count: 26, at, dir: UP, cone: -0.1, speed: [0.5, 2.1], life: [1.6, 3.2], color: [0.42, 0.03, 0.025], size: 0.0044, drag: 3.4, spread: 0.008 });
     this.smoke(at, 9, 0.026, [0.12, 0.65], 1);
     this.gusts.push({ at, power: 1 });
@@ -518,14 +520,14 @@ export class Fireworks {
 
   /** A row of small crackers. They go in uneven bunches, and each kick makes the rest jump. */
   private rattle(p: Piece, world: Hearth): void {
-    const all = 30;
+    const all = 40;
     while (p.age >= p.next && p.shots < all) {
       p.shots++;
       const last = p.shots === all, at = mix(p.a, p.b, p.rng.uniform(0, 1));
       const loud = last ? 1 : 0.22 + 0.5 * p.rng.uniform(0, 1) ** 1.6;
-      this.flash(at, [1, 0.52, 0.2], last ? 0.09 : 0.05 * loud, 0.05);
-      this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.05, 0.05], color: [1, 0.66, 0.3], size: last ? 0.06 : 0.03 });
-      this.emit({ kind: SPARK, count: last ? 120 : 34, at, drift: [0, 0.4, 0.2], cone: -0.6, speed: [0.5, last ? 3 : 2.3], life: [0.25, last ? 1.2 : 0.85], color: GOLD, tint: ORANGE, size: 0.0021, drag: 1.9, tail: 0.042 });
+      const share = this.flash(at, [1, 0.52, 0.2], last ? 0.09 : 0.05 * loud, 0.05, last ? 1 : this.wide), spot = this.wide * (0.5 + 0.5 * share);
+      this.emit({ kind: FLASH, count: 1, at, speed: [0, 0], life: [0.06, 0.06], color: [spot, 0.66 * spot, 0.3 * spot], size: last ? 0.07 : 0.03 + 0.03 * loud });
+      this.emit({ kind: SPARK, count: last ? 120 : Math.round(40 * spot), at, drift: [0, 0.45, 0.25], cone: -0.6, speed: [0.6, last ? 3.1 : 2.7], life: [0.25, last ? 1.2 : 0.9], color: GOLD, tint: ORANGE, size: 0.0024, drag: 1.8, tail: 0.045 });
       this.emit({ kind: PAPER, count: last ? 14 : 3, at, dir: UP, cone: 0, speed: [0.5, 1.8], life: [1.2, 2.6], color: [0.42, 0.03, 0.025], size: 0.0034, drag: 3.5 });
       if (last || p.rng.uniform(0, 1) < 0.35) this.smoke(at, 1, 0.015, [0.1, 0.4], 0.7);
       this.cues.push({ kind: 'snap', x: at[0], power: loud, size: last ? 1 : 0 });
@@ -538,7 +540,7 @@ export class Fireworks {
       p.vb = add(p.vb, kick(), push);
       // Several can go almost together. Then the braid has to burn on, sometimes for a good while.
       const luck = p.rng.uniform(0, 1);
-      p.next += luck < 0.52 ? p.rng.uniform(0.011, 0.04) : luck < 0.9 ? p.rng.uniform(0.06, 0.15) : p.rng.uniform(0.2, 0.32);
+      p.next += luck < 0.62 ? p.rng.uniform(0.009, 0.036) : luck < 0.92 ? p.rng.uniform(0.05, 0.13) : p.rng.uniform(0.18, 0.3);
     }
     if (p.shots >= all) this.remove(p.id);
   }
@@ -690,20 +692,22 @@ export class Fireworks {
     // Keep a flower inside a narrow picture.
     const fit = Math.min(1, (world.half - Math.min(Math.abs(at[0]), world.half - 0.06)) / 0.2 + 0.25);
     const n = Math.sqrt(power), v = n * Math.max(0.62, fit);
+    // In a narrow picture one flower fills most of the width, so its light is softer there.
+    const share = this.wide * this.flash(at, mix(color, [1, 0.85, 0.7], 0.25), 0.1 * power, 0.32, this.wide), core = mix(color, [1, 1, 1], 0.45);
+    const some = (count: number) => Math.round(count * power * (0.45 + 0.55 * share));
     if (shape === 'willow') {
-      this.emit({ kind: STAR, count: Math.round(66 * power), at, drift, cone: -1, speed: [0.62 * v, 1.08 * v], life: [1.3, 2.1], color: GOLD, tint: EMBER, size: 0.0021, drag: 2.7, weight: 0.075, tail: 0.5 });
+      this.emit({ kind: STAR, count: some(66), at, drift, cone: -1, speed: [0.62 * v, 1.08 * v], life: [1.3, 2.1], color: GOLD, tint: EMBER, size: 0.0021, drag: 2.7, weight: 0.075, tail: 0.5 });
       if (second) this.emit({ kind: STAR, count: 40, at, drift, cone: -1, speed: [0.4 * v, 0.5 * v], life: [0.7, 1.05], color: second, tint: second, size: 0.0028, drag: 3.6, weight: 0.05, tail: 0.1 });
     } else if (shape === 'crackle') {
-      this.emit({ kind: STAR, count: Math.round(46 * power), at, drift, cone: -1, speed: [0.75 * v, 1.0 * v], life: [0.6, 0.95], color: second ?? color, tint: second ?? color, size: 0.0025, drag: 4, weight: 0.06, tail: 0.14 });
-      this.crackle(at, power, Math.round(46 * power), 0.62 * v);
+      this.emit({ kind: STAR, count: some(46), at, drift, cone: -1, speed: [0.75 * v, 1.0 * v], life: [0.6, 0.95], color: second ?? color, tint: second ?? color, size: 0.0025, drag: 4, weight: 0.06, tail: 0.14 });
+      this.crackle(at, power, some(46), 0.62 * v);
     } else {
       const ring = shape === 'ring';
-      this.emit({ kind: STAR, count: Math.round((ring ? 34 : 74) * power), at, drift, cone: ring ? 2 : -1, dir: [0.2, 0.55, 0.8], speed: ring ? [1.02 * v, 1.06 * v] : [0.86 * v, 1.08 * v],
+      this.emit({ kind: STAR, count: some(ring ? 34 : 74), at, drift, cone: ring ? 2 : -1, dir: [0.2, 0.55, 0.8], speed: ring ? [1.02 * v, 1.06 * v] : [0.86 * v, 1.08 * v],
         life: [0.75, 1.2], color, tint: color, size: 0.0028, drag: 4, weight: 0.055, tail: 0.17 });
-      if (second || ring) this.emit({ kind: STAR, count: Math.round(34 * power), at, drift, cone: -1, speed: [0.38 * v, 0.52 * v], life: [0.6, 1], color: second ?? SILVER, tint: second ?? SILVER, size: 0.0024, drag: 4, weight: 0.055, tail: 0.12 });
+      if (second || ring) this.emit({ kind: STAR, count: some(34), at, drift, cone: -1, speed: [0.38 * v, 0.52 * v], life: [0.6, 1], color: second ?? SILVER, tint: second ?? SILVER, size: 0.0024, drag: 4, weight: 0.055, tail: 0.12 });
     }
-    this.emit({ kind: FLASH, count: 1, at, drift, speed: [0, 0], life: [0.09, 0.09], color: mix(color, [1, 1, 1], 0.45), size: 0.05 * n });
-    this.flash(at, mix(color, [1, 0.85, 0.7], 0.25), 0.1 * power, 0.32);
+    this.emit({ kind: FLASH, count: 1, at, drift, speed: [0, 0], life: [0.09, 0.09], color: [core[0] * share, core[1] * share, core[2] * share], size: 0.05 * n * (0.6 + 0.4 * share) });
     this.smoke(at, 4, 0.03, [0.05, 0.3], 0.55);
     this.gusts.push({ at, power: 0.3 * power });
     this.cues.push({ kind: 'burst', x: at[0], power: clamp(0.62 * power, 0, 1), size: shape === 'willow' ? 1 : shape === 'peony' ? 0.55 : shape === 'ring' ? 0.3 : 0.1 });
@@ -727,10 +731,13 @@ export class Fireworks {
     this.emits.push({ drift: NONE, dir: UP, cone: -1, tint: e.color, drag: 2, weight: 1, tail: 0, spread: 0, ...e });
   }
 
-  private flash(at: V3, color: V3, power: number, fades: number): void {
-    const share = 1 / (1 + 5 * this.dazzle);
-    this.dazzle += power;
-    this.flashes.push({ at, color, power: power * share, fades });
+  /** A light that jumps up and fades. In a crowd each one is dimmer and slower, so a quick run glows instead of blinking. Returns its share. */
+  private flash(at: V3, color: V3, power: number, fades: number, soft = 1): number {
+    const crowd = clamp(this.dazzle / 0.2, 0, 1), share = 1 - (0.95 - 0.2 * this.wide) * crowd;
+    // The same flash fills more of a narrow picture.
+    this.dazzle = Math.min(0.5, this.dazzle + power / this.wide);
+    this.flashes.push({ at, color, power: power * share * soft, fades: fades + 0.6 * crowd * Math.max(0, 0.5 - fades) });
+    return share;
   }
 
   /** The strongest lights of this step. More of them than the hearth can take join the nearest one. */
