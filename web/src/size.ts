@@ -101,7 +101,8 @@ export function fit(width: number, height: number, size: UiSize, withMeter = tru
   const legendTop = Math.max(head, Math.min((h - legend) / 2, foot - legend));
   // Nine kinds of fireworks lie in one row. Where a finger would no longer hit them, those that go off in the hearth lie over
   // the four that shoot up, and in the narrowest windows they lie three by three.
-  const row = (n: number) => (w - 2 * edge - 6 - 4 * n) / n, columns = [9, 5].find(n => row(n) >= 44 * least) ?? 3;
+  // Leave a pixel for browsers that round fractional tile widths up before wrapping.
+  const row = (n: number) => (w - 2 * edge - 7 - 4 * n) / n, columns = [9, 5].find(n => row(n) >= 44 * least) ?? 3;
   const rack = Math.max(44 * least, Math.min(Math.max(tile, 48), 60 * ui, row(columns)));
   // Two hundred degrees apart, the numbers beside the colors would run together.
   const sparse = legend < 110 * ui;

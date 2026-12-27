@@ -293,7 +293,7 @@ const nudge = (p: Piece, u: number, way: V3, speed: number): void => {
 /** Whether it lies there for others to rest on. */
 const solid = (p: Piece): boolean => !p.held && (p.state !== 'firing' || (p.kind !== 'rocket' && p.kind !== 'spinner'));
 
-/** The light of one big cracker, and as many sparks as two of them throw. Beyond these the picture holds back. */
+/** Above these levels the picture softens the light and thins the sparks. */
 const ALONE = 0.14, MANY = 560;
 
 export class Fireworks {
@@ -773,7 +773,8 @@ export class Fireworks {
   /** A small cracker. Coarse black grains burn orange, and the paper gives way on one side. Most of them leave there, in a ragged
    *  spray with a jet or two beside it, a different one every time. Its push is always the same. */
   private bang(p: Piece, world: Hearth): void {
-    const { rng } = p, at = mix(p.a, p.b, 0.5), share = this.flash(at, [1, 0.3, 0.05], 0.09, 0.06), some = 0.45 + 0.55 * share;
+    // Dim the orange light but keep the original damping of the next blast's push on the wood.
+    const { rng } = p, at = mix(p.a, p.b, 0.5), share = this.flash(at, [1, 0.3, 0.05], 0.13, 0.06, 0.09 / 0.13), some = 0.45 + 0.55 * share;
     const way = this.seam(p, at, world), hard = rng.uniform(0.7, 1.25), tight = rng.uniform(0.8, 0.97);
     const spray = (count: number, dir: V3, cone: number, slow: number, fast: number, life: [number, number], more: Partial<Emit> = {}) => this.emit({
       kind: SPARK, count: Math.round(count * some), at, dir, cone, speed: [slow * hard, fast * hard], life, color: GRAIN, tint: EMBER, size: 0.0019, drag: 2, tail: 0.04, spread: 0.005, ...more });

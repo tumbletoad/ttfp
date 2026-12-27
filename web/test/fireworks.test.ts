@@ -872,6 +872,15 @@ test('bangs right after each other push the wood less, and one by itself pushes 
   }
 });
 
+test('two small crackers going off together keep the original push on the logs', () => {
+  const { show, run, blasts } = stone(1100);
+  for (const x of [-0.1, 0.1]) show.add('cracker', [x, 0.2, 0])!.left = 0.1;
+  run(1);
+  assert.equal(blasts.length, 2);
+  assert.equal(blasts[0].power, 1);
+  assert.ok(Math.abs(blasts[1].power - 0.75625) < 0.001);
+});
+
 test('a small cracker throws its sparks out on one side, another one every time and never at the ground', () => {
   const turns: number[] = [], counts: number[] = [];
   for (let seed = 1; seed <= 60; seed++) {

@@ -1452,7 +1452,7 @@ await withChrome({ flags: ['--mute-audio', '--enable-pinch', '--enable-viewport'
         // The row fades by itself. A tap on it still only chooses.
         await t.page.waitForFunction(() => document.querySelector('#rack').classList.contains('quiet'), null, { timeout: 6000 });
         const laid = (await lit(t.page)).length;
-        for (const kind of ['peacock', 'cracker', 'fountain']) {
+        for (const kind of ['peacock', 'bigcracker', 'cracker', 'fountain']) {
           await t.page.tap(`[data-firework=${kind}]`);
           await settle(t.page, 60);
           assert.equal(await chosen(t.page), kind, `${what}: a tap after a rest chooses`);
