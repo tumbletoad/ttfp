@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { FLOOR, SLANT, VIEW_HEIGHT } from '../src/camera';
 import type { Fire } from '../src/fire';
 import { COMET, CRUMBLES, type Cue, type Firework, FIREWORKS, Fireworks, GLINT, type Hearth, MAX_EMITS, MAX_GUSTS, MAX_LAMPS, MAX_PIECES, SHAPES, SMOKE, SPARK, spot, STAR } from '../src/fireworks';
+import { STEP } from '../src/grid';
 import { defaults } from '../src/life';
 import { seedOf } from '../src/rng';
 import type { V3 } from '../src/scene';
@@ -855,7 +856,7 @@ test('many at once do not make the whole hearth heave, and a bang still jumps ou
 });
 
 test('bangs right after each other push the wood less, and one by itself pushes it in full', () => {
-  for (const half of [0.7, 0.21]) for (const [kind, full, least] of [['cracker', 1, 0.5], ['bigcracker', 3.22, 0.5]] as const) {
+  for (const half of [0.7, 0.21]) for (const [kind, full, least] of [['cracker', 1, 0.5], ['bigcracker', 12.88, 2]] as const) {
     const { show, run, blasts } = stone(1100, half);
     for (let i = 0; i < 2; i++) {
       show.add(kind, [0, 0.2, 0]);
@@ -1039,6 +1040,34 @@ test('a bang throws the light pieces beside it, nudges a heavy one and leaves th
   assert.ok(cake > 0.5 && cake < 0.35 * near, `a cake ${cake} cm`);
   const heavy = [thrown('fountain', 0.02), thrown('fountain', 0.02, 'bigcracker')];
   assert.ok(heavy[1] > 1.4 * heavy[0], `a big one throws a fountain ${heavy[1]} cm, a small one ${heavy[0]}`);
+  assert.ok(thrown('cracker', 0.32, 'bigcracker') > 0.5);
+  assert.ok(thrown('cracker', 0.61, 'bigcracker') < 0.3);
+});
+
+test('a big cracker gives wood four times the push at twice the distance, up to the speed limit', () => {
+  const { scene } = hearth(2, 1280, 720), p = scene['pile'][0];
+  const lift = (gap: number, big: boolean) => {
+    const r = gap + p.width;
+    const below: V3 = [p.cx + p.dx * p.sin * r, p.cy - p.cos * r, p.cz + p.dz * p.sin * r];
+    return scene.blast(below, big ? 12.88 : 3.22, big)['pile'][0].vy - p.vy;
+  };
+  const before = lift(0.18, false);
+  assert.ok(before > 0 && Math.abs(lift(0.36, true) - 4 * before) < 1e-6);
+  assert.equal(lift(0.61, true), 0);
+});
+
+test('only the big cracker moves the wider patch of air, and only on the step it goes off', () => {
+  const fire = hearth(), { grid } = fire.volume;
+  for (const [kind, x] of [['cracker', -0.2], ['bigcracker', 0.2]] as const) {
+    const piece = fire.fireworks.add(kind, [x, 0.3, 0])!;
+    piece.state = 'lit';
+    piece.left = 0.01;
+  }
+  fire.advance(1 / 60, defaults(), 1);
+  assert.equal(grid.stepUint[STEP.bigGusts], 2);
+  assert.ok(Math.abs(grid.step[STEP.gusts + 7] / grid.step[STEP.gusts + 3] - 2.1) < 1e-5, 'hot puff keeps its original strength');
+  fire.advance(1 / 60, defaults(), 1);
+  assert.equal(grid.stepUint[STEP.bigGusts], 0);
 });
 
 test('a log that pushes a standing rocket against the side never sinks into its stick', () => {

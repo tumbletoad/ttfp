@@ -148,7 +148,7 @@ export class Fire {
     floor: (x, z) => this.scene.bedBase(x, z) + 0.004,
     press: (p, r) => this.scene.press(p, r),
     heat: p => this.heatAt(p),
-    blast: (at, power) => this.blast(at, power),
+    blast: (at, power, big) => this.blast(at, power, big),
     thud: (at, power) => this.thud(at, power),
   };
   private readonly weather: Weather = { release: 0, wind0: 0, wind1: 0, unrest: 0, drift: 0 };
@@ -481,8 +481,8 @@ export class Fire {
   }
 
   /** A blast shoves the wood, and one low over the bed kicks sparks out of the coals. */
-  private blast(at: V3, power: number): void {
-    const next = this.scene.blast(at, power);
+  private blast(at: V3, power: number, big = false): void {
+    const next = this.scene.blast(at, power, big);
     if (next !== this.scene) {
       this.scene = next;
       this.changed = true;
@@ -539,7 +539,7 @@ export class Fire {
   *rehearse(): Generator<undefined, void> {
     let pile = this.scene.copy();
     const { floor, heat } = this.world, half = this.scene.halfWidth, stage = new Fireworks(this.gustKey);
-    const world: Hearth = { half, floor, heat, thud: () => {}, press: (p, r) => pile.press(p, r), blast: (at, power) => { pile = pile.blast(at, power); } };
+    const world: Hearth = { half, floor, heat, thud: () => {}, press: (p, r) => pile.press(p, r), blast: (at, power, big) => { pile = pile.blast(at, power, big); } };
     for (let i = 0; i < REHEARSAL; i++) {
       if (i < 8 * FIREWORKS.length && i % 4 === 0) stage.add(FIREWORKS[i / 4 % FIREWORKS.length], [0.5 * half * Math.sin(i), BED_TOP + 0.2, 0]);
       for (const p of stage.pieces) {
@@ -734,7 +734,12 @@ export class Fire {
     su[STEP.burning] = flares.length;
     flares.forEach(({ x, y, z, amount }, i) => s.set([x, y, z, amount], STEP.flares + 4 * i));
     const gusts = this.fireworks.active ? this.fireworks.gusts : [];
-    for (let i = 0; i < MAX_GUSTS; i++) s.set(gusts[i] ? [...gusts[i].at, gusts[i].power] : [0, 0, 0, 0], STEP.gusts + 4 * i);
+    su[STEP.bigGusts] = 0;
+    for (let i = 0; i < MAX_GUSTS; i++) {
+      const gust = gusts[i];
+      if (gust?.big) su[STEP.bigGusts] |= 1 << i;
+      s.set(gust ? [...gust.at, gust.power] : [0, 0, 0, 0], STEP.gusts + 4 * i);
+    }
     s[STEP.gustAmp] = (GUST_STILL + w.unrest) * (0.7 + 0.3 * fbm(this.gustKey, t / GUST_STRENGTH_LIFE, 2));
     const keys = [this.life.patches, this.life.vents, this.life.puffs, this.life.eddies, this.gustKey, this.wanderKey];
     for (let i = 0; i < keys.length; i++) {
