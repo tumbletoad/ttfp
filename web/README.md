@@ -111,7 +111,7 @@ Choose **Fireworks** and press anywhere in the hearth to lay one. Press again fo
 | Kind | What it does |
 |---|---|
 | **Small cracker** | A sharp bang. The paper gives way on one side and throws a ragged spray of orange sparks, a different one every time |
-| **Big cracker** | A short white flash and a deep report. It kicks up coals and moves logs two to three times as far as a small one |
+| **Big cracker** | A short white flash and a deep report. It kicks up coals and can lift several logs at once |
 | **Cracker string** | Forty small ones that make the string jump, then a last loud one |
 | **Spinner** | Winds up, lifts out of the wood and loops over the flames in three colors. Several steer clear of each other |
 | **Fountain** | A tall spray that changes color twice and ends in a crackle |
@@ -126,7 +126,7 @@ Choose **Fireworks** and press anywhere in the hearth to lay one. Press again fo
 - **Moving and clearing.** With no tool out, drag a waiting piece to another spot. **Remove** takes it away.
 - **Flashes.** When several fireworks go off together, the glow changes more gradually and blasts push the flames less. Flashes can still be bright, especially in a narrow window. Take care if you are sensitive to flashing light.
 - **Each other.** A small cracker tosses light pieces that lie beside it and only rocks a cake. A big one throws them farther. One you throw knocks others along, farther when it is heavy or fast. One you lay down leaves the rest where they are.
-- **The wood.** A blast moves nearby logs a few centimeters. Logs farther away hardly stir. When crackers go off in quick succession, each one after the first gives the wood a gentler push. A long row can still rearrange the pile, and big ones can push a log out of a narrow hearth.
+- **The wood.** A small cracker shifts nearby logs a few centimeters. The big one reaches twice as far and can knock a log out of a narrow hearth. When crackers go off in quick succession, each one after the first gives the wood a gentler push. A long row can still rearrange the pile.
 
 The hearth holds twenty pieces at a time. Unlit ones survive a reload. Their sounds follow the volume, the speaker and pause like the rest of the fire.
 

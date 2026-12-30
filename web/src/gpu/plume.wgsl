@@ -271,7 +271,9 @@ fn transport(@builtin(global_invocation_id) id: vec3u) {
     for (var i = 0u; i < 4u; i++) {
       let away = p - S.gusts[i].xyz;
       let far = length(away);
-      v += 2.6 * S.gusts[i].w * exp(-far * far / 0.0072) * away / (far + 0.01);
+      // Four times the push at twice the distance. Keep the hot puff above local.
+      let scale = select(1.0, 4.0, (S.big_gusts & (1u << i)) != 0u);
+      v += 2.6 * S.gusts[i].w * scale * exp(-far * far / (0.0072 * scale)) * away / (far + 0.01);
     }
   }
   if (S.tool != 0u) {

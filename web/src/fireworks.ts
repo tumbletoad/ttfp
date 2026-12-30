@@ -128,7 +128,7 @@ interface Track { from?: V3; steps: number }
 
 /** `spread` is how far apart the lights are that this one stands for. `reach` keeps a bright one to its own corner of the hearth, meters. */
 export interface Lamp { at: V3; color: V3; power: number; spread?: number; reach?: number }
-export interface Gust { at: V3; power: number }
+export interface Gust { at: V3; power: number; big?: boolean }
 /** `shut` is how much wood stands around it, from 0 in the open to 1. */
 export type Cue = { kind: 'light' | 'land' | 'bang' | 'boom' | 'snap' | 'launch' | 'loft' | 'rush' | 'rise' | 'burst' | 'crackle' | 'out'; x: number; power: number; size?: number; shut?: number };
 export interface Hum { id: number; kind: 'fuse' | 'fountain' | 'spin'; x: number; level: number; pitch?: number }
@@ -139,7 +139,7 @@ export interface Hearth {
   floor(x: number, z: number): number;
   press(p: V3, r: number): { depth: number; out: V3 } | undefined;
   heat(p: V3): number;
-  blast(at: V3, power: number): void;
+  blast(at: V3, power: number, big?: boolean): void;
   /** Something comes down hard on the coals, 1 for a cake from a hand's height. */
   thud(at: V3, power: number): void;
 }
@@ -539,11 +539,13 @@ export class Fireworks {
   }
 
   /** A blast shoves the wood and the pieces around it. A light one flies farther. */
-  private blast(world: Hearth, at: V3, power: number, wood = power, under = 0): void {
-    world.blast(add(at, UP, -under), wood);
+  private blast(world: Hearth, at: V3, power: number, wood = power, big = false): void {
+    // Push a little below the big cracker so logs hop instead of sliding off the bed.
+    world.blast(big ? add(at, UP, -0.02) : at, wood, big);
     for (const q of this.pieces) {
       if (!solid(q)) continue;
-      const u = along(q.a, q.b, at), away = sub(mix(q.a, q.b, u), at), span = size(away) || 1, gap = Math.max(0, span - thick(q, u));
+      const u = along(q.a, q.b, at), away = sub(mix(q.a, q.b, u), at), span = size(away) || 1;
+      const gap = Math.max(0, span - thick(q, u)) / (big ? 2 : 1);
       if (gap >= SHAKE.far) continue;
       const far = gap / SHAKE.far, pressure = power * (1 - far * far * (3 - 2 * far)) / (1 + (gap / SHAKE.near) ** 2);
       const speed = SHAKE.throw * pressure / Math.sqrt(SHAPES[q.kind].weight);
@@ -808,18 +810,19 @@ export class Fireworks {
     // Loose puffs of two sizes, or the flash would light one smooth ball.
     for (const [count, wide, fast] of [[7, 0.038, 1.3], [12, 0.018, 2.6]]) this.emit({ kind: SMOKE, count, at, dir: UP, cone: -0.5, speed: [0.2, fast], life: [0.9, 2.8], color: [0.7, 0.7, 0.7], size: wide, drag: 5, weight: 0, spread: 0.024 });
     this.cues.push({ kind: 'boom', x: at[0], power: 1, shut: shut(at, world) });
-    // Pushed from a little lower, the logs hop instead of sliding off.
-    this.end(p, world, at, 2.1, 0.15, 0.42 + 2.8 * share, 0.02);
+    this.end(p, world, at, 2.1, 0.15, 0.42 + 2.8 * share);
   }
 
   /** The shove of a cracker. Its sparks light fuses up to `lights` meters away. */
-  private end(p: Piece, world: Hearth, at: V3, power: number, lights: number, wood: number, under = 0): void {
-    this.gusts.push({ at, power });
+  private end(p: Piece, world: Hearth, at: V3, power: number, lights: number, wood: number): void {
+    // The pressure wave reaches farther than the hot gases that light nearby fuses.
+    const big = p.kind === 'bigcracker', force = big ? 4 : 1;
+    this.gusts.push({ at, power, big });
     for (const q of this.pieces) if (!q.wet) q.kelvin += Math.max(0, 1300 * (1 - size(sub(this.tip(q), at)) / lights));
     this.remove(p.id);
     this.busy++;
     // Bangs that come right after each other push the wood less, or together they would drive a log out at the side.
-    this.blast(world, at, power, wood, under);
+    this.blast(world, at, power * force, wood * force, big);
   }
 
   private fire(p: Piece, world: Hearth): void {

@@ -587,9 +587,9 @@ export class Scene {
 
   /**
    * A blast at a point shoves the wood around it. Its pressure falls off within a few centimeters and ends at
-   * `BLAST.far`. A light piece takes more of it, but no number of blasts drives one past `BLAST.most`.
+   * `BLAST.far` (twice that for a big cracker). A light piece takes more of it, up to `BLAST.most`.
    */
-  blast([x, y, z]: V3, power: number): Scene {
+  blast([x, y, z]: V3, power: number, big = false): Scene {
     const next = this.copy();
     let any = false;
     for (const p of next.pile) {
@@ -597,7 +597,7 @@ export class Scene {
       const dir: V3 = [p.dx * p.cos, p.sin, p.dz * p.cos];
       const t = Math.min(p.end, Math.max(p.start, (x - p.cx) * dir[0] + (y - p.cy) * dir[1] + (z - p.cz) * dir[2]));
       const away: V3 = [p.cx + t * dir[0] - x, p.cy + t * dir[1] - y, p.cz + t * dir[2] - z];
-      const span = Math.hypot(...away), gap = Math.max(0, span - p.width);
+      const span = Math.hypot(...away), gap = Math.max(0, span - p.width) / (big ? 2 : 1);
       if (gap >= BLAST.far) continue;
       const pressure = power * (1 - smooth(gap / BLAST.far)) / (1 + (gap / BLAST.near) ** 2);
       // Pressure works on the face a piece turns to it, so the shove grows with its width and shrinks with its mass.
@@ -605,7 +605,8 @@ export class Scene {
       if (shove < 0.012) continue;
       const k = span > 1e-4 ? 1 / span : 0;
       // The bed throws the blast back up. Limit the sideways kick to reduce the risk of losing logs in a narrow hearth.
-      const push: V3 = [away[0] * k * shove / Math.max(1, power), (0.75 * away[1] * k + 0.4) * shove, 0.55 * away[2] * k * shove];
+      const sideways = Math.max(1, big ? power / 4 : power);
+      const push: V3 = [away[0] * k * shove / sideways, (0.75 * away[1] * k + 0.4) * shove, 0.55 * away[2] * k * shove];
       const share = Math.min(1, Math.max(0, BLAST.most - Math.hypot(p.vx, p.vy, p.vz)) / Math.hypot(...push));
       p.vx += share * push[0]; p.vy += share * push[1]; p.vz += share * push[2];
       const lever = t * p.mass * p.invPitch * share, turn = (rate: number, more: number) =>

@@ -1,5 +1,12 @@
 # TT Fireplace changelog
 
+## 1.3.0 (2026-12-30)
+
+- Choose **Fireworks** to try nine kinds, from a single cracker to a cake box with a gold willow finale. Tap to place another of the same kind or drag and let go to throw it.
+- Each fuse starts unlit. Let it catch from the fire, light it with the blowtorch or set off a chain of fireworks. Water puts out a burning fuse.
+- Small crackers scatter orange sparks to one side. The big cracker gives a bright white flash and a deep boom. Its blast can lift several logs and scatter other fireworks across the hearth.
+- Watch the light play over the wood and listen for the hiss of a fuse, the rising rush of a rocket and the crackle of a fountain.
+
 ## 1.2.0 (2026-12-26)
 
 - The steady rush of the flames is softer and rises and falls with the fire and the draft. You can hear more of the wood crackling, even with a single log burning.
